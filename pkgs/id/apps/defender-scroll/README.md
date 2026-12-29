@@ -32,14 +32,14 @@ Source layout: `game/` (`Game.roc`, `main.roc`), `program/` (`main.roc`, `build.
 
 ## Build & Test
 
-`game/Game.roc` defines 32 inline `expect` tests. From `pkgs/id`, inside `nix develop`:
+`game/Game.roc` defines 32 inline `expect` tests. From the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test apps/defender-scroll/game/main.roc
-bash apps/defender-scroll/program/build.sh
-bash apps/defender-scroll/web/build.sh
-node apps/defender-scroll/test-web.mjs
-bash apps/defender-scroll/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/defender-scroll/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/defender-scroll/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/defender-scroll/web/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/defender-scroll/test-web.mjs
+nix develop ./pkgs/id --command bash pkgs/id/apps/defender-scroll/stdio/build.sh
 ```
 
 All three `build.sh` wrappers reject unexpected arguments (`exit 2`) and
@@ -58,4 +58,4 @@ This app targets the `id` host ABI contracts and exposes three thin platform wra
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
   - `default_surface = "text"`, `line_mode = false`
   - `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host Effect Subscriptions (`wants`)**: `game/Game.roc:864-870` returns `{"v":1,"subscribe":["time.tick:80"],"requests":[]}` while `m.phase == "in_progress"` and not paused, and `"{}"` when paused or finished, matching `purity = "impure"` / `permissions = ["time.tick"]` with zero runtime ABI drift.
+- **Host Effect Subscriptions (`wants`)**: `game/Game.roc:864-870` returns `{"v":1,"subscribe":["time.tick:80"],"requests":[]}` while `m.phase == "in_progress"` and not paused, and `"{}"` when paused or finished (checked at `game/Game.roc:1572`), matching `purity = "impure"` / `permissions = ["time.tick"]` with zero runtime ABI drift.

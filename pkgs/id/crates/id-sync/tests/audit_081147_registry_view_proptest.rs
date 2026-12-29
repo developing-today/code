@@ -59,7 +59,11 @@ fn make_world(
 }
 
 fn world_id_hex(seed: u8) -> String {
-    hex_encode(&SigningKey::from_bytes(&[seed; 32]).verifying_key().to_bytes())
+    hex_encode(
+        &SigningKey::from_bytes(&[seed; 32])
+            .verifying_key()
+            .to_bytes(),
+    )
 }
 
 fn arb_occupancy() -> impl Strategy<Value = Occupancy> {

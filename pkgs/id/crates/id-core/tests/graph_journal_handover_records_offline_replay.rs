@@ -5,6 +5,8 @@
 //! witness sets, canonical CBOR closed-schema unknown-key rejection, policy-digest
 //! binding, and deterministic content-addressed IDs (`Refs #6487`).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
@@ -203,13 +205,9 @@ fn handover_checkpoint_domain_separation_rejects_swapped_signatures_on_overlappi
     let (genesis, entry, acc) = mk_chain(&writer, outgoing.clone());
     let payload = mk_handover_payload(&genesis, &entry, acc, &outgoing, incoming);
 
-    let cp = WitnessHandoverCheckpoint::sign(
-        payload,
-        &outgoing,
-        &[&shared_witness],
-        &[&shared_witness],
-    )
-    .expect("sign handover checkpoint");
+    let cp =
+        WitnessHandoverCheckpoint::sign(payload, &outgoing, &[&shared_witness], &[&shared_witness])
+            .expect("sign handover checkpoint");
     assert!(cp.verify_against_policy(&outgoing).is_ok());
 
     let mut swapped = cp.clone();

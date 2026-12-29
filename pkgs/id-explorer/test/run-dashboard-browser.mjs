@@ -279,8 +279,9 @@ try {
   // The graph batch is local to the test host. Exercise the actual read
   // timing without treating a simulation as production link capacity.
   assert.equal(transport.length, 1);
-  assert.deepEqual(await stored("append", transport, ["write"]), [true]);
+  assert.deepEqual(await stored("append", transport, ["write", "assigned"]), [true]);
   const tuning = await stored("summary", [600000], ["aggregate", "assigned"]);
+  assert.deepEqual(tuning.tags, tags);
   assert.equal(tuning.metrics.latencyMs.n, 1);
   const scopeHash = value => createHash("sha256").update(value).digest("hex");
   const site = component => ({ deployment: scopeHash(component === "peer" ? "peer-proof" : "fleet-proof"),

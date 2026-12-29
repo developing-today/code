@@ -1,5 +1,7 @@
 //! Spec-derived test table for `id::sync_method` (Refs #20793, #20785).
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id::sync_method::{
     Answer, CROSSOVER_PER_THOUSAND, Estimate, LogAndRange, LogSyncOnly, Request, SyncMethod,
     SyncStats, SyncSupport, choose,
@@ -31,32 +33,161 @@ fn sync_method_crossover_decision_table() {
     assert_eq!(CROSSOVER_PER_THOUSAND, 35);
 
     let cases: &[(&str, u64, u64, Option<u64>, bool, bool, SyncMethod)] = &[
-        ("unbootstrapped_zero", 0, 0, None, false, false, SyncMethod::Log),
-        ("unbootstrapped_below", 1_000, 0, None, false, false, SyncMethod::Log),
-        ("unbootstrapped_at_edge", 1_000, 35, None, false, false, SyncMethod::Log),
-        ("unbootstrapped_above", 1_000, 36, None, false, true, SyncMethod::Log),
-        ("empty_chains_zero_diff", 0, 0, Some(0), true, false, SyncMethod::Range),
-        ("empty_chains_one_diff", 0, 1, Some(0), true, true, SyncMethod::Log),
-        ("small_below_3_5_pct", 100, 3, Some(1), true, false, SyncMethod::Range),
-        ("small_above_3_5_pct", 100, 4, Some(1), true, true, SyncMethod::Log),
-        ("exact_1000_below", 1_000, 34, Some(42), true, false, SyncMethod::Range),
-        ("exact_1000_at_crossover", 1_000, 35, Some(42), true, false, SyncMethod::Range),
-        ("exact_1000_above_crossover", 1_000, 36, Some(42), true, true, SyncMethod::Log),
-        ("exact_2000_at_crossover", 2_000, 70, Some(99), true, false, SyncMethod::Range),
-        ("exact_2000_above_crossover", 2_000, 71, Some(99), true, true, SyncMethod::Log),
-        ("u64_max_zero_diff", u64::MAX, 0, Some(u64::MAX), true, false, SyncMethod::Range),
-        ("u64_max_equal_diff", u64::MAX, u64::MAX, Some(1), true, true, SyncMethod::Log),
+        (
+            "unbootstrapped_zero",
+            0,
+            0,
+            None,
+            false,
+            false,
+            SyncMethod::Log,
+        ),
+        (
+            "unbootstrapped_below",
+            1_000,
+            0,
+            None,
+            false,
+            false,
+            SyncMethod::Log,
+        ),
+        (
+            "unbootstrapped_at_edge",
+            1_000,
+            35,
+            None,
+            false,
+            false,
+            SyncMethod::Log,
+        ),
+        (
+            "unbootstrapped_above",
+            1_000,
+            36,
+            None,
+            false,
+            true,
+            SyncMethod::Log,
+        ),
+        (
+            "empty_chains_zero_diff",
+            0,
+            0,
+            Some(0),
+            true,
+            false,
+            SyncMethod::Range,
+        ),
+        (
+            "empty_chains_one_diff",
+            0,
+            1,
+            Some(0),
+            true,
+            true,
+            SyncMethod::Log,
+        ),
+        (
+            "small_below_3_5_pct",
+            100,
+            3,
+            Some(1),
+            true,
+            false,
+            SyncMethod::Range,
+        ),
+        (
+            "small_above_3_5_pct",
+            100,
+            4,
+            Some(1),
+            true,
+            true,
+            SyncMethod::Log,
+        ),
+        (
+            "exact_1000_below",
+            1_000,
+            34,
+            Some(42),
+            true,
+            false,
+            SyncMethod::Range,
+        ),
+        (
+            "exact_1000_at_crossover",
+            1_000,
+            35,
+            Some(42),
+            true,
+            false,
+            SyncMethod::Range,
+        ),
+        (
+            "exact_1000_above_crossover",
+            1_000,
+            36,
+            Some(42),
+            true,
+            true,
+            SyncMethod::Log,
+        ),
+        (
+            "exact_2000_at_crossover",
+            2_000,
+            70,
+            Some(99),
+            true,
+            false,
+            SyncMethod::Range,
+        ),
+        (
+            "exact_2000_above_crossover",
+            2_000,
+            71,
+            Some(99),
+            true,
+            true,
+            SyncMethod::Log,
+        ),
+        (
+            "u64_max_zero_diff",
+            u64::MAX,
+            0,
+            Some(u64::MAX),
+            true,
+            false,
+            SyncMethod::Range,
+        ),
+        (
+            "u64_max_equal_diff",
+            u64::MAX,
+            u64::MAX,
+            Some(1),
+            true,
+            true,
+            SyncMethod::Log,
+        ),
     ];
 
-    for &(label, chains, difference, last_completed_sync_ms, bootstrapped, exceeds, expected) in cases
+    for &(label, chains, difference, last_completed_sync_ms, bootstrapped, exceeds, expected) in
+        cases
     {
         let est = Estimate {
             chains,
             difference,
             last_completed_sync_ms,
         };
-        assert_eq!(est.is_bootstrapped(), bootstrapped, "{label}: is_bootstrapped");
-        assert_eq!(est.exceeds_crossover(), exceeds, "{label}: exceeds_crossover");
+        assert_eq!(
+            est.is_bootstrapped(),
+            bootstrapped,
+            "{label}: is_bootstrapped"
+        );
+        assert_eq!(
+            est.exceeds_crossover(),
+            exceeds,
+            "{label}: exceeds_crossover"
+        );
         assert_eq!(est.choose(), expected, "{label}: Estimate::choose");
         assert_eq!(choose(&est), expected, "{label}: choose(&Estimate)");
 
@@ -97,8 +228,22 @@ fn sync_method_answer_matching_and_wire_table() {
     };
 
     let answer_cases: &[(Answer, bool, bool, Option<SyncMethod>, bool, bool)] = &[
-        (Answer::Agree(SyncMethod::Log), true, false, Some(SyncMethod::Log), true, false),
-        (Answer::Agree(SyncMethod::Range), true, false, Some(SyncMethod::Range), false, true),
+        (
+            Answer::Agree(SyncMethod::Log),
+            true,
+            false,
+            Some(SyncMethod::Log),
+            true,
+            false,
+        ),
+        (
+            Answer::Agree(SyncMethod::Range),
+            true,
+            false,
+            Some(SyncMethod::Range),
+            false,
+            true,
+        ),
         (Answer::Refuse, false, true, None, false, false),
     ];
 

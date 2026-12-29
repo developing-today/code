@@ -28,7 +28,10 @@ fn key_from_seed(seed: u8) -> SigningKey {
 }
 
 fn env_id(byte: u8) -> EnvelopeId {
-    EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [byte; DIGEST_BYTES]))
+    EnvelopeId::from_content_id(ContentId::new(
+        HashProfile::RawBlake3_256,
+        [byte; DIGEST_BYTES],
+    ))
 }
 
 #[test]
@@ -69,7 +72,10 @@ fn writer_key_fence_closed_cbor_rejects_unknown_fields_wrong_lengths_and_zero_sc
     let short_bytes = encode_canonical(&Value::Map(short_pairs)).unwrap();
     assert!(matches!(
         WriterKeyFence::decode_canonical(&short_bytes),
-        Err(ReconcileError::InvalidField { field: "fenced_writer_key", .. })
+        Err(ReconcileError::InvalidField {
+            field: "fenced_writer_key",
+            ..
+        })
     ));
 
     // All-zero `scope_digest` must fail closed.
@@ -112,7 +118,10 @@ fn archived_branch_receipt_rejects_explicit_null_optional_duplicate_ids_and_bad_
     let null_bytes = encode_canonical(&Value::Map(with_null)).unwrap();
     assert!(matches!(
         ArchivedBranchReceipt::decode_canonical(&null_bytes),
-        Err(ReconcileError::InvalidField { field: "archive_blob_ref", .. })
+        Err(ReconcileError::InvalidField {
+            field: "archive_blob_ref",
+            ..
+        })
     ));
 
     // Unsupported wire version must fail closed.
@@ -138,4 +147,3 @@ fn archived_branch_receipt_rejects_explicit_null_optional_duplicate_ids_and_bad_
     assert!(dup_receipt.validate().is_err());
     assert!(dup_receipt.to_canonical_cbor().is_err());
 }
-

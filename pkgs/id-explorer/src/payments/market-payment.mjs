@@ -1,17 +1,21 @@
 // #32539. Checkout is a single, specific signed spend. A listing or an
 // acceptance alone can neither move the buyer's funds nor mint a grant.
+import { activeAppPurchase } from "./app-marketplace.mjs";
 import { commitment } from "./signing.mjs";
 import { identifier, requireLedger } from "./stage.mjs";
 
 const check = ok => requireLedger(ok, "market-order-unavailable");
 const slot = id => "market:payment:" + id;
 
+export function marketSubmission(id, nonce) {
+  return "market-" + commitment("market-submission", { id, nonce }).split(".").at(-1);
+}
+
 export function marketIntent(order, nonce) {
   check(identifier(nonce) && order.fulfilment === "instant-digital" && order.state === "open");
   const { id, unit, buyer, seller, amount, fee, valid_until } = order;
   const actor = { mode: "direct", principal: buyer, signer: buyer };
-  const submission = commitment("market-submission", { id, nonce }).split(".").at(-1);
-  return { unit, caller: buyer, idempotency_key: nonce, submission_id: "market-" + submission, valid_until,
+  return { unit, caller: buyer, idempotency_key: nonce, submission_id: marketSubmission(id, nonce), valid_until,
     ops: [{ kind: "marketplace-order", from: buyer, to: seller, amount, fee, actor, order_id: id,
       ...(order.listing && { listing_id: order.listing_id }) }] };
 }
@@ -42,13 +46,23 @@ export function marketAdmission(ledger, intent, policy) {
   }
   const orders = ledger.env.MARKET_ORDERS;
   check(orders && intent.ops.length === 1 && policy.currency_id && (policy.transferable || policy.provisional_policy));
-  const order = orders.head(intent.ops[0].order_id);
-  check(order && order.unit === ledger.unit && order.buyer !== order.seller &&
-    commitment("intent", intent) === commitment("intent", marketIntent(order, intent.idempotency_key)));
+  const [op] = intent.ops;
+  const order = orders.head(op.order_id);
+  check(order && order.unit === ledger.unit && order.buyer !== order.seller);
+  const expected = marketIntent(order, intent.idempotency_key);
+  if (op.proposal) {
+    // The app signs the exact same purchase terms as wallet checkout.
+    // A shorter expiration is allowed, never an extension or a new fee.
+    check(intent.valid_until <= order.valid_until && order.listing && ledger.env.APP_BINDINGS);
+    Object.assign(expected.ops[0], { actor: op.actor, proposal: op.proposal, path: op.path });
+    expected.valid_until = intent.valid_until;
+  }
+  check(commitment("intent", intent) === commitment("intent", expected));
   const current = () => {
     try {
       return ledger.env.MARKET_ORDERS === orders && !ledger.load(slot(order.id)) &&
-        orders.canFund(order) === true && Date.now() < order.valid_until;
+        orders.canFund(order) === true && Date.now() < intent.valid_until &&
+        (!op.proposal || activeAppPurchase(orders, order, intent));
     } catch { return false; }
   };
   check(current());

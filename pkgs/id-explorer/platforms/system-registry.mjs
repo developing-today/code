@@ -762,6 +762,11 @@ const CHIP8_ARCHIVE_LICENSE = deepFreeze({
 
 // Index 0 MUST remain wasm4 (pinned by adapters/wasm4.mjs and system-registry.test.mjs).
 export const BUILTIN_SYSTEMS = Object.freeze([
+  // Native guest-WASM execution (browser-wasm-sync): WASM-4 cartridges are already
+  // WebAssembly modules executed directly by the host WASM engine with allowlisted
+  // env imports and bounded 64 KiB linear memory. Wrapping guest WASM inside a Zig
+  // WASM interpreter would cause a 10-50x performance regression with zero
+  // architectural or security benefit.
   deepFreeze({
     systemId: "wasm4",
     profileId: "wasm4-v1",
@@ -980,7 +985,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Uxn bytecode ROM (.rom)",
       scope:
-        "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
+        "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/uxn.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/uxn.mjs",
@@ -1140,6 +1145,11 @@ export const BUILTIN_SYSTEMS = Object.freeze([
     },
     cabinetRoute: "/try/system/pico8/",
   }),
+  // Native guest-WASM execution (browser-wasm-sync): MicroW8 cartridges (.wasm / .uw8)
+  // are already WebAssembly modules executed directly by the host WASM engine with
+  // allowlisted env imports and bounded 256 KiB linear memory. Wrapping guest WASM
+  // inside a Zig WASM interpreter would cause a 10-50x performance regression with
+  // zero architectural or security benefit.
   deepFreeze({
     systemId: "microw8",
     profileId: "microw8-v1",
@@ -1238,7 +1248,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Clean-room V32-CART subset binary (.v32)",
       scope:
-        "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, muted SPU metadata). Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID/Roc app platform.",
+        "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, muted SPU metadata) compiled to import-free wasm32-freestanding. Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/vircon32.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/vircon32.mjs",

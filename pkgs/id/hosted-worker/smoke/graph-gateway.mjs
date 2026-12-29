@@ -9,22 +9,22 @@ import { join } from "node:path";
 import { WebSocketServer } from "ws";
 import { graphBinding } from "./graph-binding.mjs";
 
-export async function graphGateway(editorOrigin) {
+export async function graphGateway(editorOrigin, memberKeys) {
   const cleanup = [];
   async function close() {
     for (const fn of cleanup.splice(0).reverse()) await fn();
   }
   try {
-    return { ...await listen(editorOrigin, fn => cleanup.push(fn)), close };
+    return { ...await listen(editorOrigin, fn => cleanup.push(fn), memberKeys), close };
   } catch (error) {
     await close();
     throw error;
   }
 }
 
-async function listen(editorOrigin, after) {
+async function listen(editorOrigin, after, memberKeys) {
   const callers = [0, 1].map(() => randomBytes(32).toString("hex"));
-  const host = await graphBinding(editorOrigin, callers);
+  const host = await graphBinding(editorOrigin, callers, memberKeys);
   after(host.close);
   const dir = await mkdtemp(join(tmpdir(), "graph-tls-"));
   after(() => rm(dir, { recursive: true, force: true }));

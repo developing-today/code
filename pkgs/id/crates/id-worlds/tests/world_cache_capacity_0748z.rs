@@ -37,7 +37,11 @@ fn forecast_detects_rising_eta_at_cap_and_flat_curves() {
     let rising_fc = forecast(&rising, now, &thresholds);
     assert!(rising_fc.is_available());
     assert_eq!(rising_fc.dimension.as_str(), "storage_bytes");
-    assert!(rising_fc.level().is_some_and(CapacityLevel::requires_attention));
+    assert!(
+        rising_fc
+            .level()
+            .is_some_and(CapacityLevel::requires_attention)
+    );
     assert!(rising_fc.measured().is_some_and(|m| {
         m.current == 9_000
             && m.remaining == 1_000
@@ -74,9 +78,11 @@ fn forecast_detects_rising_eta_at_cap_and_flat_curves() {
     };
     let flat_fc = forecast(&flat, now, &thresholds);
     assert_eq!(flat_fc.level(), Some(CapacityLevel::Ok));
-    assert!(flat_fc.measured().is_some_and(|m| {
-        m.trend == Some(Trend::Flat) && m.eta_secs.is_none()
-    }));
+    assert!(
+        flat_fc
+            .measured()
+            .is_some_and(|m| { m.trend == Some(Trend::Flat) && m.eta_secs.is_none() })
+    );
 }
 
 #[test]

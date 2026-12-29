@@ -75,7 +75,15 @@ fn grant_validation_error_table() {
 
     // Empty lease set.
     assert_eq!(
-        RenewalDelegation::grant(&mut table, "phone", "relay", BTreeSet::new(), [9; 32], 5_000, 0),
+        RenewalDelegation::grant(
+            &mut table,
+            "phone",
+            "relay",
+            BTreeSet::new(),
+            [9; 32],
+            5_000,
+            0
+        ),
         Err(DelegationError::Empty)
     );
 
@@ -103,7 +111,9 @@ fn grant_validation_error_table() {
             5_000,
             0,
         ),
-        Err(DelegationError::Lease(LeaseError::WrongHolder(other_session.id)))
+        Err(DelegationError::Lease(LeaseError::WrongHolder(
+            other_session.id
+        )))
     );
 
     // Expired lease cannot be delegated.

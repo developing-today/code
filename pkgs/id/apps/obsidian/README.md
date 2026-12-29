@@ -59,3 +59,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/stdio/build.sh
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Target bindings:** `program/main.roc` (`App.program` on `roc-world`), `web/main.roc` (`App.program` on `roc-web-wasm`), and `stdio/main.roc` (`App.stdio_program` on `roc-stdio`)
 - **Purity & host wants:** `purity = "impure"`, `permissions = ["notes", "graph", "graph.read", "layout.self"]`; `core/App.roc:1039-1040` declares `wants = |_model| "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"` under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (subscribing to `notes` with empty `requests`, while emitting `graph_records` passively in `records()`)
+
+## Offline preview
+
+Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without live subscriptions or requests. Try `hello vault` as participant 1. Offline snapshots carry `"local_only":true` alongside the usual saved data. Ordinary launches and older saves keep their live subscriptions.

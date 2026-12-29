@@ -6,9 +6,7 @@
 //! backend or live Ollama daemon.
 
 use id::world_presentation::{WidgetControl, WidgetSurface};
-use id_native_shell::tag_suggestions::{
-    MAX_FILE_BYTES, MAX_SUGGESTIONS, SelectedFile, Suggestion,
-};
+use id_native_shell::tag_suggestions::{MAX_FILE_BYTES, MAX_SUGGESTIONS, SelectedFile, Suggestion};
 use id_native_shell::widget::{WidgetControlKind, WidgetModel, control_color, example_widgets};
 
 #[test]
@@ -19,7 +17,10 @@ fn widget_model_preserves_order_focus_wrap_and_deterministic_accents() {
     assert!(!model.is_empty());
     assert_eq!(model.focusable_count(), 3);
     assert_eq!(model.focus_index, Some(0));
-    assert_eq!(model.focused_control().map(|c| c.id.as_str()), Some("start"));
+    assert_eq!(
+        model.focused_control().map(|c| c.id.as_str()),
+        Some("start")
+    );
     assert_eq!(model.action_at(0), Some("start"));
     assert_eq!(model.action_at(1), Some("lights"));
     assert_eq!(model.action_at(2), Some("enter_harbor"));
@@ -112,12 +113,48 @@ fn tag_suggestion_validation_and_disclosure_prepare_enforce_boundaries() {
     assert!(good.is_valid());
     assert_eq!(good.formatted(), "topic=roc-parity");
 
-    assert!(!Suggestion { key: "   ".to_owned(), value: "v".to_owned() }.is_valid());
-    assert!(!Suggestion { key: "k".to_owned(), value: "".to_owned() }.is_valid());
-    assert!(!Suggestion { key: "k\n".to_owned(), value: "v".to_owned() }.is_valid());
-    assert!(!Suggestion { key: "k".to_owned(), value: "v\t".to_owned() }.is_valid());
-    assert!(!Suggestion { key: "k".repeat(65), value: "v".to_owned() }.is_valid());
-    assert!(!Suggestion { key: "k".to_owned(), value: "v".repeat(129) }.is_valid());
+    assert!(
+        !Suggestion {
+            key: "   ".to_owned(),
+            value: "v".to_owned()
+        }
+        .is_valid()
+    );
+    assert!(
+        !Suggestion {
+            key: "k".to_owned(),
+            value: "".to_owned()
+        }
+        .is_valid()
+    );
+    assert!(
+        !Suggestion {
+            key: "k\n".to_owned(),
+            value: "v".to_owned()
+        }
+        .is_valid()
+    );
+    assert!(
+        !Suggestion {
+            key: "k".to_owned(),
+            value: "v\t".to_owned()
+        }
+        .is_valid()
+    );
+    assert!(
+        !Suggestion {
+            key: "k".repeat(65),
+            value: "v".to_owned()
+        }
+        .is_valid()
+    );
+    assert!(
+        !Suggestion {
+            key: "k".to_owned(),
+            value: "v".repeat(129)
+        }
+        .is_valid()
+    );
 
     let temp_dir = std::env::temp_dir();
     assert!(SelectedFile::prepare(&temp_dir, Vec::new(), "llama3.2").is_err());

@@ -14,13 +14,13 @@ The pure Roc world (`id = "quarry-four"`, `name = "Quarry Four"`, `version = "0.
 
 ## Build and test
 
-Run these commands in the pinned ID build environment, starting in this app's directory:
+From the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/quarry-four/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/quarry-four/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/quarry-four/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/quarry-four/stdio/build.sh
 ```
 
 ## Host ABI & Platform Contracts
@@ -41,6 +41,6 @@ bash stdio/build.sh
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & capability parity**: `app.toml` declares `purity = "pure"` and
   `permissions = []`, matching `game/Game.roc:296-297` (`wants = |_m| "{}"`,
-  wired into `Game.program` at `game/Game.roc:24`) per
+  checked at `game/Game.roc:389` and wired into `Game.program` at `game/Game.roc:24`) per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   — no host capability requests or runtime subscriptions.

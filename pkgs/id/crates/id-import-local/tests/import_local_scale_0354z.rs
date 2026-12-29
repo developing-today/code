@@ -98,9 +98,7 @@ fn path_normalization_merges_slashes_and_rejects_escape_vectors()
                 assert_eq!(err.path(), bad_path);
             }
             other => {
-                return Err(
-                    format!("expected InvalidPath for {bad_path:?}, got {other:?}").into(),
-                );
+                return Err(format!("expected InvalidPath for {bad_path:?}, got {other:?}").into());
             }
         }
     }

@@ -159,6 +159,23 @@ function tuningSeries(rows, publicBundle) {
   return { assembly, edge, compression, network, waste, bloom, diff, ...(storage.length && { storage }) };
 }
 
+// Resolve only the host assignment. A sample cannot name a release or
+// provide an app label. Legacy and deliberately untagged logs stay untagged.
+function assignment(scope, tagsFor) {
+  return tagsFor === undefined ? null : runScope(tagsFor(scope));
+}
+
+function assigned(storage, tags) {
+  const [row] = storage.sql.exec("SELECT tags FROM transfer_assignment WHERE id=1").toArray();
+  return row ? row.tags === JSON.stringify(tags) : tags === null;
+}
+
+// Also guard alarm scheduling and loss accounting in the durable wrapper.
+export function transferWritable(storage, { scope, allowed, tagsFor }) {
+  return allowed("write", scope) === true && assigned(storage, assignment(scope, tagsFor)) &&
+    allowed("write", scope) === true;
+}
+
 export function transferMeter({ storage, scope, allowed, tagsFor, publicBundle = () => false,
   now = Date.now, retentionMs = 86_400_000, capacity = 1024 }) {
   check(hash(scope) && typeof allowed === "function" && natural(capacity) && capacity > 0 &&
@@ -167,9 +184,10 @@ export function transferMeter({ storage, scope, allowed, tagsFor, publicBundle =
   query("CREATE TABLE IF NOT EXISTS transfer_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, data TEXT NOT NULL)");
   query("CREATE TABLE IF NOT EXISTS transfer_scope(id INTEGER PRIMARY KEY, scope TEXT, dropped INTEGER, overwritten INTEGER)");
   query("CREATE TABLE IF NOT EXISTS transfer_policy(id INTEGER PRIMARY KEY, window_ms INTEGER, capacity INTEGER, last_at INTEGER)");
+  query("CREATE TABLE IF NOT EXISTS transfer_assignment(id INTEGER PRIMARY KEY, tags TEXT NOT NULL)");
   const state = () => query("SELECT * FROM transfer_scope WHERE id=1")[0];
   const config = () => query("SELECT * FROM transfer_policy WHERE id=1")[0];
-  const writable = () => allowed("write", scope) === true;
+  const writable = () => transferWritable(storage, { scope, allowed, tagsFor });
   const matches = row => row?.window_ms === retentionMs && row.capacity === capacity && state()?.scope === scope;
   storage.transactionSync(() => {
     const partition = state();
@@ -180,8 +198,15 @@ export function transferMeter({ storage, scope, allowed, tagsFor, publicBundle =
       return;
     }
     // A reader cannot claim a fresh scope or choose a legacy log's limits.
-    if (!writable()) return;
-    if (!partition) query("INSERT INTO transfer_scope VALUES(1,?,0,0)", scope);
+    if (allowed("write", scope) !== true) return;
+    if (!partition) {
+      query("INSERT INTO transfer_scope VALUES(1,?,0,0)", scope);
+      const tags = assignment(scope, tagsFor);
+      if (tags) query("INSERT INTO transfer_assignment VALUES(1,?)", JSON.stringify(tags));
+    }
+    // Recheck after the host lookup. A withdrawal or reassignment rolls
+    // back the entire first claim, including the scope and retention pins.
+    check(writable());
     const last = query("SELECT coalesce(max(at),0) AS last FROM transfer_log")[0].last;
     query("INSERT INTO transfer_policy VALUES(1,?,?,?)", retentionMs, capacity, last);
   });
@@ -224,9 +249,16 @@ export function transferMeter({ storage, scope, allowed, tagsFor, publicBundle =
       return false;
     }
   }
+  function authorizeRead(decisions = false) {
+    const permitted = () => allowed("aggregate", scope) === true && (!decisions || allowed("decisions", scope) === true);
+    check(permitted());
+    const tags = assignment(scope, tagsFor);
+    check(assigned(storage, tags) && permitted());
+    return tags;
+  }
   function report({ after = 0, limit = 32, decisions = false } = {}) {
     check(natural(after) && natural(limit) && limit >= 1 && limit <= 64 && typeof decisions === "boolean");
-    check(allowed("aggregate", scope) === true && (!decisions || allowed("decisions", scope) === true));
+    authorizeRead(decisions);
     storage.transactionSync(expire);
     const page = query("SELECT * FROM transfer_log WHERE seq>? ORDER BY seq LIMIT ?", after, limit + 1);
     const more = page.length > limit;
@@ -237,24 +269,21 @@ export function transferMeter({ storage, scope, allowed, tagsFor, publicBundle =
       series: tuningSeries(records, publicBundle) };
     if (decisions) summary.decisions = records.filter(r => r.decision)
       .map(({ at, seq, decision }) => ({ at, seq, ...decision }));
-    check(allowed("aggregate", scope) === true && (!decisions || allowed("decisions", scope) === true));
+    authorizeRead(decisions);
     return summary;
   }
   // Resolve tags only through the trusted host's immutable partition map.
   // A caller cannot select an app, build or variant through a report.
   function overview(windowMs) {
     check(natural(windowMs) && windowMs > 0 && windowMs <= retentionMs);
-    function identity() {
-      check(allowed("aggregate", scope) === true && typeof tagsFor === "function");
-      return runScope(tagsFor(scope));
-    }
-    const tags = identity();
+    const tags = authorizeRead();
+    check(tags);
     const through = storage.transactionSync(expire);
     const since = through - windowMs;
     const rows = storage.sql.exec("SELECT data FROM transfer_log WHERE at>? AND at<=? ORDER BY seq", since, through);
     const summary = transferOverview(rows, publicBundle);
     const { dropped, overwritten } = state();
-    check(JSON.stringify(identity()) === JSON.stringify(tags) && allowed("aggregate", scope) === true);
+    authorizeRead();
     return { tags, since, through, lifetimeLoss: { dropped, overwritten }, ...summary };
   }
   return Object.freeze({ observe, report, prune, ...(typeof tagsFor === "function" && { overview }) });

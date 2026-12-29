@@ -11,6 +11,19 @@ The view always shows `GOAL:`, `DANGER:` (leader, distance to goal, turns left),
 - Endings: first to the goal score (bot/seeded matches), 60% control or a full board (classic open play), or the turn limit. Exact ties at the top are draws. `yield` ends the match as a recorded loss. After the match, `next` starts an escalating round (derived seed, rotated map and bot personalities, goal +2) and `reset` retries the same round — the recorded win/loss and grade (S/A/B/C) stand either way. `help` shows the rules in-view.
 - Junk or unknown input is an exact no-op. Snapshots are additive (legacy v1/v2 restore with defaults), re-sanitised to game invariants on restore, and carry a `check` checksum that must match when present.
 
+## Local replay
+
+Start with the unsigned seed `18446744073709551615` (`18446744073709551615n`
+in JavaScript) to replay recorded participant inputs on the seed-zero open
+board. The game requests no subscriptions and ignores host events. The
+first claim seats participant 1 as `p1`. Send `{"kind":"Claim","x":3,"y":2}`
+and then claim (4,2), (4,3), (4,4), (5,4) and (6,4) for six connected cells.
+
+A local snapshot includes `"local_only":1` in its checked state. Restore,
+`reset` and `next` keep the session local. These runs neither propose graph
+writes nor qualify for a leaderboard. All other launch seeds and existing
+saves keep their usual presence behavior and snapshot format.
+
 ## Manifest Contract (`app.toml`)
 
 - **App Identity**: `id = "territory"`, `name = "Territory"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`
@@ -23,11 +36,11 @@ The view always shows `GOAL:`, `DANGER:` (leader, distance to goal, turns left),
 
 Territory implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) and the [Wants Protocol](../../crates/id-caps/WANTS_PROTOCOL.md):
 
-- **Game Package (`game/main.roc`, `game/Game.roc`)**: Exports `State` (`game/Game.roc:85`) and `program = { init, update, view, layout, records, wants, snapshot, restore }` (`game/Game.roc:87-97`), with `46` inline `expect` tests (`game/Game.roc:1750-1916`, including button-only win and lose played to completion).
-- **Wants Subscription (`game/Game.roc:1408-1409`)**: `wants = |_model| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"`, matching `purity = "impure"` and `permissions = ["players"]` in [`app.toml`](app.toml).
+- **Game package** exports `State` and `program = { init, update, view, layout, records, wants, snapshot, restore }` from [Game.roc](game/Game.roc). Inline tests cover the replay, ordinary multiplayer, and button-only wins and losses.
+- **Wants subscription** uses `players` in ordinary games, matching [app.toml](app.toml). The local preset returns empty subscription and request lists.
 - **`roc-world` Adapter (`program/main.roc`, `program/build.sh`)**: Binds `program = Game.program` against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc). `bash program/build.sh` runs a standalone `wasm32` build (`--wasm-memory=8454144`), `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate` to produce `program/territory.wasm`.
-- **`roc-web-wasm` Adapter (`web/main.roc`, `web/build.sh`)**: Binds `program = Game.program` against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc). `bash web/build.sh` runs the same `wasm32`/`wasm-opt`/`wasm-tools` pipeline plus `wasm_size_budget territory territory-web.wasm` ([`../../examples/wasm-size-budget.sh`](../../examples/wasm-size-budget.sh)) to produce `web/territory-web.wasm`.
-- **`roc-stdio` Line Adapter (`stdio/main.roc`, `stdio/build.sh`)**: Custom line-protocol adapter against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) that joins participant `Alice` (`id: 1`) on `init`, translates `claim <x> <y>`, `fortify <x> <y>`, and `capture <x> <y>` into JSON events, and handles `records`/`state`, `snapshot`, and `quit`/`exit`. `bash stdio/build.sh` builds `stdio/territory-stdio` (`--target=x64musl`).
+- **`roc-web-wasm` Adapter (`web/main.roc`, `web/build.sh`)**: Binds `program = Game.program` against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)). `bash web/build.sh` runs the same `wasm32`/`wasm-opt`/`wasm-tools` pipeline plus `wasm_size_budget territory territory-web.wasm` ([`../../examples/wasm-size-budget.sh`](../../examples/wasm-size-budget.sh)) to produce `web/territory-web.wasm`.
+- **`roc-stdio` Line Adapter (`stdio/main.roc`, `stdio/build.sh`)**: Custom line-protocol adapter against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)) that joins participant `Alice` (`id: 1`) on `init`, translates `claim <x> <y>`, `fortify <x> <y>`, and `capture <x> <y>` into JSON events, and handles `records`/`state`, `snapshot`, and `quit`/`exit`. `bash stdio/build.sh` builds `stdio/territory-stdio` (`--target=x64musl`).
 
 ## Verification
 

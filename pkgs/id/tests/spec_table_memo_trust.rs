@@ -7,9 +7,8 @@
 
 use ed25519_dalek::SigningKey;
 use id_core::memo_trust::{
-    MAX_POSTURE_BUILDERS, MEMO_RECEIPT_VERSION, MemoDecision, MemoReceipt, MemoResult,
+    FraudProof, MAX_POSTURE_BUILDERS, MEMO_RECEIPT_VERSION, MemoDecision, MemoReceipt, MemoResult,
     MemoTrustError, ReconstructReason, TrustLedger, VerificationPosture, decide, partition_key,
-    FraudProof,
 };
 use std::collections::BTreeSet;
 
@@ -146,7 +145,13 @@ fn decide_and_trust_ledger_quarantine_matrix() {
         spot_check_per_mille: 0,
     };
     assert_eq!(
-        decide(&serve_posture, &ledger, &seed, &good.memo_key, std::slice::from_ref(&r1)),
+        decide(
+            &serve_posture,
+            &ledger,
+            &seed,
+            &good.memo_key,
+            std::slice::from_ref(&r1)
+        ),
         Ok(MemoDecision::Serve {
             result: good,
             vouched_by: vec![b1_pub],
@@ -158,7 +163,13 @@ fn decide_and_trust_ledger_quarantine_matrix() {
         spot_check_per_mille: 1000,
     };
     assert_eq!(
-        decide(&spot_posture, &ledger, &seed, &good.memo_key, std::slice::from_ref(&r1)),
+        decide(
+            &spot_posture,
+            &ledger,
+            &seed,
+            &good.memo_key,
+            std::slice::from_ref(&r1)
+        ),
         Ok(MemoDecision::Reconstruct {
             reason: ReconstructReason::SpotCheck,
             expected: Some(good),
@@ -171,14 +182,26 @@ fn decide_and_trust_ledger_quarantine_matrix() {
         builders: BTreeSet::from([b1_pub, b2_pub, b3_pub]),
     };
     assert_eq!(
-        decide(&quorum, &ledger, &seed, &good.memo_key, &[r1.clone(), r1.clone()]),
+        decide(
+            &quorum,
+            &ledger,
+            &seed,
+            &good.memo_key,
+            &[r1.clone(), r1.clone()]
+        ),
         Ok(MemoDecision::Reconstruct {
             reason: ReconstructReason::NoQuorum,
             expected: Some(good),
         })
     );
     assert_eq!(
-        decide(&quorum, &ledger, &seed, &good.memo_key, &[r1.clone(), r2.clone()]),
+        decide(
+            &quorum,
+            &ledger,
+            &seed,
+            &good.memo_key,
+            &[r1.clone(), r2.clone()]
+        ),
         Ok(MemoDecision::Serve {
             result: good,
             vouched_by: vec![b1_pub, b2_pub],

@@ -25,3 +25,5 @@ authorization boundary.
 cd pkgs/id/packages/id-mastermind
 roc test tests/package.roc
 ```
+
+The [consumer suite](tests/package.roc) exposes `Consumer`.

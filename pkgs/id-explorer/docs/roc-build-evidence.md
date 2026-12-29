@@ -669,3 +669,19 @@ The owned Checklist integration rejects a proposed service from a
 second signed-in browser context, publishes a separately checked
 client update on a real tap, and verifies the same manifest against
 the signed namespace, connected replay and withdrawal.
+
+### Recorded elapsed time for a first-party demo
+
+A private host can set `recordedDemoClock` to true for an approved build.
+Its signed launch must request `time.tick` and the host must independently
+grant it. Pass `clock: "recorded"` with the seed and actions. A tick
+contains exactly `op: "tick"`, a positive integer `interval` and the
+cumulative elapsed milliseconds in `now`. Start at zero and add one interval
+per tick. The guest must be subscribed to each interval. Keep the ordinary
+launch, usage, expiry and effect limits.
+
+There is no wall clock input. The worker receives only recorded ticks and
+participant commands. The clock profile cannot authorize graph reads,
+other host events, a network request or a permission prompt. A demo without
+the marker retains its original bytes and receives no grants. The generic
+service build and reviewed artifact paths still use that original profile.

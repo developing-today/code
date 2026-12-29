@@ -186,7 +186,7 @@ web/
 │   ├── editor.ts                # ProseMirror setup, schema, menu (with editor-chrome.ts, editor-tag-load.ts)
 │   ├── collab.ts                # WebSocket client, MessagePack protocol (with collab-step-budget.ts, collab-graph*.ts)
 │   ├── cursors.ts               # Cursor/selection plugin with fade (with cursor-utils.ts)
-│   ├── theme.ts                 # Theme switching
+│   ├── theme.ts                 # Theme switching (with mark-color.ts)
 │   ├── search-panel.ts          # Find & replace panel (Ctrl+F / Ctrl+H)
 │   ├── highlight.ts             # Syntax highlighting via Shiki
 │   ├── goto-line.ts             # Go-to-line dialog (Ctrl+G)
@@ -206,7 +206,7 @@ web/
 │   ├── input/                   # Input handling helpers
 │   ├── test-fixtures/           # ProseMirror step corpus generator and fixtures
 │   └── *.test.ts                # Unit tests alongside the modules they cover
-├── scripts/                     # Build manifest and verification scripts (build-manifest.ts, collab-graph-{browser,client}.mjs, layout/thumbnail checks)
+├── scripts/                     # Build and verification scripts (build-manifest.ts, build-assets.mjs, generate-mark-assets.py, {admit,review}-document-fork.ts, collab-graph-*.mjs, layout/thumbnail checks)
 ├── dist/                        # Built output (contents git-ignored; the directory itself is tracked with a .gitkeep)
 ├── bun.nix                      # Offline npm dependency fetching for nix sandbox
 └── package.json
@@ -381,3 +381,21 @@ Scheduled GitHub Actions workflows covering `pkgs/id/web` and repository contrac
 - `.github/workflows/scripts-test.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix) to execute repository guard suites under `scripts/tests/`.
 
 Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever these scheduled workflow triggers or watched paths change.
+
+### Continue a private document fork after an earlier merge
+
+For an existing catalog, the trusted local host calls
+`graphDocumentBranches(load, "private", history)` in
+`src/collab-graph-fork.ts`. Both callbacks must authenticate the current
+reader on every call. Return the verified native divergence from `load`
+and the corresponding signed `id graph document-history` projection from
+`history`. Never accept either from a guest or an imported decision.
+
+Each revision is checked against its signed head, byte count, snapshot
+digest and checkpoint descriptor. For a prior merge the bridge rebuilds
+the published descriptor with the recorded catalog pins and ordered
+native parents. The owner admission command obtains just those three
+history rows from the local log. It can also replay a decision that used
+the same signed checkpoint explicitly registered as a new object.
+An unrelated selection or missing history blocks admission. Rebuild and
+independently pin the admission bundle when updating the private host.

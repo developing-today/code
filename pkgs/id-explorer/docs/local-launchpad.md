@@ -98,6 +98,31 @@ separate from this channel.
   `current(subject)` check. The receiver verifies the full response
   before returning the signed packets to the private store.
 
+### Observe a private delivery
+
+Use [replicaSender](../src/replica-sender.mjs) to connect the pack and
+receipt handlers. Pass its `serve` and `receipts` functions to
+`launchLocal` as `servePack` and `receipts`. Neither handler is enabled by
+the CLI. The pack endpoint accepts a private POST at `/private/replica/pack`.
+The receiver uses `replicaPackReader({ origin, dispatch, signal })` as
+its source read and the existing receipt adapter on the same channel.
+
+- Return the same live reader object from `session` for each request on
+  one authenticated channel. Use separate readers for concurrent copies.
+  Starting a new transfer replaces the prior lookup for that channel.
+  On restart, establish a new channel and transfer again. The signed
+  observations remain in the private store after the session ends.
+- Supply `select(reader, root)` from the approved public inventory. Return
+  the exact `object`, `hash` and known `previous` receipt IDs. Use an empty
+  array when there is no history. Pin `read` to the local graph service.
+  The synchronous `permit(reader, subject, root)` controls pack delivery.
+  Keep `allow` for independently authorized receipt disclosure.
+- The host checks the complete pack before emitting bytes. Only after
+  the transport consumes that packet and asks for the end of the stream
+  does the sender sign and retain a serve. The signed statement covers
+  emission by the sender. A failed connection can leave the receiver
+  without any bytes. Its own pull and hold still require verification.
+
 The two-instance test sends app bytes and signed records through the
 loopback HTTPS listener. It checks a disabled endpoint and withdrawn
 access, then reopens the receiver's R2 store before auditing all four
@@ -146,3 +171,31 @@ the download. An updated module fails this pinned comparison until its
 independent review and fixture are updated together. This checks hosted
 distribution only. It performs no hosted writes, name registration,
 private receipt exchange or public score submission.
+
+## Verify and repair an entire release across two local stores
+
+From `pkgs/id-explorer` in Fleet, use the approved player directory that
+contains `catalog.json` and `apps/checklist-web.wasm`.
+
+```sh
+ID_OWNED_PLAYER=/path/to/player node --test test/ordered-peer-closure.mjs
+```
+
+The [private exchange test](../test/ordered-peer-closure.mjs) checks the
+compiled Checklist digest before creating an isolated first-party admission.
+It uses the signed namespace fixture and sends individually verified graph
+members and signed upload records between two workerd homes. Small reads
+use the ordered reader. The larger payloads use its underlying bounded batch
+protocol, keeping the guest's scalar answer limit unchanged.
+
+Both R2 directories persist across runtime restarts. With the sender stopped,
+a fresh receiver opens the retained boot members, rechecks the closure and
+replays the exact demo. Removing just the platform file invalidates the
+closure even with its signed hold. The receiver rejects damaged replacement
+bytes, repairs only that member after rejoin and rechecks the original
+evidence. Withdrawing the catalog entry invalidates the proof.
+
+This exercise runs on one machine. The signed namespace ledger, review
+decisions and admission keys remain local test authorities. The private
+Worker has no public route. Hosted distribution and a physical device
+exchange need separate evidence.
