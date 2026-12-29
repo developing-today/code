@@ -72,7 +72,9 @@ fn encode_step_frame(base: u64, step_count: usize, client: u64, seed: u8) -> Res
 }
 
 fn is_lower_hex_64(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 proptest! {

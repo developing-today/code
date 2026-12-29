@@ -31,9 +31,12 @@ fn offline_replay_term_rejects_unknown_kind_unknown_profile_and_wrong_digest_len
             Value::Text("sha1-legacy".to_owned()),
             Value::Bytes(vec![0x11; DIGEST_BYTES]),
         ]);
-        let err_prof = Term::from_value(&unknown_profile)
-            .expect_err("unknown hash profile must be rejected");
-        assert_eq!(err_prof, TermError::UnknownProfile("sha1-legacy".to_owned()));
+        let err_prof =
+            Term::from_value(&unknown_profile).expect_err("unknown hash profile must be rejected");
+        assert_eq!(
+            err_prof,
+            TermError::UnknownProfile("sha1-legacy".to_owned())
+        );
         assert_eq!(err_prof.class(), "unsupported");
 
         for bad_len in [DIGEST_BYTES - 1, DIGEST_BYTES + 1] {

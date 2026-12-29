@@ -256,7 +256,13 @@ fn config_rejects_blank_issuer_or_audience_and_verify_rejects_bad_framing() {
     };
     assert_eq!(verifier.verify("", 100), Err(InvalidWorldCallerContext));
     assert_eq!(verifier.verify("a.b", 100), Err(InvalidWorldCallerContext));
-    assert_eq!(verifier.verify("a.b.c.d", 100), Err(InvalidWorldCallerContext));
+    assert_eq!(
+        verifier.verify("a.b.c.d", 100),
+        Err(InvalidWorldCallerContext)
+    );
     let oversized = "a".repeat(4097);
-    assert_eq!(verifier.verify(&oversized, 100), Err(InvalidWorldCallerContext));
+    assert_eq!(
+        verifier.verify(&oversized, 100),
+        Err(InvalidWorldCallerContext)
+    );
 }

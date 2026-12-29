@@ -106,12 +106,7 @@ fn spec_table_capacity_and_eviction_accounting() {
             ));
         }
         assert_eq!(audit.len(), case.expected_len, "case {}", case.name);
-        assert_eq!(
-            audit.evicted(),
-            case.expected_evicted,
-            "case {}",
-            case.name
-        );
+        assert_eq!(audit.evicted(), case.expected_evicted, "case {}", case.name);
         let first_seq = audit.entries().next().unwrap().journal_seq;
         assert_eq!(first_seq, case.expected_first_seq, "case {}", case.name);
     }

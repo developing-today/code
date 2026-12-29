@@ -62,18 +62,30 @@ fn map_encoding_sorts_keys_and_rejects_duplicates_or_invalid_keys() -> Result<()
     assert_eq!(encode_canonical(&dup_map), Err(CborError::DuplicateKey));
 
     let bad_key_map = Value::Map(vec![(Value::Bool(true), Value::UInt(1))]);
-    assert_eq!(encode_canonical(&bad_key_map), Err(CborError::InvalidMapKey));
+    assert_eq!(
+        encode_canonical(&bad_key_map),
+        Err(CborError::InvalidMapKey)
+    );
     Ok(())
 }
 
 #[test]
 fn decoder_rejects_non_shortest_indefinite_trailing_and_out_of_order() {
     // Non-shortest UInt(5) encoded with 1-byte argument (0x18 0x05).
-    assert_eq!(decode_canonical(&[0x18, 0x05]), Err(CborError::NonShortestForm));
+    assert_eq!(
+        decode_canonical(&[0x18, 0x05]),
+        Err(CborError::NonShortestForm)
+    );
     // Indefinite-length array (0x9f ... 0xff).
-    assert_eq!(decode_canonical(&[0x9f, 0xff]), Err(CborError::IndefiniteLength));
+    assert_eq!(
+        decode_canonical(&[0x9f, 0xff]),
+        Err(CborError::IndefiniteLength)
+    );
     // Trailing byte after CBOR null (0xf6).
-    assert_eq!(decode_canonical(&[0xf6, 0x00]), Err(CborError::TrailingBytes));
+    assert_eq!(
+        decode_canonical(&[0xf6, 0x00]),
+        Err(CborError::TrailingBytes)
+    );
     // Unsupported float16 (0xf9 ...).
     assert_eq!(
         decode_canonical(&[0xf9, 0x00, 0x00]),
@@ -83,7 +95,10 @@ fn decoder_rejects_non_shortest_indefinite_trailing_and_out_of_order() {
     assert_eq!(decode_canonical(&[]), Err(CborError::UnexpectedEof));
     // Map with out-of-order text keys: {"b": 1, "a": 2}.
     let out_of_order = [0xa2, 0x61, b'b', 0x01, 0x61, b'a', 0x02];
-    assert_eq!(decode_canonical(&out_of_order), Err(CborError::KeysOutOfOrder));
+    assert_eq!(
+        decode_canonical(&out_of_order),
+        Err(CborError::KeysOutOfOrder)
+    );
     // Map with duplicate text keys: {"a": 1, "a": 2}.
     let duplicate = [0xa2, 0x61, b'a', 0x01, 0x61, b'a', 0x02];
     assert_eq!(decode_canonical(&duplicate), Err(CborError::DuplicateKey));

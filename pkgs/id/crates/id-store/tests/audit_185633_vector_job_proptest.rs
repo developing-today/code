@@ -40,25 +40,21 @@ fn pipeline_strategy() -> impl Strategy<Value = PipelineIdentity> {
         prop_oneof![Just("v1.0"), Just("v2.0"), Just("v2.1")],
         prop_oneof![Just("norm-a"), Just("norm-b")],
     )
-        .prop_map(|(provider, model, model_revision, preprocess_revision)| {
-            PipelineIdentity {
+        .prop_map(
+            |(provider, model, model_revision, preprocess_revision)| PipelineIdentity {
                 provider: provider.to_owned(),
                 model: model.to_owned(),
                 model_revision: model_revision.to_owned(),
                 preprocess_revision: preprocess_revision.to_owned(),
-            }
-        })
+            },
+        )
 }
 
 fn id32(byte: u8) -> [u8; 32] {
     [byte; 32]
 }
 
-fn signed_artifact(
-    key: &JobKey,
-    vector_digest: [u8; 32],
-    signer: &str,
-) -> DerivedArtifact {
+fn signed_artifact(key: &JobKey, vector_digest: [u8; 32], signer: &str) -> DerivedArtifact {
     DerivedArtifact {
         content_id: key.content_id,
         source_version: key.source_version,

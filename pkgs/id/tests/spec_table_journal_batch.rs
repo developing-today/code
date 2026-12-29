@@ -41,7 +41,12 @@ fn spec_table_validate_public_key_rejects_weak_and_invalid_keys() {
     for (name, key) in weak_cases {
         let err = validate_ed25519_public_key(key, "witness_key").unwrap_err();
         assert!(
-            matches!(err, JournalError::WeakKey { field: "witness_key" }),
+            matches!(
+                err,
+                JournalError::WeakKey {
+                    field: "witness_key"
+                }
+            ),
             "case {name}: got {err:?}"
         );
     }

@@ -109,7 +109,8 @@ fn observations_from_selected_response_fails_closed_on_mismatches() {
     let over_limit = sample_request(&["first"], 1, 786_433);
     let one_outcome = vec![ordered[0].clone()];
     assert!(
-        observations_from_selected_response(&over_limit, &one_outcome, &live, &empty_saved).is_err()
+        observations_from_selected_response(&over_limit, &one_outcome, &live, &empty_saved)
+            .is_err()
     );
 }
 

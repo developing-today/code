@@ -213,16 +213,32 @@ fn admission_lock_bounds_cycles_and_tag_powers() {
         assert_eq!(Verb::from_name(verb.name()), Some(verb));
         assert!(!verb.scope().is_empty());
     }
-    for name in ["join", "chat", "input", "delegate", "history", "builder", "moderator"] {
+    for name in [
+        "join",
+        "chat",
+        "input",
+        "delegate",
+        "history",
+        "builder",
+        "moderator",
+    ] {
         assert!(scope_by_name(name).is_some());
     }
     assert!(scope_by_name("bogus").is_none());
 
     // Empty AllOf / AnyOf decision traces.
-    let empty_all = evaluate(&LockExpr::AllOf(vec![]), &AdmissionFacts::default(), &NoLocks);
+    let empty_all = evaluate(
+        &LockExpr::AllOf(vec![]),
+        &AdmissionFacts::default(),
+        &NoLocks,
+    );
     assert!(empty_all.admitted);
     assert_eq!(empty_all.deciding, None);
-    let empty_any = evaluate(&LockExpr::AnyOf(vec![]), &AdmissionFacts::default(), &NoLocks);
+    let empty_any = evaluate(
+        &LockExpr::AnyOf(vec![]),
+        &AdmissionFacts::default(),
+        &NoLocks,
+    );
     assert!(!empty_any.admitted);
     assert_eq!(empty_any.deciding, None);
 
