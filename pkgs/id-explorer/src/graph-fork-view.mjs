@@ -348,7 +348,7 @@ export function mountForkView(root, host) {
         action(pinned ? "Open pinned" : "Open ranked", () => open(selected.target)), info);
       }
       if (childIds.length && host.query && host.resolve && host.remember)
-        decisions.append(line(action("Follow ranked", () => choose({ query: host.query }))));
+        decisions.append(line(action("Follow ranked", event => event.isTrusted && choose({ query: host.query }))));
     };
     async function choose(options) {
       const result = await host.resolve(id, options);
@@ -398,7 +398,7 @@ export function mountForkView(root, host) {
     for (const child of children) {
       const { target, nominated } = child.signed.event.data;
       const { node, controls } = branch(target, nominated ? "Candidate" : "Personal");
-      if (host.resolve && host.remember) controls.append(action("Pin " + short(target), () => choose({ pin: target })));
+      if (host.resolve && host.remember) controls.append(action("Pin " + short(target), event => event.isTrusted && choose({ pin: target })));
       lineage.append(node);
     }
     side.append(lineage);
@@ -466,7 +466,8 @@ export function mountForkView(root, host) {
       nominate.type = "checkbox";
       nominate.disabled = classification !== "public";
       label.append(nominate, " Nominate as a public candidate");
-      const save = action("Publish " + operation, async () => {
+      const save = action("Publish " + operation, async event => {
+        if (!event.isTrusted) return;
         check(live() && (!nominate.checked || classification === "public"));
         const data = { ...details, target, classification, nominated: nominate.checked };
         const record = await guard(() => host.commit({ operation, data, output }));
