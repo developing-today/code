@@ -1,10 +1,14 @@
 # id-midway-kit
 
 The save, replay and result plumbing that seeded one-seat Midway games share.
-It is pure Roc: it reads no clock, file or host. Its dependencies are
-[id-json](../id-json/README.md) for string escaping and the pure
-[roc-world helpers](../../examples/roc-world/package.roc) for canonical
-integer parsing and JSON replay.
+It is pure Roc: it reads no clock, file or host. [`package.roc`](package.roc) exports five modules ([`Tape.roc`](Tape.roc),
+[`Record.roc`](Record.roc), [`Inspect.roc`](Inspect.roc),
+[`CommandLog.roc`](CommandLog.roc), and [`HistorySave.roc`](HistorySave.roc)).
+Its dependencies are [id-json](../id-json/README.md) (`json: "../id-json/package.roc"`)
+for string escaping and the pure
+[roc-world helpers](../../examples/roc-world/package.roc)
+(`lib: "../../examples/roc-world/package.roc"`) for canonical integer parsing
+and JSON replay.
 
 ```roc
 import kit.Tape
@@ -91,8 +95,6 @@ string via `id-json`.
 - **`Inspect` only (70):** 70 additional Midway games importing `id-midway-kit`
   solely for `Inspect.stdio` in `stdio/main.roc`.
 
-The consumer tests are in [tests/Consumer.roc](tests/Consumer.roc); run them
-with `roc test packages/id-midway-kit/tests/package.roc`.
 
 ## Inspect
 
@@ -184,6 +186,16 @@ cues of the last frame:
 snapshot = |model| HistorySave.with_list(snapshot_body(model), "audio_cues", model.cues)
 restore = |text| HistorySave.keep_list(text, "audio_cues", restore_body(text), |m| m.cues, |m, cues| { ..m, cues }, snapshot)
 ```
+
+## Testing
+
+Run with the repository-pinned Roc compiler from the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-midway-kit/tests/package.roc
+```
+
+The [package manifest](package.roc) has 0 inline `expect` checks across its 5 library modules, and the [consumer test manifest](tests/package.roc) (`kit: "../package.roc"`) exposes [`tests/Consumer.roc`](tests/Consumer.roc) (33 `expect`s).
 
 ## Scheduled Checks & Fleet Registry
 

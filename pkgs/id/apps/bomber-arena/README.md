@@ -18,6 +18,19 @@ Each broken block earns 10 points; catching the rival adds a level-scaled bonus 
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `wasm_bundle = "web/bomber-arena-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !(paused(m)), 250)`, subscribing to `time.tick:250` after the first queued step, bomb or wait while `m.phase == "in_progress"` and not paused (44 inline `expect` checks in `game/Game.roc`).
+- **Host capability subscription (`wants`):** `game/Game.roc:622-623` calls `RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !(paused(m)), 250)`, subscribing to `time.tick:250` after the first queued step, bomb or wait while `m.phase == "in_progress"` and not paused (44 inline `expect` checks in `game/Game.roc`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+- **Host ABI & platform contracts:**
+  - `program/main.roc`: binds `Game.program` against [`roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  - `web/main.roc`: binds `Game.program` against [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
+  - `stdio/main.roc`: binds `Inspect.stdio(Game.program)` via `id-midway-kit` against [`roc-stdio/README.md`](../../examples/roc-stdio/README.md)
 
-Build each target from `pkgs/id` using `bash apps/bomber-arena/program/build.sh`, `bash apps/bomber-arena/web/build.sh`, and `bash apps/bomber-arena/stdio/build.sh`.
+Verify and build each target from the repository root inside `nix develop ./pkgs/id`:
+
+```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/bomber-arena/game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/bomber-arena/game/main.roc
+python3 pkgs/id/scripts/roc_app_census.py --check --app bomber-arena
+nix develop ./pkgs/id --command bash pkgs/id/apps/bomber-arena/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/bomber-arena/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/bomber-arena/stdio/build.sh
+```

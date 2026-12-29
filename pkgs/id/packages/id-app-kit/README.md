@@ -86,7 +86,7 @@ and submit button from the `input` object and send `set` followed by a
 space and the new text. The numeric limit counts UTF-8 bytes of the value.
 Still validate the command and the value in the update loop.
 
-Run `roc test tests/package.roc` with the pinned compiler. The
+Run `roc test pkgs/id/packages/id-app-kit/package.roc` and `roc test pkgs/id/packages/id-app-kit/tests/package.roc` from the repository root (or `roc test package.roc` and `roc test tests/package.roc` from `pkgs/id/packages/id-app-kit`) with the pinned compiler. The
 [consumer suite](tests/package.roc) runs `Consumer` and `CampaignSave0110z`, which checks save, undo and score text across all
 four campaign statuses.
 
@@ -159,7 +159,7 @@ Each module in [`package.roc`](package.roc) (`[Campaign, Commands, Panel, Settin
   - `ScoreOffer : { app_id : Str, metric : Str, cohort : Str, score : U64 }`
   - `ScorePlan : [Pending, PrivateOnly, Offer(ScoreOffer)]`
 
-Inline `expect`s live in [`Commands.roc`](Commands.roc) (30), [`Panel.roc`](Panel.roc) (2), [`RunEnvelope.roc`](RunEnvelope.roc) (9), and [`Settings.roc`](Settings.roc) (2). The consumer package [`tests/package.roc`](tests/package.roc) mounts `kit: "../package.roc"` and `lib: "../../../examples/roc-world/package.roc"` and runs [`tests/Consumer.roc`](tests/Consumer.roc) (90 `expect`s) and [`tests/CampaignSave0110z.roc`](tests/CampaignSave0110z.roc) (3 `expect`s).
+[`package.roc`](package.roc) depends on [`../id-foundation/package.roc`](../id-foundation/package.roc) and [`../../examples/roc-world/package.roc`](../../examples/roc-world/package.roc), and carries 43 inline `expect` assertions across [`Commands.roc`](Commands.roc) (30), [`RunEnvelope.roc`](RunEnvelope.roc) (9), [`Panel.roc`](Panel.roc) (2), [`Settings.roc`](Settings.roc) (2), and [`Campaign.roc`](Campaign.roc) (0). The consumer package [`tests/package.roc`](tests/package.roc) mounts `kit: "../package.roc"` and `lib: "../../../examples/roc-world/package.roc"` and runs 93 `expect` assertions across [`tests/Consumer.roc`](tests/Consumer.roc) (90) and [`tests/CampaignSave0110z.roc`](tests/CampaignSave0110z.roc) (3) (136 total across package and consumer suites).
 
 ## Scheduled CI & Fleet Registry
 

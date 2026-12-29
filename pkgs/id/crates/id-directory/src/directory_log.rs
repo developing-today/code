@@ -240,7 +240,9 @@ pub fn load(text: &str) -> Loaded {
             continue;
         }
         let number = index + 1;
-        match serde_json::from_str::<LogRecord>(line) {
+        match id_core::json_unique::from_slice_without_duplicate_keys::<LogRecord>(
+            line.as_bytes(),
+        ) {
             Ok(record) => {
                 if let Err(error) = loaded.log.insert(record) {
                     loaded.skipped.push(Skipped {

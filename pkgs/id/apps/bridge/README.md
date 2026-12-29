@@ -27,9 +27,13 @@ Run unit tests and host builds from the repository root inside the pinned `pkgs/
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/bridge/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/bridge/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/bridge/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/bridge/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/bridge/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/bridge/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/bridge/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app bridge
 ```
 
 - `core/App.roc` contains 24 inline `expect` tests executed via `core/main.roc`.
@@ -39,7 +43,10 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/bridge/stdio/build.sh
 
 ## Host ABI & Platform Contracts
 
-- **`roc-world` ABI & WANTS:** `core/App.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) with `wants = |_m| "{}"` (`core/App.roc:740`), conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md). [`program/main.roc`](program/main.roc) and [`web/main.roc`](web/main.roc) bind `App.program`; [`stdio/main.roc`](stdio/main.roc) binds `App.stdio_program`.
+- **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`App.program`, [`core/App.roc`](core/App.roc) lines 46–56) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`App.program`, bundle `web/bridge-web.wasm`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`App.stdio_program`, [`core/App.roc`](core/App.roc) lines 57–62) targeting the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **`roc-world` ABI & WANTS:** [`core/App.roc`](core/App.roc) (lines 739–740) implements `wants = |_m| "{}"`, matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (lines 22–23) and conforming to the [`roc-world` capability protocol](../../examples/roc-world/ABI.md#capability-protocol) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Public `records` JSON (`core/App.roc`):** Always emits 22 fields: `game` (`"bridge"`), `hand`, `hand_counts`, `deck_commitment`, `auction_calls`, `contract`, `doubled`, `auction_closed`, `declarer`, `play_turn`, `hand_complete`, `trick_cards`, `trick_players`, `played_cards`, `played_players`, `tricks_taken`, `dummy_visible`, `score_ns`, `score_ew`, `cpu`, `vulnerability`, and `tricks_needed`. Once `hand_complete` is true, appends `revealed_deck` and `reveal_commitment_valid`.
 - **Snapshot & restore (`core/App.roc`):** `snapshot` emits JSON with `v` (`"BRIDGE2"`), `seed`, `hand_no`, `viewer`, `cpu`, `score_ns`, `score_ew`, `auction_calls`, `play_calls`, and optional `notice` (for allowlisted viewer/help/quit/CPU/hint/error notices). `restore` accepts `"BRIDGE2"`, `"BRIDGE1"`, or a legacy numeric seed (up to 12 digits), validates `seed < 1000000007` and `1 <= hand_no <= 10000`, and falls back to `init(0)` on invalid input or replay failure.
 
@@ -50,4 +57,4 @@ Nightly CI runs `roc test` on [`program/main.roc`](program/main.roc) inside the
 `board-games` job (scheduled daily at `17 7 * * *` UTC plus `workflow_dispatch`,
 `timeout-minutes: 60`; tracked in
 [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
-Local Wasm builds use [`program/build.sh`](program/build.sh).
+Local Wasm builds use [`program/build.sh`](program/build.sh). Repository-wide `pkgs/id` checks run in [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml), and flat `r3` producer patch handoffs follow [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

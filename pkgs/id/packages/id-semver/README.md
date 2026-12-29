@@ -200,6 +200,18 @@ excluded }`).
   `excluding_any(range, candidates)` (returns excluded candidates in
   input order).
 
+## Testing
+
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-semver/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-semver/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Semver, VersionRange]` with zero package dependencies and `92` inline `expect` assertions (`62` in [Semver.roc](Semver.roc) and `30` in [VersionRange.roc](VersionRange.roc)).
+- [tests/package.roc](tests/package.roc) imports this package via the `semver` alias (`package [Consumer, RangeConsumer, SemverBoundary1533z, SemverRange0629z, VersionRange1820z] { semver: "../package.roc" }`) and runs `151` consumer `expect` assertions (`22` in [tests/Consumer.roc](tests/Consumer.roc), `92` in [tests/RangeConsumer.roc](tests/RangeConsumer.roc), `5` in [tests/SemverBoundary1533z.roc](tests/SemverBoundary1533z.roc), `6` in [tests/SemverRange0629z.roc](tests/SemverRange0629z.roc), and `26` in [tests/VersionRange1820z.roc](tests/VersionRange1820z.roc)) — `243` total across package and consumer tests.
+
 ## Scheduled CI & Fleet Registry
 
 Recurring `pkgs/id` verification schedules are tracked in the repository
