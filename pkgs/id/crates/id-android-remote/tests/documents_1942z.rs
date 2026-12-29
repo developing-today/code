@@ -55,7 +55,10 @@ fn documents_page_filters_unsendable_names_and_caps_page_size() -> Result<()> {
     });
     let page = documents_page(&reply, Some(" docs/ "))?;
     assert_eq!(page.prefix.as_deref(), Some("docs/"));
-    assert_eq!(page.names, vec!["intro.md".to_owned(), "guide.txt".to_owned()]);
+    assert_eq!(
+        page.names,
+        vec!["intro.md".to_owned(), "guide.txt".to_owned()]
+    );
     assert_eq!(page.hidden, 3);
     assert_eq!(page.next_after.as_deref(), Some("guide.txt"));
 

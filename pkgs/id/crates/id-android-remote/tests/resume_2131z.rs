@@ -44,7 +44,9 @@ fn backoff_schedule_and_session_drop_classification() -> Result<()> {
 
     // Non-transport errors (host refusals, schema mismatches) are never resumable.
     assert!(!is_session_drop(&anyhow!("world host refused the session")));
-    assert!(!is_session_drop(&anyhow!("bad frame").context("contract check")));
+    assert!(!is_session_drop(
+        &anyhow!("bad frame").context("contract check")
+    ));
     Ok(())
 }
 
@@ -98,12 +100,7 @@ async fn resume_exhaustion_and_empty_budget_return_typed_errors() -> Result<()> 
         );
     }
 
-    let empty = resume_with_backoff::<(), _, _>(
-        &[],
-        |_| {},
-        |_| async { Ok(()) },
-    )
-    .await;
+    let empty = resume_with_backoff::<(), _, _>(&[], |_| {}, |_| async { Ok(()) }).await;
     assert_eq!(
         empty,
         Err(ResumeExhausted {
