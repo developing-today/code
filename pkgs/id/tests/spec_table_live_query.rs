@@ -27,7 +27,7 @@ use id_core::graph::live_query::{
 };
 use id_core::graph::live_sub::{HostConfig, LiveSubHost};
 use id_core::graph::query::{
-    DisclosureProfile, GraphReadPolicy, Query, Snapshot, StoredAssertion, TermPattern,
+    DisclosureProfile, GraphReadPolicy, Profile, Query, Snapshot, StoredAssertion, TermPattern,
     TriplePattern, Variable,
 };
 use id_core::graph::term::{Term, Triple};
@@ -148,7 +148,7 @@ fn query_feed_refresh_row_cap_and_policy_reset_table() {
         assertion(1, g, "a", "tag", "rust"),
         assertion(2, g, "b", "tag", "rust"),
     ]);
-    let out1 = feed.refresh(&snap1, &policy_v1, &mut host).unwrap();
+    let out1 = feed.refresh(&snap1, &policy_v1, &Profile::INITIAL, &mut host).unwrap();
     assert_eq!(out1.asserted, 2);
     assert_eq!(out1.withdrawn, 0);
     assert!(!out1.policy_reset);
@@ -160,7 +160,7 @@ fn query_feed_refresh_row_cap_and_policy_reset_table() {
         assertion(2, g, "b", "tag", "rust"),
         assertion(3, g, "c", "tag", "rust"),
     ]);
-    let err = feed.refresh(&snap_over, &policy_v1, &mut host).unwrap_err();
+    let err = feed.refresh(&snap_over, &policy_v1, &Profile::INITIAL, &mut host).unwrap_err();
     assert_eq!(err, FeedError::TooManyRows { limit: 2 });
     assert_eq!(err.class(), "too_many_rows");
 
@@ -169,6 +169,6 @@ fn query_feed_refresh_row_cap_and_policy_reset_table() {
         allowed: BTreeSet::from([g]),
         authority_gen: 2,
     };
-    let out2 = feed.refresh(&snap1, &policy_v2, &mut host).unwrap();
+    let out2 = feed.refresh(&snap1, &policy_v2, &Profile::INITIAL, &mut host).unwrap();
     assert!(out2.policy_reset);
 }
