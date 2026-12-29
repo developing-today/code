@@ -270,3 +270,37 @@ fn apply_foreign_delete_records_local_signed_audit_trail_on_success() {
     assert!(ev.rationale.contains("mode=co-servers"));
     assert!(ev.rationale.contains("chain_len=2"));
 }
+
+
+// ---- fix-forward r11 content-compare union (published/offline-replay-graph-federated-delete-20261225-173650z-v1) ----
+// Assertions unique to this generation, composed onto the generation
+// already on main; main's items above are untouched. Provenance:
+// run-2026-12-22-aggregate/compare_cc_r11.json + analyze_cc_r11.json.
+
+#[test]
+fn off_mode_refuses_all_foreign_deletes_without_mutating_local_state_cc11() {
+    assert_eq!(FederatedDeleteMode::default(), FederatedDeleteMode::Off);
+    let foreign = ForeignDelete {
+        origin_server: pk(3),
+        chain: build_origin_chain(OBJECT, 1),
+    };
+
+    assert_eq!(
+        validate_foreign_delete(&OBJECT, &FederatedDeleteMode::Off, &authorities(), &foreign),
+        Err(FederatedDeleteRefusal::FederationOff)
+    );
+
+    let mut local = DeletionStateMachine::new(OBJECT);
+    let err = apply_foreign_delete(
+        &mut local,
+        "local-node",
+        &FederatedDeleteMode::Off,
+        &authorities(),
+        &foreign,
+        &key(5),
+    )
+    .expect_err("Off mode must refuse foreign delete");
+    assert_eq!(err, FederatedDeleteRefusal::FederationOff);
+    assert_eq!(local.state(), DeletionState::Live);
+    assert!(local.evidence().is_empty());
+}
