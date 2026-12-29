@@ -17,30 +17,30 @@
 Comparing **Dioxus `0.7` / `0.8`** (`Subsecond` binary hot-patching, `WASM-Split`, and the `Blitz` native HTML/CSS renderer) against **Tauri 2** is not a simple framework rivalry—historically, Dioxus Desktop itself builds on Tauri's `tao` (windowing) and `wry` (system WebView) crates ([Dioxus 0.7 Release Blog](https://dioxuslabs.com/blog/release-070/); [Tauri & Dioxus Architecture Discussion](https://www.reddit.com/r/rust/comments/1hhwfdn/is_tauri_good/)). The real architectural split for `id`, `Launchpad`, and `Super` is threefold:
 
 1. **Dev-Loop Velocity**: Adopting **`Subsecond`** (standalone binary hot-patching via `dx serve`) independently of Dioxus's UI layer.
-2. **Rendering Engine**: System **OS WebView** (`Tauri 2` / `Dioxus Desktop`) vs. **`Blitz`** (a modular Rust HTML/CSS engine built on `Stylo`, `Taffy`, `Parley`, `anyrender`/Vello/Skia, `winit`, and `AccessKit`, with *no* embedded JS runtime) ([DioxusLabs/blitz GitHub](https://github.com/dioxuslabs/blitz)).
+2. **Rendering Engine**: System **OS WebView** (`Tauri 2` / `Dioxus Desktop`) vs. **`Blitz`** (a modular Rust HTML/CSS engine built on `Stylo`, `Taffy`, `Parley`, `anyrender`/Vello/Skia, `winit`, and `AccessKit`, with _no_ embedded JS runtime) ([DioxusLabs/blitz GitHub](https://github.com/dioxuslabs/blitz)).
 3. **Rich-Text & Mobile Readiness**: Supporting complex JS-ecosystem editors (ProseMirror / Tiptap) and production Android/iOS packaging (IME, accessibility, 16 KB `.so` alignment, APK footprint).
 
 ## Head-to-Head Architecture & Capability Matrix
 
-| Dimension | `Dioxus 0.7/0.8` (WebView Mode) | `Dioxus Native` (`Blitz` + `wgpu`/`Vello`) | `Tauri 2` (OS WebView + Rust Core) |
-| :--- | :--- | :--- | :--- |
-| **Rendering Stack** | OS WebView (`wry` / `tao`) driven by Rust VirtualDom | `Stylo` (CSS) + `Taffy` (layout) + `Parley` (text) + `anyrender` (Vello/Skia/CPU) | OS WebView (`WebView2`, `WKWebView`, `WebKit2GTK`, Android WebView) |
-| **JavaScript / ProseMirror** | Supported via JS interop, though Rust-first ergonomics | **No built-in JS engine** (HTML/CSS + Rust events only) | First-class native JS/TS frontend (ProseMirror, CodeMirror, xterm.js) |
-| **Hot-Reloading** | **`Subsecond`** binary hot-patching (Web/Desktop/Mobile) | **`Subsecond`** binary hot-patching | Frontend Vite/HMR instant; Rust core requires full recompile/restart |
-| **Desktop Footprint** | Small binary + OS WebView RSS | ~12 MB stripped macOS binary (demo); ~60–100 MB RAM with 4K GPU buffers | ~2–10 MB installer; OS WebView process RSS varies by platform |
-| **Mobile (Android/iOS)** | Supported via `dx` CLI | Beta (`winit` + Android builds in repo) | Mature Android/iOS targets + plugin & capability ACL ecosystem |
-| **Accessibility & IME** | Inherited from OS WebView | `AccessKit` + `winit` (evolving; beta gaps remain) | Inherited from OS WebView (mature IME, screen readers, spellcheck) |
+| Dimension                    | `Dioxus 0.7/0.8` (WebView Mode)                          | `Dioxus Native` (`Blitz` + `wgpu`/`Vello`)                                        | `Tauri 2` (OS WebView + Rust Core)                                    |
+| :--------------------------- | :------------------------------------------------------- | :-------------------------------------------------------------------------------- | :-------------------------------------------------------------------- |
+| **Rendering Stack**          | OS WebView (`wry` / `tao`) driven by Rust VirtualDom     | `Stylo` (CSS) + `Taffy` (layout) + `Parley` (text) + `anyrender` (Vello/Skia/CPU) | OS WebView (`WebView2`, `WKWebView`, `WebKit2GTK`, Android WebView)   |
+| **JavaScript / ProseMirror** | Supported via JS interop, though Rust-first ergonomics   | **No built-in JS engine** (HTML/CSS + Rust events only)                           | First-class native JS/TS frontend (ProseMirror, CodeMirror, xterm.js) |
+| **Hot-Reloading**            | **`Subsecond`** binary hot-patching (Web/Desktop/Mobile) | **`Subsecond`** binary hot-patching                                               | Frontend Vite/HMR instant; Rust core requires full recompile/restart  |
+| **Desktop Footprint**        | Small binary + OS WebView RSS                            | ~12 MB stripped macOS binary (demo); ~60–100 MB RAM with 4K GPU buffers           | ~2–10 MB installer; OS WebView process RSS varies by platform         |
+| **Mobile (Android/iOS)**     | Supported via `dx` CLI                                   | Beta (`winit` + Android builds in repo)                                           | Mature Android/iOS targets + plugin & capability ACL ecosystem        |
+| **Accessibility & IME**      | Inherited from OS WebView                                | `AccessKit` + `winit` (evolving; beta gaps remain)                                | Inherited from OS WebView (mature IME, screen readers, spellcheck)    |
 
 ## Deep Answers to `r2` Open Questions
 
 ### 1. Standalone `Subsecond` Hot-Patching Outside Dioxus
 
-**Yes.** Dioxus `0.7` explicitly engineered **`Subsecond`** to work across Web (Wasm), Desktop (macOS, Linux, Windows), and mobile (iOS, Android) *and* to be usable outside the Dioxus UI framework (for example, in Bevy or standalone Rust web/game hosts driven by `dx serve`) ([Dioxus 0.7 Release Blog](https://dioxuslabs.com/blog/release-070/); [Dioxus v0.7.0 Release Notes](https://newreleases.io/project/github/DioxusLabs/dioxus/release/v0.7.0)). That means `Launchpad` and `Roc Arcade` Rust hosts can adopt `Subsecond` for sub-second function-body patching during development without migrating UI stacks away from Tauri 2, Bevy, or SDL3.
+**Yes.** Dioxus `0.7` explicitly engineered **`Subsecond`** to work across Web (Wasm), Desktop (macOS, Linux, Windows), and mobile (iOS, Android) _and_ to be usable outside the Dioxus UI framework (for example, in Bevy or standalone Rust web/game hosts driven by `dx serve`) ([Dioxus 0.7 Release Blog](https://dioxuslabs.com/blog/release-070/); [Dioxus v0.7.0 Release Notes](https://newreleases.io/project/github/DioxusLabs/dioxus/release/v0.7.0)). That means `Launchpad` and `Roc Arcade` Rust hosts can adopt `Subsecond` for sub-second function-body patching during development without migrating UI stacks away from Tauri 2, Bevy, or SDL3.
 
 ### 2. Android APK Size & Mobile Packaging (`Dioxus` vs. `Tauri 2`)
 
 - **Shared WebView Advantage**: Both `Tauri 2` and `Dioxus` (WebView mode) avoid bundling Chromium (unlike Electron's ~100–130 MB+), delegating rendering to Android System WebView ([Building Desktop Apps With deno desktop — 2026 Comparison](https://blog.openreplay.com/build-desktop-apps-deno-desktop/)).
-- **WASM-Split Context**: `WASM-Split` primarily shrinks *browser* initial download payloads by lazy-loading route chunks in Web builds; on native Android APKs, the Rust core compiles to native `aarch64`/`armv7` `.so` libraries rather than Wasm, so APK size is governed by stripped native Rust symbols, `rustls`/crypto/sync crates, and bundled JS/CSS assets—making `Tauri 2` and `Dioxus` WebView APKs broadly comparable (typically single-digit to low-double-digit MB per ABI), while `Blitz` adds `Stylo` + `Vello`/`wgpu` native code (~12 MB stripped on macOS per Blitz's author slides) ([Blitz Web Engines Hackfest Slides](https://webengineshackfest.org/2024/slides/blitz_a_truly_modular_hackable_web_renderer_by_nico_burns.pdf)).
+- **WASM-Split Context**: `WASM-Split` primarily shrinks _browser_ initial download payloads by lazy-loading route chunks in Web builds; on native Android APKs, the Rust core compiles to native `aarch64`/`armv7` `.so` libraries rather than Wasm, so APK size is governed by stripped native Rust symbols, `rustls`/crypto/sync crates, and bundled JS/CSS assets—making `Tauri 2` and `Dioxus` WebView APKs broadly comparable (typically single-digit to low-double-digit MB per ABI), while `Blitz` adds `Stylo` + `Vello`/`wgpu` native code (~12 MB stripped on macOS per Blitz's author slides) ([Blitz Web Engines Hackfest Slides](https://webengineshackfest.org/2024/slides/blitz_a_truly_modular_hackable_web_renderer_by_nico_burns.pdf)).
 - **Android 16 KB Page Alignment**: Both stacks compile Rust `.so` binaries that must pass our 16 KB ELF `PT_LOAD` alignment gate for Android 15+ Play Store compliance.
 
 ### 3. `Blitz` CSS, IME & Accessibility Gaps Blocking Rich-Text Editing

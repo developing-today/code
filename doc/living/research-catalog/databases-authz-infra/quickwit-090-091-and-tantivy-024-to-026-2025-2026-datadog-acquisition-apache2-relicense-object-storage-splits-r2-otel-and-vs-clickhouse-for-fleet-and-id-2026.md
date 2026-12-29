@@ -15,6 +15,7 @@ Quickwit (`quickwit-oss/quickwit`) and its underlying pure-Rust full-text search
 3. **Active Tantivy Library Cadence (`0.24.1` → `0.25.0` → `0.26.1`)**: Unlike Quickwit server's slower community cadence, Tantivy shipped continuously through May 2026 ([Tantivy Releases](https://github.com/quickwit-oss/tantivy/releases)), moving to **Rust Edition 2024** (`0.25.0`), replacing `TantivyDocument` with `CompactDoc`, fixing >4 GB multivalued column merges (`u32` → `usize` bitpacker), adding Apache DataSketches HLL (`lg_k=11`) and Java-compatible `sketches-ddsketch`, and fixing `vint`/segment-sorting integer overflows.
 
 For `developing-today/code`, the split between **Tantivy (library)** and **Quickwit (distributed server)** is the decisive architectural takeaway:
+
 - **Tantivy (`>= 0.26.1` + `GHSA-7pph-m7rw-cqhv` columnar dictionary guard)** is a strong, MIT-licensed, pure-Rust embedded full-text engine candidate for local-first `id` search.
 - **Quickwit (`>= 0.9.3` mandatory floor)** is a compelling stateless, object-storage-native (Cloudflare R2 / S3) OpenTelemetry log/trace store for `fleet` on Talos Kubernetes—**only** for append-only immutable telemetry and with eyes open to Datadog-driven upstream cadence and ClickHouse overlap.
 
@@ -36,12 +37,12 @@ Quickwit decouples compute from storage completely, avoiding the local-SSD shard
 
 Any `fleet` or `id` deployment evaluating Quickwit or Tantivy must enforce the following verified 2026 security floor ([Quickwit Releases](https://github.com/quickwit-oss/quickwit/releases)):
 
-| Release | Date | Advisory / CVE | Impact & Mitigation |
-| :--- | :--- | :--- | :--- |
-| Quickwit `v0.9.1` | Sep 23, 2026 | `GHSA-55pj-w5q5-r3m6` | Unbounded trace search resource usage (`0.5.0`–`0.9.0`); `0.9.1` bounds trace search resource limits. |
-| Quickwit `v0.9.2` | Oct 16, 2026 | `GHSA-g85h-2988-4cv8` | Kafka client params could execute commands or load libraries (`0.4.0`–`0.9.1`); disables automatic `kinit` for `GSSAPI` unless `QW_KAFKA_KINIT_CMD` is explicitly set. |
-| Quickwit `v0.9.2` (Tantivy) | Oct 16, 2026 | `GHSA-7pph-m7rw-cqhv` | Oversized columnar dictionaries during Tantivy segment merges; `0.9.2` rejects oversized dictionaries. |
-| Quickwit `v0.9.3` | Oct 22, 2026 | `RUSTSEC-2026-0381`, `-0382`, `-0383` | Rejects TLS chains through compromised **emSign** intermediates; removes `emSign ECC Root CA - G3` from bundled root store. |
+| Release                     | Date         | Advisory / CVE                        | Impact & Mitigation                                                                                                                                                    |
+| :-------------------------- | :----------- | :------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Quickwit `v0.9.1`           | Sep 23, 2026 | `GHSA-55pj-w5q5-r3m6`                 | Unbounded trace search resource usage (`0.5.0`–`0.9.0`); `0.9.1` bounds trace search resource limits.                                                                  |
+| Quickwit `v0.9.2`           | Oct 16, 2026 | `GHSA-g85h-2988-4cv8`                 | Kafka client params could execute commands or load libraries (`0.4.0`–`0.9.1`); disables automatic `kinit` for `GSSAPI` unless `QW_KAFKA_KINIT_CMD` is explicitly set. |
+| Quickwit `v0.9.2` (Tantivy) | Oct 16, 2026 | `GHSA-7pph-m7rw-cqhv`                 | Oversized columnar dictionaries during Tantivy segment merges; `0.9.2` rejects oversized dictionaries.                                                                 |
+| Quickwit `v0.9.3`           | Oct 22, 2026 | `RUSTSEC-2026-0381`, `-0382`, `-0383` | Rejects TLS chains through compromised **emSign** intermediates; removes `emSign ECC Root CA - G3` from bundled root store.                                            |
 
 ---
 
@@ -63,16 +64,17 @@ Verified directly from [quickwit-oss/tantivy/releases](https://github.com/quickw
 
 ## Comparison: Quickwit `0.9.3` vs. ClickHouse `26.x` vs. Grafana Loki vs. Embedded Tantivy
 
-| Dimension | Quickwit `0.9.3` | ClickHouse `25.8`–`26.12` | Grafana Loki | Embedded Tantivy `0.26.1` |
-| :--- | :--- | :--- | :--- | :--- |
-| Primary engine | Rust + Tantivy inverted/columnar splits | C++ MergeTree columnar + Iceberg/Vortex | Go chunked log streams + label index | Pure-Rust embedded library (MIT) |
-| Storage model | Stateless over S3/R2 immutable splits | Local SSD or SharedMergeTree (commercial) / S3 | Object storage chunks + minimal index | Local mmap / custom `Directory` trait |
-| Full-text log search | **First-class** (inverted index + BM25) | Token/bloom/inverted indexes (secondary) | Regex scan over chunks (no full inverted index) | **First-class** (in-process, zero network) |
-| Mutable docs / updates | **Unsupported** (append-only `_bulk` create) | ReplacingMergeTree / lightweight mutations | Unsupported (append-only logs) | Supported (delete + re-index segment) |
-| License & governance | Apache-2.0; Datadog-stewarded (slow server cadence) | Apache-2.0 core (SharedMergeTree non-FOSS) | AGPLv3 | MIT; active community + Datadog/ParadeDB |
-| Best fit in `developing-today/code` | Optional `fleet` OTel logs/traces on R2 | Primary analytical/metrics/OLAP store | Skip if Quickwit or ClickHouse is deployed | Embedded full-text search inside `id` |
+| Dimension                           | Quickwit `0.9.3`                                    | ClickHouse `25.8`–`26.12`                      | Grafana Loki                                    | Embedded Tantivy `0.26.1`                  |
+| :---------------------------------- | :-------------------------------------------------- | :--------------------------------------------- | :---------------------------------------------- | :----------------------------------------- |
+| Primary engine                      | Rust + Tantivy inverted/columnar splits             | C++ MergeTree columnar + Iceberg/Vortex        | Go chunked log streams + label index            | Pure-Rust embedded library (MIT)           |
+| Storage model                       | Stateless over S3/R2 immutable splits               | Local SSD or SharedMergeTree (commercial) / S3 | Object storage chunks + minimal index           | Local mmap / custom `Directory` trait      |
+| Full-text log search                | **First-class** (inverted index + BM25)             | Token/bloom/inverted indexes (secondary)       | Regex scan over chunks (no full inverted index) | **First-class** (in-process, zero network) |
+| Mutable docs / updates              | **Unsupported** (append-only `_bulk` create)        | ReplacingMergeTree / lightweight mutations     | Unsupported (append-only logs)                  | Supported (delete + re-index segment)      |
+| License & governance                | Apache-2.0; Datadog-stewarded (slow server cadence) | Apache-2.0 core (SharedMergeTree non-FOSS)     | AGPLv3                                          | MIT; active community + Datadog/ParadeDB   |
+| Best fit in `developing-today/code` | Optional `fleet` OTel logs/traces on R2             | Primary analytical/metrics/OLAP store          | Skip if Quickwit or ClickHouse is deployed      | Embedded full-text search inside `id`      |
 
 Distinction between verified facts and vendor claims:
+
 - **Verified facts**: Jan 2025 Datadog acquisition & Apache-2.0 relicense, `0.9.0`–`0.9.3` release dates and advisories (`GHSA-55pj-w5q5-r3m6`, `GHSA-g85h-2988-4cv8`, `GHSA-7pph-m7rw-cqhv`, `RUSTSEC-2026-0381..0383`), Ingest V2 default, prototype-only status of Parquet/DataFusion in `0.9.0`, and Tantivy `0.24.1`–`0.26.1` changelog items.
 - **Vendor-reported scale claims**: Binance running a 100 PB log service indexing 1.6 PB/day and Mezmo running multi-petabyte production logs on Quickwit are reported by Quickwit's founders ([blog](https://quickwit.io/blog/quickwit-joins-datadog)); independent third-party reproductions at that scale are not published.
 

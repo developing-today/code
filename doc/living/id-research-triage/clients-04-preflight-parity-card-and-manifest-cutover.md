@@ -10,17 +10,17 @@
 
 ## 1. Entry Accounting Table (1 Entry)
 
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0683` | 3 | **Deduped -> `#27653` (secondary `#23081`, `#21464`, `#21467`); backfill `idea-inventory.toml`** | Umbrella issue `#27653` already tracks `IDEA-0683..IDEA-0687` including browser Parity Card UX, `id world preflight`, and `notes-wall` inline `app.toml` cutover; `#23081` also covers symmetric client pre-flight and Parity Card UX. `idea-inventory.toml` still lists `status = "recorded"` with no `issues` link. |
+| Entry ID    | Tier | Disposition                                                                                      | Target Packet / Existing Issue / Reason                                                                                                                                                                                                                                                                               |
+| ----------- | ---- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IDEA-0683` | 3    | **Deduped -> `#27653` (secondary `#23081`, `#21464`, `#21467`); backfill `idea-inventory.toml`** | Umbrella issue `#27653` already tracks `IDEA-0683..IDEA-0687` including browser Parity Card UX, `id world preflight`, and `notes-wall` inline `app.toml` cutover; `#23081` also covers symmetric client pre-flight and Parity Card UX. `idea-inventory.toml` still lists `status = "recorded"` with no `issues` link. |
 
 ## 2. Dedupe & Link-Backfill Record
 
 ### Entry `IDEA-0683`: Browser pre-flight Parity Card UX, standalone `id world preflight` CLI, and `notes-wall` inline `app.toml` cutover
 
 - **Surviving GitHub issues (do NOT file duplicate)**:
-  - Primary umbrella: `#27653` (*feat(id): implement Pass 4 reflection roadmap (IDEA-0683..IDEA-0687): Parity Card UX, live WorldHub LeaseMap/DRF, blob GC scheduler, handover gossip, and offline IDBUNDLE/2 verifier*)
-  - Overlapping open issues: `#23081` (*symmetric client pre-flight evaluation, four-transport preflight Query API, and Parity Card UX*), `#21464` (*honest platform specialization declarations and 4-transport pre-connect API*), `#21467` (*Platform Conformance Test Kit*)
+  - Primary umbrella: `#27653` (_feat(id): implement Pass 4 reflection roadmap (IDEA-0683..IDEA-0687): Parity Card UX, live WorldHub LeaseMap/DRF, blob GC scheduler, handover gossip, and offline IDBUNDLE/2 verifier_)
+  - Overlapping open issues: `#23081` (_symmetric client pre-flight evaluation, four-transport preflight Query API, and Parity Card UX_), `#21464` (_honest platform specialization declarations and 4-transport pre-connect API_), `#21467` (_Platform Conformance Test Kit_)
 - **Recommended `pkgs/id/book/research/idea-inventory.toml` backfill**:
   - Update `IDEA-0683` from `status = "recorded"` (no `issues`) to `status = "open-issue"` and `issues = [27653, 23081]`.
 - **Grounded source pointers**:

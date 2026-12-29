@@ -33,15 +33,15 @@ For `developing-today/code` (**Threadripper homelab**, **Fleet**, and **Super**)
 
 Harvester turns each bare-metal host into an immutable-ish OS appliance (SL Micro with transactional/elemental-style image swaps) running an opinionated Kubernetes control plane and virtualization stack:
 
-| Layer | `v1.7.1` (Feb 2026) | `v1.8.3` (Dec 2026) | `v1.9.1` GA (Nov 2026) | `v1.10.0-rc6` (Dec 2026, Pre-release) |
-| --- | --- | --- | --- | --- |
-| **Base OS** | SL Micro 6.1 | SL Micro 6.2 | SL Micro 6.2 | SL Micro 6.2 (SELinux labeling fixes `#12326`) |
-| **Kubernetes** | RKE2 `v1.34` | RKE2 `v1.35.10+rke2r1` | RKE2 `v1.36` | RKE2 `v1.36+` (Go `1.26`/`1.27` `#12046`) |
-| **Virtualization** | KubeVirt `v1.6.3` | KubeVirt `v1.7.4` | KubeVirt `v1.8` | KubeVirt `v1.8+` |
-| **Storage Engine** | Longhorn `v1.10.2` | Longhorn `v1.11.3` | Longhorn `v1.12` + LVM CSI GA | Optional Longhorn (`#12129`), 3P CSI Backup (`#10567`) |
-| **SDN / Networking** | Kube-OVN `v1.14.10` | Kube-OVN `v1.15.4` | Kube-OVN `v1.16` | Kube-OVN `v1.17.2` (`#12514`: BGP, VPC Egress, IPv6) |
-| **Image / Disk Import** | CDI `v1.62.0` | CDI `v1.64.0` | CDI `v1.65` | CDI `v1.65+` |
-| **Management Plane** | Embedded Rancher `v2.13.1` | Embedded Rancher `v2.14.3` | Embedded Rancher `v2.15` + `rancher-k3k` (Exp) | K8s Dashboard removed (`#12150`), Harvester MCP |
+| Layer                   | `v1.7.1` (Feb 2026)        | `v1.8.3` (Dec 2026)        | `v1.9.1` GA (Nov 2026)                         | `v1.10.0-rc6` (Dec 2026, Pre-release)                  |
+| ----------------------- | -------------------------- | -------------------------- | ---------------------------------------------- | ------------------------------------------------------ |
+| **Base OS**             | SL Micro 6.1               | SL Micro 6.2               | SL Micro 6.2                                   | SL Micro 6.2 (SELinux labeling fixes `#12326`)         |
+| **Kubernetes**          | RKE2 `v1.34`               | RKE2 `v1.35.10+rke2r1`     | RKE2 `v1.36`                                   | RKE2 `v1.36+` (Go `1.26`/`1.27` `#12046`)              |
+| **Virtualization**      | KubeVirt `v1.6.3`          | KubeVirt `v1.7.4`          | KubeVirt `v1.8`                                | KubeVirt `v1.8+`                                       |
+| **Storage Engine**      | Longhorn `v1.10.2`         | Longhorn `v1.11.3`         | Longhorn `v1.12` + LVM CSI GA                  | Optional Longhorn (`#12129`), 3P CSI Backup (`#10567`) |
+| **SDN / Networking**    | Kube-OVN `v1.14.10`        | Kube-OVN `v1.15.4`         | Kube-OVN `v1.16`                               | Kube-OVN `v1.17.2` (`#12514`: BGP, VPC Egress, IPv6)   |
+| **Image / Disk Import** | CDI `v1.62.0`              | CDI `v1.64.0`              | CDI `v1.65`                                    | CDI `v1.65+`                                           |
+| **Management Plane**    | Embedded Rancher `v2.13.1` | Embedded Rancher `v2.14.3` | Embedded Rancher `v2.15` + `rancher-k3k` (Exp) | K8s Dashboard removed (`#12150`), Harvester MCP        |
 
 ### Key Architectural Shifts
 
@@ -78,14 +78,14 @@ Harvester turns each bare-metal host into an immutable-ish OS appliance (SL Micr
 
 ## 5. Comparison vs. Talos/LINSTOR, XCP-ng 8.3, Proxmox VE 9.x & IncusOS
 
-| Dimension | Harvester `v1.9.1` / `v1.10-rc6` | Talos 1.15/1.16 + KubeVirt + LINSTOR | XCP-ng 8.3 LTS + XOSTOR | Proxmox VE 9.x + PDM 1.0 | IncusOS + LINSTOR |
-| --- | --- | --- | --- | --- | --- |
-| **OS & Immutability** | SL Micro 6.2 (mutable Escape Hatch / SSH possible) | Pure API-driven immutable OS (zero SSH, zero shell) | CentOS/Xen dom0 (mutable Linux) | Debian 13 / kernel 7.0 (mutable) | Immutable A/B image-based OS |
-| **Hypervisor** | KVM via KubeVirt `v1.8` | KVM via KubeVirt `v1.8`–`v1.10` | Xen 4.17 (Type-1) | KVM/QEMU + LXC | KVM/QEMU + LXC |
-| **Default Storage** | Longhorn v1/v2 (optional in `v1.10-rc`) + LVM CSI | LINSTOR + DRBD 9 (kernel datapath, zero busy-poll) | XOSTOR (LINSTOR/DRBD) / QCOW2 | ZFS / Ceph / LVM-thin / LINSTOR | LINSTOR + ZFS |
-| **K8s Native?** | Yes (RKE2 + embedded Rancher + `rancher-k3k`) | Yes (pure upstream K8s, Cozystack option) | No (external K8s CSI plugin) | No (external K8s on VMs) | No (OCI containers + VMs) |
-| **Multi-Tenant AuthZ** | Rancher RBAC + K8s RBAC (2026 AuthZ CVEs fixed) | K8s RBAC + external AuthZ (SpiceDB/OpenFGA) | XO 6 deny-by-default RBAC | PVE ACLs + PDM 1.0 | OpenFGA integration |
-| **ARM64 Support** | Full ISO/Net-install GA (`v1.5+`) | First-class ARM64 | Experimental / x86-first | Unofficial / community ports | First-class ARM64 |
+| Dimension              | Harvester `v1.9.1` / `v1.10-rc6`                   | Talos 1.15/1.16 + KubeVirt + LINSTOR                | XCP-ng 8.3 LTS + XOSTOR         | Proxmox VE 9.x + PDM 1.0         | IncusOS + LINSTOR            |
+| ---------------------- | -------------------------------------------------- | --------------------------------------------------- | ------------------------------- | -------------------------------- | ---------------------------- |
+| **OS & Immutability**  | SL Micro 6.2 (mutable Escape Hatch / SSH possible) | Pure API-driven immutable OS (zero SSH, zero shell) | CentOS/Xen dom0 (mutable Linux) | Debian 13 / kernel 7.0 (mutable) | Immutable A/B image-based OS |
+| **Hypervisor**         | KVM via KubeVirt `v1.8`                            | KVM via KubeVirt `v1.8`–`v1.10`                     | Xen 4.17 (Type-1)               | KVM/QEMU + LXC                   | KVM/QEMU + LXC               |
+| **Default Storage**    | Longhorn v1/v2 (optional in `v1.10-rc`) + LVM CSI  | LINSTOR + DRBD 9 (kernel datapath, zero busy-poll)  | XOSTOR (LINSTOR/DRBD) / QCOW2   | ZFS / Ceph / LVM-thin / LINSTOR  | LINSTOR + ZFS                |
+| **K8s Native?**        | Yes (RKE2 + embedded Rancher + `rancher-k3k`)      | Yes (pure upstream K8s, Cozystack option)           | No (external K8s CSI plugin)    | No (external K8s on VMs)         | No (OCI containers + VMs)    |
+| **Multi-Tenant AuthZ** | Rancher RBAC + K8s RBAC (2026 AuthZ CVEs fixed)    | K8s RBAC + external AuthZ (SpiceDB/OpenFGA)         | XO 6 deny-by-default RBAC       | PVE ACLs + PDM 1.0               | OpenFGA integration          |
+| **ARM64 Support**      | Full ISO/Net-install GA (`v1.5+`)                  | First-class ARM64                                   | Experimental / x86-first        | Unofficial / community ports     | First-class ARM64            |
 
 ## 6. Relevance to `developing-today/code` (Homelab, Fleet, Super & `id`)
 

@@ -109,17 +109,17 @@ A short list, parsed by hand in `internal/cli/run.go` (called from
 `cmd/mcpx/main.go`) before any subcommand is chosen. These, and only
 these, have fixed global meanings:
 
-| flag                     | what it does                                             |
-| ------------------------ | -------------------------------------------------------- |
-| `--json`                 | one machine-readable document instead of human output    |
-| `--tui`                  | open the TUI browser (also a subcommand)                 |
-| `--profile <a,b>`        | add profiles to the active set                           |
-| `--skip-default`         | narrow the active set to exactly the named profiles      |
-| `--all-profiles`         | activate every profile                                   |
-| `--config <file>`        | use this config file alone                               |
-| `--paths-config <a,b>`   | seed config file paths before settings load (`#1842`)    |
-| `--version`, `-v`        | print the version and exit                               |
-| `--help`, `-h`           | print help and exit                                      |
+| flag                   | what it does                                          |
+| ---------------------- | ----------------------------------------------------- |
+| `--json`               | one machine-readable document instead of human output |
+| `--tui`                | open the TUI browser (also a subcommand)              |
+| `--profile <a,b>`      | add profiles to the active set                        |
+| `--skip-default`       | narrow the active set to exactly the named profiles   |
+| `--all-profiles`       | activate every profile                                |
+| `--config <file>`      | use this config file alone                            |
+| `--paths-config <a,b>` | seed config file paths before settings load (`#1842`) |
+| `--version`, `-v`      | print the version and exit                            |
+| `--help`, `-h`         | print help and exit                                   |
 
 One extension to that list: a setting that **every** command
 accepts is also accepted as a global flag, so

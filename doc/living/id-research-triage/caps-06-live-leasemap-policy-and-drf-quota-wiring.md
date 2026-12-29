@@ -10,16 +10,16 @@
 
 ## 1. Entry Accounting Table (1 Entry)
 
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0684` | 2 | **Deduped -> `#27653`; backfill `idea-inventory.toml`** | Umbrella issue `#27653` already tracks `IDEA-0684` (live WorldHub `LeaseMap` renewal loops, `LeasePolicyTable` admission, and `DrfScheduler` `QuotaCap` runtime wiring). `idea-inventory.toml` still lists `status = "recorded"` with no `issues` link. |
+| Entry ID    | Tier | Disposition                                             | Target Packet / Existing Issue / Reason                                                                                                                                                                                                                 |
+| ----------- | ---- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IDEA-0684` | 2    | **Deduped -> `#27653`; backfill `idea-inventory.toml`** | Umbrella issue `#27653` already tracks `IDEA-0684` (live WorldHub `LeaseMap` renewal loops, `LeasePolicyTable` admission, and `DrfScheduler` `QuotaCap` runtime wiring). `idea-inventory.toml` still lists `status = "recorded"` with no `issues` link. |
 
 ## 2. Dedupe & Link-Backfill Record
 
 ### Entry `IDEA-0684`: Live WorldHub `LeaseMap` renewal loops, `LeasePolicyTable` admission, and `DrfScheduler` `QuotaCap` runtime wiring
 
 - **Surviving GitHub issue (do NOT file duplicate)**:
-  - Primary umbrella: `#27653` (*feat(id): implement Pass 4 reflection roadmap (IDEA-0683..IDEA-0687): Parity Card UX, live WorldHub LeaseMap/DRF, blob GC scheduler, handover gossip, and offline IDBUNDLE/2 verifier*)
+  - Primary umbrella: `#27653` (_feat(id): implement Pass 4 reflection roadmap (IDEA-0683..IDEA-0687): Parity Card UX, live WorldHub LeaseMap/DRF, blob GC scheduler, handover gossip, and offline IDBUNDLE/2 verifier_)
 - **Recommended `pkgs/id/book/research/idea-inventory.toml` backfill**:
   - Update `IDEA-0684` from `status = "recorded"` (no `issues`) to `status = "open-issue"` and `issues = [27653]`.
 - **Grounded source pointers**:
