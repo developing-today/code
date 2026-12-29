@@ -329,8 +329,11 @@ fn lease_map_issue_renew_delegate_expire_and_cancel_lifecycle() {
             },
         }],
     };
+    // On main the duplicate batch's first entry DID renew (epoch 2,
+    // deadline 10_000), so the delegated renewal runs at 9_000 while
+    // the lease is live and becomes epoch 3.
     let del_resp = map
-        .renew_batch(&delegated_batch, 10_000, &issuer_key)
+        .renew_batch(&delegated_batch, 9_000, &issuer_key)
         .unwrap();
     match &del_resp.outcomes[0] {
         RenewOutcome::Renewed {
@@ -339,9 +342,9 @@ fn lease_map_issue_renew_delegate_expire_and_cancel_lifecycle() {
             window,
         } => {
             assert_eq!(*lease_id, tok1.lease_id());
-            assert_eq!(token.epoch(), 2);
+            assert_eq!(token.epoch(), 3);
             assert_eq!(token.granted_ttl_ms(), 12_000);
-            assert_eq!(window.deadline_mono_ms(), 22_000);
+            assert_eq!(window.deadline_mono_ms(), 21_000);
         }
         RenewOutcome::Rejected { error, .. } => panic!("expected delegated renewal, got {error}"),
     }
@@ -350,10 +353,10 @@ fn lease_map_issue_renew_delegate_expire_and_cancel_lifecycle() {
         map.check_access(tok1.lease_id(), 1, 12_000),
         Err(LeaseError::StaleEpoch {
             presented: 1,
-            active: 2
+            active: 3
         })
     ));
-    assert!(map.check_access(tok1.lease_id(), 2, 12_000).is_ok());
+    assert!(map.check_access(tok1.lease_id(), 3, 12_000).is_ok());
 
     let cancel_rec = map
         .cancel(

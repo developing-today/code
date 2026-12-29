@@ -49,7 +49,7 @@ fn file_link_property_inventory_and_reference_pack_roundtrip() {
             "https://a.example/a".to_owned(),
             "https://a.example/a".to_owned(),
         ],
-        "text/plain",
+        "text",
     )
     .expect("valid file 1");
     assert_eq!(
@@ -58,7 +58,7 @@ fn file_link_property_inventory_and_reference_pack_roundtrip() {
     );
     let id1 = validate(&f1).expect("validate f1");
 
-    let f2 = file(&hash_b, 256, "beta.txt", &[], "text/plain").expect("valid file 2");
+    let f2 = file(&hash_b, 256, "beta.txt", &[], "text").expect("valid file 2");
     let id2 = validate(&f2).expect("validate f2");
 
     // Undirected link canonicalizes endpoint order when from > to.

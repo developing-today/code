@@ -293,13 +293,49 @@ fn stratified_negation_and_limit_enforcement_table() {
         "invalid_program"
     );
 
-    // StrataExceeded when max_strata < 2
+    // StrataExceeded when max_strata < 2. Negating a DERIVED predicate
+    // does force a second stratum on main (unlike the EDB negation
+    // above), so this variant program needs 2 strata.
+    let two_strata = Program {
+        rules: vec![
+            Rule {
+                head_predicate: term("direct"),
+                head_subject: var("x"),
+                head_object: var("y"),
+                body: vec![Literal {
+                    predicate: term("edge"),
+                    subject: var("x"),
+                    object: var("y"),
+                    negated: false,
+                }],
+            },
+            Rule {
+                head_predicate: term("open_edge"),
+                head_subject: var("x"),
+                head_object: var("y"),
+                body: vec![
+                    Literal {
+                        predicate: term("direct"),
+                        subject: var("x"),
+                        object: var("y"),
+                        negated: false,
+                    },
+                    Literal {
+                        predicate: term("direct"),
+                        subject: var("x"),
+                        object: var("y"),
+                        negated: true,
+                    },
+                ],
+            },
+        ],
+    };
     let low_strata = DatalogLimits {
         max_strata: 1,
         max_derived_tuples: 100,
         max_steps: 10_000,
     };
-    let err = evaluate(&program, &snap, &policy, &low_strata).unwrap_err();
+    let err = evaluate(&two_strata, &snap, &policy, &low_strata).unwrap_err();
     assert_eq!(err, DatalogError::StrataExceeded { strata: 2 });
     assert_eq!(err.class(), "strata_exceeded");
 
