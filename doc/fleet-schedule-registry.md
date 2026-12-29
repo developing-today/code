@@ -89,6 +89,19 @@ marked disabled per the inclusion policy now stated in the Surface
 2b intro, and the section count was corrected to 39 rows
 (38 enabled + 1 disabled) for issue #5661.
 
+Surface 1 amended 2026-11-16 by queue task 17512 (lane any-n) for
+issue #10748: `closure-watchdog` and `id-atlas-refresh` rows added.
+Both are Muse-cron jobs created after the 2026-11-03 full count, so
+the Surface 1 header count is stale until the next full recount —
+the two rows below are the amendment, not a recount.
+
+Surface 5 added 2026-11-18 for issue #11805 from `dezren39/darwin-nix`
+main at `6af58a6`: every `StartCalendarInterval` / `StartInterval` in
+the repo's Nix files (three jobs). Read from the Nix definitions, not
+from `launchctl` on the Mac, so the rows say what is configured, not
+what is loaded. Long-running launchd services with no timer
+(`openchamber`, the mcpx daemon) are not schedules and are not listed.
+
 Surface 2b re-verified 2026-11-21 by queue task 9170: enabled the
 existing read-only `opencode-quota-freshness-summary.timer` as the
 low-risk OpenCode scheduled-task pilot for issue #2232. The first
@@ -101,27 +114,6 @@ at 20:01:17 with exit 0; `latest.log` and `history.jsonl` record the
 used zero Muse tokens; the execution used the selected OpenCode route.
 A numeric before/after Muse-token baseline is unavailable. The timer
 remains enabled. Surface 2b now has 39 enabled rows.
-
-Surface 5 added 2026-11-18 for issue #11805 from `dezren39/darwin-nix`
-main at `6af58a6`: every `StartCalendarInterval` / `StartInterval` in
-the repo's Nix files (three jobs). Read from the Nix definitions, not
-from `launchctl` on the Mac, so the rows say what is configured, not
-what is loaded. Long-running launchd services with no timer
-(`openchamber`, the mcpx daemon) are not schedules and are not listed.
-
-Surface 1 amended 2026-12-05 by task 26857 (#17142): the
-`op-bws-reconcile-seat-init` row records the second-source trigger — the
-Muse persistent init hook (`~/tools/muse-boot.sh`, installed by
-`scripts/muse/bootstrap.sh` from `scripts/fleet/op-bws-reconcile/seat-init.sh`)
-runs the reconciliation pass at seat init and then at most once per six
-hours; the runner's shared #13948 marker makes a concurrent pass stand
-down. The laptop's six-hour cron row is unchanged.
-
-Surface 1 amended 2026-11-16 by queue task 17512 (lane any-n) for
-issue #10748: `closure-watchdog` and `id-atlas-refresh` rows added.
-Both are Muse-cron jobs created after the 2026-11-03 full count, so
-the Surface 1 header count is stale until the next full recount —
-the two rows below are the amendment, not a recount.
 
 Surface 1 amended 2026-11-22 by Felix (Muse sandbox seat) for issue
 #2138: the `issue-sweep-rotating` row was removed. The job was
@@ -175,8 +167,9 @@ unchanged.
 Surface 1 amended 2026-11-22 by Felix (Muse sandbox seat) for
 issue #2179: the `felix-fleet-machine-watchdog` row added. The job
 is a Muse cron on Felix's sandbox seat (agent felix), created and
-enabled 2026-11-22, running every 30 minutes from a dedicated (cadence changed from 15 minutes on 2026-11-22 at Drewry's direction; the watchdog script's CADENCE_SECONDS moved with it so staleness stays two cadences)
-machine-owned checkout
+enabled 2026-11-22, running every 30 minutes (cadence changed from 15 minutes on 2026-11-22 at Drewry's direction;
+the watchdog script's CADENCE_SECONDS moved with it so staleness stays two cadences) from a
+dedicated machine-owned checkout
 (`~/workspace/goals/code-repo-issue-resolution/hidden_files/watchdog-checkout`).
 Each run executes `scripts/fleet-machine-watchdog.py
 doc/fleet-machine-registry.yaml` (the §1.5 watchdog landed by PR
@@ -280,6 +273,14 @@ retired — the job is absent from that scheduler, superseded by the
 four `agent-work-loop-*` coordinators on 2026-11-26. The Surface 1
 header count is unchanged (stale until the next full recount, as
 above).
+
+Surface 1 amended 2026-12-05 by task 26857 (#17142): the
+`op-bws-reconcile-seat-init` row records the second-source trigger — the
+Muse persistent init hook (`~/tools/muse-boot.sh`, installed by
+`scripts/muse/bootstrap.sh` from `scripts/fleet/op-bws-reconcile/seat-init.sh`)
+runs the reconciliation pass at seat init and then at most once per six
+hours; the runner's shared #13948 marker makes a concurrent pass stand
+down. The laptop's six-hour cron row is unchanged.
 
 Registry amended 2026-12-07 by the #20764 recovery lane for issue
 #20764: the `pending-questions-hourly`,
