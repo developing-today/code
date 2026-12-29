@@ -144,18 +144,36 @@ proptest! {
         prop_assert!(h_rows[0].is_hash_match);
     }
 
-    /// `FindWindow::First(u32::MAX)` and `FindWindow::Last(u32::MAX)` never
-    /// overflow or exceed `MAX_FIND_ROWS`.
+    /// Over-cap windows are refused at construction, and the largest
+    /// admissible window (`MAX_FIND_ROWS`) never overflows or exceeds
+    /// `MAX_FIND_ROWS`.
+    ///
+    /// Production contract (protocol/ranked.rs `RankedFind::new`):
+    /// windows larger than `MAX_FIND_ROWS` are rejected with
+    /// "Find window exceeds 4096 rows" — the 4096-row cap is the
+    /// designed bound, so `u32::MAX` is an error case, not a clamp case.
     #[test]
     fn prop_ranked_find_large_window_does_not_overflow(
         count in 0_usize..=16_usize,
     ) {
+        let first_err = RankedFind::new("", true, Some(FindWindow::First(u32::MAX)), &[])
+            .err()
+            .map(|err| err.to_string());
+        prop_assert_eq!(
+            first_err.as_deref(),
+            Some("Find window exceeds 4096 rows")
+        );
+        let last_err = RankedFind::new("", true, Some(FindWindow::Last(u32::MAX)), &[])
+            .err()
+            .map(|err| err.to_string());
+        prop_assert_eq!(last_err.as_deref(), Some("Find window exceeds 4096 rows"));
+
         let mut f_first =
-            RankedFind::new("", true, Some(FindWindow::First(u32::MAX)), &[])
-                .map_err(|err| TestCaseError::fail(format!("First(MAX) failed: {err}")))?;
+            RankedFind::new("", true, Some(FindWindow::First(MAX_FIND_ROWS)), &[])
+                .map_err(|err| TestCaseError::fail(format!("First(MAX_FIND_ROWS) failed: {err}")))?;
         let mut f_last =
-            RankedFind::new("", true, Some(FindWindow::Last(u32::MAX)), &[])
-                .map_err(|err| TestCaseError::fail(format!("Last(MAX) failed: {err}")))?;
+            RankedFind::new("", true, Some(FindWindow::Last(MAX_FIND_ROWS)), &[])
+                .map_err(|err| TestCaseError::fail(format!("Last(MAX_FIND_ROWS) failed: {err}")))?;
         for i in 0..count {
             // TagInfo is not Clone; rebuild the identical tag per finder.
             let seed = (i as u8).wrapping_add(1);

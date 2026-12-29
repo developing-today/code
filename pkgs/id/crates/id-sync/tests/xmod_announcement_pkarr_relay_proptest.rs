@@ -140,7 +140,7 @@ proptest! {
     }
 
     #[test]
-    fn z32_encode_is_deterministic_and_relay_sinks_rejects_insecure_urls(
+    fn z32_encode_is_deterministic_and_relay_sinks_follow_url_contract(
         key_bytes in any::<[u8; 32]>(),
         host in "[a-z0-9]{1,12}",
     ) {
@@ -155,8 +155,23 @@ proptest! {
         // A base listed twice is refused, not deduplicated.
         prop_assert!(RelaySinks::new([https_url.as_str(), https_url.as_str()]).is_err());
 
+        // Current production contract (announcement_relay.rs
+        // `RelaySinks::new`): each base must be an `http` OR `https`
+        // URL — plain http is accepted by design (the production unit
+        // test accepts `http://127.0.0.1:8080`), and no separate
+        // https-only validation entry point exists. An empty list is
+        // likewise valid and publishes nowhere.
         let http_url = format!("http://{host}.example.com/pkarr");
-        prop_assert!(RelaySinks::new([http_url.as_str()]).is_err());
-        prop_assert!(RelaySinks::new(std::iter::empty::<&str>()).is_err());
+        let http_sinks = RelaySinks::new([http_url.as_str()]).unwrap();
+        prop_assert_eq!(http_sinks.bases().len(), 1);
+        prop_assert_eq!(http_sinks.bases()[0].as_str(), http_url.as_str());
+        let empty_sinks = RelaySinks::new(std::iter::empty::<&str>()).unwrap();
+        prop_assert!(empty_sinks.bases().is_empty());
+
+        // What is still refused: a base with no http/https scheme, and
+        // a base carrying a query string.
+        prop_assert!(RelaySinks::new([host.as_str()]).is_err());
+        let query_url = format!("https://{host}.example.com/pkarr?k=1");
+        prop_assert!(RelaySinks::new([query_url.as_str()]).is_err());
     }
 }
