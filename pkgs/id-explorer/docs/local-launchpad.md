@@ -98,6 +98,31 @@ separate from this channel.
   `current(subject)` check. The receiver verifies the full response
   before returning the signed packets to the private store.
 
+### Observe a private delivery
+
+Use [replicaSender](../src/replica-sender.mjs) to connect the pack and
+receipt handlers. Pass its `serve` and `receipts` functions to
+`launchLocal` as `servePack` and `receipts`. Neither handler is enabled by
+the CLI. The pack endpoint accepts a private POST at `/private/replica/pack`.
+The receiver uses `replicaPackReader({ origin, dispatch, signal })` as
+its source read and the existing receipt adapter on the same channel.
+
+- Return the same live reader object from `session` for each request on
+  one authenticated channel. Use separate readers for concurrent copies.
+  Starting a new transfer replaces the prior lookup for that channel.
+  On restart, establish a new channel and transfer again. The signed
+  observations remain in the private store after the session ends.
+- Supply `select(reader, root)` from the approved public inventory. Return
+  the exact `object`, `hash` and known `previous` receipt IDs. Use an empty
+  array when there is no history. Pin `read` to the local graph service.
+  The synchronous `permit(reader, subject, root)` controls pack delivery.
+  Keep `allow` for independently authorized receipt disclosure.
+- The host checks the complete pack before emitting bytes. Only after
+  the transport consumes that packet and asks for the end of the stream
+  does the sender sign and retain a serve. The signed statement covers
+  emission by the sender. A failed connection can leave the receiver
+  without any bytes. Its own pull and hold still require verification.
+
 The two-instance test sends app bytes and signed records through the
 loopback HTTPS listener. It checks a disabled endpoint and withdrawn
 access, then reopens the receiver's R2 store before auditing all four
