@@ -244,7 +244,7 @@ jobs:
               dir="pkgs/cold-store-reaper/worker"; build="npm test && npm run build"
               health_url="https://cold-store-rehydrator.developing-today.workers.dev/health"
               health_marker='"ok":true'
-              version_url="https://cold-store-rehydrator.developing-today.workers.dev/version" ;;
+              version_url="https://cold-store-rehydrator.developing-today.workers.dev/version"; driver="cf" ;;
             fleet-git-rehost)
               dir="infra/github-backup/rehost/worker"; build="npm test"
               health_url="https://git.security.cab/"
