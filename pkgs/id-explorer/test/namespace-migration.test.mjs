@@ -14,7 +14,7 @@ import { primaryGenesis, verifyPrimaryClaim } from "../src/namespace-registry.mj
 import { origin, signIn } from "./launchpad-fixture.mjs";
 
 const require = createRequire(import.meta.url);
-const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+const { Miniflare, convertV4MiniflareOptions } = require("miniflare");
 const account = n => "u-" + n.toString(16).padStart(64, "0");
 const encode = value => new TextEncoder().encode(value);
 const fixture = "https://migration-fixture.invalid";
@@ -59,6 +59,14 @@ async function sandbox(t) {
             sql("INSERT INTO google_emails VALUES(?,'metadata@example.invalid',1,0)", account(11));
             sql("INSERT INTO publishers VALUES('g-invitation',?)", account(12));
             return Response.json({ seeded: true });
+          }
+          if (pathname === "/late-session") {
+            sql("INSERT INTO web_sessions VALUES('late',?,?)", account(17), Date.now() + 3600000);
+            return Response.json(true);
+          }
+          if (pathname === "/reconcile") {
+            await accounts.namespaces.primary(account(17));
+            return Response.json(true);
           }
           if (pathname === "/private-page") return Response.json(await backfillPrimaryNamespaces(accounts, 1));
           if (pathname === "/public-page") {
@@ -330,13 +338,45 @@ test("scheduled registry work is catalog-only, bounded, restartable and stops to
   assert.equal((await cursor()).phase, "names");
   assert.deepEqual(await tick(1), accepted);
   assert.equal((await cursor()).phase, "names");
+  // Simulate an older sign-in writer racing enrollment. It left a valid
+  // session without its receipt after the private pass had finished.
+  await command("late-session");
+  assert.deepEqual(await tick(++n), accepted);
+  assert.equal((await cursor()).phase, "verify");
+  await db.prepare("ALTER TABLE graph_names RENAME TO unavailable_names").run();
+  runtime = await restart(true);
+  let failed;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const before = await cursor();
+    const result = await tick(++n);
+    if (result.error) {
+      assert.deepEqual(result, paused);
+      failed = before;
+      break;
+    }
+    assert.deepEqual(result, accepted);
+    assert.equal((await cursor()).phase, "verify");
+  }
+  assert.ok(failed);
+  assert.deepEqual(await cursor(), failed);
+  assert.equal((await command("snapshot")).inventory.missing, 1);
+  await restart(true);
+  assert.deepEqual(await tick(n), paused);
+  assert.deepEqual(await cursor(), failed);
+  await command("reconcile");
+  assert.deepEqual(await tick(n), accepted);
+  assert.equal((await cursor()).phase, "verify");
+  // The final pass also covers dormant legacy owner 13.
   assert.deepEqual(await tick(++n), accepted);
   const final = await cursor();
   assert.equal(final.phase, "done");
+  runtime = await restart(true);
+  const restored = await runtime.getD1Database("GRAPH");
+  await restored.prepare("ALTER TABLE unavailable_names RENAME TO graph_names").run();
   assert.deepEqual((await read({ name, history: "1" })).items.map(item => item.target),
     [targets[3], targets[2], targets[0]]);
-  await verifySnapshot(await command("snapshot"), [actor, ...[1, 2, 3, 4, 5, 6, 13].map(account)]);
-  await db.prepare("ALTER TABLE graph_names RENAME TO unavailable_names").run();
+  await verifySnapshot(await command("snapshot"), [actor, ...[1, 2, 3, 4, 5, 6, 13, 17].map(account)]);
+  await restored.prepare("ALTER TABLE graph_names RENAME TO unavailable_names").run();
   await restart(true);
   assert.deepEqual(await tick(++n), accepted);
   assert.deepEqual(await cursor(), final);

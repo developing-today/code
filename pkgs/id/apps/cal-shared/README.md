@@ -24,6 +24,11 @@ A multi-writer shared calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `ro
 ## Build & Verification
 
 - Pure tests (`21` inline `expect` assertions in `core/App.roc`, including challenge win/lose to completion, level escalation, seed rotation, undo-no-refund, junk-input freeze, forged-snapshot rejection, hint/quit, privacy, and snapshot round-trips): `nix develop ./pkgs/id --command roc test pkgs/id/apps/cal-shared/core/main.roc`
+- Type-check entrypoints and verify manifest census (from the repository root):
+  - `nix develop ./pkgs/id --command roc check pkgs/id/apps/cal-shared/program/main.roc`
+  - `nix develop ./pkgs/id --command roc check pkgs/id/apps/cal-shared/web/main.roc`
+  - `nix develop ./pkgs/id --command roc check pkgs/id/apps/cal-shared/stdio/main.roc`
+  - `python3 -I pkgs/id/scripts/roc_app_census.py --check --app cal-shared`
 - Build targets (from the repository root):
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/cal-shared/program/build.sh` → `program/cal-shared.wasm`
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/cal-shared/web/build.sh` → `web/cal-shared-web.wasm`

@@ -938,7 +938,16 @@ stdio_view = |model| {
     } else {
         [ch_status(model.challenge), ch_buttons]
     }
-    Line.format_lines(List.concat(List.concat([header], Str.split_on(model.last_msg, "\n")), challenge_lines))
+    body = Str.split_on(model.last_msg, "\n")
+    preview = if Str.starts_with(model.last_msg, "BEGIN:VCARD\n") {
+        List.concat(
+            ["vCard text only. Copy from the first BEGIN:VCARD through the last END:VCARD, or download a .vcf in Launchpad."],
+            body,
+        )
+    } else {
+        body
+    }
+    Line.format_lines(List.concat(List.concat([header], preview), challenge_lines))
 }
 
 ## ---- records, snapshot, restore ----------------------------------------------
@@ -1184,6 +1193,20 @@ expect Str.contains(stdio_view(run(["add ${alice} alice"])), "CONTACTS 1")
 expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect Str.contains(view(run(["add ${alice} alice", "show alice"])), "fingerprint k7x9-m2p4-q8r3-s6t1 unverified")
 expect !Line.has_escape(stdio_view(run(["add ${alice} alice", "note alice \u(001b)[31mred"])))
+
+expect {
+    selected = run(["add ${alice} alice", "add ${bob} bob", "export alice"])
+    book = run(["add ${alice} alice", "add ${bob} bob", "export all"])
+    failed = run(["export all"])
+    sv = stdio_view(selected)
+    bv = stdio_view(book)
+    Str.contains(sv, "vCard text only.")
+    and Str.contains(sv, selected.last_msg)
+    and !Str.contains(sv, "FN:bob")
+    and Str.contains(bv, book.last_msg)
+    and Str.contains(bv, "FN:bob")
+    and !Str.contains(stdio_view(failed), "vCard text only.")
+}
 expect Str.contains(records(run(["add ${alice} alice"])), "\"petname\":\"alice\"")
 
 ## UX conformance oracle: help/usage preserve state without leaking across mutations; reset/clear restore init(0); semantic view exposes help and reset.

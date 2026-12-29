@@ -63,20 +63,61 @@ class IdNavAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("name=cloudflare.api-token-account-wide", workflow)
         self.assertIn('bucket_token="$CLOUDFLARE_API_TOKEN"', workflow)
         self.assertIn(
-            'CLOUDFLARE_API_TOKEN="$bucket_token" "$WRANGLER_BIN" r2 bucket list',
+            'CLOUDFLARE_API_TOKEN="$bucket_token" "$CF_BIN" r2 buckets list',
             workflow,
         )
         self.assertIn(
-            'CLOUDFLARE_API_TOKEN="$bucket_token" "$WRANGLER_BIN" r2 bucket create id-nav-snapshots',
+            'CLOUDFLARE_API_TOKEN="$bucket_token" "$CF_BIN" r2 buckets create --name id-nav-snapshots',
             workflow,
         )
 
     def test_bootstrap_is_explicit_and_first_deploy_only(self):
         workflow = WORKFLOW.read_text()
-        self.assertIn('"$WRANGLER_BIN" deploy', workflow)
-        self.assertIn('--var "VERSION:$GITHUB_SHA"', workflow)
+        self.assertIn('"$CF_BIN" deploy', workflow)
+        # cf has no --var: cloudflare.config.ts stamps VERSION from
+        # GITHUB_SHA, so no --var may survive in the workflow.
+        self.assertNotIn("--var", workflow)
         self.assertIn("bootstrap is first-deploy only", workflow)
-        self.assertIn("r2 bucket create id-nav-snapshots", workflow)
+        self.assertIn("r2 buckets create --name id-nav-snapshots", workflow)
+
+    def test_release_and_rollback_run_through_the_cf_driver(self):
+        # Oracle: #35124 cluster A — the bespoke id-nav release
+        # converts to the cf driver exactly like the proven
+        # developing-today-backup canary: CF_BIN from the Worker's own
+        # cf pin, --cf-bin to the shared driver, and the rollback legs
+        # through cf workers versions/deployments commands. No wrangler
+        # wiring survives in the workflow (the wrangler devDependency
+        # itself retires later, with cluster F supply).
+        workflow = WORKFLOW.read_text()
+        self.assertIn("CF_BIN=$PWD/node_modules/.bin/cf", workflow)
+        self.assertIn('--cf-bin "$CF_BIN"', workflow)
+        self.assertIn(
+            '"$CF_BIN" workers versions get "$VERSION_ID" --worker id-nav',
+            workflow,
+        )
+        self.assertIn(
+            '"$CF_BIN" workers deployments list --worker id-nav',
+            workflow,
+        )
+        self.assertIn("workers deployments create --worker id-nav", workflow)
+        self.assertNotIn("wrangler", workflow)
+        self.assertNotIn("WRANGLER", workflow)
+
+    def test_cf_config_mirrors_wrangler_toml_and_stamps_version(self):
+        # Oracle: #35124 cluster A — cf reads cloudflare.config.ts,
+        # not wrangler.toml: the config must name the same Worker,
+        # stamp VERSION from GITHUB_SHA (cf has no --var), and bind
+        # SNAPSHOTS to the same R2 bucket, and the Worker must pin
+        # the cf CLI that accepts --worker on versions get.
+        config = (
+            ROOT / "pkgs" / "id" / "nav-worker" / "cloudflare.config.ts"
+        ).read_text()
+        self.assertIn('name: "id-nav"', config)
+        self.assertIn(
+            'VERSION: bindings.text(process.env.GITHUB_SHA ?? "unknown")', config
+        )
+        self.assertIn('SNAPSHOTS: bindings.r2({ name: "id-nav-snapshots" })', config)
+        self.assertIn('"cf": "1.3.0"', PACKAGE.read_text())
 
     def test_version_checker_requires_the_token_and_the_snapshot_bucket(self):
         checker = CHECKER.read_text()

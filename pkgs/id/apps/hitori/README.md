@@ -83,10 +83,14 @@ From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/hitori/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/hitori/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/hitori/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/hitori/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/stdio/build.sh
 node pkgs/id/apps/hitori/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app hitori
 ```
 
 All game rules and 33 inline `expect` tests live in `game/Game.roc`; `program/main.roc` and `web/main.roc` expose `Game.program`, while `stdio/main.roc` exposes `Game.stdio_program`.

@@ -29,8 +29,22 @@ Completion removes the route. In `open(channel, signal, retirePair)`,
 close the stream when the signal aborts and call `retirePair()` on
 disconnect or error. This closes the other half while keeping unrelated
 pairs usable. On session end or membership withdrawal, the authority
-must abort the corresponding signal even after handoff. The registry
-reads cover admission only. They do not poll a connected session.
+must abort the corresponding signal even after handoff.
+
+After an authoritative account, binding or tenant change, the trusted
+host calls `await receiver.revalidate(bindingId)` for each affected
+binding. Deliver that notification to each session actor holding it.
+A single uncached read checks all its pending, half-open and connected
+pairs against their own admitted keys, jurisdictions and live rosters.
+A refusal retires both channels and consumes the pair. The return value
+counts retired pairs. A failed read retires the affected pairs before
+propagating the error. An old lookup cannot close a replacement issued
+during the read. Ended pairs leave the index immediately.
+
+The host owns change delivery. There is no polling, public notification
+endpoint or automatic D1 trigger here. To withdraw access immediately,
+abort the membership signal before doing asynchronous registry work.
+Reactivation always requires a fresh grant.
 
 Run `node --experimental-transform-types --test test/graph-session-*.test.ts`
 and `node --test smoke/graph-binding.test.mjs` with the Worker dependencies
@@ -40,3 +54,37 @@ upgrades, retires half-open and connected sockets and exercises rejoin.
 Live activation still requires the provisioned host, authenticated caller
 directory, authoritative roster and independent service binding. These
 tests add no production caller or public grant endpoint.
+
+
+## Two-machine private Worker exercise
+
+Use two Linux Fleet runners with separate boots and the same revision.
+Each needs the built ID web app, the `collab_graph_authority` example,
+Chromium, the ID Explorer and hosted Worker dependencies, Node and
+OpenSSL. From `pkgs/id`, set `ID_GRAPH_AUTHORITY` to the absolute path
+of that binary and `CHROME_BIN` to Chromium. Set `ROLE` to `host` on
+one and `guest` on the other.
+
+```sh
+export ID_GRAPH_HOSTED=1
+export ID_GRAPH_NODE_DIR="$(mktemp -d)/identity-state"
+node web/scripts/collab-graph-nodes.mjs prepare "$ROLE"
+```
+
+Exchange only the printed public introductions over a trusted channel.
+On each machine set `PEER_INTRO` to the other machine’s introduction
+without the `INTRO ` prefix. Start both runners within 90 seconds.
+
+```sh
+node web/scripts/collab-graph-nodes.mjs run "$ROLE" "$PEER_INTRO"
+```
+
+Each browser uses its own local TLS gateway, private front door,
+migrated registry, service binding and native replica. Registry keys
+match the two editor identities. Only the operator relay connects
+machines. The guest loses both live sockets when its account is
+suspended and rechecked. After reactivation it requests a fresh pair,
+catches up on exactly `[1,3)` and submits its offline edit. Check for
+two Worker upgrades on the host, four on the guest, matching version 4
+heads and successful redb replay on both. This exercises private
+workerd instances. It does not contact a deployed Cloudflare session.
