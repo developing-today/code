@@ -4936,9 +4936,7 @@ mod tests {
         board: ArtifactHash,
         genesis: &str,
     ) -> SignedBoardObject {
-        wasm_game_post_object_with_roles_and_genesis(
-            author, opponent, board, genesis, "x", "o",
-        )
+        wasm_game_post_object_with_roles_and_genesis(author, opponent, board, genesis, "x", "o")
     }
 
     #[cfg(feature = "sandbox-exec")]
@@ -7047,8 +7045,11 @@ mod tests {
         // transition-validity check, replay consumed both turns and
         // O's action placed an X — signed roles drifted from
         // executed moves.
-        let (graph, game_hash, head) =
-            wasm_game_lineage_with_genesis_for_package(&["9", "4"], "---------", TIC_TAC_TOE_V2_WASM);
+        let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
+            &["9", "4"],
+            "---------",
+            TIC_TAC_TOE_V2_WASM,
+        );
         let error = graph
             .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
             .unwrap_err();
@@ -7059,8 +7060,11 @@ mod tests {
 
         // An occupied-cell action is likewise a no-op for the
         // package: X at 0, then O at 0 again.
-        let (graph, game_hash, head) =
-            wasm_game_lineage_with_genesis_for_package(&["0", "0"], "---------", TIC_TAC_TOE_V2_WASM);
+        let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
+            &["0", "0"],
+            "---------",
+            TIC_TAC_TOE_V2_WASM,
+        );
         assert!(
             graph
                 .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
@@ -7101,11 +7105,8 @@ mod tests {
         // UI restore intentionally falls back to a fresh game for an
         // impossible legacy board. The replay receipt must distinguish
         // that fallback from an explicitly valid initial snapshot.
-        let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
-            &["1"],
-            "XX-------",
-            TIC_TAC_TOE_V2_WASM,
-        );
+        let (graph, game_hash, head) =
+            wasm_game_lineage_with_genesis_for_package(&["1"], "XX-------", TIC_TAC_TOE_V2_WASM);
         let error = graph
             .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
             .unwrap_err();
@@ -7177,11 +7178,8 @@ mod tests {
         // the X participant, whose action "1" would then place O's
         // mark. Replay refuses the lineage instead of accepting a
         // move executed under the wrong signer.
-        let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
-            &["1"],
-            "X--------",
-            TIC_TAC_TOE_V2_WASM,
-        );
+        let (graph, game_hash, head) =
+            wasm_game_lineage_with_genesis_for_package(&["1"], "X--------", TIC_TAC_TOE_V2_WASM);
         let error = graph
             .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
             .unwrap_err();
@@ -7198,11 +7196,8 @@ mod tests {
         // cannot be verified through the sandbox interface, so no
         // non-initial genesis is replayed under a signed schedule
         // defined from the initial state.
-        let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
-            &["2"],
-            "XX-------",
-            TIC_TAC_TOE_V2_WASM,
-        );
+        let (graph, game_hash, head) =
+            wasm_game_lineage_with_genesis_for_package(&["2"], "XX-------", TIC_TAC_TOE_V2_WASM);
         assert!(
             graph
                 .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
@@ -7211,11 +7206,8 @@ mod tests {
 
         // Control: the initial-state genesis replays the same signed
         // opening turn to X's mark in cell 1.
-        let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
-            &["1"],
-            "---------",
-            TIC_TAC_TOE_V2_WASM,
-        );
+        let (graph, game_hash, head) =
+            wasm_game_lineage_with_genesis_for_package(&["1"], "---------", TIC_TAC_TOE_V2_WASM);
         assert_eq!(
             graph
                 .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
