@@ -8,8 +8,8 @@
 //! cell through `send_tap`, and reads the answering view, which shows
 //! the move, through `next_view`. The session's frames
 //! are the bridge's own recording of that run (with the join
-//! capability redacted; it is a secret), never a hand-written
-//! transcript. The test asserts the recording is byte-identical to
+//! capability redacted and the synthetic form token normalized),
+//! never a hand-written transcript. The test asserts the recording is byte-identical to
 //! the committed session and that the suite passes on it: every frame
 //! inside the shell contract, every sent frame inside the capability
 //! statement's `sends`, and every workflow frame exercised.
@@ -356,7 +356,7 @@ async fn suite_passes_on_the_android_entry() {
         "android suite verdict: {:?}",
         verdicts[0].failures
     );
-    assert_eq!(verdicts[0].frames, 18);
+    assert_eq!(verdicts[0].frames, 25);
 }
 
 #[tokio::test]
