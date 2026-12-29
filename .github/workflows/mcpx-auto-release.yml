@@ -124,6 +124,7 @@ jobs:
           # deploys while the environment secret is being staged.
           FLEET_HOSTED_BASE_VALUE: ${{ vars.FLEET_HOSTED_BASE || secrets.FLEET_HOSTED_BASE || 'https://fleet-hosted.developing-today.workers.dev' }}
           FLEET_HOSTED_SERVICE_TOKEN_VALUE: ${{ secrets.FLEET_HOSTED_SERVICE_TOKEN }}
+          FLEET_SECRETS_DOOR_TOKEN_VALUE: ${{ secrets.FLEET_SECRETS_DOOR_TOKEN }}
           ID_NAV_SERVICE_TOKEN_VALUE: ${{ secrets.ID_NAV_SERVICE_TOKEN }}
           ID_NAV_BASE_VALUE: ${{ vars.ID_NAV_BASE || secrets.ID_NAV_BASE }}
           GITHUB_SHA: ${{ github.sha }}
@@ -140,7 +141,7 @@ jobs:
           [[ $MACHINE_BEARER_VALUE =~ ^[!-~]+$ ]]
           # Fetch optional MCPX service tokens from Fleet Secrets Door via OIDC
           # when not staged as GitHub secrets (never writes GitHub secrets).
-          if [[ ( -z "$FLEET_HOSTED_SERVICE_TOKEN_VALUE" || -z "$ID_NAV_SERVICE_TOKEN_VALUE" ) && -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
+          if [[ ( -z "$FLEET_HOSTED_SERVICE_TOKEN_VALUE" || -z "$ID_NAV_SERVICE_TOKEN_VALUE" || -z "$FLEET_SECRETS_DOOR_TOKEN_VALUE" ) && -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
             oidc_response="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
               "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin" || true)"
             oidc_token="$(jq -er '.value | strings | select(length > 0)' <<< "$oidc_response" 2>/dev/null || true)"
@@ -161,6 +162,16 @@ jobs:
                   ID_NAV_SERVICE_TOKEN_VALUE="$val"
                 fi
               fi
+              if [[ -z "$FLEET_SECRETS_DOOR_TOKEN_VALUE" ]]; then
+                door_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
+                  "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=fleet.hosted-secrets-token" || true)"
+                val="$(jq -r 'select(.found == true) | .value // empty' <<< "$door_json" 2>/dev/null || true)"
+                if [[ -n "$val" ]]; then
+                  echo "::add-mask::${val}"
+                  FLEET_SECRETS_DOOR_TOKEN_VALUE="$val"
+                fi
+                unset door_json
+              fi
               unset oidc_response oidc_token lookup_json val
             fi
           fi
@@ -173,6 +184,11 @@ jobs:
             [[ $FLEET_HOSTED_SERVICE_TOKEN_VALUE =~ ^[!-~]+$ ]]
           else
             echo "::warning::FLEET_HOSTED_SERVICE_TOKEN is not set in GitHub secrets or Fleet Secrets Door; omitting from secrets file (#32235, #32388, #32883)."
+          fi
+          if [[ -n "$FLEET_SECRETS_DOOR_TOKEN_VALUE" ]]; then
+            [[ $FLEET_SECRETS_DOOR_TOKEN_VALUE =~ ^[!-~]+$ ]]
+          else
+            echo "::warning::FLEET_SECRETS_DOOR_TOKEN is not set in GitHub secrets or Fleet Secrets Door; omitting from secrets file (#35123)."
           fi
           if [[ -n "$ID_NAV_SERVICE_TOKEN_VALUE" ]]; then
             [[ $ID_NAV_SERVICE_TOKEN_VALUE =~ ^[!-~]+$ ]]
@@ -196,6 +212,9 @@ jobs:
             }
             if (process.env.FLEET_HOSTED_SERVICE_TOKEN_VALUE) {
               secrets.FLEET_HOSTED_SERVICE_TOKEN = process.env.FLEET_HOSTED_SERVICE_TOKEN_VALUE;
+            }
+            if (process.env.FLEET_SECRETS_DOOR_TOKEN_VALUE) {
+              secrets.FLEET_SECRETS_DOOR_TOKEN = process.env.FLEET_SECRETS_DOOR_TOKEN_VALUE;
             }
             if (process.env.ID_NAV_SERVICE_TOKEN_VALUE) {
               secrets.ID_NAV_SERVICE_TOKEN = process.env.ID_NAV_SERVICE_TOKEN_VALUE;

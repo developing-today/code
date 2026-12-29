@@ -6,8 +6,7 @@ use std::ffi::OsStr;
 
 use anyhow::{Result, bail};
 use id_native_shell::tag_suggestions::{
-    MAX_FILE_BYTES, MAX_SUGGESTIONS, SelectedFile, Suggestion, ollama_command,
-    validate_suggestions,
+    MAX_FILE_BYTES, MAX_SUGGESTIONS, SelectedFile, Suggestion, ollama_command, validate_suggestions,
 };
 
 #[test]

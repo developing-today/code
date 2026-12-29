@@ -83,9 +83,13 @@ Commands are canonicalised before anything is recorded: case-insensitive, surrou
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app atc-sequencing
 ```
 
 ## Host ABI & Platform Contracts
@@ -94,10 +98,11 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/stdio/build.sh
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
   (`Game.program`, 8-field record at `game/Game.roc:37-47`) targeting the
   Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
-  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program`, `game/Game.roc:37-47`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -107,8 +112,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/stdio/build.sh
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities (`wants`)**: implements the host capability protocol in
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
   at `game/Game.roc:478-485`, matching `purity = "impure"` and
-  `permissions = ["time.tick"]` in `app.toml`: emits
+  `permissions = ["time.tick"]` in [`app.toml`](app.toml) (`app.toml:22-23`): emits
   `{"v":1,"subscribe":["time.tick:<speed>"],"requests":[]}` while
   `outcome == "in_progress"` and unpaused (`1000` ms on wave 1, `800` ms on
   wave 2, `600` ms on wave 3, stepping `-50` ms per endless wave down to a

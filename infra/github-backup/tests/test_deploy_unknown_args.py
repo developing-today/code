@@ -226,17 +226,14 @@ check("combo: no bws invocation", "bws" not in calls)
 # 5. valid invocations are unchanged.
 proc, calls = run_simple(["--dry-run"])
 check("dry-run: exit 0", proc.returncode == 0)
-check(
-    "dry-run: cf deploy --dry-run invoked", "cf deploy --dry-run" in calls
-)
+check("dry-run: cf deploy --dry-run invoked", "cf deploy --dry-run" in calls)
 check("dry-run: no deployments create", "deployments create" not in calls)
 
 proc, calls = run_simple(["--deploy-version", "version-stub"])
 check("rollback: exit 0", proc.returncode == 0)
 check(
     "rollback: deployments create at 100%",
-    "cf workers deployments create" in calls
-    and '"version_id":"version-stub"' in calls,
+    "cf workers deployments create" in calls and '"version_id":"version-stub"' in calls,
 )
 
 proc, calls = run_stateful([])

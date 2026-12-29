@@ -775,7 +775,12 @@ stdio_view = |model| {
         st = ch_parse(model.game)
         [ch_hud(st), ch_goal, ch_prompt(st), ch_buttons]
     }
-    footer = [model.last_msg]
+    status = if model.exported_pdf and (Str.starts_with(model.last_msg, "PDF_EXPORT ok ") or model.last_msg == "PDF_ARTIFACT_REQUEST") {
+        "PDF prepared but no file was written by this terminal. Use Download PDF in Launchpad."
+    } else {
+        model.last_msg
+    }
+    footer = [status]
     Line.format_lines(List.concat(header, List.concat(body, List.concat(ch_lines, footer))))
 }
 
@@ -1460,6 +1465,17 @@ expect {
     and Str.contains(p1, "/Type /Pages")
     and m1.exported_pdf
     and Str.contains(records(m1), "\"pdf_exported\":true")
+}
+
+# The stdio host can prepare the guest's PDF but cannot hand off a file.
+expect {
+    export = update(init(0), 1, "export_pdf")
+    terminal = stdio_view(export)
+    Str.contains(terminal, "no file was written by this terminal")
+    and Str.contains(terminal, "Download PDF in Launchpad")
+    and !Str.contains(terminal, "PDF_EXPORT ok")
+    and !Str.contains(terminal, "%PDF-1.4")
+    and Str.contains(records(export), "\"pdf_exported\":true")
 }
 
 # Container validation: parse_pdf accepts valid PDF 1.4 and rejects truncated/corrupt input with corrupt_pdf

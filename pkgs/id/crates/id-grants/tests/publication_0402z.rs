@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 
 use id_grants::{
-    ClassLevel, DiscoveryMode, Duration, GrantSet, Operation, PublishError, PublishRequest,
-    Publications, Scope, ShareId, UNLISTED_LABEL, UNPUBLISH_NOTICE,
+    ClassLevel, DiscoveryMode, Duration, GrantSet, Operation, Publications, PublishError,
+    PublishRequest, Scope, ShareId, UNLISTED_LABEL, UNPUBLISH_NOTICE,
 };
 
 fn base_request(discovery: DiscoveryMode, subscribe: bool, duration: Duration) -> PublishRequest {

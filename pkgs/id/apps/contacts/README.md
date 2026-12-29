@@ -27,7 +27,7 @@ One `core/App.roc` drives every surface declared in `app.toml`
 | `verify <petname> <fingerprint>`          | Mark verified when at least 8 leading characters typed from the other device match the key (dashes, spaces and colons ignored). `unverify <petname>` clears it. |
 | `email`, `phone`, `note <petname> <text>` | Set a field; empty text clears it.                                                                                                                              |
 | `remove <petname>`                        | Delete a contact.                                                                                                                                               |
-| `export <petname>` / `export all`         | vCard 4.0 with `X-ID-KEY` and `X-ID-VERIFIED`.                                                                                                                  |
+| `export <petname>` / `export all`         | vCard 4.0 with `X-ID-KEY` and `X-ID-VERIFIED`. Download a `.vcf` in Launchpad, or copy the labeled text preview from a terminal.                                |
 | `import`                                  | Paste vCard lines; `END:VCARD` adds the card, `cancel` stops.                                                                                                   |
 
 ## Import rules
