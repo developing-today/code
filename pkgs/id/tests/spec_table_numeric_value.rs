@@ -38,8 +38,8 @@ fn spec_table_numeric_canonicalization_and_distinct_kinds() {
     assert!(!d1.is_integer());
 
     // BinaryFloat strips trailing factors of 2 into exponent2.
-    let b1 = NumericValue::binary_float(false, &BigInt::from_i64(12), &BigInt::from_i64(0));
-    let b2 = NumericValue::binary_float(false, &BigInt::from_i64(3), &BigInt::from_i64(2));
+    let b1 = NumericValue::binary_float(false, &BigInt::from_i64(12), &BigInt::from_i64(0)).expect("binary_float");
+    let b2 = NumericValue::binary_float(false, &BigInt::from_i64(3), &BigInt::from_i64(2)).expect("binary_float");
     assert_eq!(b1, b2);
     assert!(b1.is_binary_float());
 
@@ -50,8 +50,8 @@ fn spec_table_numeric_canonicalization_and_distinct_kinds() {
     assert!(dz1.is_zero());
     assert!(!dz1.is_negative());
 
-    let bz1 = NumericValue::binary_float(true, &BigInt::zero(), &BigInt::from_i64(-3));
-    let bz2 = NumericValue::binary_float(false, &BigInt::zero(), &BigInt::zero());
+    let bz1 = NumericValue::binary_float(true, &BigInt::zero(), &BigInt::from_i64(-3)).expect("binary_float");
+    let bz2 = NumericValue::binary_float(false, &BigInt::zero(), &BigInt::zero()).expect("binary_float");
     assert_eq!(bz1, bz2);
     assert!(bz1.is_zero());
     assert!(!bz1.is_negative());
@@ -59,7 +59,7 @@ fn spec_table_numeric_canonicalization_and_distinct_kinds() {
     // Kinds never coerce into one another.
     let one_i = NumericValue::integer(BigInt::from_i64(1));
     let one_d = NumericValue::decimal(&BigInt::from_i64(1), &BigInt::zero());
-    let one_b = NumericValue::binary_float(false, &BigInt::from_i64(1), &BigInt::zero());
+    let one_b = NumericValue::binary_float(false, &BigInt::from_i64(1), &BigInt::zero()).expect("binary_float");
     assert_ne!(one_i, one_d);
     assert_ne!(one_i, one_b);
     assert_ne!(one_d, one_b);
@@ -87,12 +87,12 @@ fn spec_table_numeric_wire_round_trip() {
         ),
         (
             "bin_positive",
-            NumericValue::binary_float(false, &BigInt::from_i64(3), &BigInt::from_i64(2)),
+            NumericValue::binary_float(false, &BigInt::from_i64(3), &BigInt::from_i64(2)).expect("binary_float"),
             KIND_BINARY_FLOAT,
         ),
         (
             "bin_negative",
-            NumericValue::binary_float(true, &BigInt::from_i64(9), &BigInt::from_i64(-2)),
+            NumericValue::binary_float(true, &BigInt::from_i64(9), &BigInt::from_i64(-2)).expect("binary_float"),
             KIND_BINARY_FLOAT,
         ),
     ];
@@ -127,12 +127,12 @@ fn spec_table_numeric_from_f64_rules() {
     let one_half = NumericValue::from_f64(1.5).unwrap();
     assert_eq!(
         one_half,
-        NumericValue::binary_float(false, &BigInt::from_i64(3), &BigInt::from_i64(-1))
+        NumericValue::binary_float(false, &BigInt::from_i64(3), &BigInt::from_i64(-1)).expect("binary_float")
     );
     let neg_2_25 = NumericValue::from_f64(-2.25).unwrap();
     assert_eq!(
         neg_2_25,
-        NumericValue::binary_float(true, &BigInt::from_i64(9), &BigInt::from_i64(-2))
+        NumericValue::binary_float(true, &BigInt::from_i64(9), &BigInt::from_i64(-2)).expect("binary_float")
     );
 }
 
