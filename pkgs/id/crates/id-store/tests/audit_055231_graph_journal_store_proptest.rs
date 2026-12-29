@@ -109,7 +109,7 @@ proptest! {
         prop_assert!(matches!(
             replay.status,
             JournalStatus::Clean { head_seq, .. } if head_seq == expected_head_seq
-        ));
+        ), "expected JournalStatus::Clean");
         store.verify_integrity(&genesis.id, CheckpointTrustPolicy::FullChainOnly).unwrap();
     }
 
@@ -183,7 +183,7 @@ proptest! {
         prop_assert!(matches!(
             replay.status,
             JournalStatus::Clean { head_seq: 2, .. }
-        ));
+        ), "expected JournalStatus::Clean");
     }
 
     #[test]

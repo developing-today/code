@@ -48,11 +48,11 @@ proptest! {
             prop_assert!(matches!(
                 op_res,
                 Err(LifecycleRejection::InvalidLabel { field: "operation_id", .. })
-            ));
+            ), "expected Err");
             prop_assert!(matches!(
                 hook_res,
                 Err(LifecycleRejection::InvalidLabel { field: "hook_id", .. })
-            ));
+            ), "expected Err");
         }
     }
 
@@ -68,11 +68,11 @@ proptest! {
         prop_assert!(matches!(
             OperationId::new(over.clone()),
             Err(LifecycleRejection::InvalidLabel { .. })
-        ));
+        ), "expected Err");
         prop_assert!(matches!(
             HookId::new(over),
             Err(LifecycleRejection::InvalidLabel { .. })
-        ));
+        ), "expected Err");
     }
 
     /// `AdmissionClaims::bridge` must sort and deduplicate `author_keys`
@@ -126,7 +126,7 @@ proptest! {
             prop_assert_eq!(ann.key(), key.as_str());
             prop_assert_eq!(ann.value(), val.as_slice());
         } else {
-            prop_assert!(matches!(res, Err(LifecycleRejection::InvalidLabel { .. })));
+            prop_assert!(matches!(res, Err(LifecycleRejection::InvalidLabel { .. })), "expected Err");
         }
     }
 }

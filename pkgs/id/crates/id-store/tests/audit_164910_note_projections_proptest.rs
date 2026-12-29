@@ -336,7 +336,7 @@ proptest! {
             prop_assert_eq!(e.note, note_id);
             prop_assert_eq!(e.name, "col");
             prop_assert_eq!(e.value, val);
-            prop_assert!(matches!(rendered, TransclusionRender::Content { pinned: false, .. }));
+            prop_assert!(matches!(rendered, TransclusionRender::Content { pinned: false, .. }), "expected TransclusionRender::Content");
         } else {
             prop_assert_eq!(edit, None);
             prop_assert_eq!(rendered, TransclusionRender::Unresolved);

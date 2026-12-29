@@ -46,7 +46,7 @@ proptest! {
         } else {
             ScopeAuthorization::for_scope(valid, bad)
         };
-        prop_assert!(matches!(res, Err(LocationIndexError::Field { .. })));
+        prop_assert!(matches!(res, Err(LocationIndexError::Field { .. })), "expected Err");
     }
 
     #[test]

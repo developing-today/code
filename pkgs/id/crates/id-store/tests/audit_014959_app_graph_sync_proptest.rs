@@ -67,13 +67,13 @@ proptest! {
         prop_assert!(matches!(
             parse_app_graph_records(app, &wrong_ns),
             Err(AppGraphSyncError::NamespaceMismatch { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         let bad_json = format!("{}{suffix}\ttitle\t{{not_json", app.prefix());
         prop_assert!(matches!(
             parse_app_graph_records(app, &bad_json),
             Err(AppGraphSyncError::InvalidJson { .. })
-        ));
+        ), "expected the asserted condition to hold");
     }
 
     #[test]

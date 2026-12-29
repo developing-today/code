@@ -162,6 +162,6 @@ proptest! {
         prop_assert!(wm.is_some());
 
         let ev = bridge.poll(sub_id).unwrap();
-        prop_assert!(matches!(ev, SubEvent::Delta { .. }));
+        prop_assert!(matches!(ev, SubEvent::Delta { .. }), "expected SubEvent::Delta");
     }
 }

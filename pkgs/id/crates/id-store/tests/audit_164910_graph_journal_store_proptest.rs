@@ -135,7 +135,7 @@ proptest! {
         prop_assert!(matches!(
             replay.status,
             JournalStatus::Clean { head_seq, .. } if head_seq == chain_len as u64
-        ));
+        ), "expected JournalStatus::Clean");
     }
 
     /// `pin_high_water` enforces strict monotonicity and rejects any rollback or
@@ -181,7 +181,7 @@ proptest! {
             low_err,
             GraphJournalStoreError::Journal(JournalError::RollbackDetected { pinned_seq, .. })
                 if pinned_seq == seq_high
-        ));
+        ), "expected GraphJournalStoreError::Journal");
 
         // Same seq with different accumulator rejected.
         let equiv_err = store.pin_high_water(&genesis.id, hw_equiv).unwrap_err();
@@ -189,7 +189,7 @@ proptest! {
             equiv_err,
             GraphJournalStoreError::Journal(JournalError::RollbackDetected { pinned_seq, .. })
                 if pinned_seq == seq_high
-        ));
+        ), "expected GraphJournalStoreError::Journal");
     }
 
     /// `bisect_to_seq_with_hops` finds every `target_seq` in `1..=chain_len`

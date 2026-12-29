@@ -131,7 +131,7 @@ proptest! {
                 now,
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
 
         // 2. Enrol first binding succeeds; duplicate enrolment is refused (#5885 inv 2).
         let session = AuthenticatedAccount::from_verified_login(account.clone());
@@ -169,7 +169,7 @@ proptest! {
                 now,
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
 
         // 3. Issue and verify challenge within TTL; replay must fail (single-use).
         let LoginResponse::Challenge(challenge) = auth
@@ -200,7 +200,7 @@ proptest! {
         prop_assert!(
             auth.dispatch(LoginRequest::VerifyChallenge { response }, verify_time)
                 .is_err()
-        );
+        , "expected the asserted condition to hold");
 
         // 4. Wrong-key signature fails and consumes the challenge.
         let LoginResponse::Challenge(ch_wrong) = auth
@@ -220,13 +220,13 @@ proptest! {
         prop_assert!(
             auth.dispatch(LoginRequest::VerifyChallenge { response: bad_resp }, now)
                 .is_err()
-        );
+        , "expected the asserted condition to hold");
         // Even with the right key afterwards, the consumed challenge cannot be reused.
         let late_good = ChallengeResponse::sign(&ch_wrong, &key_a);
         prop_assert!(
             auth.dispatch(LoginRequest::VerifyChallenge { response: late_good }, now)
                 .is_err()
-        );
+        , "expected the asserted condition to hold");
 
         // 5. Expired challenge at now + ttl_secs is rejected.
         let LoginResponse::Challenge(ch_exp) = auth
@@ -249,7 +249,7 @@ proptest! {
                 now.saturating_add(ttl_secs),
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
 
         // 6. Unconfigured OPAQUE / OIDC / unknown session routes fail cleanly.
         prop_assert!(
@@ -264,7 +264,7 @@ proptest! {
                 now,
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
         prop_assert!(
             auth.dispatch(
                 LoginRequest::OpaqueLoginStart {
@@ -274,7 +274,7 @@ proptest! {
                 now,
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
         prop_assert!(
             auth.dispatch(
                 LoginRequest::EnrolWithSession {
@@ -284,6 +284,6 @@ proptest! {
                 now,
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
     }
 }

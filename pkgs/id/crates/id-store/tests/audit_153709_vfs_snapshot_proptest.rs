@@ -186,7 +186,7 @@ proptest! {
             prop_assert!(matches!(
                 verify_snapshot(&exp_fwd.bytes, &bad_manifest),
                 Err(SnapshotError::OfflineField { field }) if field == missing_field
-            ));
+            ), "expected the asserted condition to hold");
         }
 
         // Wrong offline.rows fails with RowCountMismatch.
@@ -197,7 +197,7 @@ proptest! {
         prop_assert!(matches!(
             verify_snapshot(&exp_fwd.bytes, &bad_rows_manifest),
             Err(SnapshotError::RowCountMismatch { what: "offline.rows", .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Wrong offline.object fails with ObjectMismatch.
         let mut bad_obj_offline = exp_fwd.offline.as_object().unwrap().clone();
@@ -207,7 +207,7 @@ proptest! {
         prop_assert!(matches!(
             verify_snapshot(&exp_fwd.bytes, &bad_obj_manifest),
             Err(SnapshotError::ObjectMismatch { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Different manifest epoch fails with GenerationMismatch (even when object matches).
         let other_epoch = EpochKey::snapshot(epoch_gen.saturating_add(1));
@@ -223,7 +223,7 @@ proptest! {
         prop_assert!(matches!(
             verify_snapshot(&exp_fwd.bytes, &gen_manifest),
             Err(SnapshotError::GenerationMismatch { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         // 1-byte tamper fails with DigestMismatch.
         let mut tampered = exp_fwd.bytes.clone();
@@ -232,7 +232,7 @@ proptest! {
         prop_assert!(matches!(
             verify_snapshot(&tampered, &linked),
             Err(SnapshotError::DigestMismatch { .. })
-        ));
+        ), "expected the asserted condition to hold");
     }
 
     #[test]
@@ -260,7 +260,7 @@ proptest! {
         prop_assert!(matches!(
             export_snapshot(&layout, &scope_manifest, std::slice::from_ref(&foreign_row)),
             Err(SnapshotError::ScopeMismatch { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Values above i64::MAX rejected with SnapshotError::Column.
         let too_big = (i64::MAX as u64).saturating_add(over_delta);
@@ -283,7 +283,7 @@ proptest! {
         prop_assert!(matches!(
             export_snapshot(&layout, &col_manifest, std::slice::from_ref(&bad_int_row)),
             Err(SnapshotError::Column { column, .. }) if column == expected_col
-        ));
+        ), "expected the asserted condition to hold");
     }
 
     #[test]

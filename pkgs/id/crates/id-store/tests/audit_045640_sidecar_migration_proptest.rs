@@ -85,12 +85,12 @@ proptest! {
         let err_double = LegacySourceView::from_double_read(&bytes, &mutated)
             .expect_err("divergent reads must fail");
         prop_assert_eq!(err_double.class(), "inconsistent_source");
-        prop_assert!(matches!(err_double, MigrationError::InconsistentReads { .. }));
+        prop_assert!(matches!(err_double, MigrationError::InconsistentReads { .. }), "expected MigrationError::InconsistentReads");
 
         let err_att = LegacySourceView::attested(&mutated, &digest)
             .expect_err("mismatched digest must fail");
         prop_assert_eq!(err_att.class(), "digest_mismatch");
-        prop_assert!(matches!(err_att, MigrationError::DigestMismatch { .. }));
+        prop_assert!(matches!(err_att, MigrationError::DigestMismatch { .. }), "expected MigrationError::DigestMismatch");
     }
 
     #[test]
@@ -120,7 +120,7 @@ proptest! {
             err,
             MigrationError::InconsistentTag { ref subject, key: ref k, .. }
             if subject == "doc-bad" && k == &key
-        ));
+        ), "expected MigrationError::InconsistentTag");
     }
 
     #[test]

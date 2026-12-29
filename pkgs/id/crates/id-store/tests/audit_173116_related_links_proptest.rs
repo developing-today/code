@@ -59,13 +59,13 @@ proptest! {
 
         // Leading slash, empty segment, `.`, and `..` are always rejected.
         let leading = format!("/{path_str}");
-        prop_assert!(matches!(PathRef::new(&leading), Err(LinkError::InvalidPathRef { .. })));
+        prop_assert!(matches!(PathRef::new(&leading), Err(LinkError::InvalidPathRef { .. })), "expected Err");
         let dot = format!("{path_str}/.");
-        prop_assert!(matches!(PathRef::new(&dot), Err(LinkError::InvalidPathRef { .. })));
+        prop_assert!(matches!(PathRef::new(&dot), Err(LinkError::InvalidPathRef { .. })), "expected Err");
         let dotdot = format!("{path_str}/..");
-        prop_assert!(matches!(PathRef::new(&dotdot), Err(LinkError::InvalidPathRef { .. })));
+        prop_assert!(matches!(PathRef::new(&dotdot), Err(LinkError::InvalidPathRef { .. })), "expected Err");
         let empty_seg = format!("{path_str}//x");
-        prop_assert!(matches!(PathRef::new(&empty_seg), Err(LinkError::InvalidPathRef { .. })));
+        prop_assert!(matches!(PathRef::new(&empty_seg), Err(LinkError::InvalidPathRef { .. })), "expected Err");
 
         // Exceeding MAX_PATH_REF_BYTES returns ResourceLimit (class "resource_limit").
         let oversized = "a".repeat(MAX_PATH_REF_BYTES + extra_bytes);
@@ -75,7 +75,7 @@ proptest! {
             err,
             LinkError::ResourceLimit { limit, actual }
                 if limit == MAX_PATH_REF_BYTES && actual == MAX_PATH_REF_BYTES + extra_bytes
-        ));
+        ), "expected LinkError::ResourceLimit");
     }
 
     /// `canonical_links` is idempotent, permutation-invariant, and collapses exact

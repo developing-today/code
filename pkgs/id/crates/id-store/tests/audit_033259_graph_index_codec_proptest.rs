@@ -219,7 +219,7 @@ proptest! {
         prop_assert!(matches!(
             decode_willow_3d(&key, &bad_val),
             Err(IndexError::Corrupt { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         if t1 != t2 {
             let mut a = entry.clone();
@@ -261,13 +261,13 @@ proptest! {
         prop_assert!(matches!(
             decode_type_time(&type_time_key(&big_tag), &[]),
             Err(IndexError::Corrupt { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         let big_summary = vec![0xBB; MAX_SUMMARY_BYTES + 1];
         prop_assert!(matches!(
             decode_type_time(&type_time_key(&base_tt), &big_summary),
             Err(IndexError::Corrupt { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         let mut big_path = base_w;
         big_path.path = vec![0xCC; MAX_WILLOW_PATH_BYTES + 1];
@@ -275,6 +275,6 @@ proptest! {
         prop_assert!(matches!(
             decode_willow_3d(&willow_3d_key(&big_path), &val),
             Err(IndexError::Corrupt { .. })
-        ));
+        ), "expected the asserted condition to hold");
     }
 }

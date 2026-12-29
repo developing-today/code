@@ -72,7 +72,7 @@ proptest! {
             idx.execute(&pre_plan),
             Err(GcError::StaleFence { presented, current })
                 if presented == pre_plan.fence && current == fence_after_tomb
-        ));
+        ), "expected Err");
 
         // Advance index_generation by `min_gens` via an unrelated object.
         let mut other = obj;
