@@ -4,23 +4,23 @@
 deploy.mjs only membership-checked --dry-run / --deploy-version and
 never rejected an argument it did not recognize, so `deploy.mjs
 --dry-rnu` (or any unknown flag) silently ran the real deploy sequence
-(versions upload, deployments list, secret put x2) with exit 0. The fix
-accounts for every argument before any bws/wrangler/git subprocess or
+(versions create, deployments list) with exit 0. The fix
+accounts for every argument before any bws/cf/git subprocess or
 deploy side effect: the only accepted invocations are bare,
 --dry-run, and --deploy-version <id>; anything else aborts with a
 usage error naming the offending argument (exit 2).
 
-Drives the real deploy.mjs (node) with stubbed bws/wrangler/git
+Drives the real deploy.mjs (node) with stubbed bws/cf/git
 executables on PATH that log every invocation:
 
   unknown / typo'd / positional / duplicate / trailing args,
   missing or flag-like --deploy-version values, and the
   --dry-run + --deploy-version combination
     -> exit 2, error names the offender, NO stub call at all
-  --dry-run                    -> exit 0, only wrangler deploy --dry-run
-  --deploy-version <id>        -> exit 0, versions deploy <id>@100%
+  --dry-run                    -> exit 0, only cf deploy --dry-run
+  --deploy-version <id>        -> exit 0, deployments create at 100%
   no arguments                 -> reaches the upload path (versions
-                                  upload invoked; stateful stub)
+                                  create invoked; stateful stub)
 
 Run: python3 infra/github-backup/tests/test_deploy_unknown_args.py
 """
@@ -62,9 +62,9 @@ SIMPLE_STUB = """#!/bin/sh
 echo "$(basename "$0") $@" >> "$STUB_LOG"
 case "$(basename "$0")" in
   bws) echo '[{"key":"cloudflare.api-token-day-to-day","value":"stub-token"}]';;
-  wrangler) case "$1 $2" in
-              "versions view") echo '{"resources":{"bindings":[{"name":"DRAIN_BEARER","type":"secret_text"},{"name":"GITHUB_WEBHOOK_SECRET","type":"secret_text"}]}}';;
-              *) echo '[]';;
+  cf) case "$1 $2 $3" in
+              "workers versions get") echo '{"bindings":[{"name":"DRAIN_BEARER","type":"secret_text"},{"name":"GITHUB_WEBHOOK_SECRET","type":"secret_text"}]}';;
+              *) echo '{}';;
             esac;;
   git) echo '0123456789abcdef0123456789abcdef01234567';;
 esac
@@ -79,27 +79,25 @@ echo '[{"key":"cloudflare.api-token-day-to-day","value":"stub-token"},\
 exit 0
 """
 
-WRANGLER_STATEFUL_STUB = """#!/bin/sh
-echo "wrangler $@" >> "$STUB_LOG"
-case "$1 $2" in
-  "versions list")
-    echo '[{"id":"uploaded-v1","annotations":{"workers/tag":"git-0123456789ab"},"metadata":{"created_on":"2026-01-01T00:00:00Z"}}]';;
-  "versions deploy")
-    echo "$3" | cut -d@ -f1 > "$STUB_STATE/live";;
-  "versions upload")
-    echo uploaded;;
-  "deployments list")
+CF_STATEFUL_STUB = """#!/bin/sh
+echo "cf $@" >> "$STUB_LOG"
+case "$1 $2 $3" in
+  "workers versions list")
+    echo '[{"id":"uploaded-v1","annotations":{"workers/tag":"git-0123456789ab"},"created_on":"2026-01-01T00:00:00Z"}]';;
+  "workers deployments create")
+    echo "$@" | grep -o '"version_id":"[^"]*"' | head -1 | cut -d'"' -f4 > "$STUB_STATE/live"
+    echo created;;
+  "workers versions create")
+    echo created;;
+  "workers deployments list")
     live=$(cat "$STUB_STATE/live" 2>/dev/null)
     if [ -n "$live" ]; then
-      echo "[{\\"created_on\\":\\"2026-01-02T00:00:00Z\\",\\"versions\\":[{\\"version_id\\":\\"$live\\",\\"percentage\\":100}]}]"
+      echo "{\\"deployments\\":[{\\"created_on\\":\\"2026-01-02T00:00:00Z\\",\\"versions\\":[{\\"version_id\\":\\"$live\\",\\"percentage\\":100}]}]}"
     else
-      echo '[]'
+      echo '{"deployments":[]}'
     fi;;
-  "secret put")
-    cat > /dev/null
-    echo "configured-final" > "$STUB_STATE/live";;
-  "versions view")
-    echo '{"resources":{"bindings":[{"name":"DRAIN_BEARER","type":"secret_text"},{"name":"GITHUB_WEBHOOK_SECRET","type":"secret_text"}]}}';;
+  "workers versions get")
+    echo '{"bindings":[{"name":"DRAIN_BEARER","type":"secret_text"},{"name":"GITHUB_WEBHOOK_SECRET","type":"secret_text"}]}';;
 esac
 exit 0
 """
@@ -115,7 +113,7 @@ def run_simple(args):
     root = tempfile.mkdtemp(prefix="ghb-deploy-unknown-test-")
     stub_bin = os.path.join(root, "bin")
     os.makedirs(stub_bin)
-    for name in ("bws", "wrangler", "git"):
+    for name in ("bws", "cf", "git"):
         path = os.path.join(stub_bin, name)
         with open(path, "w") as f:
             f.write(SIMPLE_STUB)
@@ -145,7 +143,7 @@ def run_stateful(args):
     os.makedirs(state)
     for name, body in (
         ("bws", BWS_STUB),
-        ("wrangler", WRANGLER_STATEFUL_STUB),
+        ("cf", CF_STATEFUL_STUB),
         ("git", GIT_STUB),
     ):
         path = os.path.join(stub_bin, name)
@@ -222,27 +220,28 @@ check(
     "combo: error names both flags",
     "--dry-run" in proc.stderr and "--deploy-version" in proc.stderr,
 )
-check("combo: no wrangler invocation", "wrangler" not in calls)
+check("combo: no cf invocation", "cf " not in calls)
 check("combo: no bws invocation", "bws" not in calls)
 
 # 5. valid invocations are unchanged.
 proc, calls = run_simple(["--dry-run"])
 check("dry-run: exit 0", proc.returncode == 0)
 check(
-    "dry-run: wrangler deploy --dry-run invoked", "wrangler deploy --dry-run" in calls
+    "dry-run: cf deploy --dry-run invoked", "cf deploy --dry-run" in calls
 )
-check("dry-run: no versions deploy", "versions deploy" not in calls)
+check("dry-run: no deployments create", "deployments create" not in calls)
 
 proc, calls = run_simple(["--deploy-version", "version-stub"])
 check("rollback: exit 0", proc.returncode == 0)
 check(
-    "rollback: versions deploy at 100%",
-    "wrangler versions deploy version-stub@100%" in calls,
+    "rollback: deployments create at 100%",
+    "cf workers deployments create" in calls
+    and '"version_id":"version-stub"' in calls,
 )
 
 proc, calls = run_stateful([])
 check("bare: exit 0", proc.returncode == 0)
-check("bare: versions upload invoked", "wrangler versions upload" in calls)
+check("bare: versions create invoked", "cf workers versions create" in calls)
 check("bare: no usage error", "unrecognized argument" not in proc.stderr)
 
 print(f"\n{sum(1 for _, ok in PASS if ok)}/{len(PASS)} checks passed")
