@@ -250,7 +250,10 @@ fn section2_location_reading_range_and_precision_ceiling_contract() {
     assert!(refused.is_err());
     if let Err(cap_err) = refused {
         assert_eq!(cap_err.code(), "outside_ceiling");
-        assert_eq!(cap_err.reason().map(String::as_str), Some("precision_ceiling"));
+        assert_eq!(
+            cap_err.reason().map(String::as_str),
+            Some("precision_ceiling")
+        );
     }
 
     // Out-of-range coordinates or negative/non-finite accuracy rejected.

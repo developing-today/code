@@ -421,6 +421,7 @@ test(
         repoPath("pkgs/id/benchmarks/vm/baselines.json"),
         "--thresholds",
         repoPath("pkgs/id/benchmarks/vm/alerting-thresholds.json"),
+        "--strict-budgets",
       ]);
       assert.equal(
         regRes.status,

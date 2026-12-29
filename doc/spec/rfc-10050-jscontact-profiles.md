@@ -35,14 +35,14 @@ A JSContact profile MUST reference only elements registered in the IANA `JSConta
 
 A profile's property entry list MUST NOT be empty. Each entry contains:
 
-| Field | Required | Semantics |
-| --- | --- | --- |
-| `Property Name` | Yes | Registered name in IANA `JSContact Properties`. May repeat if non-conflicting. |
-| `Property Context` | Yes | Comma-separated subset of JSContact object types supporting this property in this profile. |
-| `Restricted Attributes` | No | Verbatim `mandatory` elevates an optional RFC 9553 property to required in the listed contexts. |
-| `Restricted Property Type` | No | Pins exact current type (blocking future extensions) or narrows union `A|B` to a strict subset (e.g., `PartialDate|Timestamp` -> `PartialDate`). MUST NOT alter `defaultType` or `@type` omission rules. |
-| `Restricted Enum Values` | No | Comma-separated subset from IANA `JSContact Enum Values`. If the default enum value is excluded, all object instances MUST explicitly set an allowed value. |
-| `Restricted PatchObject` | No | Verbatim `yes` (only valid on `PatchObject`-typed properties such as `Card.localizations`) restricts every JSON Pointer key (RFC 6901) to a single reference token (whole-property replacement only). |
+| Field                      | Required | Semantics                                                                                                                                                                                             |
+| -------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Property Name`            | Yes      | Registered name in IANA `JSContact Properties`. May repeat if non-conflicting.                                                                                                                        |
+| `Property Context`         | Yes      | Comma-separated subset of JSContact object types supporting this property in this profile.                                                                                                            |
+| `Restricted Attributes`    | No       | Verbatim `mandatory` elevates an optional RFC 9553 property to required in the listed contexts.                                                                                                       |
+| `Restricted Property Type` | No       | Pins exact current type (blocking future extensions) or narrows union `A                                                                                                                              | B`to a strict subset (e.g.,`PartialDate | Timestamp`->`PartialDate`). MUST NOT alter `defaultType`or`@type` omission rules. |
+| `Restricted Enum Values`   | No       | Comma-separated subset from IANA `JSContact Enum Values`. If the default enum value is excluded, all object instances MUST explicitly set an allowed value.                                           |
+| `Restricted PatchObject`   | No       | Verbatim `yes` (only valid on `PatchObject`-typed properties such as `Card.localizations`) restricts every JSON Pointer key (RFC 6901) to a single reference token (whole-property replacement only). |
 
 ## 3. Algorithm to Compute Supported Properties (Sec 3.4)
 

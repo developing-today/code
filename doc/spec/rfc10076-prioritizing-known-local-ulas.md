@@ -19,18 +19,18 @@ Under RFC 6724, IPv6 Unique Local Addresses (`fc00::/7`) carried lower precedenc
 
 ## 2. Updated Default Policy Table (Updates RFC 6724 Section 2.1)
 
-| Prefix | Precedence | Label | Role / Change Summary |
-| --- | --- | --- | --- |
-| `::1/128` | 50 | 0 | Loopback (unchanged) |
-| `$known_local/4x` | 45 | 14 | Dynamically inserted known-local `fd00::/8` ULA prefixes |
-| `::/0` | 40 | 1 | Global Unicast IPv6 (GUA) |
-| `fc00::/7` | 30 | 13 | Non-local ULAs (elevated above IPv4) |
-| `::ffff:0:0/96` | 20 | 4 | IPv4-mapped IPv6 addresses |
-| `2002::/16` | 5 | 2 | 6to4 (demoted to match Teredo per RFC 7526) |
-| `2001::/32` | 5 | 5 | Teredo |
-| `::/96` | 1 | 3 | Deprecated IPv4-compatible |
-| `fec0::/10` | 1 | 11 | Deprecated site-local |
-| `3ffe::/16` | 1 | 12 | Deprecated 6bone |
+| Prefix            | Precedence | Label | Role / Change Summary                                    |
+| ----------------- | ---------- | ----- | -------------------------------------------------------- |
+| `::1/128`         | 50         | 0     | Loopback (unchanged)                                     |
+| `$known_local/4x` | 45         | 14    | Dynamically inserted known-local `fd00::/8` ULA prefixes |
+| `::/0`            | 40         | 1     | Global Unicast IPv6 (GUA)                                |
+| `fc00::/7`        | 30         | 13    | Non-local ULAs (elevated above IPv4)                     |
+| `::ffff:0:0/96`   | 20         | 4     | IPv4-mapped IPv6 addresses                               |
+| `2002::/16`       | 5          | 2     | 6to4 (demoted to match Teredo per RFC 7526)              |
+| `2001::/32`       | 5          | 5     | Teredo                                                   |
+| `::/96`           | 1          | 3     | Deprecated IPv4-compatible                               |
+| `fec0::/10`       | 1          | 11    | Deprecated site-local                                    |
+| `3ffe::/16`       | 1          | 12    | Deprecated 6bone                                         |
 
 ### 2.1 Intended Address-Pair Selection Outcomes
 

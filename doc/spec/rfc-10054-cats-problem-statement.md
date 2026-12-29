@@ -15,6 +15,7 @@
 Modern latency-sensitive and compute-intensive applications deploy replicas across multiple edge and central sites. Existing steering mechanisms -- application-layer ALTO (RFC 7285) or network-layer Anycast (RFC 4786) -- optimize primarily for connectivity metrics (hop count, distance, network RTT) and ignore real-time compute availability or specialized hardware (such as GPUs). As a result, the topologically closest site may be overloaded or lack required accelerators.
 
 Additional dynamics include:
+
 - **Diurnal and event-driven load shifts:** Users move between metro offices (high-capacity edge data centers) during work hours and residential/remote sites (limited edge capacity) at night or during concerts/festivals, requiring dynamic overflow steering back to underutilized sites.
 - **Client mobility and stateful services:** While CATS is application-transparent at the network layer, mid-session re-steering of stateful services requires explicit application consent to avoid context inconsistency or session drops.
 - **Scope:** Single-domain scenarios; specific orchestration and deployment placement policies remain outside CATS scope, though they share the underlying compute/network resource metrics.
@@ -41,10 +42,12 @@ Additional dynamics include:
 ## 3. Normative Requirements (`R1` - `R21`)
 
 ### 3.1 Dynamic Instance Selection (Section 5.1)
+
 - **R1:** MUST provide dynamic discovery and resolution mapping a valid `CS-ID` to one or more current service instance addresses using up-to-date system state.
 - **R2:** MUST dynamically assess service instance availability based on up-to-date status metrics (health, load, reachability).
 
 ### 3.2 Metric Representation, Resource Model, and Stability (Section 5.2)
+
 - **R3:** Implementations MUST agree on compute-oriented metrics and their representation across participating edges at both design time and runtime.
 - **R4:** MUST define an information model (**Resource Model**) characterizing how metrics are abstracted from compute and network resources.
 - **R5:** The Resource Model MUST be implementable in an interoperable manner across independent implementations.
@@ -55,16 +58,19 @@ Additional dynamics include:
 - **R10:** Metric computation and usage MUST avoid introducing routing loops or path oscillations.
 
 ### 3.3 Metric Collection and Distribution (Section 5.3)
+
 - **R11:** MUST provide mechanisms for metric collection and identify the responsible collecting entity.
 - **R12:** MUST provide mechanisms to distribute metrics (e.g., BGP RFC 4760, GRASP RFC 8990, or REST APIs for centralized controllers, with optional hierarchical aggregation).
 - **R13:** MUST continue operating (even sub-optimally) when metric updates are delayed or distribution fails.
 
 ### 3.4 Service Instance Affinity and Mobility (Section 5.4)
+
 - **R14:** MUST maintain instance affinity for stateful sessions and transactions on a per-flow basis.
 - **R15:** MUST avoid maintaining per-flow application-specific state inside network nodes to provide instance affinity.
 - **R16:** SHOULD support service continuity under UE or service instance mobility (applicable to AR/VR, ITS, and AI in Table 1).
 
 ### 3.5 Confidentiality and Security Requirements (Sections 5.5 and 6)
+
 - **R17:** MUST preserve confidentiality of the user-to-service-provider communication relation by minimizing user-relevant exposure while respecting regulatory requirements.
 - **R18 (User Privacy):** User activity privacy MUST be preserved via anonymization; per-user behavior pattern tracking is prohibited.
 - **R19 (Anti-Spoofing):** Service instances MUST be authenticated (digital signatures SHOULD be used), and `CS-ID` to instance address mapping results MUST be encrypted.

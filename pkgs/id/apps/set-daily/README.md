@@ -25,18 +25,18 @@ Commands are case-insensitive word aliases, normalized before anything is record
 
 — works verbatim as typed commands (in any case) from the text box or the terminal, driving the same commands as the semantic-UI actions.
 
-| Command             | Effect                                                        |
-| ------------------- | ------------------------------------------------------------- |
-| `set <three cards>` | Claim a set; `s`, `claim` and `guess` are aliases             |
-| `hint`              | Name a card in a set not yet found (capped, escalating cost)  |
-| `undo`              | Take back the last set found                                  |
-| `next` (`skip`)     | Next puzzle; after a solve this raises the level              |
-| `new [seed]`        | Puzzle 1 to 1000000 (level/total preserved), or the next one  |
-| `rematch` (`again`, `retry`) | Retry the same puzzle, level/total preserved         |
-| `restart`, `reset`  | Restart the same puzzle, level/total preserved                |
-| `giveup` (`concede`)| Concede the puzzle as a loss                                  |
-| `help` (`?`), `usage` | Show the commands                                           |
-| `quit` (`q`, `exit`)| End the session                                               |
+| Command                      | Effect                                                       |
+| ---------------------------- | ------------------------------------------------------------ |
+| `set <three cards>`          | Claim a set; `s`, `claim` and `guess` are aliases            |
+| `hint`                       | Name a card in a set not yet found (capped, escalating cost) |
+| `undo`                       | Take back the last set found                                 |
+| `next` (`skip`)              | Next puzzle; after a solve this raises the level             |
+| `new [seed]`                 | Puzzle 1 to 1000000 (level/total preserved), or the next one |
+| `rematch` (`again`, `retry`) | Retry the same puzzle, level/total preserved                 |
+| `restart`, `reset`           | Restart the same puzzle, level/total preserved               |
+| `giveup` (`concede`)         | Concede the puzzle as a loss                                 |
+| `help` (`?`), `usage`        | Show the commands                                            |
+| `quit` (`q`, `exit`)         | End the session                                              |
 
 Cards can be named in either case, with spaces or commas or neither: `set A C F`, `set A,C,F` and `s acf` are the same guess. Empty input, unknown commands, stray arguments and invalid seeds/cards all answer with an `ERROR:` notice and change nothing else.
 
@@ -46,27 +46,32 @@ Records carry the puzzle number, the cards in words, the sets found so far, hint
 
 A snapshot holds the seed, the sets found, hint/strike counts and the journal under the original `SETDAILY1` keys, plus additive `level`, `total`, `banked` and `lost` keys. A restore deals the seed again and refuses found sets that are not sets of that deal, or that repeat, and starts puzzle 1 instead. A legacy snapshot without the additive keys restores at level 1, with total/banked derived if it was already solved so it cannot be banked again.
 
+## Host ABI & Platform Contracts
+
+Declared in `app.toml` and `core/App.roc`:
+
+- **App metadata:** `id = "set-daily"`, `name = "Set Daily"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/set-daily"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/set-daily-web.wasm"`)
+- **Source & WANTS contract:** `purity = "pure"`, `permissions = []`; `core/App.roc` (21 inline `expect` tests) implements `wants = |_model| "{}"` at `core/App.roc:227`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md), [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host adapters:**
+  - `program/main.roc` (`roc-world`): binds `App.program`
+  - `web/main.roc` (`roc-web-wasm`, bundle `web/set-daily-web.wasm`): binds `App.program`
+  - `stdio/main.roc` (`roc-stdio`): binds `App.stdio_program`
+
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 21 inline `expect` tests):
 
 ```sh
-roc test apps/set-daily/core/main.roc
-bash apps/set-daily/program/build.sh
-bash apps/set-daily/web/build.sh
-bash apps/set-daily/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/set-daily/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/set-daily/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/set-daily/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/set-daily/stdio/build.sh
 ```
 
-The `program/main.roc` and `web/main.roc` adapters expose `App.program` against the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), while `stdio/main.roc` exposes `App.stdio_program` from `core/App.roc` binding `roc-stdio`. Build pipelines:
+Build pipelines:
 
 - `program/build.sh` builds `program/set-daily.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate`.
 - `web/build.sh` builds `web/set-daily-web.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`, and enforces `wasm_size_budget set-daily set-daily-web.wasm` via `../../../examples/wasm-size-budget.sh`.
 - `stdio/build.sh` builds `stdio/set-daily-stdio` (`--target=x64musl`).
-
-## Manifest contract (`app.toml`)
-
-- **Identity:** `id = "set-daily"`, `name = "Set Daily"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
-- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/set-daily"`
-- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/set-daily-web.wasm"`
-- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` at `core/App.roc:227`, covered by 21 inline `expect` tests)
-- **Build outputs:** `program/set-daily.wasm`, `web/set-daily-web.wasm`, and `stdio/set-daily-stdio`

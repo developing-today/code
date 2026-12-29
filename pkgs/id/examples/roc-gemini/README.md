@@ -17,7 +17,7 @@ roc test pkgs/id/examples/roc-gemini/demo.roc
 ## Nightly CI schedule
 
 [`.github/workflows/id-docs.yml`](../../../../.github/workflows/id-docs.yml)
-watches `pkgs/id/examples/roc-gemini/platform.roc` and `demo.roc` on `push`/`pull_request`
+watches `pkgs/id/examples/roc-gemini/platform.roc` and `demo.roc` on `push` to `main`
 and runs on the nightly `17 7 * * *` (`07:17 UTC`) schedule and `workflow_dispatch`
 (`30 min` timeout on the `build` job). This schedule is inventoried in
 [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)

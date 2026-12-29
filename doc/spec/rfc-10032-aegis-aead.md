@@ -20,14 +20,14 @@ RFC 10032 specifies the AEGIS family of inverse-free Authenticated Encryption wi
 
 ## 2. Algorithm Family, Parameters, and IANA Registrations (Sections 3 - 5, 10)
 
-| Algorithm | IANA AEAD ID | Key | Nonce | State | Block Rate | Tag Sizes | Parallelism (`D`) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `AEGIS-128L` (`AEAD_AEGIS128L`) | `32` | 128-bit | 128-bit | 1024-bit (`S0..S7`) | 256-bit | 128 or 256-bit | `D = 1` |
-| `AEGIS-256` (`AEAD_AEGIS256`) | `33` | 256-bit | 256-bit | 768-bit (`S0..S5`) | 128-bit | 128 or 256-bit | `D = 1` |
-| `AEGIS-128X2` (`AEAD_AEGIS128X2`) | `34` | 128-bit | 128-bit | 2048-bit (256-bit reg) | 512-bit | 128 or 256-bit | `D = 2` |
-| `AEGIS-128X4` (`AEAD_AEGIS128X4`) | `35` | 128-bit | 128-bit | 4096-bit (512-bit reg) | 1024-bit | 128 or 256-bit | `D = 4` |
-| `AEGIS-256X2` (`AEAD_AEGIS256X2`) | `36` | 256-bit | 256-bit | 1536-bit (256-bit reg) | 256-bit | 128 or 256-bit | `D = 2` |
-| `AEGIS-256X4` (`AEAD_AEGIS256X4`) | `37` | 256-bit | 256-bit | 3072-bit (512-bit reg) | 512-bit | 128 or 256-bit | `D = 4` |
+| Algorithm                         | IANA AEAD ID | Key     | Nonce   | State                  | Block Rate | Tag Sizes      | Parallelism (`D`) |
+| :-------------------------------- | :----------- | :------ | :------ | :--------------------- | :--------- | :------------- | :---------------- |
+| `AEGIS-128L` (`AEAD_AEGIS128L`)   | `32`         | 128-bit | 128-bit | 1024-bit (`S0..S7`)    | 256-bit    | 128 or 256-bit | `D = 1`           |
+| `AEGIS-256` (`AEAD_AEGIS256`)     | `33`         | 256-bit | 256-bit | 768-bit (`S0..S5`)     | 128-bit    | 128 or 256-bit | `D = 1`           |
+| `AEGIS-128X2` (`AEAD_AEGIS128X2`) | `34`         | 128-bit | 128-bit | 2048-bit (256-bit reg) | 512-bit    | 128 or 256-bit | `D = 2`           |
+| `AEGIS-128X4` (`AEAD_AEGIS128X4`) | `35`         | 128-bit | 128-bit | 4096-bit (512-bit reg) | 1024-bit   | 128 or 256-bit | `D = 4`           |
+| `AEGIS-256X2` (`AEAD_AEGIS256X2`) | `36`         | 256-bit | 256-bit | 1536-bit (256-bit reg) | 256-bit    | 128 or 256-bit | `D = 2`           |
+| `AEGIS-256X4` (`AEAD_AEGIS256X4`) | `37`         | 256-bit | 256-bit | 3072-bit (512-bit reg) | 512-bit    | 128 or 256-bit | `D = 4`           |
 
 - **Length Limits:** `P_MAX = A_MAX = 2^61 - 1` bytes.
 - **Defaults:** `AEGIS-128L` and `AEGIS-256` SHOULD remain the default choices; parallel `X2`/`X4` modes SHOULD only be used when mutually negotiated by peers.

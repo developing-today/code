@@ -42,9 +42,7 @@ RDAP (STD 95 / RFC 9083) exposes delegation and glue records (`NS`, `DS`, `A`, `
     },
     "remarks": [
       {
-        "description": [
-          "For more information about the .example registry policy relating to DS record TTL changes, see https://domain.example"
-        ],
+        "description": ["For more information about the .example registry policy relating to DS record TTL changes, see https://domain.example"],
         "links": [
           {
             "rel": "related",

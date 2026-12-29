@@ -33,11 +33,13 @@ Local-first applications like **`id`** cannot rely on a central online authoriza
 ## Mechanics, Protocols & State Models
 
 ### Capability Attenuation & Verification
+
 - **`Meadowcap`**: A capability is a signed chain from either a subspace owner (communal) or namespace root (owned) where each delegation strictly narrows the 3D `Area` (`subspace`, `path` prefix, `time` range). Verification is purely syntactic and offline—no global state required.
 - **`UCAN 1.0`**: Delegations bind `iss` -> `aud` over a `sub` (Subject DID), a `/`-delimited `cmd` hierarchy (e.g., `/crud/read`, `/msg/send`), a jq-inspired predicate policy (`pol` constraining invocation `args`), time bounds (`exp`/`nbf`), and a 12-byte `nonce` for unique CIDs. Validators enforce strict **Principal Alignment** (`aud` of proof == `iss` of child) back to `sub` at execution time.
 - **`Keyhive`**: Peers authenticate sync messages with Ed25519 signatures and a replay-mitigation timestamp window (e.g., `5 minutes` for latency + clock skew). Sync proceeds in three phases: (1) synchronize the **Keyhive membership graph** so each peer knows what documents the other may access, (2) sync document collections, and (3) sync individual encrypted documents.
 
 ### Revocation & Confidentiality Semantics (The Decisive Fork)
+
 - **Why Pure Capabilities (`Meadowcap` / `UCAN`) Cannot Enforce Cryptographic Revocation Alone**:
   - `Meadowcap` has **no built-in revocation mechanism**; once a read/write capability for a 3D area is issued, it remains valid until its `timestamp` upper bound expires.
   - `UCAN 1.0` explicitly notes that **UCANs do not offer confinement** (an offline principal cannot know every sub-delegation ever issued). `/ucan/revoke` acts as a last-resort tombstone that only takes effect when a validator learns of the revocation. Neither `Meadowcap` nor `UCAN` rotates document encryption keys when a member is removed.
@@ -46,14 +48,14 @@ Local-first applications like **`id`** cannot rely on a central online authoriza
 
 ## Benchmarks, Performance & Sizing Trade-Offs
 
-| Dimension | `Meadowcap` (Willow) | `Keyhive` (`BeeKEM` CGKA) | `UCAN 1.0` |
-| --- | --- | --- | --- |
-| **Authorization Model** | Pure 3D Area capabilities (`subspace`, `path`, `time`) | Capability chains + Group CRDT + `BeeKEM` E2EE | DID capabilities (`cmd` + predicate `pol`) |
-| **Offline Verification** | Stateless, `O(chain_depth)` signature checks | Requires syncing Keyhive membership graph first | Stateless, `O(proof_chain)` signature + policy checks |
-| **Revocation Semantics** | Time-bounded area expiry only (no mid-window revoke) | Coordination-free concurrent revocation + PCS key rotation | Best-effort `/ucan/revoke` tombstones (no confinement) |
-| **Built-In E2EE / PCS** | No (transport/Confidential Sync separate) | Yes (`BeeKEM` causal group keys + PCS) | No (authorization container only) |
-| **Target Scale / Overhead** | Tiny per-entry chains; coupled to Willow 3D store | Designed for `10k+` docs, `1M+` readers, `1k+` writers, `100+` admins | Lightweight per-RPC/invocation headers; ideal for edge APIs |
-| **Rust Ecosystem Status (Dec 2026)** | `willow-rs` archived; `willow25` & `iroh-willow` active | Active Rust implementation (`keyhive` / Automerge 3 stack) | Multiple Rust crates (`ucan`, `rs-ucan`), spec v1.0 modular |
+| Dimension                            | `Meadowcap` (Willow)                                    | `Keyhive` (`BeeKEM` CGKA)                                             | `UCAN 1.0`                                                  |
+| ------------------------------------ | ------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------- |
+| **Authorization Model**              | Pure 3D Area capabilities (`subspace`, `path`, `time`)  | Capability chains + Group CRDT + `BeeKEM` E2EE                        | DID capabilities (`cmd` + predicate `pol`)                  |
+| **Offline Verification**             | Stateless, `O(chain_depth)` signature checks            | Requires syncing Keyhive membership graph first                       | Stateless, `O(proof_chain)` signature + policy checks       |
+| **Revocation Semantics**             | Time-bounded area expiry only (no mid-window revoke)    | Coordination-free concurrent revocation + PCS key rotation            | Best-effort `/ucan/revoke` tombstones (no confinement)      |
+| **Built-In E2EE / PCS**              | No (transport/Confidential Sync separate)               | Yes (`BeeKEM` causal group keys + PCS)                                | No (authorization container only)                           |
+| **Target Scale / Overhead**          | Tiny per-entry chains; coupled to Willow 3D store       | Designed for `10k+` docs, `1M+` readers, `1k+` writers, `100+` admins | Lightweight per-RPC/invocation headers; ideal for edge APIs |
+| **Rust Ecosystem Status (Dec 2026)** | `willow-rs` archived; `willow25` & `iroh-willow` active | Active Rust implementation (`keyhive` / Automerge 3 stack)            | Multiple Rust crates (`ucan`, `rs-ucan`), spec v1.0 modular |
 
 ## Design Trade-Offs & Failure Modes
 
@@ -99,7 +101,7 @@ Local-first applications like **`id`** cannot rely on a central online authoriza
 - [Willow Protocol — `Meadowcap` Final Specification](https://willowprotocol.org/specs/meadowcap/)
 - [Willow Protocol — Rust Implementations (`willow25` Crate)](https://willowprotocol.org/rust/)
 - [GitHub — `n0-computer/iroh-willow` (Willow, Meadowcap & Confidential Sync over `iroh`)](https://github.com/n0-computer/iroh-willow)
-- [Ink & Switch — *Keyhive: Local-First Access Control & `BeeKEM` Notebook*](https://www.inkandswitch.com/keyhive/notebook/)
+- [Ink & Switch — _Keyhive: Local-First Access Control & `BeeKEM` Notebook_](https://www.inkandswitch.com/keyhive/notebook/)
 - [GitHub — `ucan-wg/spec` (UCAN High-Level Specification)](https://github.com/ucan-wg/spec)
 - [GitHub — `ucan-wg/delegation` (UCAN Delegation & Policy Language)](https://github.com/ucan-wg/delegation)
-- [p2panda — *Access Control in Decentralised Systems* (Jul 28, 2025)](https://p2panda.org/2025/07/28/access-control.html)
+- [p2panda — _Access Control in Decentralised Systems_ (Jul 28, 2025)](https://p2panda.org/2025/07/28/access-control.html)

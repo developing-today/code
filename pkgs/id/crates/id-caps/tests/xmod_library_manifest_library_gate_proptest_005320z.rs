@@ -25,10 +25,12 @@ struct MapRegistry {
 
 impl ManifestRegistry for MapRegistry {
     fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
-        self.entries.get(manifest_hash).map(|(manifest, deps)| RegistryEntry {
-            manifest,
-            dependencies: deps.as_slice(),
-        })
+        self.entries
+            .get(manifest_hash)
+            .map(|(manifest, deps)| RegistryEntry {
+                manifest,
+                dependencies: deps.as_slice(),
+            })
     }
 }
 
@@ -37,7 +39,11 @@ fn catalog_pool() -> Vec<(&'static str, u32)> {
         .ordered_names()
         .into_iter()
         .take(12)
-        .filter_map(|name| PROVIDER_REGISTRY.get(name).map(|entry| (name, entry.version)))
+        .filter_map(|name| {
+            PROVIDER_REGISTRY
+                .get(name)
+                .map(|entry| (name, entry.version))
+        })
         .collect()
 }
 

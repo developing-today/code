@@ -21,13 +21,13 @@ For `developing-today/code`, Avian `0.8` is directly relevant to Bevy `0.20` pro
 
 ## Release Timeline (Oct 2025 – Oct 2026)
 
-| Release | Date | Bevy Target | Key Verified Changes |
-| :--- | :--- | :--- | :--- |
+| Release     | Date       | Bevy Target | Key Verified Changes                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| :---------- | :--------- | :---------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **`0.4.0`** | 2025-10-13 | Bevy `0.17` | Cache-friendly solver bodies (prepped for wide SIMD), multithreaded constraint solver via graph coloring, simulation islands for sleeping/waking, force/impulse API overhaul (`ConstantForce`, `ConstantTorque`, `Forces` `QueryData`), full joint reference frames (`JointDamping`, `JointForces`, `EntityConstraint`), voxel colliders, world-space contact points/impulses, benchmarking CLI ([Releases](https://github.com/avianphysics/avian/releases)). |
-| **`0.5.0`** | 2026-01-16 | Bevy `0.18` | First release under the decoupled Bevy-update model; zero extra breaking changes beyond Bevy `0.18` migration; repo moved to `avianphysics/avian` org with in-repo Markdown migration guides ([Evolving Avian's Development](https://joonaa.dev/blog/10/evolving-avian-development)). |
-| **`0.6.0`** | 2026-03-16 | Bevy `0.18` | OBVHS BVH broad phase for large scenes and static geometry; spatial queries reuse the broad-phase BVH; move-and-slide character movement; joint motors ([Releases](https://github.com/avianphysics/avian/releases), [Avian 0.6 thread](https://www.reddit.com/r/rust/comments/1rvn3r4/avian_06_ecsdriven_physics_for_bevy/)). |
-| **`0.7.0`** | 2026-06-20 | Bevy `0.19` | Dedicated Bevy `0.19` compatibility update (`v0.6.1...v0.7.0`) ([Releases](https://github.com/avianphysics/avian/releases)). |
-| **`0.8.0`** | 2026-10-19 | Bevy `0.20` | Bevy `0.20` support; reworked CCD to reduce ghost collisions at high speeds; large-scene overhead and spawn-time optimizations; debug rendering for `SpatialQuery`; `RUSTSEC-2026-0173` fix migrating away from `proc-macro-error2` ([Releases](https://github.com/avianphysics/avian/releases)). |
+| **`0.5.0`** | 2026-01-16 | Bevy `0.18` | First release under the decoupled Bevy-update model; zero extra breaking changes beyond Bevy `0.18` migration; repo moved to `avianphysics/avian` org with in-repo Markdown migration guides ([Evolving Avian's Development](https://joonaa.dev/blog/10/evolving-avian-development)).                                                                                                                                                                         |
+| **`0.6.0`** | 2026-03-16 | Bevy `0.18` | OBVHS BVH broad phase for large scenes and static geometry; spatial queries reuse the broad-phase BVH; move-and-slide character movement; joint motors ([Releases](https://github.com/avianphysics/avian/releases), [Avian 0.6 thread](https://www.reddit.com/r/rust/comments/1rvn3r4/avian_06_ecsdriven_physics_for_bevy/)).                                                                                                                                 |
+| **`0.7.0`** | 2026-06-20 | Bevy `0.19` | Dedicated Bevy `0.19` compatibility update (`v0.6.1...v0.7.0`) ([Releases](https://github.com/avianphysics/avian/releases)).                                                                                                                                                                                                                                                                                                                                  |
+| **`0.8.0`** | 2026-10-19 | Bevy `0.20` | Bevy `0.20` support; reworked CCD to reduce ghost collisions at high speeds; large-scene overhead and spawn-time optimizations; debug rendering for `SpatialQuery`; `RUSTSEC-2026-0173` fix migrating away from `proc-macro-error2` ([Releases](https://github.com/avianphysics/avian/releases)).                                                                                                                                                             |
 
 ## Core Architecture and Performance Evolution
 
@@ -39,9 +39,9 @@ Unlike wrapper crates that synchronize Bevy `Transform` components into an exter
 
 Three architectural shifts across `0.4`–`0.8` address Avian's historical performance gap on dense scenes:
 
-1. **Cache-Friendly Solver Bodies and Graph Coloring (`0.4.0`)**: Avian introduced a dedicated solver-body layout designed for cache locality and future wide SIMD vectorization, paired with graph-colored multithreaded contact solving and simulation islands for sleeping/waking resting bodies. In the `0.4.0` release notes, the author reported a **3x speedup** over prior Avian releases with improved multi-core scaling ([Releases](https://github.com/avianphysics/avian/releases), [This Week in Bevy](https://thisweekinbevy.com/issue/2025-10-20-avian-04-easier-profiling-and-logging-improvements)). *(Author-reported figure; not independently benchmarked by this repo.)*
+1. **Cache-Friendly Solver Bodies and Graph Coloring (`0.4.0`)**: Avian introduced a dedicated solver-body layout designed for cache locality and future wide SIMD vectorization, paired with graph-colored multithreaded contact solving and simulation islands for sleeping/waking resting bodies. In the `0.4.0` release notes, the author reported a **3x speedup** over prior Avian releases with improved multi-core scaling ([Releases](https://github.com/avianphysics/avian/releases), [This Week in Bevy](https://thisweekinbevy.com/issue/2025-10-20-avian-04-easier-profiling-and-logging-improvements)). _(Author-reported figure; not independently benchmarked by this repo.)_
 2. **OBVHS Broad Phase and Shared Spatial Queries (`0.6.0`)**: Broad-phase collision detection moved to OBVHS, and `SpatialQuery` (raycasts, shapecasts, point projections, intersection tests) now reuses the same broad-phase BVH instead of maintaining redundant acceleration structures ([Releases](https://github.com/avianphysics/avian/releases)).
-3. **CCD Rework and Large-Scene Spawning (`0.8.0`)**: The `0.8.0` release reworked continuous collision detection to avoid ghost collisions on high-speed bodies and reduced per-entity constant overhead. The author reported that scenes with hundreds of thousands of bodies spawn up to an order of magnitude faster ([Releases](https://github.com/avianphysics/avian/releases)). *(Author-reported figure; validate against target arcade entity counts before relying on the multiplier.)*
+3. **CCD Rework and Large-Scene Spawning (`0.8.0`)**: The `0.8.0` release reworked continuous collision detection to avoid ghost collisions on high-speed bodies and reduced per-entity constant overhead. The author reported that scenes with hundreds of thousands of bodies spawn up to an order of magnitude faster ([Releases](https://github.com/avianphysics/avian/releases)). _(Author-reported figure; validate against target arcade entity counts before relying on the multiplier.)_
 
 ### Force and Joint API Ergonomics (`0.4`–`0.6`)
 
@@ -65,15 +65,15 @@ In the March 2026 Avian `0.6` technical discussion, the maintainer candidly docu
 
 ## Engine Selection Matrix for `developing-today/code`
 
-| Dimension | Avian Physics `0.8` | Rapier `0.27`–`0.30` | Box2D `v3` |
-| :--- | :--- | :--- | :--- |
-| **License** | MIT / Apache-2.0 | Apache-2.0 | MIT |
-| **Scope** | 2D & 3D (Bevy ECS-native) | 2D & 3D (standalone Rust) | 2D only (C11, SIMD) |
-| **Bevy `0.20` Support** | First-class (`0.8.0`, Oct 2026) | `bevy_rapier` archived; manual bridge needed | Via C FFI / `box2d-rust` wrapper |
-| **Standalone Snapshot / Rollback** | Coupled to Bevy `World` ECS | Self-contained `serde` / `postcard` world blob | Self-contained C world state |
-| **Multibody (Reduced-Coord) Joints** | Not yet (XPBD/impulse joints) | Yes | N/A (2D soft-step constraints) |
-| **Character Controller Primitive** | Built-in move-and-slide (`0.6+`) | Built-in kinematic controller | Shape casts / custom |
-| **Best Fit in This Repo** | Bevy `0.20` 2D/3D games, `id-bevy-bridge`, rapid ECS iteration | Headless/Wasm/Roc host deterministic simulation, GGRS rollback | High-density 2D arcade physics with strict C11 SIMD throughput |
+| Dimension                            | Avian Physics `0.8`                                            | Rapier `0.27`–`0.30`                                           | Box2D `v3`                                                     |
+| :----------------------------------- | :------------------------------------------------------------- | :------------------------------------------------------------- | :------------------------------------------------------------- |
+| **License**                          | MIT / Apache-2.0                                               | Apache-2.0                                                     | MIT                                                            |
+| **Scope**                            | 2D & 3D (Bevy ECS-native)                                      | 2D & 3D (standalone Rust)                                      | 2D only (C11, SIMD)                                            |
+| **Bevy `0.20` Support**              | First-class (`0.8.0`, Oct 2026)                                | `bevy_rapier` archived; manual bridge needed                   | Via C FFI / `box2d-rust` wrapper                               |
+| **Standalone Snapshot / Rollback**   | Coupled to Bevy `World` ECS                                    | Self-contained `serde` / `postcard` world blob                 | Self-contained C world state                                   |
+| **Multibody (Reduced-Coord) Joints** | Not yet (XPBD/impulse joints)                                  | Yes                                                            | N/A (2D soft-step constraints)                                 |
+| **Character Controller Primitive**   | Built-in move-and-slide (`0.6+`)                               | Built-in kinematic controller                                  | Shape casts / custom                                           |
+| **Best Fit in This Repo**            | Bevy `0.20` 2D/3D games, `id-bevy-bridge`, rapid ECS iteration | Headless/Wasm/Roc host deterministic simulation, GGRS rollback | High-density 2D arcade physics with strict C11 SIMD throughput |
 
 ## Actionable Recommendations for `developing-today/code`
 

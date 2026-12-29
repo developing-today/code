@@ -30,11 +30,11 @@ RFC 10020 replaces Experimental RFC 7390 with a Standards Track specification fo
 
 RFC 10020 cleanly separates three orthogonal group types with arbitrary `1..N` to `1..N` relationships:
 
-| Group Type | Layer | Definition & Naming |
-| --- | --- | --- |
-| **CoAP Group** | Network / Transport | Set of CoAP endpoints listening on `(IP multicast address, UDP port)` (default port `5683`). Named by the group URI authority component (`coap://`). |
-| **Application Group** | Application | Set of CoAP server endpoints sharing common CoAP resources (e.g., room lights). Recommended naming: URI path segment with short delimiter (e.g., `/gp/APPNAME/res1`), or URI query/authority, or implicit context. |
-| **Security Group** | Security | Endpoints sharing Group OSCORE security material managed by a Group Manager. MUST NOT create a pseudo security group named `"NoSec"` (any case). Access control SHOULD NOT rely solely on security group membership. |
+| Group Type            | Layer               | Definition & Naming                                                                                                                                                                                                  |
+| --------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **CoAP Group**        | Network / Transport | Set of CoAP endpoints listening on `(IP multicast address, UDP port)` (default port `5683`). Named by the group URI authority component (`coap://`).                                                                 |
+| **Application Group** | Application         | Set of CoAP server endpoints sharing common CoAP resources (e.g., room lights). Recommended naming: URI path segment with short delimiter (e.g., `/gp/APPNAME/res1`), or URI query/authority, or implicit context.   |
+| **Security Group**    | Security            | Endpoints sharing Group OSCORE security material managed by a Group Manager. MUST NOT create a pseudo security group named `"NoSec"` (any case). Access control SHOULD NOT rely solely on security group membership. |
 
 - **Discovery:** Performed via a CoRE Resource Directory (RFC 9176, RD-Groups) or directly via multicast `GET /.well-known/core` (with optional `rt=g.*` or `href=/gp/*` filters) to a CoAP group or All CoAP Nodes (`224.0.1.187` / `ff0x::fd`).
 - **Block-Wise Transfer (Sec 3.8):** Supports `Block2` (RFC 7959) on multicast `GET`/`FETCH` with follow-up unicast or uniform-block-size group requests; `Block1` multicast is out of scope, and servers MUST ignore multicast `Q-Block2` requests (RFC 9177).

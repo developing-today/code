@@ -1,0 +1,74 @@
+# Nintendo 64 homebrew cartridge machine declaration.
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room MIT MIPS R4300i (big-endian) emulator compiled from Zig 0.16.0 to
+# import-free wasm32-freestanding WebAssembly. Uses direct firmware-free HLE
+# boot with zero proprietary Nintendo IPL3 or CIC-NUS-6102 bytes. Not an
+# ID/Roc app execution platform (roc_app_platform = false).
+
+format_version = 1
+kind = "cartridge-machine"
+roc_app_platform = false
+name = "n64"
+display_name = "Nintendo 64 (Homebrew)"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[compatibility]
+upstream_name = "Nintendo 64"
+tier = "homebrew-subset"
+guest_format = "Nintendo 64 big-endian homebrew ROM (.z64)"
+scope = "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP/audio omitted). Not an ID/Roc app platform."
+
+[components.cpu]
+kind = "mips-r4300i"
+word_bits = 32
+endian = "big"
+clock_hz = 93750000
+rdram_bytes = 4194304
+instruction_step = true
+bios = "hle-firmware-free"
+
+[components.display]
+kind = "framebuffer"
+width = 320
+height = 240
+color_format = "rgba5551"
+frame_rate_hz = 60
+
+[components.cartridge]
+kind = "program"
+format = "z64"
+load_address = 2147484672
+max_bytes = 1048576
+
+[components.input]
+kind = "gamepad"
+buttons = 14
+button_names = ["a", "b", "z", "start", "d_up", "d_down", "d_left", "d_right", "l", "r", "c_up", "c_down", "c_left", "c_right"]
+active_low = false
+
+[components.audio]
+kind = "none"
+mode = "none"
+
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "program.z64",
+  "step.instruction",
+]
+optional = []
+
+[specializations]
+optional = []
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+cycles_per_frame = 300000
+iteration = "bounded-cycle-budget-per-frame"

@@ -20,10 +20,10 @@ RFC 10024 applies the TLS 1.3 hybrid key exchange framework (RFC 9954) to the ra
 
 All three groups use fixed-length public keys, ciphertexts, and shared secrets (per RFC 9954 Section 6). Note the **concatenation order exception**: for historical reasons, `X25519MLKEM768` places the ML-KEM component **first** and X25519 **second** (reversing the RFC 9954 Section 3.2 naming convention), whereas `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` place the uncompressed ECDHE point (RFC 9846 Section 4.3.8.2) **first** and ML-KEM **second**.
 
-| Group | Code Point | Client `key_exchange` | Server `key_exchange` | Shared Secret |
-| --- | --- | --- | --- | --- |
-| `X25519MLKEM768` | `4588` (`0x11EC`) | `ML-KEM-768 ek` (1184 B) \|\| `X25519` (32 B) = **1216 B** | `ML-KEM-768 ct` (1088 B) \|\| `X25519` (32 B) = **1120 B** | `ML-KEM ss` (32 B) \|\| `X25519 ss` (32 B) = **64 B** |
-| `SecP256r1MLKEM768` | `4587` (`0x11EB`) | `P-256 uncompressed` (65 B) \|\| `ML-KEM-768 ek` (1184 B) = **1249 B** | `P-256 uncompressed` (65 B) \|\| `ML-KEM-768 ct` (1088 B) = **1153 B** | `P-256 x-coord` (32 B) \|\| `ML-KEM ss` (32 B) = **64 B** |
+| Group                | Code Point        | Client `key_exchange`                                                   | Server `key_exchange`                                                   | Shared Secret                                             |
+| -------------------- | ----------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------- |
+| `X25519MLKEM768`     | `4588` (`0x11EC`) | `ML-KEM-768 ek` (1184 B) \|\| `X25519` (32 B) = **1216 B**              | `ML-KEM-768 ct` (1088 B) \|\| `X25519` (32 B) = **1120 B**              | `ML-KEM ss` (32 B) \|\| `X25519 ss` (32 B) = **64 B**     |
+| `SecP256r1MLKEM768`  | `4587` (`0x11EB`) | `P-256 uncompressed` (65 B) \|\| `ML-KEM-768 ek` (1184 B) = **1249 B**  | `P-256 uncompressed` (65 B) \|\| `ML-KEM-768 ct` (1088 B) = **1153 B**  | `P-256 x-coord` (32 B) \|\| `ML-KEM ss` (32 B) = **64 B** |
 | `SecP384r1MLKEM1024` | `4589` (`0x11ED`) | `P-384 uncompressed` (97 B) \|\| `ML-KEM-1024 ek` (1568 B) = **1665 B** | `P-384 uncompressed` (97 B) \|\| `ML-KEM-1024 ct` (1568 B) = **1665 B** | `P-384 x-coord` (48 B) \|\| `ML-KEM ss` (32 B) = **80 B** |
 
 ### 2.1 Mandatory Validation and Alert Rules (Sections 4.2-4.3)
@@ -50,15 +50,16 @@ All three groups use fixed-length public keys, ciphertexts, and shared secrets (
 
 Registered in the **TLS Supported Groups** registry (per RFC 9847 Section 6):
 
-| Value | Description | DTLS-OK | Recommended | Reference |
-| --- | --- | --- | --- | --- |
-| `4587` (`0x11EB`) | `SecP256r1MLKEM768` | Y | N | RFC 10024 |
-| `4588` (`0x11EC`) | `X25519MLKEM768` | Y | Y | RFC 10024 |
-| `4589` (`0x11ED`) | `SecP384r1MLKEM1024` | Y | N | RFC 10024 |
+| Value             | Description          | DTLS-OK | Recommended | Reference |
+| ----------------- | -------------------- | ------- | ----------- | --------- |
+| `4587` (`0x11EB`) | `SecP256r1MLKEM768`  | Y       | N           | RFC 10024 |
+| `4588` (`0x11EC`) | `X25519MLKEM768`     | Y       | Y           | RFC 10024 |
+| `4589` (`0x11ED`) | `SecP384r1MLKEM1024` | Y       | N           | RFC 10024 |
 
 ### 5.1 Obsoleted Pre-Standard Code Points (Section 7.4)
 
 RFC 10024 obsoletes the experimental Kyber768 draft code points:
+
 - `X25519Kyber768Draft00` (`25497`) -> `Recommended = D`, Comment updated to `"Pre-standards version of Kyber768. Obsoleted by RFC 10024."`
 - `SecP256r1Kyber768Draft00` (`25498`) -> `Recommended = D`, Comment updated to `"Pre-standards version of Kyber768. Obsoleted by RFC 10024."`
 

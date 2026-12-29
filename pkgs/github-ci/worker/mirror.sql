@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS github_mirror_issues (
 
 CREATE TABLE IF NOT EXISTS github_mirror_pull_requests (
   repo TEXT NOT NULL, number INTEGER NOT NULL,
-  title TEXT, body_hash TEXT, state TEXT,
+  title TEXT, body TEXT, body_hash TEXT, state TEXT,
+  visibility TEXT,
   merged INTEGER NOT NULL DEFAULT 0,
   draft INTEGER NOT NULL DEFAULT 0,
   head_sha TEXT, head_ref TEXT, base_ref TEXT,
@@ -182,7 +183,73 @@ CREATE TABLE IF NOT EXISTS github_rehost_sync_queue (
 CREATE INDEX IF NOT EXISTS github_rehost_sync_queue_status
   ON github_rehost_sync_queue(status, next_retry_at);
 
+-- PR metadata replication (#32402, #32234): full comment, review, and
+-- head-SHA-bound check summary read models. Bodies/summaries are stored
+-- as NULL for non-public repos. Actions logs/artifacts are never stored.
+CREATE TABLE IF NOT EXISTS github_mirror_pr_comments (
+  repo TEXT NOT NULL,
+  pr_number INTEGER NOT NULL,
+  comment_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  body TEXT,
+  author TEXT,
+  html_url TEXT,
+  path TEXT,
+  line INTEGER,
+  side TEXT,
+  commit_id TEXT,
+  in_reply_to_id INTEGER,
+  thread_id TEXT,
+  thread_resolved INTEGER,
+  gh_created_at TEXT,
+  gh_updated_at TEXT,
+  deleted_at TEXT,
+  mirrored_at TEXT NOT NULL,
+  PRIMARY KEY (repo, pr_number, kind, comment_id));
+
+CREATE INDEX IF NOT EXISTS github_mirror_pr_comments_pr
+  ON github_mirror_pr_comments(repo, pr_number, kind, gh_created_at, comment_id);
+
+CREATE TABLE IF NOT EXISTS github_mirror_pr_reviews (
+  repo TEXT NOT NULL,
+  pr_number INTEGER NOT NULL,
+  review_id INTEGER NOT NULL,
+  state TEXT,
+  body TEXT,
+  author TEXT,
+  commit_id TEXT,
+  html_url TEXT,
+  submitted_at TEXT,
+  dismissed_at TEXT,
+  mirrored_at TEXT NOT NULL,
+  PRIMARY KEY (repo, pr_number, review_id));
+
+CREATE INDEX IF NOT EXISTS github_mirror_pr_reviews_pr
+  ON github_mirror_pr_reviews(repo, pr_number, submitted_at, review_id);
+
+CREATE TABLE IF NOT EXISTS github_mirror_check_summaries (
+  repo TEXT NOT NULL,
+  head_sha TEXT NOT NULL,
+  check_id TEXT NOT NULL,
+  source TEXT NOT NULL,
+  name TEXT,
+  app_slug TEXT,
+  status TEXT,
+  conclusion TEXT,
+  summary TEXT,
+  details_url TEXT,
+  started_at TEXT,
+  completed_at TEXT,
+  gh_updated_at TEXT,
+  mirrored_at TEXT NOT NULL,
+  PRIMARY KEY (repo, head_sha, source, check_id));
+
+CREATE INDEX IF NOT EXISTS github_mirror_check_summaries_sha
+  ON github_mirror_check_summaries(repo, head_sha, source, name);
+
 -- Additive upgrade notes (applied idempotently by ensureMirrorColumns in src/mirror.ts):
+-- ALTER TABLE github_mirror_pull_requests ADD COLUMN body TEXT;
+-- ALTER TABLE github_mirror_pull_requests ADD COLUMN visibility TEXT;
 -- ALTER TABLE github_mirror_pull_requests ADD COLUMN head_repo TEXT;
 -- ALTER TABLE github_mirror_pull_requests ADD COLUMN is_fork INTEGER NOT NULL DEFAULT 0;
 -- ALTER TABLE github_mirror_pull_requests ADD COLUMN merged_at TEXT;

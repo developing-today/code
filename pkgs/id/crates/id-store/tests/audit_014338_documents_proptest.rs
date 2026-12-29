@@ -11,8 +11,7 @@ use id_store::documents::{
 use proptest::prelude::*;
 
 fn arb_media_type() -> impl Strategy<Value = String> {
-    ("[a-z]{1,16}", "[a-z0-9.+-]{1,32}")
-        .prop_map(|(top, sub)| format!("{top}/{sub}"))
+    ("[a-z]{1,16}", "[a-z0-9.+-]{1,32}").prop_map(|(top, sub)| format!("{top}/{sub}"))
 }
 
 proptest! {

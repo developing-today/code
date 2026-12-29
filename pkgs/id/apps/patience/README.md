@@ -55,13 +55,14 @@ workflow's board-games job.
 - **Web Interface:** `[interfaces.web] mode = "adapter"`, `route = "/patience"`, `wasm_bundle = "web/patience-web.wasm"`
 - **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` with 39 inline `expect` tests in `game/Game.roc` and 6 in `stdio/main.roc`, 45 total)
 
-Additional build and test targets from `pkgs/id/apps/patience/`:
+Additional build and test targets from the repository root:
 
 ```sh
-roc test game/main.roc
-roc test stdio/main.roc
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/patience/game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/patience/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/patience/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/patience/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/patience/stdio/build.sh
 ```
 
 Arcade pass: live score/grade where missing, `hint` (score cost, names or
@@ -71,12 +72,12 @@ Quake terminal. Keyboard/text input preserved.
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Plaza `roc-world` host ABI), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), [roc-stdio/README.md](../../examples/roc-stdio/README.md) (`roc-stdio` line-protocol host), and [id-caps/WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) (`wants` capability protocol).
 - **Platform bindings**:
-  - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
+  - `program/main.roc` — binds `Game.program` (`game/Game.roc:64`) to the `roc-world` platform.
   - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/patience-web.wasm"`).
   - `stdio/main.roc` — binds a line-oriented wrapper delegating to `Game.program` (with `midway.Inspect` and `lib.RocText`) to the `roc-stdio` platform.
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
   - `purity = "pure"`, `permissions = []`.
-  - `wants` (`game/Game.roc:458-459`) returns `"{}"` unconditionally (`wants = |_model| "{}"`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+  - `wants` (`game/Game.roc:464-465`) returns `"{}"` unconditionally (`wants = |_model| "{}"`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.

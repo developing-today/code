@@ -53,19 +53,19 @@ Canonical saves use `CC2<mode>:<undos>:<retries>:<tape><a><b>[P]` for 2-player g
 
 ## Platforms, Manifest & Build
 
-Declared in `app.toml` (`id = "crank-castle"`, `name = "Crank Castle"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/crank-castle"`):
+Declared in `app.toml` (`id = "crank-castle"`, `name = "Crank Castle"`, `version = "0.1.0"`, `primary_genre = "platformer"`, `genres = ["platformer", "puzzle"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/crank-castle"`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/crank-castle-web.wasm`), and `roc-stdio` (`stdio/main.roc`).
 - **Surface & capabilities:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick:1200` while active and returns `{}` when idle, paused, or over).
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root (remote CI is the supported verification path):
 
 ```sh
 # Run the 98 inline `expect` tests in game/Game.roc
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/crank-castle/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/crank-castle/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/crank-castle/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/crank-castle/stdio/build.sh
 ```
 
 ## Solo Play
@@ -123,3 +123,12 @@ Lane SF: `next` climbs to the harder tower after a win (retries after timeout, s
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `game/Game.roc` exports the
+  8-field `program` record (`init`, `update`, `view`, `layout`, `records`,
+  `wants`, `snapshot`, `restore`) at line 73; `wants` (lines 947–953) emits
+  `{"v":1,"subscribe":["time.tick:1200"],"requests":[]}` while a run is
+  active and `"{}"` when idle, over, or paused, matching `purity = "impure"`
+  and `permissions = ["time.tick"]` in `app.toml` per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (verified by 98 inline `expect` tests in `game/Game.roc`, including `wants`
+  assertions at lines 1389, 1405, 1522, and 1566–1567).

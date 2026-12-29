@@ -17,14 +17,14 @@ For **`developing-today/code`** (`id`, `Fleet`, `Launchpad`, Android 16 KB `.so`
 
 ## 2. 2025–2026 Evolution & Verified Release Timeline
 
-| Date | Release / Milestone | Verified Change | Engineering Significance |
-| --- | --- | --- | --- |
-| Nov 2024 – Feb 2025 | [`zlib-rs 0.4.0` -> `0.4.2`](https://trifectatech.org/blog/fastest-wasm-zlib/) | ISRG security audit completed; WASM SIMD128 (`adler32`, `slide_hash`, `compare256`); surpassed `zlib-ng` on key decompression/compression workloads | Proved memory-safe Rust can beat tuned C/ASM `zlib` on native and Wasm |
-| Jun 17, 2025 | `bzip2 0.6.0` (`libbz2-rs-sys`) | Switched Rust `bzip2` crate from C `libbz2` to 100% pure Rust by default | Zero C compiler required for `bzip2` on Windows, Android, and Wasm |
-| Early 2026 | [`zlib-rs 0.6.0` (`30M+` downloads)](https://trifectatech.org/projects/zlib-rs/) | Feature-complete, stable Rust API; AVX-512 intrinsics verified via Miri emulation | Ready for long-term workspace pinning (`flate2 1.1.11` uses `zlib-rs ^0.6.7`) |
-| Jun 1, 2026 | [`libzstd-rs-sys v0.0.1-prerelease.2`](https://trifectatech.org/blog/announcing-zstandard-in-rust/) | Pure-Rust Zstd decoder & `dictBuilder` passing Meta's C test suite + Miri + fuzzing; ~3% bounds-check delta vs. C | First drop-in C-ABI-compatible memory-safe `zstd` decoder (encoder targeted Q1 2027) |
-| Jun 16, 2026 | [Firefox `151.0.0`](https://trifectatech.org/blog/zlib-rs-in-firefox/) | Mozilla shipped `zlib-rs` in production with `MOZ_Z_*` symbol prefixing; bounds checks surfaced Intel Raptor Lake CPU instability | Browser-scale production validation of Rust `libz` replacement |
-| Nov – Dec 2026 | Debian/Ubuntu packaging & [`rust/RELEASES.md`](https://github.com/rust-lang/rust/blob/main/RELEASES.md) | `rust-libz-rs-sys` packaged in Debian/Ubuntu; `rustc` adopted `zlib-rs` for gzip compression in Rust code | Ecosystem convergence on `zlib-rs` as default memory-safe DEFLATE engine |
+| Date                | Release / Milestone                                                                                     | Verified Change                                                                                                                                     | Engineering Significance                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Nov 2024 – Feb 2025 | [`zlib-rs 0.4.0` -> `0.4.2`](https://trifectatech.org/blog/fastest-wasm-zlib/)                          | ISRG security audit completed; WASM SIMD128 (`adler32`, `slide_hash`, `compare256`); surpassed `zlib-ng` on key decompression/compression workloads | Proved memory-safe Rust can beat tuned C/ASM `zlib` on native and Wasm               |
+| Jun 17, 2025        | `bzip2 0.6.0` (`libbz2-rs-sys`)                                                                         | Switched Rust `bzip2` crate from C `libbz2` to 100% pure Rust by default                                                                            | Zero C compiler required for `bzip2` on Windows, Android, and Wasm                   |
+| Early 2026          | [`zlib-rs 0.6.0` (`30M+` downloads)](https://trifectatech.org/projects/zlib-rs/)                        | Feature-complete, stable Rust API; AVX-512 intrinsics verified via Miri emulation                                                                   | Ready for long-term workspace pinning (`flate2 1.1.11` uses `zlib-rs ^0.6.7`)        |
+| Jun 1, 2026         | [`libzstd-rs-sys v0.0.1-prerelease.2`](https://trifectatech.org/blog/announcing-zstandard-in-rust/)     | Pure-Rust Zstd decoder & `dictBuilder` passing Meta's C test suite + Miri + fuzzing; ~3% bounds-check delta vs. C                                   | First drop-in C-ABI-compatible memory-safe `zstd` decoder (encoder targeted Q1 2027) |
+| Jun 16, 2026        | [Firefox `151.0.0`](https://trifectatech.org/blog/zlib-rs-in-firefox/)                                  | Mozilla shipped `zlib-rs` in production with `MOZ_Z_*` symbol prefixing; bounds checks surfaced Intel Raptor Lake CPU instability                   | Browser-scale production validation of Rust `libz` replacement                       |
+| Nov – Dec 2026      | Debian/Ubuntu packaging & [`rust/RELEASES.md`](https://github.com/rust-lang/rust/blob/main/RELEASES.md) | `rust-libz-rs-sys` packaged in Debian/Ubuntu; `rustc` adopted `zlib-rs` for gzip compression in Rust code                                           | Ecosystem convergence on `zlib-rs` as default memory-safe DEFLATE engine             |
 
 ## 3. Architecture, C ABI Compatibility & SIMD Engineering
 
@@ -37,14 +37,14 @@ All three Trifecta Tech compression libraries share a clean two-layer architectu
 
 ### 3.2 Comparing Rust & C Compression Backends (2026)
 
-| Backend | Language / Toolchain | C ABI Drop-In | WASM SIMD128 | Memory Safety | Production Status (Late 2026) |
-| --- | --- | --- | --- | --- | --- |
-| **`zlib-rs 0.6.7` (`flate2`)** | Pure Rust (no C compiler) | Yes (`libz-rs-sys-cdylib`, prefixable) | Yes (fastest WASM zlib) | Memory-safe Rust (ISRG audited) | **Production** (Firefox 151, `rustc`, 30M+ downloads) |
-| **`miniz_oxide` (`flate2` default)** | Pure Rust (`no_std`) | No | No explicit SIMD128 | 100% safe Rust | **Production**, but ~2× slower than `zlib-rs` on Wasm |
-| **`zlib-ng`** | C + ASM (`cmake`/`cc`) | Yes (`ZLIB_COMPAT`) | Partial (Emscripten/C) | Unsafe C | **Production**, requires C toolchain |
-| **`libdeflate`** | C + ASM | Whole-buffer API (non-streaming) | Partial | Unsafe C | **Production** (fastest whole-buffer DEFLATE, not streaming) |
-| **`bzip2 0.6` (`libbz2-rs-sys`)** | Pure Rust | Yes | Pure Rust | Memory-safe Rust | **Production** (default in `bzip2` crate) |
-| **`libzstd-rs-sys`** | Pure Rust (`c2rust` + cleanup) | Planned/in-progress | Pure Rust | Memory-safe Rust (~3% bounds cost) | **Pre-release** (decoder + `dictBuilder` ready; encoder Q1 2027) |
+| Backend                              | Language / Toolchain           | C ABI Drop-In                          | WASM SIMD128            | Memory Safety                      | Production Status (Late 2026)                                    |
+| ------------------------------------ | ------------------------------ | -------------------------------------- | ----------------------- | ---------------------------------- | ---------------------------------------------------------------- |
+| **`zlib-rs 0.6.7` (`flate2`)**       | Pure Rust (no C compiler)      | Yes (`libz-rs-sys-cdylib`, prefixable) | Yes (fastest WASM zlib) | Memory-safe Rust (ISRG audited)    | **Production** (Firefox 151, `rustc`, 30M+ downloads)            |
+| **`miniz_oxide` (`flate2` default)** | Pure Rust (`no_std`)           | No                                     | No explicit SIMD128     | 100% safe Rust                     | **Production**, but ~2× slower than `zlib-rs` on Wasm            |
+| **`zlib-ng`**                        | C + ASM (`cmake`/`cc`)         | Yes (`ZLIB_COMPAT`)                    | Partial (Emscripten/C)  | Unsafe C                           | **Production**, requires C toolchain                             |
+| **`libdeflate`**                     | C + ASM                        | Whole-buffer API (non-streaming)       | Partial                 | Unsafe C                           | **Production** (fastest whole-buffer DEFLATE, not streaming)     |
+| **`bzip2 0.6` (`libbz2-rs-sys`)**    | Pure Rust                      | Yes                                    | Pure Rust               | Memory-safe Rust                   | **Production** (default in `bzip2` crate)                        |
+| **`libzstd-rs-sys`**                 | Pure Rust (`c2rust` + cleanup) | Planned/in-progress                    | Pure Rust               | Memory-safe Rust (~3% bounds cost) | **Pre-release** (decoder + `dictBuilder` ready; encoder Q1 2027) |
 
 ## 4. Benchmarks, Real-World Failure Modes & Gotchas
 

@@ -8,13 +8,13 @@ Enter `dose 10 5` for a weight-based dose: 10 kg at 5.0 mg per kg is a 50.0 mg t
 
 Use `example` to try it and `reset` to start over — reset clears the calculator (or restarts the current challenge set from its banked score, rerolled and priced as below) while preserving workspace presets/history, the seed variant and any debt. Commands are case-insensitive in their first two tokens (`Challenge`, `CHALLENGE`, `[challenge]`, `preset SAVE x`, `pin A` all work; preset names keep their case), and every rejected command answers with a loud, free, explanatory `ERROR:` and changes nothing. Each host uses the same pure Roc program (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`, 43 inline `expect` checks in `core/App.roc`) declared in `app.toml` (`id = "pet-feeding-calc"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`) across all eight declared platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, with `default_surface = "semantic"`, `line_mode = true`, web adapter route `/pet-feeding-calc`, and `wasm_bundle = "web/pet-feeding-calc-web.wasm"`. A host can save the snapshot string, which contains the original inputs in plain text.
 
-Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
+Run these commands from the repository root in the pinned ID build environment:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/pet-feeding-calc/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/pet-feeding-calc/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pet-feeding-calc/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pet-feeding-calc/stdio/build.sh
 ```
 
 ## Workspace commands
@@ -103,3 +103,42 @@ lives/tries/level/streak, attempt and debt capped, an exact idle
 shape for status-0 records, and a bounded undo state at this or the
 previous level — and anything outside that falls back to the initial
 state.
+
+## Manifest & Platforms
+
+`app.toml` declares `[app]` (`id = "pet-feeding-calc"`, `name = "Pet Feeding & Dose Calculator"`,
+`version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`),
+`[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`,
+`route = "/pet-feeding-calc"`), and `[platforms]` (`supported = ["roc-world", "roc-web-wasm",
+"roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
+`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pet-feeding-calc-web.wasm"`,
+`purity = "pure"`, `permissions = []`). `core/App.roc:37` defines `wants = |_model| "{}"` and
+contains 43 inline `expect` checks. All three build scripts (`program/build.sh`, `web/build.sh`,
+and `stdio/build.sh`) are standalone build scripts.
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/pet-feeding-calc/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/pet-feeding-calc/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pet-feeding-calc/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pet-feeding-calc/stdio/build.sh
+```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol))**:
+  [`core/App.roc`](core/App.roc) (lines 36–37) implements `wants = |_model| "{}"`,
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).

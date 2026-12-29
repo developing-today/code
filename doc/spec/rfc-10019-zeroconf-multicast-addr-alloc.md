@@ -45,16 +45,16 @@ MAC address causes three concrete operational failures:
 
 ### 3.1 Mandatory Requirements (`SHALL`)
 
-| ID | Requirement | Summary |
-| --- | --- | --- |
-| `REQ-1` | Unique Address Assignment | Assign a unique multicast address at both network (IP) and link (MAC) layers. |
-| `REQ-2` | Resilience to Single Points of Failure | Decentralized design continuing operation if individual nodes or links fail. |
-| `REQ-3` | Zero User Configuration | Operate autonomously without manual or administrator configuration. |
-| `REQ-4` | Coexistence | Coexist with manual assignments and existing dynamic allocation protocols. |
-| `REQ-5` | Single-Subnet Operation | Support isolated or link-local single-subnet topologies. |
-| `REQ-6` | No External Connectivity | Require no Internet access or external infrastructure. |
-| `REQ-7` | Multiple Host Applications | Support multiple independent applications allocating and sending on one host. |
-| `REQ-8` | Collision Detection and Resolution | Detect and resolve network- and link-layer collisions, including after network partition heals. |
+| ID      | Requirement                            | Summary                                                                                         |
+| ------- | -------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `REQ-1` | Unique Address Assignment              | Assign a unique multicast address at both network (IP) and link (MAC) layers.                   |
+| `REQ-2` | Resilience to Single Points of Failure | Decentralized design continuing operation if individual nodes or links fail.                    |
+| `REQ-3` | Zero User Configuration                | Operate autonomously without manual or administrator configuration.                             |
+| `REQ-4` | Coexistence                            | Coexist with manual assignments and existing dynamic allocation protocols.                      |
+| `REQ-5` | Single-Subnet Operation                | Support isolated or link-local single-subnet topologies.                                        |
+| `REQ-6` | No External Connectivity               | Require no Internet access or external infrastructure.                                          |
+| `REQ-7` | Multiple Host Applications             | Support multiple independent applications allocating and sending on one host.                   |
+| `REQ-8` | Collision Detection and Resolution     | Detect and resolve network- and link-layer collisions, including after network partition heals. |
 
 ### 3.2 Design Considerations (`SHOULD`)
 

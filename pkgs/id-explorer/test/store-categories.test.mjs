@@ -130,10 +130,62 @@ test("oracle: legacy ?category=viewers and ?category=tools deep links resolve cl
   assert.equal(resolveDirectoryCategorySlug("tools", options), "Tools");
   assert.equal(resolveDirectoryCategorySlug("games", options), "Games");
   assert.equal(resolveDirectoryCategorySlug("finance-money", options), "Finance & Money");
+  assert.equal(resolveDirectoryCategorySlug("finance", options), "Finance & Money");
+  assert.equal(resolveDirectoryCategorySlug("home-everyday", options), "Home, Cooking & Travel");
   // When an aliased target isn't in availableOptions, fail closed to "".
   assert.equal(resolveDirectoryCategorySlug("viewers", ["Games", "Tools"]), "");
   assert.equal(resolveDirectoryCategorySlug("tools", ["Games"]), "");
   for (const bad of ["", null, undefined, "unknown", "__proto__", "constructor", "toString", "prototype"]) {
     assert.equal(resolveDirectoryCategorySlug(bad, options), "", `bad slug=${String(bad)}`);
   }
+});
+
+test("oracle: GET /try/store/api emits data-driven CATEGORY_TREE node IDs with 100% client parity", async (t) => {
+  const { CATEGORY_TREE, categoryNode, src } = await loadStoreCategorizer();
+  const { deriveDataDrivenCategory, storeActor, storeResponse } = await import("../src/store.mjs");
+  const { catalogDb } = await import("./catalog-db.mjs");
+
+  const startMarker = "// BEGIN_DISCOVERY_HELPERS";
+  const endMarker = "// END_DISCOVERY_HELPERS";
+  const start = src.indexOf(startMarker);
+  const end = src.indexOf(endMarker, start);
+  assert.ok(start >= 0 && end > start, "Could not locate DISCOVERY helper markers in store/store.mjs");
+  const discMod = await import(
+    "data:text/javascript;base64," +
+      Buffer.from(src.slice(start, end) + "\nexport { racing };").toString("base64")
+  );
+
+  const db = catalogDb();
+  t.after(db.close);
+  const actor = await storeActor("parity-check", "parity@example.org", "parity@example.org");
+  const res = await storeResponse(new Request("https://id.test/try/store/api"), db, actor);
+  assert.equal(res.status, 200);
+  const { listings } = await res.json();
+  assert.ok(listings.length >= 380, `Expected >=380 listings, got ${listings.length}`);
+
+  const validNodeIds = new Set(CATEGORY_TREE.map(n => n.id));
+  const distinctCategories = new Set();
+  for (const listing of listings) {
+    assert.equal(typeof listing.category, "string", `${listing.id}: missing category`);
+    assert.ok(validNodeIds.has(listing.category), `${listing.id}: category "${listing.category}" not in CATEGORY_TREE`);
+    distinctCategories.add(listing.category);
+
+    const clientNode = categoryNode(listing, discMod.racing(listing));
+    assert.equal(
+      listing.category,
+      clientNode.id,
+      `${listing.id}: API category "${listing.category}" != client CATEGORY_TREE node "${clientNode.id}"`,
+    );
+    assert.equal(
+      deriveDataDrivenCategory(listing),
+      listing.category,
+      `${listing.id}: deriveDataDrivenCategory must be idempotent`,
+    );
+  }
+  assert.ok(
+    distinctCategories.size >= 14,
+    `Expected >=14 distinct data-driven API categories, got ${distinctCategories.size}: ${[...distinctCategories].join(", ")}`,
+  );
+  // Community-published listings without explicit category default to "community".
+  assert.equal(deriveDataDrivenCategory({ id: "user-app", namespace: "u-123" }), "community");
 });

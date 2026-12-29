@@ -43,6 +43,18 @@ Model : {
     rpl : List(U8),
     audio_pattern : List(U8),
     pitch : U8,
+    chal_phase : U64,
+    chal_round : U64,
+    chal_score : U64,
+    chal_lives : U64,
+    chal_streak : U64,
+    chal_cleared : U64,
+    chal_run : U64,
+    chal_used : U64,
+    chal_budget : U64,
+    chal_hint_used : Bool,
+    chal_msg : Str,
+    chal_result : Str,
 }
 
 Game := {}.{
@@ -68,7 +80,7 @@ Game := {}.{
 }
 
 help_guide : Str
-help_guide = "Help (?/help): demo [1|2|3] load built-in ROM | next cycle demo | run (60 steps + 1 tick) | runframe (bounded tickrate) | step (1 instr) | tick (timers) | pause/stop | resume/play | key <0-f> / keyup <0-f> | load <hex> | reset/restart (same ROM) | eject | JSON: LoadHex, Step, Tick, RunFrame, KeyDown, KeyUp, Pause, Resume, Reset, Restart, Eject, Help"
+help_guide = "Help (?/help): demo [1|2|3] load built-in ROM | next cycle demo | run (60 steps + 1 tick) | runframe (bounded tickrate) | step (1 instr) | tick (timers) | pause/stop | resume/play | key <0-f> / keyup <0-f> | load <hex> | reset/restart (same ROM) | eject | challenge (score attack), answer, hint, next, quit | JSON: LoadHex, Step, Tick, RunFrame, KeyDown, KeyUp, Pause, Resume, Reset, Restart, Eject, Help, Challenge, Answer, Hint, Next, Quit"
 
 mem_size : U64
 mem_size = 4096
@@ -233,6 +245,18 @@ init_profile = |seed, profile| {
         rpl: List.repeat(0, rpl_len),
         audio_pattern: List.repeat(0, audio_pattern_len),
         pitch: default_pitch,
+        chal_phase: 0,
+        chal_round: 0,
+        chal_score: 0,
+        chal_lives: 0,
+        chal_streak: 0,
+        chal_cleared: 0,
+        chal_run: 0,
+        chal_used: 0,
+        chal_budget: 0,
+        chal_hint_used: Bool.False,
+        chal_msg: "",
+        chal_result: "",
     }
 }
 
@@ -259,7 +283,9 @@ update = |model, pid, ev|
 apply_json : Model, RocJson -> Model
 apply_json = |model, cmd| {
     kind = RocJson.get_string_or(cmd, "kind", "")
-    if kind == "LoadHex" {
+    if model.chal_phase == 1 and (kind == "LoadHex" or kind == "Reset" or kind == "Restart" or kind == "Eject") {
+        chal_blocked(model)
+    } else if kind == "LoadHex" {
         load_hex_rom_meta(
             model,
             RocJson.get_string_or(cmd, "hex", ""),
@@ -271,13 +297,13 @@ apply_json = |model, cmd| {
     } else if kind == "Step" {
         raw_count = count_field(cmd, "count", 1)
         count = if raw_count > max_step_burst { max_step_burst } else { raw_count }
-        step_n(model, count)
+        chal_after(step_n(model, count), model.cycles)
     } else if kind == "Tick" {
         raw_count = count_field(cmd, "count", 1)
         count = if raw_count > max_tick_burst { max_tick_burst } else { raw_count }
         tick_timers(model, count)
     } else if kind == "RunFrame" {
-        run_frame(model, RocJson.get_bool_or(cmd, "force", Bool.False))
+        challenge_frame(model, RocJson.get_bool_or(cmd, "force", Bool.False))
     } else if kind == "KeyDown" {
         k = u64_field(cmd, "key", 16)
         if k < 16 { { ..model, keys: set_u8(model.keys, k, 1) } } else { model }
@@ -292,6 +318,16 @@ apply_json = |model, cmd| {
         reset_same_rom(model)
     } else if kind == "Eject" {
         eject_cart(model)
+    } else if kind == "Challenge" {
+        chal_start_fresh(model)
+    } else if kind == "Answer" {
+        chal_answer(model)
+    } else if kind == "Hint" {
+        chal_hint(model)
+    } else if kind == "Quit" {
+        chal_quit(model)
+    } else if kind == "Next" {
+        chal_next(model)
     } else if kind == "Help" {
         model
     } else {
@@ -317,31 +353,370 @@ demo_name = |n|
 load_demo : Model, U64 -> Model
 load_demo = |model, n| {
     loaded = load_hex_rom_meta(model, demo_hex(n), "demo/${n.to_str()}", "", "chip8", default_tickrate)
-    { ..loaded, demo: n }
+    {
+        ..loaded,
+        demo: n,
+        chal_phase: model.chal_phase,
+        chal_round: model.chal_round,
+        chal_score: model.chal_score,
+        chal_lives: model.chal_lives,
+        chal_streak: model.chal_streak,
+        chal_cleared: model.chal_cleared,
+        chal_run: model.chal_run,
+        chal_used: model.chal_used,
+        chal_budget: model.chal_budget,
+        chal_hint_used: model.chal_hint_used,
+        chal_msg: model.chal_msg,
+        chal_result: model.chal_result,
+    }
 }
+
+# --- score-attack challenge -------------------------------------------------
+#
+# Six escalating rounds across the three cartridges. Targets are checked
+# only at step / run / JSON Step / answer boundaries, never mid-burst, so a
+# 60-step run can sail straight past a target window. Steps spent in the
+# round count against its budget; timeout or a VM halt costs a life and
+# retries the round. Clearing scores (100*round + budget-left + streak*25)
+# times the run number, where streak counts consecutive clears before this
+# one. Three lives; win by clearing at least 4 of 6 rounds.
+
+chal_clear : Model -> Model
+chal_clear = |model| {
+    ..model,
+    chal_phase: 0,
+    chal_round: 0,
+    chal_score: 0,
+    chal_lives: 0,
+    chal_streak: 0,
+    chal_cleared: 0,
+    chal_run: 0,
+    chal_used: 0,
+    chal_budget: 0,
+    chal_hint_used: Bool.False,
+    chal_msg: "",
+    chal_result: "",
+}
+
+chal_demo_for : U64 -> U64
+chal_demo_for = |round|
+    if round == 1 or round == 4 {
+        1
+    } else if round == 2 or round == 5 {
+        2
+    } else {
+        3
+    }
+
+chal_budget_for : U64, U64 -> U64
+chal_budget_for = |round, run| {
+    base =
+        if round == 1 { 180 }
+        else if round == 2 { 180 }
+        else if round == 3 { 240 }
+        else if round == 4 { 120 }
+        else if round == 5 { 90 }
+        else { 420 }
+    # Banked harder runs shrink every budget by 30 steps.
+    if run >= 2 { base - 30 } else { base }
+}
+
+chal_target_text : U64 -> Str
+chal_target_text = |round|
+    if round == 1 {
+        "keypad-digit: V0=10 and lit>=14"
+    } else if round == 2 {
+        "counting-digit: at least 100 steps, V0=1 and lit>=14"
+    } else if round == 3 {
+        "bouncing-block: at least 150 steps, V0>=50 and lit>=14"
+    } else if round == 4 {
+        "keypad-digit: V0=15 and lit>=11"
+    } else if round == 5 {
+        "counting-digit: at least 40 steps and lit>=15"
+    } else if round == 6 {
+        "bouncing-block: at least 300 steps, exactly V0=54 and lit>=14"
+    } else {
+        ""
+    }
+
+chal_hint_text : U64 -> Str
+chal_hint_text = |round|
+    if round == 1 {
+        "Hint: key a, then run."
+    } else if round == 2 {
+        "Hint: run twice; the counter wraps back to V0=1 over a fully lit 0."
+    } else if round == 3 {
+        "Hint: run three times; the block lands at V0=58."
+    } else if round == 4 {
+        "Hint: key f, then run; the F glyph lights exactly 11 pixels."
+    } else if round == 5 {
+        "Hint: single-step 49 times; a run burst overshoots the lit>=15 window."
+    } else if round == 6 {
+        "Hint: run six times; the block wraps to exactly V0=54."
+    } else {
+        ""
+    }
+
+chal_left : Model -> U64
+chal_left = |model|
+    if model.chal_budget > model.chal_used { model.chal_budget - model.chal_used } else { 0 }
+
+chal_danger : Model -> Bool
+chal_danger = |model| model.chal_phase == 1 and chal_left(model) <= 30
+
+chal_grade : Model -> Str
+chal_grade = |model|
+    if model.chal_result == "WIN" {
+        if model.chal_cleared >= 6 { "S" } else if model.chal_cleared == 5 { "A" } else { "B" }
+    } else if model.chal_result == "LOSE" {
+        "F"
+    } else {
+        ""
+    }
+
+chal_target_met : Model -> Bool
+chal_target_met = |model| {
+    v0 = get_u8(model.v, 0).to_u64()
+    lit = lit_pixels_count(model.fb)
+    used = model.chal_used
+    if model.chal_round == 1 {
+        v0 == 10 and lit >= 14
+    } else if model.chal_round == 2 {
+        used >= 100 and v0 == 1 and lit >= 14
+    } else if model.chal_round == 3 {
+        used >= 150 and v0 >= 50 and lit >= 14
+    } else if model.chal_round == 4 {
+        v0 == 15 and lit >= 11
+    } else if model.chal_round == 5 {
+        used >= 40 and lit >= 15
+    } else if model.chal_round == 6 {
+        used >= 300 and v0 == 54 and lit >= 14
+    } else {
+        Bool.False
+    }
+}
+
+chal_start : Model, U64, U64, U64 -> Model
+chal_start = |model, run, lives, score| {
+    target = chal_target_text(1)
+    budget = chal_budget_for(1, run)
+    armed = {
+        ..model,
+        chal_phase: 1,
+        chal_round: 1,
+        chal_score: score,
+        chal_lives: lives,
+        chal_streak: 0,
+        chal_cleared: 0,
+        chal_run: run,
+        chal_used: 0,
+        chal_budget: budget,
+        chal_hint_used: Bool.False,
+        chal_msg: "Challenge run ${run.to_str()} round 1/6: ${target} within ${budget.to_str()} steps.",
+        chal_result: "",
+    }
+    load_demo(armed, chal_demo_for(1))
+}
+
+chal_start_fresh : Model -> Model
+chal_start_fresh = |model|
+    if model.chal_phase == 1 { model } else { chal_start(model, 1, 3, 0) }
+
+chal_quit : Model -> Model
+chal_quit = |model|
+    if model.chal_phase == 0 { model } else { chal_clear(model) }
+
+chal_blocked : Model -> Model
+chal_blocked = |model| {
+    ..model,
+    chal_msg: "Blocked: demo/load/reset are locked mid-challenge; quit or finish the run first.",
+}
+
+chal_hint : Model -> Model
+chal_hint = |model|
+    if model.chal_phase != 1 {
+        model
+    } else if model.chal_hint_used {
+        { ..model, chal_msg: "Hint already used this round." }
+    } else {
+        score = if model.chal_score >= 25 { model.chal_score - 25 } else { 0 }
+        { ..model, chal_score: score, chal_hint_used: Bool.True, chal_msg: chal_hint_text(model.chal_round) }
+    }
+
+chal_over : Model, Str -> Model
+chal_over = |model, reason| {
+    result = if model.chal_cleared >= 4 and model.chal_lives > 0 { "WIN" } else { "LOSE" }
+    graded = { ..model, chal_phase: 2, chal_result: result }
+    grade = chal_grade(graded)
+    {
+        ..graded,
+        chal_msg: "${reason} ${result} grade ${grade}: cleared ${model.chal_cleared.to_str()}/6, score ${model.chal_score.to_str()}. next banks a harder run; quit exits.",
+    }
+}
+
+chal_load_round : Model -> Model
+chal_load_round = |model| load_demo(model, chal_demo_for(model.chal_round))
+
+chal_clear_round : Model -> Model
+chal_clear_round = |model| {
+    gained = (100 * model.chal_round + chal_left(model) + model.chal_streak * 25) * model.chal_run
+    scored = {
+        ..model,
+        chal_score: model.chal_score + gained,
+        chal_cleared: model.chal_cleared + 1,
+        chal_streak: model.chal_streak + 1,
+    }
+    if model.chal_round >= 6 {
+        chal_over(scored, "Final round cleared for ${gained.to_str()} points.")
+    } else {
+        next_round = model.chal_round + 1
+        target = chal_target_text(next_round)
+        budget = chal_budget_for(next_round, model.chal_run)
+        chal_load_round({
+            ..scored,
+            chal_round: next_round,
+            chal_used: 0,
+            chal_budget: budget,
+            chal_hint_used: Bool.False,
+            chal_msg: "Cleared round ${model.chal_round.to_str()} for ${gained.to_str()} points. Round ${next_round.to_str()}/6: ${target} within ${budget.to_str()} steps.",
+        })
+    }
+}
+
+chal_fail_retry : Model, Str -> Model
+chal_fail_retry = |model, reason| {
+    lives = if model.chal_lives > 0 { model.chal_lives - 1 } else { 0 }
+    hurt = { ..model, chal_lives: lives, chal_streak: 0 }
+    if lives == 0 {
+        chal_over(hurt, "${reason} No lives left.")
+    } else {
+        target = chal_target_text(model.chal_round)
+        chal_load_round({
+            ..hurt,
+            chal_used: 0,
+            chal_msg: "${reason} Life lost, ${lives.to_str()} left; retry round ${model.chal_round.to_str()}/6: ${target} within ${model.chal_budget.to_str()} steps.",
+        })
+    }
+}
+
+chal_skip : Model -> Model
+chal_skip = |model| {
+    lives = if model.chal_lives > 0 { model.chal_lives - 1 } else { 0 }
+    hurt = { ..model, chal_lives: lives, chal_streak: 0 }
+    if lives == 0 {
+        chal_over(hurt, "Skipped round ${model.chal_round.to_str()} for the last life.")
+    } else if model.chal_round >= 6 {
+        chal_over(hurt, "Skipped the final round for a life.")
+    } else {
+        next_round = model.chal_round + 1
+        target = chal_target_text(next_round)
+        budget = chal_budget_for(next_round, model.chal_run)
+        chal_load_round({
+            ..hurt,
+            chal_round: next_round,
+            chal_used: 0,
+            chal_budget: budget,
+            chal_hint_used: Bool.False,
+            chal_msg: "Skipped round ${model.chal_round.to_str()} for a life, ${lives.to_str()} left. Round ${next_round.to_str()}/6: ${target} within ${budget.to_str()} steps.",
+        })
+    }
+}
+
+# next: idle cycles cartridges, mid-challenge skips for a life, and after
+# the run is over it banks the score into a harder run (2 lives, budgets
+# shrunk by 30, scoring multiplied by the new run number).
+chal_next : Model -> Model
+chal_next = |model|
+    if model.chal_phase == 1 {
+        chal_skip(model)
+    } else if model.chal_phase == 2 {
+        run = model.chal_run + 1
+        banked = chal_start(model, run, 2, model.chal_score)
+        target = chal_target_text(1)
+        budget = chal_budget_for(1, run)
+        {
+            ..banked,
+            chal_msg: "Banked ${model.chal_score.to_str()} points into harder run ${run.to_str()}: 2 lives, budgets shrunk. Round 1/6: ${target} within ${budget.to_str()} steps.",
+        }
+    } else {
+        load_demo(model, model.demo % 3 + 1)
+    }
+
+chal_check : Model, Bool -> Model
+chal_check = |model, is_answer|
+    if model.chal_phase != 1 {
+        model
+    } else if model.halted {
+        chal_fail_retry(model, "VM halted (${model.error}).")
+    } else if model.chal_used > model.chal_budget {
+        chal_fail_retry(model, "Timeout: budget exceeded.")
+    } else if chal_target_met(model) {
+        chal_clear_round(model)
+    } else if model.chal_used >= model.chal_budget {
+        chal_fail_retry(model, "Timeout: budget spent.")
+    } else if is_answer {
+        target = chal_target_text(model.chal_round)
+        left = chal_left(model)
+        { ..model, chal_msg: "Not yet: ${target}; ${left.to_str()} steps left." }
+    } else if chal_danger(model) {
+        left = chal_left(model)
+        target = chal_target_text(model.chal_round)
+        { ..model, chal_msg: "DANGER: ${left.to_str()} steps left. ${target}." }
+    } else {
+        model
+    }
+
+# Boundary check after step / run / JSON Step: charge the cycles actually
+# executed against the round budget, then judge the target.
+chal_after : Model, U64 -> Model
+chal_after = |model, cycles_before|
+    if model.chal_phase != 1 {
+        model
+    } else {
+        spent = if model.cycles > cycles_before { model.cycles - cycles_before } else { 0 }
+        chal_check({ ..model, chal_used: model.chal_used + spent }, Bool.False)
+    }
+
+challenge_frame = |model, force|
+    if model.running or force { chal_after(run_frame(model, force), model.cycles) } else { model }
+
+chal_answer : Model -> Model
+chal_answer = |model| chal_check(model, Bool.True)
 
 apply_text : Model, Str -> Model
 apply_text = |model, ev| {
     trimmed = trim_ascii(ev)
     if trimmed == "help" or trimmed == "?" {
         model
+    } else if trimmed == "challenge" {
+        chal_start_fresh(model)
+    } else if trimmed == "challenge off" or trimmed == "quit" {
+        chal_quit(model)
+    } else if trimmed == "answer" {
+        chal_answer(model)
+    } else if trimmed == "hint" {
+        chal_hint(model)
     } else if trimmed == "step" {
-        step_one(model)
+        chal_after(step_one(model), model.cycles)
     } else if trimmed == "run" {
-        # One legacy arcade frame burst: 60 instructions and one 60 Hz tick.
-        tick_timers(step_n(model, 60), 1)
+        # One arcade frame burst: 60 instructions and one 60 Hz tick.
+        chal_after(tick_timers(step_n(model, 60), 1), model.cycles)
     } else if trimmed == "runframe" {
-        run_frame(model, Bool.False)
+        challenge_frame(model, Bool.False)
     } else if trimmed == "pause" or trimmed == "stop" {
         { ..model, running: Bool.False }
     } else if trimmed == "resume" or trimmed == "play" {
         resume_vm(model)
     } else if trimmed == "demo" {
-        load_demo(model, 1)
+        if model.chal_phase == 1 { chal_blocked(model) } else { load_demo(chal_clear(model), 1) }
     } else if trimmed == "demo 1" or trimmed == "demo 2" or trimmed == "demo 3" {
-        load_demo(model, if trimmed == "demo 1" { 1 } else if trimmed == "demo 2" { 2 } else { 3 })
+        if model.chal_phase == 1 {
+            chal_blocked(model)
+        } else {
+            load_demo(chal_clear(model), if trimmed == "demo 1" { 1 } else if trimmed == "demo 2" { 2 } else { 3 })
+        }
     } else if trimmed == "next" {
-        load_demo(model, model.demo % 3 + 1)
+        chal_next(model)
     } else if Str.starts_with(trimmed, "key ") and List.len(Str.to_utf8(trimmed)) == 5 {
         match hex_val(get_u8(Str.to_utf8(trimmed), 4)) {
             Ok(k) => { ..model, keys: set_u8(model.keys, k.to_u64(), 1) }
@@ -354,15 +729,21 @@ apply_text = |model, ev| {
         }
     } else if trimmed == "tick" {
         tick_timers(model, 1)
+    } else if model.chal_phase == 1 and (trimmed == "reset" or trimmed == "restart" or trimmed == "eject") {
+        chal_blocked(model)
     } else if trimmed == "reset" or trimmed == "restart" {
         reset_same_rom(model)
     } else if trimmed == "eject" {
         eject_cart(model)
     } else if trimmed == "load" {
-        load_hex_rom(model, "")
+        if model.chal_phase == 1 { chal_blocked(model) } else { load_hex_rom(model, "") }
     } else if Str.starts_with(trimmed, "load ") {
-        hex_bytes = List.drop_first(Str.to_utf8(trimmed), 5)
-        load_hex_rom(model, RocText.text_of(hex_bytes))
+        if model.chal_phase == 1 {
+            chal_blocked(model)
+        } else {
+            hex_bytes = List.drop_first(Str.to_utf8(trimmed), 5)
+            load_hex_rom(model, RocText.text_of(hex_bytes))
+        }
     } else {
         model
     }
@@ -1216,7 +1597,13 @@ records = |model| {
     lit = lit_pixels_dual(model.fb, model.fb2)
     err_json = if model.error == "" { RocJson.Null } else { RocJson.String(model.error) }
     outcome =
-        if model.halted and model.error != "" {
+        if model.chal_phase == 1 {
+            "challenge_playing"
+        } else if model.chal_phase == 2 and model.chal_result == "WIN" {
+            "challenge_win"
+        } else if model.chal_phase == 2 {
+            "challenge_lose"
+        } else if model.halted and model.error != "" {
             "halted_${model.error}"
         } else if model.halted {
             "halted"
@@ -1227,6 +1614,11 @@ records = |model| {
     h = disp_h(model)
     ms = profile_mem_size(model.cart_profile)
     max_rom = profile_max_rom(model.cart_profile)
+    chal_phase_name =
+        if model.chal_phase == 1 { "playing" } else if model.chal_phase == 2 { "over" } else { "idle" }
+    chal_score_shown = if model.chal_phase == 0 { model.cycles } else { model.chal_score }
+    chal_target_shown = if model.chal_phase == 0 { "" } else { chal_target_text(model.chal_round) }
+    chal_hint_shown = if model.chal_hint_used { chal_hint_text(model.chal_round) } else { "" }
     encode_or_crash(
         RocJson.Object([
             { key: "halted", value: RocJson.Bool(model.halted) },
@@ -1258,8 +1650,25 @@ records = |model| {
             { key: "audio_pattern", value: RocJson.String(encode_hex(model.audio_pattern)) },
             { key: "rpl", value: RocJson.Array(List.map(model.rpl, |flag| RocJson.Number(flag.to_str()))) },
             { key: "arcade_score", value: RocJson.Number((lit * 10 + model.cycles).to_str()) },
+            { key: "challenge_phase", value: RocJson.String(chal_phase_name) },
+            { key: "challenge_round", value: RocJson.Number(model.chal_round.to_str()) },
+            { key: "challenge_score", value: RocJson.Number(model.chal_score.to_str()) },
+            { key: "challenge_lives", value: RocJson.Number(model.chal_lives.to_str()) },
+            { key: "challenge_streak", value: RocJson.Number(model.chal_streak.to_str()) },
+            { key: "challenge_cleared", value: RocJson.Number(model.chal_cleared.to_str()) },
+            { key: "challenge_run", value: RocJson.Number(model.chal_run.to_str()) },
+            { key: "challenge_used", value: RocJson.Number(model.chal_used.to_str()) },
+            { key: "challenge_budget", value: RocJson.Number(model.chal_budget.to_str()) },
+            { key: "challenge_left", value: RocJson.Number(chal_left(model).to_str()) },
+            { key: "challenge_danger", value: RocJson.Bool(chal_danger(model)) },
+            { key: "challenge_hint_used", value: RocJson.Bool(model.chal_hint_used) },
+            { key: "challenge_target", value: RocJson.String(chal_target_shown) },
+            { key: "challenge_hint", value: RocJson.String(chal_hint_shown) },
+            { key: "challenge_msg", value: RocJson.String(model.chal_msg) },
+            { key: "challenge_result", value: RocJson.String(model.chal_result) },
+            { key: "challenge_grade", value: RocJson.String(chal_grade(model)) },
             { key: "goal", value: RocJson.String("demo 1|2|3 or next, run frames, key <hex> on the keypad, load <hex> for your own ROM") },
-            { key: "commands", value: RocJson.String("[Demo demo] [Next next] [Run run] [Step step] [Tick tick] [Pause pause] [Resume resume] [Reset reset] [Eject eject] [Help help/?] key <0-f> keyup <0-f>") },
+            { key: "commands", value: RocJson.String("[Challenge challenge] [Answer answer] [Hint hint] [Quit quit] [Demo demo] [Next next] [Run run] [Step step] [Tick tick] [Pause pause] [Resume resume] [Reset reset] [Eject eject] [Help help/?] key <0-f> keyup <0-f>") },
             { key: "help", value: RocJson.String(help_guide) },
             {
                 key: "app_result",
@@ -1267,9 +1676,9 @@ records = |model| {
                     { key: "app_id", value: RocJson.String("chip8") },
                     { key: "result_kind", value: RocJson.String("completion") },
                     { key: "players", value: RocJson.Array([RocJson.String("vm")]) },
-                    { key: "score", value: RocJson.Number(model.cycles.to_str()) },
+                    { key: "score", value: RocJson.Number(chal_score_shown.to_str()) },
                     { key: "outcome", value: RocJson.String(outcome) },
-                    { key: "summary", value: RocJson.String("CHIP-8 pc=${model.pc.to_str()} cycles=${model.cycles.to_str()} lit=${lit.to_str()}") },
+                    { key: "summary", value: RocJson.String("CHIP-8 pc=${model.pc.to_str()} cycles=${model.cycles.to_str()} lit=${lit.to_str()} challenge=${chal_phase_name} round=${model.chal_round.to_str()} score=${model.chal_score.to_str()} lives=${model.chal_lives.to_str()}") },
                 ]),
             },
         ]),
@@ -1320,9 +1729,29 @@ snapshot = |model| {
                 { key: "pitch", value: RocJson.Number(model.pitch.to_str()) },
             ])
         }
-    encode_or_crash(RocJson.Object(fields))
+    # chal_* keys appear only inside a challenge, so idle snapshots stay
+    # byte-identical to the pre-challenge format.
+    entries =
+        if model.chal_phase == 0 {
+            fields
+        } else {
+            List.concat(fields, [
+                { key: "chal_phase", value: RocJson.Number(model.chal_phase.to_str()) },
+                { key: "chal_round", value: RocJson.Number(model.chal_round.to_str()) },
+                { key: "chal_score", value: RocJson.Number(model.chal_score.to_str()) },
+                { key: "chal_lives", value: RocJson.Number(model.chal_lives.to_str()) },
+                { key: "chal_streak", value: RocJson.Number(model.chal_streak.to_str()) },
+                { key: "chal_cleared", value: RocJson.Number(model.chal_cleared.to_str()) },
+                { key: "chal_run", value: RocJson.Number(model.chal_run.to_str()) },
+                { key: "chal_used", value: RocJson.Number(model.chal_used.to_str()) },
+                { key: "chal_budget", value: RocJson.Number(model.chal_budget.to_str()) },
+                { key: "chal_hint_used", value: RocJson.Bool(model.chal_hint_used) },
+                { key: "chal_msg", value: RocJson.String(model.chal_msg) },
+                { key: "chal_result", value: RocJson.String(model.chal_result) },
+            ])
+        }
+    encode_or_crash(RocJson.Object(entries))
 }
-
 is_snapshot_refusal_err : Str -> Bool
 is_snapshot_refusal_err = |err|
     err == "unsupported_profile"
@@ -1452,6 +1881,31 @@ restore = |text|
             if ver != 1 and ver != 2 and ver != 3 {
                 { ..init(0), error: "unsupported_snapshot_version" }
             } else {
+                # Legacy snapshots carry no chal_* keys and restore idle.
+                raw_chal_phase = u64_field(doc, "chal_phase", 0)
+                raw_chal_round = u64_field(doc, "chal_round", 0)
+                chal_phase =
+                    if raw_chal_phase > 2 or raw_chal_round > 6
+                        or u64_field(doc, "chal_streak", 0) > 6 or u64_field(doc, "chal_cleared", 0) > 6
+                        or u64_field(doc, "chal_used", 0) > 420 or u64_field(doc, "chal_budget", 0) > 420
+                        or u64_field(doc, "chal_run", 0) > 1000000000 or u64_field(doc, "chal_score", 0) > 9000000000000000000 {
+                        0
+                    } else if raw_chal_phase == 1 and (raw_chal_round == 0 or raw_chal_round > 6) {
+                        0
+                    } else {
+                        raw_chal_phase
+                    }
+                chal_round = if chal_phase == 0 { 0 } else { raw_chal_round }
+                chal_score = if chal_phase == 0 { 0 } else { u64_field(doc, "chal_score", 0) }
+                chal_lives = if chal_phase == 0 { 0 } else { u64_field(doc, "chal_lives", 0) }
+                chal_streak = if chal_phase == 0 { 0 } else { u64_field(doc, "chal_streak", 0) }
+                chal_cleared = if chal_phase == 0 { 0 } else { u64_field(doc, "chal_cleared", 0) }
+                chal_run = if chal_phase == 0 { 0 } else { u64_field(doc, "chal_run", 0) }
+                chal_used = if chal_phase == 0 { 0 } else { u64_field(doc, "chal_used", 0) }
+                chal_budget = if chal_phase == 0 { 0 } else { u64_field(doc, "chal_budget", 0) }
+                chal_hint_used = if chal_phase == 0 { Bool.False } else { RocJson.get_bool_or(doc, "chal_hint_used", Bool.False) }
+                chal_msg = if chal_phase == 0 { "" } else { RocJson.get_string_or(doc, "chal_msg", "") }
+                chal_result = if chal_phase == 0 { "" } else { RocJson.get_string_or(doc, "chal_result", "") }
                 raw_profile = if ver >= 2 { RocJson.get_string_or(doc, "cart_profile", "chip8") } else { "chip8" }
                 resolved_profile = if raw_profile == "" { "chip8" } else { raw_profile }
                 if !is_valid_profile(resolved_profile) {
@@ -1546,6 +2000,18 @@ restore = |text|
                                                 error: RocJson.get_string_or(doc, "error", ""),
                                                 rng: u64_field(doc, "rng", 2685821657736338717),
                                                 demo: u64_field(doc, "demo", 0) % 4,
+                                                chal_phase: chal_phase,
+                                                chal_round: chal_round,
+                                                chal_score: chal_score,
+                                                chal_lives: chal_lives,
+                                                chal_streak: chal_streak,
+                                                chal_cleared: chal_cleared,
+                                                chal_run: chal_run,
+                                                chal_used: chal_used,
+                                                chal_budget: chal_budget,
+                                                chal_hint_used: chal_hint_used,
+                                                chal_msg: chal_msg,
+                                                chal_result: chal_result,
                                                 cart_id: if ver >= 2 { RocJson.get_string_or(doc, "cart_id", "") } else { "" },
                                                 cart_digest: if ver >= 2 { RocJson.get_string_or(doc, "cart_digest", "") } else { "" },
                                                 cart_profile: resolved_profile,
@@ -2327,3 +2793,111 @@ expect {
     and bad_fb2_schip.error == "invalid_snapshot"
 }
 
+
+# Score-attack: full win playthrough across all six rounds. Targets are
+# judged at run/step boundaries: key a + run, run x2, run x3, key f + run,
+# 49 single steps (a run burst overshoots round 5), then run x6.
+expect {
+    start = update(init(1), 1, "challenge")
+    r2 = update(update(start, 1, "key a"), 1, "run")
+    r3 = update(update(r2, 1, "run"), 1, "run")
+    r4 = update(update(update(r3, 1, "run"), 1, "run"), 1, "run")
+    r5 = update(update(r4, 1, "key f"), 1, "run")
+    r6 = List.fold(List.repeat(0, 49), r5, |acc, _| update(acc, 1, "step"))
+    done = update(update(update(update(update(update(r6, 1, "run"), 1, "run"), 1, "run"), 1, "run"), 1, "run"), 1, "run")
+    start.chal_phase == 1 and start.chal_round == 1 and start.demo == 1
+    and start.chal_lives == 3 and start.chal_budget == 180 and start.chal_run == 1
+    and r2.chal_round == 2 and r2.demo == 2 and r2.chal_score == 220 and r2.chal_used == 0
+    and r3.chal_round == 3 and r3.demo == 3 and r3.chal_score == 505
+    and r4.chal_round == 4 and r4.demo == 1 and r4.chal_score == 915 and r4.chal_budget == 120
+    and r5.chal_round == 5 and r5.demo == 2 and r5.chal_score == 1450 and r5.chal_budget == 90
+    and r6.chal_round == 6 and r6.demo == 3 and r6.chal_score == 2091 and r6.chal_budget == 420
+    and done.chal_phase == 2 and done.chal_result == "WIN" and chal_grade(done) == "S"
+    and done.chal_cleared == 6 and done.chal_lives == 3 and done.chal_score == 2876
+    and Str.contains(records(done), "[Challenge challenge]")
+    and Str.contains(records(done), "challenge_result")
+    and Str.contains(snapshot(done), "chal_phase")
+    and restore(snapshot(done)) == done
+}
+
+# Score-attack: lose by timeout. Waiting on the keypad burns the budget;
+# DANGER at 30 steps left, overshooting the budget costs a life and
+# retries the round, and spending the budget exactly does the same.
+expect {
+    start = update(init(1), 1, "challenge")
+    danger = List.fold(List.repeat(0, 30), update(update(start, 1, "run"), 1, "run"), |acc, _| update(acc, 1, "step"))
+    retry = update(danger, 1, "run")
+    retry2 = update(update(update(retry, 1, "run"), 1, "run"), 1, "run")
+    done = update(update(update(retry2, 1, "run"), 1, "run"), 1, "run")
+    danger.chal_used == 150 and chal_left(danger) == 30 and chal_danger(danger)
+    and Str.contains(records(danger), "DANGER")
+    and Str.contains(records(danger), "challenge_danger")
+    and retry.chal_phase == 1 and retry.chal_round == 1 and retry.demo == 1
+    and retry.chal_lives == 2 and retry.chal_used == 0 and retry.chal_streak == 0
+    and retry2.chal_lives == 1 and retry2.chal_round == 1 and retry2.chal_used == 0
+    and done.chal_phase == 2 and done.chal_result == "LOSE" and chal_grade(done) == "F"
+    and done.chal_lives == 0 and done.chal_cleared == 0 and done.chal_score == 0
+    and Str.contains(records(done), "LOSE")
+    and restore(snapshot(done)) == done
+}
+
+# Score-attack: hint costs 25 once per round, demo/load/reset are blocked
+# mid-challenge, next skips for a life and banks a harder run after the
+# run is over, quit exits, and legacy idle snapshots carry no chal_* keys.
+expect {
+    start = update(init(1), 1, "challenge")
+    not_yet = update(start, 1, "answer")
+    r2 = update(update(start, 1, "key a"), 1, "run")
+    hinted = update(r2, 1, "hint")
+    hinted_again = update(hinted, 1, "hint")
+    blocked_demo = update(hinted_again, 1, "demo 3")
+    blocked_load = update(hinted_again, 1, "load 6001")
+    blocked_reset = update(hinted_again, 1, "reset")
+    blocked_json_load = update(hinted_again, 1, "{\"kind\":\"LoadHex\",\"hex\":\"6001\"}")
+    blocked_json_reset = update(hinted_again, 1, "{\"kind\":\"Reset\"}")
+    skip1 = update(hinted_again, 1, "next")
+    skip2 = update(skip1, 1, "next")
+    over = update(skip2, 1, "next")
+    banked = update(over, 1, "next")
+    banked_r2 = update(update(banked, 1, "key a"), 1, "{\"kind\":\"Step\",\"count\":60}")
+    quit = update(banked_r2, 1, "challenge off")
+    idle_run = update(update(init(1), 1, "demo 2"), 1, "run")
+    not_yet.chal_round == 1 and Str.contains(not_yet.chal_msg, "Not yet")
+    and r2.chal_score == 220
+    and hinted.chal_score == 195 and hinted.chal_hint_used
+    and Str.contains(hinted.chal_msg, "run twice")
+    and hinted_again.chal_score == 195
+    and blocked_demo.demo == 2 and blocked_demo.chal_round == 2
+    and Str.contains(blocked_demo.chal_msg, "Blocked")
+    and blocked_load.chal_round == 2 and blocked_load.chal_score == 195
+    and blocked_reset.chal_round == 2 and blocked_reset.demo == 2
+    and blocked_json_load.chal_round == 2 and blocked_json_reset.chal_round == 2
+    and skip1.chal_round == 3 and skip1.demo == 3 and skip1.chal_lives == 2
+    and skip1.chal_streak == 0 and skip1.chal_cleared == 1 and skip1.chal_score == 195
+    and skip2.chal_round == 4 and skip2.chal_lives == 1
+    and over.chal_phase == 2 and over.chal_result == "LOSE" and over.chal_lives == 0
+    and banked.chal_phase == 1 and banked.chal_run == 2 and banked.chal_lives == 2
+    and banked.chal_round == 1 and banked.demo == 1 and banked.chal_budget == 150
+    and banked.chal_score == 195 and banked.chal_cleared == 0
+    and Str.contains(banked.chal_msg, "Banked")
+    and Str.contains(snapshot(banked), "chal_phase")
+    and restore(snapshot(banked)) == banked
+    and banked_r2.chal_round == 2 and banked_r2.chal_score == 575 and banked_r2.chal_budget == 150
+    and quit.chal_phase == 0 and !Str.contains(snapshot(quit), "chal_")
+    and update(quit, 1, "quit") == quit
+    and idle_run.chal_phase == 0 and !Str.contains(snapshot(idle_run), "chal_")
+    and restore(snapshot(idle_run)) == idle_run
+}
+
+expect {
+    start = update(init(1), 1, "challenge")
+    paused = update(start, 1, "pause")
+    forced = update(paused, 1, "{\"kind\":\"RunFrame\",\"force\":true}")
+    playing = update(update(forced, 1, "resume"), 1, "runframe")
+    update(paused, 1, "runframe") == paused
+    and forced.chal_used == default_tickrate
+    and playing.chal_used == default_tickrate * 2
+    and update(playing, 1, "restart").cycles == playing.cycles
+    and update(playing, 1, "{\"kind\":\"Eject\"}").cart_id == playing.cart_id
+    and restore(snapshot(playing)) == playing
+}

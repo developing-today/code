@@ -17,6 +17,7 @@ environment, not on the queue-broker server.
 
 To include machine and health-tier values in emitted placement records, also
 configure `FLEET_PLACEMENT_POLICY` and `FLEET_PLACEMENT_RECORD_BIN`.
+
 ## Scheduled verification & fleet registry
 
 - **Companion placement Go module workflow:** [`.github/workflows/placement-build.yml`](../../../.github/workflows/placement-build.yml) runs on a daily `23 7 * * *` (`07:23 UTC`) schedule and `workflow_dispatch` (`build` job, `15 min` timeout, verifying `go mod tidy`, `go build ./...`, `go vet ./...`, and `go test ./...` for `pkgs/fleet/placement`, which provides `placement-record`).

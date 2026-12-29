@@ -80,18 +80,32 @@ export function extractSafeNoticeEntry(raw) {
   if (!raw || typeof raw !== "object") return null;
   try {
     if (Array.isArray(raw)) return null;
-    const systemId = cleanString(raw.systemId);
-    const component = cleanString(raw.component);
-    const spdx = cleanString(raw.spdx);
-    const attribution = cleanString(raw.attribution);
+    const systemId = cleanString(raw.systemId) || cleanString(raw.id);
+    const component =
+      cleanString(raw.component) || cleanString(raw.title) || cleanString(raw.name) || systemId;
+    const spdx = cleanString(raw.spdx) || cleanString(raw.license);
+    const author = cleanString(raw.author) || cleanString(raw.creator);
+    const copyright = cleanString(raw.copyright);
+    const attribution =
+      cleanString(raw.attribution) || copyright || author || "Project contributors";
     if (!systemId || !spdx) return null;
     return Object.freeze({
       systemId,
-      component: component || systemId,
+      component,
       spdx,
-      attribution: attribution || "Project contributors",
+      attribution,
+      author,
+      copyright,
+      sourceUrl: safeHttpUrl(raw.sourceUrl),
+      upstreamSourceUrl: safeHttpUrl(raw.upstreamSourceUrl),
       upstreamUrl: safeHttpUrl(raw.upstreamUrl),
-      revision: cleanString(raw.revision),
+      revision:
+        cleanString(raw.revision) ||
+        cleanString(raw.upstreamRevision) ||
+        cleanString(raw.sourceCommit),
+      vendorUrl: safeHttpUrl(raw.vendorUrl),
+      vendorRevision: cleanString(raw.vendorRevision),
+      licenseSource: cleanString(raw.licenseSource),
       sourceOfferUrl: safeHttpUrl(raw.sourceOfferUrl),
       correspondingSourceNote: cleanString(raw.correspondingSourceNote),
       shareAlikeNote: cleanString(raw.shareAlikeNote),
@@ -118,8 +132,15 @@ export function buildRegistryFallbackNotices() {
         component: sys.displayName,
         spdx: sys.license.spdx,
         attribution: `${sys.displayName} runtime & verified clean fixtures`,
+        author: null,
+        copyright: null,
+        sourceUrl: null,
+        upstreamSourceUrl: null,
         upstreamUrl: safeHttpUrl(sys.license.upstreamUrl),
         revision: cleanString(sys.license.revision),
+        vendorUrl: safeHttpUrl(sys.license.vendorUrl),
+        vendorRevision: cleanString(sys.license.vendorRevision),
+        licenseSource: null,
         sourceOfferUrl: null,
         correspondingSourceNote: null,
         shareAlikeNote: null,
@@ -177,10 +198,19 @@ export function renderNoticesDom(entries, doc, opts = {}) {
     throw new TypeError("renderNoticesDom requires a document with createElement");
   }
   let rawDocUrl;
+  let appNotice = null;
   try {
     rawDocUrl = opts && typeof opts === "object" ? opts.noticesDocUrl : undefined;
   } catch {
     rawDocUrl = undefined;
+  }
+  try {
+    const rawAppNotice = opts && typeof opts === "object" ? opts.appNotice : undefined;
+    if (rawAppNotice) {
+      appNotice = extractSafeNoticeEntry(rawAppNotice);
+    }
+  } catch {
+    appNotice = null;
   }
   const validatedDocUrl = safeNoticesDocUrl(rawDocUrl);
   const MAX_NOTICE_ENTRIES = 512;
@@ -198,7 +228,8 @@ export function renderNoticesDom(entries, doc, opts = {}) {
   } catch {
     sanitized.length = 0;
   }
-  const list = sanitized.length > 0 ? sanitized : buildRegistryFallbackNotices();
+  const baseList = sanitized.length > 0 ? sanitized : buildRegistryFallbackNotices();
+  const list = appNotice ? [appNotice, ...baseList] : baseList;
 
   const section = doc.createElement("section");
   section.setAttribute("role", "region");
@@ -210,7 +241,7 @@ export function renderNoticesDom(entries, doc, opts = {}) {
   section.appendChild(heading);
 
   const summaryP = doc.createElement("p");
-  summaryP.textContent = `Commercial-safe license registry covering ${list.length} verified cartridge-machine runtime notices. `;
+  summaryP.textContent = `Commercial-safe license registry covering ${baseList.length} verified cartridge-machine runtime notices. `;
   const fullLink = doc.createElement("a");
   fullLink.setAttribute("href", validatedDocUrl);
   fullLink.textContent = "Full Third-Party Notices";
@@ -220,10 +251,15 @@ export function renderNoticesDom(entries, doc, opts = {}) {
   const ul = doc.createElement("ul");
   ul.className = "notices-list";
 
-  for (const entry of list) {
+  for (let idx = 0; idx < list.length; idx += 1) {
+    const entry = list[idx];
+    const isAppNotice = Boolean(appNotice && idx === 0);
 
     const li = doc.createElement("li");
     li.className = "notice-item";
+    if (isAppNotice) {
+      li.setAttribute("data-notice-kind", "app");
+    }
 
     const header = doc.createElement("div");
     header.className = "notice-header";
@@ -243,23 +279,52 @@ export function renderNoticesDom(entries, doc, opts = {}) {
     const metaParts = [entry.attribution];
     if (entry.revision) metaParts.push(`rev ${entry.revision}`);
     meta.textContent = metaParts.join(" · ");
-    if (entry.upstreamUrl) {
-      meta.appendChild(doc.createTextNode(" · "));
-      const link = doc.createElement("a");
-      link.setAttribute("href", entry.upstreamUrl);
-      link.setAttribute("rel", "noopener noreferrer");
-      link.textContent = "Upstream";
-      meta.appendChild(link);
-    }
     if (entry.sourceOfferUrl) {
       meta.appendChild(doc.createTextNode(" · "));
       const srcLink = doc.createElement("a");
       srcLink.setAttribute("href", entry.sourceOfferUrl);
       srcLink.setAttribute("rel", "noopener noreferrer");
+      srcLink.setAttribute("target", "_blank");
       srcLink.textContent = "Corresponding Source";
       meta.appendChild(srcLink);
     }
     li.appendChild(meta);
+
+    const trueSourceUrl = entry.upstreamSourceUrl || entry.sourceUrl || entry.upstreamUrl;
+    if (trueSourceUrl || entry.vendorUrl) {
+      const linksBox = doc.createElement("div");
+      linksBox.className = "notice-source-links";
+      if (trueSourceUrl) {
+        const trueP = doc.createElement("p");
+        trueP.className = "notice-true-source";
+        trueP.appendChild(doc.createTextNode("True Source: "));
+        const trueLink = doc.createElement("a");
+        trueLink.setAttribute("href", trueSourceUrl);
+        trueLink.setAttribute("rel", "noopener noreferrer");
+        trueLink.setAttribute("target", "_blank");
+        trueLink.setAttribute("data-notice-link", "true-source");
+        trueLink.textContent = trueSourceUrl;
+        trueP.appendChild(trueLink);
+        linksBox.appendChild(trueP);
+      }
+      if (entry.vendorUrl) {
+        const vendorP = doc.createElement("p");
+        vendorP.className = "notice-vendor-mirror";
+        vendorP.appendChild(doc.createTextNode("Vendor Mirror: "));
+        const vendorLink = doc.createElement("a");
+        vendorLink.setAttribute("href", entry.vendorUrl);
+        vendorLink.setAttribute("rel", "noopener noreferrer");
+        vendorLink.setAttribute("target", "_blank");
+        vendorLink.setAttribute("data-notice-link", "vendor-mirror");
+        vendorLink.textContent = "Vendor Mirror";
+        vendorP.appendChild(vendorLink);
+        if (entry.vendorRevision) {
+          vendorP.appendChild(doc.createTextNode(` · rev ${entry.vendorRevision}`));
+        }
+        linksBox.appendChild(vendorP);
+      }
+      li.appendChild(linksBox);
+    }
 
     if (entry.correspondingSourceNote) {
       const note = doc.createElement("p");

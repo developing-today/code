@@ -54,12 +54,37 @@ rendering never advances the rail.
 
 ## Platforms & Capabilities
 
-Declared in `app.toml` (`id = "copper-current"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
+Declared in `app.toml` (`id = "copper-current"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
 
 - **Route:** `/copper-current` (`[interfaces.web]`, `mode = "adapter"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "screen"`, `line_mode = true`
 - **Web WASM bundle:** `web/copper-current-web.wasm`
-- **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`)
+- **Capabilities:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`; `wants = |_model| "{}"` in `game/Game.roc:510-511`)
 - **Accessibility:** `input_modalities = ["keypad", "pointer"]`, `timing_pressure = "none"`, `colour_dependence = "none"`, `text_alternatives = "full"`
-- **Build & test:** `roc test game/main.roc` (65 inline `expect` checks in `game/Game.roc`, including full win and derail-lose playthroughs and a button-label-only win), `program/build.sh`, `web/build.sh`, `stdio/build.sh`
+- **Build & test:** `roc test game/main.roc` (66 inline `expect` checks in `game/Game.roc`, including full win and derail-lose playthroughs and a button-label-only win), `program/build.sh`, `web/build.sh`, `stdio/build.sh`
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`, 8-field record at `game/Game.roc:76-86`) targeting the
+  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  via its local `{ init, update, view }` adapter targeting the native `x64musl`
+  3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `game/Game.roc:510-511` returns `"{}"` (no live
+  subscriptions or requests), matching `purity = "pure"` and `permissions = []`
+  in `app.toml:22-23` under the host capability contract in
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+  and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)
+  (66 inline `expect` checks in `game/Game.roc`).

@@ -28,35 +28,35 @@ RFC 10027 defines two primary attack classes (excluding colluding-user scenarios
 
 ## 3. Flow Patterns (Section 3)
 
-| Flow Category | Pattern | Mechanism / Examples |
-| --- | --- | --- |
-| Cross-Device Authorization | User-Transferred Session Data | Consumption Device displays QR/user code from AS; user scans/enters on Authorization Device (e.g., RFC 8628, OpenID.VP). |
-| Cross-Device Authorization | Backchannel-Transferred Session | Consumption Device triggers AS via backchannel; AS pushes prompt to Authorization Device (e.g., CIBA). |
-| Cross-Device Authorization | User-Transferred Authorization Data | Consumption Device triggers AS via backchannel; AS sends OTP/code to Authorization Device; user enters code on Consumption Device. |
-| Cross-Device Session Transfer | Cross-Device Session Transfer | Authenticated user initiates transfer on Authorization Device; transfers session code/QR to Consumption Device (e.g., OpenID.VCI Pre-Authorized Code). |
+| Flow Category                 | Pattern                             | Mechanism / Examples                                                                                                                                   |
+| ----------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Cross-Device Authorization    | User-Transferred Session Data       | Consumption Device displays QR/user code from AS; user scans/enters on Authorization Device (e.g., RFC 8628, OpenID.VP).                               |
+| Cross-Device Authorization    | Backchannel-Transferred Session     | Consumption Device triggers AS via backchannel; AS pushes prompt to Authorization Device (e.g., CIBA).                                                 |
+| Cross-Device Authorization    | User-Transferred Authorization Data | Consumption Device triggers AS via backchannel; AS sends OTP/code to Authorization Device; user enters code on Consumption Device.                     |
+| Cross-Device Session Transfer | Cross-Device Session Transfer       | Authenticated user initiates transfer on Authorization Device; transfers session code/QR to Consumption Device (e.g., OpenID.VCI Pre-Authorized Code). |
 
 ## 4. Practical Defense-in-Depth Mitigations (Section 6.1)
 
 Mitigations operate across three defensive phases (**Prevent**, **Disrupt**, **Recover**):
 
-| Mitigation | Phase(s) | Key Mechanism & Trade-offs |
-| --- | --- | --- |
-| **Establish Proximity** | Prevent, Disrupt | Physical connection, wireless ranging (NFC, BLE -- as in FIDO CDA / W3C Digital Credentials API -- or UWB per IEEE 802.15.4z), shared network/IP check, or relative GNSS/IP geolocation. Watch for NAT/VPN false negatives and privacy impact. |
-| **Short-Lived / Time-Bound Codes** | Disrupt | Shrinks window for phishing relay (note: dynamic phishing kits like SquarePhish request codes on demand). |
-| **One-Time / Limited-Use Codes** | Disrupt | Prevents mass-mailing a single QR/user code to multiple victims. |
-| **Unique Codes + Deny List** | Disrupt | Detects repeated submission of the same code across victims via sliding-window deny lists. |
-| **Content Filtering** | Disrupt | Anti-spam / messaging filters detect repeated QR/user codes sent across recipients. |
-| **Detect and Remediate** | Recover | Invalidate compromised tokens via Token Introspection (RFC 7662) and terminate sessions via OpenID CAEP / Shared Signals Framework (SSF). |
-| **Trusted Devices** | Prevent | Restrict flow initiation to pre-registered, MDM-managed, or hardware-attested (TPM) Consumption Devices. |
-| **Trusted Networks** | Prevent | Restrict initiation to corporate/perimeter IP sets or SIM-verified networks. |
-| **Limited Scopes** | Recover | Issue reduced-privilege tokens for unauthenticated-channel flows. |
-| **Short-Lived Tokens** | Recover | Limit access/refresh token lifetimes based on risk context. |
-| **Rate Limits** | Prevent, Disrupt | Cap per-client code requests and per-user push prompts (mitigates MFA fatigue / consent overload). |
-| **Sender-Constrained Tokens** | Recover | Bind issued tokens to device keys (ideally hardware-backed) to prevent token export and resale. |
-| **User Education & Context-Preserving UX** | Prevent | Clearly display who initiated the flow, where, and why; give "Decline" equal or default prominence; reinforce where legitimate QR codes appear. |
-| **Authenticate then Initiate** | Prevent | Require phishing-resistant authentication on the Consumption Device before initiating a backchannel flow. |
-| **Request Initiation Verification** | Disrupt | Deliver an out-of-band OTP/PIN to confirm user-initiated requests. |
-| **Request Binding with Out-of-Band Data** | Disrupt | Embed user-entered out-of-band context (serial, PIN, location) into the QR code for verification on the Authorization Device. |
+| Mitigation                                 | Phase(s)         | Key Mechanism & Trade-offs                                                                                                                                                                                                                     |
+| ------------------------------------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Establish Proximity**                    | Prevent, Disrupt | Physical connection, wireless ranging (NFC, BLE -- as in FIDO CDA / W3C Digital Credentials API -- or UWB per IEEE 802.15.4z), shared network/IP check, or relative GNSS/IP geolocation. Watch for NAT/VPN false negatives and privacy impact. |
+| **Short-Lived / Time-Bound Codes**         | Disrupt          | Shrinks window for phishing relay (note: dynamic phishing kits like SquarePhish request codes on demand).                                                                                                                                      |
+| **One-Time / Limited-Use Codes**           | Disrupt          | Prevents mass-mailing a single QR/user code to multiple victims.                                                                                                                                                                               |
+| **Unique Codes + Deny List**               | Disrupt          | Detects repeated submission of the same code across victims via sliding-window deny lists.                                                                                                                                                     |
+| **Content Filtering**                      | Disrupt          | Anti-spam / messaging filters detect repeated QR/user codes sent across recipients.                                                                                                                                                            |
+| **Detect and Remediate**                   | Recover          | Invalidate compromised tokens via Token Introspection (RFC 7662) and terminate sessions via OpenID CAEP / Shared Signals Framework (SSF).                                                                                                      |
+| **Trusted Devices**                        | Prevent          | Restrict flow initiation to pre-registered, MDM-managed, or hardware-attested (TPM) Consumption Devices.                                                                                                                                       |
+| **Trusted Networks**                       | Prevent          | Restrict initiation to corporate/perimeter IP sets or SIM-verified networks.                                                                                                                                                                   |
+| **Limited Scopes**                         | Recover          | Issue reduced-privilege tokens for unauthenticated-channel flows.                                                                                                                                                                              |
+| **Short-Lived Tokens**                     | Recover          | Limit access/refresh token lifetimes based on risk context.                                                                                                                                                                                    |
+| **Rate Limits**                            | Prevent, Disrupt | Cap per-client code requests and per-user push prompts (mitigates MFA fatigue / consent overload).                                                                                                                                             |
+| **Sender-Constrained Tokens**              | Recover          | Bind issued tokens to device keys (ideally hardware-backed) to prevent token export and resale.                                                                                                                                                |
+| **User Education & Context-Preserving UX** | Prevent          | Clearly display who initiated the flow, where, and why; give "Decline" equal or default prominence; reinforce where legitimate QR codes appear.                                                                                                |
+| **Authenticate then Initiate**             | Prevent          | Require phishing-resistant authentication on the Consumption Device before initiating a backchannel flow.                                                                                                                                      |
+| **Request Initiation Verification**        | Disrupt          | Deliver an out-of-band OTP/PIN to confirm user-initiated requests.                                                                                                                                                                             |
+| **Request Binding with Out-of-Band Data**  | Disrupt          | Embed user-entered out-of-band context (serial, PIN, location) into the QR code for verification on the Authorization Device.                                                                                                                  |
 
 ## 5. Protocol Selection Guidance (Section 6.2)
 

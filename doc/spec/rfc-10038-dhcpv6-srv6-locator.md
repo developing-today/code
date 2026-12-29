@@ -19,11 +19,11 @@ RFC 10038 specifies DHCPv6 options and procedures for dynamically allocating Seg
 
 RFC 10038 registers two new DHCPv6 options and one new DHCPv6 status code in the IANA Dynamic Host Configuration Protocol for IPv6 (DHCPv6) Parameters registry:
 
-| Registry | Code | Name | Client ORO | Singleton |
-| --- | --- | --- | --- | --- |
-| Option Codes | `149` | `OPTION_IA_SRV6_LOCATOR` | No | No |
-| Option Codes | `150` | `OPTION_IALOCATOR` | No | No |
-| Status Codes | `23` | `NoSRv6LocatorAvail` | N/A | N/A |
+| Registry     | Code  | Name                     | Client ORO | Singleton |
+| ------------ | ----- | ------------------------ | ---------- | --------- |
+| Option Codes | `149` | `OPTION_IA_SRV6_LOCATOR` | No         | No        |
+| Option Codes | `150` | `OPTION_IALOCATOR`       | No         | No        |
+| Status Codes | `23`  | `NoSRv6LocatorAvail`     | N/A        | N/A       |
 
 ### 2.1 OPTION_IA_SRV6_LOCATOR (Option Code 149)
 
@@ -63,7 +63,7 @@ A receiving client MUST validate every `OPTION_IALOCATOR` before installation:
 2. **SID Structure Bounds:** Both of the following MUST hold:
    - `LB-Len + LN-Len + Fun-Len + Arg-Len <= 128`
    - `LB-Len + LN-Len > 0`
-   If either condition fails, the client MUST mark the containing `OPTION_IA_SRV6_LOCATOR` invalid and MUST NOT install the locator.
+     If either condition fails, the client MUST mark the containing `OPTION_IA_SRV6_LOCATOR` invalid and MUST NOT install the locator.
 3. **Client Request Hints:** When requesting locators, a client MUST NOT send `LB-Len == 0` or `LN-Len == 0`. A client MAY send an all-zeros `SRv6-Locator` (`::`) as a prefix-length hint following RFC 8168 conventions.
 4. **Order Independence:** A client MUST NOT infer service semantics or priority from the order in which multiple `OPTION_IALOCATOR` options appear in a message.
 

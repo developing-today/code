@@ -22,6 +22,7 @@ Cloudflare Queues decouples producers (Workers bindings, Durable Objects, R2 Eve
 2. **HTTP Pull Consumer (External Infrastructure):** Any external HTTP client (e.g., Rust workers on Talos Linux, homelab GPU nodes, or GCP Cloud Run worker pools) calls `POST .../pull` with optional `batch_size` and `visibility_timeout` (default `30 s`, max **12 hours**) to lease messages, then `POST .../ack` with each `lease_id` to acknowledge or explicitly retry. Authentication uses a Cloudflare API Token scoped to `queues_read` + `queues_write` (both required because consuming mutates queue state). Enabling HTTP pull via `wrangler.toml`/`wrangler.jsonc` is no longer supported; it must be configured via `wrangler` CLI or the dashboard.
 
 **Key delivery invariants:**
+
 - **Single active consumer per queue:** Each queue supports only one active consumer (push Worker or HTTP pull). Fan-out to multiple independent downstream services requires writing to multiple queues or routing through a dispatcher Worker / [Cloudflare Workflows](./cloudflare-workflows-ga-2025-2026-step-durability-waitforevent-streamed-outputs-and-event-subscriptions-vs-temporal-restate-and-dbos-for-launchpad-and-fleet-2026.md).
 - **At-least-once delivery & partial batch acknowledgment:** By default, batches are all-or-nothing—an uncaught error on message 10 redelivers messages 1–10. Consumers must call per-message `.ack()` / `.retry({ delaySeconds })` (or send partial `/ack` arrays on pull consumers) to avoid duplicate work.
 - **Dead Letter Queues (DLQs):** Messages exhausting `max_retries` (default `3`) route to a named `dead_letter_queue`. Messages landing on a DLQ with no active consumer persist for **4 days** before automatic deletion.
@@ -38,37 +39,38 @@ Cloudflare Queues decouples producers (Workers bindings, Durable Objects, R2 Eve
 
 ## 4. Verified Limits & Pricing Model (Including Hidden Traps)
 
-| Parameter | Workers Free | Workers Paid | Notes |
-| :--- | :--- | :--- | :--- |
-| **Included Operations** | `10,000` ops/day | `1,000,000` ops/month | Paid overage: **\$0.40 / million operations** |
-| **Data Egress / Bandwidth** | \$0 | \$0 | Zero egress fees, including HTTP pull to external clouds/homelab |
-| **Queues per Account** | `10,000` | Unlimited (`10,000` included) | \$0.10 / month per queue above `10,000` |
-| **Per-Queue Throughput** | `5,000` msg/s | `5,000` msg/s | Both push Workers and HTTP pull; `Too Many Requests` above limit |
-| **Max Message Size** | `128 KB` | `128 KB` | `1 KB = 1,000 bytes`; ~100 bytes internal metadata counts toward limit |
-| **Max `sendBatch`** | `100` msgs or `256 KB` | `100` msgs or `256 KB` | Per producer call |
-| **Max Consumer Batch / Wait** | `100` msgs / `60 s` | `100` msgs / `60 s` | Default: `10` msgs / `5 s` |
-| **Consumer Wall / CPU Time** | `15 min` wall / `30 s` default CPU | `15 min` wall / up to `5 min` (`300,000 ms`) CPU | Configurable via `limits.cpu_ms` |
-| **Pull `visibility_timeout`** | `30 s` default / `12 h` max | `30 s` default / `12 h` max | Explicit `/ack` or `/retry` per `lease_id` |
-| **Message Retention** | `24 hours` (fixed) | `60 s`–`14 days` (`4 days` default) | Expired messages deleted individually |
+| Parameter                     | Workers Free                       | Workers Paid                                     | Notes                                                                  |
+| :---------------------------- | :--------------------------------- | :----------------------------------------------- | :--------------------------------------------------------------------- |
+| **Included Operations**       | `10,000` ops/day                   | `1,000,000` ops/month                            | Paid overage: **\$0.40 / million operations**                          |
+| **Data Egress / Bandwidth**   | \$0                                | \$0                                              | Zero egress fees, including HTTP pull to external clouds/homelab       |
+| **Queues per Account**        | `10,000`                           | Unlimited (`10,000` included)                    | \$0.10 / month per queue above `10,000`                                |
+| **Per-Queue Throughput**      | `5,000` msg/s                      | `5,000` msg/s                                    | Both push Workers and HTTP pull; `Too Many Requests` above limit       |
+| **Max Message Size**          | `128 KB`                           | `128 KB`                                         | `1 KB = 1,000 bytes`; ~100 bytes internal metadata counts toward limit |
+| **Max `sendBatch`**           | `100` msgs or `256 KB`             | `100` msgs or `256 KB`                           | Per producer call                                                      |
+| **Max Consumer Batch / Wait** | `100` msgs / `60 s`                | `100` msgs / `60 s`                              | Default: `10` msgs / `5 s`                                             |
+| **Consumer Wall / CPU Time**  | `15 min` wall / `30 s` default CPU | `15 min` wall / up to `5 min` (`300,000 ms`) CPU | Configurable via `limits.cpu_ms`                                       |
+| **Pull `visibility_timeout`** | `30 s` default / `12 h` max        | `30 s` default / `12 h` max                      | Explicit `/ack` or `/retry` per `lease_id`                             |
+| **Message Retention**         | `24 hours` (fixed)                 | `60 s`–`14 days` (`4 days` default)              | Expired messages deleted individually                                  |
 
 **Verified pricing math & failure modes:**
-1. **Per-message, per-64 KB chunk billing (not per batch):** Batching reduces *Worker invocations*, **not** Queues operation counts. Every standard message (`<= 64 KB`) incurs **3 operations** (1 write + 1 read + 1 delete).
-   - *Worked example (1M `< 64 KB` msgs/day = 30M/month):* `3 × 30M = 90M ops` -> `(90M - 1M) / 1M × \$0.40` = **\$35.60/month**.
-   - *Worked example (100M `~127 KB` msgs/month):* Each message counts as **two 64 KB chunks** (`2 × 3 × 100M = 600M ops`) -> **\$239.60/month**.
+
+1. **Per-message, per-64 KB chunk billing (not per batch):** Batching reduces _Worker invocations_, **not** Queues operation counts. Every standard message (`<= 64 KB`) incurs **3 operations** (1 write + 1 read + 1 delete).
+   - _Worked example (1M `< 64 KB` msgs/day = 30M/month):_ `3 × 30M = 90M ops` -> `(90M - 1M) / 1M × \$0.40` = **\$35.60/month**.
+   - _Worked example (100M `~127 KB` msgs/month):_ Each message counts as **two 64 KB chunks** (`2 × 3 × 100M = 600M ops`) -> **\$239.60/month**.
 2. **Empty-queue pull consumer billing trap:** Unlike push Workers (which incur zero reads when idle), **HTTP pull consumers incur a billable read operation even when polling an empty queue**. External pull daemons must implement exponential backoff or jittered polling when queues are idle—a tight 100 ms poll loop across 50 pods would burn ~43M empty reads/day (~1.3B ops/month = ~\$519/month of pure waste).
 3. **Retry & DLQ multiplication:** Every retry adds 1 read operation per message per 64 KB chunk; a message failing 3 retries and landing in a DLQ consumes **5 reads + DLQ write** before it is even processed.
 4. **No hard spend cap & storage limits:** Exceeding per-queue storage returns `Storage Limit Exceeded` on `send()`/`sendBatch()`, and high-retry poison pills without a DLQ + backoff can spike operations quickly.
 
 ## 5. Comparison vs. NATS JetStream, Apache Kafka 4.x & Valkey Streams
 
-| Dimension | Cloudflare Queues | NATS JetStream | Apache Kafka 4.x (KRaft / Share Groups) | Valkey 9.2 Streams |
-| :--- | :--- | :--- | :--- | :--- |
-| **Hosting & Ops** | Fully managed serverless (Cloudflare) | Self-hosted on Talos / K8s or NGS | Self-hosted (Strimzi/Talos) or managed | Self-hosted on Talos / K8s |
-| **Multi-Consumer Fan-Out** | No (1 consumer per queue) | Yes (durable/ephemeral consumers) | Yes (consumer groups + KIP-932 share groups) | Yes (`XREADGROUP`) |
-| **Ordering Guarantee** | Best-effort, at-least-once | Per-stream strict order | Per-partition strict order | Per-stream strict order |
-| **Max Payload** | `128 KB` (`64 KB` billing chunks) | Configurable (default `1 MB`–`64 MB`) | Configurable (default `1 MB`+) | Memory-bounded |
-| **External Pull / Zero Egress** | Native HTTPS pull (`5k` msg/s, \$0 egress, `12 h` lease) | Requires tunnel/mTLS/Leaf Nodes | Requires public/VPN broker exposure | Internal cluster only |
-| **Ideal Role in Our Stack** | Edge-to-origin ingress, R2 event triggers, bursty serverless jobs | Primary internal `fleet`/`id` messaging & KV/JetStream | High-throughput analytics/event log & Iceberg pipelines | Ultra-low-latency ephemeral in-cluster state/streams |
+| Dimension                       | Cloudflare Queues                                                 | NATS JetStream                                         | Apache Kafka 4.x (KRaft / Share Groups)                 | Valkey 9.2 Streams                                   |
+| :------------------------------ | :---------------------------------------------------------------- | :----------------------------------------------------- | :------------------------------------------------------ | :--------------------------------------------------- |
+| **Hosting & Ops**               | Fully managed serverless (Cloudflare)                             | Self-hosted on Talos / K8s or NGS                      | Self-hosted (Strimzi/Talos) or managed                  | Self-hosted on Talos / K8s                           |
+| **Multi-Consumer Fan-Out**      | No (1 consumer per queue)                                         | Yes (durable/ephemeral consumers)                      | Yes (consumer groups + KIP-932 share groups)            | Yes (`XREADGROUP`)                                   |
+| **Ordering Guarantee**          | Best-effort, at-least-once                                        | Per-stream strict order                                | Per-partition strict order                              | Per-stream strict order                              |
+| **Max Payload**                 | `128 KB` (`64 KB` billing chunks)                                 | Configurable (default `1 MB`–`64 MB`)                  | Configurable (default `1 MB`+)                          | Memory-bounded                                       |
+| **External Pull / Zero Egress** | Native HTTPS pull (`5k` msg/s, \$0 egress, `12 h` lease)          | Requires tunnel/mTLS/Leaf Nodes                        | Requires public/VPN broker exposure                     | Internal cluster only                                |
+| **Ideal Role in Our Stack**     | Edge-to-origin ingress, R2 event triggers, bursty serverless jobs | Primary internal `fleet`/`id` messaging & KV/JetStream | High-throughput analytics/event log & Iceberg pipelines | Ultra-low-latency ephemeral in-cluster state/streams |
 
 ## 6. Cross-Platform, Wasm & Standards Implications
 
@@ -86,6 +88,7 @@ Cloudflare Queues decouples producers (Workers bindings, Durable Objects, R2 Eve
 ## 8. Related Catalog Articles & Newly Queued Topics
 
 ### Cross-Linked Catalog Articles
+
 - [Cloudflare Workflows GA: Step Durability, `waitForEvent` & Event Subscriptions vs. Temporal/Restate](./cloudflare-workflows-ga-2025-2026-step-durability-waitforevent-streamed-outputs-and-event-subscriptions-vs-temporal-restate-and-dbos-for-launchpad-and-fleet-2026.md)
 - [Cloudflare Basin & Pipelines GA: Iceberg Sinks & `cloudflare-config.ts`](./cloudflare-basin-pipelines-ga-iceberg-sinks-and-cf-cli-cloudflare-config-ts-2026.md)
 - [Cloudflare Durable Objects SQLite & R2 Iceberg](./cloudflare-durable-objects-sqlite-and-r2-iceberg-2026.md)
@@ -94,6 +97,7 @@ Cloudflare Queues decouples producers (Workers bindings, Durable Objects, R2 Eve
 - [Valkey 9.2 Forkless Cache & Streams vs. NATS JetStream & rqlite](./valkey-92-forkless-cache-and-streams-vs-nats-jetstream-and-rqlite-for-id-fleet-and-super-2026.md)
 
 ### Newly Queued Follow-Up Topics
+
 - **Google Cloud Firestore Enterprise Edition (MongoDB Compatibility, Size-Based Units & Spanner-Backed Storage, 2025–2026):** Deep-dive on Firestore Enterprise's 4 KiB read / 1 KiB write unit billing vs. Firestore Standard, DynamoDB, and Cloud Spanner.
 - **Apache Cassandra 5.1 & Accord (CEP-15) Leaderless Multi-Partition Transactions + TCM (CEP-21):** Evaluating Accord vs. CockroachDB, Spanner, and ScyllaDB Tablets.
 - **Cloudflare Queues Pull-Consumer Backoff & Claim-Check Rust Client (`fleet-queue-pull`):** Design pattern for adaptive-backoff HTTP pull workers on Talos/homelab with R2 claim-check payloads and DLQ alerting.

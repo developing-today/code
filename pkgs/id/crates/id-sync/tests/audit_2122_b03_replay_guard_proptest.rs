@@ -266,7 +266,10 @@ proptest! {
 
 #[test]
 fn zero_capacity_guard_is_immediately_saturated() {
-    let window = FreshnessWindow { max_age: 60, max_future_skew: 5 };
+    let window = FreshnessWindow {
+        max_age: 60,
+        max_future_skew: 5,
+    };
     let mut guard = ReplayGuard::new(window, 0);
     assert!(guard.is_saturated());
     assert_eq!(guard.remaining_capacity(), 0);
@@ -285,13 +288,50 @@ fn zero_capacity_guard_is_immediately_saturated() {
 #[test]
 fn replay_error_labels_display_and_fault_classification() {
     let variants = [
-        (ReplayError::MalformedEnvelope { event_id: [0u8; 32] }, false),
-        (ReplayError::NotYetValid { issued_at: 20, now: 10, max_future_skew: 5 }, false),
-        (ReplayError::Expired { issued_at: 10, now: 100, max_age: 50 }, false),
-        (ReplayError::Replay { event_id: [1u8; 32], first_seen_at: 10 }, false),
-        (ReplayError::BindingConflict { event_id: [1u8; 32], first_seen_at: 10 }, false),
+        (
+            ReplayError::MalformedEnvelope {
+                event_id: [0u8; 32],
+            },
+            false,
+        ),
+        (
+            ReplayError::NotYetValid {
+                issued_at: 20,
+                now: 10,
+                max_future_skew: 5,
+            },
+            false,
+        ),
+        (
+            ReplayError::Expired {
+                issued_at: 10,
+                now: 100,
+                max_age: 50,
+            },
+            false,
+        ),
+        (
+            ReplayError::Replay {
+                event_id: [1u8; 32],
+                first_seen_at: 10,
+            },
+            false,
+        ),
+        (
+            ReplayError::BindingConflict {
+                event_id: [1u8; 32],
+                first_seen_at: 10,
+            },
+            false,
+        ),
         (ReplayError::LedgerSaturated { capacity: 4 }, true),
-        (ReplayError::ClockRegressed { highest_now: 50, now: 40 }, true),
+        (
+            ReplayError::ClockRegressed {
+                highest_now: 50,
+                now: 40,
+            },
+            true,
+        ),
     ];
 
     for (err, expected_fault) in variants {

@@ -43,109 +43,35 @@ UNIT_DST="$HOME/.config/systemd/user/pm-aggregator.service"
 TAILNET_IP="${TAILNET_IP:-100.99.113.103}"
 # D1's account ID is a non-secret platform environment value; the
 # fleet-platform database ID has one source of truth in the D1 gateway
-# manifest. Render both into the service env so the local D1 API client
+# config (cloudflare.config.ts). Render both into the service env so the local D1 API client
 # does not silently see an unset database ID after the backend flip.
 CLOUDFLARE_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-$(systemctl --user show-environment | sed -n 's/^CLOUDFLARE_ACCOUNT_ID=//p' | head -n 1)}"
-D1_GATEWAY_MANIFEST="$HOME/git/code/pkgs/d1-gateway/worker/wrangler.jsonc"
-if [ ! -r "$D1_GATEWAY_MANIFEST" ]; then
-  echo "ERROR: cannot read the D1 gateway manifest at $D1_GATEWAY_MANIFEST" >&2
+D1_GATEWAY_CONFIG="$HOME/git/code/pkgs/d1-gateway/worker/cloudflare.config.ts"
+if [ ! -r "$D1_GATEWAY_CONFIG" ]; then
+  echo "ERROR: cannot read the D1 gateway config at $D1_GATEWAY_CONFIG" >&2
   exit 1
 fi
 PM_AGG_D1_DATABASE_ID="$(
-  python3 - "$D1_GATEWAY_MANIFEST" <<'PY'
-import json
+  python3 - "$D1_GATEWAY_CONFIG" <<'PY'
 import re
 import sys
 
+# The d1-gateway deployment source of truth is its cloudflare.config.ts
+# (cf, #35124); the fleet-platform database ID is the id of its
+# DB_FLEET_PLATFORM bindings.d1 entry. Selection is by binding name and
+# database name, never by position.
 source = open(sys.argv[1], encoding="utf-8").read()
-out = []
-in_string = escaped = line_comment = block_comment = False
-i = 0
-while i < len(source):
-    char = source[i]
-    following = source[i + 1] if i + 1 < len(source) else ""
-    if line_comment:
-        if char == "\n":
-            line_comment = False
-            out.append(char)
-        i += 1
-        continue
-    if block_comment:
-        if char == "*" and following == "/":
-            block_comment = False
-            i += 2
-        else:
-            i += 1
-        continue
-    if in_string:
-        out.append(char)
-        if escaped:
-            escaped = False
-        elif char == "\\":
-            escaped = True
-        elif char == '"':
-            in_string = False
-        i += 1
-        continue
-    if char == '"':
-        in_string = True
-        out.append(char)
-        i += 1
-    elif char == "/" and following == "/":
-        line_comment = True
-        i += 2
-    elif char == "/" and following == "*":
-        block_comment = True
-        i += 2
-    else:
-        out.append(char)
-        i += 1
-if in_string or block_comment:
-    raise SystemExit("D1 gateway manifest has an unterminated JSONC token")
-
-jsonc = "".join(out)
-# JSONC permits trailing commas. Remove only commas outside strings and
-# only when the next non-whitespace token closes an array/object.
-normalized = []
-in_string = escaped = False
-i = 0
-while i < len(jsonc):
-    char = jsonc[i]
-    if in_string:
-        normalized.append(char)
-        if escaped:
-            escaped = False
-        elif char == "\\":
-            escaped = True
-        elif char == '"':
-            in_string = False
-        i += 1
-        continue
-    if char == '"':
-        in_string = True
-        normalized.append(char)
-        i += 1
-        continue
-    if char == ",":
-        following = i + 1
-        while following < len(jsonc) and jsonc[following].isspace():
-            following += 1
-        if following < len(jsonc) and jsonc[following] in "]}":
-            i += 1
-            continue
-    normalized.append(char)
-    i += 1
-manifest = json.loads("".join(normalized))
-matches = [
-    entry for entry in manifest.get("d1_databases", [])
-    if entry.get("database_name") == "fleet-platform"
-    and entry.get("binding") == "DB_FLEET_PLATFORM"
-]
+matches = re.findall(
+    r'DB_FLEET_PLATFORM:\s*bindings\.d1\(\{\s*name:\s*"([^"]+)",\s*id:\s*"([^"]+)"\s*\}\)',
+    source,
+)
 if len(matches) != 1:
-    raise SystemExit("D1 gateway manifest must have exactly one DB_FLEET_PLATFORM/fleet-platform binding")
-database_id = matches[0].get("database_id", "")
+    raise SystemExit("D1 gateway config must have exactly one DB_FLEET_PLATFORM binding")
+database_name, database_id = matches[0]
+if database_name != "fleet-platform":
+    raise SystemExit("DB_FLEET_PLATFORM binding must name the fleet-platform database")
 if not re.fullmatch(r"[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}", database_id):
-    raise SystemExit("fleet-platform D1 database ID is missing or malformed in the D1 gateway manifest")
+    raise SystemExit("fleet-platform D1 database ID is missing or malformed in the D1 gateway config")
 print(database_id)
 PY
 )"
@@ -154,7 +80,7 @@ if [[ ! $CLOUDFLARE_ACCOUNT_ID =~ ^[a-fA-F0-9]{32}$ ]]; then
   exit 1
 fi
 if [[ ! $PM_AGG_D1_DATABASE_ID =~ ^[a-fA-F0-9-]{36}$ ]]; then
-  echo "ERROR: fleet-platform D1 database ID is missing or malformed in $D1_GATEWAY_MANIFEST" >&2
+  echo "ERROR: fleet-platform D1 database ID is missing or malformed in $D1_GATEWAY_CONFIG" >&2
   exit 1
 fi
 

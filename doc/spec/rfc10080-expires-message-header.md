@@ -55,23 +55,23 @@ Expires: Wed, 3 Dec 2025 17:22:57 +0000
 
 - The `Expires` value is fully sender-controlled and untrusted without external reputation context.
 - **Abuse Scenarios:**
-  - *Past timestamp:* Spammers may set an already-expired date to hide spam from user review/reporting while poisoning adaptive filters with unflagged messages.
-  - *Immediate-future timestamp:* Attackers may expire a lure right after expected interaction so recipients cannot locate the message later to report abuse.
-  - *Distant-future timestamp:* Senders may set a far-future date hoping to keep messages prominent in the inbox.
+  - _Past timestamp:_ Spammers may set an already-expired date to hide spam from user review/reporting while poisoning adaptive filters with unflagged messages.
+  - _Immediate-future timestamp:_ Attackers may expire a lure right after expected interaction so recipients cannot locate the message later to report abuse.
+  - _Distant-future timestamp:_ Senders may set a far-future date hoping to keep messages prominent in the inbox.
 - **Trust Boundary:** `Expires` is strictly a display/organization signal and is unsuitable as a spam, fraud, or legitimacy indicator.
 
 ## 6. IANA Considerations (Section 8)
 
 IANA updated the `"Expires"` entry in the `"Permanent Message Headers Field Names"` registry:
 
-| Field | Value |
-| --- | --- |
-| Header Field Name | `Expires` |
-| Protocol | `mail` |
-| Status | `standard` |
-| Author/Change Controller | `IETF` |
-| Trace | `no` |
-| Reference | `RFC 10080` |
+| Field                    | Value       |
+| ------------------------ | ----------- |
+| Header Field Name        | `Expires`   |
+| Protocol                 | `mail`      |
+| Status                   | `standard`  |
+| Author/Change Controller | `IETF`      |
+| Trace                    | `no`        |
+| Reference                | `RFC 10080` |
 
 ## 7. Conformance Checklist
 

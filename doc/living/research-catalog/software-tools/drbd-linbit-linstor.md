@@ -34,13 +34,13 @@ DRBD dates back to 2000 as a Linux kernel block driver; DRBD 9 generalized it fr
 
 ## 3. Comparative Matrix: LINSTOR/DRBD9 vs. Ceph RBD vs. Longhorn vs. Mayastor
 
-| Dimension | LINSTOR + DRBD9 (Piraeus) | Rook Ceph RBD | Longhorn | OpenEBS Mayastor |
-| --- | --- | --- | --- | --- |
-| **Data Path** | Linux kernel space (`drbd` module) | User-space OSD daemons (`BlueStore`) | User-space Go/C engine replicas | User-space SPDK NVMe-oF (pinned CPU cores) |
-| **Small-Cluster Latency & CPU** | Very low (~3% CPU on active nodes in Kbench tests) | Higher RAM/CPU floor (OSD + Mon + Mgr) | Moderate-to-high write amplification | Lowest raw NVMe latency, but dedicates pinned CPU cores |
-| **3-Node Quorum & Failover** | 2 replicas + 1 diskless tie-breaker (`quorum majority`) + `ha-controller` | Native 3-mon Paxos + 3x replication | 3x replicas (manager-driven) | 3x NVMe-oF replicas (etcd/control-plane) |
-| **Talos Linux Packaging** | Requires `drbd` kernel system extension (native in Cozystack) | Pure user-space + standard kernel `rbd` | User-space + `iscsi-tools` extension | Hugepages + NVMe-oF / SPDK tuning |
-| **Best Homelab Fit** | 3–5 node Threadripper cluster (`etcd`, Postgres, KubeVirt VMs) | 6+ nodes needing unified block + object (S3) + CephFS | Simple dev clusters prioritizing UI over raw IOPS | Dedicated NVMe-only storage nodes with spare cores |
+| Dimension                       | LINSTOR + DRBD9 (Piraeus)                                                 | Rook Ceph RBD                                         | Longhorn                                          | OpenEBS Mayastor                                        |
+| ------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------- |
+| **Data Path**                   | Linux kernel space (`drbd` module)                                        | User-space OSD daemons (`BlueStore`)                  | User-space Go/C engine replicas                   | User-space SPDK NVMe-oF (pinned CPU cores)              |
+| **Small-Cluster Latency & CPU** | Very low (~3% CPU on active nodes in Kbench tests)                        | Higher RAM/CPU floor (OSD + Mon + Mgr)                | Moderate-to-high write amplification              | Lowest raw NVMe latency, but dedicates pinned CPU cores |
+| **3-Node Quorum & Failover**    | 2 replicas + 1 diskless tie-breaker (`quorum majority`) + `ha-controller` | Native 3-mon Paxos + 3x replication                   | 3x replicas (manager-driven)                      | 3x NVMe-oF replicas (etcd/control-plane)                |
+| **Talos Linux Packaging**       | Requires `drbd` kernel system extension (native in Cozystack)             | Pure user-space + standard kernel `rbd`               | User-space + `iscsi-tools` extension              | Hugepages + NVMe-oF / SPDK tuning                       |
+| **Best Homelab Fit**            | 3–5 node Threadripper cluster (`etcd`, Postgres, KubeVirt VMs)            | 6+ nodes needing unified block + object (S3) + CephFS | Simple dev clusters prioritizing UI over raw IOPS | Dedicated NVMe-only storage nodes with spare cores      |
 
 ## 4. Backing Pools, Benchmarks & Failure Modes
 

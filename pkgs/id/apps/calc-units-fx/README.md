@@ -4,9 +4,15 @@ Unit arithmetic with dimension checking, plus currency conversion, the fourth ap
 
 Every quantity is a Roc `Dec` value in SI base units with a dimension vector (length, mass, time, currency). Adding metres to seconds is refused as a dimension mismatch, and `1 ft + 3 in to cm` is exactly `38.1 cm`.
 
-## Manifest and capabilities
+## Host ABI & Platform Contracts
 
-`app.toml` declares `id = "calc-units-fx"`, `name = "Units and currency"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/calc-units-fx"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/calc-units-fx-web.wasm"`, `purity = "pure"`, and `permissions = []`. `core/App.roc:1746` implements `wants = |_model| "{}"` (no host subscriptions or capability requests).
+`app.toml` declares `id = "calc-units-fx"`, `name = "Units and currency"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/calc-units-fx"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/calc-units-fx-web.wasm"`, `purity = "pure"`, and `permissions = []`.
+
+- **Source & WANTS contract:** `core/App.roc` (115 inline `expect` checks) implements `wants = |_model| "{}"` at `core/App.roc:1746` (no host subscriptions or capability requests), conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host adapters:**
+  - `program/main.roc` (`roc-world`): binds `App.program`
+  - `web/main.roc` (`roc-web-wasm`, bundle `web/calc-units-fx-web.wasm`): binds `App.program`
+  - `stdio/main.roc` (`roc-stdio`): binds `App.stdio_program`
 
 ## Commands and limits
 

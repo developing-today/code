@@ -24,7 +24,10 @@ public final class DownloadPolicy0547zTest {
 
     @Test
     public void sanitizeHeaderAndMimeTypeEnforceCapsAndSafePatterns() {
-        assertEquals("attachment", DownloadPolicy.sanitizeHeaderValue("attachment\r\nX-Injected: 1"));
+        String cleaned = DownloadPolicy.sanitizeHeaderValue("attachment\r\nX-Injected: 1");
+        assertEquals("attachmentX-Injected: 1", cleaned);
+        assertFalse(cleaned.contains("\r"));
+        assertFalse(cleaned.contains("\n"));
         assertEquals("", DownloadPolicy.sanitizeHeaderValue(null));
 
         assertEquals("text/plain", DownloadPolicy.sanitizeMimeType("TEXT/PLAIN; charset=utf-8"));

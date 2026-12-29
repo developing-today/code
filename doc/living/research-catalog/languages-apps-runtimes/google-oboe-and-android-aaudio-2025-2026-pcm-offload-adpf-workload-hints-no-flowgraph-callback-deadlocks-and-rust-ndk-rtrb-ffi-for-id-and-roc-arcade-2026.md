@@ -24,14 +24,14 @@ On Android, deterministic low-latency audio—whether for `roc-arcade` synthesiz
 
 ## Architecture & Trade-Off Matrix: Direct `libaaudio.so` vs. Google `Oboe` (`1.11.2`)
 
-| Dimension | Direct `libaaudio.so` (Rust `ndk::audio`) | Google `Oboe` `1.11.2` (C++ Prefab/AAR or Rust `oboe` crate) |
-| :--- | :--- | :--- |
-| **License** | Android NDK system library (`libaaudio.so`) | **Apache-2.0** (`google/oboe`) |
-| **Minimum SDK** | API 26 (`Android 8.0+`; API 27+ recommended for AAudio stability) | API 16+ (OpenSL ES fallback on API 16–26; AAudio on API 27+; samples bumped to `minSdk 24` in `#2458`) |
-| **Runtime / Binary Footprint** | **Zero C++ STL** (`libc++_shared.so` not needed) | Requires C++ runtime; `-DOBOE_ENABLE_FLOWGRAPH=OFF` (`#2302`) trims ~50% binary size (author-reported) when custom resampling isn't needed |
-| **16 KB Page Alignment** | Controlled directly by Rust/LLD linker flags | Built with 16 KB page sizes upstream (`#2126`, `#2084`, `#2086`) |
-| **OEM Workarounds & Tooling** | Manual (app must handle device quirks, MMAP fallback, disconnect races) | Built-in OEM quirk workarounds, automatic latency tuning, `AudioClock` (`#2080`), and `OboeTester v2.8.20` verification app |
-| **ADPF & Offload APIs** | Raw C NDK bindings (`AAudioStream_*`) | High-level wrappers for `notifyWorkloadIncrease/Spike/Reset` (`#2214`), PCM/compressed offload (`#2165`, `#2188`), and `SpatializationBehavior::Auto` (`#2421`) |
+| Dimension                      | Direct `libaaudio.so` (Rust `ndk::audio`)                               | Google `Oboe` `1.11.2` (C++ Prefab/AAR or Rust `oboe` crate)                                                                                                    |
+| :----------------------------- | :---------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **License**                    | Android NDK system library (`libaaudio.so`)                             | **Apache-2.0** (`google/oboe`)                                                                                                                                  |
+| **Minimum SDK**                | API 26 (`Android 8.0+`; API 27+ recommended for AAudio stability)       | API 16+ (OpenSL ES fallback on API 16–26; AAudio on API 27+; samples bumped to `minSdk 24` in `#2458`)                                                          |
+| **Runtime / Binary Footprint** | **Zero C++ STL** (`libc++_shared.so` not needed)                        | Requires C++ runtime; `-DOBOE_ENABLE_FLOWGRAPH=OFF` (`#2302`) trims ~50% binary size (author-reported) when custom resampling isn't needed                      |
+| **16 KB Page Alignment**       | Controlled directly by Rust/LLD linker flags                            | Built with 16 KB page sizes upstream (`#2126`, `#2084`, `#2086`)                                                                                                |
+| **OEM Workarounds & Tooling**  | Manual (app must handle device quirks, MMAP fallback, disconnect races) | Built-in OEM quirk workarounds, automatic latency tuning, `AudioClock` (`#2080`), and `OboeTester v2.8.20` verification app                                     |
+| **ADPF & Offload APIs**        | Raw C NDK bindings (`AAudioStream_*`)                                   | High-level wrappers for `notifyWorkloadIncrease/Spike/Reset` (`#2214`), PCM/compressed offload (`#2165`, `#2188`), and `SpatializationBehavior::Auto` (`#2421`) |
 
 ## Key 2025–2026 Technical Changes & Failure Modes
 

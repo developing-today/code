@@ -35,8 +35,40 @@ only public door.
 The mcpx daemon listens on loopback only and is unauthenticated —
 it trusts its only caller, the local bridge proxy. This door is the
 security boundary: it exposes `/mcp` (and its bare-path twin `/`)
-only, behind OAuth/machine-bearer auth. The daemon's `/v1/*` API is
-never proxied and has no public path.
+only, behind OAuth/machine-bearer auth (plus unauthenticated `GET /version`,
+which reports the `VERSION` var stamped per deploy or `"unknown"` when
+unset and returns `405 {"error":"method not allowed"}` on non-GET, and
+`/healthz`, which returns `200 {"ok":true,"service":"mcpx"}` for any HTTP
+method). Upstream `/mcp` proxying targets
+`BRIDGE_BASE` (`https://mcpx-link.security.cab` in `wrangler.toml`)
+with `ACCESS_CLIENT_ID` and `ACCESS_CLIENT_SECRET`, failing closed with
+`500 {"error":"bridge credentials are not configured"}` when any of the
+three is missing. Wrong HTTP methods on `/register`, `/token`, `/revoke`,
+`/logout`, `/oauth/bootstrap/mint`, `/oauth/bootstrap/exchange` (non-POST)
+or `/authorize` (non-GET/POST) return `405 {"error":"method not allowed"}`;
+unknown paths return `404 {"error":"not found"}`. On `/mcp` (and `/`),
+non-POST requests without bridge scope return `405 {"error":"method not allowed"}`
+with `Allow: POST`, pure-bridge requests without `"mcpx"` or `"fleet:*"`
+scope return `403 {"error":"insufficient_scope",...}` (`Cache-Control: no-store`),
+and malformed JSON-RPC bodies on hosted-only (non-bridge) tokens return
+`400` with JSON-RPC `-32700` `"Parse error"` (`Cache-Control: no-store`).
+The daemon's `/v1/*` API is never proxied and has no public path.
+
+Alongside the laptop bridge upstream, `/mcp` also serves direct private
+MCP adapters in `src/index.ts` gated by token scope and capabilities
+(`#32235`, `#32388`):
+
+- **`src/fleet-mcp.ts`**: proxies `fleet.*` tools to `fleet-hosted`
+  `/v1/mcp/*` when `FLEET_HOSTED_BASE` and `FLEET_HOSTED_SERVICE_TOKEN`
+  are configured.
+- **`src/id-mcp.ts`**: exposes the read-only `id.nav` tool (`neighbors`,
+  `backlinks`, `threads-for-object`, `history-for-object`, `path`) via
+  the off-AMD executor `/v1/nav`; requires a verified owner grant
+  (`id_owner_grant`), exact `id:nav:read` scope, and exact `id.nav`
+  capability, failing closed with `503 id_nav_unconfigured` when
+  `ID_NAV_BASE` or `ID_NAV_SERVICE_TOKEN` is unset.
+- **`src/launchpad-mcp.ts` / `src/managed-mcp.ts`**: scoped Launchpad
+  and `PM_MANAGED_AUTHORITY` managed MCP adapters.
 
 ## OAuth front door (src/oauth.ts)
 
@@ -147,14 +179,14 @@ Worker-side filtering.
 
 ## Secrets — by name only, never values
 
-| Where                                | Name                                                                                                                                        |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| fleet secrets (Bitwarden)            | `cloudflare.access.mcpx-link-client-id` / `-client-secret` — bridge-door token the Worker presents                                          |
-| fleet secrets (Bitwarden)            | `cloudflare.api-token-mcpx-worker` — scoped deploy token                                                                                    |
-| fleet secrets (Bitwarden)            | `mcpx.machine-bearer` — the /mcp machine bearer                                                                                             |
-| fleet secrets (Bitwarden)            | `cloudflare.tunnel.sandbox-link-token` — the sandbox-link tunnel the bridge door rides                                                      |
-| GitHub environment `mcpx-production` | `MCPX_WORKER_CF_TOKEN` (same deploy token), `BRIDGE_ACCESS_CLIENT_ID`, `BRIDGE_ACCESS_CLIENT_SECRET`, `MACHINE_BEARER`                      |
-| Worker version secrets               | `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` — uploaded per version by `mcpx-auto-release.yml` from the environment secrets |
+| Where                                | Name                                                                                                                                                                                                                                                                         |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| fleet secrets (Bitwarden)            | `cloudflare.access.mcpx-link-client-id` / `-client-secret` — bridge-door token the Worker presents                                                                                                                                                                           |
+| fleet secrets (Bitwarden)            | `cloudflare.api-token-mcpx-worker` — scoped deploy token                                                                                                                                                                                                                     |
+| fleet secrets (Bitwarden)            | `mcpx.machine-bearer` — the /mcp machine bearer                                                                                                                                                                                                                              |
+| fleet secrets (Bitwarden)            | `cloudflare.tunnel.sandbox-link-token` — the sandbox-link tunnel the bridge door rides                                                                                                                                                                                       |
+| GitHub environment `mcpx-production` | `MCPX_WORKER_CF_TOKEN` (same deploy token), `BRIDGE_ACCESS_CLIENT_ID`, `BRIDGE_ACCESS_CLIENT_SECRET`, `MACHINE_BEARER`; optional `FLEET_HOSTED_BASE` (var or secret) and `FLEET_HOSTED_SERVICE_TOKEN` (`#32235`, `#32388`)                                                   |
+| Worker version secrets               | Required: `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` (uploaded per version by `mcpx-auto-release.yml`); optional: `FLEET_HOSTED_BASE`, `FLEET_HOSTED_SERVICE_TOKEN` (uploaded when set), `ID_NAV_BASE`, `ID_NAV_SERVICE_TOKEN` (`wrangler.toml`, `#32388`) |
 
 ## Deploys and rollback
 

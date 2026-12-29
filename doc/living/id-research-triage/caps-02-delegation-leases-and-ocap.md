@@ -8,6 +8,7 @@
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
 > **Status update (2026-12-27, `main` at `c5d3918d04`):** Five entries triaged at `fda11789d8be` now have landed crate implementations in `pkgs/id/`:
+>
 > - **`IDEA-0067` (Packet C2-C, `#22119`):** `pkgs/id/crates/id-core/src/diagnostic_envelope.rs` (`DiagnosticEnvelope`, `DiagnosticCounts`, `EnvelopeError`, `from_record`, `to_json`, `aggregate`) and `pkgs/id/crates/id-core/tests/diagnostic_envelope_offline_replay.rs`.
 > - **`IDEA-0542` (`#21470`):** `pkgs/id/crates/id-core/src/jini_lease/mod.rs` and `pkgs/id/crates/id-caps/src/lease_policy/mod.rs` implement clock-skew-immune Jini-style leasing.
 > - **`IDEA-0544` (`#21477`):** `pkgs/id/crates/id-caps/src/factory_discreetness.rs` (`DiscreetnessProof`, `DiscreetnessRefusal`, `verify_factory_discreetness`, `SenseKeyProjection`, `SenseKeyRefusal`, `sense_key_projection`).

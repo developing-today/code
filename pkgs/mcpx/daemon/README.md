@@ -33,6 +33,7 @@ journalctl --user -u mcpx -n 50
 ```
 
 Restart behavior: `Restart=on-failure` with a 5s backoff.
+
 ## Scheduled verification & fleet registry
 
 - **Service vs. timer:** `mcpx.service` is a persistent systemd user service (`Restart=on-failure`), not a scheduled timer.

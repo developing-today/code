@@ -2,16 +2,20 @@
 
 Move a knight in L-steps (two squares in one direction, one to the side) so it visits every square of the board exactly once. Boards are 8×8 by default, with 6×6 and 5×5 options.
 
-## Host & Manifest Contract
+## Host ABI & Platform Contracts
 
-From `app.toml`:
+From `app.toml` and `game/Game.roc`:
 
-- **App ID / Version / Route:** `knight-tour` (`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/knight-tour`)
-- **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Default surface / Line mode:** `text`, `line_mode = true`
-- **WASM bundle:** `web/knight-tour-web.wasm`
-- **Purity / Permissions:** `pure`, `permissions = []` (`game/Game.roc` exports the 8-field `program = { init, update, view, layout, records, wants, snapshot, restore }` with `wants = |_m| "{}"` and includes 33 inline `expect` checks)
-- **Living specifications:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (empty `{}` wants object matching `purity = "pure"` and `permissions = []`); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`.
+- **App metadata:** `id = "knight-tour"`, `name = "Knight's Tour"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
+- **Program & web adapter:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/knight-tour"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/knight-tour-web.wasm"`
+- **Source & WANTS contract:** `purity = "pure"`, `permissions = []`; `game/Game.roc` (33 inline `expect` checks) exports `program = { init, update, view, layout, records, wants, snapshot, restore }` with `wants = |_m| "{}"` at `game/Game.roc:78`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host adapters:**
+  - `program/main.roc` (`roc-world`): binds `Game.program`
+  - `web/main.roc` (`roc-web-wasm`, bundle `web/knight-tour-web.wasm`): binds `Game.program`
+  - `stdio/main.roc` (`roc-stdio`): binds `Inspect.stdio(Game.program)` via `id-midway-kit`
+- **Build scripts:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`.
 
 ## Play
 

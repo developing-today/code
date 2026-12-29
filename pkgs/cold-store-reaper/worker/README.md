@@ -8,11 +8,11 @@ flipping the manifest state back to `hot` belong to the caller's layer.
 
 ## Endpoints
 
-| Route                 | Auth                                         | Result                                                                                                                       |
-| --------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`         | none                                         | `{"ok": true}`                                                                                                               |
-| `GET /version`        | none                                         | `200` + `{"ok": true, "service": "cold-store-rehydrator", "version": "<VERSION or unknown>"}`; `405` on non-`GET` (#15793)   |
-| `GET /fetch/<sha256>` | `Authorization: Bearer <REHYDRATOR_API_KEY>` | `200` + object bytes; `401` without the key; `404` unknown sha; `502` on any Drive/decode/hash failure                       |
+| Route                 | Auth                                         | Result                                                                                                                     |
+| --------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health`         | none                                         | `{"ok": true}`                                                                                                             |
+| `GET /version`        | none                                         | `200` + `{"ok": true, "service": "cold-store-rehydrator", "version": "<VERSION or unknown>"}`; `405` on non-`GET` (#15793) |
+| `GET /fetch/<sha256>` | `Authorization: Bearer <REHYDRATOR_API_KEY>` | `200` + object bytes; `401` without the key; `404` unknown sha; `502` on any Drive/decode/hash failure                     |
 
 Successful fetches carry `X-Cold-Store-Sha256`, `X-Cold-Store-Bundle`, and
 `Content-Length` headers. Bytes are **never** returned unverified — a sha256

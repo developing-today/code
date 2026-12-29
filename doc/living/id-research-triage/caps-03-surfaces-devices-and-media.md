@@ -8,6 +8,7 @@
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
 > **Status update (2026-12-27, verified at `aa630258c4`)**: Several transport, outbound network, and terminal capability slices have landed since the `2026-12-09` snapshot (`fda11789d8`):
+>
 > - **Packet `C3-F` (`IDEA-0596`, `[platforms.transport]`)**: Landed in `pkgs/id/crates/id-caps/src/transport_suitability.rs` (702 lines, `#21549`: `LatencyClass`, `DeliveryCarrier`, `TransportSuitability`, `ClientTransport`, `TransportWarningKind`, `MAX_CARRIER_TIER = 3`, `MAX_TICK_HZ = 1000`, `MAX_COMFORTABLE_RTT_MS = 60_000`).
 > - **`IDEA-0590` (`#21545`) & `IDEA-0592` (`#21547`)**: Request contracts and outbound socket execution landed in `pkgs/id/crates/id-caps/src/http_request.rs` (859 lines: `HTTP_REQUEST_CAP = "http.request"`, `SAFE_REQUEST_HEADERS`), `pkgs/id/crates/id-caps/src/ws_connect.rs` (696 lines: `WS_CONNECT_CAP = "ws.connect"`, `WsConnectArgs`, `MAX_OUTBOUND_SOCKETS_PER_WORLD = 8`), and `pkgs/id/crates/id-worlds/src/world/ws_client.rs` (1,115 lines: `ws.*` and `net.*` executor), with all three registered in `pkgs/id/crates/id-caps/src/world_caps/catalog.rs`.
 > - **Packet `C3-E` (`IDEA-0077`, `IDEA-0082`, local TTY probe & `world-terminal`)**: Local terminal capability detection scaffolding landed in `pkgs/id/crates/id-worlds/src/world_terminal.rs` (2,583 lines: `TerminalProfile`, `PresentationTier`, `DisplayMode`, `ProbeOutcome`, `probe_local_tty`, `PresenterCounters`); sharing across SSH and iroh adapters remains for later phases.

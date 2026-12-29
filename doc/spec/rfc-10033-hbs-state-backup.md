@@ -27,17 +27,17 @@ Stateful Hash-Based Signatures (Stateful HBS: LMS/HSS and XMSS/XMSSMT) are **not
 
 ## 3. Comparison of State Management Approaches (Section 5)
 
-| # | Approach | Mechanics | Trade-offs / Viability |
-| :--- | :--- | :--- | :--- |
-| 1 | Multiple Public Keys (SP 800-208) | Provision independent key pairs per signer/slot. | Increases ROM / trust-anchor storage footprint. |
-| 2 | Distributed Multi-Trees (SP 800-208) | Root HSM (`HSMroot`) signs subordinate HSM trees. | Doubles signature size; `HSMroot` is SPOF; 5-10 yr HSM life vs. 10-20+ yr key life. |
-| 3 | **Sectorization** | Partition one height-`h` tree into `N = 2^(h-s)` independent height-`s` sectors with unique seeds + stored off-path auth nodes under the same root ID (`I`/`root`). | Zero signature-size increase, parallelizable, fault-isolated, zero cross-device runtime sync. |
-| 4 | Key/State Transfer | Full or partial state migration + fragment merging. | Supports migration before HSM EOL; requires atomic deletion at source. |
-| 5 | Key Rotation (RFC 8649) | Hash-of-root-key rotation chain. | Shifts complexity to PKI; unusable for ROM/fuse-locked anchors. |
-| 6 | Variable-Length Signature Chains | Research-class variable-depth chains. | Non-standard, variable verification latency, mixed authorization risk (**not viable**). |
-| 7 | Pre-Assigning States | Map monotonic object counters (e.g., release version numbers) 1:1 to OTS indices. | Failed releases must permanently skip their assigned index. |
-| 8 | Time-Based State Management | Assign OTS blocks to monotonic wall-clock windows. | Wastes unused leaves; vulnerable to clock skew, monotonicity loss, and DoS. |
-| 9 | Interval-Based Reservation (McGrew) | Commit a reserved OTS interval to NVM upfront; dispense from RAM. | Reduces NVM wear; power-loss forfeits unconsumed RAM indices, trading 2-12% larger signatures (over-provisioning) for durability. |
+| #   | Approach                             | Mechanics                                                                                                                                                           | Trade-offs / Viability                                                                                                            |
+| :-- | :----------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Multiple Public Keys (SP 800-208)    | Provision independent key pairs per signer/slot.                                                                                                                    | Increases ROM / trust-anchor storage footprint.                                                                                   |
+| 2   | Distributed Multi-Trees (SP 800-208) | Root HSM (`HSMroot`) signs subordinate HSM trees.                                                                                                                   | Doubles signature size; `HSMroot` is SPOF; 5-10 yr HSM life vs. 10-20+ yr key life.                                               |
+| 3   | **Sectorization**                    | Partition one height-`h` tree into `N = 2^(h-s)` independent height-`s` sectors with unique seeds + stored off-path auth nodes under the same root ID (`I`/`root`). | Zero signature-size increase, parallelizable, fault-isolated, zero cross-device runtime sync.                                     |
+| 4   | Key/State Transfer                   | Full or partial state migration + fragment merging.                                                                                                                 | Supports migration before HSM EOL; requires atomic deletion at source.                                                            |
+| 5   | Key Rotation (RFC 8649)              | Hash-of-root-key rotation chain.                                                                                                                                    | Shifts complexity to PKI; unusable for ROM/fuse-locked anchors.                                                                   |
+| 6   | Variable-Length Signature Chains     | Research-class variable-depth chains.                                                                                                                               | Non-standard, variable verification latency, mixed authorization risk (**not viable**).                                           |
+| 7   | Pre-Assigning States                 | Map monotonic object counters (e.g., release version numbers) 1:1 to OTS indices.                                                                                   | Failed releases must permanently skip their assigned index.                                                                       |
+| 8   | Time-Based State Management          | Assign OTS blocks to monotonic wall-clock windows.                                                                                                                  | Wastes unused leaves; vulnerable to clock skew, monotonicity loss, and DoS.                                                       |
+| 9   | Interval-Based Reservation (McGrew)  | Commit a reserved OTS interval to NVM upfront; dispense from RAM.                                                                                                   | Reduces NVM wear; power-loss forfeits unconsumed RAM indices, trading 2-12% larger signatures (over-provisioning) for durability. |
 
 ## 4. Backup Management Beyond SP 800-208 (Section 6)
 

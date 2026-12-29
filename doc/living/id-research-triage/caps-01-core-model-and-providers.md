@@ -8,6 +8,7 @@
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`). Packets are proposals for fleet review; no GitHub issues were filed by the producer.
 
 > **Status update (2026-12-27, verified at `aa630258c4`)**: Cited `id-caps` modules have grown and reorganized since the `2026-12-09` snapshot (`fda11789d8`):
+>
 > - **Updated module line counts**: `pkgs/id/crates/id-caps/src/used_caps.rs` (`IDEA-0001` / `#10923`) is now 2,548 lines (was 2,419), and `pkgs/id/crates/id-caps/src/declaration.rs` (`IDEA-0004` / `#5898` / `#8362`) is now 2,174 lines (was 1,586; key rotation still conservatively treats a rotated key as a new provider identity).
 > - **Catalog split & class table**: Static host and client catalogs now live in `pkgs/id/crates/id-caps/src/world_caps/catalog.rs` (1,503 lines: `CATALOG_ENTRIES`, `TEST_PROVIDER_NAME`) and `pkgs/id/crates/id-caps/src/world_caps/client.rs` (117 lines, `#13057`: `CLIENT_CATALOG_ENTRIES`, `CLIENT_FILE_READ_NAME`, `CLIENT_NOTIFY_NAME`). `pkgs/id/crates/id-caps/src/cap_class.rs` (677 lines) is now at `CAP_CLASS_TABLE_VERSION = 3` (`#13004` design pass resolved post-`#5999` names; unknown names still fail closed to `CLASS_UNKNOWN`).
 > - **Related baseline & conformance modules**: `pkgs/id/crates/id-caps/src/conformance_kit.rs` (1,252 lines: `ConformanceSuite`, `ConformanceReport`, `run_core_conformance_kit`) landed alongside `pkgs/id/crates/id-caps/src/cap_baseline.rs` (772 lines), `pkgs/id/crates/id-caps/src/cap_diff.rs` (743 lines), and `pkgs/id/crates/id-caps/src/app_level.rs` (687 lines).

@@ -18,9 +18,9 @@ RFC 10067 extends PCEP (RFC 5440, RFC 8231, RFC 8664, RFC 8697, RFC 9059) to gro
 
 ### 2.1 Bidirectional SR LSP Association Group
 
-| Registry | Codepoint | Name | Reference |
-| :--- | :--- | :--- | :--- |
-| PCEP `ASSOCIATION Type Field` (Object Class `40`) | `8` | `Bidirectional SR LSP Association` | RFC 10067 |
+| Registry                                          | Codepoint | Name                               | Reference |
+| :------------------------------------------------ | :-------- | :--------------------------------- | :-------- |
+| PCEP `ASSOCIATION Type Field` (Object Class `40`) | `8`       | `Bidirectional SR LSP Association` | RFC 10067 |
 
 - **Capability Negotiation**: PCEP speakers MUST advertise Association Type `8` in the `ASSOC-Type-List` TLV (value `35`, RFC 8697) inside the `OPEN` object and receive the same from the peer before using it.
 - **Cardinality Invariant**: An SR LSP MUST NOT belong to more than one `Bidirectional SR LSP Association` on a PCE. Upon detecting a violation, the PCE MUST NOT send associated reverse EROs to the ingress PCC, MUST log the error, and MUST raise an alarm.

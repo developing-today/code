@@ -23,6 +23,7 @@ Before provisioning or updating a DS RRset, entities performing automated DS mai
    - Consistency across **all authoritative nameservers** in the delegation.
 2. **Continuity of Resolution:**
    - The resulting DS RRset must allow continued DNSSEC validation (RFC 7344 Section 4.1, RFC 6840 Section 5.11): the child's `DNSKEY` RRset has a valid `RRSIG` from a key referenced by at least one DS record using an IANA `RECOMMENDED` or `MUST` digest type and signing algorithm.
+
 - If either check fails, the Parental Agent **MUST** cancel the update.
 
 ### 2.2 Discovery, Rollback TTL, and Child Publication
@@ -33,13 +34,13 @@ Before provisioning or updating a DS RRset, entities performing automated DS mai
 
 ## 3. Reporting, Transparency, and Audit Records (Section 5)
 
-| Condition | Recommended Recipients and Mechanism |
-| --- | --- |
-| Manual DS update, initial DS automation start, or DNSSEC deactivation (manual or automatic delete signal) | Notify domain technical contact (if applicable) and registrant in plain language (regular ongoing automated rollovers need not notify humans). |
+| Condition                                                                                                                 | Recommended Recipients and Mechanism                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Manual DS update, initial DS automation start, or DNSSEC deactivation (manual or automatic delete signal)                 | Notify domain technical contact (if applicable) and registrant in plain language (regular ongoing automated rollovers need not notify humans).                                                                                                                  |
 | Error conditions (broken validation, inconsistent CDS/CDNSKEY, lock block, or existing DS incompatible with child DNSKEY) | Notify Child DNS operator first via RFC 9567 DNS Error Report query to the RFC 9859 agent domain (fallback: SOA `RNAME` email) and technical contact. **SHOULD NOT** notify the registrant unless the error persists for a prolonged period (e.g., **3 days**). |
-| Registry-performed DS automation in RRR model | **SHOULD** inform the registrar of every DS change via EPP Change Poll Extension (RFC 8590) or equivalent. |
-| Notification throttling | **SHOULD NOT** report the same condition excessively to the same recipient (e.g., max twice consecutively, then back off). |
-| Customer portal visibility | **SHOULD** display currently active DS configuration to the registrant; DS update history **MAY** be shown; DS TTL may be exposed via RDAP TTL extension. |
+| Registry-performed DS automation in RRR model                                                                             | **SHOULD** inform the registrar of every DS change via EPP Change Poll Extension (RFC 8590) or equivalent.                                                                                                                                                      |
+| Notification throttling                                                                                                   | **SHOULD NOT** report the same condition excessively to the same recipient (e.g., max twice consecutively, then back off).                                                                                                                                      |
+| Customer portal visibility                                                                                                | **SHOULD** display currently active DS configuration to the registrant; DS update history **MAY** be shown; DS TTL may be exposed via RDAP TTL extension.                                                                                                       |
 
 Parental Agents should retain structured decision logs (timestamp, triggering `CDS`/`CDNSKEY` RRsets, notification channel, nameservers queried, verification results, outcome, applied DS RRset or cancellation reason) for troubleshooting and dispute resolution.
 

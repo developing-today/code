@@ -17,7 +17,12 @@ use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b31_peer_classes::{Operation, PeerClass, PeerPolicy};
 use proptest::prelude::*;
 
-fn make_policy(peer_id: &str, class: PeerClass, valid_from: Option<u64>, expires_at: Option<u64>) -> PeerPolicy {
+fn make_policy(
+    peer_id: &str,
+    class: PeerClass,
+    valid_from: Option<u64>,
+    expires_at: Option<u64>,
+) -> PeerPolicy {
     let mut operations = BTreeSet::new();
     operations.insert(Operation::AcceptData);
     operations.insert(Operation::SendData);

@@ -3,6 +3,7 @@ import scene.Camera
 import scene.Grid
 import scene.StepClock
 import scene.Animation
+import scene.SpringEase
 
 Consumer := {}.{}
 
@@ -138,6 +139,11 @@ expect match Animation.sample(3, 10, Animation.Mode.Loop, 31) {
     Ok(sample) => sample.frame == 0 and !sample.finished
     _ => Bool.False
 }
+
+# Oracle: public fixed-point easing clamps its range and moves signed values by the documented fraction.
+expect SpringEase.ease_in_out_quad(250) == 125 and
+    SpringEase.lerp_i64(-100, 100, 250) == -50 and
+    SpringEase.step_towards(10, 25, 8) == 18
 
 grid_offsets : Grid.Board, List(Grid.Cell) -> List(U64)
 grid_offsets = |grid_shape_for_offsets, cells| List.map(cells, |cell| cell.y * grid_shape_for_offsets.columns + cell.x)
