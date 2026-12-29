@@ -6,6 +6,7 @@
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
 > **Status update (2026-12-29, verified at `6c76af6554`)**: Live tree check against `6c76af6554` confirms one verdict drift and one line-number shift since the 2026-12-10 (`a3765c349b`) snapshot:
+>
 > - `RS2-05` **drifted**: `pkgs/id/README.md` still exists, but `pkgs/id/book/book.toml` does **not** exist on disk at `6c76af6554` (though `pkgs/id/book/` is present).
 > - `RS2-02` line shift: `RelayGate` / `ChainedRelayProtocol` imports remain at `pkgs/id/crates/id-cli/src/commands/serve.rs:99,101`, while `ChainedRelayProtocol::new(RelayGate::new(...))` shifted from line `1835` to line `1777`.
 > - `RS2-01` (`pkgs/id/crates/id-sync/src/fileops.rs`) and `RS2-03` (`pkgs/id/crates/id-core/src/graph/mod.rs`) still hold on disk.

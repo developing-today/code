@@ -2469,9 +2469,7 @@ fn parse_link_target(value: &str, label: &str) -> (String, i64) {
 
 #[cfg(test)]
 mod offline_replay_guard_tests {
-    use super::{
-        ModelKey, TimelineEvent, collapse_timeline, fold_task_events, rollup_served,
-    };
+    use super::{ModelKey, TimelineEvent, collapse_timeline, fold_task_events, rollup_served};
     use serde_json::json;
 
     fn sample_event(id: i64, created_us: i64) -> TimelineEvent {

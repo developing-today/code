@@ -26,6 +26,7 @@ Delivering tactile, zero-menu "tap-a-cartridge-and-play" launching for the 298-g
 ## Evidence Classification
 
 ### Verified Facts (Primary Sources)
+
 - **MiSTer Multisystem² Hardware Family (Heber Ltd, UK)**: All three models use a custom 10-layer PCB with an integrated **Altera Cyclone V FPGA** (no DE10-Nano add-on required), **128 MB Alliance SDRAM** (single-bank—Heber explicitly omits dual-RAM to preserve simultaneous analogue + HDMI I/O), **1 GB ISSI LPDDR**, passive fanless heatsink cooling, over-voltage/over-current/thermal trip protection, internal I2C headers (e.g., TTY2OLED), and Zaparoo NFC reader support ([MiSTer Multisystem²](https://multisystem.uk/products/mister-multisystem-2/), [Heber Analogue](https://shop.heber.co.uk/mister-multisystem2-fpga-analogue-console-system-black-enclosure/)).
   - **Digital** (£228 inc. VAT / £190 ex. VAT): HDMI digital video (with Direct Video DAC support), 7-port powered USB 2.0 hub, enclosure-cover 2-screw Zaparoo NFC reader mount; **no** analogue video or SNAC cartridge slot ([Heber Digital](https://shop.heber.co.uk/mister-multisystem2-fpga-digital-console-system-black-enclosure/)).
   - **Analogue** (£276 inc. VAT / £230 ex. VAT): Adds 24-bit analogue video (DIP-switchable to 18-bit), 9-pin mini-DIN RGB + audio + C-Sync for SCART (Genesis 2/Mega Drive 2 cable), 15-pin VGA, 3.5mm audio + TOSlink S/PDIF, Ethernet, LTC RTC header, **SNAC cartridge slot** (SNES, NES, PlayStation, Saturn, N64, PC Engine, MT32Pi, S-Video), and 50-way expansion ([MiSTer Multisystem²](https://multisystem.uk/products/mister-multisystem-2/), [Heber Analogue](https://shop.heber.co.uk/mister-multisystem2-fpga-analogue-console-system-black-enclosure/)).
@@ -34,16 +35,19 @@ Delivering tactile, zero-menu "tap-a-cartridge-and-play" launching for the 298-g
 - **ZapScript Syntax & Dual-Target Capability (Answers Design Question #1)**: ZapScript fits compactly on NFC tags and supports `||` command chaining, `?key=value` parameters, `?when=[[platform == "..."]]` conditional branching, `launch` / `launch.title` / `launch.random`, `input.coinp1`–`input.coinp4`, `mister.core` / `mister.mgl`, `http.get` / `http.post`, `execute`, and **Zap Links** (URL-backed tokens that launch/download on a Zaparoo device and open the game web page when tapped on a phone) ([ZapScript](https://zaparoo.org/docs/zapscript/), [Zaparoo Integrate](https://zaparoo.com/integrate/)).
 
 ### Vendor Claims
+
 - Heber describes Multisystem²'s FPGA hardware synthesis + direct RGB SCART / SNAC / CTRLDock path as cycle-accurate and lag-free, enabling real CRT light-guns that software emulation cannot match ([MiSTer Multisystem²](https://multisystem.uk/products/mister-multisystem-2/)).
 - Zaparoo positions `zaparoo-core` as free to ship on hardware/software under GPLv3 with zero license fee and notes Zap Link URLs allow updating target game links without reprinting physical NFC cards ([Zaparoo Integrate](https://zaparoo.com/integrate/)).
 
 ### Speculation & Unverified Local Assumptions
+
 - End-to-end **tap-to-first-frame launch latency** from an NTAG215 scan through `zaparoo-core` (PN532 USB or `zaparoo-esp32`) into a native **ROC Arcade** Linux `x86_64` / `arm64-linux` host has **not** yet been measured locally.
 - Exact USB polling + compositor frame latency delta between a software ROC Arcade Linux host (1000 Hz USB HID + Wayland/KMS DRM) and Multisystem²'s SNAC / CTRLDock hardware path remains to be benchmarked in our lab ([MiSTer FPGA vs. Software Emulation Latency](./mister-fpga-vs-software-emulation-arcade-latency-and-cycle-accuracy-2026.md)).
 
 ## Dual-Platform NFC Token Schema & Hardware Decision Matrix
 
 ### 1. Zaparoo-Compatible Dual-Launch Tag Payload (NTAG215, 504 Bytes Usable)
+
 A single physical NFC card can launch a MiSTer FPGA core on a Multisystem² cabinet **and** launch the corresponding ROC Arcade cartridge on a Linux/Windows/SteamOS host without re-flashing:
 
 ```text
@@ -54,14 +58,15 @@ Alternatively, for web-playable or distributable cards, write a **Zap Link** URL
 
 ### 2. Cabinet Hardware Trade-Off Matrix (Answers Design Questions #2 & #3)
 
-| Platform Option | Video & CRT Output | Input Latency Path | NFC / Physical Media | Best Fit for ROC Arcade |
-| --- | --- | --- | --- | --- |
-| **Multisystem² Digital** (£228 inc. VAT) | HDMI + Direct Video DAC only | 7-port USB 2.0 + CTRLDock (no SNAC slot) | Built-in enclosure-cover Zaparoo NFC mount | Modern HDMI living-room MiSTer box (no CRT) |
-| **Multisystem² Analogue** (£276 inc. VAT) | 24-bit RGB SCART + 15-pin VGA + HDMI + TOSlink | Keyed **SNAC cartridges** (light-guns, native console pads) + CTRLDock | Built-in enclosure-cover Zaparoo NFC mount | Fanless living-room CRT + HDMI FPGA reference rig |
-| **Multisystem² Arcade** (£270 inc. VAT) | 24-bit JAMMA C-Sync + 15-pin VGA (no built-in HDMI) | Onboard **CTRLDock Arcade** (9 btn/P, trackball/spinner, kick harness) | USB Zaparoo NFC reader | Dedicated JAMMA arcade cabinet running MiSTer cores |
-| **Linux `x86_64` / `arm64-linux` Host + `zaparoo-core`** | HDMI / DisplayPort / KMS DRM | 1000 Hz USB HID / arcade encoder (software frame pipeline) | USB PN532 or wireless `zaparoo-esp32` | **Primary ROC Arcade native cabinet host** (runs pure Roc games directly) |
+| Platform Option                                          | Video & CRT Output                                  | Input Latency Path                                                     | NFC / Physical Media                       | Best Fit for ROC Arcade                                                   |
+| -------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------- |
+| **Multisystem² Digital** (£228 inc. VAT)                 | HDMI + Direct Video DAC only                        | 7-port USB 2.0 + CTRLDock (no SNAC slot)                               | Built-in enclosure-cover Zaparoo NFC mount | Modern HDMI living-room MiSTer box (no CRT)                               |
+| **Multisystem² Analogue** (£276 inc. VAT)                | 24-bit RGB SCART + 15-pin VGA + HDMI + TOSlink      | Keyed **SNAC cartridges** (light-guns, native console pads) + CTRLDock | Built-in enclosure-cover Zaparoo NFC mount | Fanless living-room CRT + HDMI FPGA reference rig                         |
+| **Multisystem² Arcade** (£270 inc. VAT)                  | 24-bit JAMMA C-Sync + 15-pin VGA (no built-in HDMI) | Onboard **CTRLDock Arcade** (9 btn/P, trackball/spinner, kick harness) | USB Zaparoo NFC reader                     | Dedicated JAMMA arcade cabinet running MiSTer cores                       |
+| **Linux `x86_64` / `arm64-linux` Host + `zaparoo-core`** | HDMI / DisplayPort / KMS DRM                        | 1000 Hz USB HID / arcade encoder (software frame pipeline)             | USB PN532 or wireless `zaparoo-esp32`      | **Primary ROC Arcade native cabinet host** (runs pure Roc games directly) |
 
 ## Prototype & Verification Plan (Answering Next Steps)
+
 1. **Custom Zaparoo Launcher Bridge**: Register a `RocArcade` custom launcher in `zaparoo-core`'s `config.toml` mapping `@RocArcade/<slug>` (matching `doc/roc-arcade-program/games/<slug>.md`) to `roc-arcade-host --cartridge <slug>`, keeping `zaparoo-core` (GPL-3.0) strictly out-of-process over subprocess exec or local JSON-RPC (`:7497`) so no GPL-3.0 code links into MIT/Apache `developing-today/code` binaries.
 2. **Tap-to-First-Frame Latency Harness**: Timestamp PN532 NTAG215 detection -> `zaparoo-core` JSON-RPC event -> ROC Arcade host process start -> first presented frame on Linux `x86_64` and `arm64-linux` (target `< 500 ms` warm / `< 1.5 s` cold).
 3. **Input Latency Baseline**: Compare 1000 Hz USB arcade encoder + KMS/DRM ROC Arcade host against Multisystem² SNAC / CTRLDock using a high-speed camera LED-to-pixel test.
@@ -75,6 +80,7 @@ Alternatively, for web-playable or distributable cards, write a **Zap Link** URL
 - **Fleet**: Keep `zaparoo-core` (`GPL-3.0`) isolated as an OS-level systemd service package in Nix/Linux kiosk images while keeping `id`/`Roc` binaries cleanly separated across the JSON-RPC / CLI boundary.
 
 ## Primary Sources
+
 - [MiSTer Multisystem² Product Page](https://multisystem.uk/products/mister-multisystem-2/)
 - [MiSTer Multisystem² Arcade (JAMMA) Product Page](https://multisystem.uk/products/multisystem-2-arcade/)
 - [Heber Shop: MiSTer Multisystem² Digital](https://shop.heber.co.uk/mister-multisystem2-fpga-digital-console-system-black-enclosure/)

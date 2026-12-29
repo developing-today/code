@@ -61,22 +61,24 @@ Per [WebKit Interop 2026](https://webkit.org/blog/17818/announcing-interop-2026/
 
 ### 3.1 MoQ `draft-18` vs. LL-HLS vs. WebRTC SFU (50+ Viewers from 1 LAN Publisher)
 
-| Dimension | MoQ `draft-18` (Cloudflare Relay) | LL-HLS / HLS (Cloudflare Stream/R2) | WebRTC SFU |
-| --- | --- | --- | --- |
-| Typical glass-to-glass latency | Sub-second (~0.3–1.0 s) | 3–15 s (LL-HLS ~3 s, classic HLS 15–30 s) | < 0.5 s |
-| Browser & iOS WebView coverage | Baseline 2026 (Safari 26.4+/iOS 26.4+); needs UDP 443 | Universal (native iOS/Safari + TCP/HTTPS) | High, but complex ICE/TURN + SFU scaling |
-| Publisher ingest -> 50+ fan-out | Single upstream `moq-pub` -> relay fan-out | Single ingest -> CDN HTTP cache | SFU re-encryption per subscriber |
-| Expected egress cost (50 viewers @ 2 Mbps for 1 hr ≈ 45 GB) | Free in beta; ~\$2.25/hr at GA (\$0.05/GB) | ~\$0.50–\$2.00/hr depending on CDN | Higher SFU compute + TURN relay cost |
+| Dimension                                                   | MoQ `draft-18` (Cloudflare Relay)                     | LL-HLS / HLS (Cloudflare Stream/R2)       | WebRTC SFU                               |
+| ----------------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------- | ---------------------------------------- |
+| Typical glass-to-glass latency                              | Sub-second (~0.3–1.0 s)                               | 3–15 s (LL-HLS ~3 s, classic HLS 15–30 s) | < 0.5 s                                  |
+| Browser & iOS WebView coverage                              | Baseline 2026 (Safari 26.4+/iOS 26.4+); needs UDP 443 | Universal (native iOS/Safari + TCP/HTTPS) | High, but complex ICE/TURN + SFU scaling |
+| Publisher ingest -> 50+ fan-out                             | Single upstream `moq-pub` -> relay fan-out            | Single ingest -> CDN HTTP cache           | SFU re-encryption per subscriber         |
+| Expected egress cost (50 viewers @ 2 Mbps for 1 hr ≈ 45 GB) | Free in beta; ~\$2.25/hr at GA (\$0.05/GB)            | ~\$0.50–\$2.00/hr depending on CDN        | Higher SFU compute + TURN relay cost     |
 
 ### 3.2 Solving Open Question #1: Discord Activity WebView & HLS Fallback
 
 Implement a two-stage client bootstrap inside Discord Activity / ROC Arcade spectating:
+
 1. Feature-detect `typeof WebTransport === "function"` and attempt a `draft-18` WebTransport handshake with a **2,000 ms timeout** (catching both iOS `< 26.4` WKWebView and UDP-443-blocked networks).
 2. On feature absence or handshake timeout, fall back automatically to an **LL-HLS / HLS** playlist served over standard HTTPS (HTTP/2 TCP), keeping viewer playback unbroken at the cost of 3–6 s latency.
 
 ### 3.3 Solving Open Question #2: Working Around the 10-Token Relay Limit
 
 Because Cloudflare's hosted MoQ relay caps connection tokens at **10 per relay**, a Worker **cannot** mint 1 token per viewer for 50+ viewers. Use one of two patterns:
+
 - **Hosted Cloudflare Beta (Short-TTL Rotating Pool)**: Run a Cloudflare Worker + Cron that maintains **2 overlapping subscribe-only tokens** (e.g., 15-minute TTL, rotated every 7 minutes, revoking expired `jti`s—using only 3 of the 10 token slots including the publish token). Authenticate Discord Activity viewers via Discord OAuth in the Worker and return the current active subscribe token in-memory (never persisted in browser URLs).
 - **Self-Hosted `moq-relay-ietf` (Per-Viewer Scope Control)**: When per-viewer revocation is required before Cloudflare ships C4M/Privacy Pass, run `moq-relay-ietf` with `--scope-config` and mint stateless per-viewer Common Access Tokens (CATs) using `moq-cat-mint`'s library format.
 

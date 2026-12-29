@@ -14,6 +14,7 @@ engineering, finance, home, research, ideas) plus `public_muse_notes`.
   verbatim from the live database (reconciliation on #17049,
   2026-11-30). Do not apply it against the live database as a change;
   it is the schema of record and a from-scratch provisioning source.
+
 ## Fleet Schedule & CI References
 
 - [Fleet Schedule Registry](../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).

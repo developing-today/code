@@ -47,17 +47,17 @@ Between July and November 2026, the **Automerge** ecosystem underwent its larges
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Automerge `0.12` + `samod 0.15` | Automerge `0.12` + `Subduction` + `Keyhive` |
-| --- | --- | --- |
-| **Stability (Dec 2026)** | Wire-compatible with stable JS `automerge-repo` | `automerge-repo v3.0.0-alpha.1` & `automerge-repo-keyhive v0.8.0-alpha.1` |
-| **Transport & Server** | WebSocket / TCP adapters | **`iroh v1.0`**, `subduction_hyper` (Axum), `redb`, Durable Objects (WIP) |
-| **E2EE & AuthZ** | Transport TLS + authenticated peer IDs | Full causal E2EE (`BeeKEM`) + `Keyline` authority graph + author masking |
-| **Convergence vs. Correctness** | Deterministic convergence; app must enforce invariants | Same CRDT invariant caveat (noted via Livelymerge critique) |
+| Dimension                       | Automerge `0.12` + `samod 0.15`                        | Automerge `0.12` + `Subduction` + `Keyhive`                               |
+| ------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------- |
+| **Stability (Dec 2026)**        | Wire-compatible with stable JS `automerge-repo`        | `automerge-repo v3.0.0-alpha.1` & `automerge-repo-keyhive v0.8.0-alpha.1` |
+| **Transport & Server**          | WebSocket / TCP adapters                               | **`iroh v1.0`**, `subduction_hyper` (Axum), `redb`, Durable Objects (WIP) |
+| **E2EE & AuthZ**                | Transport TLS + authenticated peer IDs                 | Full causal E2EE (`BeeKEM`) + `Keyline` authority graph + author masking  |
+| **Convergence vs. Correctness** | Deterministic convergence; app must enforce invariants | Same CRDT invariant caveat (noted via Livelymerge critique)               |
 
 - **Failure Modes & Caveats**:
-  1. *Convergence != Application Correctness*: Automerge maintainers explicitly highlight Livelymerge's critique — CRDT convergence guarantees identical state, not domain invariants (e.g., non-negative balances or schema constraints).
-  2. *Browser Iroh Gap*: Subduction's `iroh v1.0` transport works well on desktop/mobile but still lacks full browser support, requiring a hybrid `subduction_hyper`/WebSocket or Cloudflare Durable Objects relay for web clients.
-  3. *Alpha Wire Churn*: While Keyhive's canonical codec is stabilizing, `automerge-repo v3.0` and `automerge-repo-keyhive v0.8` remain `alpha` — pin versions carefully before persisting long-lived production state.
+  1. _Convergence != Application Correctness_: Automerge maintainers explicitly highlight Livelymerge's critique — CRDT convergence guarantees identical state, not domain invariants (e.g., non-negative balances or schema constraints).
+  2. _Browser Iroh Gap_: Subduction's `iroh v1.0` transport works well on desktop/mobile but still lacks full browser support, requiring a hybrid `subduction_hyper`/WebSocket or Cloudflare Durable Objects relay for web clients.
+  3. _Alpha Wire Churn_: While Keyhive's canonical codec is stabilizing, `automerge-repo v3.0` and `automerge-repo-keyhive v0.8` remain `alpha` — pin versions carefully before persisting long-lived production state.
 
 ## Relevance to `developing-today/code` (`id`, Fleet, Cloudflare, ROC Arcade)
 

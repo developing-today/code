@@ -55,19 +55,19 @@ Per [About Agent Identity for GKE](https://docs.cloud.google.com/kubernetes-engi
 
 ## 2. Vendor Claims vs. Unverified Benchmarks
 
-- **Vendor claim (Google Cloud docs / blog)**: [Cloud Run RTX PRO 6000 Blog](https://cloud.google.com/blog/products/serverless/cloud-run-supports-nvidia-rtx-6000-pro-gpus-for-ai-workloads) and worker pool docs state ~5-second GPU container startup and seamless GCS volume mounting for large weights (e.g., Gemma 3 27B, Llama 3.1 70B). *Status*: Official vendor figures; actual cold-start time in `Fleet` depends on container image pull size, Direct VPC + Cloud NAT egress setup, and model weight load latency.
+- **Vendor claim (Google Cloud docs / blog)**: [Cloud Run RTX PRO 6000 Blog](https://cloud.google.com/blog/products/serverless/cloud-run-supports-nvidia-rtx-6000-pro-gpus-for-ai-workloads) and worker pool docs state ~5-second GPU container startup and seamless GCS volume mounting for large weights (e.g., Gemma 3 27B, Llama 3.1 70B). _Status_: Official vendor figures; actual cold-start time in `Fleet` depends on container image pull size, Direct VPC + Cloud NAT egress setup, and model weight load latency.
 - **Unverified / Speculative**: Whether Direct VPC + Cloud NAT still incurs 30s+ cold-start penalties on Cloud Run GPU instances in `us-central1` when pulling weights from regional GCS via Private Google Access has **not** been benchmarked locally in `Fleet`.
 
 ---
 
 ## 3. Cost-Aware GCP Workload Routing Matrix for `Fleet` & `Super`
 
-| Workload Pattern | Target Runtime | GPU / Identity Configuration | Key Guardrail |
-| --- | --- | --- | --- |
-| Bursty / scale-to-zero inference (HTTP/webhook) | **Cloud Run Services** | `nvidia-l4` (24 GB) or `0.5` `nvidia-rtx-pro-6000` (48 GB, `--no-gpu-zonal-redundancy`) | Avoid Direct VPC + Cloud NAT on hot startup path; use Private Google Access |
-| Steady pull-queue GPU worker (continuous backlog) | **Cloud Run Worker Pools** | `0.5` or `1` `nvidia-rtx-pro-6000` (`--no-gpu-zonal-redundancy`) | No autoscaling—scale down/delete via external controller when queue is empty |
-| Autonomous AI agents calling GCP & 3P OAuth tools | **GKE `1.37.3-gke.1094000+`** | **Agent Identity** (`iam.gke.io/inject-podcertificates: "true"`) + PAB policy + Auth Manager | Python/Java use bound mTLS tokens; Rust/Go set `GOOGLE_API_ENABLE_RUNTIME_BOUND_TOKEN=false` until SDKs add cert reload |
-| High-throughput model/artifact reads on GKE | **GKE `1.37.3+` + GCS FUSE v4.0** | Default gRPC protocol + same-region GCS bucket | Verify Istio sidecar compatibility if service mesh is enabled |
+| Workload Pattern                                  | Target Runtime                    | GPU / Identity Configuration                                                                 | Key Guardrail                                                                                                           |
+| ------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Bursty / scale-to-zero inference (HTTP/webhook)   | **Cloud Run Services**            | `nvidia-l4` (24 GB) or `0.5` `nvidia-rtx-pro-6000` (48 GB, `--no-gpu-zonal-redundancy`)      | Avoid Direct VPC + Cloud NAT on hot startup path; use Private Google Access                                             |
+| Steady pull-queue GPU worker (continuous backlog) | **Cloud Run Worker Pools**        | `0.5` or `1` `nvidia-rtx-pro-6000` (`--no-gpu-zonal-redundancy`)                             | No autoscaling—scale down/delete via external controller when queue is empty                                            |
+| Autonomous AI agents calling GCP & 3P OAuth tools | **GKE `1.37.3-gke.1094000+`**     | **Agent Identity** (`iam.gke.io/inject-podcertificates: "true"`) + PAB policy + Auth Manager | Python/Java use bound mTLS tokens; Rust/Go set `GOOGLE_API_ENABLE_RUNTIME_BOUND_TOKEN=false` until SDKs add cert reload |
+| High-throughput model/artifact reads on GKE       | **GKE `1.37.3+` + GCS FUSE v4.0** | Default gRPC protocol + same-region GCS bucket                                               | Verify Istio sidecar compatibility if service mesh is enabled                                                           |
 
 ---
 

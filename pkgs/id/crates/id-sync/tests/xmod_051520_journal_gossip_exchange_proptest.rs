@@ -3,6 +3,14 @@
 //! bounded-message limits.
 //!
 //! Refs #27653, #4406.
+//!
+//! # ABI Boundary Note
+//!
+//! Host-side Rust property tests exercising `journal_gossip_exchange`
+//! (`GossipMessage`, `GossipPeer`, `HandleReport`, `JournalSummary`,
+//! `ExchangeError`) strictly above the Roc host ABI defined in
+//! `pkgs/id/examples/roc-world/ABI.md` and `pkgs/id/examples/roc-world/platform.roc`.
+//! No C/Wasm FFI symbols or Roc platform bindings are declared or crossed here.
 
 use std::collections::BTreeSet;
 

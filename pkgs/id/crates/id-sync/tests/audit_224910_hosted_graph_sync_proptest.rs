@@ -5,6 +5,15 @@
 //! fail-closed retention commitments (including kind-checked commitments and expiry
 //! downgrade rejection), `CustodySummary` accounting, and `CustodyRecord` JSON wire
 //! round-trips.
+//!
+//! # ABI Boundary Note
+//!
+//! Host-side Rust property tests exercising `id_sync::hosted_graph_sync`
+//! (`CustodyState`, `CustodyRecord`, `HostedGraphSyncCoordinator`,
+//! `SyncDirection`, `TrackedItemKind`) strictly above the Roc host ABI
+//! defined in `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-world/platform.roc`. No C/Wasm FFI symbols or Roc
+//! platform bindings are declared or crossed here.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

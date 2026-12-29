@@ -33,19 +33,21 @@ Declared in `app.toml`:
 
 ## Tests and builds
 
-Run in the pinned ID build environment from `pkgs/id/apps/prism-quay/` (each build script delegates to `scripts/build-midway.sh`):
+Run from the repository root inside the pinned `pkgs/id` Nix shell (each build script delegates to `scripts/build-midway.sh`):
 
 ```sh
-roc test game/main.roc        # 80 expect checks in game/Game.roc
-roc check program/main.roc
-roc check web/main.roc
-roc check stdio/main.roc
-python3 -I ../../scripts/roc_app_census.py --check --app prism-quay
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/prism-quay/game/main.roc  # 80 expect checks in game/Game.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app prism-quay
+nix develop ./pkgs/id --command bash pkgs/id/apps/prism-quay/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/prism-quay/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/prism-quay/stdio/build.sh
 ```
 
 ## Scheduled CI coverage
 
-Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).
+Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml), and governed by [`../../../../doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

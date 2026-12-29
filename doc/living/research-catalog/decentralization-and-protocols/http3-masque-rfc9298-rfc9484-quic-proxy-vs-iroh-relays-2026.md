@@ -22,8 +22,8 @@
 ### Core MASQUE RFCs & 2026 Drafts (Verified)
 
 1. **`RFC 9298` — Proxying UDP in HTTP (`CONNECT-UDP`)**: Uses HTTP Extended CONNECT over HTTP/3 + **QUIC DATAGRAM frames (`RFC 9221`)** to tunnel unreliable UDP payloads without TCP-style head-of-line blocking ([RFC 9298](https://www.rfc-editor.org/info/rfc9298/)).
-   - *MTU Rule (Section 6.1)*: Because QUIC DATAGRAM frames cannot be fragmented, if a target UDP packet exceeds the outer QUIC Path MTU, the proxy **SHOULD NOT** fall back to reliable DATAGRAM capsules (which would break end-to-end unreliability and DPLPMTUD); it **SHOULD** drop the packet and send **ICMP Packet Too Big**.
-   - *ECN Rule (Section 6.2)*: Because there is no inner IP header, a UDP proxy **MUST** ignore ECN bits from the target and set `Not-ECT` on outbound target packets.
+   - _MTU Rule (Section 6.1)_: Because QUIC DATAGRAM frames cannot be fragmented, if a target UDP packet exceeds the outer QUIC Path MTU, the proxy **SHOULD NOT** fall back to reliable DATAGRAM capsules (which would break end-to-end unreliability and DPLPMTUD); it **SHOULD** drop the packet and send **ICMP Packet Too Big**.
+   - _ECN Rule (Section 6.2)_: Because there is no inner IP header, a UDP proxy **MUST** ignore ECN bits from the target and set `Not-ECT` on outbound target packets.
 2. **`RFC 9484` — Proxying IP in HTTP (`CONNECT-IP`)**: Extends MASQUE to full Layer-3 IP tunneling over mandatory TLS/QUIC encryption, using HTTP **Capsules** for dynamic IP address assignment and bidirectional route advertisement (enabling VPN concentrators and site-to-site routing over standard HTTPS/443, with optional IP-prefix / `ipproto` scoping) ([RFC 9484](https://www.rfc-editor.org/info/rfc9484/)).
 3. **`draft-ietf-masque-quic-proxy-09` (July 2026, expires Jan 7, 2027)**: Authored by Tommy Pauly (Apple), allows a MASQUE proxy to reuse UDP 4-tuples across multiple proxied QUIC connections and adds a **QUIC short-header forwarding mode** that transforms and forwards inner QUIC packets without full re-encapsulation and double encryption ([draft-ietf-masque-quic-proxy-09](https://datatracker.ietf.org/doc/html/draft-ietf-masque-quic-proxy-09)).
 
@@ -31,20 +31,20 @@
 
 - **Iroh 1.0** (June 2026; `0.35x` public relay support ends **December 31, 2026**; [Iroh 1.0 Blog](https://www.iroh.computer/blog/v1), [Branch8 APAC Guide](https://branch8.com/posts/iroh-1-0-distributed-systems-protocol-apac-infrastructure)): Devices dial **32-byte Ed25519 public keys** instead of IPs, hole-punching directly over QUIC (n0 reports ~95% of connection data transfers directly peer-to-peer) and falling back to stateless HTTPS/443 relays when corporate firewalls block UDP.
 
-| Dimension | HTTP/3 MASQUE (`RFC 9298` / `9484`) | Iroh 1.0 Relays |
-| --- | --- | --- |
-| **Addressing Model** | DNS hostname / IP:port (`CONNECT-UDP`) or IP prefixes (`CONNECT-IP`) | **32-byte cryptographic Node ID** (public key) |
-| **Direct Hole-Punching** | Not built-in (proxy stays in-path unless paired with ICE/STUN) | First-class automatic hole-punching (~95% direct traffic, vendor claim) |
-| **Firewall / DPI Blending** | Standard HTTP/3 on port 443 (indistinguishable from web HTTPS; two-hop privacy) | Fallback over HTTPS/443 when UDP is blocked (loses direct latency win) |
-| **Double-Encryption Cost** | Eliminated for QUIC via `draft-ietf-masque-quic-proxy-09` short-header mode | Inner QUIC always E2E encrypted; relay forwards opaque framed packets |
-| **Enterprise / Browser Support** | Native in Safari/iCloud Private Relay, Chrome/Firefox proxy stacks, Cloudflare/Zscaler | Rust-first (`iroh` crate); limited browser support |
+| Dimension                        | HTTP/3 MASQUE (`RFC 9298` / `9484`)                                                    | Iroh 1.0 Relays                                                         |
+| -------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| **Addressing Model**             | DNS hostname / IP:port (`CONNECT-UDP`) or IP prefixes (`CONNECT-IP`)                   | **32-byte cryptographic Node ID** (public key)                          |
+| **Direct Hole-Punching**         | Not built-in (proxy stays in-path unless paired with ICE/STUN)                         | First-class automatic hole-punching (~95% direct traffic, vendor claim) |
+| **Firewall / DPI Blending**      | Standard HTTP/3 on port 443 (indistinguishable from web HTTPS; two-hop privacy)        | Fallback over HTTPS/443 when UDP is blocked (loses direct latency win)  |
+| **Double-Encryption Cost**       | Eliminated for QUIC via `draft-ietf-masque-quic-proxy-09` short-header mode            | Inner QUIC always E2E encrypted; relay forwards opaque framed packets   |
+| **Enterprise / Browser Support** | Native in Safari/iCloud Private Relay, Chrome/Firefox proxy stacks, Cloudflare/Zscaler | Rust-first (`iroh` crate); limited browser support                      |
 
 ## Design Trade-Offs & Failure Modes
 
 - **Failure Modes to Watch**:
-  1. *UDP-Blocked Corporate Firewalls*: Both MASQUE-over-HTTP/3 and direct Iroh QUIC depend on UDP/443. When enterprise firewalls block UDP outright, MASQUE falls back to HTTP/2 Extended CONNECT (reintroducing TCP-over-TCP head-of-line blocking via DATAGRAM capsules), while Iroh falls back to TCP/HTTPS relays.
-  2. *MTU Clamping & Blackholes*: Nested QUIC-in-QUIC (without `quic-proxy-09` forwarding) reduces inner effective MTU by ~40–80 bytes; misconfigured proxies that swallow ICMP Packet Too Big cause silent stalls on large frames.
-  3. *Egress Proxy Abuse*: Exposing an unauthenticated or overly broad `CONNECT-UDP`/`CONNECT-IP` endpoint turns a relay into an open SSRF/amplification vector — strict authentication, target allowlists, and `Proxy-Status` error hygiene are mandatory ([MASQUE Security Hardening](https://www.systemshardening.com/articles/network/masque-connect-udp-proxy-security/)).
+  1. _UDP-Blocked Corporate Firewalls_: Both MASQUE-over-HTTP/3 and direct Iroh QUIC depend on UDP/443. When enterprise firewalls block UDP outright, MASQUE falls back to HTTP/2 Extended CONNECT (reintroducing TCP-over-TCP head-of-line blocking via DATAGRAM capsules), while Iroh falls back to TCP/HTTPS relays.
+  2. _MTU Clamping & Blackholes_: Nested QUIC-in-QUIC (without `quic-proxy-09` forwarding) reduces inner effective MTU by ~40–80 bytes; misconfigured proxies that swallow ICMP Packet Too Big cause silent stalls on large frames.
+  3. _Egress Proxy Abuse_: Exposing an unauthenticated or overly broad `CONNECT-UDP`/`CONNECT-IP` endpoint turns a relay into an open SSRF/amplification vector — strict authentication, target allowlists, and `Proxy-Status` error hygiene are mandatory ([MASQUE Security Hardening](https://www.systemshardening.com/articles/network/masque-connect-udp-proxy-security/)).
 
 ## Cross-Platform / Wasm / Android & Relevance to `developing-today/code`
 

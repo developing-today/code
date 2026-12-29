@@ -367,7 +367,9 @@
         >
           <div class="watch-hud-header">
             <strong id="watch-hud-title">Live RAM Watch</strong>
-            <span id="watch-hud-badge" class="cart-badge">No watch descriptor</span>
+            <span id="watch-hud-badge" class="cart-badge"
+              >No watch descriptor</span
+            >
           </div>
           <dl id="watch-hud-metrics" class="watch-hud-metrics"></dl>
         </section>
@@ -395,10 +397,16 @@
           aria-label="Replay recording and snapshot scrubber"
         >
           <div class="replay-bar-top">
-            <span id="replay-status" class="replay-status">REC · 0 frames · 0 checkpoints</span>
+            <span id="replay-status" class="replay-status"
+              >REC · 0 frames · 0 checkpoints</span
+            >
             <div class="replay-actions">
-              <button type="button" id="btn-export-replay">Export Replay JSON</button>
-              <button type="button" id="btn-submit-replay">Save &amp; Verify Replay</button>
+              <button type="button" id="btn-export-replay">
+                Export Replay JSON
+              </button>
+              <button type="button" id="btn-submit-replay">
+                Save &amp; Verify Replay
+              </button>
             </div>
           </div>
           <div class="replay-scrubber-row">
@@ -411,7 +419,9 @@
               value="0"
               aria-label="Scrub recorded replay frame"
             />
-            <span id="replay-frame-label" class="replay-frame-label">Frame 0 / 0</span>
+            <span id="replay-frame-label" class="replay-frame-label"
+              >Frame 0 / 0</span
+            >
           </div>
           <div
             id="replay-checkpoints"
@@ -482,8 +492,13 @@
             <span id="leaderboard-tier-badge" class="cart-badge">Verified</span>
           </summary>
           <div class="leaderboard-controls">
-            <label for="leaderboard-board-select" class="sr-only">Select leaderboard</label>
-            <select id="leaderboard-board-select" aria-label="Select leaderboard"></select>
+            <label for="leaderboard-board-select" class="sr-only"
+              >Select leaderboard</label
+            >
+            <select
+              id="leaderboard-board-select"
+              aria-label="Select leaderboard"
+            ></select>
             <label class="notice-pref-row">
               <input id="leaderboard-show-self-reported" type="checkbox" />
               <span>Show unverified / self-reported</span>
@@ -497,7 +512,11 @@
             <span>Local Personal Bests (Unverified)</span>
             <span id="pb-count-badge" class="cart-badge">0 PBs</span>
           </summary>
-          <form id="pb-form" class="pb-form" aria-label="Log local personal best">
+          <form
+            id="pb-form"
+            class="pb-form"
+            aria-label="Log local personal best"
+          >
             <div class="pb-form-row">
               <label for="pb-board-id" class="sr-only">Board</label>
               <select id="pb-board-id" aria-label="Personal best board">
@@ -531,15 +550,52 @@
               />
             </div>
             <div class="pb-combat-row">
-              <input id="pb-wins" type="number" min="0" step="1" placeholder="W" aria-label="Wins" />
-              <input id="pb-losses" type="number" min="0" step="1" placeholder="L" aria-label="Losses" />
-              <input id="pb-kills" type="number" min="0" step="1" placeholder="K" aria-label="Kills" />
-              <input id="pb-deaths" type="number" min="0" step="1" placeholder="D" aria-label="Deaths" />
-              <input id="pb-assists" type="number" min="0" step="1" placeholder="A" aria-label="Assists" />
+              <input
+                id="pb-wins"
+                type="number"
+                min="0"
+                step="1"
+                placeholder="W"
+                aria-label="Wins"
+              />
+              <input
+                id="pb-losses"
+                type="number"
+                min="0"
+                step="1"
+                placeholder="L"
+                aria-label="Losses"
+              />
+              <input
+                id="pb-kills"
+                type="number"
+                min="0"
+                step="1"
+                placeholder="K"
+                aria-label="Kills"
+              />
+              <input
+                id="pb-deaths"
+                type="number"
+                min="0"
+                step="1"
+                placeholder="D"
+                aria-label="Deaths"
+              />
+              <input
+                id="pb-assists"
+                type="number"
+                min="0"
+                step="1"
+                placeholder="A"
+                aria-label="Assists"
+              />
             </div>
             <div class="pb-form-actions">
               <button type="submit" id="btn-save-pb">Save Local PB</button>
-              <button type="button" id="btn-submit-self-reported">Submit Unverified to Board</button>
+              <button type="button" id="btn-submit-self-reported">
+                Submit Unverified to Board
+              </button>
             </div>
           </form>
           <p id="pb-status" class="dbg-muted" role="status"></p>

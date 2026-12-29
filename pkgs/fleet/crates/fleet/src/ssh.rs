@@ -207,7 +207,9 @@ fn fleet_sessions(sessions: &[TmuxSession]) -> Vec<&TmuxSession> {
 fn sweep_targets(now: u64, sessions: &[TmuxSession], idle_for_s: u64) -> Vec<&TmuxSession> {
     fleet_sessions(sessions)
         .into_iter()
-        .filter(|s| s.attached == 0 && s.activity > 0 && now > s.activity && now - s.activity > idle_for_s)
+        .filter(|s| {
+            s.attached == 0 && s.activity > 0 && now > s.activity && now - s.activity > idle_for_s
+        })
         .collect()
 }
 

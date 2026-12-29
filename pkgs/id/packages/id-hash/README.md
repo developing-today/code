@@ -18,8 +18,8 @@ Pure Roc hashes and checksums with no imports: MD5 (RFC 1321), SHA-1 and SHA-256
 Run both the inline package suite and the external consumer suite from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-hash/package.roc
-roc test pkgs/id/packages/id-hash/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-hash/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-hash/tests/package.roc
 ```
 
 - **Package manifest**: [`package.roc`](package.roc) exposes `[Blake3, Bytes, Crc32, Md5, Sha1, Sha256]` with zero external dependencies and runs 157 inline `expect` assertions across [`Blake3.roc`](Blake3.roc) (36), [`Bytes.roc`](Bytes.roc) (44), [`Crc32.roc`](Crc32.roc) (34), [`Md5.roc`](Md5.roc) (13), [`Sha1.roc`](Sha1.roc) (10), and [`Sha256.roc`](Sha256.roc) (20).
@@ -29,6 +29,11 @@ roc test pkgs/id/packages/id-hash/tests/package.roc
   - [`tests/HashBoundary1629z.roc`](tests/HashBoundary1629z.roc) (8 `expect`s)
   - [`tests/HashVectors1925z.roc`](tests/HashVectors1925z.roc) (6 `expect`s)
   - [`tests/ShaMd5Edge0716z.roc`](tests/ShaMd5Edge0716z.roc) (4 `expect`s)
+
+## Host ABI & Platform Contract
+
+- **Pure platform-neutral Roc library (`package.roc`):** Exports `[Blake3, Bytes, Crc32, Md5, Sha1, Sha256]` with zero external dependencies, zero host imports, zero `plaza_*` / `web_*` / `roc_*` callbacks, and no `wants` capability declarations.
+- **Compatible guest platforms:** Consumable unchanged by guest programs targeting [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) ([Plaza ABI v1](../../examples/roc-world/ABI.md)), [`../../examples/roc-world/platform-pure.roc`](../../examples/roc-world/platform-pure.roc), [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) ([Web Wasm ABI v1](../../examples/roc-web-wasm/ABI.md)), or [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) ([`roc-stdio`](../../examples/roc-stdio/README.md)), without altering guest `wants` capability negotiation ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 
 ## Scheduled CI & Fleet Registry
 

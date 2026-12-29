@@ -19,6 +19,7 @@ Cloudflare's typed **`cf` CLI (`cloudflare.config.ts`)** replaces unstructured W
 ## Evidence Classification
 
 ### Verified Facts (Primary Sources)
+
 - **Typed `cloudflare.config.ts` Schema**: Updated `2026-09-29`, `cloudflare.config.ts` exports `defineConfig(...)` with `defineWorker`, `defineContainer`, typed `bindings.*` (including `bindings.workerLoader()`, `r2`, `d1`, `kv`, `durableObject`, `queue`, `workflow`, `secretsStoreSecret`, `vpcService`, and `flagship`), `triggers.*` (`fetch`, `queue`, `scheduled`, `email`, `connect` for TCP/UDP), and `with { type: "cf-worker" }` import attributes. `exports.durableObject({ storage: "sqlite" })` replaces sequential migration arrays with declarative lifecycle states: `created`, `deleted`, `renamed`, `expecting-transfer`, and `transferred` ([`cloudflare.config.ts` Docs](https://developers.cloudflare.com/cf/projects/cloudflare-config/)).
 - **Runtime & Module Constraints (Answers Open Design Question #1)**: `cf` supports the latest **Node.js LTS** and active Node.js releases; **Bun is explicitly unsupported** (`cloudflare.config.ts` loading is not supported on Bun). Because most `cf` commands—including API commands—load the nearest `cloudflare.config.ts`, projects must:
   1. Pin Node.js LTS in Nix devShells and CI (`nodejs_22` or current LTS).
@@ -29,30 +30,34 @@ Cloudflare's typed **`cf` CLI (`cloudflare.config.ts`)** replaces unstructured W
 - **Cold-Storage SQLite Export**: Added `2026-12-22` in `cf` `v1.0.0+` (with `--bookmark` and `--timestamp` point-in-time recovery up to 30 days back in `v1.2.0+`), `cf durable-objects export` downloads a DO's SQLite database + WAL directly from cold storage **without waking the Durable Object**. Rate limits are **2 concurrent exports** and **10 exports per 60 seconds per account**, and automation scripts must inspect the `incomplete: true` response flag before trusting an export ([Durable Objects Changelog](https://developers.cloudflare.com/changelog/product/durable-objects/)).
 
 ### Vendor Claims
+
 - Cloudflare's Facets announcement reports that V8 isolate facets load **~100x faster** and consume **~1/10th the memory** compared to container-based sandboxes ([Cloudflare DO Facets Blog](https://blog.cloudflare.com/durable-object-facets-dynamic-workers/)).
 
 ### Speculation & Unverified Local Assumptions
+
 - Exact cold-start latency, memory ceiling, and maximum concurrent active facet count inside a single Supervisor DO under `Launchpad` multi-tenant workloads have **not** yet been measured in our Cloudflare account.
 - Whether `cf durable-objects export` exports child facet SQLite tables alongside or separately from the parent Supervisor DO database requires direct verification against a live Workers Paid test deployment.
 
 ## Nix Flake & Sandbox Reference Pattern
 
 ### 1. Nix Flake Pinning Checklist for `cf`
+
 - Export a dedicated Node.js LTS toolchain in `devShells` (do **not** route `cf` through Bun shims).
 - Enforce `package.json` `"type": "module"`, `tsconfig.json` `"allowImportingTsExtensions": true` + `.cloudflare/types`, and lint against extensionless relative imports in `cloudflare.config.ts`.
 - Keep `cf` CLI version pinned `>= 1.2.0` so point-in-time `cf durable-objects export --bookmark` / `--timestamp` works uniformly across backup jobs.
 
 ### 2. Supervisor DO + Facet Isolation Lifecycle
 
-| Operation | API Call | Storage Effect | Security / Isolation Property |
-| --- | --- | --- | --- |
-| Spawn / reuse tenant plugin | `this.ctx.facets.get(name, loaderCb)` | Creates or attaches private per-facet SQLite DB | Co-located in parent DO; cannot access supervisor or sibling facet DBs |
-| Block plugin network egress | `this.env.LOADER.get(id, { ..., globalOutbound: null })` | None | Prevents SSRF and arbitrary outbound fetches from untrusted plugin code |
-| Hot-upgrade plugin code | `this.ctx.facets.abort(name, "upgrade")` then `get(...)` | **Preserves** facet SQLite DB | Invalidates live stubs cleanly before loading new module version |
-| Offboard / purge tenant plugin | `this.ctx.facets.delete(name)` | **Permanently deletes** facet SQLite DB | Deterministic tenant data erasure without tearing down Supervisor DO |
-| Cold backup / audit snapshot | `cf durable-objects export --timestamp ...` | Read-only cold SQLite + WAL dump | Does not wake DO; must check `incomplete: true` and respect 2-concurrent / 10-per-60s cap |
+| Operation                      | API Call                                                 | Storage Effect                                  | Security / Isolation Property                                                             |
+| ------------------------------ | -------------------------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Spawn / reuse tenant plugin    | `this.ctx.facets.get(name, loaderCb)`                    | Creates or attaches private per-facet SQLite DB | Co-located in parent DO; cannot access supervisor or sibling facet DBs                    |
+| Block plugin network egress    | `this.env.LOADER.get(id, { ..., globalOutbound: null })` | None                                            | Prevents SSRF and arbitrary outbound fetches from untrusted plugin code                   |
+| Hot-upgrade plugin code        | `this.ctx.facets.abort(name, "upgrade")` then `get(...)` | **Preserves** facet SQLite DB                   | Invalidates live stubs cleanly before loading new module version                          |
+| Offboard / purge tenant plugin | `this.ctx.facets.delete(name)`                           | **Permanently deletes** facet SQLite DB         | Deterministic tenant data erasure without tearing down Supervisor DO                      |
+| Cold backup / audit snapshot   | `cf durable-objects export --timestamp ...`              | Read-only cold SQLite + WAL dump                | Does not wake DO; must check `incomplete: true` and respect 2-concurrent / 10-per-60s cap |
 
 ## Open Verification Matrix (Answering Open Design Question #2)
+
 1. **Fan-out & Cold-Start Benchmark**: Spawn `1`, `10`, `50`, and `100` distinct named facets under one Supervisor DO, measuring p50/p99 `facets.get()` latency, `abort()`-to-restart latency, and total DO memory pressure.
 2. **SQLite Isolation & Export Check**: Confirm cross-facet SQLite isolation under adversarial queries and verify how `cf durable-objects export` captures (or excludes) child facet databases when `incomplete: false`.
 3. **Egress Lockdown Verification**: Assert `globalOutbound: null` blocks `fetch()` and TCP `connect()` inside a facet while allowing capability-scoped RPC back to the Supervisor DO.
@@ -66,6 +71,7 @@ Cloudflare's typed **`cf` CLI (`cloudflare.config.ts`)** replaces unstructured W
 - **Fleet**: `Fleet` batch jobs and Nix CI runners that deploy or back up `Launchpad` environments must pin Node.js LTS (never Bun) for `cf` commands and enforce rate-limit backoff around the 2-concurrent / 10-per-60s `cf durable-objects export` quota.
 
 ## Primary Sources
+
 - [Cloudflare `cf` CLI `cloudflare.config.ts` Documentation](https://developers.cloudflare.com/cf/projects/cloudflare-config/)
 - [Cloudflare Durable Object Facets Documentation](https://developers.cloudflare.com/dynamic-workers/usage/durable-object-facets/)
 - [Cloudflare Blog: Durable Object Facets & Dynamic Workers](https://blog.cloudflare.com/durable-object-facets-dynamic-workers/)
