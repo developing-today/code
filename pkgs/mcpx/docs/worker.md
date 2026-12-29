@@ -15,15 +15,15 @@ shape of the Desktop Commander door
 The Worker is not part of the Go module. Its source is
 `pkgs/mcpx/worker/`:
 
-| File            | What it is                                                                                                                             |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/index.ts`  | the router, the `/mcp` bearer check and the proxy to the bridge door                                                                   |
-| `src/oauth.ts`  | the OAuth 2.1 authorization server: discovery, registration, `/authorize`, `/token`                                                    |
-| `src/filter.ts` | the `ns` selector: request gating and response filtering at the JSON-RPC layer                                                         |
-| `wrangler.toml` | the Worker definition: name `mcpx`, compatibility date `2025-09-15`, `workers_dev` off, the plain variables and the `OAUTH_KV` binding |
-| `config.json`   | the `cf` tool's view of the same deployment: worker `mcpx`, the single route `mcpx.security.cab`, `workersDev: false`                  |
-| `test/`         | vitest suites for the filter, the OAuth server, the proxy and the promote step                                                         |
-| `README.md`     | the Worker's own operational readme; this chapter is its book form                                                                     |
+| File                 | What it is                                                                                                                             |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/index.ts`       | the router, the `/mcp` bearer check and the proxy to the bridge door                                                                   |
+| `src/oauth.ts`       | the OAuth 2.1 authorization server: discovery, registration, `/authorize`, `/token`                                                    |
+| `src/filter.ts`      | the `ns` selector: request gating and response filtering at the JSON-RPC layer                                                         |
+| `wrangler.toml`      | the Worker definition: name `mcpx`, compatibility date `2025-09-15`, `workers_dev` off, the plain variables and the `OAUTH_KV` binding |
+| `worker-config.json` | the `cf` tool's view of the same deployment: worker `mcpx`, the single route `mcpx.security.cab`, `workersDev: false`                  |
+| `test/`              | vitest suites for the filter, the OAuth server, the proxy and the promote step                                                         |
+| `README.md`          | the Worker's own operational readme; this chapter is its book form                                                                     |
 
 ## The door chain
 
@@ -417,13 +417,13 @@ Each ruling below cites the evidence it rests on; M1 needed no ruling
   the daemon auth aligns with. There is no mis-citation to repair; the
   chapter keeps pointing at #13659, and the question of what #8299
   delivers belongs to #13659's design record, not to this chapter.
-- **M5 — the door route lives in `config.json`, not
+- **M5 — the door route lives in `worker-config.json`, not
   `wrangler.toml`. Ruling: recorded in the source table.** The
   `mcpx.security.cab` route exists only in
-  `pkgs/mcpx/worker/config.json:1` (whose `routes` array names the
+  `pkgs/mcpx/worker/worker-config.json:1` (whose `routes` array names the
   door); `wrangler.toml` defines no route — grep for `route` in that
   file is empty. The chapter's source table describes
-  `config.json` as "the `cf` tool's view of the same deployment" and
+  `worker-config.json` as "the `cf` tool's view of the same deployment" and
   `wrangler.toml` without any route claim, which matches the code.
 - **M6 — `mcpx_types` is listed but uncallable under the conservative
   profile. Ruling: recorded as intended behaviour, with the one
