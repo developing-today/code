@@ -46,6 +46,7 @@ impl WorldAccess for TableAccess {
     }
 }
 
+#[derive(Debug)]
 struct StubBlockList {
     blocked_peers: HashSet<[u8; 32]>,
     indeterminate: Option<BlockLookupFailure>,
