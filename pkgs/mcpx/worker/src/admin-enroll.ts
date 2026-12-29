@@ -37,7 +37,7 @@ import {
 } from "./oauth";
 
 const DEFAULT_FLEET_HOSTED_BASE = "https://fleet-hosted.developing-today.workers.dev";
-const DELIVERY_NAME_PATTERN = /^[a-zA-Z0-9._-]{3,128}$/;
+const DELIVERY_NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{2,127}$/;
 
 export interface AdminEnrollEnv extends OAuthEnv {
   MACHINE_BEARER?: string;
@@ -162,7 +162,7 @@ export async function adminEnrollEndpoint(
       !DELIVERY_NAME_PATTERN.test(body.delivery_name) ||
       body.delivery_name.includes("..")
     ) {
-      return oauthError("invalid_request", "delivery_name must match [a-zA-Z0-9._-]{3,128}");
+      return oauthError("invalid_request", "delivery_name must match [a-zA-Z0-9][a-zA-Z0-9._-]{2,127}");
     }
     customDeliveryName = body.delivery_name;
   }
@@ -208,16 +208,12 @@ export async function adminEnrollEndpoint(
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        name: secretName,
-        value: JSON.stringify(minted.payload),
-        metadata: {
-          source: "mcpx-admin-enroll",
-          method: "admin-programmatic",
-          agent_id: minted.agent_id,
-          seat: seatResult.seat,
-          authorized_by: authz.authorizedBy,
-          expires_in: minted.token_ttl_s,
-        },
+        entries: [
+          {
+            name: secretName,
+            value: JSON.stringify(minted.payload),
+          },
+        ],
       }),
     });
   } catch {
