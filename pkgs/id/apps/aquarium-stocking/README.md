@@ -34,22 +34,34 @@ Declared in `app.toml`:
 
 - **App ID, Metadata & Route:** `id = "aquarium-stocking"`, `name = "Aquarium Stocking & Water-Change Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/aquarium-stocking"`, `wasm_bundle = "web/aquarium-stocking-web.wasm"`.
 - **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
-- **Purity & Wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
-- **Tests & Build:** `roc test core/main.roc` (34 inline `expect` tests in `core/App.roc`, including Tank Rescue win/lose completion playthroughs via button-label commands), `bash web/build.sh`, and `node test-web.mjs` (from `pkgs/id/apps/aquarium-stocking/`; `program/main.roc`, `stdio/main.roc`, and `web/main.roc` are present, and no `program/build.sh` or `stdio/build.sh` scripts exist).
+- **Purity & Wants:** `purity = "pure"`, `permissions = []` (`core/App.roc:126-127` returns `wants = |_model| "{}"`, conforming to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
+- **Tests & Build:** `roc test core/main.roc` (35 inline `expect` tests in `core/App.roc`, including Tank Rescue win/lose completion playthroughs via button-label commands), `roc check program/main.roc`, `roc check web/main.roc`, `roc check stdio/main.roc`, `python3 ../../scripts/roc_app_census.py --check --app aquarium-stocking`, `bash program/build.sh`, `bash web/build.sh`, `bash stdio/build.sh`, and `node test-web.mjs` (from `pkgs/id/apps/aquarium-stocking/`; all three `build.sh` wrappers reject unexpected arguments with `exit 2` and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh)).
 
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`App.program` via `Panel.keep_status` at `core/App.roc:18-28`) targeting the
+  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program`, bundle `web/aquarium-stocking-web.wasm`) targeting the Web
+  Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
-  (`roc_init`, `roc_update`, `roc_view`), driven by
+  (`App.stdio_program` at `core/App.roc:30-39`) targeting the native `x64musl`
+  3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `core/App.roc:126-127` returns `"{}"` (no live
+  subscriptions or capability requests), matching `purity = "pure"` and
+  `permissions = []` in `app.toml` under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
+  (35 inline `expect` checks in `core/App.roc`).
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

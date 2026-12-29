@@ -181,9 +181,15 @@ class RehostSyncFeatureTests(unittest.TestCase):
         src, mirror = init_source_repo(self.root)
         main_oid = git("rev-parse", "main", cwd=src).stdout.strip()
         pr1_oid = make_commit(src, "pr1.txt", "same repo\n", "pr1", branch="pr-same")
-        pr2_oid = make_commit(src, "pr2.txt", "trusted fork\n", "pr2", branch="pr-ok-fork")
-        pr3_oid = make_commit(src, "pr3.txt", "untrusted secret\n", "pr3", branch="pr-bad-fork")
-        pr4_oid = make_commit(src, "pr4.txt", "private fork\n", "pr4", branch="pr-priv-fork")
+        pr2_oid = make_commit(
+            src, "pr2.txt", "trusted fork\n", "pr2", branch="pr-ok-fork"
+        )
+        pr3_oid = make_commit(
+            src, "pr3.txt", "untrusted secret\n", "pr3", branch="pr-bad-fork"
+        )
+        pr4_oid = make_commit(
+            src, "pr4.txt", "private fork\n", "pr4", branch="pr-priv-fork"
+        )
         git("checkout", "main", cwd=src)
         for branch in ("pr-same", "pr-ok-fork", "pr-bad-fork", "pr-priv-fork"):
             git("branch", "-D", branch, cwd=src)
@@ -196,10 +202,35 @@ class RehostSyncFeatureTests(unittest.TestCase):
         git("--git-dir", mirror, "fetch", src, f"{main_oid}:refs/pull/1/merge")
 
         pulls_meta = [
-            {"number": 1, "title": "same", "head_repo": "owner/repo", "is_fork": False, "visibility": "public"},
-            {"number": 2, "title": "ok-fork", "head_repo": "trusted/repo", "is_fork": True, "visibility": "public"},
-            {"number": 3, "title": "bad-fork", "head_repo": "evil/repo", "is_fork": True, "visibility": "public"},
-            {"number": 4, "title": "priv-fork", "head_repo": "trusted/secret", "is_fork": True, "head_repo_private": True, "visibility": "private"},
+            {
+                "number": 1,
+                "title": "same",
+                "head_repo": "owner/repo",
+                "is_fork": False,
+                "visibility": "public",
+            },
+            {
+                "number": 2,
+                "title": "ok-fork",
+                "head_repo": "trusted/repo",
+                "is_fork": True,
+                "visibility": "public",
+            },
+            {
+                "number": 3,
+                "title": "bad-fork",
+                "head_repo": "evil/repo",
+                "is_fork": True,
+                "visibility": "public",
+            },
+            {
+                "number": 4,
+                "title": "priv-fork",
+                "head_repo": "trusted/secret",
+                "is_fork": True,
+                "head_repo_private": True,
+                "visibility": "private",
+            },
         ]
 
         doc = rehost_publish.publish_repo(
@@ -237,7 +268,9 @@ class RehostSyncFeatureTests(unittest.TestCase):
         self.assertFalse(object_exists(scratch, pr4_oid))
 
         # Oracle: pulls.json follows IC-1 schema and omits private fork entry.
-        with open(os.path.join(self.bucket_dir, "owner/repo/pulls.json"), encoding="utf-8") as fh:
+        with open(
+            os.path.join(self.bucket_dir, "owner/repo/pulls.json"), encoding="utf-8"
+        ) as fh:
             pulls_doc = json.load(fh)
         self.assertEqual(pulls_doc["repo"], "owner/repo")
         self.assertEqual(pulls_doc["source_provenance"], "github-hosted-sync")
@@ -311,7 +344,9 @@ class RehostSyncFeatureTests(unittest.TestCase):
             "owner/repo",
             self.root,
             "test-bucket",
-            pulls_metadata=[{"number": 1, "title": "t", "head_repo": "owner/repo", "is_fork": False}],
+            pulls_metadata=[
+                {"number": 1, "title": "t", "head_repo": "owner/repo", "is_fork": False}
+            ],
             max_retained_generations=2,
         )
         puts = [key for op, key in self.fake.ops if op == "put"]
@@ -325,7 +360,10 @@ class RehostSyncFeatureTests(unittest.TestCase):
 
         # Verify manifest content matches refs.json v1 + IC-1 fields.
         man_path = os.path.join(
-            self.bucket_dir, "owner/repo/generations", d1["generation_id"], "manifest.json"
+            self.bucket_dir,
+            "owner/repo/generations",
+            d1["generation_id"],
+            "manifest.json",
         )
         with open(man_path, encoding="utf-8") as fh:
             manifest = json.load(fh)
@@ -337,10 +375,14 @@ class RehostSyncFeatureTests(unittest.TestCase):
 
         # Immutability guard: if manifest already exists for next gen_id, refuse.
         fixed_dt = datetime(2026, 12, 26, 4, 0, 0, tzinfo=timezone.utc)
-        next_id = rehost_publish.make_generation_id(fixed_dt, d1["head"], d1["generation_id"])
+        next_id = rehost_publish.make_generation_id(
+            fixed_dt, d1["head"], d1["generation_id"]
+        )
         colliding_dir = os.path.join(self.bucket_dir, "owner/repo/generations", next_id)
         os.makedirs(colliding_dir, exist_ok=True)
-        with open(os.path.join(colliding_dir, "manifest.json"), "w", encoding="utf-8") as fh:
+        with open(
+            os.path.join(colliding_dir, "manifest.json"), "w", encoding="utf-8"
+        ) as fh:
             fh.write("{}\n")
 
         class FixedDateTime(datetime):
@@ -349,7 +391,9 @@ class RehostSyncFeatureTests(unittest.TestCase):
                 return fixed_dt
 
         with patch.object(rehost_publish, "datetime", FixedDateTime):
-            with self.assertRaisesRegex(RuntimeError, "immutable generation manifest already exists"):
+            with self.assertRaisesRegex(
+                RuntimeError, "immutable generation manifest already exists"
+            ):
                 rehost_publish.publish_repo("owner/repo", self.root, "test-bucket")
 
         shutil.rmtree(colliding_dir)
@@ -373,7 +417,9 @@ class RehostSyncFeatureTests(unittest.TestCase):
         for name in sorted(os.listdir(gen_root)):
             if os.path.isfile(os.path.join(gen_root, name, "manifest.json")):
                 remaining_gens.append(name)
-        self.assertEqual(set(remaining_gens), {d2["generation_id"], d3["generation_id"]})
+        self.assertEqual(
+            set(remaining_gens), {d2["generation_id"], d3["generation_id"]}
+        )
 
     def test_tombstones_model_based_add_delete_recreate_bounded(self):
         # Oracle (MBT): compare compute_tombstones() against a reference set
@@ -392,7 +438,9 @@ class RehostSyncFeatureTests(unittest.TestCase):
                 model_deleted.pop(branch, None)
             elif branch != "refs/heads/main" and branch in live:
                 model_deleted[branch] = (ts, live.pop(branch))
-            current_refs = [{"name": k, "oid": v, "peeled": None} for k, v in sorted(live.items())]
+            current_refs = [
+                {"name": k, "oid": v, "peeled": None} for k, v in sorted(live.items())
+            ]
             tombstones = rehost_publish.compute_tombstones(
                 prev_doc, current_refs, ts, max_tombstones=5
             )
@@ -437,23 +485,39 @@ class RehostSyncFeatureTests(unittest.TestCase):
         )
         self.assertTrue(d2["incremental"])
         self.assertEqual(d2["delta_chain_length"], 1)
-        self.assertEqual(len(d2["packs"]), 2)
-        self.assertEqual(d2["packs"][0]["kind"], "base")
-        self.assertEqual(d2["packs"][1]["kind"], "delta")
+        self.assertEqual(len(d2["packs"]), 3)
+        self.assertEqual([p["kind"] for p in d2["packs"]], ["base", "full", "delta"])
         self.assertEqual(d2["pack"], d1["pack"])
         self.assertGreater(d2["delta_pack_bytes"], 0)
+        self.assertGreater(d2["full_fallback_pack_bytes"], 0)
         self.assertEqual(
-            d2["total_pack_bytes"], d2["base_pack_bytes"] + d2["delta_pack_bytes"]
+            d2["total_pack_bytes"],
+            d2["base_pack_bytes"]
+            + d2["full_fallback_pack_bytes"]
+            + d2["delta_pack_bytes"],
         )
 
         # Base + delta reconstruct both commits in a fresh scratch bare repo.
         scratch = os.path.join(self.root, "scratch-inc.git")
         pack_paths = [
-            os.path.join(self.bucket_dir, "owner/repo", p["key"]) for p in d2["packs"]
+            os.path.join(self.bucket_dir, "owner/repo", p["key"])
+            for p in d2["packs"]
+            if p["kind"] in ("base", "delta")
         ]
         load_packs_into_scratch(scratch, pack_paths)
         self.assertTrue(object_exists(scratch, c1))
         self.assertTrue(object_exists(scratch, c2))
+
+        # The Gen-N kind=full fallback pack alone also reconstructs every commit.
+        scratch_full = os.path.join(self.root, "scratch-full-fallback.git")
+        full_pack = next(p for p in d2["packs"] if p["kind"] == "full")
+        self.assertTrue({c1, c2}.issubset(set(full_pack["covers_oids"])))
+        load_packs_into_scratch(
+            scratch_full,
+            [os.path.join(self.bucket_dir, "owner/repo", full_pack["key"])],
+        )
+        self.assertTrue(object_exists(scratch_full, c1))
+        self.assertTrue(object_exists(scratch_full, c2))
 
         # Ref-only change (new branch at existing commit) reuses pack chain.
         git("branch", "alias", c2, cwd=src)
@@ -467,6 +531,96 @@ class RehostSyncFeatureTests(unittest.TestCase):
         self.assertTrue(
             os.path.isfile(os.path.join(self.bucket_dir, "owner/repo", d1["pack"]))
         )
+        self.assertTrue(
+            os.path.isfile(
+                os.path.join(self.bucket_dir, "owner/repo", full_pack["key"])
+            )
+        )
+
+    def test_incremental_summary_json_and_atomic_pointer_retention(self):
+        # Oracle: --summary-json emits full_fallback_pack_bytes, delta_pack_bytes,
+        # delta_chain_length, and publish_elapsed_seconds; a failed manifest upload
+        # leaves the previous generation refs.json untouched.
+        src, mirror = init_source_repo(self.root)
+        summary_path = os.path.join(self.root, "summary.json")
+        rc1 = rehost_publish.main(
+            [
+                "--repo",
+                "owner/repo",
+                "--root",
+                self.root,
+                "--bucket",
+                "test-bucket",
+                "--incremental",
+                "--summary-json",
+                summary_path,
+            ]
+        )
+        self.assertEqual(rc1, 0)
+        with open(summary_path, encoding="utf-8") as fh:
+            s1 = json.load(fh)
+        self.assertFalse(s1["incremental"])
+        self.assertEqual(s1["delta_chain_length"], 0)
+        self.assertEqual(s1["delta_pack_bytes"], 0)
+        self.assertGreater(s1["full_fallback_pack_bytes"], 0)
+        self.assertIsInstance(s1["publish_elapsed_seconds"], (int, float))
+        self.assertGreaterEqual(s1["publish_elapsed_seconds"], 0.0)
+
+        refs_json_path = os.path.join(self.bucket_dir, "owner/repo/refs.json")
+        with open(refs_json_path, encoding="utf-8") as fh:
+            gen1_doc = json.load(fh)
+
+        # Gen-2 succeeds incrementally and records non-zero delta + full fallback bytes.
+        make_commit(src, "m2b.txt", "gen2\n", "gen2")
+        sync_mirror(src, mirror)
+        rc2 = rehost_publish.main(
+            [
+                "--repo",
+                "owner/repo",
+                "--root",
+                self.root,
+                "--bucket",
+                "test-bucket",
+                "--incremental",
+                "--summary-json",
+                summary_path,
+            ]
+        )
+        self.assertEqual(rc2, 0)
+        with open(summary_path, encoding="utf-8") as fh:
+            s2 = json.load(fh)
+        self.assertTrue(s2["incremental"])
+        self.assertEqual(s2["delta_chain_length"], 1)
+        self.assertGreater(s2["delta_pack_bytes"], 0)
+        self.assertGreater(s2["full_fallback_pack_bytes"], 0)
+        self.assertIsInstance(s2["publish_elapsed_seconds"], (int, float))
+        self.assertGreaterEqual(s2["publish_elapsed_seconds"], 0.0)
+        with open(refs_json_path, encoding="utf-8") as fh:
+            gen2_doc = json.load(fh)
+        self.assertNotEqual(gen2_doc["generation_id"], gen1_doc["generation_id"])
+
+        # Gen-3 fails during generation-manifest upload -> refs.json stays at Gen-2.
+        make_commit(src, "m2b_fail.txt", "gen3\n", "gen3")
+        sync_mirror(src, mirror)
+        real_upload = rehost_publish._upload_and_verify_file
+
+        def fail_manifest(bucket, key, local_path, staging, label):
+            if label == "generation-manifest":
+                raise RuntimeError("simulated manifest upload failure")
+            return real_upload(bucket, key, local_path, staging, label)
+
+        with patch.object(
+            rehost_publish, "_upload_and_verify_file", side_effect=fail_manifest
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError, "simulated manifest upload failure"
+            ):
+                rehost_publish.publish_repo(
+                    "owner/repo", self.root, "test-bucket", incremental=True
+                )
+        with open(refs_json_path, encoding="utf-8") as fh:
+            after_fail_doc = json.load(fh)
+        self.assertEqual(after_fail_doc, gen2_doc)
 
     def test_incremental_fallbacks_chain_cap_ratio_cap_and_missing_base(self):
         # Oracle: exceeding max_delta_chain, exceeding max_delta_ratio, or
@@ -541,7 +695,12 @@ class RehostSyncFeatureTests(unittest.TestCase):
             ["--repo", "owner/repo", "--max-retained-generations", "1"],
             ["--repo", "owner/repo", "--stale-after-seconds", "0"],
             ["--repo", "owner/repo", "--source-provenance", "bogus"],
-            ["--repo", "owner/repo", "--pulls-metadata", os.path.join(self.root, "missing.json")],
+            [
+                "--repo",
+                "owner/repo",
+                "--pulls-metadata",
+                os.path.join(self.root, "missing.json"),
+            ],
         ]
         for argv in cases:
             with self.subTest(argv=argv):
@@ -640,7 +799,11 @@ class RehostSyncFeatureTests(unittest.TestCase):
         status_payload["pull_refs_count"] = 99
         with self.assertRaisesRegex(RuntimeError, "pull_refs_count mismatch"):
             verify_rehost_clones.verify_api_status(
-                base_url, "owner/repo", "refs/heads/main", head, expected_pull_refs_count=1
+                base_url,
+                "owner/repo",
+                "refs/heads/main",
+                head,
+                expected_pull_refs_count=1,
             )
 
         # read_only=False must fail loudly.
@@ -658,10 +821,14 @@ class RehostSyncFeatureTests(unittest.TestCase):
             with patch.object(verify_rehost_clones, "_run_git") as git_mock:
                 with redirect_stderr(StringIO()):
                     self.assertEqual(
-                        verify_rehost_clones.main(["--root", root, "--repo", "../bad"]), 2
+                        verify_rehost_clones.main(["--root", root, "--repo", "../bad"]),
+                        2,
                     )
                     self.assertEqual(
-                        verify_rehost_clones.main(["--root", root, "--base-url", "ftp://x"]), 2
+                        verify_rehost_clones.main(
+                            ["--root", root, "--base-url", "ftp://x"]
+                        ),
+                        2,
                     )
                 self.assertFalse(os.path.exists(root))
                 git_mock.assert_not_called()
@@ -756,7 +923,9 @@ class RehostSyncFeatureTests(unittest.TestCase):
         self.assertTrue(object_exists(scratch, fa))
         self.assertTrue(object_exists(scratch, fb))
 
-    def test_lsf_optional_returns_empty_on_missing_prefix_and_raises_on_auth_error(self):
+    def test_lsf_optional_returns_empty_on_missing_prefix_and_raises_on_auth_error(
+        self,
+    ):
         # Oracle: exact missing R2 prefix messages return "" cleanly; unrelated
         # auth/DNS/binary/config errors containing bare "not found" propagate.
         for ok_msg in (

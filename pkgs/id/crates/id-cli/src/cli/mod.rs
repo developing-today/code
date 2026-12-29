@@ -56,6 +56,7 @@
 //!   instance     Manage persistent game and utility instances (policies, auto-saves, deterministic replays)
 //!   graph        Evaluate app plans and share portable graph collections
 //!   nav          Navigate the typed object graph (neighbors, backlinks, threads, history, path)
+//!   nav-export   Export this node's note graph as a stamped nav snapshot envelope
 //!   talk         Talk pages: post on and list an object's discussion
 //!   hosted       Push to, pull from and read heads of a hosted instance over the bridge
 //!   atlas        Search Atlas, the hosted cross-database search surface, with the operator scope
@@ -160,7 +161,7 @@ pub use login::{LoginBindingArgs, LoginCommand};
 pub use match_audit::MatchAuditCommand;
 pub use mcp::McpCommand;
 pub use moderation::ModerationCommand;
-pub use nav::{NavArgs, NavOp};
+pub use nav::{NavArgs, NavExportArgs, NavOp};
 pub use petname::PetnameCommand;
 pub use registry::{RegistryArgs, RegistryCommand};
 pub use setup::SetupArgs;
@@ -575,6 +576,24 @@ pub struct ServeArgs {
     /// for several.
     #[arg(long = "registry-key", value_name = "HEX", requires = "registry_lists")]
     pub registry_keys: Vec<String>,
+    /// Gossip the maintenance records (witness handovers, prune tombstones
+    /// and writer fences) of journals in this `GraphJournalStore` over
+    /// Iroh (`IDEA-0686`). Peers learn the rotations they missed. Every
+    /// record received is checked against its journal before it is held.
+    #[arg(
+        long = "journal-gossip-store",
+        value_name = "PATH",
+        requires = "journal_gossip_journals"
+    )]
+    pub journal_gossip_store: Option<PathBuf>,
+    /// A journal to gossip, as its 64-hex `raw-blake3-256` genesis ID.
+    /// Repeat for several.
+    #[arg(
+        long = "journal-gossip-journal",
+        value_name = "HEX",
+        requires = "journal_gossip_store"
+    )]
+    pub journal_gossip_journals: Vec<String>,
     /// Host a multiplayer world over Iroh (and `/ws/world` with `--web`).
     #[arg(long, requires = "world_admin_token")]
     pub world: bool,
@@ -1134,6 +1153,19 @@ pub enum Command {
     /// ```
     #[command(aliases = ["output", "out"])]
     Cat {
+        /// Read one verified ProseMirror checkpoint from an authorized local graph collection.
+        /// Supply a descriptor ID, or a signed path with --document-owner.
+        #[arg(long, requires = "document_key", conflicts_with_all = ["stdin", "hash", "name_only", "no_relay"])]
+        document_store: Option<PathBuf>,
+        /// Pinned public key of the note owner in this local collection.
+        #[arg(long, requires = "document_store")]
+        document_key: Option<String>,
+        /// Exact signing public key for the bound document name.
+        #[arg(long, requires = "document_store")]
+        document_owner: Option<String>,
+        /// Pin a signed revision. Without a pin there must be exactly one head.
+        #[arg(long, requires = "document_store")]
+        document_head: Option<String>,
         /// Names or hashes to output.
         ///
         /// If first arg is a 64-char hex node ID, content is fetched
@@ -1773,6 +1805,15 @@ pub enum Command {
     /// id nav path NOTE --to REPLY --max-depth 4 --graph graph.json --json
     /// ```
     Nav(NavArgs),
+    /// Export this node's note graph as a stamped nav snapshot
+    /// envelope for the hosted id.nav executor (#32882): the same
+    /// projection `id nav` walks over the event store, serialized in
+    /// the `--graph` wire form inside a `NavSnapshotEnvelope`.
+    ///
+    /// ```bash
+    /// id nav-export --out snapshot.json
+    /// ```
+    NavExport(NavExportArgs),
     /// Post on and list an object's talk page: the signed discussion attached to it (#5834).
     ///
     /// A post is a signed `talk.post.v1` event, attributed to this node's key. Whoever can see

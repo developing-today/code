@@ -20,12 +20,7 @@ test("parseTenantWorkerLimits accepts exact inclusive boundaries and whitespace-
   assert.equal(parseTenantWorkerLimits("   \n\t  "), null);
   assert.equal(parseTenantWorkerLimits("  {}  "), null);
 
-  assert.deepEqual(
-    parseTenantWorkerLimits(
-      JSON.stringify({ cpuMs: 1, subRequests: 1 }),
-    ),
-    { cpuMs: 1, subRequests: 1 },
-  );
+  assert.deepEqual(parseTenantWorkerLimits(JSON.stringify({ cpuMs: 1, subRequests: 1 })), { cpuMs: 1, subRequests: 1 });
   assert.deepEqual(
     parseTenantWorkerLimits(
       JSON.stringify({ cpuMs: TENANT_WORKER_CPU_MS_MAX, subRequests: TENANT_WORKER_SUBREQUESTS_MAX }),
@@ -57,10 +52,7 @@ test("parseTenantWorkerLimits fails closed on prototype keys, non-integers, and 
   for (const raw of invalidPayloads) {
     assert.throws(
       () => parseTenantWorkerLimits(raw),
-      (err: unknown) =>
-        err instanceof FailClosed &&
-        err.status === 503 &&
-        err.code === "tenant_worker_limits_invalid",
+      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.code === "tenant_worker_limits_invalid",
       `expected fail-closed 503 for payload: ${raw}`,
     );
   }

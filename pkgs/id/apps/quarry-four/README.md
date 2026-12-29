@@ -10,17 +10,17 @@ Four seats share a board. Before the first move, U cycles the number of humans f
 
 The view shows the live score for all four seats with the move count and squares left, a button row for the current state, and a warning when a rival can win on the next drop (or a note when the seat to play has a winning drop). Records carry the same live score per seat plus `moves_left`, `outcome`, `leader` (`p1`-`p4` or `tie`), `hint_column` (1-based, 0 when no human hint applies) and `threat`.
 
-The pure Roc world (`purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, 10 inline `expect` tests in `game/Game.roc`) targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, web route `/quarry-four`, and `wasm_bundle = "web/quarry-four-web.wasm"`. The snapshot format is unchanged by the hint/undo/next commands: snapshots store settings, the cursor and an ordered list of legal move indices. Restore replays those moves and checks that the snapshot is canonical. Invalid data starts a fresh game.
+The pure Roc world (`id = "quarry-four"`, `name = "Quarry Four"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, 10 inline `expect` tests in `game/Game.roc`) targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/quarry-four"`, and `wasm_bundle = "web/quarry-four-web.wasm"`. The snapshot format is unchanged by the hint/undo/next commands: snapshots store settings, the cursor and an ordered list of legal move indices. Restore replays those moves and checks that the snapshot is canonical. Invalid data starts a fresh game.
 
 ## Build and test
 
-Run these commands in the pinned ID build environment, starting in this app's directory:
+From the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/quarry-four/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/quarry-four/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/quarry-four/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/quarry-four/stdio/build.sh
 ```
 
 ## Host ABI & Platform Contracts
@@ -39,3 +39,8 @@ bash stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `app.toml` declares `purity = "pure"` and
+  `permissions = []`, matching `game/Game.roc:296-297` (`wants = |_m| "{}"`,
+  checked at `game/Game.roc:389` and wired into `Game.program` at `game/Game.roc:24`) per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  — no host capability requests or runtime subscriptions.

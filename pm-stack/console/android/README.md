@@ -91,10 +91,12 @@ minutes: it takes the newest unsigned build made on `main`, signs it
 there with `sign.sh` (which refuses a result that does not carry the
 certificate in `signing-fingerprint.txt`), releases it, and puts it
 where the console serves the app from. That path is now the fallback:
-since 2026-11-29 the workflow signs in CI (below), `release-built.sh`
-sees the signed artifact and stands down, and the timer is a no-op
-while CI holds the key. If that unit fails it shows on the console's
-Services screen and in its notifications, like any other.
+since 2026-11-29 the workflow signs in CI (below). If GitHub cannot
+publish the release after signing, the signed `pm-console-apk` artifact
+is retained; the host verifies its certificate, retries publication
+with Fleet credentials and serves the APK. If that unit fails it shows
+on the console's Services screen and in its notifications, like any
+other.
 
 Only a build this repository made on `main`, by a push or by hand, is
 ever signed: a run of a pull request, another branch or a fork is not,

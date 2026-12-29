@@ -2598,8 +2598,7 @@ mod serde_tests {
             invocation_counts: BTreeMap::new(),
         };
         let mut value = serde_json::to_value(&inspection).unwrap();
-        let round_tripped: SessionCapInspection =
-            serde_json::from_value(value.clone()).unwrap();
+        let round_tripped: SessionCapInspection = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(round_tripped, inspection);
 
         value
@@ -2646,8 +2645,7 @@ mod serde_tests {
             require_consent_on_new_disclosure_class: true,
         };
         let mut value = serde_json::to_value(policy).unwrap();
-        let round_tripped: SilentNarrowingPolicy =
-            serde_json::from_value(value.clone()).unwrap();
+        let round_tripped: SilentNarrowingPolicy = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(round_tripped, policy);
 
         value

@@ -132,7 +132,9 @@ fn non_sync_only_required_planes_fail_closed_with_no_required_planes() {
 fn send_and_receive_sides_isolate_evidence_and_fail_closed_independently() {
     // Missing peer storage evidence blocks send and session, while receive remains allowed.
     let mut no_peer_store = make_gate(Scope::Scoped(eu_policy()), TestVerifier::ok());
-    no_peer_store.peer_evidence.retain(|e| e.plane != Plane::Storage);
+    no_peer_store
+        .peer_evidence
+        .retain(|e| e.plane != Plane::Storage);
     assert_eq!(
         no_peer_store.admit_send(NOW),
         Decision::Deny(vec![DenyReason::NoEvidence(Plane::Storage)])

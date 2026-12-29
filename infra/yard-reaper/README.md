@@ -76,13 +76,16 @@ size, keep-file count, and protection/reason), `delete-start` /
 `summary` (bytes reclaimed per plan, entries reaped/deferred by
 name, trash root). Dry-run is the default; `--apply` reaps.
 
-Schedule: `infra/yard-reaper/systemd/yard-reaper.timer`
+Schedule: [`systemd/yard-reaper.timer`](systemd/yard-reaper.timer)
 (`OnCalendar=hourly`, `Persistent=true`, `RandomizedDelaySec=10m`)
-driving `yard-reaper.service` (`%h/.local/bin/yard-reaper --apply`) —
-the same cadence the retired janitor timer ran on. Install on the
-laptop with `infra/yard-reaper/systemd/install-units.sh` (installs
-`yard-reaper` to `~/.local/bin/yard-reaper`, disables and stops
-`cargo-target-janitor.timer`, and enables `yard-reaper.timer`).
+driving [`systemd/yard-reaper.service`](systemd/yard-reaper.service)
+(`%h/.local/bin/yard-reaper --apply`) — the same cadence the retired janitor
+timer ran on; tracked in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
+(**Surface 2b**, `#17365`). Install on the laptop with
+[`systemd/install-units.sh`](systemd/install-units.sh) (installs `yard-reaper`
+to `~/.local/bin/yard-reaper`, disables and stops `cargo-target-janitor.timer`,
+and enables `yard-reaper.timer`).
 
 ## Tests and CI
 
@@ -92,6 +95,9 @@ Run the stdlib unittest suite locally:
 python3 -m unittest discover -s infra/yard-reaper/tests -v
 ```
 
-CI runs the suite nightly (`17 7 * * *`, daily 07:17 UTC) and on
-`workflow_dispatch` via `.github/workflows/yard-reaper-tests.yml`
-(#7879; registered in `doc/fleet-schedule-registry.md` Surface 4).
+CI runs the suite nightly (`17 7 * * *`, daily 07:17 UTC, `10 min` timeout)
+and on `workflow_dispatch` via
+[`.github/workflows/yard-reaper-tests.yml`](../../.github/workflows/yard-reaper-tests.yml)
+(#7879; registered in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
+**Surface 4**).

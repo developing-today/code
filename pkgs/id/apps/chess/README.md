@@ -25,7 +25,7 @@ randomness comes from a xorshift PRNG carried in the model, so the
 journal replays a game exactly. `update` routes host events by
 their JSON `cap` field and everything else through `Key.parse`.
 The game
-is turn-based and subscribes only to `players`: `wants` is
+is turn-based. Its default subscription is
 `{"v":1,"subscribe":["players"],"requests":[]}`.
 
 Controls: arrow keys or WASD move the cursor (brackets; green marks
@@ -56,6 +56,20 @@ board, castling rights, and en-passant target included — and
 `restore` reads it back with per-field defaults and clamps; a board
 that is not exactly 64 piece bytes falls back to the opening
 position instead of trapping.
+
+## Local replay
+
+For a game driven entirely by recorded participant inputs, start with
+the unsigned seed `18446744073709551615` (`18446744073709551615n` in
+JavaScript). This preset requests no subscriptions and ignores host
+events. Participant inputs claim seats under the usual turn rules.
+Only local snapshots include `"local_only":1`. Restoring a local save
+or starting another game in that session keeps the preset. All other
+launch seeds and legacy saves retain the `players` subscription.
+
+For a solo opening, participant 1 sends `e2e4` and the AI replies.
+For two seats, participants 1 and 2 each send `[Up]` in that order
+before playing `e2e4` and `e7e5` respectively.
 
 ## Two players
 
@@ -158,10 +172,10 @@ platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`,
 `line_mode = true`, `wasm_bundle = "web/chess-web.wasm"`, `purity = "impure"`,
 and `permissions = ["players"]`.
 
-All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
-shared across `program/main.roc` (`roc-world` for `id` CLI/server),
+The platform-agnostic game and its inline tests live in `game/Game.roc`,
+shared across `program/main.roc` (`roc-world` for `id` CLI/server via `program/build.sh`),
 `stdio/main.roc` (`roc-stdio` standalone CLI via `stdio/build.sh`), and
-`web/main.roc` (`../../examples/roc-web-wasm/` for direct browser execution):
+`web/main.roc` (`web/build.sh` and `../../examples/roc-web-wasm/` for direct browser execution):
 
 ```sh
 cd web

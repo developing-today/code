@@ -115,3 +115,15 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Platform bindings**:
+  - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
+  - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/basalt-borough-web.wasm"`).
+  - `stdio/main.roc` — binds a line-oriented `{ init, update, view }` wrapper delegating to `Game.program` (with `lib.RocText`) to the `roc-stdio` platform.
+- **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+  - `purity = "pure"`, `permissions = []`.
+  - `wants` (`game/Game.roc:1085-1086`) returns `"{}"` unconditionally (`wants = |_model| "{}"`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.

@@ -24,7 +24,7 @@ hints to trigger prompt parent-side delegation maintenance checks -- initially
 ## 2. DSYNC Resource Record Type (Sections 2 and 6.1-6.3)
 
 - **IANA RR Type**: `DSYNC`, Value **`66`** (`Endpoint discovery for
-  delegation synchronization`).
+delegation synchronization`).
 - **Underscored Node Name**: `_dsync` (registered for RR type `DSYNC` per
   RFC 8552).
 - **Wire Format (RDATA)**:
@@ -51,6 +51,7 @@ RECOMMENDED):
   be published.
 
 ### 3.1 Discovery Algorithm (Section 4.1)
+
 1. Insert `_dsync` after the first label of the child delegation owner name and
    query `DSYNC` (validating DNSSEC if enabled).
 2. If positive, return the `DSYNC` RRset.

@@ -71,14 +71,29 @@ if [[ -z $timer && -n ${CI:-} ]]; then
   exit 2
 fi
 
+# A warm compiler cache can change the resulting Wasm for the same
+# sources. Isolate each attempt, including timeout and serial retries.
+# An app may still check and compile against its own cache in one attempt.
+compile_attempt() (
+  local cache
+  cache=$(mktemp -d "$logs/roc.XXXXXXXX") || exit 1
+  trap 'rm -rf -- "$cache"' EXIT
+  export ROC_CACHE_DIR="$cache"
+  "$@"
+)
+
 build_one() (
   cd "../../apps/$1/web" || exit 1
-  if [[ -z $timer ]]; then exec bash ./build.sh; fi
+  if [[ -z $timer ]]; then
+    rm -f -- "$1-web.wasm" || exit 1
+    compile_attempt bash ./build.sh
+    exit $?
+  fi
   local started=$SECONDS
   for attempt in 1 2; do
     # Never stage output left by a killed attempt, even on a no-op retry.
     rm -f -- "$1-web.wasm" || exit 1
-    "$timer" -k 5s "${deadline}s" bash ./build.sh && exit 0
+    compile_attempt "$timer" -k 5s "${deadline}s" bash ./build.sh && exit 0
     status=$?
     case "$status" in
     124 | 137) echo "Build deadline or kill for $1 (attempt $attempt, limit ${deadline}s, exit $status)" >&2 ;;
@@ -90,8 +105,7 @@ build_one() (
   exit "$status"
 )
 
-# Apps build in parallel: each writes only inside its own web/ directory,
-# and the Roc cache is safe to share (roc-check-apps.sh does the same).
+# Each app writes to its own web directory and a temporary Roc cache.
 # A serial catalog of 377 apps no longer fits the hosted CI job.
 jobs=${ID_WEB_BUILD_JOBS:-$(nproc 2>/dev/null || echo 2)}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || {
@@ -99,6 +113,7 @@ jobs=${ID_WEB_BUILD_JOBS:-$(nproc 2>/dev/null || echo 2)}
   exit 2
 }
 logs=$(mktemp -d)
+logs=$(cd "$logs" && pwd -P)
 trap 'rm -rf "$logs"' EXIT
 
 stage_one() {
@@ -176,6 +191,13 @@ for app in "${queued[@]}"; do
     cat "$logs/$app.log" >&2 2>/dev/null || true
     failed+=("$app")
   fi
+done
+
+# A successful build's log is otherwise dropped, so show its size warning.
+for app in "${queued[@]}"; do
+  while IFS= read -r warning; do
+    echo "${GITHUB_ACTIONS:+::warning::}$warning"
+  done < <(grep -h '^WASM size budget warning: ' "$logs/$app.log" 2>/dev/null | sort -u)
 done
 
 echo "Staged $built standalone browser WASM module(s) in pkgs/id/examples/roc-web-wasm/web/apps/"

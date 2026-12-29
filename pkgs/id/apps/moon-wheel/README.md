@@ -24,20 +24,25 @@ Seed zero route `dxxxaxxax` selects Black three times, Red twice and Street 1–
 
 All chips are fictional, local to the run and have no monetary value. There are no purchases or external services. The seeded sequence is reproducible. Snapshots from before levels existed still restore; newer states append a short level/notice suffix to the same snapshot core.
 
-## Platforms and Build
+## Host ABI & Platform Contracts
 
-Declared in `app.toml`:
+Declared in [`app.toml`](app.toml) and verified against `game/Game.roc`, the platform adapters, [`roc-world` ABI](../../examples/roc-world/ABI.md), [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), [`roc-stdio` README](../../examples/roc-stdio/README.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
 
-- **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & Input:** `default_surface = "text"`, `line_mode = true`
-- **Web Interface:** `route = "/moon-wheel"`, `wasm_bundle = "web/moon-wheel-web.wasm"`
-- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_m| "{}"` and 44 inline `expect` tests in `game/Game.roc`)
+- **Identity & genres:** `id = "moon-wheel"`, `name = "Moon Wheel"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
+- **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/moon-wheel"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & input:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/moon-wheel-web.wasm"`
+- **Core ABI hooks & purity:** `purity = "pure"`, `permissions = []`; `game/Game.roc` exports `layout` (`game/Game.roc:269-270`), `wants = |_m| "{}"` (`game/Game.roc:272-273`), `records` (`game/Game.roc:282-283`), `snapshot` (`game/Game.roc:324-325`), and `restore` (`game/Game.roc:333-334`), with 45 inline `expect` checks.
+- **Adapter bindings & build scripts:** `program/main.roc:10` ([`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)) and `web/main.roc:10` ([`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)) export `Game.program`; `stdio/main.roc:19` ([`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), Zig host [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) exports `Inspect.stdio(Game.program)` via `id-midway-kit`. All three `build.sh` scripts delegate to `scripts/build-midway.sh` and reject arguments with exit `2`.
 
-Build and check from `pkgs/id/apps/moon-wheel/`:
+## Build and test
+
+From the repository root, through Fleet:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/moon-wheel/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/moon-wheel/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/moon-wheel/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/moon-wheel/stdio/build.sh
 ```
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_m| "{}"` and 45 inline `expect` tests in `game/Game.roc`)

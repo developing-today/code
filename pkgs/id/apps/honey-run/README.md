@@ -3,7 +3,7 @@
 Fly a worker bee through three shifts in the meadow. Bank honey at the moving hive before dusk ends each shift: cumulative targets of **10 honey in 48 beats**, then **24 in 44**, then **40 in 40**. Clearing the third shift harvests the run. The view always shows the **GOAL** line, course/shift/honey/score/grade, the queued beat, a **NOTICE** line explaining the last thing that happened (**ERROR** for a refusal, which changes nothing beyond that line), and a verbatim state-aware **Buttons:** row whose labels are exact typed commands — **[W] [A] [S] [D] [Hover] [Hint] [Tick] [Reset]** while flying (no dead [Next]; [Hint] also disappears once the hint budget is spent), **[Hint] [Next] [Reset]** once the run has ended.
 
 - **W A S D** move one cell. **X** hovers. The bee also hovers when no new command arrives. Capitals, button labels (`[W]`, `[Hover]`, …), arrows (↑ ← ↓ →) and words (`up`/`north`, `left`/`west`, `down`/`south`, `right`/`east`, `hover`/`wait`) all canonicalise to the same queued beat before anything reaches the tape; unknown commands answer with an ERROR instead of silence and change no state beyond the feedback line.
-- Land on fresh flowers (*) to collect 1, then 2, then 3 pollen and so on — a chain of *n* blooms is worth *n(n+1)/2*. Four flowers yield 10, five yield 15. Leaving and revisiting any picked bloom (-) breaks the chain and empties your load. Hovering in place is safe.
+- Land on fresh flowers (*) to collect 1, then 2, then 3 pollen and so on — a chain of _n_ blooms is worth _n(n+1)/2_. Four flowers yield 10, five yield 15. Leaving and revisiting any picked bloom (-) breaks the chain and empties your load. Hovering in place is safe.
 - You have **3 hearts** for the whole run; they do not refill between shifts. Sharing a wasp's (!) landing cell drops your load and costs a heart. Losing the last heart ends the run **stung**. Banked honey stays safe.
 - Shift 1 has one wasp pair patrolling rows 3 and 6. From shift 2 a **second wasp pair** joins the same rows, offset half a patrol cycle, so both rows carry two wasps.
 - Meet the hive (H) anywhere on the rail. It shifts every other beat on shifts 1–2 and **every beat on shift 3**. You can wait for it. Docking (@) banks all pollen as honey and refreshes the flowers; docking empty, bumping the meadow edge, banking, reaching the target load, losing a heart and every ending each get their own NOTICE line.
@@ -24,3 +24,23 @@ The H3 checkpoint stores the course, pending command, a one-character alert code
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/honey-run-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` returns `{"v":1,"subscribe":["time.tick:460"],"requests":[]}` on shift 1 while active — 400 on shift 2, 340 on shift 3 — and `"{}"` before the first command of a shift or after completion)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (`Game.program` exports `init`, `update`, `view`, `layout`, `records` with `honey`/`stage`/`hearts`/`ticks`/`score`/`grade`/`hints`/`app_result`, `wants`, `snapshot`, and `restore`; 51 `expect` checks via `roc test pkgs/id/apps/honey-run/game/main.roc`)
+
+## Host ABI & Platform Contracts
+
+- **Specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Entrypoints:**
+  - `program/main.roc` binds `Game.program` against `../../examples/roc-world/platform.roc`.
+  - `web/main.roc` binds `Game.program` against `../../examples/roc-web-wasm/platform.roc`.
+  - `stdio/main.roc` wraps `Game.program` with `Inspect.stdio(Game.program)` from `../../packages/id-midway-kit/package.roc` against `../../examples/roc-stdio/platform.roc`.
+- **Capability Wants:** `game/Game.roc` (lines 539–542) emits `{"v":1,"subscribe":["time.tick:<ms>"],"requests":[]}` (`460` / `400` / `340` ms by shift) while `m.phase == "in_progress"` and the shift has started, and `"{}"` otherwise, matching `permissions = ["time.tick"]` in `app.toml`.
+
+## Build & Test
+
+`program/build.sh`, `web/build.sh`, and `stdio/build.sh` accept no arguments (exiting with status `2` on unexpected arguments) and delegate to `../../scripts/build-midway.sh`. From `pkgs/id`, inside `nix develop`:
+
+```sh
+roc test apps/honey-run/game/main.roc
+bash apps/honey-run/program/build.sh
+bash apps/honey-run/web/build.sh
+bash apps/honey-run/stdio/build.sh
+```

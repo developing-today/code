@@ -16,7 +16,33 @@ A debugger can advance the delay and sound timers independently of instructions 
 
 `[accessibility]` declares `input_modalities = ["keypad"]`, `timing_pressure = "blocking-wait"`, `colour_dependence = "none"`, and `text_alternatives = "full"`.
 
-`game/Game.roc` emits the empty `wants` envelope `"{}"`.
+`game/Game.roc` emits the empty `wants` envelope `"{}"` (`game/Game.roc:1689-1690`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) and includes 31 inline `expect` checks.
+
+## Hosts and Checks
+
+Run these commands in the pinned ID build environment on a Fleet runner from `pkgs/id/apps/chip8/`:
+
+```sh
+roc check game/main.roc
+roc test game/main.roc
+python3 ../../scripts/roc_app_census.py --check
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+python3 scripts/smoke_chip8_roms.py
+```
+
+- `program/build.sh` builds, optimizes (`wasm-opt -Os --all-features`), strips, and validates `program/chip8.wasm` (`--target=wasm32 --wasm-memory=8454144`).
+- `web/build.sh` builds, optimizes, strips, validates, and checks `wasm_size_budget` on `web/chip8-web.wasm` (`--target=wasm32 --wasm-memory=8454144`).
+- `stdio/build.sh` builds `stdio/chip8-stdio` (`--target=x64musl`); `stdio/main.roc` exposes line commands `help`/`?`, `records`/`regs`/`state`, `snapshot`, `restore <json>`, `quit`/`exit`, and VM input lines.
+- `python3 scripts/smoke_chip8_roms.py` exercises the three clean fixtures in `fixtures/` through `stdio/chip8-stdio`.
+
+### Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program`) targeting the Plaza Wasm32 ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)).
+- **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`Game.program`) targeting the Web Wasm ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)) at route `/chip8` (`web/chip8-web.wasm`).
+- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`{ init, update, view }` wrapping `Game.program`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants protocol**: `game/Game.roc:1689-1690` returns `"{}"`, matching `purity = "pure"` and `permissions = []` in `app.toml` ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
 
 ## Arcade cartridges
 
@@ -44,11 +70,11 @@ python3 -m unittest pkgs/id/apps/chip8/scripts/test_import_chip8_archive.py -v
 
 The single `game/Game.roc` VM executes three immutable, explicitly selected compatibility profiles with **no silent fallback** between profiles:
 
-| Profile | RAM / Max ROM | Display | Planes | RPL Flags | Snapshot | Unknown/Foreign Opcodes |
-| :--- | :--- | :--- | :---: | :---: | :---: | :--- |
-| `chip8` | 4,096 B / 3,584 B | 64×32 | 1 | — | `v_ver: 2` | Halts `invalid_opcode` |
-| `superchip` (SCHIP 1.1) | 4,096 B / 3,584 B | 64×32 / 128×64 | 1 | `V0..V7` | `v_ver: 3` | XO-CHIP-only halts `invalid_opcode` |
-| `xochip` | 65,536 B / 65,024 B | 64×32 / 128×64 | 2 (`#`, `+`, `@`) | `V0..V15` | `v_ver: 3` | Halts `invalid_opcode` |
+| Profile                 | RAM / Max ROM       | Display        |      Planes       | RPL Flags |  Snapshot  | Unknown/Foreign Opcodes             |
+| :---------------------- | :------------------ | :------------- | :---------------: | :-------: | :--------: | :---------------------------------- |
+| `chip8`                 | 4,096 B / 3,584 B   | 64×32          |         1         |     —     | `v_ver: 2` | Halts `invalid_opcode`              |
+| `superchip` (SCHIP 1.1) | 4,096 B / 3,584 B   | 64×32 / 128×64 |         1         | `V0..V7`  | `v_ver: 3` | XO-CHIP-only halts `invalid_opcode` |
+| `xochip`                | 65,536 B / 65,024 B | 64×32 / 128×64 | 2 (`#`, `+`, `@`) | `V0..V15` | `v_ver: 3` | Halts `invalid_opcode`              |
 
 ### Extended Opcodes & Quirk Matrix
 
@@ -71,3 +97,20 @@ The single `game/Game.roc` VM executes three immutable, explicitly selected comp
 - `fixtures/xochip_dualplane_smoke.ch8` (`xochip`): `00FF`, 4-byte skip over `F000`, `F000 1200`, `5XY2`/`5XY3`, `F002`, `FX3A`, dual-plane `DXYN`, `00DN`.
 
 Note: the 17 `ALLOW_AFTER_31680_SCHIP` and 19 `ALLOW_AFTER_31680_XOCHIP` entries in `cartridges/inventory.json` remain gated on a separate archive-expansion verification pass and are intentionally not bulk-imported here.
+
+## Score-attack challenge
+
+`challenge` starts a 6-round score-attack across the three cartridges. Targets are checked only at `step` / `run` / JSON `Step` / `answer` boundaries, never mid-burst, so a 60-step `run` can overshoot a target window; steps spent count against the round budget.
+
+| Round | Cartridge      | Target                                   | Budget | One way through                           |
+| ----- | -------------- | ---------------------------------------- | ------ | ----------------------------------------- |
+| 1     | keypad-digit   | `V0=10`, lit >= 14                       | 180    | `key a`, `run`                            |
+| 2     | counting-digit | >= 100 steps, `V0=1`, lit >= 14          | 180    | `run` x2                                  |
+| 3     | bouncing-block | >= 150 steps, `V0>=50`, lit >= 14        | 240    | `run` x3 (lands `V0=58`)                  |
+| 4     | keypad-digit   | `V0=15`, lit >= 11                       | 120    | `key f`, `run`                            |
+| 5     | counting-digit | >= 40 steps, lit >= 15                   | 90     | single-`step` 49 times (`run` overshoots) |
+| 6     | bouncing-block | >= 300 steps, exactly `V0=54`, lit >= 14 | 420    | `run` x6                                  |
+
+Clearing a round scores `(100*round + budget-left + streak*25) * run`, where streak counts consecutive clears before that round. You have 3 lives: a timeout (budget exceeded, or spent without meeting the target) or a VM halt costs a life and retries the round. At 30 or fewer steps left the records flag `challenge_danger` and the message reads `DANGER`. `hint` reveals the round's route for 25 points, once per round. `next` mid-challenge skips the round for a life; after the run is over, `next` banks your score into a harder run (2 lives, every budget shrunk by 30, scoring multiplied by the new run number). `quit` or `challenge off` exits the challenge, keeping the current VM state. `demo`, `load` and `reset` (text and JSON `LoadHex`/`Reset`) are blocked mid-challenge. Clearing at least 4 of 6 rounds wins, graded S (6), A (5) or B (4); running out of lives or finishing below 4 cleared is a `LOSE` (grade F).
+
+Records carry `challenge_phase` (`idle`/`playing`/`over`), `challenge_round`, `challenge_score`, `challenge_lives`, `challenge_streak`, `challenge_cleared`, `challenge_run`, `challenge_used`, `challenge_budget`, `challenge_left`, `challenge_danger`, `challenge_hint_used`, `challenge_target`, `challenge_hint`, `challenge_msg`, `challenge_result` and `challenge_grade`, and the button row gains `[Challenge challenge] [Answer answer] [Hint hint] [Quit quit]`. Snapshots include `chal_*` keys only while a challenge is in progress or over, so idle snapshots stay byte-identical to the pre-challenge format and legacy snapshots restore idle.

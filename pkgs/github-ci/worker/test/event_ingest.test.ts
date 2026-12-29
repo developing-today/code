@@ -47,10 +47,7 @@ async function sign(body: string, secret = SECRET): Promise<string> {
 
 function tursoRows(rows: unknown[][] = [], extra?: Record<string, unknown>) {
   return JSON.stringify({
-    results: [
-      { type: "success", response: { type: "execute", result: { rows, ...extra } } },
-      { type: "success" },
-    ],
+    results: [{ type: "success", response: { type: "execute", result: { rows, ...extra } } }, { type: "success" }],
   });
 }
 
@@ -252,14 +249,14 @@ describe("F3: delivery-ID idempotency and out-of-order safety", () => {
   });
 
   it("oracle: normalizeEventTimestamp canonicalizes Unix seconds, ms, and ISO strings to millisecond UTC .sssZ", () => {
-    expect(normalizeEventTimestamp(1766700000, "2026-01-01T00:00:00Z")).toBe(
-      new Date(1766700000 * 1000).toISOString(),
+    expect(normalizeEventTimestamp(1766700000, "2026-01-01T00:00:00Z")).toBe(new Date(1766700000 * 1000).toISOString());
+    expect(normalizeEventTimestamp(1766700000123, "2026-01-01T00:00:00Z")).toBe(new Date(1766700000123).toISOString());
+    expect(normalizeEventTimestamp("2026-12-25T12:34:56.789Z", "2026-01-01T00:00:00Z")).toBe(
+      "2026-12-25T12:34:56.789Z",
     );
-    expect(normalizeEventTimestamp(1766700000123, "2026-01-01T00:00:00Z")).toBe(
-      new Date(1766700000123).toISOString(),
+    expect(normalizeEventTimestamp("2026-12-25T14:34:56.100+02:00", "2026-01-01T00:00:00Z")).toBe(
+      "2026-12-25T12:34:56.100Z",
     );
-    expect(normalizeEventTimestamp("2026-12-25T12:34:56.789Z", "2026-01-01T00:00:00Z")).toBe("2026-12-25T12:34:56.789Z");
-    expect(normalizeEventTimestamp("2026-12-25T14:34:56.100+02:00", "2026-01-01T00:00:00Z")).toBe("2026-12-25T12:34:56.100Z");
     expect(normalizeEventTimestamp("not-a-date", "2026-12-25T12:00:00.500Z")).toBe("2026-12-25T12:00:00.500Z");
     expect(refEventAccepts("2026-12-25T12:00:00.100Z", "2026-12-25T12:00:00.999Z")).toBe(false);
     expect(refEventAccepts("2026-12-25T12:00:00Z", "2026-12-25T12:00:00.999Z")).toBe(false);
@@ -357,8 +354,12 @@ describe("F5: extended PR metadata and staleness watermark", () => {
     const now = Date.UTC(2026, 11, 25, 12, 0, 0);
     expect(isMirrorMetaStale({}, now)).toBe(true);
     expect(isMirrorMetaStale({ last_webhook_at: "bad-date", stale_after_seconds: 3600 }, now)).toBe(true);
-    expect(isMirrorMetaStale({ last_webhook_at: new Date(now - 3599_000).toISOString(), stale_after_seconds: 3600 }, now)).toBe(false);
-    expect(isMirrorMetaStale({ last_webhook_at: new Date(now - 3601_000).toISOString(), stale_after_seconds: 3600 }, now)).toBe(true);
+    expect(
+      isMirrorMetaStale({ last_webhook_at: new Date(now - 3599_000).toISOString(), stale_after_seconds: 3600 }, now),
+    ).toBe(false);
+    expect(
+      isMirrorMetaStale({ last_webhook_at: new Date(now - 3601_000).toISOString(), stale_after_seconds: 3600 }, now),
+    ).toBe(true);
     expect(
       isMirrorMetaStale(
         {
@@ -717,7 +718,7 @@ describe("Epic #32234 M1 remediation regression suite", () => {
     expect(parseRetryAfterMs("Sat Dec  5 12:00:00 2026", Date.UTC(2026, 11, 5, 11, 59, 0))).toBe(60_000);
   });
 
-  it("oracle: enqueueRehostSyncStmt collapses dirty_refs_json containing non-string elements to [\"*\"]", () => {
+  it('oracle: enqueueRehostSyncStmt collapses dirty_refs_json containing non-string elements to ["*"]', () => {
     const stmt = enqueueRehostSyncStmt({
       repo: "developing-today/code",
       dirtyRefs: ["refs/heads/main"],

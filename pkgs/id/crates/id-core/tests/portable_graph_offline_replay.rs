@@ -68,7 +68,7 @@ fn inventory_rejects_dangling_links_and_unresolved_property_subjects() {
     objs.insert(link_id, dangling_link);
     assert!(inventory(&objs).is_err());
 
-    let dangling_prop = property(&missing_id, "status", json!("draft")).unwrap();
+    let dangling_prop = property(&missing_id, "status", &json!("draft")).unwrap();
     let prop_id = validate(&dangling_prop).unwrap();
     let mut objs2 = Objects::new();
     objs2.insert(f1_id, f1);
@@ -160,7 +160,7 @@ fn header_selects_v1_vs_v2_magic_and_enforces_full_pack_limit() {
     assert!(v1_hdr.starts_with(MAGIC));
 
     // Adding a property upgrades the pack signature to MAGIC_V2.
-    let prop = property(&f1_id, "reviewed", json!(true)).unwrap();
+    let prop = property(&f1_id, "reviewed", &json!(true)).unwrap();
     let prop_id = validate(&prop).unwrap();
     v1_objs.insert(prop_id, prop);
     let v2_hdr = header(&v1_objs, true).unwrap();
@@ -180,14 +180,14 @@ fn header_selects_v1_vs_v2_magic_and_enforces_full_pack_limit() {
 fn property_value_bounds_reject_unsafe_integers_and_oversized_strings() {
     let subject = cid(b"subject");
 
-    assert!(property(&subject, "flag", json!(false)).is_ok());
-    assert!(property(&subject, "safe_pos", json!((1_i64 << 53) - 1)).is_ok());
-    assert!(property(&subject, "safe_neg", json!(-((1_i64 << 53) - 1))).is_ok());
-    assert!(property(&subject, "max_str", json!("a".repeat(4096))).is_ok());
+    assert!(property(&subject, "flag", &json!(false)).is_ok());
+    assert!(property(&subject, "safe_pos", &json!((1_i64 << 53) - 1)).is_ok());
+    assert!(property(&subject, "safe_neg", &json!(-((1_i64 << 53) - 1))).is_ok());
+    assert!(property(&subject, "max_str", &json!("a".repeat(4096))).is_ok());
 
     // Unsafe integer (>= 2^53), oversized string (> 4096), and non-scalar values fail.
-    assert!(property(&subject, "unsafe_int", json!(1_i64 << 53)).is_err());
-    assert!(property(&subject, "too_long", json!("a".repeat(4097))).is_err());
-    assert!(property(&subject, "nested", json!({"k": "v"})).is_err());
-    assert!(property(&subject, "arr", json!([1, 2])).is_err());
+    assert!(property(&subject, "unsafe_int", &json!(1_i64 << 53)).is_err());
+    assert!(property(&subject, "too_long", &json!("a".repeat(4097))).is_err());
+    assert!(property(&subject, "nested", &json!({"k": "v"})).is_err());
+    assert!(property(&subject, "arr", &json!([1, 2])).is_err());
 }

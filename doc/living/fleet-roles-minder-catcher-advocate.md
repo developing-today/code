@@ -93,5 +93,7 @@ Drew's rulings as recorded:
   dropped-thread catcher, per that entry), P2.2 (decisions-page flow-back
   runs through the dropped-thread catcher)
 - Tracking epic: developing-today/code#8805
-- Design artifact: the cron bodies themselves (fleet-minder,
-  dropped-thread-catcher, builders-advocate)
+- Design artifact: the cron bodies themselves (`fleet-minder`,
+  `dropped-thread-catcher`, `builders-advocate`); central fleet
+  schedule inventory in
+  [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md)

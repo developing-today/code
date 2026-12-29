@@ -42,12 +42,12 @@ Pure-Roc 8-platform **Riichi Mahjong** (`kind = "roc-world"`, route `/riichi-mah
 
 ## Architecture (8-file layout)
 
-- `app.toml` — manifest (`id = "riichi-mahjong"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "tabletop", "multiplayer"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, route `/riichi-mahjong`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/riichi-mahjong-web.wasm"`, `purity = "pure"`, `permissions = []`) declaring all 8 supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
+- `app.toml` — manifest (`id = "riichi-mahjong"`, `name = "Riichi Mahjong"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "tabletop", "multiplayer"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, route `/riichi-mahjong`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/riichi-mahjong-web.wasm"`, `purity = "pure"`, `permissions = []`) declaring all 8 supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
 - `game/main.roc` — pure package declaring `id-hash` and `id-rng`
-- `game/Game.roc` — game state, Riichi rules, SHA-256 wall commit, AI, Shanghai mode, views, JSON records, `wants = |_m| "{}"`, `RM1` snapshots, and 48 `expect` tests
-- `program/main.roc` — `roc-world` entrypoint
+- `game/Game.roc` — game state, Riichi rules, SHA-256 wall commit, AI, Shanghai mode, views, JSON records, `wants = |_m| "{}"` (`game/Game.roc:2349`), `RM1` snapshots, and 48 `expect` tests
+- `program/main.roc` & `program/build.sh` — `roc-world` entrypoint and build script
 - `web/main.roc` & `web/build.sh` — `roc-web-wasm` entrypoint and build script
-- `stdio/main.roc` — `roc-stdio` entrypoint (with `"records"` JSON toggle)
+- `stdio/main.roc` & `stdio/build.sh` — `roc-stdio` entrypoint (with `"records"` JSON toggle) and build script
 - `README.md` — this guide
 
 ## Verification
@@ -64,3 +64,14 @@ python3 pkgs/id/scripts/roc_app_census.py --check --app riichi-mahjong
 ## Solo play (2026-12-24)
 
 `cpu` plays East (own hand + public info only), `hint` advises East privately; both are capped at 6 per round/board and cost score (hint -25, cpu -50), so cpu cannot auto-solve Shanghai. A match is 4 rounds: goal is to lead on points after round 4 (grade S/A/B/C/D); AI declares riichi when tenpai, rons East's discard when in riichi (any AI from round 3), and the danger line names riichi seats and genbutsu-safe tiles. `next`/`rematch` only works after round over (no mid-round redeal farming); after round 4 it starts a new match with points reset and the win record kept. `reset`/`seed` likewise keep the record and tape. Every view declares a verbatim `Buttons:` row whose labels are exactly typed commands (e.g. `Buttons: discard 14 | riichi | hint | cpu | hand | help`), driving the default-controls deck, text box, and Quake terminal alike.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program`, 8-field record at `game/Game.roc:125`) targeting the Wasm32 8-callback Plaza guest ABI v1 (`plaza_*`, `plaza_abi_version() -> 1`) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`Game.program`, `wasm_bundle = "web/riichi-mahjong-web.wasm"`) targeting the browser Wasm32 ABI v1 (`web_*`, `web_abi_version() -> 1`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`Game.stdio_program` at `game/Game.roc:132`) targeting the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Build wrappers**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each enforce a zero-argument `exit 2` guard and delegate to `pkgs/id/scripts/build-midway.sh`.
+- **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+  - `purity = "pure"`, `permissions = []`.
+  - `wants` (`game/Game.roc:2348-2349`) returns `"{}"` unconditionally (`wants = |_m| "{}"`), matching `purity = "pure"` and `permissions = []` with zero live subscriptions or requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).

@@ -11,7 +11,9 @@ use super::*;
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormSurface {
+    /// Surface version; only version 1 is accepted.
     pub version: u8,
+    /// Identifier of this form definition, correlated with its results.
     pub form_id: String,
     /// Monotonic revision of this form definition. The host-issued
     /// presentation token pins the exact revision accepted by a result.
@@ -23,12 +25,15 @@ pub struct FormSurface {
     /// require it on deferred submissions to reject stale widget callbacks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub presentation_token: Option<String>,
+    /// The form's display title.
     pub title: String,
+    /// The fields the form asks the guest to fill in.
     pub fields: Vec<FormField>,
     /// Equality branches for fields that are visible only after an earlier
     /// answer matches. Empty for forms without branching.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub branches: Vec<FormBranch>,
+    /// The submit and cancel actions offered with the form.
     pub actions: Vec<FormAction>,
 }
 
@@ -40,8 +45,11 @@ const fn initial_form_revision() -> u32 {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormBranch {
+    /// The field whose visibility this branch controls.
     pub field_id: String,
+    /// The earlier field whose answer controls the branch.
     pub depends_on: String,
+    /// The answer value that makes the controlled field visible.
     pub equals: Value,
 }
 
@@ -52,39 +60,60 @@ pub enum FormField {
     /// Free text; requires a device manifest with `input.text_entry` other
     /// than `"none"`.
     Text {
+        /// Identifier of the field, naming its value in a result.
         id: String,
+        /// Human-readable label shown beside the field.
         label: String,
+        /// Whether an answer is required before the form may submit.
         required: bool,
+        /// Maximum length of the answer text, in graphemes.
         max_length: u16,
     },
     /// A closed list of labels; requires at least one trusted selectable
     /// control (keys, encoder, or pointer).
     Choice {
+        /// Identifier of the field, naming its value in a result.
         id: String,
+        /// Human-readable label shown beside the field.
         label: String,
+        /// Whether an answer is required before the form may submit.
         required: bool,
+        /// The labels the guest may choose from.
         options: Vec<String>,
     },
     /// An integer range; requires text entry or a trusted selectable control.
     Number {
+        /// Identifier of the field, naming its value in a result.
         id: String,
+        /// Human-readable label shown beside the field.
         label: String,
+        /// Whether an answer is required before the form may submit.
         required: bool,
+        /// Smallest accepted value.
         min: i64,
+        /// Largest accepted value.
         max: i64,
     },
     /// An ISO-8601 calendar date; requires text entry in this v1 surface.
     Date {
+        /// Identifier of the field, naming its value in a result.
         id: String,
+        /// Human-readable label shown beside the field.
         label: String,
+        /// Whether an answer is required before the form may submit.
         required: bool,
+        /// Earliest accepted date, as an ISO-8601 calendar date.
         min: Option<String>,
+        /// Latest accepted date, as an ISO-8601 calendar date.
         max: Option<String>,
     },
     /// A yes/no confirmation; requires a trusted selectable control.
     Confirm {
+        /// Identifier of the field, naming its value in a result.
         id: String,
+        /// Human-readable label shown beside the field.
         label: String,
+        /// Whether an answer is required before the form may submit.
         required: bool,
     },
 }
@@ -93,7 +122,9 @@ pub enum FormField {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormAction {
+    /// Identifier of the action, naming the chosen action in a result.
     pub id: String,
+    /// Human-readable label shown for the action.
     pub label: String,
     /// What submitting this action means. Missing values default to `submit`.
     #[serde(default)]
@@ -116,11 +147,14 @@ pub enum FormActionKind {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormResult {
+    /// Identifier of the form this result answers.
     pub form_id: String,
     /// Host-generated token returned by the matching `form.present` request.
     /// This token pins the submitted answer to the exact form revision.
     pub presentation_token: String,
+    /// Identifier of the action the guest chose.
     pub action: String,
+    /// The submitted field values, keyed by field identifier.
     pub values: serde_json::Map<String, Value>,
 }
 

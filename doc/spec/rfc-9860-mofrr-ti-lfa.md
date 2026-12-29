@@ -24,11 +24,11 @@ RFC 9860 integrates Topology Independent Loop-Free Alternate (TI-LFA, [RFC 9855]
 
 Given a TI-LFA repair segment list `(NodeSID(A), AdjSID(A-B))`, where node `A` is in P-space and node `B` is in Q-space (Section 3.2):
 
-| TI-LFA Repair Element | IGP LSDB Lookup | PIM Join Attribute | Attribute Type | Role in Hop-by-Hop Join Forwarding |
-| --- | --- | --- | --- | --- |
-| `NodeSID(A)` (SR-MPLS Node SID / SRv6 End SID) | Node IP address `IP-a` of P-node `A` | RPF Vector Attribute ([RFC 5496](https://www.rfc-editor.org/info/rfc5496)) | Type `0` | Guides PIM Join hop by hop via unicast routing until reaching node `A`, which strips it. |
-| `AdjSID(A-B)` (SR-MPLS Adj SID / SRv6 End.X SID) | Local endpoint `IP-La` and peer endpoint `IP-Lb` | Explicit RPF Vector Attribute ([RFC 7891](https://www.rfc-editor.org/info/rfc7891)) | Type `4` | At node `A`, selects incoming interface and upstream neighbor `IP-Lb` toward node `B`, which strips it. |
-| Remote PQ node (`A` in both P-space and Q-space) | Node IP address `IP-a` of PQ-node `A` | Single RPF Vector Attribute | Type `0` | Simplified single-vector path; once stripped at `A`, normal RPF toward the source resumes. |
+| TI-LFA Repair Element                            | IGP LSDB Lookup                                  | PIM Join Attribute                                                                  | Attribute Type | Role in Hop-by-Hop Join Forwarding                                                                      |
+| ------------------------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------- |
+| `NodeSID(A)` (SR-MPLS Node SID / SRv6 End SID)   | Node IP address `IP-a` of P-node `A`             | RPF Vector Attribute ([RFC 5496](https://www.rfc-editor.org/info/rfc5496))          | Type `0`       | Guides PIM Join hop by hop via unicast routing until reaching node `A`, which strips it.                |
+| `AdjSID(A-B)` (SR-MPLS Adj SID / SRv6 End.X SID) | Local endpoint `IP-La` and peer endpoint `IP-Lb` | Explicit RPF Vector Attribute ([RFC 7891](https://www.rfc-editor.org/info/rfc7891)) | Type `4`       | At node `A`, selects incoming interface and upstream neighbor `IP-Lb` toward node `B`, which strips it. |
+| Remote PQ node (`A` in both P-space and Q-space) | Node IP address `IP-a` of PQ-node `A`            | Single RPF Vector Attribute                                                         | Type `0`       | Simplified single-vector path; once stripped at `A`, normal RPF toward the source resumes.              |
 
 ### Forwarding Procedure (Section 3.2 and Section 4)
 

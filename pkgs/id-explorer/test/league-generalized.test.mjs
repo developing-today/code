@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { performance } from "node:perf_hooks";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { catalogDb } from "./catalog-db.mjs";
 import {
@@ -66,11 +67,11 @@ const proofEnv = {
   RUN_VALIDATORS: new Proxy({}, { get: () => release }),
   verifyRunReceipt: async (_, signature) => signature === "fixture",
 };
-function receiptFor(row) {
+function receiptFor(row, extra = {}) {
   const claims = {
     format: "id.run.receipt/v1", issuer: proofEnv.RUN_ISSUER, mode: "replay",
     appId: row.app_id, playerId: row.owner, runId: row.run_id, score: row.score,
-    settingsHash: row.settings_hash, finalStateHash: row.final_state_hash, ...release,
+    settingsHash: row.settings_hash, finalStateHash: row.final_state_hash, ...release, ...extra,
   };
   return { receipt: { ...claims, resultId: sha256HexSync(canonicalRunJson(claims)), signature: "fixture" } };
 }
@@ -339,19 +340,24 @@ test("PBT oracle: cohort isolation across 240 randomized writes and 64-hex setti
   await ask(players[0], { action: "score", score: 500 }, "game=euchre-table&difficulty=1");
   await ask(players[1], { action: "score", score: 250 }, "game=euchre-table&difficulty=2");
   await ask(players[2], { action: "score", score: 900 }, "game=euchre-table&difficulty=3");
-  const legMidDef = await ask(null, undefined, "scope=euchre-table&cohort=default");
+  const legMidDefHidden = await ask(null, undefined, "scope=euchre-table&cohort=default");
+  assert.deepEqual(legMidDefHidden.selfReportedRows, []);
+  assert.equal(legMidDefHidden.selfReportedAvailable, true);
+  const legMidDef = await ask(null, undefined, "scope=euchre-table&cohort=default&includeSelfReported=1");
   assert.deepEqual(legMidDef.selfReportedRows.map(r => [r.playerId, r.score]), [[players[1].id, 250]]);
   await ask(players[0], { action: "score", score: 300 }, "game=pacifism&difficulty=21");
-  assert.deepEqual((await ask(null, undefined, "scope=pacifism&cohort=default")).selfReportedRows, []);
-  assert.deepEqual((await ask(null, undefined, "scope=pacifism&cohort=21")).selfReportedRows.map(r => r.score), [300]);
+  assert.deepEqual((await ask(null, undefined, "scope=pacifism&cohort=default&includeSelfReported=1")).selfReportedRows, []);
+  assert.deepEqual((await ask(null, undefined, "scope=pacifism&cohort=21")).selfReportedRows, []);
+  assert.deepEqual((await ask(null, undefined, "scope=pacifism&cohort=21&includeSelfReported=1")).selfReportedRows.map(r => r.score), [300]);
   await ask(players[0], { action: "result", score: 120, frames: 300, control: "touch" }, "game=wake-rush&difficulty=0&stage=0&lap=0&control=all&sort=best");
   await ask(players[1], { action: "result", score: 950, frames: 300, control: "touch" }, "game=wake-rush&difficulty=0&stage=1&lap=0&control=all&sort=best");
   await ask(players[2], { action: "result", score: 777, frames: 300, control: "touch" }, "game=wake-rush&difficulty=2&stage=0&lap=0&control=all&sort=best");
-  assert.deepEqual((await ask(null, undefined, "scope=wake-rush&cohort=default")).selfReportedRows.map(r => [r.playerId, r.score]), [[players[0].id, 120]]);
-  assert.deepEqual((await ask(null, undefined, "scope=wake-rush&cohort=0")).selfReportedRows.map(r => [r.playerId, r.score]), [[players[0].id, 120]]);
-  assert.deepEqual((await ask(null, undefined, "scope=wake-rush&cohort=0:1:0")).selfReportedRows.map(r => [r.playerId, r.score]), [[players[1].id, 950]]);
-  assert.deepEqual((await ask(null, undefined, "scope=wake-rush&cohort=2")).selfReportedRows.map(r => [r.playerId, r.score]), [[players[2].id, 777]]);
-  assert.equal((await ask(null, undefined, "scope=wake-rush&cohort=all")).selfReportedRows.length, 3);
+  assert.deepEqual((await ask(null, undefined, "scope=wake-rush&cohort=default")).selfReportedRows, []);
+  assert.deepEqual((await ask(null, undefined, "scope=wake-rush&cohort=default&includeSelfReported=1")).selfReportedRows.map(r => [r.playerId, r.score]), [[players[0].id, 120]]);
+  assert.deepEqual((await ask(null, undefined, "scope=wake-rush&cohort=0&includeSelfReported=1")).selfReportedRows.map(r => [r.playerId, r.score]), [[players[0].id, 120]]);
+  assert.deepEqual((await ask(null, undefined, "scope=wake-rush&cohort=0:1:0&includeSelfReported=1")).selfReportedRows.map(r => [r.playerId, r.score]), [[players[1].id, 950]]);
+  assert.deepEqual((await ask(null, undefined, "scope=wake-rush&cohort=2&includeSelfReported=1")).selfReportedRows.map(r => [r.playerId, r.score]), [[players[2].id, 777]]);
+  assert.equal((await ask(null, undefined, "scope=wake-rush&cohort=all&includeSelfReported=1")).selfReportedRows.length, 3);
 });
 
 test("PBT oracle (S13.11): independent reference oracle + commutativity/associativity/idempotence + tie-breaks & validation", () => {
@@ -533,13 +539,18 @@ test("PBT oracle: trust ordering and spoofing rejection across 220 random score 
   assert.ok(def.rows.every(r => r.trust === "verified" && !r.nextTickAssisted && !r.offline));
   if (maxVerified >= 0) assert.equal(def.rows[0].score, maxVerified);
   assert.equal(def.offlineRows.length, 0);
-  assert.ok(def.selfReportedRows.every(r => r.trust === "self_reported" && !r.nextTickAssisted));
+  assert.equal(def.selfReportedRows.length, 0);
+  assert.equal(def.selfReportedAvailable, true);
   assert.ok(def.stepAssistedRows.every(r => !r.offline && r.nextTickAssisted === true && r.badge === "step-assisted"));
+
+  const withSelf = await ask(null, undefined, "scope=shogi&includeSelfReported=1");
+  checkOraRankTrust(withSelf, { includeOffline: false });
+  assert.ok(withSelf.selfReportedRows.every(r => r.trust === "self_reported" && !r.nextTickAssisted));
 
   // trust=all orders verified ahead of huge self-reported claims and never duplicates offline+step rows.
   const all = await ask(null, undefined, "scope=shogi&trust=all&includeOffline=true");
   checkOraRankTrust(all, { includeOffline: true });
-  if (def.rows.length > 0 && def.selfReportedRows.length > 0) {
+  if (def.rows.length > 0 && withSelf.selfReportedRows.length > 0) {
     assert.equal(all.rows[0].trust, "verified");
   }
 });
@@ -633,7 +644,10 @@ test("MBT oracle: lifecycle state machine with permanent withdrawal watermarks",
       ref.follows.get(p.id).clear();
       for (const s of ref.follows.values()) s.delete(p.id);
     } else {
-      const res = await ask(null, undefined, "scope=bricks&includeOffline=true");
+      const defRes = await ask(null, undefined, "scope=bricks&includeOffline=true");
+      assert.deepEqual(defRes.selfReportedRows, []);
+      assert.equal(defRes.selfReportedAvailable, true);
+      const res = await ask(null, undefined, "scope=bricks&includeOffline=true&includeSelfReported=1");
       checkOraRankTrust(res, { includeOffline: true });
       const verMap = new Map();
       for (const r of ref.verifiedRuns) {
@@ -725,10 +739,13 @@ test("D1 runs_public oracle: kills M1/M14/M10c/M17/M25, enforces privacy/friends
   assert.equal(def.rows.some(r => r.runId === "run_settings_chg"), false);
   assert.equal(def.rows.some(r => r.runId === "run_restarted_1"), false);
   assert.equal(def.rows.some(r => r.runId === "run_active_1"), false);
-  assert.equal(def.selfReportedRows.some(r => r.runId === "run_active_1"), false);
+  assert.deepEqual(def.selfReportedRows, []);
+  assert.equal(def.selfReportedAvailable, true);
   assert.equal(def.stepAssistedRows.some(r => r.runId === "run_active_1"), false);
-  assert.equal(def.selfReportedRows.some(r => r.runId === "run_preverify_1"), true);
-  assert.equal(def.selfReportedRows.some(r => r.runId === "run_starter_404"), true);
+  const defSelf = await ask(null, undefined, "scope=rhythm-lanes&includeSelfReported=1");
+  assert.equal(defSelf.selfReportedRows.some(r => r.runId === "run_active_1"), false);
+  assert.equal(defSelf.selfReportedRows.some(r => r.runId === "run_preverify_1"), true);
+  assert.equal(defSelf.selfReportedRows.some(r => r.runId === "run_starter_404"), true);
   assert.equal(def.stepAssistedRows[0].badge, "step-assisted");
   assert.equal(def.offlineRows.length, 0);
 
@@ -871,8 +888,11 @@ test("R2 remediation oracle: VETO-1 D1 outage 503, VETO-2/HIGH-1 mode x trust & 
   const h2Env = { GRAPH: { prepare: sql => ({ bind(...a) { return { async all() { return { results: h2Db.prepare(sql).all(...a) }; } }; }, async all() { return { results: h2Db.prepare(sql).all() }; } }) } };
   const h2Def = await read(leagueResponse(new Request(endpoint + "scope=checkers"), storage, null, () => true, h2Env), 200);
   assert.deepEqual(h2Def.rows, []);
-  assert.deepEqual(h2Def.selfReportedRows.map(r => r.runId), ["r_null_nt"]);
+  assert.deepEqual(h2Def.selfReportedRows, []);
+  assert.equal(h2Def.selfReportedAvailable, true);
   assert.deepEqual(h2Def.offlineRows, []);
+  const h2DefSelf = await read(leagueResponse(new Request(endpoint + "scope=checkers&includeSelfReported=1"), storage, null, () => true, h2Env), 200);
+  assert.deepEqual(h2DefSelf.selfReportedRows.map(r => r.runId), ["r_null_nt"]);
   const h2Res = await read(leagueResponse(new Request(endpoint + "scope=checkers&trust=all&includeOffline=true"), storage, null, () => true, h2Env), 200);
   assert.equal(h2Res.rows.some(r => r.trust === "verified"), false);
   assert.deepEqual(h2Res.rows.map(r => [r.runId, r.trust]), [
@@ -946,7 +966,11 @@ test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row & 2000
   const p1 = actor(1);
   await ask(p1, profile("Flagship"), "scope=shogi");
   for (const app of flagship) {
-    const post = await ask(p1, { action: "score", score: 123, metric: "points", cohort: "season-1" }, `scope=${app}&cohort=season-1`);
+    const postHidden = await ask(p1, { action: "score", score: 123, metric: "points", cohort: "season-1" }, `scope=${app}&cohort=season-1`);
+    assert.equal(postHidden.disabled, false);
+    assert.equal(postHidden.selfReportedAvailable, true);
+    assert.deepEqual(postHidden.selfReportedRows, []);
+    const post = await ask(null, undefined, `scope=${app}&cohort=season-1&includeSelfReported=1`);
     assert.equal(post.disabled, false);
     assert.equal(post.selfReportedRows[0].score, 123);
     assert.equal(post.selfReportedRows[0].metric, "points");
@@ -1037,7 +1061,7 @@ test("workerd oracle: Miniflare serves legacy + generalized id.leaderboard/v1 + 
   const require = createRequire(import.meta.url);
   const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
   const { outputFiles } = await build({
-    entryPoints: ["src/public.ts"], format: "esm", bundle: true,
+    entryPoints: [fileURLToPath(new URL("../src/public.ts", import.meta.url))], format: "esm", bundle: true,
     write: false, external: ["cloudflare:*", "node:*"],
   });
   const options = {
@@ -1233,7 +1257,10 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
       }),
     },
   };
-  const corruptRes = await read(leagueResponse(new Request(endpoint + "scope=checkers"), storage, null, () => true, corruptEnv), 200);
+  const corruptDef = await read(leagueResponse(new Request(endpoint + "scope=checkers"), storage, null, () => true, corruptEnv), 200);
+  assert.deepEqual(corruptDef.selfReportedRows, []);
+  assert.equal(corruptDef.selfReportedAvailable, true);
+  const corruptRes = await read(leagueResponse(new Request(endpoint + "scope=checkers&includeSelfReported=1"), storage, null, () => true, corruptEnv), 200);
   assert.equal(corruptRes.selfReportedRows[0].metric, null);
   assert.equal("runId" in corruptRes.selfReportedRows[0], false);
   assert.equal(corruptRes.selfReportedRows[1].metric, "points");
@@ -2214,4 +2241,65 @@ test("R5-M7 oracle: wake_verified is indexed in generalizedStandings for wake-ru
   const afterModAll = await ask(arcadeVerified, undefined, "scope=wake-rush&trust=verified&cohort=all&aroundViewer=1");
   assert.equal(afterModAll.totalPlayers, 4);
   assert.equal(afterModAll.viewerRank, null);
+});
+
+test("Bricks rank oracle: policy and settings separate signed scores before shard ranking", () => {
+  const entry = (i,score,scoringPolicy,settingsHash="a".repeat(64)) => ({
+    scope:"bricks", playerId:actor(i).id, score, trust:"verified", runId:"bricks-"+i+"-"+score, updatedAt:10,
+    receipt:{ appId:"bricks", buildSha256:"b".repeat(64), settingsHash, scoringPolicy },
+  });
+  const rows=[
+    entry(1,80,"bricks-combo-v2"),entry(2,80,"bricks-combo-v2"),entry(3,70,"bricks-classic-v1"),
+    entry(1,60,undefined),entry(4,55,"bricks-combo-v2","c".repeat(64)),entry(5,45,"bricks-combo-v2"),
+  ];
+  for (const shards of [[rows],[rows.slice(3),rows.slice(0,3)]]) {
+    const ranked=mergeShardStandings(shards);
+    assert.deepEqual(ranked.map(r=>[r.score,r.rank]),[[80,1],[80,1],[70,1],[60,1],[55,1],[45,3]]);
+    const live={...entry(6,50,"bricks-combo-v2"),trust:"audited"};
+    const byScore=mergeShardStandings([...shards,[live]]).sort((a,b)=>b.score-a.score);
+    assert.deepEqual(byScore.map(r=>r.rank),[1,1,1,1,1,3,4]);
+  }
+});
+
+test("Pacifism ruleset membership is scoped before verified rank, pagination and legacy tiers", async t => {
+  const { ask, d1 } = harness(t);
+  function finished(n, run_id, score, walls, mode = "pacifism") {
+    const row = d1.insertRun({ owner:actor(n).id, run_id, score, app_id:"pacifism",
+      settings_hash:(walls === "safe" ? "d" : "b").repeat(64) });
+    d1.insertRun({ ...row, header_json:JSON.stringify({ scoreProof:receiptFor(row,{
+      gameMode:mode, settings:{ walls, curve:"ramp-v1" },
+    }) }) });
+  }
+  finished(1,"run_pac_classic_1",400,"classic");
+  finished(1,"run_pac_safe_1",900,"safe");
+  finished(2,"run_pac_classic_2",500,"classic");
+  finished(3,"run_pac_safe_3",1000,"safe");
+  finished(4,"run_pac_shepard_4",1500,"classic","shepard");
+  // An unclassified D1 history row must not be guessed into a ruleset.
+  d1.insertRun({ owner:actor(5).id, run_id:"run_pac_missing_5", score:2000, app_id:"pacifism", trust:"self_reported" });
+  await ask(actor(6), profile("Mode pilot"), "game=pacifism&difficulty=21");
+  await ask(actor(6), {action:"score",score:300}, "game=pacifism&difficulty=21");
+  await ask(actor(6), {action:"score",score:850}, "game=pacifism&difficulty=22");
+  const strict = mode => "scope=pacifism&trust=verified&aroundViewer=1&ruleset="+mode+"&limit=1";
+  const classic = await ask(actor(1), undefined, strict(21));
+  assert.equal(classic.ruleset,21);
+  assert.equal(classic.totalPlayers,2);
+  assert.equal(classic.viewerRank.rank,2);
+  assert.deepEqual(classic.rows.map(r=>r.score),[500]);
+  assert.deepEqual(classic.viewerWindow.map(r=>r.score),[500,400]);
+  assert.deepEqual((await ask(actor(1),undefined,strict(21)+"&offset="+classic.nextCursor)).rows.map(r=>r.score),[400]);
+  const safe = await ask(actor(1), undefined, strict(22));
+  assert.equal(safe.totalPlayers,2);
+  assert.equal(safe.viewerRank.rank,2);
+  assert.deepEqual(safe.viewerWindow.map(r=>r.score),[1000,900]);
+  assert.deepEqual((await ask(null,undefined,"scope=pacifism&ruleset=21&trust=all")).selfReportedRows.map(r=>r.score),[300]);
+  assert.deepEqual((await ask(null,undefined,"scope=pacifism&ruleset=22&trust=all")).selfReportedRows.map(r=>r.score),[850]);
+  assert.deepEqual((await ask(null,undefined,"scope=pacifism&ruleset=25&trust=verified")).rows.map(r=>r.score),[1500]);
+  const all = await ask(null,undefined,"scope=pacifism&cohort=all&trust=all");
+  assert.ok(all.rows.some(r=>r.score===1500));
+  assert.ok(all.selfReportedRows.some(r=>r.score===2000));
+  await ask(null,undefined,"scope=bricks&ruleset=21",400);
+  await ask(null,undefined,"scope=pacifism&ruleset=29",400);
+  await ask(null,undefined,"scope=pacifism&cohort=22&ruleset=21",400);
+  await ask(actor(1),{action:"score",score:9000},"scope=pacifism&ruleset=21",400);
 });

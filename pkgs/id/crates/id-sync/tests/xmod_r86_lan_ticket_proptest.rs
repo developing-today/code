@@ -49,7 +49,10 @@ fn make_payload(
         instance_id,
         hosting_shape: "friend_ticket".to_owned(),
         home_relay_urls: vec!["https://relay.example:3340".to_owned()],
-        lan_addrs: vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50)), 4433)],
+        lan_addrs: vec![SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50)),
+            4433,
+        )],
         facts_hash: [0x42; 32],
         path_status,
         issued_at_ms,

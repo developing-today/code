@@ -2,18 +2,18 @@
 
 - **Batch**: `21513-b703` (`offset-producer-seat`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: [RFC 9824](https://www.rfc-editor.org/info/rfc9824/) -- *Compact Denial of Existence in DNSSEC* (Proposed Standard, September 2025, IETF DNSOP WG; S. Huque, C. Elmerot, O. Gudmundsson; DOI `10.17487/RFC9824`; updates RFC 4034 Section 4.1.2 and RFC 4035 Section 2.3)
+- **Primary Source**: [RFC 9824](https://www.rfc-editor.org/info/rfc9824/) -- _Compact Denial of Existence in DNSSEC_ (Proposed Standard, September 2025, IETF DNSOP WG; S. Huque, C. Elmerot, O. Gudmundsson; DOI `10.17487/RFC9824`; updates RFC 4034 Section 4.1.2 and RFC 4035 Section 2.3)
 
 ## 1. Mechanism and Protocol Constants (A931)
 
 RFC 9824 standardizes an online-signing DNSSEC technique that proves nonexistence using a single minimally covering NSEC (or NSEC3) record in a NODATA-shaped response (`NOERROR`, empty Answer section), shrinking response size, cutting online signing overhead, and preventing zone enumeration.
 
-| Parameter / Code Point | Value | Normative Rule |
-| --- | --- | --- |
-| Meta-TYPE `NXNAME` | RR Type `128` | Appears in NSEC/NSEC3 Type Bit Maps to mark nonexistent owner names |
-| EDNS0 Header Flag `CO` | Bit `1` (*Compact Answers OK*) | Signals resolver support for `RCODE=NXDOMAIN` + `NXNAME` restoration |
-| Extended DNS Error (EDE) | Code `30` (`Invalid Query Type`, RFC 8914) | Optional EDE paired with `FORMERR` on explicit `QTYPE=NXNAME` queries |
-| NSEC3 Compact Parameters | `1 0 0 -` (SHA-1, 0 opt-out, 0 extra iter, empty salt) | Next Hashed Owner Name = binary hash + 1 |
+| Parameter / Code Point   | Value                                                  | Normative Rule                                                        |
+| ------------------------ | ------------------------------------------------------ | --------------------------------------------------------------------- |
+| Meta-TYPE `NXNAME`       | RR Type `128`                                          | Appears in NSEC/NSEC3 Type Bit Maps to mark nonexistent owner names   |
+| EDNS0 Header Flag `CO`   | Bit `1` (_Compact Answers OK_)                         | Signals resolver support for `RCODE=NXDOMAIN` + `NXNAME` restoration  |
+| Extended DNS Error (EDE) | Code `30` (`Invalid Query Type`, RFC 8914)             | Optional EDE paired with `FORMERR` on explicit `QTYPE=NXNAME` queries |
+| NSEC3 Compact Parameters | `1 0 0 -` (SHA-1, 0 opt-out, 0 extra iter, empty salt) | Next Hashed Owner Name = binary hash + 1                              |
 
 ## 2. Authoritative Synthesis Rules (A932)
 

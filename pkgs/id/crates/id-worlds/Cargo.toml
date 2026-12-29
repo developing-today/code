@@ -106,7 +106,7 @@ reqwest = { version = "0.13", default-features = false, features = [
   "rustls",
   "stream",
 ] }
-russh = { version = "=0.66.1", optional = true }
+russh = { version = "=0.66.2", optional = true }
 # TLS for `wss://` in the outbound WebSocket executor (#21547), with the
 # ring provider and WebPKI roots as the facade's libsql transport uses.
 # All three are already in the lock.

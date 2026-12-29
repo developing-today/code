@@ -14,7 +14,18 @@ Multi-platform Roc IRC / ID Chat app (`roc-world`, `roc-web-wasm`, `roc-stdio`, 
 
 `app.toml` declares app ID `irc` (`name = "Chat"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/irc` (`mode = "adapter"`, `wasm_bundle = "web/irc-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["chat.say", "chat.history", "players", "layout.self"]`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
-`core/App.roc` emits the `wants` envelope `{"v":1,"subscribe":["players","chat.history"],"requests":[]}` and carries 6 inline `expect` checks. Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), and `web/` (`main.roc`, `build.sh`).
+`core/App.roc:750` emits the `wants` envelope `{"v":1,"subscribe":["players","chat.history"],"requests":[]}` and carries 13 inline `expect` checks (per the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), `"players"` parses as `Subscription::Players`, whereas `"chat.history"` is defined as a Request capability and parses as `Subscription::Unknown("chat.history")` in `subscribe`; `"chat.say"` and `"layout.self"` are declared in `app.toml` `permissions` but not currently emitted in `wants`). Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), and `web/` (`main.roc`, `build.sh`).
+
+## Build & Test
+
+Run from the repository root inside the pinned `pkgs/id` Nix shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/irc/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/irc/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/irc/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/irc/stdio/build.sh
+```
 
 ## Reference bridge core
 
@@ -36,3 +47,16 @@ The external-network half lives in the `id-bridge-irc` crate (#18845 slice 3). A
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+
+## Scheduled CI & Fleet Registry
+
+Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `10`–`360` min).
+
+- Opt-in challenge mode (`challenge`, `answer <n>` or bare `1`–`4`, `hint` −25 once/round, `next`, `challenge off`/`quit`): 6 escalating IRC protocol rounds derived from the app's own logic (default port 6667, `/join` unread clearing, `/msg` vs `/say`, `/nick` + `/me` action, `supersede` refusal, reply-target checks), 3 lives, streak scoring, win at ≥4/6 with an S/A/B/C grade, DANGER on the last life, and `next` banking the score into a harder run (fewer lives, rotated choices, scaled points). HUD plus `[Challenge] [Answer 1]…[Answer 4] [Hint] [Next] [Help]` buttons/actions in the view; chat behaviour is untouched while the game is off, and legacy snapshots restore with the game off.
+
+## Offline preview
+
+Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without live subscriptions or requests. Try `/say hello` as participant 1. Offline snapshots carry `"local_only":true` alongside the usual saved data. Ordinary launches and older saves keep their live subscriptions.

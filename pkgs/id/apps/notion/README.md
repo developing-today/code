@@ -19,7 +19,7 @@ Type `challenge` (or press `[Challenge]` in the idle view; JSON: `{"kind":"chall
 
 ## Platforms and build
 
-`app.toml` (`id = "notion"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "collaboration"]`, web route `/notion`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["notes", "layout.self"]`, and `wasm_bundle = "web/notion-web.wasm"`. In `core/App.roc`, `wants` subscribes to `["notes"]` (`{"v":1,"subscribe":["notes"],"requests":[]}`, without emitting runtime `layout.self` requests) and defines 9 `expect` checks.
+`app.toml` (`id = "notion"`, `name = "Notion Workspace"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "collaboration"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/notion`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["notes", "layout.self"]`, and `wasm_bundle = "web/notion-web.wasm"`. In `core/App.roc:778`, `wants` subscribes to `["notes"]` (`{"v":1,"subscribe":["notes"],"requests":[]}`, without emitting runtime `layout.self` requests) and defines 9 `expect` checks.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -29,3 +29,9 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Even-numbered challenge levels open with questions on first-page IDs and unknown block kinds.
+
+## Offline preview
+
+Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without live subscriptions or requests. Try `page Spec` as participant 1. Offline snapshots carry `"local_only":true` alongside the usual saved data. Ordinary launches and older saves keep their live subscriptions.

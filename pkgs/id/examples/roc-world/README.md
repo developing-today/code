@@ -240,8 +240,8 @@ length up to `MAX_PAYLOAD` = 1 MiB, 1-byte opcode `1..8` covering `init`,
 `update`, `view`, `records`, `wants`, `snapshot`, `restore`, `layout`; replies
 prefix `1` for success or `0` for failure; guest crashes exit with status `2`).
 See [ABI v1](ABI.md) and `id_caps::world_caps` (`PRODUCTION_CATALOG_ENTRIES` and
-`CLIENT_CATALOG_ENTRIES`) for the full 77-entry catalog — 75 production entries
-(62 runtime host providers across 56 `Request`, 5 `Subscription`, and 1 `Event`
+`CLIENT_CATALOG_ENTRIES`) for the full 92-entry catalog — 90 production entries
+(77 runtime host providers across 71 `Request`, 5 `Subscription`, and 1 `Event`
 entries, plus 13 `PlatformModule` entries) and 2 client providers
 (`client.file.read`, `client.notify`) — including core capabilities such as
 `time.now`, `time.tick`, `random.u64`, `players`, `players.list`,
@@ -249,3 +249,27 @@ and `world.info`. `platform.roc` exposes 9 platform modules (`Screen`, `Key`,
 `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`), and
 `package.roc` exposes all 14 shared modules (adding `RocList`, `RocNum`,
 `RocApart`, `Viewer`, and `Pointer`).
+
+The private scalar graph launcher also uses opcode `9` for a participant-zero
+result event (up to 64 KiB). It returns the immediate view and commits one
+update. The view and save are pure projections of the same pending state and
+event under one call deadline. This keeps the transient preview out of public
+records and saved state. Rebuild the worker and the native app for this path.
+Older workers reject the extension. Ordinary world sessions use opcodes 1–8.
+
+### Repeating an exact native build
+
+Run `bash examples/roc-world/build-native.sh` from pkgs/id with the
+pinned Zig. Use `roc build examples/roc-counter/main.roc --target=x64musl --no-cache --output=/tmp/counter`
+for a directly compiled counter. Pin the Roc and Zig versions, host
+sources, supplied link pieces and options in the build record. Preserve
+the original executable digest. The compiler cache on the pinned nightly
+can change generated code after its first build. World compilation uses
+a fresh job directory with an explicit Roc cache path. The separate
+authorized world artifact cache still stores exact bytes.
+
+`bash examples/roc-world/test_rebuild_native.sh` stages the native
+platform twice in scratch directories and compares every link input and
+the two executables. It builds the musl pieces itself. When an operator
+sets MUSL_PIECES during an ordinary build, the supplied files remain
+exact inputs and need their own provenance.

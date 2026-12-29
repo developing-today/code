@@ -48,6 +48,7 @@ CompletionRec : {
 }
 
 Model : {
+    local_only : Bool,
     revs : List(NoteRev),
     expectations : List(Expectation),
     completions : List(CompletionRec),
@@ -97,6 +98,8 @@ App := {}.{
 
 init : U64 -> Model
 init = |seed| {
+    # A replay cannot request a host stream even before the first input.
+    local_only: seed == 18446744073709551615,
     revs: [],
     expectations: [],
     completions: [],
@@ -129,7 +132,12 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| Commands.route_event(model, pid, canonical_event(ev), { json: apply_json_cmd, line: apply_line_cmd })
+update = |model, pid, ev|
+    if model.local_only and pid == 0 {
+        model
+    } else {
+        Commands.route_event(model, pid, canonical_event(ev), { json: apply_json_cmd, line: apply_line_cmd })
+    }
 
 ## Canonicalise word/button aliases BEFORE the event is recorded on the
 ## tape/command log (route_event) or in last_payload/snapshot. JSON events
@@ -735,7 +743,12 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"
+wants = |model|
+    if model.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"
+    }
 
 records : Model -> Str
 records = |model| {
@@ -760,11 +773,12 @@ encode_comp = |c| "{\"id\":${Line.json_quote(c.id)},\"expectation_id\":${Line.js
 
 snapshot : Model -> Str
 snapshot = |model| {
+    local_j = if model.local_only { ",\"local_only\":1" } else { "" }
     r_j = Str.join_with(List.map(model.revs, encode_rev), ",")
     e_j = Str.join_with(List.map(model.expectations, |e| "{\"id\":${Line.json_quote(e.id)},\"title\":${Line.json_quote(e.title)},\"cadence\":${Line.json_quote(e.cadence)},\"target_count\":${U64.to_str(e.target_count)},\"streak\":${U64.to_str(e.streak)}}"), ",")
     c_j = Str.join_with(List.map(model.completions, encode_comp), ",")
     t_j = Str.join_with(List.map(model.trusted_writers, Line.json_quote), ",")
-    "{\"v\":\"SD1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"revs\":[${r_j}],\"exps\":[${e_j}],\"comps\":[${c_j}],\"trusted\":[${t_j}],\"round\":${U64.to_str(model.round)},\"score\":${U64.to_str(model.score)},\"rdidits\":${U64.to_str(model.round_didits)},\"rnotes\":${U64.to_str(model.round_notes)},\"rmoves\":${U64.to_str(model.round_moves)},\"rpoints\":${U64.to_str(model.round_points)},\"hints\":${U64.to_str(model.hints)},\"qstate\":${Line.json_quote(model.quest_state)},\"variant\":${U64.to_str(model.variant)},\"debt\":${U64.to_str(model.debt)},\"wins\":${U64.to_str(model.wins)},\"losses\":${U64.to_str(model.losses)},\"rhints\":${U64.to_str(model.round_hints)}}"
+    "{\"v\":\"SD1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"revs\":[${r_j}],\"exps\":[${e_j}],\"comps\":[${c_j}],\"trusted\":[${t_j}],\"round\":${U64.to_str(model.round)},\"score\":${U64.to_str(model.score)},\"rdidits\":${U64.to_str(model.round_didits)},\"rnotes\":${U64.to_str(model.round_notes)},\"rmoves\":${U64.to_str(model.round_moves)},\"rpoints\":${U64.to_str(model.round_points)},\"hints\":${U64.to_str(model.hints)},\"qstate\":${Line.json_quote(model.quest_state)},\"variant\":${U64.to_str(model.variant)},\"debt\":${U64.to_str(model.debt)},\"wins\":${U64.to_str(model.wins)},\"losses\":${U64.to_str(model.losses)},\"rhints\":${U64.to_str(model.round_hints)}${local_j}}"
 }
 
 restore : Str -> Model
@@ -807,7 +821,9 @@ restore = |text| match RocJson.decode(text) {
             safe_notes = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rnotes", 0), safe_need_notes)
             safe_moves = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rmoves", 0), safe_budget + 1)
             safe_score = RocNum.min_u64(RocJson.get_number_u64_or(doc, "score", 0), 100 * safe_round * safe_round + 100)
-            safe_rpoints = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rpoints", 0), RocNum.min_u64(safe_score, 15 * safe_need + 5 * safe_need_notes))
+            # Hint purchases can lower score below earned round points, so
+            # clamp this counter to the round's reachable earnings only.
+            safe_rpoints = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rpoints", 0), 15 * safe_need + 5 * safe_need_notes)
             safe_qstate = if safe_didits >= safe_need and safe_notes >= safe_need_notes {
                 "won"
             } else if safe_moves > safe_budget {
@@ -816,6 +832,7 @@ restore = |text| match RocJson.decode(text) {
                 "playing"
             }
             {
+                local_only: RocJson.get_number_u64_or(doc, "local_only", 0) == 1,
                 revs: revs,
                 expectations: exps,
                 completions: comps,
@@ -1123,6 +1140,20 @@ expect {
 }
 
 expect {
+    # Hints reduce the live score without changing this round's earned
+    # points. A snapshot taken after hints must preserve both counters.
+    e1 = stdio_update(stdio_init(0), "expect water 2 Drink water")
+    d1 = stdio_update(e1, "done")
+    h1 = stdio_update(d1, "hint")
+    h2 = stdio_update(h1, "hint")
+    h3 = stdio_update(h2, "hint")
+    restored = restore(snapshot(h3))
+    h3.score == 10 and h3.round_points == 15
+    and restored.score == h3.score and restored.round_points == h3.round_points
+    and snapshot(restored) == snapshot(h3)
+}
+
+expect {
     # Forged snapshots are clamped to reachable values and qstate is
     # re-derived from counters, not trusted as written.
     forged = "{\"v\":\"SD1\",\"round\":1,\"score\":999999,\"rdidits\":99,\"rnotes\":99,\"rmoves\":99,\"rpoints\":999,\"qstate\":\"playing\",\"revs\":[],\"exps\":[],\"comps\":[],\"trusted\":[\"A\"]}"
@@ -1214,4 +1245,25 @@ expect {
     forged.variant == 0 and forged.debt == 500 and forged.wins == 0
     and forged.losses == 10000 and forged.round_hints == 3 and forged.hints == 10000
     and grade_letter(forged) == "D"
+}
+
+# Oracle: the preset suppresses only the stream. Save and restore preserve
+# that choice and the actual participant edit. Ordinary saves stay unmarked.
+expect {
+    normal = init(13)
+    offline = init(18446744073709551615)
+    edited = update(offline, 1, "note home Water the plants")
+    saved = snapshot(edited)
+    loaded = restore(saved)
+    wants(normal) == "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"
+    and wants(init(18446744073709551614)) == wants(normal)
+    and !(Str.contains(snapshot(normal), "local_only"))
+    and wants(restore(snapshot(normal))) == wants(normal)
+    and wants(offline) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and wants(edited) == wants(offline)
+    and wants(loaded) == wants(offline)
+    and List.len(loaded.revs) == 1
+    and Str.contains(saved, "Water the plants")
+    and snapshot(loaded) == saved
+    and snapshot(update(loaded, 0, "{\"cap\":\"notes\"}")) == saved
 }

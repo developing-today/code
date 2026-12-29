@@ -337,3 +337,88 @@ test("oracle: catalog UX wires clickable topic/tag/mechanic chips (all mechanics
     assert.ok(storeCss.includes(selector), `Missing CSS selector ${selector} in store.css`);
   }
 });
+
+test("oracle (UX-T3-2 / F3-A / F3-B / #32083): matchesBrowseTab enforces CATEGORY_TREE precedence, official namespace isolation, runtimeKind-only classification, and browse() wiring", async () => {
+  const catStartMarker = "// BEGIN_CATEGORY_TREE_HELPERS";
+  const catEndMarker = "// END_CATEGORY_TREE_HELPERS";
+  const catStart = storeSrc.indexOf(catStartMarker);
+  const catEnd = storeSrc.indexOf(catEndMarker, catStart);
+  assert.ok(catStart >= 0 && catEnd > catStart, "missing category tree helper markers in store/store.mjs");
+  const catCode =
+    storeSrc.slice(catStart, catEnd) +
+    "\nexport { CATEGORY_TREE, categoryNode, isCartridgeMachineCategoryListing, isOfficialCartridgeMachineListing, isOfficialFixtureSubsetListing, isOfficialPlatformListing, isPlatformCategoryListing, matchesBrowseTab };";
+  const cat = await import("data:text/javascript;base64," + Buffer.from(catCode).toString("base64"));
+
+  // 1. runtimeKind-only official listings (no kind field) match their exact browse tabs and CATEGORY_TREE nodes.
+  const runtimeMachine = { id: "synth-vm", namespace: "id", runtimeKind: "cartridge-machine" };
+  const runtimePlatform = { id: "synth-plat", namespace: "id", runtimeKind: "id-roc-platform" };
+  const runtimeFixture = { id: "synth-fix", namespace: "id", runtimeKind: "fixture-subset" };
+  const wsMachine = { id: "synth-ws-vm", namespace: "id", runtimeKind: "  CARTRIDGE_MACHINE  " };
+
+  assert.equal(cat.matchesBrowseTab("machine", runtimeMachine), true);
+  assert.equal(cat.matchesBrowseTab("platform", runtimeMachine), false);
+  assert.equal(cat.categoryNode(runtimeMachine).id, "cartridge-machines");
+
+  assert.equal(cat.matchesBrowseTab("machine", wsMachine), true);
+  assert.equal(cat.matchesBrowseTab("platform", wsMachine), false);
+  assert.equal(cat.categoryNode(wsMachine).id, "cartridge-machines");
+
+  assert.equal(cat.matchesBrowseTab("platform", runtimePlatform), true);
+  assert.equal(cat.matchesBrowseTab("machine", runtimePlatform), false);
+  assert.equal(cat.categoryNode(runtimePlatform).id, "platforms");
+
+  assert.equal(cat.matchesBrowseTab("platform", runtimeFixture), false);
+  assert.equal(cat.matchesBrowseTab("machine", runtimeFixture), false);
+  assert.equal(cat.isOfficialFixtureSubsetListing(runtimeFixture), true);
+  assert.equal(cat.categoryNode(runtimeFixture).id, "examples-fixtures");
+
+  // 2. Community-namespace listings (namespace !== "id") are excluded from platform/machine tabs (matching CATEGORY_TREE[0]).
+  const commPlatform = { id: "comm-plat", namespace: "u-deadbeef", kind: "platform", runtimeKind: "id-roc-platform" };
+  const commMachine = { id: "comm-vm", namespace: "u-deadbeef", kind: "cartridge-machine", runtimeKind: "cartridge-machine" };
+  assert.equal(cat.categoryNode(commPlatform).id, "community");
+  assert.equal(cat.categoryNode(commMachine).id, "community");
+  assert.equal(cat.matchesBrowseTab("platform", commPlatform), false);
+  assert.equal(cat.matchesBrowseTab("machine", commPlatform), false);
+  assert.equal(cat.matchesBrowseTab("platform", commMachine), false);
+  assert.equal(cat.matchesBrowseTab("machine", commMachine), false);
+  assert.equal(cat.matchesBrowseTab("all", commPlatform), true);
+  assert.equal(cat.matchesBrowseTab("saved", commMachine, true), true);
+  assert.equal(cat.matchesBrowseTab("saved", commMachine, false), false);
+
+  // 3. Dual-tagged listing strictly follows CATEGORY_TREE precedence (Platforms wins; zero overlap across tabs).
+  const dualTagged = { id: "dual-tag", namespace: "id", kind: "platform", runtimeKind: "cartridge-machine" };
+  assert.equal(cat.categoryNode(dualTagged).id, "platforms");
+  assert.equal(cat.matchesBrowseTab("platform", dualTagged), true);
+  assert.equal(cat.matchesBrowseTab("machine", dualTagged), false);
+
+  // 4. Hostile inputs never throw.
+  for (const hostile of [null, undefined, 42, "str", Object.create(null)]) {
+    assert.equal(cat.matchesBrowseTab("platform", hostile), false);
+    assert.equal(cat.matchesBrowseTab("machine", hostile), false);
+  }
+
+  // 5. Verify browse(), availability (@example/@machine), openLabel, card caption, launchGuide, and detail rows
+  //    all delegate to the normalized official helpers (kills UX-T3-2 revert mutant M4c).
+  assert.ok(
+    storeSrc.includes("matchesBrowseTab(tab, x, onShelf(x), featuredListing(x))"),
+    "browse() MUST delegate tab filtering to matchesBrowseTab()",
+  );
+  assert.ok(
+    storeSrc.includes('["Platform previews","@example",x=>isOfficialPlatformListing(x)]'),
+    "@example availability filter MUST use isOfficialPlatformListing(x)",
+  );
+  assert.ok(
+    storeSrc.includes('["Cartridge machines","@machine",x=>isOfficialCartridgeMachineListing(x)]'),
+    "@machine availability filter MUST use isOfficialCartridgeMachineListing(x)",
+  );
+  assert.equal(
+    storeSrc.includes('tab === "platform" && x.kind === "platform"'),
+    false,
+    "browse() must not regress to raw x.kind checks",
+  );
+  assert.equal(
+    storeSrc.includes('tab === "machine" && x.kind === "cartridge-machine"'),
+    false,
+    "browse() must not regress to raw x.kind checks",
+  );
+});

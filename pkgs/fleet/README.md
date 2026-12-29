@@ -600,3 +600,20 @@ and the transport chosen by seat: direct on the laptop, a CONNECT
 tunnel on the proxy egress from the sandbox. The steward cron's
 call sites move to these verbs only if they want them; no cron
 is rewritten by this epic (the evidence lives on #5432).
+
+## Recurring schedules (Workers & GitHub Actions)
+
+All recurring schedules owned by `pkgs/fleet` are tracked in the canonical
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
+
+- **Cloudflare Worker cron triggers (Surface 7):**
+  - `fleet-conductor-hosted` (`pkgs/fleet/conductor-hosted/wrangler.toml`): `*/15 * * * *` (every 15 min UTC — hosted driver cycle, `#16851`).
+  - `fleet-hosted` (`pkgs/fleet/hosted-worker/wrangler.toml`): `*/5 * * * *` (every 5 min UTC — feed builder, `#20764`).
+- **GitHub Actions scheduled workflows (Surface 4):**
+  - `.github/workflows/fleet-delivery.yml` (`7,37 * * * *`, every 30 min UTC fallback)
+  - `.github/workflows/fleet-sync-probe.yml` (`30 14 * * *`, daily 14:30 UTC)
+  - `.github/workflows/fleet-static-release.yml` (`41 5 * * *`, daily 05:41 UTC)
+  - `.github/workflows/fleet-rust-tests.yml` (`17 7 * * *`, daily 07:17 UTC)
+  - `.github/workflows/fleet-docs.yml` (`17 7 * * *`, daily 07:17 UTC)
+  - `.github/workflows/fleet-hosted-worker-tests.yml` (`29 7 * * *`, daily 07:29 UTC)
+  - `.github/workflows/placement-build.yml` (`23 7 * * *`, daily 07:23 UTC)

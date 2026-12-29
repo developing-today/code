@@ -4,7 +4,7 @@
 // tampered-snapshot rejection.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+import { WebWasmApp, parseTickIntervals } from "../../examples/roc-web-wasm/web/runtime.mjs";
 
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(new URL("./web/lunar-lander-web.wasm", import.meta.url));
@@ -21,6 +21,12 @@ assert.equal(rec0.stage, 1);
 assert.equal(rec0.ticks, 0);
 assert.ok(app.view().includes("LUNAR LANDER  Stage 1/"));
 assert.ok(!app.view().includes("\x1b"), "view must have zero ANSI ESC bytes");
+
+// A 100 ms clock event advances six fixed 60 Hz physics steps.
+assert.deepEqual(parseTickIntervals(app.wants()), [100]);
+app.update(0, JSON.stringify({ cap: "time.tick", interval: 100, now: 100 }));
+assert.equal(app.records().ticks, 6);
+app.reset(41);
 
 for (const key of route) app.update(1, key);
 const snap = app.snapshot();

@@ -8,7 +8,7 @@
 //! Format decision: Fluent gives the shared Rust host an established parser and
 //! formatter with message IDs, variables, selectors, and locale-aware plural
 //! selection. The two checklist renderers consume the same resolved output.
-//! MessageFormat 2 is a Unicode standard, but its documented ICU Java runtime
+//! `MessageFormat` 2 is a Unicode standard, but its documented ICU Java runtime
 //! is a technical preview; this slice keeps one formatter for both ID surfaces.
 //! See the maintained decision in `pkgs/id/book/design/first-apps.md`.
 
@@ -572,6 +572,7 @@ impl MessageCatalog {
     }
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn parse_locale(value: &str) -> Result<LanguageIdentifier, LocalizationError> {
     LanguageIdentifier::from_str(value)
         .map_err(|_| LocalizationError::InvalidLocale(value.to_owned()))

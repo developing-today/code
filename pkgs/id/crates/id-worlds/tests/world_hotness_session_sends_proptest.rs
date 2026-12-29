@@ -1,10 +1,8 @@
 //! Property-based tests for `world::hotness` and `world_session::session_sends`
 //! queue accounting (`SessionQueueMetrics`, `id-worlds` audit wave 47, Refs #20785).
 
-use id_worlds::world::hotness::{
-    HotnessBand, HotnessSample, HotnessThresholds, evaluate,
-};
 use id_worlds::world::SessionQueueMetrics;
+use id_worlds::world::hotness::{HotnessBand, HotnessSample, HotnessThresholds, evaluate};
 use proptest::prelude::*;
 
 proptest! {

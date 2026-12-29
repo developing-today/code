@@ -7,6 +7,13 @@
 - **Dedupe evidence**: Checked live GitHub issues (`#21488`, `#21495`, `#21527`, `#21470`, `#21550`, `#2723`, `#1067`, `#1063`) and `pkgs/id/crates/id-cli/src/cli/groups.rs:75`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (2026-12-27, `main` at `c5d3918d04`):** Three governance/moderation entries triaged at `84deec1545da` now have landed crate modules in `pkgs/id/`:
+>
+> - **`IDEA-0548` (`#21488`):** `pkgs/id/crates/id-caps/src/admission_lock.rs` (`LockExpr`, `LockRef`, `Verb`, `LockError`) and `pkgs/id/crates/id-caps/src/world_powers.rs` (`WorldPowers`, `power_to_change_tag`).
+> - **`IDEA-0554` (`#21495`):** `pkgs/id/crates/id-caps/src/parcel.rs` (`ParcelPolicy`, `ParcelRecord`, `ParcelMap`), `pkgs/id/crates/id-caps/src/constitution.rs` (`Charter`, `Authority`, `Power`, `Threshold`, `Proposal`, `Outcome`), and `pkgs/id/crates/id-caps/src/constitution_workflow.rs`.
+> - **`IDEA-0598` (`#21550`):** `pkgs/id/crates/id-core/src/graph/moderation_label.rs` (`Label`, `LabelFields`, `LabelAction`, signed `id.label/1` verification) and `pkgs/id/crates/id-core/src/graph/moderation_mute_list.rs`.
+> - **Confirmed still open:** `IDEA-0096` (`id group join` remains marked unavailable at `pkgs/id/crates/id-cli/src/cli/groups.rs:75`), Packets A2-B, A2-C, and A2-D, and `#2723` / `#21527`.
+
 ## 1. Entry Accounting Table (14 Entries)
 
 | Entry ID    | Tier | Disposition                                 | Target Packet / Existing Issue / Reason                                                                                                                                      |
@@ -67,19 +74,3 @@
 - **Acceptance sketch**:
   1. Implement `FeedHead`/`FeedDelta` verification, canonicalised subject matching, and local allow/deny override precedence.
   2. Add unit tests for delta chain continuity, signature failure rejection, and local override precedence.
-     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-     | --- | --- | --- | --- |
-     | `IDEA-0091` | 3 | **Clustered -> Packet A2-B** | Comms abuse controls: typed blocks, rate limiters, count-based (never byte-based) per-counterparty caps behind refusal contract. |
-     | `IDEA-0095` | 3 | **Deduped -> open `#2723`** | Grant lifecycle two-phase post/void resolution sweep and §5 revocation enforcement are tracked in `#2723`. |
-     | `IDEA-0096` | 3 | **Clustered -> Packet A2-A** | `id group join <INVITE>` parses tickets but always fails (CLI-9 stubbed admission). |
-     | `IDEA-0097` | 3 | **Clustered -> Packet A2-B** | Guest-burn admission and per-account quotas (`#1067`) with provider use auditable as part of the grant (`#1063`). |
-     | `IDEA-0102` | 3 | **Clustered -> Packet A2-C** | Least-authority denial and revocation proof (optional effect denied/revoked while authorized features continue). |
-     | `IDEA-0103` | 3 | **Clustered -> Packet A2-C** | Local authority decision record (operation category, policy/revocation frontier, grant ref, interval, disposition, private receipt; uniform unavailable to foreign callers). |
-     | `IDEA-0108` | 3 | **Clustered -> Packet A2-C** | Permission broadening and revocation oracle (remembered read grant must never silently cover write; delta-only prompt; stable refusal across surfaces). |
-     | `IDEA-0109` | 3 | **Clustered -> Packet A2-C** | Permission UX: pre-connect disclosure, server-admin grant modes, remembered grants with defined denial semantics. |
-     | `IDEA-0113` | 3 | **Clustered -> Packet A2-D** | Shared threat-list feeds (`FeedHead`/`FeedDelta`), versioned, signed, subscribable, locally overridable, canonicalised subjects & reason codes. |
-     | `IDEA-0116` | 3 | **Clustered -> Packet A2-B** | Waiting-pool total cap against Sybil floods (bounded rows in memory/disk, refusal policy, restore-on-open pruning). |
-     | `IDEA-0548` | 3 | **Deduped -> open `#21488`** | PennMUSH-style declarative boolean admission locks (`@lock`) and granular `@power` scopes already filed in `#21488`. |
-     | `IDEA-0554` | 3 | **Deduped -> open `#21495`** | `#6015` land/parcel capability domains and LambdaMOO/Habitat world-constitution template already filed in `#21495`. |
-     | `IDEA-0574` | 2 | **Deduped -> open `#21527` (and `#21470`)** | Four-layer distributed capability revocation (leases, DCGKA rotation, Willow epoch/prefix overwrite, signed revocations) already filed in `#21527` / `#21470`. |
-     | `IDEA-0598` | 2 | **Deduped -> open `#21550`** | Composable moderation-as-apps and signed `id.label/1` labeler protocol already filed in `#21550`. |

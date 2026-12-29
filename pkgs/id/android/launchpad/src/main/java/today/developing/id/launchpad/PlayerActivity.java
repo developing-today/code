@@ -19,6 +19,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -96,6 +98,72 @@ public final class PlayerActivity extends Activity {
     private ViewerControls viewer;
     private LaunchpadAudio audio;
     private AudioBridge audioBridge;
+    private final PermissionAdmission permissions = new PermissionAdmission(this::runOnUiThread);
+    private boolean resumed;
+    private PermissionReader permissionReader;
+
+    // The private host provides one end of an already private channel.
+    // Never listen on window, an intent or a JavaScript interface for tickets.
+    PermissionReader bindPermissionReader(WebMessagePort port, String app, String publisher,
+            String build, String slug, PermissionAdmission.Owner owner) {
+        if (Looper.myLooper() != Looper.getMainLooper() || !resumed || !hasWindowFocus() ||
+                player == null || !player.isAttachedToWindow() || !OfflineAssets.isValidId(slug) ||
+                !OfflineAssets.page(slug).equals(player.getUrl()) || port == null || owner == null)
+            throw new IllegalStateException("No active admitted player");
+        closePermissionReader();
+        PermissionReader reader = new PermissionReader(app, publisher, build, slug, owner,
+                this::admitPermissions, finished -> {
+                    if (permissionReader == finished) permissionReader = null;
+                    try { port.postMessage(new WebMessage("closed")); } catch (RuntimeException ignored) {}
+                    try { port.close(); } catch (RuntimeException ignored) {}
+                });
+        permissionReader = reader;
+        try {
+            port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+                @Override public void onMessage(WebMessagePort sender, WebMessage message) {
+                    if (sender != port || permissionReader != reader) return;
+                    try {
+                        reader.receive(message.getData());
+                    } catch (RuntimeException invalid) {
+                        reader.close();
+                    }
+                }
+            });
+            return reader;
+        } catch (RuntimeException unavailable) {
+            reader.close();
+            throw unavailable;
+        }
+    }
+
+    private void closePermissionReader() {
+        PermissionReader reader = permissionReader;
+        permissionReader = null;
+        if (reader != null) reader.close();
+    }
+
+    // The private reader calls this after admission and module load.
+    // Ordinary offline navigation never installs a permission channel.
+    PermissionAdmission.Session admitPermissions(PermissionAdmission.Request request) {
+        return admitPermissions(request, () -> {});
+    }
+
+    private PermissionAdmission.Session admitPermissions(PermissionAdmission.Request request, Runnable released) {
+        if (Looper.myLooper() != Looper.getMainLooper() || !hasWindowFocus())
+            throw new IllegalStateException("No active admitted player");
+        return permissions.admit(request, () -> {
+            if (!resumed || player == null || history == null || !request.slug.equals(history.current()))
+                return null;
+            return player.getUrl();
+        }, session -> {
+            PermissionDialog dialog = new PermissionDialog(this, player, session);
+            return () -> {
+                try { dialog.close(); }
+                finally { released.run(); }
+            };
+        });
+    }
+
     private GamepadBridge gamepad;
     private Object backCallback;
     private WebView player;
@@ -704,6 +772,8 @@ public final class PlayerActivity extends Activity {
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            closePermissionReader();
+            permissions.navigate(view == player ? url : null);
             cancelExit();
             files.detach();
             if (downloads != null) downloads.detach();
@@ -750,6 +820,7 @@ public final class PlayerActivity extends Activity {
                     InputStream content = BuildConfig.PRIVATE_MODULES && path.endsWith(".wasm")
                             ? bundles.openAssetPath(path) : assets.open(path);
                     if (content == null) throw new IOException("Offline module is not installed");
+                    if (path.endsWith(".wasm")) content = permissions.module(path, content);
                     if (path.endsWith("player.css")) {
                         // Hide HTTP shelf downloads (.shelf-download), browser-only file transfers,
                         // and public deal URLs that have no destination in offline mode.
@@ -795,6 +866,9 @@ public final class PlayerActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        resumed = false;
+        closePermissionReader();
+        permissions.detach();
         if (audio != null) audio.pause();
         if (gamepad != null) gamepad.resetMotionCache();
         if (player != null) player.onPause();
@@ -808,6 +882,7 @@ public final class PlayerActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         if (audio != null) audio.resume();
         NativeAppearance.apply(this);
         if (player != null) {
@@ -818,6 +893,8 @@ public final class PlayerActivity extends Activity {
     }
 
     private void destroyPlayer() {
+        closePermissionReader();
+        permissions.navigate(null);
         cancelExit();
         files.destroy();
         if (downloads != null) downloads.destroy();

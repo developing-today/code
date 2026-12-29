@@ -136,12 +136,27 @@ init = |seed| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Measure every length in metres and opening area in square metres. Use 0 for an unpatterned or unbroken wall. ${help} Arcade: challenge starts 5 rooms; answer <rolls> (or just <rolls> during a room) the exact rolls to buy, or adjust the guess with up/down/up5/down5 and submit; hint (-25), next or again after a win/lose; again or challenge mid-set restarts the same set. The calculator is locked while a room is in play.", { reset: init, example, apply })
+update = |model, _pid, raw| {
+    words = List.keep_if(Str.split_on(raw, " "), |w| w != "")
+    cmd = Commands.arg(words, 0)
+    if cmd == "reset" and List.len(words) == 1 and model.ch_active {
+        ## Reset must not wipe banked score, hint/wrong debt or lives
+        ## already spent learning the rooms: it settles/restarts the
+        ## set with the same anti-farming fee as challenge/again.
+        ch_reset(model)
+    } else if cmd == "quit" and List.len(words) == 1 {
+        ch_quit(model)
+    } else if (cmd == "help" or cmd == "example" or cmd == "reset" or cmd == "quit") and List.len(words) != 1 {
+        { ..model, ok: Bool.False, message: "ERROR: type ${cmd} alone - extra words change nothing." }
+    } else {
+        Commands.dispatch(model, raw, 160, "Measure every length in metres and opening area in square metres. Use 0 for an unpatterned or unbroken wall. ${help} Arcade: challenge starts 5 rooms; answer <rolls> (or just <rolls> during a room) the exact rolls to buy, or adjust the guess with up/down/up5/down5 and submit; hint (-25), wrong answer (-25 and a life); next/again banks a win into a harder set or retries a lost set (score not banked, debt kept); restarting, resetting or quitting mid-set keeps banked score and debt and charges a 25 restart fee once you have made progress. The calculator is locked while a room is in play.", { reset: init, example, apply })
+    }
+}
 
 example : Model -> Model
 example = |model|
     if model.ch_active and !model.ch_done {
-        { ..model, ok: Bool.False, message: "Calculator locked while a room is in play - work the room out, or answer it first. ${ch_prompt(model)}" }
+        { ..model, ok: Bool.False, message: "ERROR: Calculator locked while a room is in play - work the room out, or answer it first. ${ch_prompt(model)}" }
     } else {
         apply(model, ["roll", "14", "2.4", "0.53", "10.05", "0.53", "1.5"])
     }
@@ -163,7 +178,7 @@ apply = |model, words| {
     } else if model.ch_active and !model.ch_done {
         ## No calculator oracle (and no silent unknown command) mid-room:
         ## every rejection is free and leaves score, lives and guess alone.
-        { ..model, ok: Bool.False, message: "Calculator locked while a room is in play - answer <rolls>, adjust with up/down/up5/down5 then submit, or hint (-25). ${ch_prompt(model)}" }
+        { ..model, ok: Bool.False, message: "ERROR: Calculator locked while a room is in play - answer <rolls>, adjust with up/down/up5/down5 then submit, or hint (-25). ${ch_prompt(model)}" }
     } else {
         apply_calc(model, words)
     }
@@ -180,24 +195,24 @@ apply_calc = |model, words| {
     bad = Portions.invalid
     shape = Commands.arg(words, 0)
     if shape != "roll" or List.len(words) != 7 {
-        { ..model, ok: Bool.False, message: help }
+        { ..model, ok: Bool.False, message: "ERROR: ${help}" }
     } else if length == bad or height == bad or width == bad or roll == bad {
-        { ..model, ok: Bool.False, message: "Use lengths from 0.01 to 9999.99 with at most two decimal places." }
+        { ..model, ok: Bool.False, message: "ERROR: Use lengths from 0.01 to 9999.99 with at most two decimal places." }
     } else if repeat == bad or openings == bad {
-        { ..model, ok: Bool.False, message: "Use a repeat and opening area from 0 to 9999.99 with at most two decimal places." }
+        { ..model, ok: Bool.False, message: "ERROR: Use a repeat and opening area from 0 to 9999.99 with at most two decimal places." }
     } else if length < smallest or height < smallest or width < smallest or roll < smallest {
-        { ..model, ok: Bool.False, message: "Wall length, wall height, roll width and roll length must each be at least 0.01." }
+        { ..model, ok: Bool.False, message: "ERROR: Wall length, wall height, roll width and roll length must each be at least 0.01." }
     } else if length > largest or height > largest or width > largest or roll > largest {
-        { ..model, ok: Bool.False, message: "Use lengths from 0.01 to 9999.99 with at most two decimal places." }
+        { ..model, ok: Bool.False, message: "ERROR: use lengths from 0.01 to 9999.99 with at most two decimal places." }
     } else if repeat > largest_repeat {
-        { ..model, ok: Bool.False, message: "Use a pattern repeat from 0 to 1000.00." }
+        { ..model, ok: Bool.False, message: "ERROR: Use a pattern repeat from 0 to 1000.00." }
     } else if openings > largest {
-        { ..model, ok: Bool.False, message: "Use an opening area from 0 to 9999.99 square metres." }
+        { ..model, ok: Bool.False, message: "ERROR: Use an opening area from 0 to 9999.99 square metres." }
     } else {
         wall = length * height
         opened = openings * 100
         if opened >= wall {
-            { ..model, ok: Bool.False, message: "Openings must be smaller than the wall area." }
+            { ..model, ok: Bool.False, message: "ERROR: Openings must be smaller than the wall area." }
         } else {
             {
                 ..model,
@@ -323,16 +338,21 @@ ch_answer_for = |r| {
 ch_points : U64 -> U64
 ch_points = |round| 100 + round * 20
 
+## Every grade is reachable: a clean win is 700 (S), hints/wrong
+## answers pull a win down through A, and a partial-score loss lands
+## in B/C/D, with F for a near-empty set.
 ch_grade : U64 -> Str
 ch_grade = |score|
-    if score >= 650 { "S" } else if score >= 550 { "A" } else if score >= 450 { "B" } else if score >= 350 { "C" } else { "D" }
+    if score >= 650 { "S" } else if score >= 550 { "A" } else if score >= 450 { "B" } else if score >= 350 { "C" } else if score >= 200 { "D" } else { "F" }
 
 ch_prompt : Model -> Str
 ch_prompt = |m|
     if m.ch_done and m.ch_won {
-        "YOU WIN! All 5 rooms cleared. Score: ${m.ch_score.to_str()} Grade: ${ch_grade(m.ch_score)}. Type next or again for a harder set (score banks)."
+        "YOU WIN! All 5 rooms cleared. Score: ${m.ch_score.to_str()} Grade: ${ch_grade(m.ch_score)}. Type next or again for a harder set (score banks, any debt kept)."
+    } else if m.ch_done and m.ch_lives == 0 {
+        "GAME OVER - out of lives. Score: ${m.ch_score.to_str()} Grade: ${ch_grade(m.ch_score)}. Type next or again to retry this set - a loss does not bank its score and debt is kept (+25 retry debt)."
     } else if m.ch_done {
-        "GAME OVER - out of lives. Score: ${m.ch_score.to_str()} Grade: D. Type next or again for a harder set (score banks)."
+        "QUIT - set forfeited. Score: ${m.ch_score.to_str()} Grade: ${ch_grade(m.ch_score)}. Type next or again to retry this set - the score is not banked and debt is kept."
     } else {
         r = ch_params(m.ch_set, m.ch_round, m.ch_seed)
         "Room ${(m.ch_round + 1).to_str()}/5: wall ${hundredths(r.length)} m long x ${hundredths(r.height)} m high, rolls ${hundredths(r.width)} m wide x ${hundredths(r.roll)} m long, pattern repeat ${hundredths(r.repeat)} m, openings ${hundredths(r.openings)} sq m. Enter answer <rolls>, or adjust Guess: ${m.ch_guess.to_str()} rolls with up/down/up5/down5 and submit."
@@ -357,7 +377,7 @@ ch_buttons : Model -> Str
 ch_buttons = |m|
     if m.ch_active and !m.ch_done {
         hint_btn = if m.ch_hinted { "" } else { " [hint]" }
-        "Buttons: [down5] [down] [up] [up5] [submit]${hint_btn} [help]"
+        "Buttons: [down5] [down] [up] [up5] [submit]${hint_btn} [quit] [help]"
     } else if m.ch_active {
         "Buttons: [next] [example] [help] [reset]"
     } else if m.width == 0 {
@@ -368,10 +388,11 @@ ch_buttons = |m|
 
 arcade_lines : Model -> List(Str)
 arcade_lines = |m| {
-    goal = "GOAL: clear 5 rooms - work out the exact whole rolls to buy for each wall. 3 lives; harder rooms earn a bigger bonus. Grade: S at 650, A 550, B 450, C 350."
+    goal = "GOAL: clear 5 rooms - work out the exact whole rolls to buy for each wall. 3 lives; a wrong answer costs 25 points and a life, a hint 25. Harder rooms earn a bigger bonus. Grade: S at 650, A 550, B 450, C 350, D 200, F below."
     if m.ch_active {
-        status = "Challenge set ${m.ch_set.to_str()} - Room ${(if m.ch_round >= 5 { 5 } else { m.ch_round + 1 }).to_str()}/5  Score: ${m.ch_score.to_str()}  Banked: ${m.ch_banked.to_str()}  Lives: ${m.ch_lives.to_str()}  Guess: ${m.ch_guess.to_str()}"
-        grade = "Grade pace: S 650+  A 550+  B 450+  C 350+  D below - win all 5 rooms to bank the grade."
+        debt_text = if m.ch_debt > 0 { "  Debt: ${m.ch_debt.to_str()}" } else { "" }
+        status = "Challenge set ${m.ch_set.to_str()} - Room ${(if m.ch_round >= 5 { 5 } else { m.ch_round + 1 }).to_str()}/5  Score: ${m.ch_score.to_str()}  Banked: ${m.ch_banked.to_str()}  Lives: ${m.ch_lives.to_str()}  Guess: ${m.ch_guess.to_str()}${debt_text}"
+        grade = "Grade pace: S 650+  A 550+  B 450+  C 350+  D 200+  F below - win all 5 rooms to bank the score; a loss retries this set unbanked."
         life_danger = if !m.ch_done and m.ch_lives == 1 { ["DANGER: 1 life left!"] } else { [] }
         pace_danger = if !m.ch_done and m.ch_round == 4 and m.ch_score + ch_points(4) - m.ch_debt < 650 { ["DANGER: final room - below win pace for an S grade (650 out of reach)."] } else { [] }
         danger = List.concat(life_danger, pace_danger)
@@ -382,8 +403,8 @@ arcade_lines = |m| {
     }
 }
 
-ch_start : Model, U64, U64 -> Model
-ch_start = |model, set, banked| {
+ch_start : Model, U64, U64, U64 -> Model
+ch_start = |model, set, banked, debt| {
     started = {
         ..model,
         ok: Bool.True,
@@ -398,7 +419,7 @@ ch_start = |model, set, banked| {
         ch_hinted: Bool.False,
         ch_correct: 0,
         ch_guess: 1,
-        ch_debt: 0,
+        ch_debt: debt,
         message: "",
     }
     { ..started, message: "Challenge started! ${ch_prompt(started)}" }
@@ -408,57 +429,118 @@ ch_start = |model, set, banked| {
 ch_next_set : U64 -> U64
 ch_next_set = |set| if set >= 999 { 999 } else { set + 1 }
 
+## Knowledge already gained about this set: any progress, spent life,
+## hint or debt. Restarting/resetting/quitting after that point costs
+## 25 (debt if the score cannot cover it), so brute-forcing a room by
+## restarting is never free; a fresh set restarts free.
+ch_progressed : Model -> Bool
+ch_progressed = |m| m.ch_round > 0 or m.ch_score > 0 or m.ch_lives < 3 or m.ch_hinted or m.ch_debt > 0
+
+ch_restart : Model -> Model
+ch_restart = |model| {
+    fee = if ch_progressed(model) { 25 } else { 0 }
+    started = ch_start(model, model.ch_set, model.ch_banked, model.ch_debt + fee)
+    if fee > 0 {
+        { ..started, message: "NOTICE: set restarted - banked ${model.ch_banked.to_str()} kept, restart fee 25 added to debt (now ${started.ch_debt.to_str()}). ${ch_prompt(started)}" }
+    } else {
+        started
+    }
+}
+
+## After a finished set: a win banks its score and escalates; a loss
+## (or quit) retries the same set with its score discarded - banking
+## partial scores would let a player farm room 1 forever - and debt
+## kept, plus 25 retry debt for a loss that spent every life.
+ch_after_done : Model -> Model
+ch_after_done = |model|
+    if model.ch_won {
+        ch_start(model, ch_next_set(model.ch_set), model.ch_banked + model.ch_score, model.ch_debt)
+    } else {
+        fee = if model.ch_lives == 0 { 25 } else { 0 }
+        started = ch_start(model, model.ch_set, model.ch_banked, model.ch_debt + fee)
+        { ..started, message: "NOTICE: retrying set ${model.ch_set.to_str()} - lost score not banked, debt now ${started.ch_debt.to_str()}. ${ch_prompt(started)}" }
+    }
+
+ch_fresh_set : Model -> U64
+ch_fresh_set = |model| if model.ch_set >= 1 { model.ch_set } else { 1 }
+
+## Reset during a challenge settles/restarts it instead of wiping
+## banked score and debt back to a farmable fresh seat.
+ch_reset : Model -> Model
+ch_reset = |model| {
+    settled = if model.ch_done { ch_after_done(model) } else { ch_restart(model) }
+    { ..settled, message: "NOTICE: reset does not clear challenge banked score or debt. ${settled.message}" }
+}
+
+## Quit forfeits the set in play (calculator unlocks, next retries the
+## same set unbanked); the restart fee is taken from score first.
+ch_quit : Model -> Model
+ch_quit = |model|
+    if !model.ch_active {
+        { ..model, ok: Bool.True, message: "BYE - no challenge in play; calculator state kept." }
+    } else if model.ch_done {
+        next_step = if model.ch_won { "bank and escalate" } else { "retry this set" }
+        { ..model, ok: Bool.False, message: "ERROR: set already finished - type next to ${next_step}." }
+    } else {
+        fee = if ch_progressed(model) { 25 } else { 0 }
+        score = if model.ch_score >= fee { model.ch_score - fee } else { 0 }
+        debt = if model.ch_score >= fee { model.ch_debt } else { model.ch_debt + fee - model.ch_score }
+        quit_model = { ..model, ok: Bool.False, ch_done: Bool.True, ch_won: Bool.False, ch_score: score, ch_debt: debt, message: "" }
+        fee_note = if fee > 0 { " (-25 restart fee)" } else { "" }
+        { ..quit_model, message: "QUIT - set forfeited${fee_note}. Score: ${score.to_str()} Grade: ${ch_grade(score)}. Type next to retry this set - the score is not banked and debt is kept." }
+    }
+
 apply_challenge : Model, List(Str) -> Model
 apply_challenge = |model, words| {
     cmd = Commands.arg(words, 0)
     if cmd == "challenge" {
         if List.len(words) != 1 {
-            { ..model, ok: Bool.False, message: "Type challenge to start the 5-room wallpaper challenge." }
+            { ..model, ok: Bool.False, message: "ERROR: type challenge alone to start the 5-room wallpaper challenge - extra words change nothing." }
         } else if model.ch_active and model.ch_done {
             ## Refuse rather than discard an unbanked score or drop back
             ## to the easy set and farm it against a banked total.
-            { ..model, ok: Bool.False, message: "Set finished - type next or again to bank ${model.ch_score.to_str()} and start a harder set, or reset to clear everything." }
+            next_step = if model.ch_won { "bank ${model.ch_score.to_str()} and start a harder set" } else { "retry this set (lost score not banked)" }
+            { ..model, ok: Bool.False, message: "ERROR: set finished - type next or again to ${next_step}." }
         } else if model.ch_active {
-            ## Restart preserves the setup: same set, same banked total.
-            ch_start(model, model.ch_set, model.ch_banked)
+            ch_restart(model)
         } else {
-            ch_start(model, 1, model.ch_banked)
+            ch_start(model, ch_fresh_set(model), model.ch_banked, model.ch_debt)
         }
     } else if cmd == "next" {
         if List.len(words) != 1 {
-            { ..model, ok: Bool.False, message: "Type next after a win or lose to bank the score and start a harder set." }
+            { ..model, ok: Bool.False, message: "ERROR: type next alone after a win or lose - extra words change nothing." }
         } else if model.ch_active and model.ch_done {
-            ch_start(model, ch_next_set(model.ch_set), model.ch_banked + model.ch_score)
+            ch_after_done(model)
         } else {
-            { ..model, ok: Bool.False, message: "Finish the current challenge first (or type challenge to start one)." }
+            { ..model, ok: Bool.False, message: "ERROR: finish the current challenge first (or type challenge to start one)." }
         }
     } else if cmd == "again" {
         if List.len(words) != 1 {
-            { ..model, ok: Bool.False, message: "Type again after a win or lose for a harder set, or to start a challenge." }
+            { ..model, ok: Bool.False, message: "ERROR: type again alone - extra words change nothing." }
         } else if model.ch_active and model.ch_done {
-            ch_start(model, ch_next_set(model.ch_set), model.ch_banked + model.ch_score)
+            ch_after_done(model)
         } else if model.ch_active {
-            ch_start(model, model.ch_set, model.ch_banked)
+            ch_restart(model)
         } else {
-            ch_start(model, 1, model.ch_banked)
+            ch_start(model, ch_fresh_set(model), model.ch_banked, model.ch_debt)
         }
     } else if !model.ch_active or model.ch_done {
-        { ..model, ok: Bool.False, message: "No challenge room in play. Type challenge to start, or next after a win/lose." }
+        { ..model, ok: Bool.False, message: "ERROR: no challenge room in play. Type challenge to start, or next after a win/lose." }
     } else if cmd == "hint" {
         if List.len(words) != 1 {
-            { ..model, ok: Bool.False, message: "Type hint for the strips and area intermediate (-25 points, once per room)." }
+            { ..model, ok: Bool.False, message: "ERROR: type hint alone for the strips and area intermediate (-25 points, once per room) - extra words change nothing." }
         } else {
             ch_hint(model)
         }
     } else if cmd == "submit" {
         if List.len(words) != 1 {
-            { ..model, ok: Bool.False, message: "Type submit to answer with the current guess of ${model.ch_guess.to_str()} rolls. ${ch_prompt(model)}" }
+            { ..model, ok: Bool.False, message: "ERROR: type submit alone to answer with the current guess of ${model.ch_guess.to_str()} rolls - extra words change nothing. ${ch_prompt(model)}" }
         } else {
             ch_answer(model, ["answer", model.ch_guess.to_str()])
         }
     } else if cmd == "up" or cmd == "down" or cmd == "up5" or cmd == "down5" {
         if List.len(words) != 1 {
-            { ..model, ok: Bool.False, message: "Type ${cmd} alone to adjust the guess. ${ch_prompt(model)}" }
+            { ..model, ok: Bool.False, message: "ERROR: type ${cmd} alone to adjust the guess - extra words change nothing. ${ch_prompt(model)}" }
         } else {
             ch_adjust(model, cmd)
         }
@@ -524,14 +606,22 @@ ch_answer : Model, List(Str) -> Model
 ch_answer = |model, words| {
     guess = Portions.amount(Commands.arg(words, 1), 0)
     if List.len(words) != 2 or guess == 0 or guess > 99999 {
-        { ..model, ok: Bool.False, message: "Enter answer <rolls>, e.g. answer 5. ${ch_prompt(model)}" }
+        { ..model, ok: Bool.False, message: "ERROR: enter answer <rolls> from 1 to 99999, with no extra words - nothing was spent. ${ch_prompt(model)}" }
     } else {
         want = ch_answer_for(ch_params(model.ch_set, model.ch_round, model.ch_seed))
         if guess == want {
             points = ch_points(model.ch_round)
-            earned = points - model.ch_debt
+            ## Debt can exceed one room's points (hint + wrong answers
+            ## + restart fees); it is taken in whole 25s so debt and
+            ## score stay on the snapshot's 25 grid, the remainder
+            ## carries, and nothing underflows.
+            debt_cap = points - points % 25
+            debt_take = if model.ch_debt >= debt_cap { debt_cap } else { model.ch_debt }
+            earned = points - debt_take
+            debt_left = model.ch_debt - debt_take
             score = model.ch_score + earned
-            debt_note = if model.ch_debt > 0 { " (${points.to_str()} minus ${model.ch_debt.to_str()} hint debt)" } else { "" }
+            debt_left_note = if debt_left > 0 { ", ${debt_left.to_str()} debt left" } else { "" }
+            debt_note = if model.ch_debt > 0 { " (${debt_take.to_str()} debt taken${debt_left_note})" } else { "" }
             if model.ch_round >= 4 {
                 won_model = {
                     ..model,
@@ -543,7 +633,7 @@ ch_answer = |model, words| {
                     ch_hinted: Bool.False,
                     ch_correct: model.ch_correct + 1,
                     ch_guess: want,
-                    ch_debt: 0,
+                    ch_debt: debt_left,
                     message: "",
                 }
                 { ..won_model, message: "Correct! +${earned.to_str()} points${debt_note}. ${ch_prompt(won_model)}" }
@@ -556,7 +646,7 @@ ch_answer = |model, words| {
                     ch_hinted: Bool.False,
                     ch_correct: model.ch_correct + 1,
                     ch_guess: want,
-                    ch_debt: 0,
+                    ch_debt: debt_left,
                     message: "",
                 }
                 { ..advanced, message: "Correct! +${earned.to_str()} points${debt_note}. Score: ${score.to_str()}. ${ch_prompt(advanced)}" }
@@ -564,7 +654,12 @@ ch_answer = |model, words| {
         } else {
             lives = if model.ch_lives > 0 { model.ch_lives - 1 } else { 0 }
             direction = if guess > want { "too many rolls" } else { "too few rolls" }
-            tried = { ..model, ch_guess: guess }
+            ## A wrong answer costs 25 as well as a life (debt if the
+            ## score cannot cover it), so direction feedback is paid
+            ## for and grades below A are reachable on a win.
+            score = if model.ch_score >= 25 { model.ch_score - 25 } else { 0 }
+            debt = if model.ch_score >= 25 { model.ch_debt } else { model.ch_debt + 25 - model.ch_score }
+            tried = { ..model, ch_guess: guess, ch_score: score, ch_debt: debt }
             if lives == 0 {
                 lost = {
                     ..tried,
@@ -574,11 +669,11 @@ ch_answer = |model, words| {
                     ch_won: Bool.False,
                     message: "",
                 }
-                { ..lost, message: "Wrong - ${direction}. The room needed ${want.to_str()} rolls. ${ch_prompt(lost)}" }
+                { ..lost, message: "Wrong - ${direction} (-25). The room needed ${want.to_str()} rolls. ${ch_prompt(lost)}" }
             } else if lives == 1 {
-                { ..tried, ok: Bool.False, ch_lives: lives, message: "Wrong - ${direction}. DANGER: 1 life left! ${ch_prompt(tried)}" }
+                { ..tried, ok: Bool.False, ch_lives: lives, message: "Wrong - ${direction} (-25). DANGER: 1 life left! ${ch_prompt(tried)}" }
             } else {
-                { ..tried, ok: Bool.False, ch_lives: lives, message: "Wrong - ${direction}. Lives left: ${lives.to_str()}. ${ch_prompt(tried)}" }
+                { ..tried, ok: Bool.False, ch_lives: lives, message: "Wrong - ${direction} (-25). Lives left: ${lives.to_str()}. ${ch_prompt(tried)}" }
             }
         }
     }
@@ -627,13 +722,21 @@ apply_ch_snapshot = |base, text| {
     debt = if legacy_form { 0 } else { Portions.amount(Commands.arg(words, 12), 0) }
     ## Reachable-state invariants, computed on capped values so a forged
     ## field cannot overflow the check itself: correct answers advance
-    ## the round one-for-one, the score is the rooms' points minus 25
-    ## per hint taken (debt still owed counts as taken), a win keeps at
-    ## least one life and a loss has none.
+    ## the round one-for-one; banked score only ever came from won
+    ## sets before this one (at most 700 each, in 25s); the score is
+    ## the rooms' points minus 25 per hint/wrong answer/fee, with
+    ## debt still owed counting as taken (fees ride in debt, so the
+    ## upper bound allows them, while the lower bound - skipped for
+    ## the legacy form, whose wrong answers and floored hints were
+    ## free - requires the current hint and every spent life to have
+    ## been paid for); debt is a multiple of 25;
+    ## a win keeps at least one life, a quit/loss ends before room 5.
     correct_c = if correct <= 5 { correct } else { 0 }
     set_c = if set <= 999 { set } else { 0 }
-    debt_c = if debt <= 25 { debt } else { 0 }
+    debt_c = if debt <= 10000 { debt } else { 0 }
     hinted_c = if hinted <= 1 { hinted } else { 0 }
+    lives_c = if lives <= 3 { lives } else { 3 }
+    banked_cap = if set_c == 0 { 0 } else { 700 * (set_c - 1) }
     max_points = correct_c * 100 + 10 * correct_c * (if correct_c == 0 { 0 } else { correct_c - 1 })
     paid = if score <= max_points + debt_c { max_points + debt_c - score } else { 999999 }
     restored_debt = if legacy_form and hinted == 1 and paid == 0 { 25 } else { debt }
@@ -643,8 +746,8 @@ apply_ch_snapshot = |base, text| {
         and set <= 999
         and round <= 5
         and correct == round
-        and banked % 5 == 0
-        and banked <= 700 * set_c
+        and banked % 25 == 0
+        and banked <= banked_cap
         and lives <= 3
         and done <= 1
         and won <= 1
@@ -652,14 +755,14 @@ apply_ch_snapshot = |base, text| {
         and guess >= 1
         and guess <= 99999
         and seed <= 999999
-        and (debt == 0 or debt == 25)
-        and (debt == 0 or (correct == 0 and score == 0 and hinted == 1))
+        and debt % 25 == 0
+        and debt <= 10000
         and score <= max_points + debt_c
         and paid % 25 == 0
-        and paid / 25 <= correct_c + hinted_c
-        and (legacy_form or hinted == 0 or paid >= 25)
+        and paid <= 25 * (correct_c + hinted_c + (3 - lives_c)) + debt_c
+        and (legacy_form or paid >= 25 * (hinted_c + (3 - lives_c)))
         and (won == 0 or (done == 1 and round == 5 and lives >= 1 and hinted == 0))
-        and (done == 0 or won == 1 or (lives == 0 and round < 5))
+        and (done == 0 or won == 1 or round < 5)
         and (done == 1 or (lives >= 1 and round < 5))
     if !valid {
         base
@@ -792,7 +895,7 @@ expect {
         Str.contains(m.message, "pattern repeat 0.00 m, openings 0.00 sq m") and
         Str.contains(view(m), "GOAL: clear 5 rooms") and
         Str.contains(view(m), "Grade pace: S 650+") and
-        Str.contains(view(m), "Buttons: [down5] [down] [up] [up5] [submit] [hint] [help]") and
+        Str.contains(view(m), "Buttons: [down5] [down] [up] [up5] [submit] [hint] [quit] [help]") and
         Str.contains(view(init(0)), "GOAL: clear 5 rooms") and
         Str.contains(view(init(0)), "Buttons: [challenge] [example] [help]") and
         !update(init(0), 1, "answer 5").ok and
@@ -959,7 +1062,7 @@ expect {
         snapshot(init(0)) == "" and
         !restore("roll 14.00 2.40 0.53 10.05 0.53 1.50").ch_active and
         restore(snapshot(example(init(0)))) == example(init(0)) and
-        snapshot(update(m2, 1, "reset")) == ""
+        snapshot(update(m2, 1, "reset")) == "ch1 1 0 0 0 3 0 0 0 0 1 0 25"
 }
 
 ## Arcade oracle: a bare number during a room answers it (room 1 needs
@@ -984,8 +1087,9 @@ expect {
 }
 
 ## Arcade oracle: again starts a challenge when no set is finished
-## (including a mid-game restart) and acts as next after a win or lose,
-## banking the score into a harder set.
+## (including a mid-game restart), acts as next after a win (banking
+## into a harder set), and retries the same set after a loss with the
+## score unbanked and wrong-answer plus retry debt kept.
 expect {
     started = update(init(0), 1, "again")
     mid = update(update(started, 1, "answer 5"), 1, "again")
@@ -1014,8 +1118,9 @@ expect {
         after_win.ch_score == 0 and
         after_win.ch_round == 0 and
         after_lose.ok and
-        after_lose.ch_set == 2 and
+        after_lose.ch_set == 1 and
         after_lose.ch_banked == 0 and
+        after_lose.ch_debt == 100 and
         after_lose.ch_lives == 3 and
         after_lose.ch_round == 0 and
         !update(init(0), 1, "again please").ok
@@ -1097,7 +1202,7 @@ expect {
         l3.ch_done and
         !l3.ch_won and
         l3.ch_lives == 0 and
-        Str.contains(l3.message, "GAME OVER - out of lives. Score: 0 Grade: D") and
+        Str.contains(l3.message, "GAME OVER - out of lives. Score: 0 Grade: F") and
         Str.contains(view(l3), "Buttons: [next] [example] [help] [reset]") and
         !update(l0, 1, "up please").ok and
         update(l0, 1, "up please").ch_guess == 1 and
@@ -1201,4 +1306,109 @@ expect {
         !restore("ch1 1 2 220 0 3 0 0 0 1 6 0 0").ch_active and
         !restore("ch1 1 1 100 0 3 0 0 0 1 5 0 0 extra").ch_active and
         restore("ch1 1 5 700 0 3 1 1 0 5 15 0 0").ch_won
+}
+
+## Arcade oracle: a wrong answer costs 25 as well as a life, as debt
+## when the score cannot cover it, and debt larger than one room's
+## points carries past a correct answer instead of underflowing.
+## Hint (25) + two wrong (50) at score 0 is 75 debt; the 100-point
+## room then earns 25. Restarting after that progress adds the 25 fee.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    m1 = update(m0, 1, "hint")
+    m2 = update(m1, 1, "answer 99")
+    m3 = update(m2, 1, "answer 99")
+    m4 = update(m3, 1, "answer 5")
+    restarted = update(m3, 1, "again")
+    m2.ch_debt == 50 and
+        m2.ch_lives == 2 and
+        Str.contains(m2.message, "too many rolls (-25)") and
+        m3.ch_debt == 75 and
+        m3.ch_lives == 1 and
+        m4.ok and
+        m4.ch_score == 25 and
+        m4.ch_debt == 0 and
+        restarted.ch_round == 0 and
+        restarted.ch_lives == 3 and
+        restarted.ch_debt == 100 and
+        Str.contains(restarted.message, "restart fee 25")
+}
+
+## Arcade oracle: reset and quit cannot farm. Reset mid-set restarts
+## with banked/debt kept plus the fee (a fresh set resets free); quit
+## forfeits to a finished set, unlocks the calculator, and next
+## retries the same set unbanked with the fee debt kept. Junk extra
+## words on builtin commands are loud errors that change nothing.
+expect {
+    fresh = update(update(init(0), 1, "challenge"), 1, "reset")
+    played = update(update(init(0), 1, "challenge"), 1, "answer 5")
+    reset_mid = update(played, 1, "reset")
+    quit_mid = update(played, 1, "quit")
+    retried = update(quit_mid, 1, "next")
+    fresh.ch_active and
+        fresh.ch_debt == 0 and
+        reset_mid.ch_active and
+        reset_mid.ch_round == 0 and
+        reset_mid.ch_score == 0 and
+        reset_mid.ch_debt == 25 and
+        Str.contains(reset_mid.message, "reset does not clear") and
+        quit_mid.ch_done and
+        !quit_mid.ch_won and
+        quit_mid.ch_score == 75 and
+        Str.contains(quit_mid.message, "QUIT - set forfeited (-25 restart fee)") and
+        update(quit_mid, 1, "roll 14 2.4 0.53 10.05 0.53 1.5").ok and
+        retried.ch_set == 1 and
+        retried.ch_banked == 0 and
+        retried.ch_score == 0 and
+        retried.ch_round == 0 and
+        !update(played, 1, "example junk").ok and
+        update(played, 1, "example junk").ch_score == 100 and
+        !update(played, 1, "help junk").ok and
+        !update(played, 1, "reset junk").ok and
+        update(played, 1, "reset junk").ch_round == 1 and
+        !update(played, 1, "answer 6 junk").ok and
+        update(played, 1, "answer 6 junk").ch_lives == 3
+}
+
+## Arcade oracle: a loss eases instead of escalating - next retries
+## the same set, partial score unbanked, debt kept plus retry debt -
+## and every grade S-F is reachable (clean win S; a win after hints
+## and wrong answers drops through A; partial losses land in B-F).
+expect {
+    p1 = update(update(init(0), 1, "challenge"), 1, "answer 5")
+    p2 = update(p1, 1, "answer 99")
+    p3 = update(p2, 1, "answer 99")
+    lost = update(p3, 1, "answer 99")
+    retried = update(lost, 1, "next")
+    lost.ch_done and
+        !lost.ch_won and
+        lost.ch_score == 25 and
+        Str.contains(lost.message, "Grade: F") and
+        retried.ch_set == 1 and
+        retried.ch_banked == 0 and
+        retried.ch_score == 0 and
+        retried.ch_lives == 3 and
+        retried.ch_debt == 25 and
+        ch_grade(700) == "S" and
+        ch_grade(600) == "A" and
+        ch_grade(500) == "B" and
+        ch_grade(400) == "C" and
+        ch_grade(250) == "D" and
+        ch_grade(0) == "F"
+}
+
+## Arcade oracle: tightened snapshot bounds. Banked score cannot come
+## from the set in play (set 1 banks nothing yet), banked/debt move
+## in 25s, and a win that spent lives
+## must show the wrong-answer penalties paid; a quit state and a
+## debt-carrying restart state still restore.
+expect {
+    !restore("ch1 1 0 0 700 3 0 0 0 0 1 0 0").ch_active and
+        !restore("ch1 2 0 0 705 3 0 0 0 0 1 0 0").ch_active and
+        !restore("ch1 1 0 0 0 3 0 0 0 0 1 0 30").ch_active and
+        !restore("ch1 1 1 50 0 3 0 0 0 1 5 0 25").ch_active and
+        !restore("ch1 1 5 700 0 1 1 1 0 5 15 0 0").ch_active and
+        restore("ch1 1 5 650 0 1 1 1 0 5 15 0 0").ch_won and
+        restore("ch1 1 1 75 0 3 1 0 0 1 5 0 0").ch_done and
+        restore("ch1 1 0 0 0 3 0 0 0 0 1 0 100").ch_debt == 100
 }

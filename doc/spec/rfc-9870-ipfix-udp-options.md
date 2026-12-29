@@ -9,8 +9,7 @@
 
 ## 1. Purpose and Design Rationale (Sections 1, 3-4)
 
-RFC 9870 defines five new IP Flow Information Export (IPFIX, RFC 7011 / RFC
-7012) Information Elements (IEs) to export observed RFC 9868 UDP Options
+RFC 9870 defines five new IP Flow Information Export (IPFIX, RFC 7011 / RFC 7012) Information Elements (IEs) to export observed RFC 9868 UDP Options
 (carried in the UDP surplus area) on a per-Flow basis.
 
 Because RFC 9868 partitions the 1-byte UDP Option `Kind` space into **SAFE
@@ -23,20 +22,20 @@ octet rather than 24+ octets.
 
 IANA registered five IEs in the **IPFIX Information Elements** registry:
 
-| ElementID | Name | Abstract Data Type | Data Type Semantics | Scope |
-| --- | --- | --- | --- | --- |
-| `525` | `udpSafeOptions` | `unsigned256` (RFC 9740) | `flags` | Observed SAFE UDP Options (`Kind 0-191`) |
-| `526` | `udpUnsafeOptions` | `unsigned64` | `flags` | Observed UNSAFE UDP Options (`Kind 192-255`) |
-| `527` | `udpExID` | `unsigned16` | `identifier` | Observed 16-bit ExID in `EXP` or `UEXP` |
-| `528` | `udpSafeExIDList` | `basicList` (RFC 6313) | `list` | List of `udpExID` values observed in `EXP` (`Kind=127`) |
-| `529` | `udpUnsafeExIDList` | `basicList` (RFC 6313) | `list` | List of `udpExID` values observed in `UEXP` (`Kind=254`) |
+| ElementID | Name                | Abstract Data Type       | Data Type Semantics | Scope                                                    |
+| --------- | ------------------- | ------------------------ | ------------------- | -------------------------------------------------------- |
+| `525`     | `udpSafeOptions`    | `unsigned256` (RFC 9740) | `flags`             | Observed SAFE UDP Options (`Kind 0-191`)                 |
+| `526`     | `udpUnsafeOptions`  | `unsigned64`             | `flags`             | Observed UNSAFE UDP Options (`Kind 192-255`)             |
+| `527`     | `udpExID`           | `unsigned16`             | `identifier`        | Observed 16-bit ExID in `EXP` or `UEXP`                  |
+| `528`     | `udpSafeExIDList`   | `basicList` (RFC 6313)   | `list`              | List of `udpExID` values observed in `EXP` (`Kind=127`)  |
+| `529`     | `udpUnsafeExIDList` | `basicList` (RFC 6313)   | `list`              | List of `udpExID` values observed in `UEXP` (`Kind=254`) |
 
 ## 3. Bit Mapping and Reduced-Size Encoding Rules (Sections 4.1-4.5, 5)
 
 ### 3.1 `udpSafeOptions` (ElementID 525)
 
 - Bit mapping: `Kind 0` maps to the least significant bit (LSB, bit 0); `Kind
-  191` maps to the 65th most significant bit (bit 191).
+191` maps to the 65th most significant bit (bit 191).
 - A bit is `1` if that SAFE option was observed at least once in the Flow, and
   `0` otherwise.
 - The 64 most significant bits (bits 192-255) MUST be set to `0`.
@@ -77,11 +76,11 @@ Options considerations (RFC 9868).
 ## 5. Implementation Checklist
 
 - [ ] Register IPFIX ElementIDs `525` (`udpSafeOptions`), `526`
-  (`udpUnsafeOptions`), `527` (`udpExID`), `528` (`udpSafeExIDList`), and `529`
-  (`udpUnsafeExIDList`).
+      (`udpUnsafeOptions`), `527` (`udpExID`), `528` (`udpSafeExIDList`), and `529`
+      (`udpUnsafeExIDList`).
 - [ ] Zero the top 64 bits of `udpSafeOptions` (`unsigned256`) and apply RFC
-  7011 Section 6.2 reduced-size encoding.
+      7011 Section 6.2 reduced-size encoding.
 - [ ] Clear the `EXP` (`Kind=127`) / `UEXP` (`Kind=254`) flag bits when
-  exporting `udpSafeExIDList` / `udpUnsafeExIDList` for the same Flow.
+      exporting `udpSafeExIDList` / `udpUnsafeExIDList` for the same Flow.
 - [ ] Encode `udpSafeExIDList` and `udpUnsafeExIDList` as RFC 6313 `basicList`
-  of 2-octet `udpExID` (`527`) values.
+      of 2-octet `udpExID` (`527`) values.

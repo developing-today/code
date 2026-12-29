@@ -30,10 +30,10 @@ network path without relying on ICMP Packet Too Big (PTB) messages.
 
 DPLPMTUD uses three RFC 9868 must-support options:
 
-| Option | Role in DPLPMTUD |
-| --- | --- |
-| `REQ` (`Kind=6`) | Sent by probing sender with a 4-byte token to solicit confirmation. |
-| `RES` (`Kind=7`) | Returned by receiver echoing the most recently received 4-byte `REQ` token. |
+| Option           | Role in DPLPMTUD                                                                  |
+| ---------------- | --------------------------------------------------------------------------------- |
+| `REQ` (`Kind=6`) | Sent by probing sender with a 4-byte token to solicit confirmation.               |
+| `RES` (`Kind=7`) | Returned by receiver echoing the most recently received 4-byte `REQ` token.       |
 | `EOL` (`Kind=0`) | Terminates options list; followed by zero-fill padding to reach exact probe size. |
 
 ### 2.1 Normative Transmission Rules
@@ -95,11 +95,11 @@ RFC 9869 defines three probe roles aligned with RFC 8899 states:
 ## 6. Implementation Checklist
 
 - [ ] Default DPLPMTUD state machine and `REQ`/`RES` auto-response to disabled;
-  require explicit socket/API activation.
+      require explicit socket/API activation.
 - [ ] Pad probes using `REQ` + `EOL` + zero-fill with IPv4 `DF=1` and no UDP
-  `FRAG`.
+      `FRAG`.
 - [ ] Generate unpredictable 4-byte `REQ` tokens unique per 5-tuple over MSL.
 - [ ] Rate-limit standalone zero-payload `RES` packets (e.g., `<= 1/RTT` or
-  `<= 1/sec` per port pair).
+      `<= 1/sec` per port pair).
 - [ ] Validate quoted UDP ports and `REQ` token before acting on any ICMP PTB
-  message, or ignore ICMP PTB entirely.
+      message, or ignore ICMP PTB entirely.

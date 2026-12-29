@@ -1,3 +1,8 @@
+//! ABI drift audit (2026-12-27): pure safe Rust cross-module `proptest` suite exercising
+//! `b18_query_privacy`, `b19_signed_receipt`, and `b29_receipt_contradiction` with zero
+//! `unsafe` blocks, zero FFI exports, and zero Roc host ABI shims. Checked against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`; zero ABI drift observed (Refs #20792, Refs #20785).
 //! Property-based tests for `b18_query_privacy`, `b19_signed_receipt`, and
 //! `b29_receipt_contradiction`.
 //!

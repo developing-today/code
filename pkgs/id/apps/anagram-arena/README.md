@@ -1,7 +1,8 @@
 # Anagram Arena
 
 A deterministic single-player anagram round for Plaza on `roc-world`,
-`roc-web-wasm`, and line-oriented `roc-stdio`. Each deal shows a seeded,
+`roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`,
+`roc-telnet`, and `roc-ssh`. Each deal shows a seeded,
 shuffled rack of seven letters. Build words of three or more letters from the
 rack, using each letter no more often than the rack holds it. The word list for
 each rack is bundled in `game/Game.roc`, so play is offline and deterministic.
@@ -107,10 +108,9 @@ node pkgs/id/apps/anagram-arena/test-web.mjs
 All game rules and transitions live in `game/Game.roc`; the three platform
 entrypoints only expose that shared implementation.
 
-## Manifest metadata (`app.toml`)
+## Host ABI & Platform Contracts
 
-- **App:** `id = "anagram-arena"`, `name = "Anagram Arena"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
-- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/anagram-arena"`
-- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/anagram-arena-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`; 37 `expect` tests in `game/Game.roc`, plus `test-web.mjs`)
+`app.toml` declares `id = "anagram-arena"`, `name = "Anagram Arena"`, `version = "0.1.0"`, `primary_genre = "word"`, `genres = ["word", "puzzle"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/anagram-arena"`, and `[platforms]` supporting `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/anagram-arena-web.wasm"`, `purity = "pure"`, `permissions = []`).
+
+- **Host ABI & WANTS Protocol**: `game/Game.roc` exports the 8-field `program = { init, update, view, layout, records, wants, snapshot, restore }` record conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), with `game/Game.roc:549` declaring `wants = |_model| "{}"` (matching `purity = "pure"`, `permissions = []`) and 37 inline `expect` checks (plus `test-web.mjs`).
+- **Adapter Bindings**: `program/main.roc` and `web/main.roc` both export `program = Game.program` (building `program/anagram-arena.wasm` and `web/anagram-arena-web.wasm`), while `stdio/main.roc` exports `program = Game.stdio_program` (building `stdio/anagram-arena-stdio`).

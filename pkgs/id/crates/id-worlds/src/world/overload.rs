@@ -626,7 +626,10 @@ mod proptest_invariants {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<OverloadActions>(actions_val)
             .expect_err("OverloadActions must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
 
         let report = OverloadReport::default();
         let mut report_val = serde_json::to_value(&report).expect("serialize OverloadReport");
@@ -641,6 +644,9 @@ mod proptest_invariants {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<OverloadReport>(report_val)
             .expect_err("OverloadReport must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 }

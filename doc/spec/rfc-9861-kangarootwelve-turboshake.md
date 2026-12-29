@@ -11,12 +11,12 @@
 
 RFC 9861 defines four eXtendable-Output Functions (XOFs) built on the 12-round reduced permutation `Keccak-p[1600, n_r=12]` (the last 12 rounds of the 24-round permutation in NIST FIPS 202): **TurboSHAKE128**, **TurboSHAKE256**, **KT128**, and **KT256** (Sections 1-3). Halving the round count yields roughly 2x throughput over SHAKE128/SHAKE256 while preserving the same claimed security strength, avoiding length-extension weaknesses, and retaining algebraic degree 2 per round for side-channel masking suitability (Section 1).
 
-| Function | Underlying Primitive | Rate `r` | Capacity `c` | Claimed Security Strength | PQ Level (at min collision output) |
-| --- | --- | --- | --- | --- | --- |
-| `TurboSHAKE128` | `Keccak-p[1600, 12]` sponge | 168 bytes (1344 bits) | 32 bytes (256 bits) | 128 bits (same as SHAKE128) | NIST PQ Level 2 (`L >= 32` bytes) |
-| `TurboSHAKE256` | `Keccak-p[1600, 12]` sponge | 136 bytes (1088 bits) | 64 bytes (512 bits) | 256 bits (same as SHAKE256) | NIST PQ Level 5 (`L >= 64` bytes) |
-| `KT128` | Sakura tree over `TurboSHAKE128` | 168 bytes (chunk 8192 B) | 32 bytes (CV 32 B) | 128 bits (same as SHAKE128) | NIST PQ Level 2 (`L >= 32` bytes) |
-| `KT256` | Sakura tree over `TurboSHAKE256` | 136 bytes (chunk 8192 B) | 64 bytes (CV 64 B) | 256 bits (same as SHAKE256) | NIST PQ Level 5 (`L >= 64` bytes) |
+| Function        | Underlying Primitive             | Rate `r`                 | Capacity `c`        | Claimed Security Strength   | PQ Level (at min collision output) |
+| --------------- | -------------------------------- | ------------------------ | ------------------- | --------------------------- | ---------------------------------- |
+| `TurboSHAKE128` | `Keccak-p[1600, 12]` sponge      | 168 bytes (1344 bits)    | 32 bytes (256 bits) | 128 bits (same as SHAKE128) | NIST PQ Level 2 (`L >= 32` bytes)  |
+| `TurboSHAKE256` | `Keccak-p[1600, 12]` sponge      | 136 bytes (1088 bits)    | 64 bytes (512 bits) | 256 bits (same as SHAKE256) | NIST PQ Level 5 (`L >= 64` bytes)  |
+| `KT128`         | Sakura tree over `TurboSHAKE128` | 168 bytes (chunk 8192 B) | 32 bytes (CV 32 B)  | 128 bits (same as SHAKE128) | NIST PQ Level 2 (`L >= 32` bytes)  |
+| `KT256`         | Sakura tree over `TurboSHAKE256` | 136 bytes (chunk 8192 B) | 64 bytes (CV 64 B)  | 256 bits (same as SHAKE256) | NIST PQ Level 5 (`L >= 64` bytes)  |
 
 ## 2. TurboSHAKE Specification (Section 2)
 
@@ -32,15 +32,15 @@ RFC 9861 defines four eXtendable-Output Functions (XOFs) built on the 12-round r
 - **Parallel Tree Path (`|S| > 8192` bytes)**: Split `S` into `n` chunks `S_0 || S_1 || ... || S_(n-1)` of 8192 bytes (`|S_(n-1)| <= 8192`). For `i = 1..n-1`, compute chaining values in parallel (e.g., via SIMD):
   - `KT128`: `CV_i = TurboSHAKE128(S_i, 0x0B, 32)` (Section 3.2)
   - `KT256`: `CV_i = TurboSHAKE256(S_i, 0x0B, 64)` (Section 3.4)
-  Construct `FinalNode = S_0 || 0x03 0x00^7 || CV_1 || ... || CV_(n-1) || length_encode(n - 1) || 0xFF 0xFF` and return `TurboSHAKE(FinalNode, 0x06, L)`.
+    Construct `FinalNode = S_0 || 0x03 0x00^7 || CV_1 || ... || CV_(n-1) || length_encode(n - 1) || 0xFF 0xFF` and return `TurboSHAKE(FinalNode, 0x06, L)`.
 
 ### Tree Mode Domain Separation Bytes (Table 2)
 
-| Node Role | Domain Separation Byte |
-| --- | --- |
-| `SingleNode` | `0x07` |
-| `IntermediateNode` | `0x0B` |
-| `FinalNode` | `0x06` |
+| Node Role          | Domain Separation Byte |
+| ------------------ | ---------------------- |
+| `SingleNode`       | `0x07`                 |
+| `IntermediateNode` | `0x0B`                 |
+| `FinalNode`        | `0x06`                 |
 
 ## 4. HopMAC Construction (Section 4)
 
@@ -63,12 +63,12 @@ Because the inner call is keyless, side-channel attack (SCA) protection is requi
 - **Named Information Hash Algorithm Registry**: `k12-256` (`KT128` with `C=""`, `L=32`) and `k12-512` (`KT256` with `C=""`, `L=64`).
 - **COSE Algorithms Registry (Table 3)**:
 
-| Name | Value | Description | Capabilities |
-| --- | --- | --- | --- |
-| `TurboSHAKE128` | `-261` | `TurboSHAKE128 XOF` | `[kty]` |
-| `TurboSHAKE256` | `-262` | `TurboSHAKE256 XOF` | `[kty]` |
-| `KT128` | `-263` | `KT128 XOF` | `[kty]` |
-| `KT256` | `-264` | `KT256 XOF` | `[kty]` |
+| Name            | Value  | Description         | Capabilities |
+| --------------- | ------ | ------------------- | ------------ |
+| `TurboSHAKE128` | `-261` | `TurboSHAKE128 XOF` | `[kty]`      |
+| `TurboSHAKE256` | `-262` | `TurboSHAKE256 XOF` | `[kty]`      |
+| `KT128`         | `-263` | `KT128 XOF`         | `[kty]`      |
+| `KT256`         | `-264` | `KT256 XOF`         | `[kty]`      |
 
 ## 7. Security Considerations (Section 7)
 

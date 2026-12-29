@@ -80,10 +80,11 @@ test("RegistryStampCheck coalesces concurrent misses, honors drop fencing, and r
   // drop() invalidates verified stamp so stale stampA is refused with 409 registry_stale.
   checker.drop();
   await assert.rejects(
-    () => checker.checkStamp(stampA, async () => {
-      reads++;
-      return stampB;
-    }),
+    () =>
+      checker.checkStamp(stampA, async () => {
+        reads++;
+        return stampB;
+      }),
     (err: unknown) => isFailClosed(err) && err.status === 409 && err.code === "registry_stale",
   );
   assert.equal(reads, 2);

@@ -22,12 +22,10 @@ function hexId(seed: number): string {
 
 describe("bridge-store range bucket scale & schema invariants (0553z)", () => {
   it("splits 16-byte ID prefixes into four unsigned 32-bit words including max boundary", () => {
-    assert.deepEqual(idWords("ffffffff00000000deadbeef12345678" + "a".repeat(32)), [
-      0xffffffff,
-      0x00000000,
-      0xdeadbeef,
-      0x12345678,
-    ]);
+    assert.deepEqual(
+      idWords("ffffffff00000000deadbeef12345678" + "a".repeat(32)),
+      [0xffffffff, 0x00000000, 0xdeadbeef, 0x12345678],
+    );
     assert.equal(RANGE_BUCKET_SHIFT, 8);
   });
 
@@ -46,14 +44,16 @@ describe("bridge-store range bucket scale & schema invariants (0553z)", () => {
     const reversed = computeRangeBuckets([...entries].reverse());
 
     assert.deepEqual(forward, reversed);
-    assert.equal(forward.reduce((sum, b) => sum + b.count, 0), 1024);
+    assert.equal(
+      forward.reduce((sum, b) => sum + b.count, 0),
+      1024,
+    );
 
     // Verify canonical lexicographic author + ascending bucket sort order.
     for (let i = 1; i < forward.length; i++) {
       const prev = forward[i - 1];
       const curr = forward[i];
-      const ordered =
-        prev.author < curr.author || (prev.author === curr.author && prev.bucket < curr.bucket);
+      const ordered = prev.author < curr.author || (prev.author === curr.author && prev.bucket < curr.bucket);
       assert.ok(ordered, `Buckets out of order at index ${i}`);
     }
   });

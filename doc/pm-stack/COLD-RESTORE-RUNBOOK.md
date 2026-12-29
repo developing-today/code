@@ -87,7 +87,9 @@ loss, not from when work got convenient.
    (`systemctl --user stop pm-kaneo.service pm-kaneo.timer`) — the
    manager runs `deploy.sh` (`compose up`) and revives stopped
    containers on its next run or timer elapse. Verify with
-   `pm-stack/scripts/fence-check.sh` (FENCED, exit 0). If unreachable,
+   `pm-stack/scripts/fence-check.sh` (FENCED, exit 0; for the full inventory
+   of host timers and scheduled workflows, see
+   [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md)). If unreachable,
    state that — an unreachable host is fenced by definition, and it
    must be fenced (services disabled) before it is allowed to rejoin
    later.

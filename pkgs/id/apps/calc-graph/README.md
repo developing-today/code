@@ -37,7 +37,7 @@ Below the plot the app lists up to four roots in the window, found where a sampl
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `core/App.roc` contains 83 `expect` tests):
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 93 `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/calc-graph/core/main.roc
@@ -53,3 +53,13 @@ Build outputs (`program/calc-graph.wasm`, `web/calc-graph-web.wasm`, and `stdio/
 ## Challenge mode
 
 `challenge` starts a scored root-target round; the init seed picks the starting round and target variant (seed 0 is the legacy first cycle; each later 5-round cycle shifts the root targets, and higher seeds rotate the variant). Plot freely, then `check` submits the plot, judged in fixed default and wide windows so panning/zooming cannot hide or invent roots and factored or spaced forms count, while degenerate forms such as `(x)` for a cubic or `x/x` for a reciprocal do not. A wrong check costs a life and reports your current roots (the last life is flagged `DANGER`); checking with nothing plotted is refused without costing a life. Up to two hints per round (method first, exact plot second) each add a 25-point debt taken from the win payout, so hints are never free at score 0; hint debt and a 25-point loss penalty survive `restart`/`next` after a loss, so deliberately losing cannot refund a hint or farm a grade. Winning banks 100 + 25 per remaining life + 25 per target variant minus debt (floor 25) and earns a grade (S/A/B/C relative to the round's starting lives, capped at C after a loss, F for a loss). `next` escalates after a win (harder targets, 2 lives from round 6, 1 life from round 11) or retries after a loss with debt kept; `restart` retries a lost round with score kept and is refused mid-round, and `challenge` never wipes an open or finished round. The views declare a state-aware verbatim `Buttons:` row for the default-controls deck (`[challenge] [help]` before a round, `[check] [hint] [help]` while playing, `[next] [help]` after a win, `[restart] [next] [help]` after a loss); the buttons, text box and Quake terminal send the same commands, case-insensitively with aliases such as `submit`, `clue` and `retry`. Challenge state is in records and snapshots (legacy snapshots restore calculator-only).
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`App.program`, `core/App.roc:87-97`) targeting the Wasm32 8-callback Plaza guest ABI v1 (`plaza_*`, `plaza_abi_version() -> 1`) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
+- **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`App.program`, `core/App.roc:87-97`, bundle `web/calc-graph-web.wasm`) targeting the Web Wasm ABI v1 (`web_*`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`App.stdio_program`, `core/App.roc:99-108`) targeting the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Manifest & capability parity ([`app.toml`](app.toml) vs [`core/App.roc`](core/App.roc))**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
+  - `app.toml:22-23` declares `purity = "pure"` and `permissions = []`.
+  - `wants` (`core/App.roc:1178-1179`) returns `"{}"` unconditionally (`wants = |_model| "{}"`) under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.

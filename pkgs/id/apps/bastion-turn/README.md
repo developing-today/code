@@ -40,31 +40,31 @@ pays no points, so shoving an enemy back and forth cannot farm score,
 and shard rewards are claimed once per sector per cycle (turn-0
 forfeits pay nothing), so deliberate losses/re-clears cannot farm perks.
 
-| Command                   | Action                                                                                                                                                            |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `select <1-3>`            | Select active squad mech (`1` Vanguard, `2` Rammer, `3` Mortar)                                                                                                   |
-| `move <x> <y>`            | Move selected mech within move range onto an open tile (`0..5`, `0..5`); moving onto its own tile is refused without spending the move                            |
-| `fire <dir>`              | Fire weapon (`n`/`e`/`s`/`w` or full name); deals damage and pushes target 1 tile (`Mortar` arcs over buildings/walls)                                            |
-| `push <dir>`              | Kinetic shove along `<dir>`; displaces target 1 tile, redirecting telegraphed intents and triggering collision/hazard damage (`Mortar` arcs over buildings/walls) |
-| `wait`                    | Hold position and brace (`-1` incoming enemy damage)                                                                                                              |
-| `seal`                    | Seal an active `Bastion` valve (`+`) under the selected mech (`+50` pts, `+1` Grid Power up to max)                                                               |
-| `route`                   | `Bastion.route` length + first step only, full route withheld (1 of 3 hints/sector, +15 debt, shared with `hint`) |
-| `hint`                    | Vague tactical hint (a killing/hazard line exists, a ready seal, or the sector clock) — never the exact command (3/sector, +15 debt; `undo`/`reset` never refund) |
-| `move-<dir>` / `fire-<dir>` / `push-<dir>` | Directional forms (`north`/`east`/`south`/`west`); `move-<dir>` advances up to move range, stopping before obstacles — the button-deck forms of move/fire/push |
-| `end`                     | Resolve all enemy telegraphed intents, tick `Bastion` flood-lock forecast, check clear/defeat                                                                     |
-| `undo`                    | Reset the current turn to its turn-start backup (1 per turn, +20 debt; refused free at an untouched turn start)                                                   |
-| `next`                    | Advance to the next sector after a clear; after victory start the next **Ascension** level (win escalates: every enemy +1 HP/level, +50 pts/sector/level, relief reset, shard claims re-armed, debt kept); after a loss, redeploy with **Relief +1** (loss eases: enemies −1 HP/level floor 1, +1 Grid/level, −25 clear bonus/level/sector, max 3, ghost kept) |
-| `quit`                    | Forfeit: recorded loss with death ghost, relief earned for the redeploy; debt and shard claims survive                                                                 |
-| `retry`                   | Start a new run on the same seed preserving history, ghosts, shards, perks, debt and shard claims; relief increases only after a recorded loss/forfeit, never for abandoning a live run |
-| `history`                 | Toggle the run history, death ghost memorial, shard balance, and perk catalog overlay                                                                             |
-| `unlock <perk>`           | Spend shards on a perk (`armor` 20, `boost` 25, `railgun` 30, `capacitor` 35). Applies immediately only before the squad has moved/acted/taken damage this run (capacitor grants +1 Grid Power, never a refill); otherwise from the next sector |
-| `seed <N>`                | Jump to deterministic seed `N` (`0`–`999999`, out-of-range rejected) preserving history/unlocks/debt/shard claims, resetting ascension and relief; an unfinished run is logged `Abandoned` first |
-| `reset`                   | Redeploy Sector 1 on the same seed preserving history, unlocks, debt, relief, shard claims and ascension — not an amnesty; abandoning a live run is logged `Abandoned` |
-| `graph`                   | Toggle `id.bastion-turn/v1:...` graph triples and `RunHistory` JSONL export                                                                                       |
-| `legend`                  | Toggle ASCII tactical symbol legend                                                                                                                               |
-| `help`                    | Toggle command reference                                                                                                                                          |
-| `back` / `close` / `play` | Return from any overlay screen to the tactical grid                                                                                                               |
-| `records`                 | _(stdio surface)_ Show canonical JSON records view until the next non-`records` command                                                                           |
+| Command                                    | Action                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `select <1-3>`                             | Select active squad mech (`1` Vanguard, `2` Rammer, `3` Mortar)                                                                                                                                                                                                                                                                                                |
+| `move <x> <y>`                             | Move selected mech within move range onto an open tile (`0..5`, `0..5`); moving onto its own tile is refused without spending the move                                                                                                                                                                                                                         |
+| `fire <dir>`                               | Fire weapon (`n`/`e`/`s`/`w` or full name); deals damage and pushes target 1 tile (`Mortar` arcs over buildings/walls)                                                                                                                                                                                                                                         |
+| `push <dir>`                               | Kinetic shove along `<dir>`; displaces target 1 tile, redirecting telegraphed intents and triggering collision/hazard damage (`Mortar` arcs over buildings/walls)                                                                                                                                                                                              |
+| `wait`                                     | Hold position and brace (`-1` incoming enemy damage)                                                                                                                                                                                                                                                                                                           |
+| `seal`                                     | Seal an active `Bastion` valve (`+`) under the selected mech (`+50` pts, `+1` Grid Power up to max)                                                                                                                                                                                                                                                            |
+| `route`                                    | `Bastion.route` length + first step only, full route withheld (1 of 3 hints/sector, +15 debt, shared with `hint`)                                                                                                                                                                                                                                              |
+| `hint`                                     | Vague tactical hint (a killing/hazard line exists, a ready seal, or the sector clock) — never the exact command (3/sector, +15 debt; `undo`/`reset` never refund)                                                                                                                                                                                              |
+| `move-<dir>` / `fire-<dir>` / `push-<dir>` | Directional forms (`north`/`east`/`south`/`west`); `move-<dir>` advances up to move range, stopping before obstacles — the button-deck forms of move/fire/push                                                                                                                                                                                                 |
+| `end`                                      | Resolve all enemy telegraphed intents, tick `Bastion` flood-lock forecast, check clear/defeat                                                                                                                                                                                                                                                                  |
+| `undo`                                     | Reset the current turn to its turn-start backup (1 per turn, +20 debt; refused free at an untouched turn start)                                                                                                                                                                                                                                                |
+| `next`                                     | Advance to the next sector after a clear; after victory start the next **Ascension** level (win escalates: every enemy +1 HP/level, +50 pts/sector/level, relief reset, shard claims re-armed, debt kept); after a loss, redeploy with **Relief +1** (loss eases: enemies −1 HP/level floor 1, +1 Grid/level, −25 clear bonus/level/sector, max 3, ghost kept) |
+| `quit`                                     | Forfeit: recorded loss with death ghost, relief earned for the redeploy; debt and shard claims survive                                                                                                                                                                                                                                                         |
+| `retry`                                    | Start a new run on the same seed preserving history, ghosts, shards, perks, debt and shard claims; relief increases only after a recorded loss/forfeit, never for abandoning a live run                                                                                                                                                                        |
+| `history`                                  | Toggle the run history, death ghost memorial, shard balance, and perk catalog overlay                                                                                                                                                                                                                                                                          |
+| `unlock <perk>`                            | Spend shards on a perk (`armor` 20, `boost` 25, `railgun` 30, `capacitor` 35). Applies immediately only before the squad has moved/acted/taken damage this run (capacitor grants +1 Grid Power, never a refill); otherwise from the next sector                                                                                                                |
+| `seed <N>`                                 | Jump to deterministic seed `N` (`0`–`999999`, out-of-range rejected) preserving history/unlocks/debt/shard claims, resetting ascension and relief; an unfinished run is logged `Abandoned` first                                                                                                                                                               |
+| `reset`                                    | Redeploy Sector 1 on the same seed preserving history, unlocks, debt, relief, shard claims and ascension — not an amnesty; abandoning a live run is logged `Abandoned`                                                                                                                                                                                         |
+| `graph`                                    | Toggle `id.bastion-turn/v1:...` graph triples and `RunHistory` JSONL export                                                                                                                                                                                                                                                                                    |
+| `legend`                                   | Toggle ASCII tactical symbol legend                                                                                                                                                                                                                                                                                                                            |
+| `help`                                     | Toggle command reference                                                                                                                                                                                                                                                                                                                                       |
+| `back` / `close` / `play`                  | Return from any overlay screen to the tactical grid                                                                                                                                                                                                                                                                                                            |
+| `records`                                  | _(stdio surface)_ Show canonical JSON records view until the next non-`records` command                                                                                                                                                                                                                                                                        |
 
 ### Displacement & Hazard Physics
 
@@ -155,10 +155,10 @@ acted cannot also `wait`-brace or `seal` in the same turn.
 Canonical format:
 
 ```
-BT1:<seed>:<fnv1a_32_hex>:<escaped-command-tape>
+BT1:<replay-seed>:<fnv1a_32_hex>:<escaped-command-tape>
 ```
 
-Enforces `14 <= byte_len <= 8192` (`max_snapshot_bytes = 8192`), canonical decimal `seed < 1000000`, FNV-1a 32-bit hex over `"${seed}:${tape}"`, and a semicolon-delimited escaped command tape with no control bytes. Commands are taped in canonical form (button labels, bare digits, and direction shorthands record as the one typed command they mean, e.g. `[fire-east]` / `FIRE E` → `fire east`); junk commands are `ERROR:`s and are not taped. The fresh/default snapshot is byte-identical to the previous format. Replay is authoritative: the FNV is an integrity check, not a signature, so a hand-forged tape earns only what its commands actually earn when replayed (debt, shard claims, relief and ascension are all recomputed) — there is no snapshot state to forge. Legacy checksum-valid tapes that recorded aliases verbatim still restore to their canonical replay. Any malformed, truncated, out-of-range, or checksum-mismatched string strictly falls back to `init(0)`. Recorded attempts also shift the hazard/spawn derivation, so a rematch is a varied board, not an identical replay; a fresh campaign keeps the canonical seed layout.
+Enforces `14 <= byte_len <= 8192` (`max_snapshot_bytes = 8192`), canonical decimal `replay_seed < 1000000`, FNV-1a 32-bit hex over `"${replay_seed}:${tape}"`, and a semicolon-delimited escaped command tape with no control bytes. The header retains the seed used to start replay; a later `seed <N>` command stays in the tape and changes the live seed without changing that replay base. Commands are taped in canonical form (button labels, bare digits, and direction shorthands record as the one typed command they mean, e.g. `[fire-east]` / `FIRE E` → `fire east`); junk commands are `ERROR:`s and are not taped. The fresh/default snapshot is byte-identical to the previous format. Replay is authoritative: the FNV is an integrity check, not a signature, so a hand-forged tape earns only what its commands actually earn when replayed (debt, shard claims, relief and ascension are all recomputed) — there is no snapshot state to forge. Legacy checksum-valid tapes that recorded aliases verbatim still restore to their canonical replay. Any malformed, truncated, out-of-range, or checksum-mismatched string strictly falls back to `init(0)`. Recorded attempts also shift the hazard/spawn derivation, so a rematch is a varied board, not an identical replay; a fresh campaign keeps the canonical seed layout.
 
 ## Seed-0 Opening (no solution printed)
 
@@ -197,13 +197,51 @@ Buttons: [2] [3] [move-north] [move-east] [move-south] [move-west] [wait] [hint]
 
 ## Verification
 
-Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`) with `roc` and `python3` on `PATH`. `game/Game.roc` defines 51 inline `expect` tests (including full typed-command win and loss playthroughs of seed 0, junk `ERROR:` zero-change, priced hint/undo debt surviving quit/reset/restore, relief easing vs ascension escalation, shard/redirect anti-farming, state-aware lowercase buttons, and legacy alias-tape snapshot restore); `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/bastion-turn-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
+Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`) with `roc` and `python3` on `PATH`. `game/Game.roc` defines 51 inline `expect` tests (including full typed-command win and loss playthroughs of seed 0, junk `ERROR:` zero-change, priced hint/undo debt surviving quit/reset/restore, relief easing vs ascension escalation, shard/redirect anti-farming, state-aware lowercase buttons, and legacy alias-tape snapshot restore); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh` (with `web/build.sh` producing `web/bastion-turn-web.wasm`).
 
 ```bash
 roc test pkgs/id/apps/bastion-turn/game/main.roc
 roc check pkgs/id/apps/bastion-turn/program/main.roc
 roc check pkgs/id/apps/bastion-turn/web/main.roc
 roc check pkgs/id/apps/bastion-turn/stdio/main.roc
+bash pkgs/id/apps/bastion-turn/program/build.sh
 bash pkgs/id/apps/bastion-turn/web/build.sh
+bash pkgs/id/apps/bastion-turn/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app bastion-turn
 ```
+
+## Manifest & Platforms
+
+`app.toml` declares `[app]` (`id = "bastion-turn"`, `name = "Bastion Turn"`,
+`version = "0.1.0"`, `primary_genre = "tactics"`, `genres = ["tactics", "roguelike", "strategy"]`),
+`[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`,
+`route = "/bastion-turn"`), and `[platforms]` (`supported = ["roc-world", "roc-web-wasm",
+"roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
+`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/bastion-turn-web.wasm"`,
+`purity = "pure"`, `permissions = ["graph", "graph.read"]`). `game/Game.roc:2339` defines
+`wants = |_m| "{}"` and all three build scripts delegate to
+[`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:2338-2339` returns `wants = |_m| "{}"`
+  (checked by the inline `expect` at `game/Game.roc:3083-3086`; zero runtime host
+  subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  whereas `app.toml` declares `purity = "pure"` alongside non-empty
+  `permissions = ["graph", "graph.read"]` (`Game.program` at `game/Game.roc:19-29`,
+  `Game.stdio_program` at `game/Game.roc:31-36`, 51 inline `expect` checks).

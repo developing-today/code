@@ -1935,8 +1935,8 @@ requires_capabilities = ["fs.sandbox.write"]
     fn specialization_preflight_and_drift_types_reject_unknown_fields() {
         let active = ActiveSpecialization {
             id: "spec-1".to_owned(),
-            kind: SpecializationKind::Presentation,
-            divergence: DivergenceSeverity::Cosmetic,
+            kind: SpecializationKind::RawCss,
+            divergence: DivergenceSeverity::CosmeticOnly,
             summary: "ok".to_owned(),
             missing_capabilities: BTreeSet::new(),
         };
@@ -1954,8 +1954,8 @@ requires_capabilities = ["fs.sandbox.write"]
         let other = OtherPlatformSpecialization {
             id: "spec-2".to_owned(),
             platform: "roc-web-wasm".to_owned(),
-            kind: SpecializationKind::Presentation,
-            divergence: DivergenceSeverity::Cosmetic,
+            kind: SpecializationKind::RawCss,
+            divergence: DivergenceSeverity::CosmeticOnly,
             other_platform_behavior: "fallback".to_owned(),
             affects_other_platforms: false,
         };
@@ -1972,7 +1972,7 @@ requires_capabilities = ["fs.sandbox.write"]
 
         let preflight = SpecializationPreflight {
             client_platform: "roc-world".to_owned(),
-            highest_divergence: DivergenceSeverity::Cosmetic,
+            highest_divergence: DivergenceSeverity::CosmeticOnly,
             identical_core_rules: true,
             requires_blocking_interstitial: false,
             active_here: vec![active],

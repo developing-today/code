@@ -83,7 +83,7 @@ To initialize against R2 locally:
    rm -f /tmp/tfplan.json
    ```
 
-In `.github/workflows/tofu-cloudflare.yml`, `use_remote_backend: true`
+In [`.github/workflows/tofu-cloudflare.yml`](../../.github/workflows/tofu-cloudflare.yml), `use_remote_backend: true`
 initializes the R2 `s3` backend with `vars.CLOUDFLARE_TFSTATE_BUCKET`
 and R2 credentials from Fleet/BWS or repo secrets, while
 `use_remote_backend: false` writes a temporary `backend_override.tf`
@@ -91,8 +91,11 @@ with `backend "local" {}` for non-remote dry runs.
 
 ## GitHub Actions workflow (`.github/workflows/tofu-cloudflare.yml`)
 
-Triggered via `workflow_call` and `workflow_dispatch` only (`push`
-delivery stays owned by `fleet-delivery.yml`).
+Triggered via `workflow_call` and `workflow_dispatch` only (never
+scheduled directly). Event-driven `push: [main]` delivery and its
+`7,37 * * * *` (every 30 min UTC) missed-event recovery fallback stay
+owned by [`.github/workflows/fleet-delivery.yml`](../../.github/workflows/fleet-delivery.yml) (see
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md), Surface 4, `#25896`).
 
 - **Modes**: `validate` (no credentials required), `import-check`
   (read-only Cloudflare API snapshot + `import_inventory.py`), `plan`
@@ -102,7 +105,7 @@ delivery stays owned by `fleet-delivery.yml`).
 - **Production main-only guard**: `mode=apply` on `environment=production`
   refuses to run unless the checked-out `source_ref` SHA equals
   `origin/main` HEAD.
-- **Zero-destroy guard**: `.github/scripts/check-tofu-plan-safe.py`
+- **Zero-destroy guard**: [`.github/scripts/check-tofu-plan-safe.py`](../../.github/scripts/check-tofu-plan-safe.py)
   fails closed (exit `3`) if any `resource_changes[].change.actions`
   contains `"delete"` (including replace `["delete", "create"]` /
   `["create", "delete"]`). `allow_destroy=true` is honored only on an

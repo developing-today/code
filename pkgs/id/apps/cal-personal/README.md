@@ -54,11 +54,19 @@ Implemented in `core/App.roc`:
 
 `core/App.roc` includes `112` inline `expect` tests covering recurrence, iCalendar import/export, time zones and RFC 9557 (IXDTF) timestamps, host alarms, snapshots, and Date Quest.
 
-From `pkgs/id/apps/cal-personal/` inside the pinned `pkgs/id` Nix development shell:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh   # -> program/cal-personal.wasm
-bash web/build.sh       # -> web/cal-personal-web.wasm
-bash stdio/build.sh     # -> stdio/cal-personal-stdio
+nix develop ./pkgs/id --command roc test pkgs/id/apps/cal-personal/core/main.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/cal-personal && bash program/build.sh'  # -> program/cal-personal.wasm
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/cal-personal && bash web/build.sh'      # -> web/cal-personal-web.wasm
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/cal-personal && bash stdio/build.sh'    # -> stdio/cal-personal-stdio
 ```
+
+## Manifest & Host ABI Contracts
+
+- **Manifest (`app.toml`):** `id = "cal-personal"`, `name = "Personal Calendar"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/cal-personal"`.
+- **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/cal-personal-web.wasm"`, `purity = "impure"`, `permissions = ["time.now", "schedule.at", "schedule.cancel"]`).
+- **Specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md) (driven by [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Entrypoints:** `program/main.roc` binds `App.program` (`core/App.roc:145`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc); `web/main.roc` binds `App.program` (`core/App.roc:145`) against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc); `stdio/main.roc` binds `App.stdio_program` (`core/App.roc:152`) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc).
+- **Capability Wants:** [`core/App.roc`](core/App.roc) (lines 191–202) encodes pending `RocCap.requests(model.cap)` (`time.now`, `schedule.at`, `schedule.cancel`) into `{"v":1,"subscribe":[],"requests":[...]}` and returns `"{}"` when idle (exercised by inline `wants` `expect` checks at `core/App.roc:3198`, `3264-3265`, `3277`, `3288-3289`, and `3309`; 112 inline `expect` checks total), matching [`app.toml`](app.toml) lines 22–23.

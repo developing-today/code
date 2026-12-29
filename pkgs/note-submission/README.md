@@ -37,6 +37,7 @@ submissions keep the caller-supplied-decision behaviour exactly.
 The ID-native publication format remains #6062's responsibility; the
 classifier consumes its §5 eligibility boundary and the #5545 writer-set
 authority without redefining either.
+
 ## Scheduled CI Verification
 
 This crate is audited on a recurring schedule by

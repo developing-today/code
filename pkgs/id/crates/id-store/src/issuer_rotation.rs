@@ -1583,9 +1583,9 @@ mod tests {
         let g0 = gen0_key();
         let g1 = gen1_key();
         let mut rotation = IssuerRotation::unsigned(
+            RotationMode::Routine,
             issuer_id(&g0),
             currency(),
-            RotationMode::Routine,
             0,
             None,
             issuer_id(&g1),

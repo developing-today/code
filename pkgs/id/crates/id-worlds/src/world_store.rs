@@ -2686,7 +2686,8 @@ mod tests {
             proptest::prop_assert!(FileJournal::open_in_partition(&path, "w", &foreign, JournalAckMode::Sync).is_err());
             proptest::prop_assert!(FileJournal::open(&path, "w").is_err());
             proptest::prop_assert_eq!(std::fs::read(&metadata).unwrap(), before);
-            proptest::prop_assert!(FileJournal::open_in_partition(&path, "w", &home, JournalAckMode::Sync).is_ok());
+            let reopened = FileJournal::open_in_partition(&path, "w", &home, JournalAckMode::Sync);
+            proptest::prop_assert!(reopened.is_ok(), "original partition failed to reopen: {:#?}", reopened.err());
         }
     }
 

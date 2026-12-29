@@ -30,16 +30,16 @@ replayed for free, and choosing a seed cannot dodge the lineage: `tier`
 
 Rows and columns are numbered from 1 in text commands.
 
-| Surface     | Action                                                                                                                           |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| stdio, text | `fill <row> <col>` (`f`), `mark <row> <col>` (`m`/`x`), `clear <row> <col>` (`c`/`erase`)                                        |
-| stdio, text | `row <row> <pattern>` (`setrow`): set a whole row, `#` filled, `x` marked, `.` unknown                                           |
-| stdio, text | `reset`/`restart`/`retry` re-deals a salted attempt (always live, charges debt); `new`/`deal <seed> [5\|10\|15]` deals a chosen seed at the next attempt |
-| stdio, text | `undo` (`u`/`back`) takes back a move, even the fatal strike — capped at 6 per puzzle, escalating debt fee; `hint` (`h`) fills one picture cell — capped (2/3/4 by size, one fewer at tier 2+), escalating debt fee |
-| stdio, text | `next` (`n`/`skip`) is always live: a win escalates size 5→10→15 and tier and halves debt; a loss eases size and tier (+10 debt); a mid-game skip is a forfeit charged by strikes |
-| stdio, text | `help` (`?`/`commands`) toggles the how-to-play block under the grid                                                             |
+| Surface     | Action                                                                                                                                                                                                                           |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stdio, text | `fill <row> <col>` (`f`), `mark <row> <col>` (`m`/`x`), `clear <row> <col>` (`c`/`erase`)                                                                                                                                        |
+| stdio, text | `row <row> <pattern>` (`setrow`): set a whole row, `#` filled, `x` marked, `.` unknown                                                                                                                                           |
+| stdio, text | `reset`/`restart`/`retry` re-deals a salted attempt (always live, charges debt); `new`/`deal <seed> [5\|10\|15]` deals a chosen seed at the next attempt                                                                         |
+| stdio, text | `undo` (`u`/`back`) takes back a move, even the fatal strike — capped at 6 per puzzle, escalating debt fee; `hint` (`h`) fills one picture cell — capped (2/3/4 by size, one fewer at tier 2+), escalating debt fee              |
+| stdio, text | `next` (`n`/`skip`) is always live: a win escalates size 5→10→15 and tier and halves debt; a loss eases size and tier (+10 debt); a mid-game skip is a forfeit charged by strikes                                                |
+| stdio, text | `help` (`?`/`commands`) toggles the how-to-play block under the grid                                                                                                                                                             |
 | web, world  | Verbatim state-aware `Buttons:` row under the grid (e.g. `Buttons: hint \| next \| reset \| help \| new 2 5 \| new 2 10 \| new 2 15`); every label is an exact accepted command in that state, and a tap runs the label under it |
-| web, world  | Tap a cell (primary) to fill or clear it; secondary click marks or clears it. Pointer `x` is the column and `y` the row, from 0. |
+| web, world  | Tap a cell (primary) to fill or clear it; secondary click marks or clears it. Pointer `x` is the column and `y` the row, from 0.                                                                                                 |
 
 The view prints the column clues above the grid and the row clues to its
 left, with `ok` beside every line whose filled cells already match its clue.
@@ -91,13 +91,15 @@ string `""` until won, then the picture's name), and `app_result` (`app_id`,
 
 ## Manifest and capabilities
 
-In `app.toml`, `nonogram-picross` (`version = "0.1.0"`, `[program] kind =
-"roc-world"`, `source = "program/"`) declares `[interfaces.web]` `mode =
-"adapter"`, `route = "/nonogram-picross"`, `supported = ["roc-world",
-"roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini",
-"roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`,
-`wasm_bundle = "web/nonogram-picross-web.wasm"`, `purity = "pure"`, and
-`permissions = []`. `wants` returns `"{}"`.
+In `app.toml`, `id = "nonogram-picross"` (`name = "Nonogram Picross"`,
+`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle",
+"logic"]`, `[program] kind = "roc-world"`, `source = "program/"`) declares
+`[interfaces.web]` `mode = "adapter"`, `route = "/nonogram-picross"`,
+`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html",
+"roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface =
+"text"`, `line_mode = true`, `wasm_bundle = "web/nonogram-picross-web.wasm"`,
+`purity = "pure"`, and `permissions = []`. `game/Game.roc` defines
+`wants = |_model| "{}"` (line 924).
 
 ## Build and test
 
@@ -112,6 +114,20 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/nonogram-picross/stdio/build.s
 node pkgs/id/apps/nonogram-picross/test-web.mjs
 ```
 
-The build scripts emit `program/nonogram-picross.wasm`,
-`web/nonogram-picross-web.wasm`, and `stdio/nonogram-picross-stdio`. All
-game rules live in `game/Game.roc`; the three entrypoints only expose it.
+Build outputs, verification, and adapter entrypoints:
+
+- `program/build.sh` builds `program/nonogram-picross.wasm` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`).
+- `web/build.sh` builds `web/nonogram-picross-web.wasm` with the same WASM pipeline and checks `wasm_size_budget nonogram-picross nonogram-picross-web.wasm`.
+- `stdio/build.sh` builds `stdio/nonogram-picross-stdio` (`--target=x64musl`).
+- `test-web.mjs` instantiates `web/nonogram-picross-web.wasm` via `../../examples/roc-web-wasm/web/runtime.mjs`, solves deals from clues with an independent line solver via pointer clicks, and verifies snapshot round-trips, illegal-move rejection, and hidden-picture secrecy until won.
+- All three build scripts reject extra arguments (`exit 2`), and `test-web.mjs` throws on unexpected CLI arguments.
+- All game rules live in `game/Game.roc`; `program/main.roc` and `web/main.roc` export `Game.program`, while `stdio/main.roc` exports `Game.stdio_program`.
+
+## Host ABI & Platform Contract
+
+This app binds to the three canonical Roc host platforms via thin entrypoints:
+
+- **Native world host (`program/main.roc` -> `Game.program`):** targets [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and conforms to [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`roc-world`, plus adapter-backed `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`).
+- **Browser WASM host (`web/main.roc` -> `Game.program`):** targets [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and conforms to [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), emitting `web/nonogram-picross-web.wasm` for route `/nonogram-picross` (`[interfaces.web] mode = "adapter"`).
+- **Stdio host (`stdio/main.roc` -> `Game.stdio_program`):** targets [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the line-oriented Zig host protocol in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (documented in [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & `wants`:** `game/Game.roc` (line 924) returns `wants = |_model| "{}"`, matching `app.toml` (`purity = "pure"`, `permissions = []`, `default_surface = "text"`, `line_mode = true`).

@@ -31,20 +31,20 @@ provide cryptographic diversity (via SHAKE256):
 
 ## 2. Additional LM-OTS Parameter Sets (Section 3, IANA LM-OTS Signatures)
 
-| Parameter Set Name | Hash `H` | `n` | `w` | `p` | `ls` | IANA `id` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `LMOTS_SHA256_N24_W1` | SHA-256/192 | 24 | 1 | 200 | 8 | `0x00000005` |
-| `LMOTS_SHA256_N24_W2` | SHA-256/192 | 24 | 2 | 101 | 6 | `0x00000006` |
-| `LMOTS_SHA256_N24_W4` | SHA-256/192 | 24 | 4 | 51 | 4 | `0x00000007` |
-| `LMOTS_SHA256_N24_W8` | SHA-256/192 | 24 | 8 | 26 | 0 | `0x00000008` |
-| `LMOTS_SHAKE_N32_W1` | SHAKE256/256 | 32 | 1 | 265 | 7 | `0x00000009` |
-| `LMOTS_SHAKE_N32_W2` | SHAKE256/256 | 32 | 2 | 133 | 6 | `0x0000000A` |
-| `LMOTS_SHAKE_N32_W4` | SHAKE256/256 | 32 | 4 | 67 | 4 | `0x0000000B` |
-| `LMOTS_SHAKE_N32_W8` | SHAKE256/256 | 32 | 8 | 34 | 0 | `0x0000000C` |
-| `LMOTS_SHAKE_N24_W1` | SHAKE256/192 | 24 | 1 | 200 | 8 | `0x0000000D` |
-| `LMOTS_SHAKE_N24_W2` | SHAKE256/192 | 24 | 2 | 101 | 6 | `0x0000000E` |
-| `LMOTS_SHAKE_N24_W4` | SHAKE256/192 | 24 | 4 | 51 | 4 | `0x0000000F` |
-| `LMOTS_SHAKE_N24_W8` | SHAKE256/192 | 24 | 8 | 26 | 0 | `0x00000010` |
+| Parameter Set Name    | Hash `H`     | `n` | `w` | `p` | `ls` | IANA `id`    |
+| --------------------- | ------------ | --- | --- | --- | ---- | ------------ |
+| `LMOTS_SHA256_N24_W1` | SHA-256/192  | 24  | 1   | 200 | 8    | `0x00000005` |
+| `LMOTS_SHA256_N24_W2` | SHA-256/192  | 24  | 2   | 101 | 6    | `0x00000006` |
+| `LMOTS_SHA256_N24_W4` | SHA-256/192  | 24  | 4   | 51  | 4    | `0x00000007` |
+| `LMOTS_SHA256_N24_W8` | SHA-256/192  | 24  | 8   | 26  | 0    | `0x00000008` |
+| `LMOTS_SHAKE_N32_W1`  | SHAKE256/256 | 32  | 1   | 265 | 7    | `0x00000009` |
+| `LMOTS_SHAKE_N32_W2`  | SHAKE256/256 | 32  | 2   | 133 | 6    | `0x0000000A` |
+| `LMOTS_SHAKE_N32_W4`  | SHAKE256/256 | 32  | 4   | 67  | 4    | `0x0000000B` |
+| `LMOTS_SHAKE_N32_W8`  | SHAKE256/256 | 32  | 8   | 34  | 0    | `0x0000000C` |
+| `LMOTS_SHAKE_N24_W1`  | SHAKE256/192 | 24  | 1   | 200 | 8    | `0x0000000D` |
+| `LMOTS_SHAKE_N24_W2`  | SHAKE256/192 | 24  | 2   | 101 | 6    | `0x0000000E` |
+| `LMOTS_SHAKE_N24_W4`  | SHAKE256/192 | 24  | 4   | 51  | 4    | `0x0000000F` |
+| `LMOTS_SHAKE_N24_W8`  | SHAKE256/192 | 24  | 8   | 26  | 0    | `0x00000010` |
 
 ## 3. Additional LMS Parameter Sets (Section 4, IANA LMS Registry)
 

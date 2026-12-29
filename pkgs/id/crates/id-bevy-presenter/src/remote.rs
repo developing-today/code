@@ -1055,8 +1055,7 @@ mod serde_deny_unknown_fields_tests {
 
     #[test]
     fn remote_request_rejects_unknown_fields() {
-        let valid: Request =
-            serde_json::from_str(r#"{"op":"hello","device":{}}"#).unwrap();
+        let valid: Request = serde_json::from_str(r#"{"op":"hello","device":{}}"#).unwrap();
         assert_eq!(valid.op_name(), "hello");
 
         let extra_hello = serde_json::from_str::<Request>(
@@ -1077,10 +1076,9 @@ mod serde_deny_unknown_fields_tests {
             "unexpected error: {extra_read}"
         );
 
-        let extra_submit = serde_json::from_str::<Request>(
-            r#"{"op":"submit","frame":{},"bypass_gate":true}"#,
-        )
-        .unwrap_err();
+        let extra_submit =
+            serde_json::from_str::<Request>(r#"{"op":"submit","frame":{},"bypass_gate":true}"#)
+                .unwrap_err();
         assert!(
             extra_submit.to_string().contains("unknown field"),
             "unexpected error: {extra_submit}"
@@ -1107,10 +1105,9 @@ mod serde_deny_unknown_fields_tests {
             "unexpected error: {extra_welcome}"
         );
 
-        let extra_refused = serde_json::from_str::<Reply>(
-            r#"{"reply":"refused","reason":"denied","extra":1}"#,
-        )
-        .unwrap_err();
+        let extra_refused =
+            serde_json::from_str::<Reply>(r#"{"reply":"refused","reason":"denied","extra":1}"#)
+                .unwrap_err();
         assert!(
             extra_refused.to_string().contains("unknown field"),
             "unexpected error: {extra_refused}"

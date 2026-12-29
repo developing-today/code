@@ -37,12 +37,12 @@ Every Cloudflare Container runs a `linux/amd64` image inside a Linux VM managed 
 
 Workers VPC (still in **beta** as of Dec 22, 2026; currently free on all Workers plans) bridges Cloudflare Workers to private homelab, cloud, or enterprise networks without exposing public origin ports ([Workers VPC Overview](https://developers.cloudflare.com/workers-vpc/)).
 
-| Dimension | `vpc_services` | `vpc_networks` (`cf1:network` / `cf1:vnet:<UUID>`) |
-| --- | --- | --- |
-| **Scoping** | One binding per specific target host and port (`service_id`). | Broad access to an entire Cloudflare Tunnel, virtual network, Cloudflare Mesh nodes, or Cloudflare WAN on-ramps (GRE/IPsec/CNI), routed dynamically by the `fetch()` / `connect()` target. |
-| **Public Internet Zero Trust egress** | Not its primary role. | Binding `cf1:network` routes public egress through Cloudflare Gateway with DNS/HTTP/Network policies and logs — **no Tunnel/Mesh/WAN on-ramp required**. |
-| **Execution contexts** | Request handlers, DOs, Queues, Crons. | Same — works inside request handlers, Durable Object alarms, Queue consumers, and Cron Triggers (only calls on the binding transit Gateway; global `fetch()` bypasses it). |
-| **Observability & IAM** | Per-service binding. | Requires **Connectivity Directory Admin** role; Zero Trust Network Session Logs emit `OnrampType=WORKERS_VPC`, `SourceName`, and `SourceID` (requires redeploying older Workers). |
+| Dimension                             | `vpc_services`                                                | `vpc_networks` (`cf1:network` / `cf1:vnet:<UUID>`)                                                                                                                                         |
+| ------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Scoping**                           | One binding per specific target host and port (`service_id`). | Broad access to an entire Cloudflare Tunnel, virtual network, Cloudflare Mesh nodes, or Cloudflare WAN on-ramps (GRE/IPsec/CNI), routed dynamically by the `fetch()` / `connect()` target. |
+| **Public Internet Zero Trust egress** | Not its primary role.                                         | Binding `cf1:network` routes public egress through Cloudflare Gateway with DNS/HTTP/Network policies and logs — **no Tunnel/Mesh/WAN on-ramp required**.                                   |
+| **Execution contexts**                | Request handlers, DOs, Queues, Crons.                         | Same — works inside request handlers, Durable Object alarms, Queue consumers, and Cron Triggers (only calls on the binding transit Gateway; global `fetch()` bypasses it).                 |
+| **Observability & IAM**               | Per-service binding.                                          | Requires **Connectivity Directory Admin** role; Zero Trust Network Session Logs emit `OnrampType=WORKERS_VPC`, `SourceName`, and `SourceID` (requires redeploying older Workers).          |
 
 ### Critical Caveats for Homelab & Production
 
@@ -59,10 +59,10 @@ Workers VPC (still in **beta** as of Dec 22, 2026; currently free on all Workers
 
 ## References
 
-1. [Cloudflare Developer Docs — *Durable Object Container API*](https://developers.cloudflare.com/containers/api/durable-object-container/)
-2. [Cloudflare Developer Docs — *Lifecycle of a Container* (updated Dec 16, 2026)](https://developers.cloudflare.com/containers/concepts/architecture/)
-3. [Cloudflare Developer Docs — *Migrate from the Container class to the Durable Object Container API* (updated Dec 3, 2026)](https://developers.cloudflare.com/containers/guides/migrate-to-durable-object-container-api/)
-4. [Cloudflare Developer Docs — *Overview · Cloudflare Workers VPC* (updated Dec 22, 2026)](https://developers.cloudflare.com/workers-vpc/)
-5. [Cloudflare Developer Docs — *VPC Networks* (updated Dec 22, 2026)](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/)
-6. [Cloudflare Changelog — *Reach Cloudflare WAN destinations from Workers VPC* (May 21, 2026)](https://developers.cloudflare.com/changelog/post/2026-05-21-vpc-networks-cloudflare-wan/)
-7. [TestMu AI — *Cloudflare Sandbox: How It Works, Limits and Pricing* (Dec 16, 2026)](https://www.testmuai.com/blog/cloudflare-sandbox/)
+1. [Cloudflare Developer Docs — _Durable Object Container API_](https://developers.cloudflare.com/containers/api/durable-object-container/)
+2. [Cloudflare Developer Docs — _Lifecycle of a Container_ (updated Dec 16, 2026)](https://developers.cloudflare.com/containers/concepts/architecture/)
+3. [Cloudflare Developer Docs — _Migrate from the Container class to the Durable Object Container API_ (updated Dec 3, 2026)](https://developers.cloudflare.com/containers/guides/migrate-to-durable-object-container-api/)
+4. [Cloudflare Developer Docs — _Overview · Cloudflare Workers VPC_ (updated Dec 22, 2026)](https://developers.cloudflare.com/workers-vpc/)
+5. [Cloudflare Developer Docs — _VPC Networks_ (updated Dec 22, 2026)](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/)
+6. [Cloudflare Changelog — _Reach Cloudflare WAN destinations from Workers VPC_ (May 21, 2026)](https://developers.cloudflare.com/changelog/post/2026-05-21-vpc-networks-cloudflare-wan/)
+7. [TestMu AI — _Cloudflare Sandbox: How It Works, Limits and Pricing_ (Dec 16, 2026)](https://www.testmuai.com/blog/cloudflare-sandbox/)

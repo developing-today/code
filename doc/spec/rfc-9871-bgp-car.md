@@ -12,7 +12,7 @@
 RFC 9871 defines **BGP Color-Aware Routing (BGP CAR)**, a BGP-based framework
 for establishing end-to-end intent-aware transport paths across multi-domain
 networks (multiple IGP domains, multiple BGP ASes, and provider/customer
-boundaries). Each *Color* is a non-zero 32-bit integer representing a routing
+boundaries). Each _Color_ is a non-zero 32-bit integer representing a routing
 intent (RFC 9256 Section 2.1), such as low delay, resource avoidance, or a 5G
 slice.
 
@@ -33,23 +33,23 @@ and supports minimally disruptive RFC 7606 error handling.
 
 ### 2.1 BGP CAR NLRI Types Registry (Section 10.2, Specification Required)
 
-| Type | Name | Key Fields (SAFI 83 / SAFI 84 adds 8-octet RD) | Primary Use Case |
-| --- | --- | --- | --- |
-| `0` | Reserved | - | Reserved |
-| `1` | Color-Aware Route `(E, C)` | `Prefix Length` (1B) + `IP Prefix` (var) + `Color` (4B non-zero) | Common loopback/endpoint `E` across multiple intents (MPLS, SR-MPLS, non-routed SRv6) |
-| `2` | IP Prefix `(E)` | `Prefix Length` (1B) + `IP Prefix` (var) | Per-intent routable IP prefix (e.g., SRv6 intent locators) or best-effort transport |
+| Type | Name                       | Key Fields (SAFI 83 / SAFI 84 adds 8-octet RD)                   | Primary Use Case                                                                      |
+| ---- | -------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `0`  | Reserved                   | -                                                                | Reserved                                                                              |
+| `1`  | Color-Aware Route `(E, C)` | `Prefix Length` (1B) + `IP Prefix` (var) + `Color` (4B non-zero) | Common loopback/endpoint `E` across multiple intents (MPLS, SR-MPLS, non-routed SRv6) |
+| `2`  | IP Prefix `(E)`            | `Prefix Length` (1B) + `IP Prefix` (var)                         | Per-intent routable IP prefix (e.g., SRv6 intent locators) or best-effort transport   |
 
 ### 2.2 BGP CAR NLRI Non-Key TLV Types (Sections 2.9.2, 10.3)
 
 Each Non-Key TLV header has a 1-octet `Type` (`R` reserved bit=0, `T` transitive
 bit for next-hop-changing speakers, 6-bit type code) and 1-octet `Length`:
 
-| Type Code | Name | `T` Bit | Length / Value | Notes |
-| --- | --- | --- | --- | --- |
-| `0` | Reserved | - | - | Reserved |
-| `1` | `Label` | `0` (non-transitive) | Multiple of 3 octets | Single MPLS label or label stack (RFC 8277); swapped on next-hop-self |
-| `2` | `Label-Index` | `1` (transitive) | `7` octets (`1B Reserved + 2B Flags + 4B Label Index`) | SR-MPLS SID hint (RFC 8669); MUST NOT be sent in Prefix-SID attr for CAR |
-| `3` | `SRv6 SID` | `0` (non-transitive) | `<= 16` (transposed) or multiple of 16 octets | 128-bit SRv6 SID(s) or RFC 9252 transposed portion; paired with Prefix-SID attr |
+| Type Code | Name          | `T` Bit              | Length / Value                                         | Notes                                                                           |
+| --------- | ------------- | -------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `0`       | Reserved      | -                    | -                                                      | Reserved                                                                        |
+| `1`       | `Label`       | `0` (non-transitive) | Multiple of 3 octets                                   | Single MPLS label or label stack (RFC 8277); swapped on next-hop-self           |
+| `2`       | `Label-Index` | `1` (transitive)     | `7` octets (`1B Reserved + 2B Flags + 4B Label Index`) | SR-MPLS SID hint (RFC 8669); MUST NOT be sent in Prefix-SID attr for CAR        |
+| `3`       | `SRv6 SID`    | `0` (non-transitive) | `<= 16` (transposed) or multiple of 16 octets          | 128-bit SRv6 SID(s) or RFC 9252 transposed portion; paired with Prefix-SID attr |
 
 Placing per-prefix labels, label indexes, and SRv6 SIDs in Non-Key TLVs
 preserves BGP UPDATE packing (Appendix D: up to 88% reduction for SR-MPLS
@@ -83,7 +83,7 @@ Label-Index vs. Prefix-SID attribute encoding).
 ## 4. Error Handling and Security Considerations (Sections 2.11, 12)
 
 - **RFC 7606 error handling:** Invalid `NLRI Length < 2` or `Key Length >
-  NLRI Length - 2` triggers `AFI/SAFI disable` (or `session reset` if CAR is
+NLRI Length - 2` triggers `AFI/SAFI disable` (or `session reset` if CAR is
   the sole SAFI). TLV overrun or `< 2` remaining bytes MUST trigger
   `treat-as-withdraw`. Duplicate Non-Key TLV types discard all after the first.
 - **Security:** Separate SAFI `83`/`84` isolates underlay transport prefixes
@@ -94,10 +94,10 @@ Label-Index vs. Prefix-SID attribute encoding).
 ## 5. Implementation Checklist
 
 - [ ] Negotiate MP-BGP capability for AFI 1/2 with SAFI `83` (BGP CAR) and
-  SAFI `84` (VPN CAR).
+      SAFI `84` (VPN CAR).
 - [ ] Implement NLRI Type `1` `(E, C)` and Type `2` `(E)` encoding/decoding
-  (with 8-octet RD for SAFI `84`) and omit Non-Key TLVs in `MP_UNREACH_NLRI`.
+      (with 8-octet RD for SAFI `84`) and omit Non-Key TLVs in `MP_UNREACH_NLRI`.
 - [ ] Implement Non-Key TLVs `1` (`Label`, `T=0`), `2` (`Label-Index`, `T=1`),
-  and `3` (`SRv6 SID`, `T=0`), plus `LCM-EC` (`Type=0x3, Sub-Type=0x1b`).
+      and `3` (`SRv6 SID`, `T=0`), plus `LCM-EC` (`Type=0x3, Sub-Type=0x1b`).
 - [ ] Enforce resolution precedence (`Local Policy > Color-EC > LCM-EC > NLRI
-  Color`) and RFC 7606 error handling (`treat-as-withdraw` / `AFI/SAFI disable`).
+Color`) and RFC 7606 error handling (`treat-as-withdraw` / `AFI/SAFI disable`).

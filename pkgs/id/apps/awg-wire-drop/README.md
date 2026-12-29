@@ -26,23 +26,23 @@ stay within 3%.
 
 Check your local code before you wire anything; this is a planning aid.
 
-| Command                      | What it does                                 |
-| ---------------------------- | -------------------------------------------- |
-| `wire <gauge> [metal]`       | Picks a size: `12`, `1/0`, `0000`, `2.5mm2`. |
-| `metal copper \| aluminium`  | Changes the metal.                           |
-| `run <metres>` / `run <n>ft` | Sets the one-way length.                     |
-| `current <amps>`             | Sets the load current.                       |
-| `volts <supply>`             | Sets the supply voltage for the percentage.  |
-| `max <percent>`              | Sets the out-and-back drop to size for.      |
-| `play` / `start`             | Starts the 8-round arcade challenge below.   |
-| `guess <n>` / bare `<n>`     | Guesses the round's exact whole-number answer. |
-| `+` / `-`, `up` / `down`     | Moves the pick by 1 / 10; `guess` commits it. |
+| Command                      | What it does                                        |
+| ---------------------------- | --------------------------------------------------- |
+| `wire <gauge> [metal]`       | Picks a size: `12`, `1/0`, `0000`, `2.5mm2`.        |
+| `metal copper \| aluminium`  | Changes the metal.                                  |
+| `run <metres>` / `run <n>ft` | Sets the one-way length.                            |
+| `current <amps>`             | Sets the load current.                              |
+| `volts <supply>`             | Sets the supply voltage for the percentage.         |
+| `max <percent>`              | Sets the out-and-back drop to size for.             |
+| `play` / `start`             | Starts the 8-round arcade challenge below.          |
+| `guess <n>` / bare `<n>`     | Guesses the round's exact whole-number answer.      |
+| `+` / `-`, `up` / `down`     | Moves the pick by 1 / 10; `guess` commits it.       |
 | `hint` / `clue`              | One hint per round; +15 debt, deducted from awards. |
-| `undo`                       | Swaps the pick back; refunds no try/life/debt. |
-| `score`                      | Shows score, round, lives, tries and streak. |
-| `next` / `again` / `restart` | After a win/loss: new variant, tier harder/easier. |
-| `reset`                      | Clears the campaign; calculator setup kept.  |
-| `quit` / `stop`              | Leaves the challenge; calculator resumes.    |
+| `undo`                       | Swaps the pick back; refunds no try/life/debt.      |
+| `score`                      | Shows score, round, lives, tries and streak.        |
+| `next` / `again` / `restart` | After a win/loss: new variant, tier harder/easier.  |
+| `reset`                      | Clears the campaign; calculator setup kept.         |
+| `quit` / `stop`              | Leaves the challenge; calculator resumes.           |
 
 ## Arcade challenge
 
@@ -68,14 +68,13 @@ answer set does not simply replay. Answer with `guess <n>` (alias
 `undo` swaps the pick with the previous one only — it never refunds a try,
 life, score or hint debt. Each round allows 3 tries at the normal tier, with
 too-low/too-high (and "Close!") feedback; exhausting them costs one of 3
-lives and replays the round *without* revealing the answer (it is only shown
+lives and replays the round _without_ revealing the answer (it is only shown
 when the campaign ends), and losing the last life ends the campaign. A
 correct answer scores 60 plus 20 per try remaining (capped at 3), 10 per
 round number and 25 per current streak. One `hint` per round adds 15 **debt**
 (repeating it re-shows the same hint for no extra charge; hints give the
 method and inputs, never the rounded result): debt is deducted from the next
-awards (a round still pays at least 10, leftover debt carries, capped at
-120) and survives `undo`, `reset`, `quit` and restart, so it cannot be
+awards (a round still pays at least 10, leftover debt carries, capped at 120) and survives `undo`, `reset`, `quit` and restart, so it cannot be
 wiped. Perfect normal play scores 2020 and earns grade S (A from 1300, B
 from 900, C for any other win; a loss grades D from round 7, otherwise F).
 Winning escalates a tier for the next campaign (tier 2: 2 tries; tier 3: 2
@@ -100,16 +99,19 @@ the tier, live streak shorter than the round, a win only on round 8, a loss
 with no lives/tries/streak, and no stored message claiming an ending the
 state did not reach), so forged wins, scores and debt are rejected.
 
-## Platforms and build
+## Host ABI & Platform Contracts
 
-`app.toml` declares `[app]` (`id = "awg-wire-drop"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/awg-wire-drop"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/awg-wire-drop-web.wasm"`, `purity = "pure"`, and `permissions = []`; `core/App.roc` implements `wants = |_model| "{}"` and 50 inline `expect` checks).
+`app.toml` declares `id = "awg-wire-drop"`, `name = "Wire Gauge Ampacity & Voltage-Drop Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/awg-wire-drop"`, and `[platforms]` supporting `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/awg-wire-drop-web.wasm"`, `purity = "pure"`, `permissions = []`).
 
-Run these commands in the pinned ID build environment, starting in this app's directory:
+- **Host ABI & WANTS Protocol**: `core/App.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), with `core/App.roc:100` declaring `wants = |_model| "{}"` (matching `purity = "pure"`, `permissions = []`) and 50 inline `expect` checks.
+- **Adapter Bindings**: `program/main.roc` and `web/main.roc` both export `program = App.program` (building `program/awg-wire-drop.wasm` and `web/awg-wire-drop-web.wasm`), while `stdio/main.roc` exports `program = App.stdio_program` (building `stdio/awg-wire-drop-stdio`).
+
+Run from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/awg-wire-drop/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/awg-wire-drop/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/awg-wire-drop/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/awg-wire-drop/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/awg-wire-drop/test-web.mjs
 ```

@@ -563,6 +563,7 @@ impl DefaultHomeState {
             Some("background") => SessionStatus::Background,
             Some("detached") => SessionStatus::Detached,
             Some("destroyed") => SessionStatus::Destroyed,
+            Some("faulted") => SessionStatus::Faulted,
             _ => SessionStatus::Foreground,
         };
         let custom_session_id = req
@@ -677,7 +678,7 @@ impl DefaultHomeState {
             .clone()
     }
 
-    /// Advance live `tick_count` and `last_active_at` on all non-destroyed host
+    /// Advance live `tick_count` and `last_active_at` on non-faulted, non-destroyed host
     /// sessions (persisting via [`DefaultHomeStore`] when configured) and return
     /// the updated snapshot.
     pub(crate) async fn tick_active_sessions(
@@ -691,7 +692,10 @@ impl DefaultHomeState {
         };
 
         for sess in &mut updated {
-            if sess.status != SessionStatus::Destroyed {
+            if !matches!(
+                sess.status,
+                SessionStatus::Destroyed | SessionStatus::Faulted
+            ) {
                 sess.tick_count = sess.tick_count.saturating_add(1);
                 sess.last_active_at = now_ms.max(sess.last_active_at.saturating_add(1));
             }
@@ -700,7 +704,7 @@ impl DefaultHomeState {
         if let Some(store) = &self.persistence {
             let to_persist: Vec<SessionDescriptor> = updated
                 .iter()
-                .filter(|s| s.status != SessionStatus::Destroyed)
+                .filter(|s| !matches!(s.status, SessionStatus::Destroyed | SessionStatus::Faulted))
                 .cloned()
                 .collect();
             let store_handle = Arc::clone(store);
@@ -1098,6 +1102,61 @@ mod tests {
             .unwrap()
             .to_vec();
         (status, headers, bytes)
+    }
+
+    // Oracle: a fault keeps its slot and last tick, survives serialization
+    // and cannot gain a runnable module by visiting the home page again.
+    #[tokio::test]
+    async fn faulted_session_retains_its_slot_without_remounting_or_ticking() {
+        let (state, _dir) = test_app_state().await;
+        let (original, _) = state
+            .default_home
+            .create_or_upsert_session(CreateSessionRequest {
+                session_id: Some("sess-fault".to_owned()),
+                status: Some("faulted".to_owned()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(original.status, SessionStatus::Faulted);
+        let html = render_default_home_html(&state.default_home, "explore_graph", false);
+        let payload = html
+            .split_once("const initialSessionsPayload = ")
+            .unwrap()
+            .1;
+        let pool: Value =
+            serde_json::from_str(payload.split_once(";\nconst activeDocId").unwrap().0).unwrap();
+        let session = pool["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["session_id"] == "sess-fault")
+            .unwrap();
+        assert_eq!(session["status"], "faulted");
+        assert_eq!(session["tick_count"], original.tick_count);
+        assert_eq!(session["wasm_src"], Value::Null);
+        let router = create_router(state, WebSecurity::default());
+        let (status, _, body) = send_req(
+            &router,
+            Request::builder()
+                .method("POST")
+                .uri("/api/layout/workspace")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"preset":"id_default_home"}"#))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let result: Value = serde_json::from_slice(&body).unwrap();
+        let saved = result["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["session_id"] == "sess-fault")
+            .unwrap();
+        assert_eq!(saved["state"], "faulted");
+        assert_eq!(saved["ticks"], original.tick_count);
+        assert_eq!(saved["slot_id"], json!(original.slot_id));
     }
 
     #[tokio::test]

@@ -4,6 +4,10 @@ Change both values in [release.properties](release.properties) in the release PR
 
 Publishing a stable GitHub release named `id-launchpad-vX.Y.Z` on a merged commit with matching properties also starts the workflow. Leave room for the generated files. The publisher never replaces numbered files. Releases for other products, prereleases, unrelated tags and already packaged releases are ignored.
 
+[Atlas search](atlas-search.md) defaults to disabled. The release build reads only
+the non-secret `LAUNCHPAD_ATLAS_SEARCH_ENABLED` switch. Keep search door
+credentials on the server.
+
 ## Where updates land
 
 - [Android updates](https://github.com/developing-today/code/releases/tag/id-launchpad-android) links to the current signed APK. The fixed address for [latest.json](https://github.com/developing-today/code/releases/download/id-launchpad-android/latest.json) serves `schema` (`1`), `package` (`today.developing.id.launchpad`), `versionCode`, `versionName`, `commit` (40-hex), and the signed APK's `sha256` digest (64-hex) and `size` in bytes. Before clobbering `latest.json`, `publish.py` writes the prior channel manifest to `previous.json` as an interrupted-update fallback.
@@ -17,7 +21,7 @@ The Actions job deliberately produces an unsigned input. One Fleet host with the
 
 The timer checks every five minutes, processing one pending artifact newest-first per run and tracking receipts in `~/.local/state/id-launchpad/published`. Check `journalctl --user -u id-launchpad-release.service` for publication errors. A sleeping signer catches up once awake. To retry immediately, run `systemctl --user start id-launchpad-release.service`. After the 14-day artifact retention window, run **id-explorer deploy** on main again. To pause publication, stop `id-launchpad-release.timer` and wait for any active signing operation to finish.
 
-The repo-shipped user units ([`id-launchpad-release.timer`](id-launchpad-release.timer) and [`id-launchpad-release.service`](id-launchpad-release.service)) are cataloged in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) (Surface 2b): `OnActiveSec=1min`, `OnUnitActiveSec=5min`, `AccuracySec=15s`, `Type=oneshot`, `After=network-online.target`, `UMask=0077`, and `TimeoutStartSec=900`.
+The repo-shipped user units ([`id-launchpad-release.timer`](id-launchpad-release.timer) and [`id-launchpad-release.service`](id-launchpad-release.service)) are cataloged in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) (Surface 2b): `OnActiveSec=1min`, `OnUnitActiveSec=5min`, `AccuracySec=15s`, `Type=oneshot`, `After=network-online.target`, `UMask=0077`, and `TimeoutStartSec=900`. Nightly Android verification runs via [`.github/workflows/id-launchpad-android-tests.yml`](../../../../.github/workflows/id-launchpad-android-tests.yml) (Surface 4 in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md): daily `07:29 UTC` / `cron: "29 7 * * *"` and manual `workflow_dispatch`, `30 min` timeout, no `pull_request` triggers per [`.github/ci-policy.md`](../../../../.github/ci-policy.md)).
 
 If an APK has already shipped, fix forward with a higher code and version. Android will reject a different application ID or certificate and the launcher rejects a downgrade.
 

@@ -88,6 +88,14 @@ run-name: "org-run ${{ inputs.dispatch_id }}"
 # append-only), so parallel runs are safe and a group would only
 # serialise them.
 #
+# Stripped-escape gate (#31894): before the caller's command, a
+# leg whose checkout is developing-today/code (single mode, or a
+# together leg co-locating code) runs the tree's own
+# pkgs/id/android/check-rust-string-escapes.py over the checkout
+# and fails on any finding, so a generated source that landed
+# with stripped \" escapes in a Rust string literal stops here
+# instead of breaking a later build.
+#
 # The legs run in the published org image
 # ghcr.io/developing-today/fleet-build:full as root: the pinned
 # toolchain, Nix, and the baked cache configuration are already
@@ -144,20 +152,23 @@ on:
         required: false
         default: 60
       runner:
-        description: "Runner provider for the legs: github (ubuntu-24.04) or blacksmith (blacksmith-4vcpu-ubuntu-2404; org surfaces only)"
+        # blacksmith (kept, disabled 2026-12-28): description: "Runner provider for the legs: github (ubuntu-24.04) or blacksmith (blacksmith-4vcpu-ubuntu-2404; org surfaces only)"
+        description: "Runner provider for the legs: github (ubuntu-24.04)"
         type: choice
         required: false
         default: "github"
         options:
           - github
-          - blacksmith
+          # blacksmith (kept, disabled 2026-12-28): - blacksmith
       setup_runner:
-        description: "Runner provider for the setup job: blacksmith (default; keeps matrix expansion off the GitHub-hosted queue) or github (ubuntu-24.04)"
+        # blacksmith (kept, disabled 2026-12-28): description: "Runner provider for the setup job: blacksmith (default; keeps matrix expansion off the GitHub-hosted queue) or github (ubuntu-24.04)"
+        description: "Runner provider for the setup job: github (ubuntu-24.04)"
         type: choice
         required: false
-        default: "blacksmith"
+        # blacksmith (kept, disabled 2026-12-28): default: "blacksmith"
+        default: "github"
         options:
-          - blacksmith
+          # blacksmith (kept, disabled 2026-12-28): - blacksmith
           - github
       dispatch_id:
         description: "Unique id for this dispatch (fleet-place run correlation, issue #8371); surfaced in the run display title via run-name - blank for manual dispatches"
@@ -179,7 +190,8 @@ defaults:
 jobs:
   setup:
     name: setup
-    runs-on: ${{ inputs.setup_runner == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    # blacksmith (kept, disabled 2026-12-28): runs-on: ${{ inputs.setup_runner == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.resolve.outputs.matrix }}
@@ -348,7 +360,8 @@ jobs:
     name: "run (${{ matrix.repo }} #${{ matrix.idx }})"
     needs: setup
     if: ${{ needs.setup.outputs.matrix != '[{"noop":true}]' }}
-    runs-on: ${{ inputs.runner == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    # blacksmith (kept, disabled 2026-12-28): runs-on: ${{ inputs.runner == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     # The input is clamped into range so an out-of-range value can
     # never set an absurd timeout; the validate step then fails the
     # run fast with the reason.
@@ -438,6 +451,39 @@ jobs:
             esac
             git clone "${clone_args[@]}" "$url" "$dest"
           done < <(jq -c '.[]' <<<"$CHECKOUTS_JSON")
+      - name: Scan for stripped-escape corruption (Rust, single)
+        if: ${{ matrix.mode == 'single' && matrix.repo == 'developing-today/code' }}
+        run: |
+          set -euo pipefail
+          # Gate (#31894): a code checkout carrying stripped \"
+          # escapes in a Rust string literal fails here, after
+          # checkout and before the caller's command, instead of
+          # breaking a later build of the whole crate. The scanner
+          # ships in the target tree itself; a ref old enough to
+          # lack it predates the gate and is skipped with a notice.
+          scanner="$GITHUB_WORKSPACE/target/pkgs/id/android/check-rust-string-escapes.py"
+          if [ -f "$scanner" ]; then
+            python3 "$scanner" "$GITHUB_WORKSPACE/target"
+          else
+            echo "check-rust-string-escapes.py absent at this ref; stripped-escape scan skipped"
+          fi
+      - name: Scan for stripped-escape corruption (Rust, together)
+        if: ${{ matrix.mode == 'together' }}
+        env:
+          CHECKOUTS_JSON: ${{ toJSON(matrix.checkouts) }}
+        run: |
+          set -euo pipefail
+          # The same gate as the single-mode step, for together
+          # legs that co-locate a developing-today/code checkout
+          # (at repos/code, beside the other co-resident repos).
+          if jq -e 'any(.[]; .repo == "developing-today/code")' <<<"$CHECKOUTS_JSON" >/dev/null; then
+            scanner="$GITHUB_WORKSPACE/repos/code/pkgs/id/android/check-rust-string-escapes.py"
+            if [ -f "$scanner" ]; then
+              python3 "$scanner" "$GITHUB_WORKSPACE/repos/code"
+            else
+              echo "check-rust-string-escapes.py absent at this ref; stripped-escape scan skipped"
+            fi
+          fi
       - name: Prepare Nix build users
         run: |
           set -euo pipefail

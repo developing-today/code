@@ -21,20 +21,20 @@ A live arcade score (100 a run full and right, 10 a filled cell, 50 off a broken
 
 ## Commands
 
-| Command                     | Effect                                       |
-| --------------------------- | -------------------------------------------- |
-| `as p1\|spectator`          | Choose the viewer                            |
-| `set <row> <col> <digit>`   | Fill a white cell with 1 to 9                |
-| `clear <row> <col>`         | Empty a white cell                           |
-| `mark <row> <col> <digits>` | Toggle pencil marks, such as `mark 1 2 357`  |
-| `check`                     | Count right runs and name the broken ones    |
-| `hint`                      | Fill the first empty or wrong cell           |
-| `undo`                      | Take back the last set, clear, mark or hint (never refunds a hint or strike) |
-| `reset` (`restart`)         | Empty the grid; hints/strikes spent stay spent |
-| `giveup` (`give up`, `resign`) | Fail this puzzle now                      |
-| `next`                      | Deal the next puzzle once this one is solved or failed |
-| `new <seed>`                | Start a new match                            |
-| `help`, `quit`              | Show the commands, or end the session        |
+| Command                        | Effect                                                                       |
+| ------------------------------ | ---------------------------------------------------------------------------- |
+| `as p1\|spectator`             | Choose the viewer                                                            |
+| `set <row> <col> <digit>`      | Fill a white cell with 1 to 9                                                |
+| `clear <row> <col>`            | Empty a white cell                                                           |
+| `mark <row> <col> <digits>`    | Toggle pencil marks, such as `mark 1 2 357`                                  |
+| `check`                        | Count right runs and name the broken ones                                    |
+| `hint`                         | Fill the first empty or wrong cell                                           |
+| `undo`                         | Take back the last set, clear, mark or hint (never refunds a hint or strike) |
+| `reset` (`restart`)            | Empty the grid; hints/strikes spent stay spent                               |
+| `giveup` (`give up`, `resign`) | Fail this puzzle now                                                         |
+| `next`                         | Deal the next puzzle once this one is solved or failed                       |
+| `new <seed>`                   | Start a new match                                                            |
+| `help`, `quit`                 | Show the commands, or end the session                                        |
 
 Commands are case-insensitive, button labels work typed verbatim (`[Hint]`, `Give Up`, `Next puzzle`, `New match`), and `place`/`put`, `erase` and `pencil` alias `set`, `clear` and `mark`. Extra arguments, redundant fills and duplicate pencil digits are refused rather than silently ignored. Only `p1` solves or starts a new match; `spectator` only watches.
 
@@ -49,12 +49,16 @@ bash apps/kakuro/web/build.sh
 bash apps/kakuro/stdio/build.sh
 ```
 
-The `program/`, `web/` and `stdio/` adapters each wrap `core/App.roc`.
+The `program/main.roc` and `web/main.roc` adapters expose `App.program`, while `stdio/main.roc` exposes `App.stdio_program` from `core/App.roc`. Build outputs:
+
+- `program/build.sh` builds `program/kakuro.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate`.
+- `web/build.sh` builds `web/kakuro-web.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`, and enforces `wasm_size_budget kakuro kakuro-web.wasm` via `../../../examples/wasm-size-budget.sh`.
+- `stdio/build.sh` builds `stdio/kakuro-stdio` (`--target=x64musl`).
 
 ## Manifest contract (`app.toml`)
 
 - **Identity:** `id = "kakuro"`, `name = "Kakuro"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/kakuro"`
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/kakuro-web.wasm"`
-- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 27 inline `expect` tests)
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` at `core/App.roc:177`, covered by 27 inline `expect` tests)
 - **Adapter build outputs:** `program/kakuro.wasm`, `web/kakuro-web.wasm`, and `stdio/kakuro-stdio`

@@ -74,12 +74,6 @@ the ticket before a save. You can preview or delete expired local handoffs from
 the terminal with `python3 "$planner" prune-expired --journal "$journal"`
 (add `--apply` to delete). Ticket URLs and the plaintext journal are private.
 Use only the synthetic date for this rehearsal.
-device, substituting the printed ticket. Check the date, expiry and destination.
-Choose a destination and use **Save initial draft**. **Decline handoff** on
-the review page (or **Cancel draft** on the draft page) leaves the offer
-pending; use **Revoke handoff** on the review page to withdraw it before a save. Ticket URLs
-and the plaintext journal are private. Use only the synthetic date for this
-rehearsal.
 
 An iCalendar export is a file you can import yourself. It is not proof of
 calendar delivery. This guide does not demonstrate a live remote Atlas-to-

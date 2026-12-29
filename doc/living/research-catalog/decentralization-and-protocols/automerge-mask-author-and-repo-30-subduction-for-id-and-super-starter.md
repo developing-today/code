@@ -18,24 +18,26 @@ Late 2026 transformed Automerge from a single-library CRDT with bespoke WebSocke
 ## 2. Architecture & Protocol Mechanics
 
 ### 2.1 `maskAuthor` Write-Frontier Semantics
+
 - **Non-Destructive Whiteout**: `Automerge.maskAuthor(doc, author, heads)` hides every operation authored by `author` causally after the specified `heads` write frontier, while `revealAuthor(doc, author)` restores visibility ([November '26](https://automerge.org/blog/2026-november/)).
 - **Partial Write Frontiers (`#1595`)**: Replicas can evaluate a mask even when they have not yet received every head in a multi-branch frontier, avoiding rendering stalls during partitioned offline merges.
 - **Index-Backed Reads**: Masked queries read Automerge's internal indexes instead of performing full-document scans, skip reindexing on load when a mask hides nothing, and are property-tested so incremental patches match hydrated snapshots under every mask ([November '26](https://automerge.org/blog/2026-november/)).
 
 ### 2.2 `automerge-repo v3.0` on Subduction & Sedimentree
+
 - **Repo / Backend Split**: `Repo` owns `repo.id` (an unauthenticated instance UUID distinguishing browser tabs) and maps document IDs to `DocHandle`s (`repo.query()`, `repo.find()`, `handle.sub(...)` sub-handles, `defineDocType` for non-Automerge CRDTs). Network authentication (`backend.peerId` via Ed25519 verifying key), storage (`StorageAdapter` with compare-and-swap coordination), and sync live in `SubductionBackend` ([Repositories](https://automerge.org/docs/reference/repositories/), [Concepts](https://automerge.org/docs/reference/concepts/)).
 - **Sedimentree Hash-Zero Strata**: Sedimentree partitions the commit graph wherever a commit hash ends in trailing zero bits (`…0`, `…00`, `…000`). Every peer cuts at identical boundaries without coordination; old history settles into large compacted strata while recent edits remain small loose commits. Because each chunk is compressed and encrypted independently, relays reconcile documents by comparing a handful of stratum hashes without plaintext access ([November '26](https://automerge.org/blog/2026-november/)).
 - **Relay Hardening (`subduction_core v0.20.0`+)**: Upstream-only subscription propagation (`#298`) stops hubs from fanning subscriptions out to every connected client; fragment-boundary sync fixes (`#325`, `#326`) prevent peers from skipping commits near stratum cuts; and `subduction_hyper` embeds Subduction directly into Rust `hyper`/`axum` handlers alongside WebSocket, HTTP long-poll, and Iroh/QUIC transports ([November '26](https://automerge.org/blog/2026-november/)).
 
 ## 3. Architecture Comparison for `id` & `Super`
 
-| Dimension | `automerge-repo v2.x` (Legacy) | `automerge-repo v3.0` + Subduction / Sedimentree | `id` Native Requirement |
-| :--- | :--- | :--- | :--- |
-| **Relay Privacy** | Plaintext sync server (parses CRDT changes) | **Ciphertext-only** stratum hash reconciliation | Zero-knowledge relay inside `Super` (`axum`) |
-| **Write Failure Semantics** | Silent retries; compaction hazard (`#774`) | Loose commits, deferred compaction, fail-loud errors | Explicit durability signals on mobile/offline |
-| **Document IDs & Loading** | 16-byte IDs; sequential scheduler | 32-byte IDs (16-byte compatible); parallel single-read | Instant workspace open across hundreds of docs |
-| **Revocation / Staging** | Requires full history rewrite or fork | `maskAuthor(doc, author, heads)` local whiteout | Stage/reject AI-agent or revoked-member edits |
-| **Production Readiness** | Mature (must be past `#774`) | Alpha (`v3.0.0-alpha.1`); Keyhive unaudited | Prototype behind feature flag; wait for GA + audit |
+| Dimension                   | `automerge-repo v2.x` (Legacy)              | `automerge-repo v3.0` + Subduction / Sedimentree       | `id` Native Requirement                            |
+| :-------------------------- | :------------------------------------------ | :----------------------------------------------------- | :------------------------------------------------- |
+| **Relay Privacy**           | Plaintext sync server (parses CRDT changes) | **Ciphertext-only** stratum hash reconciliation        | Zero-knowledge relay inside `Super` (`axum`)       |
+| **Write Failure Semantics** | Silent retries; compaction hazard (`#774`)  | Loose commits, deferred compaction, fail-loud errors   | Explicit durability signals on mobile/offline      |
+| **Document IDs & Loading**  | 16-byte IDs; sequential scheduler           | 32-byte IDs (16-byte compatible); parallel single-read | Instant workspace open across hundreds of docs     |
+| **Revocation / Staging**    | Requires full history rewrite or fork       | `maskAuthor(doc, author, heads)` local whiteout        | Stage/reject AI-agent or revoked-member edits      |
+| **Production Readiness**    | Mature (must be past `#774`)                | Alpha (`v3.0.0-alpha.1`); Keyhive unaudited            | Prototype behind feature flag; wait for GA + audit |
 
 ## 4. Performance, Trade-Offs & Failure Modes
 

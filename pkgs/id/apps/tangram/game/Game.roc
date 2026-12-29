@@ -809,18 +809,23 @@ in_poly = |poly, p| List.all(seq(List.len(poly)), |i| {
 ## points that never lie on an edge.
 board_lines : Model -> List(Str)
 board_lines = |model| {
-    mine = shapes_of(model.poses)
-    goal = shapes_of(model.target)
+    ## Pieces precede the outline, with lower piece indexes on top.
+    ## All samples have integer coordinates, so flooring the extrema
+    ## cannot discard a hit. Keep the exact polygon test at the edges.
+    mine = List.map_with_index(shapes_of(model.poses), |poly, i| { poly, box: bounds([poly]), glyph: name_at(glyphs, i) })
+    goal = List.map(shapes_of(model.target), |poly| { poly, box: bounds([poly]), glyph: "." })
+    layers = List.concat(mine, goal)
     rows = (board_h / 4).to_u64_wrap()
-    cols = (board_w / 2).to_u64_wrap()
+    cols = seq((board_w / 2).to_u64_wrap())
     List.map(seq(rows), |k| {
-        r = rows - 1 - k
-        cells = List.map(seq(cols), |c| {
-            sample = pt(2 * c.to_i64_wrap() + 1, 4 * r.to_i64_wrap() + 2)
-            hits = List.keep_if(seq(7), |i| in_poly(poly_at(mine, i), sample))
-            match List.first(hits) {
-                Ok(i) => name_at(glyphs, i)
-                Err(_) => if List.any(goal, |g| in_poly(g, sample)) { "." } else { " " }
+        y = 4 * (rows - 1 - k).to_i64_wrap() + 2
+        row = List.keep_if(layers, |layer| layer.box.y0 <= y and y <= layer.box.y1)
+        cells = List.map(cols, |c| {
+            x = 2 * c.to_i64_wrap() + 1
+            hit = List.find_first(row, |layer| layer.box.x0 <= x and x <= layer.box.x1 and in_poly(layer.poly, pt(x, y)))
+            match hit {
+                Ok(layer) => layer.glyph
+                Err(_) => " "
             }
         })
         trim_end(Str.join_with(cells, ""))
@@ -1032,15 +1037,10 @@ restore_body = |text| {
 ## the snapshot publishes the same records (#32066). Older snapshots without
 ## it restore as before, and a refused one still restores the fresh game.
 snapshot : Model -> Str
-snapshot = |model| RocJson.with_field(snapshot_body(model), "notice", RocJson.String(model.notice))
+snapshot = |model| HistorySave.with_note(snapshot_body(model), "notice", model.notice)
 
 restore : Str -> Model
-restore = |text| {
-    model = restore_body(text)
-    kept = { ..model, notice: RocJson.string_field_or(text, "notice", model.notice) }
-    # A refused snapshot restores the fresh game as it is.
-    if snapshot(kept) == text { kept } else { model }
-}
+restore = |text| HistorySave.keep_note(text, "notice", restore_body(text), |m| m.notice, |m, note| { ..m, notice: note }, snapshot)
 
 
 # --- small helpers -------------------------------------------------------------------
@@ -1100,6 +1100,12 @@ expect {
 expect {
     m = run(0, ["S2 w 2"])
     hash(m) == 11497494827562104952 and progress(m).overlaps == 1 and Str.contains(view(m), "DANGER: 1 overlapping pair(s)")
+}
+
+# S2 exactly covers S1. The first containing piece still owns every sample.
+expect {
+    board = Str.join_with(board_lines(run(0, ["S2 w 2"])), "\n")
+    Str.contains(board, "S") and !Str.contains(board, "s")
 }
 
 # Skipping is not a free reroll: same level, debt charged, legacy puzzle

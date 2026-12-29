@@ -640,7 +640,9 @@ impl Entry {
 
 /// The convergence oracle (§1.2): BLAKE3 over the sorted entry ids of an
 /// effective set, each prefixed by nothing and laid end to end after a
-/// domain string. Two subscribers at the same head compute the same hash.
+/// domain string.
+///
+/// Two subscribers at the same head compute the same hash.
 #[must_use]
 pub fn set_hash<'a>(ids: impl IntoIterator<Item = &'a EntryId>) -> [u8; 32] {
     let sorted: BTreeSet<&EntryId> = ids.into_iter().collect();

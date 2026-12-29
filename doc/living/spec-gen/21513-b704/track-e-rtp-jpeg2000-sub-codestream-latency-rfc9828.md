@@ -2,20 +2,20 @@
 
 - **Batch**: `21513-b704` (`offset-producer-seat`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: [RFC 9828](https://www.rfc-editor.org/info/rfc9828/) -- *RTP Payload Format for JPEG 2000 Streaming with Sub-Codestream Latency* (Proposed Standard, August 2025, IETF AVTCORE WG; P.-A. Lemieux, Ed., D. Taubman; DOI `10.17487/RFC9828`)
+- **Primary Source**: [RFC 9828](https://www.rfc-editor.org/info/rfc9828/) -- _RTP Payload Format for JPEG 2000 Streaming with Sub-Codestream Latency_ (Proposed Standard, August 2025, IETF AVTCORE WG; P.-A. Lemieux, Ed., D. Taubman; DOI `10.17487/RFC9828`)
 
 ## 1. Media Type and Framing Architecture (E931)
 
 RFC 9828 registers media type `video/jpeg2000-scl` (RTP-only framing over RFC 3550, 90 kHz timestamp clock rate) to stream JPEG 2000 codestreams (including Part 1, Part 2, and Part 15 High-Throughput JPEG 2000) with **sub-codestream latency** -- emitting the first RTP packet before the entire image is encoded, without relying on post-hoc `PLM`/`PLT` pointer marker segments (unlike RFC 5371).
 
-| Parameter / Header Field | Width / Value | Normative Rule |
-| --- | --- | --- |
-| Media Type | `video/jpeg2000-scl` | Optional SDP params: `pixel`, `sample`, `width`, `height`, `signal`, `caps`, `cache` (default `false`) |
-| RTP `marker` (`M`) | 1 bit | `1` if payload contains an `EOC` marker; `0` otherwise |
-| Extended Sequence Number | 24 bits | `ESEQ * 65536 + RTP_seq` (`ESEQ` is 8-bit high-order field) |
-| `PTSTAMP` | 12 bits | `(timestamp + TOFF) mod 4096` when `P=1` (`TOFF` delta <= `4095` ticks / ~45 ms); `0` when `P=0` |
-| `MH` (Main Header Presence) | 2 bits | `0` Body; `1` Main (more Main follow); `2` Main (Body follows); `3` single Main |
-| `TP` (Image Type) | 3 bits | `0` prog; `1-4` interlaced fields; `5-6` PsF segments; `7` extension (senders MUST NOT send; receivers MUST discard) |
+| Parameter / Header Field    | Width / Value        | Normative Rule                                                                                                       |
+| --------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Media Type                  | `video/jpeg2000-scl` | Optional SDP params: `pixel`, `sample`, `width`, `height`, `signal`, `caps`, `cache` (default `false`)               |
+| RTP `marker` (`M`)          | 1 bit                | `1` if payload contains an `EOC` marker; `0` otherwise                                                               |
+| Extended Sequence Number    | 24 bits              | `ESEQ * 65536 + RTP_seq` (`ESEQ` is 8-bit high-order field)                                                          |
+| `PTSTAMP`                   | 12 bits              | `(timestamp + TOFF) mod 4096` when `P=1` (`TOFF` delta <= `4095` ticks / ~45 ms); `0` when `P=0`                     |
+| `MH` (Main Header Presence) | 2 bits               | `0` Body; `1` Main (more Main follow); `2` Main (Body follows); `3` single Main                                      |
+| `TP` (Image Type)           | 3 bits               | `0` prog; `1-4` interlaced fields; `5-6` PsF segments; `7` extension (senders MUST NOT send; receivers MUST discard) |
 
 ### Packetization Invariants
 

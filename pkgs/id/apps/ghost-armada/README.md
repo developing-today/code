@@ -20,7 +20,9 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 `app.toml` declares app ID `ghost-armada` (`name = "Ghost Armada"`, `version = "0.1.0"`, `primary_genre = "tactics"`, `genres = ["tactics", "strategy", "id-graph", "replay-overlay"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/ghost-armada` (`mode = "adapter"`, `wasm_bundle = "web/ghost-armada-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
 
-`game/Game.roc` emits the `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 48 inline `expect` checks.
+`game/Game.roc:1679` unconditionally emits `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and carries 48 inline `expect` checks. Note the code-level discrepancy that `app.toml` pairs `purity = "pure"` with `permissions = ["graph", "graph.read"]` even though `wants` emits zero runtime graph capability requests (graph triples are emitted passively inside `records` JSON).
+
+Build scripts (`program/build.sh`, `web/build.sh`, and `stdio/build.sh`) all reject unexpected arguments (`exit 2`) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
 ## Arena & Mechanics
 
@@ -45,7 +47,7 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
   alert and +1 ATK per 2 alert. Campaign win/lose locks `engage`/`step` until
   `restart`. Grades run F–S by score (S ≥ 1200, reachable on a strong sweep).
 - **Scoring**: first win against each rival pays `100 + surviving HP +
-  20×rival + 25×alert + speed bonus`; a draw pays 20 once per rival, a loss
+20×rival + 25×alert + speed bonus`; a draw pays 20 once per rival, a loss
   pays 0 and adds a strike. Re-seeding or stance/order/fleet permutations
   against an already-scored rival pay nothing.
 - **4 Seeded Rival Fleet Ghosts** (each strictly 100 pts, difficulty ladder) + **Self-Ghosts**:
@@ -74,7 +76,7 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 | `overlay` / `replay [tick\|step\|back\|play\|loop\|speed N\|filter F]` | Toggle and control simultaneous multi-replay overlay                 |
 | `graph` / `export` / `legend` / `help`                                 | Toggle `id.ghost-armada/v1` triples, export summary, legend, or help |
 | `records`                                                              | Toggle raw JSON export (`stdio_program` and `view`)                  |
-| `reset` / `restart`                                                    | Restage the current battle / fresh campaign — both keep your setup  |
+| `reset` / `restart`                                                    | Restage the current battle / fresh campaign — both keep your setup   |
 | `close` / `status`                                                     | Leave an inspect view / show goal + grade                            |
 | `next`                                                                 | Advance to the next rival ghost                                      |
 
@@ -101,10 +103,40 @@ Emits a single valid JSON object including:
 ## Verification
 
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/ghost-armada/game/main.roc
-roc check pkgs/id/apps/ghost-armada/program/main.roc
-roc check pkgs/id/apps/ghost-armada/web/main.roc
-roc check pkgs/id/apps/ghost-armada/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/ghost-armada/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ghost-armada/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ghost-armada/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ghost-armada/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/ghost-armada/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ghost-armada/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ghost-armada/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app ghost-armada
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`, bundle `web/ghost-armada-web.wasm`) targeting the Web Wasm
+  ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: [`game/Game.roc`](game/Game.roc) lines 1678–1679
+  return `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` (checked by
+  inline `expect`s at `game/Game.roc:2468` and `2579`; zero runtime host
+  subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  while [`app.toml`](app.toml) lines 22–23 declare `purity = "pure"` alongside
+  `permissions = ["graph", "graph.read"]` even though `id.ghost-armada/v1:*`
+  triples are emitted passively in `records` JSON (`game/Game.roc:2052`, checked
+  at `game/Game.roc:2422`; `Game.program` at `game/Game.roc:143`,
+  `Game.stdio_program` at `game/Game.roc:150`, 48 inline `expect` checks).

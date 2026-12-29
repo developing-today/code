@@ -24,17 +24,14 @@ Scoring is live out of 100: 45 points for voltage and 45 for capacity (each prop
 - `status` repeats the goal, score and warning as a message.
 - The calculator itself is unchanged underneath: any `pack …` entry still shows cells, voltage, capacity, energy, optional C-rate current and the matched-cell warning, whether or not it solves the round. `example` loads the worked example as a demo only — it sets no best score, uses no attempt and cannot be banked with `next` even where it fits (type the pack yourself to solve); where the demo is the exact fit it is charged the full hint debt — all three tiers, 45 banked points less any hints already spent, so it is never a cheaper answer key than hinting (and refused once hints are spent), reloading a loaded demo is refused, and it refuses to overwrite a solved pack. A solved pack is likewise locked against further `pack` entries until `next` or `reset`. `reset` restarts the current round keeping round, solved total, banked points, best, and the hints and attempts already spent (so it cannot refund hint costs; a lost round eases by +2 relief misses per loss, cap +4, with its debt kept); only the explicit `reset all` returns to a fresh round 1, and even that keeps the seed variant and any hint debt already spent, so hint-then-reset cannot refund a reveal.
 
-## Manifest & Capabilities (`app.toml`)
+## Host ABI & Platform Contracts
 
-- **App ID / Name / Version:** `battery-pack-calc` / `Battery Pack Calculator` (`0.1.0`)
-- **Genres:** `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`
-- **Program:** `kind = "roc-world"`, `source = "program/"`
-- **Web interface:** `mode = "adapter"`, `route = "/battery-pack-calc"`
-- **WASM bundle:** `web/battery-pack-calc-web.wasm`
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface / input:** `default_surface = "semantic"`, `line_mode = true`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []`
-- **Runtime hooks (`core/App.roc`):** `program` is wrapped with `Panel.keep_status`, `layout` renders via `Panel.with_help(panel(model), "Try an example")`, `wants = |_model| "{}"` emits `{}`, and `stdio_program` serves line-oriented hosts.
+Declared in `pkgs/id/apps/battery-pack-calc/app.toml` and verified against `core/App.roc` and the host adapters (conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md)):
+
+- **Manifest & Routing:** `id = "battery-pack-calc"`, `name = "Battery Pack Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/battery-pack-calc"`), `wasm_bundle = "web/battery-pack-calc-web.wasm"`.
+- **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:32` (244 inline `expect` tests; `program` exports the 8-field `roc-world` record wrapped with `Panel.keep_status`, and `layout` renders via `Panel.with_help(panel(model), "Try an example")`).
+- **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = App.program`; `stdio/main.roc` exports `program = App.stdio_program`.
 
 ## Commands, Records & Snapshots
 

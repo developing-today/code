@@ -106,8 +106,7 @@ fn second_reenrolment_refused_with_already_recovered() {
         issued_by: "manager-bob".to_owned(),
         reason: "copied key".to_owned(),
     });
-    rec.record_reenrolment("dev-key-new-01")
-        .expect("initial recovery succeeds");
+    assert_eq!(rec.record_reenrolment("dev-key-new-01"), Ok(()));
 
     // Any subsequent re-enrolment attempt fails with AlreadyRecovered.
     assert_eq!(
@@ -133,8 +132,7 @@ fn chain_remains_frozen_after_full_recovery() {
         issued_by: "manager-bob".to_owned(),
         reason: "genesis fork".to_owned(),
     });
-    rec.record_reenrolment("dev-key-new-03")
-        .expect("recovery succeeds");
+    assert_eq!(rec.record_reenrolment("dev-key-new-03"), Ok(()));
     assert_eq!(rec.step(), RecoveryStep::Recovered);
 
     // The old forked chain remains permanently frozen at fork_seq == 0.
@@ -148,33 +146,34 @@ fn chain_remains_frozen_after_full_recovery() {
 }
 
 #[test]
-fn serde_round_trip_and_deny_unknown_fields_on_recovery_types() {
+fn serde_round_trip_and_deny_unknown_fields_on_recovery_types()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut rec = ForkRecovery::new("author-alice", sample_proof(15));
     rec.record_removal(ManagerRemoval {
         issued_by: "manager-bob".to_owned(),
         reason: "fork".to_owned(),
     });
-    rec.record_reenrolment("dev-key-new-15")
-        .expect("reenrol succeeds");
+    assert_eq!(rec.record_reenrolment("dev-key-new-15"), Ok(()));
 
-    let json = serde_json::to_vec(&rec).expect("serialize ForkRecovery");
-    let decoded: ForkRecovery = serde_json::from_slice(&json).expect("deserialize ForkRecovery");
+    let json = serde_json::to_vec(&rec)?;
+    let decoded: ForkRecovery = serde_json::from_slice(&json)?;
     assert_eq!(decoded, rec);
 
     // Unknown field injected into ForkRecovery must be rejected.
-    let mut val = serde_json::to_value(&rec).expect("to_value");
+    let mut val = serde_json::to_value(&rec)?;
     val.as_object_mut()
-        .expect("object")
+        .ok_or("expected a recovery object")?
         .insert("bypass_freeze".to_owned(), serde_json::json!(true));
-    let bad_json = serde_json::to_vec(&val).expect("to_vec");
+    let bad_json = serde_json::to_vec(&val)?;
     assert!(serde_json::from_slice::<ForkRecovery>(&bad_json).is_err());
 
     // Unknown field injected into ForkProof must also be rejected.
-    let mut proof_val = serde_json::to_value(&rec.proof).expect("to_value");
+    let mut proof_val = serde_json::to_value(&rec.proof)?;
     proof_val
         .as_object_mut()
-        .expect("object")
+        .ok_or("expected a proof object")?
         .insert("extra".to_owned(), serde_json::json!("bad"));
-    let bad_proof = serde_json::to_vec(&proof_val).expect("to_vec");
+    let bad_proof = serde_json::to_vec(&proof_val)?;
     assert!(serde_json::from_slice::<ForkProof>(&bad_proof).is_err());
+    Ok(())
 }

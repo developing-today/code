@@ -22,7 +22,10 @@ fn auth(identity: &str, sk: &SigningKey, scopes: &[&str]) -> SignerAuthorization
     SignerAuthorization {
         identity: identity.to_owned(),
         verifying_key: sk.verifying_key().to_bytes(),
-        scopes: scopes.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>(),
+        scopes: scopes
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<BTreeSet<_>>(),
     }
 }
 
@@ -36,7 +39,10 @@ fn default_window() -> FreshnessWindow {
 #[test]
 fn all_five_ingress_paths_enforce_identical_signature_and_admission_rules() {
     let sk = key(0x11);
-    let mut gate = IngestGate::new(vec![auth("node-a", &sk, &["world.events"])], default_window());
+    let mut gate = IngestGate::new(
+        vec![auth("node-a", &sk, &["world.events"])],
+        default_window(),
+    );
 
     for (idx, path) in IngressPath::ALL.into_iter().enumerate() {
         let mut unsigned = sign_envelope(
@@ -48,7 +54,10 @@ fn all_five_ingress_paths_enforce_identical_signature_and_admission_rules() {
             1_000,
         );
         unsigned.signature = None;
-        assert_eq!(gate.admit(path, &unsigned, 1_000), Err(RejectReason::Unsigned));
+        assert_eq!(
+            gate.admit(path, &unsigned, 1_000),
+            Err(RejectReason::Unsigned)
+        );
 
         let signed = sign_envelope(
             &sk,
@@ -58,7 +67,9 @@ fn all_five_ingress_paths_enforce_identical_signature_and_admission_rules() {
             [0x80 + idx as u8; 32],
             1_000,
         );
-        let adm = gate.admit(path, &signed, 1_000).expect("valid envelope admitted");
+        let adm = gate
+            .admit(path, &signed, 1_000)
+            .expect("valid envelope admitted");
         assert_eq!(
             adm,
             Admission {
@@ -84,7 +95,10 @@ fn empty_signer_table_and_signer_binding_mismatch_fail_closed() {
     assert_eq!(empty_gate.admitted_count(), 0);
 
     // Key bound to "node-a" presented as claimed signer "node-b" fails SignerMismatch.
-    let mut gate = IngestGate::new(vec![auth("node-a", &sk, &["world.events"])], default_window());
+    let mut gate = IngestGate::new(
+        vec![auth("node-a", &sk, &["world.events"])],
+        default_window(),
+    );
     let spoofed = sign_envelope(&sk, "node-b", "world.events", b"hello", [2u8; 32], 500);
     assert_eq!(
         gate.admit(IngressPath::Remote, &spoofed, 500),
@@ -99,7 +113,10 @@ fn empty_signer_table_and_signer_binding_mismatch_fail_closed() {
 #[test]
 fn signature_and_semantic_tamper_rejected_without_state_mutation() {
     let sk = key(0x31);
-    let mut gate = IngestGate::new(vec![auth("node-a", &sk, &["world.events"])], default_window());
+    let mut gate = IngestGate::new(
+        vec![auth("node-a", &sk, &["world.events"])],
+        default_window(),
+    );
 
     // Mutating issued_at after signing invalidates signature.
     let mut bad_time = sign_envelope(&sk, "node-a", "world.events", b"ok", [3u8; 32], 1_000);

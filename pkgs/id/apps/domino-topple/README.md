@@ -16,11 +16,11 @@ Scoring scales with level so escalation pays: a win scores a base of 600/1000/15
 
 - **Snapshots:** `snapshot` emits `DT1<seed+10><difficulty><path>` (3-byte prefix `DT1`, 2-digit offset seed `10..99`, 1-digit difficulty `1..3`, and up to 900 accepted input/beat bytes (canonical keys only — aliases, case and brackets normalize before recording; `z` records a clear-all, `r` is the spent-tip marker (one per tip already spent, carried through retry and reset) so neither a restored nor a reset game can shed the retry penalty, while `next` starts a fresh header; forged `r` markers only add penalty, and forged `v`/`next`/`reset` words do not replay to themselves) where `.` encodes a running beat; the refusal `msg` is the one field not carried, since the tape records accepted inputs only; length `6..=906`). `restore` validates the header and replays the tape, falling back to `init(0)` unless `snapshot(replay) == text`.
 - **Records:** `records` emits JSON with `seat` (`1`), `humans` (`1`), `difficulty`, `cpu` (`false`), `score`, `p1`, `flags`, `pieces` (placed pieces while building, pieces tipped once running), `ticks`, `grade`, `tries`, and `app_result` (`app_id: "domino-topple"`, `result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome` in `"in_progress" | "won" | "lost"`, `summary`).
-- **Wants:** `wants` subscribes to `time.tick:200` via `RocCap.beat_subscription` only while `running` is true and `phase == "in_progress"`.
+- **Wants:** `game/Game.roc:415` defines `wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 200)`, subscribing to `time.tick:200` only while `running` is true and `phase == "in_progress"` (matching `purity = "impure"`, `permissions = ["time.tick"]` in `app.toml`).
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "domino-topple"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/domino-topple`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`):
+Declared in `app.toml` (`id = "domino-topple"`, `name = "Domino Topple"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/domino-topple"`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/domino-topple-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`):
 
 | Platform       | Entrypoint         | Build script            | Output                       |
 | -------------- | ------------------ | ----------------------- | ---------------------------- |
@@ -28,8 +28,20 @@ Declared in `app.toml` (`id = "domino-topple"`, `version = "0.1.0"`, `kind = "ro
 | `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/domino-topple-web.wasm` |
 | `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/domino-topple-stdio`  |
 
-All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text board. Run unit tests with:
+All three build scripts delegate to `pkgs/id/scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text board. Run the `71` inline `expect` tests in `game/Game.roc` and build all three targets from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-(source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
+nix develop ./pkgs/id --command roc test pkgs/id/apps/domino-topple/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/domino-topple/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/domino-topple/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/domino-topple/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+This app targets the canonical Roc host ABI and capability contracts documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
+
+- **World host (`program/main.roc`):** binds `Game.program` (`game/Game.roc:40-50`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc); `program/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to produce `program/domino-topple.wasm`.
+- **Web WASM adapter (`web/main.roc`):** binds `Game.program` (`game/Game.roc:40-50`) against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`route = "/domino-topple"`, `mode = "adapter"`); `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to produce `web/domino-topple-web.wasm`.
+- **Stdio host (`stdio/main.roc`):** binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) wrapping `Game.program` with `Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig); `stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to produce `stdio/domino-topple-stdio`.
+- **Wants & capability parity:** `app.toml:22-23` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:414-415` (`wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 200)`, wired into `Game.program` at `game/Game.roc:40-50`) per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol) (71 inline `expect` tests in `game/Game.roc`).

@@ -96,16 +96,16 @@ The detailed entries and cross-book references below retain that survey’s scop
 ## `lab-ops-hub`
 
 - **What it is:** The lab ops hub Worker (`pkgs/lab-ops-hub/wrangler.jsonc`).
-- **Inputs and shape:** Two Durable Objects, `LiveRoom` and `CrawlerContainer`; a D1 database, `labops-db`; an R2 bucket, `labops-files`.
+- **Inputs and shape:** Two Durable Objects, `LiveRoom` and `CrawlerContainerV2` (migration `v2`, superseding `CrawlerContainer`); a D1 database, `labops-db`; an R2 bucket, `labops-files`; a KV namespace, `CACHE`; a queue, `labops-jobs`; Workers AI (`AI`); Workers Assets (`public/`); and a daily cron (`23 4 * * *`, #17373).
 - **Behaviour:** The hub combines live-room state and a crawler container behind one Worker.
 - **Failure shapes:** None recorded in the survey.
 
 ## `cf-container-hello`
 
 - **What it is:** The Cloudflare Containers hello and probe Worker (`pkgs/cf-container-hello/wrangler.jsonc`).
-- **Inputs and shape:** Two container classes: `HelloContainer` and `CrawlerProbe`.
+- **Inputs and shape:** Three container classes (Durable Objects): `HelloContainer`, `CrawlerProbe`, and `HelloLite` (migration `v2`, `instance_type: "lite"`, binding `HELLO_LITE`).
 - **Behaviour:** A hello and probe surface for Cloudflare Containers: it exists to exercise the container platform, not to serve product traffic.
-- **Failure shapes:** None recorded in the survey.
+- **Failure shapes:** Container-forwarding routes (`/`, `/name/<name>`, `/lite`, `/probe`) fail closed with `503` when `API_TOKEN` is unset and `401` on missing or invalid auth (#955); `/worker-marker` and `/version` remain public.
 
 ## `muse-agent-handoff`
 
@@ -130,7 +130,7 @@ The detailed entries and cross-book references below retain that survey’s scop
 
 ## The pm-aggregator — not a Worker
 
-- **What it is:** The PM dashboard application itself: a Bun/TypeScript server on the laptop (`pm-aggregator-ui`), a read-mostly projection over the projector and link registry, Kaneo, Pad and Grist, with the alert and push engine inside it. The #13844 Turso audit names it as a Cloudflare Worker writing `fleet-platform` through the Turso HTTP API; the audit got the store and the API right and the runtime wrong — it does write `fleet-platform` through the Turso HTTP API, but from the laptop, not from a Worker.
+- **What it is:** The PM dashboard application itself: a Bun/TypeScript server on the laptop (`pm-aggregator-ui`), a read-mostly projection over the projector and link registry, Kaneo, Pad and Grist, with the alert and push engine inside it. The #13844 Turso audit names it as a Cloudflare Worker writing `fleet-platform` through the Turso HTTP API; the audit got the runtime wrong — it runs on the laptop, not in a Worker — and since the December migration `fleet-platform` defaults to Cloudflare D1 via `d1-gateway` over the libSQL/Hrana HTTP pipeline (`FLEET_PLATFORM_D1_URL` in `pm-stack/aggregator/src/decision-events-sync.ts`, with `FLEET_PLATFORM_URL` override for Turso rollback).
 - **Where it runs:** Laptop host `amd`, as the systemd user service `pm-aggregator` (NixOS-packaged from `pkgs/pm-aggregator`), listening on port 4870 (loopback and tailnet) with the freshness IPC listener on 4871. It has no public route of its own; its public face is the console and edge surface.
 - **Evidence verdict (D18):** NOT-A-WORKER (survey `survey/worker-evidence.md` §2). `pm-stack/aggregator/` contains no wrangler config, and `pm-stack/platform/workers.json` lists no aggregator entry. The application is covered in [The aggregator website, page by page](website-pages.md) and [The aggregator: one state, many sources](../concepts/aggregator.md).
 - **Failure shapes:** None recorded in the survey.

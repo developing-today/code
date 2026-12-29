@@ -13,6 +13,7 @@ In December 2026, Zed's GPU-accelerated Rust UI framework crossed two inflection
 2. **`GPUI Kit 1.0.0` (December 14, 2026):** Longbridge's production component suite (75+ components, 25 releases, powering the commercial desktop trading app **Longbridge Pro**) reached **SemVer `1.0.0`**, switched its default backend from unofficial `gpui-pre` snapshots to official standalone **`gpui = "=0.3.0"`** (while keeping optional **`GPUI Fast 0.1.23`** selectable via Cargo feature), added in-process UI automation (`gpui_kit::driver`), expanded accessibility/RTL coverage to 13 UI languages, and formalized a strict SemVer 1.x stability contract ([GPUI Kit Release Notes](https://gpui-kit.com/releases)).
 
 **Recommendation for `developing-today/code`:**
+
 - **Desktop `Launchpad` & `id` Desktop Control Plane:** **Strong evaluation candidate** alongside Slint 1.18 and Dioxus 0.8. If we want a pure-Rust, 120 FPS GPU-rendered desktop app with zero Electron/Chromium memory overhead, native `DataTable`, `DockArea`, `Command` palette, code/diff viewers, and optional WebAssembly compilation, `gpui-kit 1.0.0` on standalone `gpui 0.3.0` now removes the biggest historical adoption blockers (monorepo coupling, missing component library, missing accessibility, and unversioned snapshots).
 - **Android (`id` mobile):** **Do not adopt GPUI.** Standalone `gpui 0.3.0` is desktop + WebAssembly first without a mature Android production story. Retain our existing Android-capable candidates (Compose Multiplatform 1.13, Dioxus 0.8, Slint 1.18, or Tauri 2).
 
@@ -30,18 +31,19 @@ GPUI organizes an application like a game engine: views construct lightweight el
 ### Governance & Bus-Factor Reality
 
 Zed's governance model is pragmatic and transparent, with clear trade-offs for downstream adopters ([Zed Blog](https://zed.dev/blog/gpui-own-repository)):
+
 - **Single-Steward Core (Today):** Zed Industries maintains GPUI's core and retains merge rights. Zed and Delta consume GPUI from the standalone repo the same way external apps do, though Zed itself still pins specific revisions tightly while core APIs remain `0.x`.
 - **Contribution Boundary:** Bug fixes, documentation, examples, and benchmarked performance PRs are welcomed anytime; new core features require an upfront discussion. Higher-level libraries (component kits, charts, themes) are intentionally kept out of core and featured on `gpui.rs`.
 - **Future Shared Stewardship:** Zed has started discussions with adopting companies to share long-term stewardship, grounded in the principle that framework maintainers should be teams whose own production apps break on regressions.
 
 ### Production Adoption & Ecosystem Divergence (Dec 2026)
 
-| Product / Project | UI Stack (Dec 2026) | Significance |
-| --- | --- | --- |
-| **Zed** & **Delta** | Official standalone `gpui` | Core stewards; dogfood desktop (macOS/Linux/Windows) and WebAssembly (`delta.dev`) daily ([Zed Blog](https://zed.dev/blog/gpui-own-repository)). |
-| **Longbridge Pro** | `gpui-kit 1.0.0` + `GPUI Fast` / official `gpui 0.3.0` | Commercial desktop trading app proving high-density tables, charts, docking, and 13-locale i18n ([GPUI Kit](https://gpui-kit.com/releases)). |
-| **Discord** | Rebuilt desktop client on `gpui` | Announced Nov 2026; entered Nitro Early Access Dec 10, 2026 — strongest external validation of GPUI replacing Electron at massive scale ([dev.to Rune/GPUI analysis](https://dev.to/abdalrohman/opencode-ditched-electron-for-its-own-rust-ui-framework-should-anyone-trust-rune-2m3g)). |
-| **OpenCode 2.6.0** & **Hex** | **Rune** (`0.0.1`, Taffy + Parley + AccessKit) | Built an independent Rust UI framework in Oct 2026 when GPUI was still trapped in Zed's monorepo; unreleased on `crates.io` as of Dec 17, 2026, underscoring the risk of pre-1.0 ecosystem fragmentation ([dev.to](https://dev.to/abdalrohman/opencode-ditched-electron-for-its-own-rust-ui-framework-should-anyone-trust-rune-2m3g)). |
+| Product / Project            | UI Stack (Dec 2026)                                    | Significance                                                                                                                                                                                                                                                                                                                           |
+| ---------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Zed** & **Delta**          | Official standalone `gpui`                             | Core stewards; dogfood desktop (macOS/Linux/Windows) and WebAssembly (`delta.dev`) daily ([Zed Blog](https://zed.dev/blog/gpui-own-repository)).                                                                                                                                                                                       |
+| **Longbridge Pro**           | `gpui-kit 1.0.0` + `GPUI Fast` / official `gpui 0.3.0` | Commercial desktop trading app proving high-density tables, charts, docking, and 13-locale i18n ([GPUI Kit](https://gpui-kit.com/releases)).                                                                                                                                                                                           |
+| **Discord**                  | Rebuilt desktop client on `gpui`                       | Announced Nov 2026; entered Nitro Early Access Dec 10, 2026 — strongest external validation of GPUI replacing Electron at massive scale ([dev.to Rune/GPUI analysis](https://dev.to/abdalrohman/opencode-ditched-electron-for-its-own-rust-ui-framework-should-anyone-trust-rune-2m3g)).                                               |
+| **OpenCode 2.6.0** & **Hex** | **Rune** (`0.0.1`, Taffy + Parley + AccessKit)         | Built an independent Rust UI framework in Oct 2026 when GPUI was still trapped in Zed's monorepo; unreleased on `crates.io` as of Dec 17, 2026, underscoring the risk of pre-1.0 ecosystem fragmentation ([dev.to](https://dev.to/abdalrohman/opencode-ditched-electron-for-its-own-rust-ui-framework-should-anyone-trust-rune-2m3g)). |
 
 ## `GPUI Kit 1.0.0`: Production Component Layer & SemVer Isolation
 
@@ -80,17 +82,17 @@ GPUI Kit `1.0.0` solves the classic Rust UI diamond-dependency trap through two 
 
 ## Comparison Against Existing Lane 3 UI Candidates for `id` and `Launchpad`
 
-| Dimension | `GPUI 0.3.0` + `GPUI Kit 1.0.0` | Dioxus 0.8 (Blitz / WGPU) | Slint 1.18 (WGPU 30 / Vello) | Tauri 2 (OS WebView) | Compose Multiplatform 1.13 |
-| --- | --- | --- | --- | --- | --- |
-| **License** | Apache 2.0 (GPUI & GPUI Kit) | MIT / Apache 2.0 | GPLv3 / Royalty-free / Commercial | MIT / Apache 2.0 | Apache 2.0 |
-| **Rendering Engine** | Custom GPU shaders via `blade-graphics` (Metal, Vulkan, GLES/WebGL) | Blitz/WGPU native or WebView/DOM | Skia / FemtoVG / WGPU 30 + Vello | System WebView (WKWebView, WebView2, WebKitGTK) | Skia (Skiko) / Android Canvas |
-| **Desktop Platforms** | macOS, Linux (Wayland/X11), Windows (first-class) | macOS, Linux, Windows | macOS, Linux, Windows, Embedded | macOS, Linux, Windows | macOS, Linux, Windows |
-| **Web / WASM** | Yes (`gpui_platform_web`, stable Rust without threads) | Yes (first-class WASM/SSR) | Yes (WASM + browser decoders) | Frontend is web natively | Yes (Kotlin/Wasm) |
-| **Android Mobile** | **Not production-ready** | Yes (16 KB page-aligned) | Yes (native Android insets) | Yes (Android + capability ACLs) | **First-class** |
-| **Built-in Desktop Widgets** | **75+ SemVer 1.0 components** (`DataTable`, `DockArea`, `Diff`, `Editor`, `Command`) | Growing ecosystem / HTML+CSS | Native widget library (`.slint` DSL) | Full Web/React/Tailwind ecosystem | Material 3 / Jewel |
-| **Accessibility** | AccessKit (`0.25.2+`), ARIA roles/states, RTL, 13 locales | AccessKit / DOM native | AccessKit / platform native | Browser-native DOM a11y | Platform native |
-| **UI Test Automation** | `#[gpui_kit::test]` + `gpui_kit::driver` (real windows, no cursor hijack) | Playwright (web) / unit tests | `slint-testing` | WebDriver / Playwright | Compose UI Test |
-| **Primary Risk** | Pre-1.0 `gpui` core churn (`=0.3.0` exact pin), Rust 1.100 MSRV, no Android | Alpha/rapidly moving Blitz native renderer | `.slint` DSL boundary & licensing review for commercial use | WebView memory/consistency & iframe IPC surface | JVM/Kotlin toolchain split from Rust core |
+| Dimension                    | `GPUI 0.3.0` + `GPUI Kit 1.0.0`                                                      | Dioxus 0.8 (Blitz / WGPU)                  | Slint 1.18 (WGPU 30 / Vello)                                | Tauri 2 (OS WebView)                            | Compose Multiplatform 1.13                |
+| ---------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------ | ----------------------------------------------------------- | ----------------------------------------------- | ----------------------------------------- |
+| **License**                  | Apache 2.0 (GPUI & GPUI Kit)                                                         | MIT / Apache 2.0                           | GPLv3 / Royalty-free / Commercial                           | MIT / Apache 2.0                                | Apache 2.0                                |
+| **Rendering Engine**         | Custom GPU shaders via `blade-graphics` (Metal, Vulkan, GLES/WebGL)                  | Blitz/WGPU native or WebView/DOM           | Skia / FemtoVG / WGPU 30 + Vello                            | System WebView (WKWebView, WebView2, WebKitGTK) | Skia (Skiko) / Android Canvas             |
+| **Desktop Platforms**        | macOS, Linux (Wayland/X11), Windows (first-class)                                    | macOS, Linux, Windows                      | macOS, Linux, Windows, Embedded                             | macOS, Linux, Windows                           | macOS, Linux, Windows                     |
+| **Web / WASM**               | Yes (`gpui_platform_web`, stable Rust without threads)                               | Yes (first-class WASM/SSR)                 | Yes (WASM + browser decoders)                               | Frontend is web natively                        | Yes (Kotlin/Wasm)                         |
+| **Android Mobile**           | **Not production-ready**                                                             | Yes (16 KB page-aligned)                   | Yes (native Android insets)                                 | Yes (Android + capability ACLs)                 | **First-class**                           |
+| **Built-in Desktop Widgets** | **75+ SemVer 1.0 components** (`DataTable`, `DockArea`, `Diff`, `Editor`, `Command`) | Growing ecosystem / HTML+CSS               | Native widget library (`.slint` DSL)                        | Full Web/React/Tailwind ecosystem               | Material 3 / Jewel                        |
+| **Accessibility**            | AccessKit (`0.25.2+`), ARIA roles/states, RTL, 13 locales                            | AccessKit / DOM native                     | AccessKit / platform native                                 | Browser-native DOM a11y                         | Platform native                           |
+| **UI Test Automation**       | `#[gpui_kit::test]` + `gpui_kit::driver` (real windows, no cursor hijack)            | Playwright (web) / unit tests              | `slint-testing`                                             | WebDriver / Playwright                          | Compose UI Test                           |
+| **Primary Risk**             | Pre-1.0 `gpui` core churn (`=0.3.0` exact pin), Rust 1.100 MSRV, no Android          | Alpha/rapidly moving Blitz native renderer | `.slint` DSL boundary & licensing review for commercial use | WebView memory/consistency & iframe IPC surface | JVM/Kotlin toolchain split from Rust core |
 
 ## Concrete Implications for `developing-today/code`
 
@@ -108,7 +110,7 @@ GPUI Kit `1.0.0` solves the classic Rust UI diamond-dependency trap through two 
 
 ## Sources
 
-- Nathan Sobo, *GPUI Has Its Own Repository*, Zed Blog (December 9, 2026): https://zed.dev/blog/gpui-own-repository
+- Nathan Sobo, _GPUI Has Its Own Repository_, Zed Blog (December 9, 2026): https://zed.dev/blog/gpui-own-repository
 - GPUI Kit Release Notes (`v0.8.0` – `v1.0.0`, December 14, 2026): https://gpui-kit.com/releases
-- Abdalrohman, *OpenCode Ditched Electron for Its Own Rust UI Framework — Should Anyone Trust Rune?*, dev.to (December 2026): https://dev.to/abdalrohman/opencode-ditched-electron-for-its-own-rust-ui-framework-should-anyone-trust-rune-2m3g
+- Abdalrohman, _OpenCode Ditched Electron for Its Own Rust UI Framework — Should Anyone Trust Rune?_, dev.to (December 2026): https://dev.to/abdalrohman/opencode-ditched-electron-for-its-own-rust-ui-framework-should-anyone-trust-rune-2m3g
 - r/rust community thread on GPUI architecture & `blade-graphics` fork discussion (December 2026): https://www.reddit.com/r/rust/comments/1pl9lz0/gpui_fork/

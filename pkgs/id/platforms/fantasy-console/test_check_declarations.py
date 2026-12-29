@@ -48,7 +48,7 @@ def valid_roc_platform_decl():
 class CheckDeclarationsTests(unittest.TestCase):
     def test_repo_declarations_pass_cli(self):
         # Oracle: running check_declarations.py with no args against the repo
-        # exits 0 and reports CHECK_OK covering all 18 cartridge machine declarations
+        # exits 0 and reports CHECK_OK covering all 23 cartridge machine declarations
         # with roc_app_platform = false.
         res = subprocess.run(
             [sys.executable, "-B", str(SCRIPT)],
@@ -58,8 +58,8 @@ class CheckDeclarationsTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
         self.assertIn("CHECK_OK", res.stdout)
-        self.assertIn("18 cartridge machine declarations", res.stdout)
-        for name in ("chip8", "gb", "gba", "gbc", "nes", "pyxel", "tic80", "wasm4"):
+        self.assertIn("23 cartridge machine declarations", res.stdout)
+        for name in ("chip8", "dos", "gb", "gba", "gbc", "genesis", "n64", "nes", "psx", "pyxel", "snes", "tic80", "wasm4"):
             self.assertIn(name, res.stdout)
         for path in MOD.discover_declaration_files(HERE):
             decl = MOD.load_path(path)

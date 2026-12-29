@@ -19,6 +19,8 @@ The source ledger identifies **302 distinct named surfaces** in commit `4cfceaa8
 | Role entrypoints      |    2 | Default REPL dispatch and the public Rust facade, with explicit entrypoint evidence.                                                                                                                                                                                                                                      |
 | Shell transports      |    3 | Iroh, WebSocket and SSH exec as contracts, at the same revision as the frames.                                                                                                                                                                                                                                            |
 
+> **Status update (`92c41d8f`, 2026-12-28 UTC):** The table above preserves the historical November 23, 2026 snapshot at `4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a`. At current `origin/main` (`92c41d8f`), `pkgs/id/Cargo.toml:23-61` lists `38` workspace packages (root `id`, `32` crates under `crates/`, `firmware`, and `4` `examples/flock-*` crates), and `pkgs/id/contract/shell-contract.v1.json` is at `id-shell` v1 revision `30` with `103` frames (`56` client, `47` server) across `4` transports (`iroh`, `websocket`, `ssh-exec`, `https`).
+
 ## Locate the appropriate interface
 
 | Task                                 | Verified entry point                                                                     | Meaning and scope                                                                                                                                                                                          |
@@ -101,30 +103,68 @@ node-targeted arm for that family. The table does not inventory subcommands,
 arguments, shell and input preprocessing, authorizations, or live reachability.
 
 | Untargeted command | Untargeted aliases | Explicit node-targeted spellings |
-| --- | --- | --- |
-| `list` | `ls` | `list`, `ls` |
-| `put` | `in` | `put` |
-| `get` | — | `get` |
-| `cat` | `output`, `out` | `cat` |
-| `gethash` | — | — |
-| `delete` | `rm` | `delete`, `rm` |
-| `rename` | — | — |
-| `send` | — | — |
-| `copy` | `cp` | — |
-| `peers` | — | `peers` |
-| `find` | — | — |
-| `search` | — | — |
-| `tag` | `label`, `link` | — |
-| `tags` | `labels`, `links` | — |
-| `migrate-tags` | `migrate` | — |
-| `show` | `view` | — |
-| `peek` | — | — |
-| `help` | `?` | — |
-| `quit` | `exit`, `q` | — |
+| ------------------ | ------------------ | -------------------------------- |
+| `list`             | `ls`               | `list`, `ls`                     |
+| `put`              | `in`               | `put`                            |
+| `get`              | —                  | `get`                            |
+| `cat`              | `output`, `out`    | `cat`                            |
+| `gethash`          | —                  | —                                |
+| `delete`           | `rm`               | `delete`, `rm`                   |
+| `rename`           | —                  | —                                |
+| `send`             | —                  | —                                |
+| `copy`             | `cp`               | —                                |
+| `peers`            | —                  | `peers`                          |
+| `find`             | —                  | —                                |
+| `search`           | —                  | —                                |
+| `tag`              | `label`, `link`    | —                                |
+| `tags`             | `labels`, `links`  | —                                |
+| `migrate-tags`     | `migrate`          | —                                |
+| `show`             | `view`             | —                                |
+| `peek`             | —                  | —                                |
+| `help`             | `?`                | —                                |
+| `quit`             | `exit`, `q`        | —                                |
 
 Six families have an explicit node-targeted arm. These are source declarations,
 not test or deployment results. Web routes, Rust types, CLI flags and the
 physical-device matrix remain separate inventory gaps.
+
+## Separate ledger: explicit root CLI flags
+
+The [root Clap parser](https://github.com/developing-today/code/blob/a80ec5b35d32267a5f06b41c5989be8921f163ba/pkgs/id/crates/id-cli/src/cli/mod.rs#L204-L283) declares six explicit global flags. This covers the root struct, not generated help or version flags, subcommand options, or environment combinations.
+
+| Global flag        | Argument        | Source contract                                                                                  |
+| ------------------ | --------------- | ------------------------------------------------------------------------------------------------ |
+| `--debug`          | none            | Debug logging takes precedence over explicit log level and environment.                          |
+| `--log-level`      | `LEVEL`         | Overrides environment logging settings unless debug is set.                                      |
+| `--data-dir`, `-d` | `DIR`           | Selects the instance data directory; conflicts with `--new`.                                     |
+| `--new`            | optional `NAME` | Selects a new instance under `.iroh/`; generates a name if omitted. Conflicts with `--data-dir`. |
+| `--groups-log`     | `FILE`          | Overrides `groups.jsonl`; relative paths resolve within the data directory.                      |
+| `--event-store`    | `DIR`           | Overrides `events`; relative paths resolve within the data directory.                            |
+
+These declarations are not runtime access evidence. The complete subcommand and device inventories remain open under [#22200](https://github.com/developing-today/code/issues/22200).
+
+## Separate ledger: native web shell page entrypoints
+
+The [native id-web router](https://github.com/developing-today/code/blob/92934b61f69ce14cd62a2309f52f36cf1e00a77c/pkgs/id/crates/id-web/src/routes.rs#L554-L608) is separate from the hosted Worker inventory above. These are route registrations, not a statement that a deployed listener exposes them anonymously.
+
+| Native shell route (GET)                    | Role                                                                         |
+| ------------------------------------------- | ---------------------------------------------------------------------------- |
+| `/`                                         | Full shell landing page.                                                     |
+| `/files`                                    | Files page.                                                                  |
+| Configured world path                       | World page, using the host's configured `web_route` rather than a fixed URL. |
+| `/settings`, `/peers`, `/blocks`, `/groups` | Individual shell pages for settings, peers, blocks and groups.               |
+| `/edit/{*name}`, `/view/{*name}`            | Named file edit and view entrypoints.                                        |
+| `/hash/{hash}`                              | Redirect entrypoint for a hash, not the raw blob route.                      |
+
+The program-only router registers a bound-world page at `/`, its service worker at `/sw.js`, and `/assets/{*path}`. It also mounts the world bridge with the configured socket path (default `/ws/world`); that is not an additional shell page. This ledger excludes raw blobs, machine discovery, API calls, dynamic mounts and live reachability. These categories remain separate under [#22200](https://github.com/developing-today/code/issues/22200).
+
+## Separate ledger: native publication mounts and discovery
+
+The native Explorer registers `GET /.well-known/id-transport-advertisement` as a machine surface, not as a page. [The handler](../../crates/id-web/src/transport_ad.rs) serves current signed advertisement bytes without rewriting them, with `Cache-Control: no-store`. With no current advertisement or a mismatched requested subject it returns not found. The listener guard still applies; this registration does not establish reachability on a deployed host.
+
+[The native Explorer router](../../crates/id-web/src/routes.rs) also consults its runtime publication mounts before ordinary Explorer routes, inside the listener's security guard. A match is dispatched to the mounted world's program-only router at the mount-relative path, preserving the query. The mounted router is pinned to that world. Unmatched requests continue to the Explorer; removing the mount restores the Explorer path without recreating the listener. The `publication_mount_overrides_explorer_and_unmount_restores_it` fixture covers the before, mounted and removed states.
+
+This describes the checked-in lookup and routing rules, not the set of mounts on any running system or a live transport, permission or device test.
 
 ## Reproducing the ledger
 

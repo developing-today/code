@@ -11,7 +11,7 @@
 ## 1. Purpose and Surplus Area Model (Sections 1, 7-9, 21)
 
 RFC 9868 updates RFC 768 (UDP) by defining transport-layer options carried in
-the *surplus area* of an IP datagram: the octets after the end of UDP user data
+the _surplus area_ of an IP datagram: the octets after the end of UDP user data
 (`UDP Length`) and before the end of the IP transport payload (`IPv4 Total
 Length - IHL * 4` or `IPv6 Payload Length - sum(extension header lengths)`).
 
@@ -44,26 +44,26 @@ Options use a 1-byte `Kind` and 1-byte `Length` (except 1-byte `EOL` and `NOP`).
 Options longer than 254 bytes use the extended format (`Kind`, `255`, 16-bit
 `Extended Length`).
 
-| Kind | Length | Name | Category | Must-Support |
-| --- | --- | --- | --- | --- |
-| `0` | `-` | `EOL` (End of Options List) | SAFE | Yes (`*`) |
-| `1` | `-` | `NOP` (No Operation) | SAFE | Yes (`*`) |
-| `2` | `6` | `APC` (Additional Payload Checksum, CRC32c) | SAFE | Yes (`*`) |
-| `3` | `10` / `12` | `FRAG` (Fragmentation, non-terminal / terminal) | SAFE | Yes (`*`) |
-| `4` | `4` | `MDS` (Maximum Datagram Size hint) | SAFE | Yes (`*`) |
-| `5` | `5` | `MRDS` (Maximum Reassembled Datagram Size + segs) | SAFE | Yes (`*`) |
-| `6` | `6` | `REQ` (Echo Request, 4-byte token) | SAFE | Yes (`*`) |
-| `7` | `6` | `RES` (Echo Response, 4-byte token) | SAFE | Yes (`*`) |
-| `8` | `10` | `TIME` (Timestamp: 4-byte `TSval`, 4-byte `TSecr`) | SAFE | No |
-| `9` | varies | `AUTH` (Reserved for Authentication) | SAFE | No |
-| `10-126` | varies | Unassigned SAFE (IESG Approval / Standards Action) | SAFE | No |
-| `127` | `>= 4` | `EXP` (RFC 3692 SAFE Experimental + 16-bit ExID) | SAFE | No |
-| `128-191` | varies | Reserved SAFE | SAFE | No |
-| `192` | varies | `UCMP` (Reserved for UNSAFE Compression) | UNSAFE | No |
-| `193` | varies | `UENC` (Reserved for UNSAFE Encryption) | UNSAFE | No |
-| `194-253` | varies | Unassigned UNSAFE | UNSAFE | No |
-| `254` | `>= 4` | `UEXP` (RFC 3692 UNSAFE Experimental + 16-bit ExID) | UNSAFE | No |
-| `255` | varies | Reserved UNSAFE | UNSAFE | No |
+| Kind      | Length      | Name                                                | Category | Must-Support |
+| --------- | ----------- | --------------------------------------------------- | -------- | ------------ |
+| `0`       | `-`         | `EOL` (End of Options List)                         | SAFE     | Yes (`*`)    |
+| `1`       | `-`         | `NOP` (No Operation)                                | SAFE     | Yes (`*`)    |
+| `2`       | `6`         | `APC` (Additional Payload Checksum, CRC32c)         | SAFE     | Yes (`*`)    |
+| `3`       | `10` / `12` | `FRAG` (Fragmentation, non-terminal / terminal)     | SAFE     | Yes (`*`)    |
+| `4`       | `4`         | `MDS` (Maximum Datagram Size hint)                  | SAFE     | Yes (`*`)    |
+| `5`       | `5`         | `MRDS` (Maximum Reassembled Datagram Size + segs)   | SAFE     | Yes (`*`)    |
+| `6`       | `6`         | `REQ` (Echo Request, 4-byte token)                  | SAFE     | Yes (`*`)    |
+| `7`       | `6`         | `RES` (Echo Response, 4-byte token)                 | SAFE     | Yes (`*`)    |
+| `8`       | `10`        | `TIME` (Timestamp: 4-byte `TSval`, 4-byte `TSecr`)  | SAFE     | No           |
+| `9`       | varies      | `AUTH` (Reserved for Authentication)                | SAFE     | No           |
+| `10-126`  | varies      | Unassigned SAFE (IESG Approval / Standards Action)  | SAFE     | No           |
+| `127`     | `>= 4`      | `EXP` (RFC 3692 SAFE Experimental + 16-bit ExID)    | SAFE     | No           |
+| `128-191` | varies      | Reserved SAFE                                       | SAFE     | No           |
+| `192`     | varies      | `UCMP` (Reserved for UNSAFE Compression)            | UNSAFE   | No           |
+| `193`     | varies      | `UENC` (Reserved for UNSAFE Encryption)             | UNSAFE   | No           |
+| `194-253` | varies      | Unassigned UNSAFE                                   | UNSAFE   | No           |
+| `254`     | `>= 4`      | `UEXP` (RFC 3692 UNSAFE Experimental + 16-bit ExID) | UNSAFE   | No           |
+| `255`     | varies      | Reserved UNSAFE                                     | UNSAFE   | No           |
 
 ### 2.1 Ordering, Repetition, and SAFE vs. UNSAFE Rules (Sections 10-14)
 
@@ -108,18 +108,18 @@ Options longer than 254 bytes use the extended format (`Kind`, `255`, 16-bit
 - Receivers SHOULD limit TLV counts, pending fragments per socket pair (not
   globally shared), and logging rates to mitigate DoS attacks.
 - IANA created the **User Datagram Protocol (UDP)** registry group (`UDP Option
-  Kind Numbers`) and renamed TCP ExIDs to the unified **TCP/UDP Experimental
+Kind Numbers`) and renamed TCP ExIDs to the unified **TCP/UDP Experimental
   Option Experiment Identifiers (TCP/UDP ExIDs)** registry (FCFS; 16-bit ExIDs
   for UDP). New UNSAFE nicknames MUST start with `"U"`; SAFE nicknames MUST NOT.
 
 ## 5. Implementation Checklist
 
 - [ ] Compute and validate 2-byte aligned OCS over surplus area + length; enforce
-  non-zero OCS whenever UDP checksum is non-zero.
+      non-zero OCS whenever UDP checksum is non-zero.
 - [ ] Implement all 8 must-support options (`Kind 0-7`: `EOL`, `NOP`, `APC`,
-  `FRAG`, `MDS`, `MRDS`, `REQ`, `RES`).
+      `FRAG`, `MDS`, `MRDS`, `REQ`, `RES`).
 - [ ] Enforce `UDP Length = 8` for `FRAG` and UNSAFE options, non-overlapping
-  reassembly (`<= 2 min` timeout), and minimum `MRDS` (`2926` IPv4 / `2886` IPv6,
-  `segs >= 2`).
+      reassembly (`<= 2 min` timeout), and minimum `MRDS` (`2926` IPv4 / `2886` IPv6,
+      `segs >= 2`).
 - [ ] Preserve legacy fallback delivery on failed SAFE options unless overridden
-  by socket API options.
+      by socket API options.
