@@ -85,11 +85,14 @@ checks all 576 complete grids.
 
 ## Manifest and consumer tests
 
-Run `roc test tests/package.roc` from this directory (or
-`roc test packages/id-archivists-conspiracy/tests/package.roc` from `pkgs/id`)
-using the pinned toolchain:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
-- [`package.roc`](package.roc) — exports `[Case, Notebook, Seal, SealNotebook, Bell, BellNotebook]`.
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-archivists-conspiracy/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-archivists-conspiracy/tests/package.roc
+```
+
+- [`package.roc`](package.roc) — exports `[Case, Notebook, Seal, SealNotebook, Bell, BellNotebook]` with zero package dependencies (`0` inline `expect` assertions across all six library modules).
 - [`tests/package.roc`](tests/package.roc) — mounts `deduction: "../package.roc"` and runs 43 consumer `expect`s across six suites:
   - [`tests/Consumer.roc`](tests/Consumer.roc) (7 `expect`s)
   - [`tests/NotebookConsumer.roc`](tests/NotebookConsumer.roc) (6 `expect`s)
