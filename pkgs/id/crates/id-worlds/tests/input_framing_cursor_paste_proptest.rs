@@ -37,9 +37,9 @@ fn valid_token_strategy() -> impl Strategy<Value = Vec<u8>> {
         (0x20_u8..=0x7e_u8).prop_map(|b| vec![b]),
         // Multi-byte UTF-8 Unicode scalar (2, 3, or 4 bytes)
         prop_oneof![
-            '\u{0080}'..='\u{07ff}',
-            '\u{0800}'..='\u{d7ff}',
-            '\u{10000}'..='\u{10ffff}',
+            prop::char::range('\u{0080}', '\u{07ff}'),
+            prop::char::range('\u{0800}', '\u{d7ff}'),
+            prop::char::range('\u{10000}', '\u{10ffff}'),
         ]
         .prop_map(|ch| {
             let mut buf = [0_u8; 4];

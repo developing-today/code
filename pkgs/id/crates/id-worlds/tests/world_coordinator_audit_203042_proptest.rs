@@ -122,9 +122,9 @@ proptest! {
         let completion = coord.complete(&handoff_id);
         prop_assert!(completion.is_ok());
         if let Ok(done) = completion {
-            prop_assert_eq!(done.entity_ref, entity);
+            prop_assert_eq!(done.entity_ref, entity.clone());
             prop_assert_eq!(done.source_region, src);
-            prop_assert_eq!(done.target_region, dst);
+            prop_assert_eq!(done.target_region, dst.clone());
             prop_assert_eq!(done.new_owner_epoch, init_owner_epoch + 1);
             prop_assert_eq!(done.new_region_map_epoch, init_map_epoch + 1);
             prop_assert_eq!(done.payload_digest, digest);
@@ -169,7 +169,7 @@ proptest! {
             coord.start_handoff(&h1, &entity, &src, "mod-1", "v1", t0),
             Err(CoordinatorError::SameRegion)
         );
-        prop_assert_eq!(coord, before_same);
+        prop_assert_eq!(&coord, &before_same);
 
         prop_assert_eq!(
             coord.start_handoff(&h1, &entity, &dst, "mod-1", "v1", t0),
@@ -280,7 +280,7 @@ proptest! {
             coord.observe_export(&bad_exp, 110),
             Err(CoordinatorError::ReceiptMismatch("payload_schema"))
         );
-        prop_assert_eq!(coord, before_bad_exp);
+        prop_assert_eq!(&coord, &before_bad_exp);
 
         // Observe valid export, then send conflicting digest on import.
         prop_assert_eq!(coord.observe_export(&exp, 120), Ok(ObserveOutcome::Appended));

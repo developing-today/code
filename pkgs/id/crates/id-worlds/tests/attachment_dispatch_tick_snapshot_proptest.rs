@@ -64,8 +64,8 @@ proptest! {
             prop_assert!(dispatch.resolve(entity_id, &lib_id).is_none());
             let pre_err = dispatch.resolve_invocation(entity_id, &lib_id);
             prop_assert_eq!(
-                pre_err,
-                Err(InvocationRefusal::NotAttached {
+                &pre_err,
+                &Err(InvocationRefusal::NotAttached {
                     entity_id: entity_id.to_owned(),
                     library_id: lib_id.clone(),
                 })

@@ -274,8 +274,9 @@ proptest! {
             key: hash,
             bytes: payload.clone(),
         };
+        let looked_up = lookup_still(&valid_source, &hash);
         prop_assert_eq!(
-            lookup_still(&valid_source, &hash).as_deref(),
+            looked_up.as_deref(),
             Ok(payload.as_slice())
         );
         if missing_hash != hash {

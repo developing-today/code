@@ -140,7 +140,7 @@ proptest! {
                 anyhow::bail!("simulated migration refusal")
             };
             prop_assert!(upgrade_program(&mut prog_err, target_version, Some(&failing_migrate)).is_err());
-            prop_assert_eq!(prog_err, original);
+            prop_assert_eq!(&prog_err, &original);
 
             // Oversized migrated output rolls back bit-for-bit without truncating.
             let mut prog_big = original.clone();
@@ -148,7 +148,7 @@ proptest! {
                 Ok(vec![0_u8; MAX_PROGRAM_STATE_BYTES.saturating_add(1)])
             };
             prop_assert!(upgrade_program(&mut prog_big, target_version, Some(&oversized_migrate)).is_err());
-            prop_assert_eq!(prog_big, original);
+            prop_assert_eq!(&prog_big, &original);
         }
     }
 }

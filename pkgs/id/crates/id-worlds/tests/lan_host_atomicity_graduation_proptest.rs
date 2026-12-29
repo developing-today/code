@@ -50,7 +50,7 @@ fn hosting_shape_strategy() -> impl Strategy<Value = HostingShape> {
 fn path_kind_strategy() -> impl Strategy<Value = ConnectionPathKind> {
     prop::sample::select(vec![
         ConnectionPathKind::LanDirect,
-        ConnectionPathKind::DirectHolePunch,
+        ConnectionPathKind::WanDirectHolePunched,
         ConnectionPathKind::EncryptedRelay,
     ])
 }
@@ -217,7 +217,7 @@ proptest! {
         prop_assert_eq!(&graduated.graduation_snapshot.journal_schema, "id.journal/v1");
         prop_assert_eq!(&graduated.graduation_snapshot.capabilities, &caps);
         prop_assert_eq!(graduated.graduation_snapshot.shape, target_shape);
-        prop_assert_eq!(graduated.ticket.hosting_shape, target_shape.as_str());
+        prop_assert_eq!(graduated.ticket.hosting_shape.as_str(), target_shape.as_str());
         prop_assert!(graduated.ticket.verify(Some(12_500)).is_ok());
 
         // JSON round-trip and restore into a fresh controller preserve the record.

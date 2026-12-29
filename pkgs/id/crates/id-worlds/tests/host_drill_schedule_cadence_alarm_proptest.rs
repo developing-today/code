@@ -211,12 +211,28 @@ proptest! {
             prop_assert!(false, "expected exactly one scheduled drill");
             return Ok(());
         };
-        if fail_at > pass_at {
-            prop_assert_eq!(drill.reason, DueReason::RetryAfterFailure { failed_at_secs: fail_at });
-            prop_assert_eq!(drill.due_at_secs, fail_at.saturating_add(retry_after_failure_secs));
-        } else {
-            prop_assert_eq!(drill.reason, DueReason::Cadence { last_pass_at_secs: pass_at });
-            prop_assert_eq!(drill.due_at_secs, pass_at.saturating_add(interval_secs));
+        // Production only counts records at or before now_secs: a future
+        // receipt cannot prove freshness yet, nor defer a retry
+        // (host_drill.rs drill_freshness, at_secs <= now_secs filter).
+        let eff_pass = (pass_at <= now_secs).then_some(pass_at);
+        let eff_fail = (fail_at <= now_secs).then_some(fail_at);
+        match (eff_fail, eff_pass) {
+            (Some(failed), Some(passed)) if failed > passed => {
+                prop_assert_eq!(drill.reason, DueReason::RetryAfterFailure { failed_at_secs: failed });
+                prop_assert_eq!(drill.due_at_secs, failed.saturating_add(retry_after_failure_secs));
+            }
+            (Some(failed), None) => {
+                prop_assert_eq!(drill.reason, DueReason::RetryAfterFailure { failed_at_secs: failed });
+                prop_assert_eq!(drill.due_at_secs, failed.saturating_add(retry_after_failure_secs));
+            }
+            (_, Some(passed)) => {
+                prop_assert_eq!(drill.reason, DueReason::Cadence { last_pass_at_secs: passed });
+                prop_assert_eq!(drill.due_at_secs, passed.saturating_add(interval_secs));
+            }
+            (None, None) => {
+                prop_assert_eq!(drill.reason, DueReason::NeverDrilled);
+                prop_assert_eq!(drill.due_at_secs, now_secs);
+            }
         }
     }
 

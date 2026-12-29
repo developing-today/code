@@ -29,11 +29,12 @@ fn arb_valid_verification() -> impl Strategy<Value = ShellVerification> {
         arb_non_empty_label(),
         arb_blake3_digest(),
         1u32..100,
+        0u32..100,
         arb_blake3_digest(),
         arb_blake3_digest(),
     )
         .prop_map(
-            |(name, version, art_digest, contract_ver, contract_digest, report)| {
+            |(name, version, art_digest, contract_ver, contract_rev, contract_digest, report)| {
                 ShellVerification {
                     profile: SHELL_VERIFICATION_PROFILE.to_owned(),
                     profile_version: SHELL_VERIFICATION_PROFILE_VERSION,
@@ -44,6 +45,7 @@ fn arb_valid_verification() -> impl Strategy<Value = ShellVerification> {
                     },
                     contract: ListingContractPin {
                         version: contract_ver,
+                        revision: contract_rev,
                         digest: contract_digest,
                     },
                     report,
@@ -72,7 +74,7 @@ proptest! {
         prop_assert!(published.is_ok());
 
         if let Ok(bundle) = published {
-            let encoded = bundle.encode();
+            let encoded = bundle.to_bytes();
             let signed = read_verification(&encoded);
             prop_assert!(signed.is_ok());
             if let Ok(sv) = signed {

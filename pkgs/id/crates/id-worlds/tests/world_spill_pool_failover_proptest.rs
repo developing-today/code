@@ -257,7 +257,7 @@ proptest! {
             let decoded: Result<SpillPool, _> = serde_json::from_str(&json);
             prop_assert!(decoded.is_ok());
             if let Ok(restored) = decoded {
-                prop_assert_eq!(restored, pool);
+                prop_assert_eq!(&restored, &pool);
             }
         }
 

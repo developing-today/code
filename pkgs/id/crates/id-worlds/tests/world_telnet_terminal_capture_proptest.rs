@@ -173,11 +173,8 @@ proptest! {
         };
         prop_assert_eq!(profile.tier(), expected_tier);
 
-        let outcome = ProbeOutcome {
-            profile,
-            replay: Vec::new(),
-            ..ProbeOutcome::default()
-        };
+        let mut outcome = ProbeOutcome::default();
+        outcome.profile = profile;
         prop_assert_eq!(outcome.tier(), expected_tier);
 
         for mode in [

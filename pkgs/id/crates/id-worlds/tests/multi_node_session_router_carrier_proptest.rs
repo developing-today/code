@@ -260,15 +260,43 @@ proptest! {
                 .is_ok()
         );
 
-        let encoded = serde_json::to_string(&router);
-        prop_assert!(encoded.is_ok());
-        if let Ok(json) = encoded {
-            let decoded: Result<MultiNodeSessionRouter, _> = serde_json::from_str(&json);
-            prop_assert!(decoded.is_ok());
-            if let Ok(restored) = decoded {
-                prop_assert_eq!(restored, router);
+        // A populated router is not JSON-round-trippable as a whole:
+        // its links map is keyed by (participant, world) tuples and its
+        // cap map by [u8; 32] digests, neither of which serde_json can
+        // use as an object key. Production's own tests round-trip the
+        // router as a whole only via postcard (router.rs, in-crate) and
+        // round-trip the authority record and the link individually
+        // through JSON (router.rs serde tests) -- the same split the
+        // sibling multi_node_session_router_proptest uses. Mirror it:
+        // JSON-round-trip the link and the authority record, and check
+        // the router's own views of them are unchanged.
+        let link_before = router.link("bob", "world-rt").cloned();
+        prop_assert!(link_before.is_some());
+        if let Some(link) = link_before {
+            let link_json = serde_json::to_string(&link);
+            prop_assert!(link_json.is_ok());
+            if let Ok(json) = link_json {
+                let decoded: Result<id_worlds::multi_node_session::ParticipantWorldLink, _> =
+                    serde_json::from_str(&json);
+                prop_assert_eq!(decoded.ok(), Some(link));
             }
         }
+        let authority_before = router.worlds().first().map(|rec| (*rec).clone());
+        prop_assert!(authority_before.is_some());
+        if let Some(authority) = authority_before {
+            let auth_json = serde_json::to_string(&authority);
+            prop_assert!(auth_json.is_ok());
+            if let Ok(json) = auth_json {
+                let decoded: Result<id_worlds::multi_node_session::WorldAuthorityRecord, _> =
+                    serde_json::from_str(&json);
+                prop_assert_eq!(decoded.ok(), Some(authority));
+            }
+        }
+        prop_assert_eq!(router.worlds().len(), 1);
+        prop_assert_eq!(
+            router.link("bob", "world-rt").map(|l| (l.connected, l.resume_count)),
+            Some((true, 1))
+        );
     }
 
     #[test]

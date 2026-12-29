@@ -161,8 +161,8 @@ proptest! {
         }
 
         prop_assert_eq!(
-            view.announcements,
-            Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
+            &view.announcements,
+            &Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
         );
         prop_assert!(view.announcements.value().is_none());
 
@@ -228,10 +228,10 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("json parse failed: {err}")))?;
 
         prop_assert_eq!(check_schema_version(&parsed), Ok(ORG_VIEW_SCHEMA_VERSION));
-        prop_assert_eq!(parsed["announcements"]["value"], serde_json::Value::Null);
+        prop_assert_eq!(&parsed["announcements"]["value"], &serde_json::Value::Null);
         prop_assert_eq!(
-            parsed["announcements"]["reason"],
-            serde_json::Value::String("schedule_not_loaded".to_owned())
+            &parsed["announcements"]["reason"],
+            &serde_json::Value::String("schedule_not_loaded".to_owned())
         );
 
         if let Some(obj) = parsed.as_object_mut() {

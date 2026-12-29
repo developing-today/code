@@ -222,8 +222,15 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("none_dec failed: {err}")))?;
         prop_assert_eq!(none_dec.summary().changelog.as_str(), NO_CHANGELOG);
 
-        let blank_candidate = build_bundle(&name, installed_ver + 2, &key, Some(&blank_ws), 3)?;
-        let blank_dec = decide_update(&installed, blank_candidate.manifest(), req, &MigrationProbe::Passed)
+        // A blank changelog can never arrive through a real bundle:
+        // export refuses Some(blank) at the manifest check
+        // (program_bundle.rs check_discovery). Exercise decide_update's
+        // own normalisation on a cloned manifest carrying the blank
+        // text directly, the pattern production's manifest tests use.
+        let blank_bundle = build_bundle(&name, installed_ver + 2, &key, None, 3)?;
+        let mut blank_manifest = blank_bundle.manifest().clone();
+        blank_manifest.changelog = Some(blank_ws);
+        let blank_dec = decide_update(&installed, &blank_manifest, req, &MigrationProbe::Passed)
             .map_err(|err| TestCaseError::fail(format!("blank_dec failed: {err}")))?;
         prop_assert_eq!(blank_dec.summary().changelog.as_str(), NO_CHANGELOG);
 

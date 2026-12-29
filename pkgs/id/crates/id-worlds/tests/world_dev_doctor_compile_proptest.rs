@@ -8,9 +8,6 @@ use id_worlds::world_compile::{
     ActivationRefusal, CompileSpec, FunctionArtifact, FunctionBinding, FunctionInterface,
     FunctionShape, MAX_COMPILE_FILES, check_activation, check_imports, validate_spec,
 };
-use id_worlds::world_dev::{
-    Debouncer, DevSources, MAX_FUZZ_SEQUENCE, fuzz_case_inputs, parse_fuzz_decl,
-};
 use id_worlds::world_doctor::{
     ABSURD_FUTURE_NOW_MS, DoctorInputs, DoctorReport, Finding, Severity, check_ceiling,
     check_clock, check_profile, run,
@@ -204,115 +201,6 @@ proptest! {
     }
 
     #[test]
-    fn world_dev_debouncer_coalescing_and_max_wait(
-        window_ms in 1_u64..1000_u64,
-        max_wait_ms in 1_u64..5000_u64,
-        start_ms in 0_u64..100_000_u64,
-        deltas in prop::collection::vec(0_u64..200_u64, 1..15),
-        probe_offset in 0_u64..6000_u64,
-    ) {
-        let mut debouncer = Debouncer::new(window_ms);
-        prop_assert!(!debouncer.is_pending());
-        prop_assert!(!debouncer.due(start_ms));
-        prop_assert!(!debouncer.due_with_max_wait(start_ms, max_wait_ms));
-        prop_assert_eq!(debouncer.total_coalesced(), 0);
-
-        let mut now = start_ms;
-        for (idx, delta) in deltas.iter().enumerate() {
-            if idx > 0 {
-                now = now.saturating_add(*delta);
-            }
-            debouncer.note_event(now);
-        }
-        let last_ms = now;
-        let count = deltas.len();
-
-        prop_assert!(debouncer.is_pending());
-        prop_assert_eq!(debouncer.total_coalesced(), count - 1);
-
-        let probe_ms = last_ms.saturating_add(probe_offset);
-        let expected_due = probe_ms.saturating_sub(last_ms) >= window_ms;
-        let expected_max = expected_due || probe_ms.saturating_sub(start_ms) >= max_wait_ms;
-        prop_assert_eq!(debouncer.due(probe_ms), expected_due);
-        prop_assert_eq!(debouncer.due_with_max_wait(probe_ms, max_wait_ms), expected_max);
-
-        let taken = debouncer.take();
-        prop_assert_eq!(taken, count);
-        prop_assert!(!debouncer.is_pending());
-        prop_assert!(!debouncer.due(probe_ms));
-        prop_assert_eq!(debouncer.total_coalesced(), count - 1);
-    }
-
-    #[test]
-    fn world_dev_snapshot_id_and_fuzz_decl_determinism(
-        content_a in "[a-z0-9 ]{1,60}",
-        content_b in "[a-z0-9 ]{1,60}",
-        inputs in prop::collection::vec("[a-z0-9_-]{1,16}", 1..8),
-        seed in any::<u64>(),
-        case_idx in 0_u32..500_u32,
-        min_val in -1_000_i64..1_000_i64,
-        span in 0_i64..1_000_i64,
-    ) {
-        prop_assume!(content_a != content_b);
-
-        let s1 = DevSources {
-            dir: PathBuf::from("app"),
-            files: vec![
-                ("main.roc".to_owned(), content_a.clone()),
-                ("aux.roc".to_owned(), content_b.clone()),
-            ],
-        };
-        let s1_again = s1.clone();
-        let s_swapped = DevSources {
-            dir: PathBuf::from("app"),
-            files: vec![
-                ("aux.roc".to_owned(), content_b),
-                ("main.roc".to_owned(), content_a),
-            ],
-        };
-        prop_assert_eq!(s1.snapshot_id(), s1_again.snapshot_id());
-        prop_assert_eq!(s1.snapshot_id().len(), 64);
-        prop_assert_ne!(s1.snapshot_id(), s_swapped.snapshot_id());
-
-        let max_val = min_val.saturating_add(span);
-        let valid_json = serde_json::json!({
-            "version": 1,
-            "inputs": inputs,
-            "invariants": [
-                {"kind": "no_trap"},
-                {"kind": "numeric_bounds", "key": "count", "min": min_val, "max": max_val}
-            ]
-        })
-        .to_string();
-        let decl = parse_fuzz_decl(&valid_json)
-            .map_err(|e| TestCaseError::fail(format!("parse_fuzz_decl failed: {e}")))?;
-
-        let seq1 = fuzz_case_inputs(&decl, seed, case_idx);
-        let seq2 = fuzz_case_inputs(&decl, seed, case_idx);
-        prop_assert_eq!(&seq1, &seq2);
-        prop_assert!(!seq1.is_empty());
-        prop_assert!(seq1.len() <= MAX_FUZZ_SEQUENCE);
-        for item in &seq1 {
-            prop_assert!(decl.inputs.contains(item));
-        }
-
-        // Inverted numeric_bounds (min > max), including > 2^53 integers, must be rejected.
-        let inverted_json = serde_json::json!({
-            "version": 1,
-            "inputs": ["step"],
-            "invariants": [
-                {"kind": "numeric_bounds", "key": "big", "min": 9_007_199_254_740_993_i64, "max": 9_007_199_254_740_992_i64}
-            ]
-        })
-        .to_string();
-        prop_assert!(parse_fuzz_decl(&inverted_json).is_err());
-
-        // Unsupported version rejected.
-        let bad_ver = serde_json::json!({"version": 2, "inputs": ["step"]}).to_string();
-        prop_assert!(parse_fuzz_decl(&bad_ver).is_err());
-    }
-
-    #[test]
     fn world_doctor_clock_ceiling_profile_and_report_exit(
         now_ms in proptest::option::of(0_u64..=ABSURD_FUTURE_NOW_MS.saturating_add(10_000)),
         wasm_fuel in 0_u64..5_u64,
@@ -389,5 +277,125 @@ proptest! {
             check_ids,
             vec!["toolchain", "platform", "ceiling", "profile", "journal", "clock"]
         );
+    }
+}
+
+#[cfg(feature = "sandbox-exec")]
+mod world_dev_props {
+    use super::*;
+    use proptest::prelude::*;
+    use id_worlds::world_dev::{
+        Debouncer, DevSources, MAX_FUZZ_SEQUENCE, fuzz_case_inputs, parse_fuzz_decl,
+    };
+
+    proptest! {
+        #[test]
+        fn world_dev_debouncer_coalescing_and_max_wait(
+            window_ms in 1_u64..1000_u64,
+            max_wait_ms in 1_u64..5000_u64,
+            start_ms in 0_u64..100_000_u64,
+            deltas in prop::collection::vec(0_u64..200_u64, 1..15),
+            probe_offset in 0_u64..6000_u64,
+        ) {
+            let mut debouncer = Debouncer::new(window_ms);
+            prop_assert!(!debouncer.is_pending());
+            prop_assert!(!debouncer.due(start_ms));
+            prop_assert!(!debouncer.due_with_max_wait(start_ms, max_wait_ms));
+            prop_assert_eq!(debouncer.total_coalesced(), 0);
+
+            let mut now = start_ms;
+            for (idx, delta) in deltas.iter().enumerate() {
+                if idx > 0 {
+                    now = now.saturating_add(*delta);
+                }
+                debouncer.note_event(now);
+            }
+            let last_ms = now;
+            let count = deltas.len();
+
+            prop_assert!(debouncer.is_pending());
+            prop_assert_eq!(debouncer.total_coalesced(), count - 1);
+
+            let probe_ms = last_ms.saturating_add(probe_offset);
+            let expected_due = probe_ms.saturating_sub(last_ms) >= window_ms;
+            let expected_max = expected_due || probe_ms.saturating_sub(start_ms) >= max_wait_ms;
+            prop_assert_eq!(debouncer.due(probe_ms), expected_due);
+            prop_assert_eq!(debouncer.due_with_max_wait(probe_ms, max_wait_ms), expected_max);
+
+            let taken = debouncer.take();
+            prop_assert_eq!(taken, count);
+            prop_assert!(!debouncer.is_pending());
+            prop_assert!(!debouncer.due(probe_ms));
+            prop_assert_eq!(debouncer.total_coalesced(), count - 1);
+        }
+
+        #[test]
+        fn world_dev_snapshot_id_and_fuzz_decl_determinism(
+            content_a in "[a-z0-9 ]{1,60}",
+            content_b in "[a-z0-9 ]{1,60}",
+            inputs in prop::collection::vec("[a-z0-9_-]{1,16}", 1..8),
+            seed in any::<u64>(),
+            case_idx in 0_u32..500_u32,
+            min_val in -1_000_i64..1_000_i64,
+            span in 0_i64..1_000_i64,
+        ) {
+            prop_assume!(content_a != content_b);
+
+            let s1 = DevSources {
+                dir: PathBuf::from("app"),
+                files: vec![
+                    ("main.roc".to_owned(), content_a.clone()),
+                    ("aux.roc".to_owned(), content_b.clone()),
+                ],
+            };
+            let s1_again = s1.clone();
+            let s_swapped = DevSources {
+                dir: PathBuf::from("app"),
+                files: vec![
+                    ("aux.roc".to_owned(), content_b),
+                    ("main.roc".to_owned(), content_a),
+                ],
+            };
+            prop_assert_eq!(s1.snapshot_id(), s1_again.snapshot_id());
+            prop_assert_eq!(s1.snapshot_id().len(), 64);
+            prop_assert_ne!(s1.snapshot_id(), s_swapped.snapshot_id());
+
+            let max_val = min_val.saturating_add(span);
+            let valid_json = serde_json::json!({
+                "version": 1,
+                "inputs": inputs,
+                "invariants": [
+                    {"kind": "no_trap"},
+                    {"kind": "numeric_bounds", "key": "count", "min": min_val, "max": max_val}
+                ]
+            })
+            .to_string();
+            let decl = parse_fuzz_decl(&valid_json)
+                .map_err(|e| TestCaseError::fail(format!("parse_fuzz_decl failed: {e}")))?;
+
+            let seq1 = fuzz_case_inputs(&decl, seed, case_idx);
+            let seq2 = fuzz_case_inputs(&decl, seed, case_idx);
+            prop_assert_eq!(&seq1, &seq2);
+            prop_assert!(!seq1.is_empty());
+            prop_assert!(seq1.len() <= MAX_FUZZ_SEQUENCE);
+            for item in &seq1 {
+                prop_assert!(decl.inputs.contains(item));
+            }
+
+            // Inverted numeric_bounds (min > max), including > 2^53 integers, must be rejected.
+            let inverted_json = serde_json::json!({
+                "version": 1,
+                "inputs": ["step"],
+                "invariants": [
+                    {"kind": "numeric_bounds", "key": "big", "min": 9_007_199_254_740_993_i64, "max": 9_007_199_254_740_992_i64}
+                ]
+            })
+            .to_string();
+            prop_assert!(parse_fuzz_decl(&inverted_json).is_err());
+
+            // Unsupported version rejected.
+            let bad_ver = serde_json::json!({"version": 2, "inputs": ["step"]}).to_string();
+            prop_assert!(parse_fuzz_decl(&bad_ver).is_err());
+        }
     }
 }

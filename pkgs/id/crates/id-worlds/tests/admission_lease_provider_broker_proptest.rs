@@ -48,7 +48,7 @@ proptest! {
         let encoded = serde_json::to_string(&signed).expect("serialize SignedAdmissionLease");
         let decoded: SignedAdmissionLease =
             serde_json::from_str(&encoded).expect("deserialize SignedAdmissionLease");
-        prop_assert_eq!(decoded, signed);
+        prop_assert_eq!(&decoded, &signed);
 
         // Inside [now_ms, now_ms + duration_ms) verifies and admits.
         let inside_delta = (duration_ms - 1).min(duration_ms / 100 * offset_frac);
