@@ -102,3 +102,27 @@ applies to this host. Never cache pages. Withdrawing a public target,
 changing its alias or anonymizing its case affects the next read.
 Merging a private item hides the entire case. The local serving policy
 and private signed records remain intact.
+
+## Open the private review page from PM or Launchpad
+
+Bundle `src/private-account-review.mjs` and `src/account-review.css` in
+the authenticated host only. Call `installPrivateReview` after the PM
+Console header or ID Store bar is mounted. Neither public shell installs
+the entry. The origin map must come from host configuration. The active
+session supplies the principal, signer and supported panel operations.
+
+```js
+const detach = installPrivateReview({
+  origins: { pm: pmOrigin, id: launchpadOrigin },
+  host: reviewHost,
+  current: (app, principal) => session.canReview(app, principal),
+  signal: session.signal,
+});
+```
+
+Use distinct HTTPS origins and a synchronous permission check. Revoke the
+session signal immediately on sign-out, identity change or loss of access.
+Detach before replacing the shell. Each open reloads the inbox over the
+current origin's uncached private handler. The PM page cache and offline
+action queue do not participate. The server still authorizes each request
+and checks each signed decision.
