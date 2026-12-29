@@ -92,7 +92,7 @@ proptest! {
         let republished = resumed
             .publish(now)
             .map_err(|err| TestCaseError::fail(format!("republish failed: {err}")))?;
-        prop_assert_eq!(republished.list, decoded.list);
+        prop_assert_eq!(&republished.list, &decoded.list);
 
         if other_key.verifying_key().to_bytes() != reg.registry_key() {
             prop_assert!(decoded.verify_from(&other_key.verifying_key().to_bytes()).is_err());

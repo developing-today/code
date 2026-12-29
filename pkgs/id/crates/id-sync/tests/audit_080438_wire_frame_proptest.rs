@@ -86,10 +86,10 @@ proptest! {
                     prop_assert!(decoded_frame.endpoint_kind().is_ok());
                 } else {
                     let err = decoded_frame.endpoint_kind();
-                    prop_assert_eq!(err, Err(FrameError::UnknownKind(decoded_frame.kind)));
-                    if let Err(e) = err {
+                    if let Err(e) = &err {
                         prop_assert_eq!(e.code(), ErrorCode::UnknownType);
                     }
+                    prop_assert_eq!(err, Err(FrameError::UnknownKind(decoded_frame.kind)));
                 }
             }
         }
@@ -107,10 +107,10 @@ proptest! {
             let mut with_trailing = bytes.clone();
             with_trailing.extend_from_slice(&trailing);
             let trailing_res = FrameV1::decode(&with_trailing);
-            prop_assert_eq!(trailing_res, Err(FrameError::Trailing(trailing.len())));
-            if let Err(err) = trailing_res {
+            if let Err(err) = &trailing_res {
                 prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
             }
+            prop_assert_eq!(trailing_res, Err(FrameError::Trailing(trailing.len())));
 
             // Dropping the final byte must fail decode.
             if !bytes.is_empty() {
@@ -122,10 +122,10 @@ proptest! {
         // Reserved extension type 0x0000 must fail at encode time.
         frame.extensions.push((0, vec![1, 2, 3]));
         let reserved_res = frame.encode();
-        prop_assert_eq!(reserved_res, Err(FrameError::ReservedExtension));
-        if let Err(err) = reserved_res {
+        if let Err(err) = &reserved_res {
             prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
         }
+        prop_assert_eq!(reserved_res, Err(FrameError::ReservedExtension));
     }
 
     #[test]
@@ -140,10 +140,10 @@ proptest! {
         prop_assert!(encoded.is_ok());
         if let Ok(bytes) = encoded {
             let decoded = FrameV1::decode(&bytes);
-            prop_assert_eq!(decoded, Err(FrameError::UnsupportedMajor(bad_major)));
-            if let Err(err) = decoded {
+            if let Err(err) = &decoded {
                 prop_assert_eq!(err.code(), ErrorCode::UnsupportedVersion);
             }
+            prop_assert_eq!(decoded, Err(FrameError::UnsupportedMajor(bad_major)));
         }
     }
 }

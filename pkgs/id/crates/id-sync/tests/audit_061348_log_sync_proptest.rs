@@ -78,8 +78,10 @@ proptest! {
         answered in arb_sync_method(),
     ) {
         let timeout_err = SyncError::Timeout(Duration::from_secs(secs));
-        prop_assert!(format!("{timeout_err}").contains("did not finish within"));
-        prop_assert!(!format!("{timeout_err:?}").is_empty());
+        let timeout_rendered = format!("{timeout_err}");
+        prop_assert!(timeout_rendered.contains("did not finish within"));
+        let timeout_debug = format!("{timeout_err:?}");
+        prop_assert!(!timeout_debug.is_empty());
 
         let string_variants = [
             SyncError::Connect(detail.clone()),
@@ -92,17 +94,21 @@ proptest! {
         for err in &string_variants {
             let rendered = format!("{err}");
             prop_assert!(rendered.contains(&detail));
-            prop_assert!(!format!("{err:?}").is_empty());
+            let err_debug = format!("{err:?}");
+            prop_assert!(!err_debug.is_empty());
         }
 
         let refused_msg = format!("{}", SyncError::Refused(requested));
-        prop_assert!(refused_msg.contains(&format!("{requested:?}")));
+        let requested_debug = format!("{requested:?}");
+        prop_assert!(refused_msg.contains(&requested_debug));
 
         let pull_refused_msg = format!("{}", SyncError::PullRefused);
         prop_assert!(pull_refused_msg.contains("pull policy"));
 
         let mismatch_msg = format!("{}", SyncError::Mismatch { requested, answered });
-        prop_assert!(mismatch_msg.contains(&format!("{requested:?}")));
-        prop_assert!(mismatch_msg.contains(&format!("{answered:?}")));
+        let requested_debug = format!("{requested:?}");
+        let answered_debug = format!("{answered:?}");
+        prop_assert!(mismatch_msg.contains(&requested_debug));
+        prop_assert!(mismatch_msg.contains(&answered_debug));
     }
 }

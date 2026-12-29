@@ -99,9 +99,9 @@ proptest! {
             prop_assert!(steps <= object_sizes.len() + 2, "resume loop did not converge");
 
             let page = plan_fetch(&object_sizes, cursor, &limits);
-            prop_assert_eq!(page.from, cursor);
+            prop_assert_eq!(page.start, cursor);
             prop_assert_eq!(page.is_capped(), !page.is_complete());
-            prop_assert_eq!(page.end(), page.from.saturating_add(page.count));
+            prop_assert_eq!(page.end(), page.start.saturating_add(page.objects));
 
             // FetchPage JSON round-trip.
             let json_res = serde_json::to_vec(&page);
@@ -111,13 +111,13 @@ proptest! {
                 prop_assert_eq!(decoded.ok(), Some(page.clone()));
             }
 
-            seen_objects = seen_objects.saturating_add(page.count);
+            seen_objects = seen_objects.saturating_add(page.objects);
             seen_bytes = seen_bytes.saturating_add(page.bytes);
 
             match page.resume_from {
                 Some(next) => {
                     prop_assert!(page.is_capped());
-                    prop_assert!(page.count >= 1, "capped page must make forward progress");
+                    prop_assert!(page.objects >= 1, "capped page must make forward progress");
                     prop_assert_eq!(next, page.end());
                     cursor = next;
                 }

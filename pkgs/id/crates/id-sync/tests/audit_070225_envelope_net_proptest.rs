@@ -48,7 +48,7 @@ proptest! {
             prop_assert!(matches!(
                 decoded,
                 Ok(Reply::Refused { message: ref m }) if m == &message
-            ));
+            ), "expected Refused reply with exact message");
             let val = serde_json::from_slice::<serde_json::Value>(&bytes);
             prop_assert_eq!(
                 val.ok(),
@@ -65,7 +65,7 @@ proptest! {
             prop_assert!(matches!(
                 decoded,
                 Ok(Reply::Retry { message: ref m }) if m == &message
-            ));
+            ), "expected Retry reply with exact message");
             let val = serde_json::from_slice::<serde_json::Value>(&bytes);
             prop_assert_eq!(
                 val.ok(),
@@ -118,7 +118,7 @@ proptest! {
         prop_assert!(matches!(
             reply,
             Reply::Refused { ref message } if message.starts_with("ID-ENV ingress refused: ")
-        ));
+        ), "expected Refused reply with ingress prefix");
         prop_assert_eq!(routed.load(Ordering::SeqCst), 0);
     }
 }

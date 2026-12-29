@@ -131,7 +131,7 @@ proptest! {
             let signed = Shape2Ticket::sign(payload, &key);
             prop_assert!(signed.is_ok());
             if let Ok(ticket) = signed {
-                let res = dir.upsert_ticket(ticket, 1_100);
+                let res = dir.upsert_ticket(ticket, format!("game-{idx}"), 1, 2, 1_100);
                 prop_assert!(res.is_ok());
                 prop_assert!(dir.len() <= cap);
             }

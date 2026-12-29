@@ -72,6 +72,7 @@ proptest! {
         let copied = received;
         let cloned = received;
         prop_assert_eq!(copied, cloned);
-        prop_assert!(!format!("{received:?}").is_empty());
+        let received_debug = format!("{received:?}");
+        prop_assert!(!received_debug.is_empty());
     }
 }

@@ -151,7 +151,7 @@ proptest! {
 
         // Direct lookup always permits Unlisted and Listed when unbound.
         let direct = verify_listing(&announcement, None, ListingSource::Direct, BASE_NOW).unwrap();
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct.facts, &ListingFacts::Unbound);
         prop_assert_eq!(direct.operator(), None);
         if is_app {
             prop_assert_eq!(direct.subject, ListingSubject::App { content_hash });
@@ -205,7 +205,7 @@ proptest! {
         );
         let missing_err =
             verify_listing(&bound_world, None, ListingSource::Registry, BASE_NOW).unwrap_err();
-        prop_assert_eq!(missing_err, ListingRefusal::FactsMissing);
+        prop_assert_eq!(&missing_err, &ListingRefusal::FactsMissing);
         prop_assert_eq!(missing_err.code(), "listing.facts_missing");
 
         // Bound world with mismatched facts -> FactsMismatch.
@@ -216,7 +216,7 @@ proptest! {
             BASE_NOW,
         )
         .unwrap_err();
-        prop_assert_eq!(mismatch_err, ListingRefusal::FactsMismatch);
+        prop_assert_eq!(&mismatch_err, &ListingRefusal::FactsMismatch);
         prop_assert_eq!(mismatch_err.code(), "listing.facts_mismatch");
 
         // Unbound world with unexpected facts -> FactsMismatch.
@@ -250,7 +250,7 @@ proptest! {
             BASE_NOW,
         )
         .unwrap_err();
-        prop_assert_eq!(sig_err, ListingRefusal::FactsSignature);
+        prop_assert_eq!(&sig_err, &ListingRefusal::FactsSignature);
         prop_assert_eq!(sig_err.code(), "listing.facts_signature");
 
         // App binding facts -> FactsOnApp regardless of whether facts are supplied.
@@ -265,7 +265,7 @@ proptest! {
         );
         let app_err_none =
             verify_listing(&app_with_facts, None, ListingSource::Registry, BASE_NOW).unwrap_err();
-        prop_assert_eq!(app_err_none, ListingRefusal::FactsOnApp);
+        prop_assert_eq!(&app_err_none, &ListingRefusal::FactsOnApp);
         prop_assert_eq!(app_err_none.code(), "listing.facts_on_app");
 
         let app_err_some = verify_listing(

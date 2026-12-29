@@ -173,7 +173,7 @@ proptest! {
         let hist = sl_relisted.history(&wid);
         prop_assert_eq!(hist.len(), 1);
         prop_assert!(hist[0].relisted());
-        prop_assert!(matches!(hist[0].current(), Some(HistoryState::Listed { .. })));
+        prop_assert!(matches!(hist[0].current(), Some(HistoryState::Listed { .. })), "expected Listed current state");
     }
 
     /// Continuity reports ascending `seq` links, exact `span_seconds()`,
