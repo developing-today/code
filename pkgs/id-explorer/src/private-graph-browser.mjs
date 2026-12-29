@@ -6,7 +6,9 @@ import { validPersonID } from "./linked-ids.mjs";
 import { MirrorSignals } from "./namespace-mirror-signals.mjs";
 import { stableId } from "./namespace-registry.mjs";
 import { NamespaceSearch } from "./namespace-search.mjs";
+import { NamespaceWeights } from "./namespace-weights.mjs";
 import { NamespaceSignals } from "./namespace-signals.mjs";
+import { dispatchForkAction } from "./private-fork-actions.mjs";
 import { activeAccount, catalogRoot } from "./namespace-state.mjs";
 
 const check = ok => { if (!ok) throw Error("revision-unavailable"); };
@@ -49,14 +51,19 @@ function selection(result) {
     winner.target, trace.policy, trace.scope.proof, trace.scope.registration]);
 }
 
-export function privateGraphBrowser({ accounts, origin, trust, allowOwner }) {
+export function privateGraphBrowser({ accounts, origin, trust, allowOwner, ownerActions, ranking }) {
   const authority = accounts.namespaces, { federation } = trust;
   check(allowOwner === undefined || typeof allowOwner === "function");
+  if (ownerActions !== undefined) check(allowOwner && typeof ownerActions?.authorize === "function" &&
+    typeof ownerActions.query === "function" && typeof trust.active === "function");
   check(new URL(origin).origin === origin && origin.startsWith("https://") &&
     federation?.authority === authority && typeof federation.prepare === "function");
   for (const field of ["ceiling", "eligible", "normalize", "index", "policy", "exists", "object", "canRead", "bindings"])
     check(typeof trust[field] === "function");
   check(typeof trust.prepareEvidence === "function" || typeof trust.evidence === "function");
+  if (ranking !== undefined) check(trust.socialOrigin === origin && typeof trust.personalize === "function" &&
+    typeof ranking?.allow === "function");
+  const catalog = ranking && new NamespaceWeights(authority, ranking);
   const search = new NamespaceSearch(authority, {
     ...trust, signals: new NamespaceSignals(authority, trust),
     mirrors: new MirrorSignals(federation, federation.registry, trust),
@@ -140,7 +147,7 @@ export function privateGraphBrowser({ accounts, origin, trust, allowOwner }) {
 
   // Internal only. The host rechecks the request before each action and
   // must independently authorize its exact inputs and signing operation.
-  async function ownerScope(request, token) {
+  async function verifiedOwner(request, token) {
     check(request.method === "POST" && new URL(request.url).origin === origin &&
       request.headers.get("origin") === origin && request.headers.get("content-type")?.split(";")[0] === "application/json");
     const session = await accounts.sessionInfo(request), view = views.get(token);
@@ -150,7 +157,26 @@ export function privateGraphBrowser({ accounts, origin, trust, allowOwner }) {
     check(selection(await resolve(view, session.id)) === view.chosen);
     anchor(view, base());
     current(request, session, view);
-    return Object.freeze({ actor: session.id, ...view.owner });
+    return { scope: Object.freeze({ actor: session.id, ...view.owner }), view,
+      current: () => current(request, session, view) };
+  }
+
+  async function ownerScope(request, token) {
+    return (await verifiedOwner(request, token)).scope;
+  }
+
+  // The authenticated bridge calls this directly. Never route it through
+  // fetch. A decimal byte array needs up to four wire bytes per file byte.
+  async function ownerAction(request) {
+    try {
+      const packet = await readBoundedJson(request, 5 << 20);
+      const owner = await verifiedOwner(request, packet.view);
+      const result = await dispatchForkAction({ authority, forks, trust, host: ownerActions, ...owner }, packet);
+      await verifiedOwner(request, packet.view);
+      return result;
+    } catch {
+      throw Error("revision-unavailable");
+    }
   }
 
   async function fetch(request) {
@@ -161,10 +187,20 @@ export function privateGraphBrowser({ accounts, origin, trust, allowOwner }) {
       check(validPersonID(session?.id) && session.root === session.id);
       const input = await readBoundedJson(request, 8192);
       current(request, session);
+      if (input.method === "search" && catalog) {
+        exact(input, "method", "query");
+        const allowed = (reader, query) => {
+          current(request, session);
+          return reader === session.id && ranking.allow(reader, query) === true;
+        };
+        const result = await search.resolvePublished(accounts, request, input.query, catalog, allowed);
+        current(request, session);
+        return Response.json({ ...result, lifetime: Math.min(300000, session.expires - Date.now()) }, { headers });
+      }
       if (input.method === "open") return await open(request, session, input);
       if (input.method === "read") return await read(request, session, input);
     } catch { /* Do not disclose which name, session or permission was absent. */ }
     return Response.json({ error: "revision-unavailable" }, { status: 403, headers });
   }
-  return Object.freeze(allowOwner ? { fetch, ownerScope } : { fetch });
+  return Object.freeze({ fetch, ...(allowOwner ? { ownerScope } : {}), ...(ownerActions ? { ownerAction } : {}) });
 }

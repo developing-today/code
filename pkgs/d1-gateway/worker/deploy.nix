@@ -5,7 +5,7 @@
   jq,
   nodejs,
   python3,
-  wrangler,
+  cf,
   d1Gateway,
 }:
 # Deploys d1-gateway through the shared staged-version release gate:
@@ -19,7 +19,7 @@ writeShellApplication {
     jq
     nodejs
     python3
-    wrangler
+    cf
   ];
   text = ''
     export D1_GATEWAY_PKG="${d1Gateway}"

@@ -1,5 +1,16 @@
 //! Property-based integration tests for `id_worlds::world::overload`
 //! and `id_worlds::world::signed` (`Refs #20785`).
+//!
+//! ABI drift audit note (`Refs #20792`, `Refs #20785`): these property tests
+//! exercise host-side `id_worlds::world::overload`
+//! (`pkgs/id/crates/id-worlds/src/world/overload.rs`, `OVERLOAD_POLICY_VERSION = 1`)
+//! and `id_worlds::world::signed`
+//! (`pkgs/id/crates/id-worlds/src/world/signed.rs`, `MOVE_KIND`, `MoveChain`,
+//! `sign_move`, `world_group`). They run strictly above the Wasm32 guest ABI
+//! defined in `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, and
+//! `pkgs/id/crates/id-worlds/src/sandbox.rs`, with no guest FFI or Roc
+//! platform binding drift.
 
 use id_worlds::chain::ChainError;
 use id_worlds::world::HostCapacitySnapshot;

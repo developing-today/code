@@ -36,6 +36,27 @@ Implemented in [`main.roc`](main.roc) with [`build.sh`](build.sh) and
 `ID_LEXICON_LEDGER_EDITIONS_OK`, `ID_LEXICON_LEDGER_CHECKPOINT_OK`, and
 `ID_LEXICON_LEDGER_BUNDLE_OK`).
 
+## Output Frame and Replies
+
+Implemented in [`main.roc`](main.roc):
+
+- `init : U64 -> Model` ignores the host `U64` seed/mode code and starts on
+  `Garden` with initial reply `Read the journal, then map each mark to a word. Type help.`.
+- `view : Model -> Str` emits three newline-delimited plain-text lines:
+  `LEXICON LEDGER <reading|solved>` (or `LEXICON LEDGER Observatory <reading|solved>`),
+  the mark assignments `A=<word|-> B=<word|-> C=<word|-> D=<word|->`, and the
+  current reply line.
+- Command and error replies: edition selection replies `Garden journal selected.`,
+  `Observatory journal selected.`, or `Switched journals; prior progress kept.`;
+  `set` / `clear` reply `Noted.` / `Cleared.`, `ERROR use a mark A-D and a word from words.`,
+  or `ERROR use a mark A-D.`; ledger failures reply
+  `That word is already assigned. Clear the other mark first.`,
+  `Assign all four marks first.`, `Not quite. Revisit the journal.`,
+  `This journal is solved. Restart to play again.`, or
+  `ERROR invalid ledger command.`; `save` / `save all` snapshot failures reply
+  `ERROR invalid ledger state.`; blank lines leave state unchanged; unknown
+  input replies `Unknown command. Type help.`.
+
 ## Host ABI & Platform Contract
 
 - Targets the native `x64musl` 3-callback stdio platform in
@@ -43,6 +64,9 @@ Implemented in [`main.roc`](main.roc) with [`build.sh`](build.sh) and
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
   (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
-- Distinct from the Wasm host contracts in
+- Distinct from the 8-callback Wasm host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1):
+  `roc-stdio` omits `layout`, `records`, `wants` (see
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), `snapshot`,
+  and `restore`.

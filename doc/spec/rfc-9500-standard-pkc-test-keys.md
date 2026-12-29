@@ -40,31 +40,31 @@ Each key also carries a standardized identifier name (`testRSA1024`, etc.) for c
 
 All three RSA test keys use public exponent `e = 65537` (`17` bits: `{ 0x01, 0x00, 0x01 }`) and include full CRT parameters (`n`, `e`, `d`, `p`, `q`, `u`, `exponent1`, `exponent2`):
 
-| Standard Name | Nominal Size | `n` Prefix (MSB..LSB) | `d` Bits | `p` / `q` Bits |
-| --- | --- | --- | --- | --- |
-| `testRSA1024` | 1024-bit | `0xB0, 0xD1, 0x83, 0x52 ... 0x8A, 0x62, 0x3F` | 1023 | 512 / 512 |
-| `testRSA2048` | 2048-bit | `0xB0, 0xF9, 0xE8, 0x19 ... 0x8F, 0x53, 0x13` | 2047 | 1024 / 1024 |
-| `testRSA4096` | 4096-bit | `0xB3, 0x8B, 0x49, 0x60 ... 0x7F, 0x20, 0xE5` | 4095 | 2048 / 2048 |
+| Standard Name | Nominal Size | `n` Prefix (MSB..LSB)                         | `d` Bits | `p` / `q` Bits |
+| ------------- | ------------ | --------------------------------------------- | -------- | -------------- |
+| `testRSA1024` | 1024-bit     | `0xB0, 0xD1, 0x83, 0x52 ... 0x8A, 0x62, 0x3F` | 1023     | 512 / 512      |
+| `testRSA2048` | 2048-bit     | `0xB0, 0xF9, 0xE8, 0x19 ... 0x8F, 0x53, 0x13` | 2047     | 1024 / 1024    |
+| `testRSA4096` | 4096-bit     | `0xB3, 0x8B, 0x49, 0x60 ... 0x7F, 0x20, 0xE5` | 4095     | 2048 / 2048    |
 
 ### 3.2 DLP Keys (Section 2.2)
 
 Each DLP test key defines domain parameters `(p, q, g)`, private key `x`, and public key `y = g^x mod p`:
 
-| Standard Name | Nominal Size | `p` Bits / Prefix | `q` Bits | `g` Bits | `x` Bits | `y` Bits |
-| --- | --- | --- | --- | --- | --- | --- |
-| `testDLP1024` | 1024-bit | 1018 (`0x03, 0x0C, 0xDF, 0xC3 ... 0x7B, 0xB3`) | 160 | 1017 | 157 | 1018 |
-| `testDLP2048` | 2048-bit | 2042 (`0x03, 0x2D, 0xD5, 0x53 ... 0x19, 0x53`) | 225 | 2040 | 223 | 2042 |
-| `testDLP4096` | 4096-bit | 4086 (`0x31, 0xD2, 0x55, 0x5F ... 0x1A, 0x9B`) | 305 | 4085 | 305 | 4086 |
+| Standard Name | Nominal Size | `p` Bits / Prefix                              | `q` Bits | `g` Bits | `x` Bits | `y` Bits |
+| ------------- | ------------ | ---------------------------------------------- | -------- | -------- | -------- | -------- |
+| `testDLP1024` | 1024-bit     | 1018 (`0x03, 0x0C, 0xDF, 0xC3 ... 0x7B, 0xB3`) | 160      | 1017     | 157      | 1018     |
+| `testDLP2048` | 2048-bit     | 2042 (`0x03, 0x2D, 0xD5, 0x53 ... 0x19, 0x53`) | 225      | 2040     | 223      | 2042     |
+| `testDLP4096` | 4096-bit     | 4086 (`0x31, 0xD2, 0x55, 0x5F ... 0x1A, 0x9B`) | 305      | 4085     | 305      | 4086     |
 
 ### 3.3 ECDLP Keys (Section 2.3)
 
 Each NIST prime-curve test key defines uncompressed public key coordinates `(qx, qy)` and private scalar `d`:
 
-| Standard Name | Curve | Field Bits | `qx` Prefix / Suffix | `d` Prefix / Suffix |
-| --- | --- | --- | --- | --- |
-| `testECCP256` | NIST P-256 (`secp256r1`) | 256 | `0x42, 0x25, 0x48, 0xF8 ... 0x45, 0xC5, 0xB1` | `0xE6, 0xCB, 0x5B, 0xDD ... 0xC6, 0x4F, 0xC1` |
-| `testECCP384` | NIST P-384 (`secp384r1`) | 384 | `0x5B, 0x09, 0x01, 0xB8 ... 0x4C, 0x25, 0xDD` | `0xE2, 0x56, 0x33, 0x28 ... 0x35, 0x74, 0x9D` |
-| `testECCP521` | NIST P-521 (`secp521r1`) | 521 | `0x01, 0xD0, 0xFD, 0x72 ... 0xE6, 0x18, 0xDB` | `0x01, 0xD9, 0x24, 0xDC ... 0x58, 0x02, 0xEA` |
+| Standard Name | Curve                    | Field Bits | `qx` Prefix / Suffix                          | `d` Prefix / Suffix                           |
+| ------------- | ------------------------ | ---------- | --------------------------------------------- | --------------------------------------------- |
+| `testECCP256` | NIST P-256 (`secp256r1`) | 256        | `0x42, 0x25, 0x48, 0xF8 ... 0x45, 0xC5, 0xB1` | `0xE6, 0xCB, 0x5B, 0xDD ... 0xC6, 0x4F, 0xC1` |
+| `testECCP384` | NIST P-384 (`secp384r1`) | 384        | `0x5B, 0x09, 0x01, 0xB8 ... 0x4C, 0x25, 0xDD` | `0xE2, 0x56, 0x33, 0x28 ... 0x35, 0x74, 0x9D` |
+| `testECCP521` | NIST P-521 (`secp521r1`) | 521        | `0x01, 0xD0, 0xFD, 0x72 ... 0xE6, 0x18, 0xDB` | `0x01, 0xD9, 0x24, 0xDC ... 0x58, 0x02, 0xEA` |
 
 ## 4. Extensibility Guidelines (Section 1)
 

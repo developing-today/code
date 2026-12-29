@@ -64,6 +64,26 @@ test("private signed choices survive restart and replay never consults a fresh r
   await assert.rejects(fresh.replay(second));
 });
 
+test("browser replay binds the receipt to this reader, parent and original signed child proof", async t => {
+  const { open, state, host, choose } = await fixture(t);
+  const saved = await choose(), ledger = await host.remember(saved);
+  state.policy = id(12);
+  state.winner = right;
+  await host.remember(await choose());
+  const reader = open(), calls = state.calls;
+  assert.deepEqual(await reader.replayChoice(parent, ledger), { ...saved, ledger, revision: id(5) });
+  await assert.rejects(reader.replayChoice(right, ledger));
+  await assert.rejects(reader.replayChoice(parent, "invalid"));
+  await assert.rejects(open(bob).replayChoice(parent, ledger));
+  assert.equal((await reader.currentChoices(parent)).ranked.target, right);
+  state.onPin = () => { state.hidden = left; };
+  assert.equal(await reader.replayChoice(parent, ledger), null);
+  state.hidden = null;
+  state.onPin = () => { state.active = false; };
+  await assert.rejects(reader.replayChoice(parent, ledger));
+  assert.equal(state.calls, calls);
+});
+
 test("current receipts match independent pin and rank histories beyond the last 32 entries", async t => {
   const { open, state, host, choose } = await fixture(t);
   const pins = [], ranks = [], history = [];
@@ -85,6 +105,7 @@ test("current receipts match independent pin and rank histories beyond the last 
   assert.deepEqual((await host.choices(parent)).map(item => item.ledger), history.slice(-32));
   assert.equal((await host.replay(pins[0])).target, left);
   assert.equal((await host.replay(ranks[0])).target, left);
+  assert.equal((await host.replayChoice(parent, ranks[0])).target, left);
 });
 
 test("withdrawal hides current choices without promoting older readable receipts", async t => {

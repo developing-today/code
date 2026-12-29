@@ -24,11 +24,13 @@ Each command accepts up to 4,096 UTF-8 bytes. Query parameters and headers are e
 
 Each host uses the same pure Roc program and requests no permissions.
 
+From the repository root:
+
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/http-request-craft/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/http-request-craft/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/http-request-craft/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/http-request-craft/stdio/build.sh
 ```
 
 ## Manifest metadata

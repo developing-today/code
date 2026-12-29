@@ -27,7 +27,7 @@ One `core/App.roc` drives every surface declared in `app.toml`
 | `verify <petname> <fingerprint>`          | Mark verified when at least 8 leading characters typed from the other device match the key (dashes, spaces and colons ignored). `unverify <petname>` clears it. |
 | `email`, `phone`, `note <petname> <text>` | Set a field; empty text clears it.                                                                                                                              |
 | `remove <petname>`                        | Delete a contact.                                                                                                                                               |
-| `export <petname>` / `export all`         | vCard 4.0 with `X-ID-KEY` and `X-ID-VERIFIED`.                                                                                                                  |
+| `export <petname>` / `export all`         | vCard 4.0 with `X-ID-KEY` and `X-ID-VERIFIED`. Download a `.vcf` in Launchpad, or copy the labeled text preview from a terminal.                                |
 | `import`                                  | Paste vCard lines; `END:VCARD` adds the card, `cancel` stops.                                                                                                   |
 
 ## Import rules
@@ -81,28 +81,30 @@ and an inactive challenge writes no such object.
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/contacts"`
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/contacts-web.wasm"`
 - **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 50 inline `expect` tests)
-- **Build & test:** `roc test apps/contacts/core/main.roc`, `program/build.sh` (`program/contacts.wasm`), `web/build.sh` (`web/contacts-web.wasm`), and `stdio/build.sh` (`stdio/contacts-stdio`)
+- **Build & test (repo root):** `nix develop ./pkgs/id --command roc test pkgs/id/apps/contacts/core/main.roc`, `nix develop ./pkgs/id --command bash pkgs/id/apps/contacts/program/build.sh` (`program/contacts.wasm`), `nix develop ./pkgs/id --command bash pkgs/id/apps/contacts/web/build.sh` (`web/contacts-web.wasm`), and `nix develop ./pkgs/id --command bash pkgs/id/apps/contacts/stdio/build.sh` (`stdio/contacts-stdio`)
 
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`App.program`, `core/App.roc:95-105`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+  (`App.program`, `core/App.roc:95-105`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
+  ([`#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program`, `core/App.roc:107-116`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `core/App.roc` exports the
-  8-field `program` record (`init`, `update`, `view`, `layout`, `records`,
-  `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` (lines 105,
-  969), matching `purity = "pure"` and `permissions = []` in `app.toml` per
+  8-field `program` record (`core/App.roc:95-105`: `init`, `update`, `view`, `layout`, `records`,
+  `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` (`core/App.roc:968-969`),
+  matching `purity = "pure"` and `permissions = []` in `app.toml` (`app.toml:22-23`) per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   (verified by 50 inline `expect` tests in `core/App.roc`).
 

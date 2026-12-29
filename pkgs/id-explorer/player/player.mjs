@@ -1,8 +1,10 @@
+import { stageResistorActivity } from "./saves.mjs";
 // Only entries in the build-time catalog can be loaded. The module path, host
 // services, navigation targets and player IDs are all chosen by this host.
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
+import { readLocalPdf } from "./saves.mjs";
 import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
 import { loadChecklistLocalization } from "./checklist-localization.mjs";
 import { renderVault, confirmVaultSave, forgetVaultDrafts } from "./vault.mjs";
@@ -384,9 +386,12 @@ function syncRetryEmphasis() {
 // A cabinet is a presentation choice, separate from the offline edition.
 // Keep normal links, invitations and explicit peer destinations untouched.
 const presentation = new URL(location.href).searchParams;
-const chip8Local = id==="chip8" && presentation.getAll("local").length===1 ? presentation.get("local") : "";
-const separateChip8 = /^chip8-recovery-[a-f0-9]{32}$/.test(chip8Local ?? "") ? chip8Local : "";
-const originalChip8Url = ()=>new URL(location.pathname+"?app=chip8",location.origin);
+const recoveryApps = new Set(["chip8","resistor-code","ohms-led-divider"]);
+const recoveryPrefix = recoveryApps.has(id) ? id+"-recovery-" : "";
+const localToken = presentation.getAll("local").length===1 ? presentation.get("local") ?? "" : "";
+const separateRecovery = recoveryPrefix && localToken.startsWith(recoveryPrefix) &&
+  /^[a-f0-9]{32}$/.test(localToken.slice(recoveryPrefix.length)) ? localToken : "";
+const originalRecoveryUrl = ()=>new URL(location.pathname+"?app="+encodeURIComponent(id), location.origin);
 function storePlayer() {
   try {
     return window.frameElement?.id==="session" && !!parent.document.querySelector("#player.immersive");
@@ -1296,11 +1301,44 @@ keyPad.addEventListener("touchstart", event => {
   if (event.cancelable && event.target.closest("button[data-held]")) event.preventDefault();
 }, {passive:false});
 
+// Read the active seat's allowance from Roc, including after a restore.
+function syncDominoHint(view) {
+  const button = keyPad.querySelector('[data-key="hint"]');
+  if (!button) return;
+  const seat = /Hints left for ([A-D]): (\d+)/.exec(view);
+  button.disabled = !seat || seat[2] === "0" || !view.includes("[hint]");
+  button.textContent = seat ? `Hint −2 (${seat[2]})` : "Hint −2";
+  button.setAttribute("aria-label", seat
+    ? `Hint, costs 2 points, ${seat[2]} left for ${seat[1]}`
+    : "Hint, costs 2 points, unavailable");
+}
+
 // Window Tax advertises V only while its accepted input path is empty.
 // Use the guest hint so rejected moves and restored games agree with keyboard input.
 function syncWindowTaxLevel(view) {
   const level = keyPad.querySelector('[data-key="v"]');
   if (level) level.disabled = !view.includes("V level before play");
+}
+
+const castleActions = {
+  hint:"Hint −50", tick:"Tick", pause:"Pause", resume:"Resume", undo:"Undo",
+  solo:"Solo", classic:"Classic", clockwork:"Clockwork", master:"Master",
+};
+
+// The guest lists available commands on each paint, including spent limits.
+function syncCastleControls(view) {
+  const rows = view.split("\n").filter(line => line.includes("Buttons:")).join("");
+  const solo = view.includes("BLUE: CPU");
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    if (key === "reset") continue;
+    if (key.length === 1) {
+      button.hidden = !rows.includes("[left]") || (solo && "jklmi".includes(key));
+    } else {
+      button.hidden = !rows.includes(`[${key}]`);
+      if (key === "solo") button.textContent = solo ? "Two players" : "Solo";
+    }
+  }
 }
 
 // Re-parse the actions the game declares in its own text on every paint
@@ -1368,6 +1406,7 @@ function controls(kind) {
   const deck = defaultDeck({ adapted, kind, utility: isDedicatedUtility || shouldHideCommandLine(id), text: viewText });
   const deckLabels = new Map((deck?.keys ?? []).map(({key,label,name,group})=>[key,{label,name,group}]));
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : deck ? deck.keys.map(({key})=>key) : kind === "screen" ? screenKeys : [];
+  if (id === "crank-castle") keys.push(...Object.keys(castleActions));
   const needsResetButton = Boolean(game) && !keys.includes("reset") && !keys.includes("restart");
   const allKeys = needsResetButton ? [...keys, "reset"] : keys;
   if (id==="abyss-ledger") {
@@ -1464,7 +1503,7 @@ function controls(kind) {
     const isAddedReset = needsResetButton && i === allKeys.length - 1;
     const b = document.createElement("button");
     b.dataset.key = key;
-    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || deckLabels.get(key)?.label || controlLabels[key] || key);
+    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i]?.[1] || (id === "crank-castle" && castleActions[key]) || touchLabels[id]?.[i] || deckLabels.get(key)?.label || controlLabels[key] || key);
     if (deckLabels.has(key)) {
       b.setAttribute("aria-label", deckLabels.get(key).name);
       b.classList.add("default-deck-key");
@@ -1474,7 +1513,7 @@ function controls(kind) {
     if (id === "connect-four" && !isAddedReset && /^[0-6]$/.test(key)) {
       b.setAttribute("aria-label", "Column " + (Number(key) + 1));
     }
-    if (game?.family && !isAddedReset) b.dataset.bind=key.toUpperCase();
+    if (game?.family && !isAddedReset && !(id === "crank-castle" && Object.hasOwn(castleActions,key))) b.dataset.bind=key.toUpperCase();
     const shortcut = key === " " ? "Space" : key;
     if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
@@ -1704,6 +1743,7 @@ function controls(kind) {
     $("keys").after(modeBar);
   }
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
+  if (id==="domino-docks") syncDominoHint(app.view());
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
   if (id==="pacifism") {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
@@ -2029,7 +2069,8 @@ function input(text,repeating=false,computerSeat) {
     }
     join();
     if (game) {
-      const key = id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
+      const key = id === "crank-castle" && Object.hasOwn(castleActions,text) ? text
+        : id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
         ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
             ? text : id==="cave-copter" && (text==="thrust-on" || text==="thrust-off") ? text : gameKey(text);
@@ -2576,6 +2617,8 @@ function paint(preserve = false, steering = false) {
   }
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
+  if (id === "crank-castle") syncCastleControls(view);
+  if (id==="domino-docks") syncDominoHint(view);
   syncDeclaredDeck(view);
   quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
@@ -2623,6 +2666,43 @@ function paint(preserve = false, steering = false) {
     if(id==="awg-wire-drop"){
       wireCalculator(surface,wireDraft);
       wireDraft=undefined;
+    }
+    if (id === "docs-viewer") {
+      const preview = [...surface.querySelectorAll(".sem-alert")].find(
+        el => /^Deterministic PDF 1[.]4 ready [(]/.test(el.textContent.trim()));
+      if (preview && !preview.querySelector("[data-pdf-download]")) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.pdfDownload = "";
+        button.textContent = "Download PDF";
+        const feedback = document.createElement("span");
+        feedback.setAttribute("role", "status");
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          feedback.textContent = "";
+          let failure = "The current document could not be copied exactly.";
+          try {
+            const instance = app;
+            const snapshot = instance.snapshot();
+            const bytes = currentWasmBytes, seed = currentSeed, seat = player;
+            const copy = await stageCopy(snapshot, () => WebWasmApp.instantiate(bytes, seed));
+            copy.update(seat, "download_pdf_artifact");
+            const artifact = copy.records();
+            failure = "The app did not provide a valid PDF.";
+            const pdf = readLocalPdf(artifact);
+            if (pdf === null) throw new Error("Invalid PDF");
+            failure = "The document changed. Export it again before downloading.";
+            if (app !== instance || app.snapshot() !== snapshot) throw new Error("Document changed");
+            failure = "This browser could not save the PDF file.";
+            downloadLocalText(pdf, "document.pdf", "application/pdf");
+          } catch {
+            feedback.textContent = failure;
+          } finally {
+            button.disabled = false;
+          }
+        });
+        preview.append(button, feedback);
+      }
     }
     if (id === "contacts") {
       const card = [...surface.querySelectorAll(".sem-card")].find(
@@ -2767,7 +2847,9 @@ function paint(preserve = false, steering = false) {
       }
     }
   }
-  $("records").textContent = app.recordsRaw();
+  const raw = app.recordsRaw();
+  // The internal one-shot artifact response is never a visible record.
+  $("records").textContent = id === "docs-viewer" && app.records()?.format === "id.local-pdf/v1" ? "{}" : raw;
   try {
     const graphRecords = app.records()?.graph_records;
     if (typeof graphRecords === "string" && graphRecords.length > 0) {
@@ -3160,16 +3242,16 @@ function manualStorage() {
     getItem(key) { return localStorage.getItem(manualPrefix+key); },
     setItem(key,value) {
       localStorage.setItem(manualPrefix+key,value);
-      if (!separateChip8) globalThis.idSaveChanged?.("app",key);
+      if (!separateRecovery) globalThis.idSaveChanged?.("app",key);
     },
     removeItem(key) {
       localStorage.removeItem(manualPrefix+key);
-      if (!separateChip8) globalThis.idSaveChanged?.("app",key);
+      if (!separateRecovery) globalThis.idSaveChanged?.("app",key);
     },
   };
 }
 async function chooseStorage() {
-  if (separateChip8) manualPrefix="id-owner/v1/"+separateChip8+"/";
+  if (separateRecovery) manualPrefix="id-owner/v1/"+separateRecovery+"/";
   if (edition || hasOverride(new URL(location.href).searchParams) ||
       !document.body.hasAttribute("data-launchpad") || id==="launchpad") return;
   recoveryOwner=await progressOwner();
@@ -3276,6 +3358,8 @@ async function enableRecovery(instantiate,challenge) {
       command=commands[0];
       next=await instantiate();
       if (command) next.update(value.player,command);
+    } else if (id==="resistor-code" && value.version==="0.1.0") {
+      ({candidate:next,legacyCommand:legacyToolCommand}=await stageResistorActivity(value.state,instantiate));
     } else if (id==="subnet-cidr" && value.version==="0.1.0") {
       ({candidate:next,legacyCommand:legacyToolCommand}=await stageSubnetActivity(value.state,instantiate));
     } else if (id==="chip8" && value.version==="0.1.0") {
@@ -3344,17 +3428,17 @@ async function enableRecovery(instantiate,challenge) {
       throw error;
     }
   }
-  if (separateChip8) {
+  if (separateRecovery) {
     const banner=$("activity-separate-note"), back=$("activity-return-original");
     banner.hidden=false;
-    back.href=originalChip8Url().href;
+    back.href=originalRecoveryUrl().href;
   }
   activity=await connectActivity({
     id,key:id+(scope==="local"?"":"/"+scope),capture,install,active,forgetDrafts,
-    isolated:Boolean(separateChip8),
-    openSeparate:id==="chip8" && !edition && !directed ? ()=>{
-      const url=originalChip8Url();
-      url.searchParams.set("local","chip8-recovery-"+crypto.randomUUID().replaceAll("-",""));
+    isolated:Boolean(separateRecovery),
+    openSeparate:recoveryPrefix && !separateRecovery && !edition && !directed ? ()=>{
+      const url=originalRecoveryUrl();
+      url.searchParams.set("local",recoveryPrefix+crypto.randomUUID().replaceAll("-",""));
       location.assign(url.href);
     } : undefined,
     committed(source) {

@@ -36,13 +36,13 @@ A versioned save contains the valley, farmer assignment and order per shift, and
 
 `app.toml` declares `id = "emberhold"`, `name = "Emberhold"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/emberhold"`), and `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc:583-584` returns `wants = |_m| "{}"`), and `wasm_bundle = "web/emberhold-web.wasm"`.
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root:
 
 ```sh
-roc test game/main.roc        # 65 expect checks in game/Game.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/emberhold/game/main.roc  # 65 expect checks in game/Game.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/emberhold/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/emberhold/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/emberhold/stdio/build.sh
 ```
 
 Arrows (`^<v>`), plain words (`north`, `forge`, `build`, `wait`, `shift`), uppercase keys and the on-screen `Buttons:` row all work and canonicalise to the tape keys, so saves stay identical however an order was given. The view shows the goal, live score, a feedback notice for every order (including why a rejected order spent no day), and tonight's danger (quake/avalanche/flood deadline, starvation, coal). `hint` buys capped, escalating-debt advice; `undo` rewinds one shift for 5 debt; a win lets `next` climb to a harder valley, a loss makes it retry this one, and `reset` rematches the current valley at a restart-debt charge.

@@ -1539,7 +1539,8 @@ export fn dos_load_state(len: u32) i32 {
     const saved_dac_comp = state_buf[63];
     const saved_khead = state_buf[65];
     const saved_ktail = state_buf[66];
-    if (saved_halted > 1 or saved_dac_comp >= 3 or saved_khead >= 16 or saved_ktail >= 16) {
+    const saved_frame_dirty = state_buf[67];
+    if (saved_halted > 1 or saved_dac_comp >= 3 or saved_khead >= 16 or saved_ktail >= 16 or saved_frame_dirty > 1) {
         return -@as(i32, @intCast(ERR_BAD_STATE_HEADER));
     }
 
@@ -1568,7 +1569,7 @@ export fn dos_load_state(len: u32) i32 {
     vga_status = state_buf[64];
     key_head = saved_khead;
     key_tail = saved_ktail;
-    frame_dirty = 1;
+    frame_dirty = saved_frame_dirty;
     last_error = readU32Le(&state_buf, 68);
     i = 0;
     while (i < 16) : (i += 1) {

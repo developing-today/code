@@ -38,35 +38,36 @@ Key architectural facts (verified against [rust-lang/rustc_codegen_gcc](https://
 
 The table below tracks verified completion metrics reported directly in [Progress Report #38 (Oct 12, 2025)](https://blog.antoyo.xyz/rustc_codegen_gcc-progress-report-38) and [Progress Report #44 (Nov 3, 2026)](https://blog.antoyo.xyz/rustc_codegen_gcc-progress-report-44):
 
-| Capability | Oct 2025 (#38) | Nov 2026 (#44) | Operational Implication |
-| :--- | :--- | :--- | :--- |
-| Rustc UI tests (passed / failed) | 6,676 / 47 (99.30%) | 7,958 / 17 (99.79%) | High frontend/codegen fidelity on Linux `x86_64` |
-| `rustup` distribution | 40% | **Done** (Jan 2026) | Nightly Linux `x86_64` host only (`-preview`); no cross yet |
-| Unwinding (`panic=unwind`) | 80% | **Done** | Full panic unwinding works; no longer forced to `-Cpanic=abort` |
-| Full LTO & cross-language LTO | 100% | **Done** | Supports Rust + GCC C cross-language inlining |
-| AArch64 `rustc` bootstrap | Not achieved | **Done** (Nov 2026) | Stage-2/3 parity validated on AArch64 after `sret` refactor |
-| Target features detection | 82% | 82% | Solid on `x86_64`; lagging on non-`x86_64` |
-| Rust CI integration | 60% | 80% | Nightly `rustup` CI active; `josh-sync` adopted |
-| Function & variable attributes | 22% | 60% | Significant upstream `c-family` attribute merge progress |
-| Pre-crater fixes & tests | 0% | 16% | Ecosystem-wide Crater run is the next major gate |
-| Debug info (DWARF) | 20% | 20% | **Not production-ready** for debugger/profiler workflows |
-| ThinLTO | 5% | 5% | Only full LTO works; slow link times for large workspaces |
-| Non-`x86_64` SIMD | 0% | 0% | AArch64 NEON / SVE / RISC-V RVV SIMD intrinsics unmapped |
+| Capability                       | Oct 2025 (#38)      | Nov 2026 (#44)      | Operational Implication                                         |
+| :------------------------------- | :------------------ | :------------------ | :-------------------------------------------------------------- |
+| Rustc UI tests (passed / failed) | 6,676 / 47 (99.30%) | 7,958 / 17 (99.79%) | High frontend/codegen fidelity on Linux `x86_64`                |
+| `rustup` distribution            | 40%                 | **Done** (Jan 2026) | Nightly Linux `x86_64` host only (`-preview`); no cross yet     |
+| Unwinding (`panic=unwind`)       | 80%                 | **Done**            | Full panic unwinding works; no longer forced to `-Cpanic=abort` |
+| Full LTO & cross-language LTO    | 100%                | **Done**            | Supports Rust + GCC C cross-language inlining                   |
+| AArch64 `rustc` bootstrap        | Not achieved        | **Done** (Nov 2026) | Stage-2/3 parity validated on AArch64 after `sret` refactor     |
+| Target features detection        | 82%                 | 82%                 | Solid on `x86_64`; lagging on non-`x86_64`                      |
+| Rust CI integration              | 60%                 | 80%                 | Nightly `rustup` CI active; `josh-sync` adopted                 |
+| Function & variable attributes   | 22%                 | 60%                 | Significant upstream `c-family` attribute merge progress        |
+| Pre-crater fixes & tests         | 0%                  | 16%                 | Ecosystem-wide Crater run is the next major gate                |
+| Debug info (DWARF)               | 20%                 | 20%                 | **Not production-ready** for debugger/profiler workflows        |
+| ThinLTO                          | 5%                  | 5%                  | Only full LTO works; slow link times for large workspaces       |
+| Non-`x86_64` SIMD                | 0%                  | 0%                  | AArch64 NEON / SVE / RISC-V RVV SIMD intrinsics unmapped        |
 
 ---
 
 ## Comparison: `cg_llvm` vs. `cg_gcc` vs. `cg_clif` vs. `gccrs`
 
-| Dimension | `rustc_codegen_llvm` (`cg_llvm`) | `rustc_codegen_gcc` (`cg_gcc`) | `rustc_codegen_cranelift` (`cg_clif`) | `gccrs` (GCC Rust frontend) |
-| :--- | :--- | :--- | :--- | :--- |
-| Frontend | Official `rustc` (100% Rust 2024) | Official `rustc` (100% Rust 2024) | Official `rustc` (100% Rust 2024) | Independent C++ frontend in GCC |
-| Primary goal | Default production AOT optimizer | GCC-only targets, GCC C LTO, Linux kernel | Fast debug/incremental compile times | Clean-room non-`rustc` compiler for GCC |
-| Toolchain license | `MIT OR Apache-2.0` (LLVM Apache-2.0 w/ exception) | Crate `MIT/Apache-2.0`; links `libgccjit` (**GPLv3+**) | `MIT OR Apache-2.0` | **GPLv3+** (GCC runtime exception) |
-| Cross-language LTO | Clang/LLVM C/C++ | **GCC C/C++/Fortran** | None | GCC C/C++ (future) |
-| Wasm / Android / iOS | Tier 1 / Tier 2 production | **No Wasm backend in GCC**; no Android `rustup` | Limited (no full AOT mobile/Wasm release) | No Wasm; experimental Linux/kernel focus |
-| 2026 maturity | Production standard | 99.79% UI tests; nightly `rustup` (`x86_64` Linux) | Nightly `rustup` preview; fast dev builds | Compiling `libcore` & kernel experiments ([Cauldron 2026](https://conf.gnu-tools-cauldron.org/prg26/talk/KDPJHR/)) |
+| Dimension            | `rustc_codegen_llvm` (`cg_llvm`)                   | `rustc_codegen_gcc` (`cg_gcc`)                         | `rustc_codegen_cranelift` (`cg_clif`)     | `gccrs` (GCC Rust frontend)                                                                                        |
+| :------------------- | :------------------------------------------------- | :----------------------------------------------------- | :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------- |
+| Frontend             | Official `rustc` (100% Rust 2024)                  | Official `rustc` (100% Rust 2024)                      | Official `rustc` (100% Rust 2024)         | Independent C++ frontend in GCC                                                                                    |
+| Primary goal         | Default production AOT optimizer                   | GCC-only targets, GCC C LTO, Linux kernel              | Fast debug/incremental compile times      | Clean-room non-`rustc` compiler for GCC                                                                            |
+| Toolchain license    | `MIT OR Apache-2.0` (LLVM Apache-2.0 w/ exception) | Crate `MIT/Apache-2.0`; links `libgccjit` (**GPLv3+**) | `MIT OR Apache-2.0`                       | **GPLv3+** (GCC runtime exception)                                                                                 |
+| Cross-language LTO   | Clang/LLVM C/C++                                   | **GCC C/C++/Fortran**                                  | None                                      | GCC C/C++ (future)                                                                                                 |
+| Wasm / Android / iOS | Tier 1 / Tier 2 production                         | **No Wasm backend in GCC**; no Android `rustup`        | Limited (no full AOT mobile/Wasm release) | No Wasm; experimental Linux/kernel focus                                                                           |
+| 2026 maturity        | Production standard                                | 99.79% UI tests; nightly `rustup` (`x86_64` Linux)     | Nightly `rustup` preview; fast dev builds | Compiling `libcore` & kernel experiments ([Cauldron 2026](https://conf.gnu-tools-cauldron.org/prg26/talk/KDPJHR/)) |
 
 Distinction between verified facts and claims/speculation:
+
 - **Verified facts**: `rustup` nightly availability on Linux `x86_64` ([rust-lang/rust#151156](https://github.com/rust-lang/rust/pull/151156)), 7,958/7,975 UI tests passing and AArch64 bootstrap ([Progress Report #44](https://blog.antoyo.xyz/rustc_codegen_gcc-progress-report-44)), GPLv3+ toolchain linkage ([GitHub README](https://github.com/rust-lang/rustc_codegen_gcc)), and `gccrs` still targeting `libcore`/kernel experiments as of GNU Tools Cauldron Oct 2026 ([pretalx](https://conf.gnu-tools-cauldron.org/prg26/talk/KDPJHR/)) and its [August/November 2026 reports](https://gcc.gnu.org/pipermail/gcc-rust/2026-September/004703.html).
 - **Unverified / open performance claims**: Maintainers explicitly withhold blanket runtime benchmark claims vs. LLVM because remaining bugs, unmapped non-`x86_64` SIMD, and missing ThinLTO/PGO/BOLT parity make aggregate comparisons premature. While GCC 15/16 occasionally beats Clang/LLVM on specific C microbenchmarks, any `cg_gcc` runtime win on Rust crates must be measured per-crate once Crater passes.
 

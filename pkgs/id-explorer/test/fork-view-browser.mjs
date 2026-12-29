@@ -146,11 +146,14 @@ async function fixture(storage) {
       return result;
     }
     if (operation === "resolve") return journal.resolve(value.parent, value.options);
+    if (operation === "choices") return journal.choices(value);
+    if (operation === "replayChoice") return journal.replayChoice(value.parent, value.ledger);
     if (operation === "currentChoices") return journal.currentChoices(value);
     if (operation === "remember") return journal.remember(value);
     throw Error("Unknown host call");
   }
-  return { host, state, bind, trust, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings };
+  const sign = event => signControl(keys.get(alice).secret, event);
+  return { host, state, bind, trust, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings, sign };
 }
 
 const storage = catalogDb(process.env.ID_GRAPH_DOCUMENT_CATALOG);
@@ -189,6 +192,8 @@ try {
       commit: ({ operation, data, output }) => catalog("commit", { operation, data, output: { ...output, bytes: [...output.bytes] } }),
       resolve: (parent, options) => catalog("resolve", { parent, options }),
       remember: record => catalog("remember", record), currentChoices: parent => catalog("currentChoices", parent),
+      choices: parent => catalog("choices", parent),
+      replayChoice: (parent, ledger) => catalog("replayChoice", { parent, ledger }),
       prepareDocument: (target, expected) => catalog("decision", { target, expected }),
       similar: parent => catalog("similar", parent),
     });
@@ -242,6 +247,18 @@ try {
   assert.equal(saved[2].trace.policy, id(6));
   assert.notEqual(saved[1].trace.winner, saved[2].trace.winner);
   assert.deepEqual(await reopened.replay(saved[1].ledger), saved[1]);
+  await click("Review decisions");
+  const receipts = page.getByRole("region", { name: "Decision history" });
+  await receipts.getByLabel("Recent decision").selectOption(saved[1].ledger);
+  await click("Replay decision");
+  await heading("Recorded ranked choice").waitFor();
+  for (const expected of [saved[1].ledger, left.id, saved[1].trace.winner, id(6), id(7), "live"])
+    await receipts.getByText(expected, { exact: true }).waitFor();
+  await click("Open recorded child");
+  await wait(left.id);
+  await click("Back");
+  await button("Open ranked").waitFor();
+  assert.deepEqual(await reopened.choices(base.id), saved);
   assert.equal(f.state.rankings, rankings);
   f.state.active = false;
   await assert.rejects(reopened.replay(saved[1].ledger), /Fork selection unavailable/);
@@ -268,6 +285,19 @@ try {
     await reopened.remember({ parent: base.id, target, rule, trace });
   }
   const afterFollows = f.state.rankings;
+  await click("Review decisions");
+  await receipts.getByLabel("Decision ledger ID").waitFor();
+  assert.equal(await receipts.locator("option").count(), 32);
+  await receipts.getByLabel("Decision ledger ID").fill(saved[0].ledger);
+  await click("Replay decision");
+  await heading("Recorded pin").waitFor();
+  // Visibility can be withdrawn between inspecting the receipt and opening the child.
+  f.state.hidden = left.id;
+  await click("Open recorded child");
+  await wait("Decision unavailable. Reopen the history to try again.");
+  assert.equal(await receipts.locator("code").count(), 0);
+  assert.equal(await button("Open recorded child").count(), 0);
+  f.state.hidden = null;
   await click("Refresh");
   await click("Open pinned");
   await wait(left.id);

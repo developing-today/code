@@ -199,3 +199,112 @@ test("workerd: graph review links only the first authorized account filing in th
   assert.deepEqual(await pages(operator, true), before);
   assert.deepEqual((await send(null, "log")).cases, []);
 });
+
+async function mixed(t) {
+  const f = await fixture(t);
+  const { a, b, operator, send } = f;
+  await send(a, "admin:person");
+  await send(b, "admin:person");
+  const report = (await send(a, "reportUser", await file(a, b))).id;
+  const ruling = (await send(operator, "reviewUser", await decide(operator, report))).id;
+  const { caseId } = (await send(operator, "accountReport", { id: report })).related;
+  const link = { report, ruling, caseId, rationale: "fraud-deception" };
+  const login = { id: b.actor, kind: "user", blocked: true, until: null, prior: null };
+  const open = async () => send(a, "file", await submit(a, note(a, "T4")));
+  const log = () => send(null, "log", { caseId });
+  const subjects = async () => (await send(operator, "administration", { owner: operator.actor, op: "overview" })).subjects;
+  const act = async (patch = {}, op = "admission") => {
+    const operation = { admission: "set-login-access", profile: "set-profile-visibility",
+      responses: "set-response-access" }[op];
+    const data = { ...(op === "admission" ? login : { id: b.actor, kind: "user", prior: null }),
+      reason: "Internal observation", disposition: link, ...patch };
+    return send(operator, "administration", { owner: operator.actor, op, signed: await submit(operator, data, { operation }) });
+  };
+  return { ...f, link, open, log, subjects, act };
+}
+
+test("workerd: a mixed case needs its exact signed referral and target plus independent administration authority", async t => {
+  const { a, b, operator, send, act, link, open, log, subjects } = await mixed(t);
+  assert.deepEqual(await act(), denied); // no graph case
+  await open();
+  for (const override of [{ caseId: proof(91) }, { ruling: proof(92) }, { report: proof(93) },
+    { rationale: "free text" }, { username: "injected" }])
+    assert.deepEqual(await act({ disposition: { ...link, ...override } }), denied);
+  assert.deepEqual(await act({ id: a.actor }), denied);
+  const dismissed = (await send(a, "reportUser", await file(a, b))).id;
+  const ruling = (await send(operator, "reviewUser", await decide(operator, dismissed, { decision: "dismiss" }))).id;
+  assert.deepEqual(await act({ disposition: { ...link, report: dismissed, ruling } }), denied);
+  await send(operator, "revoke", link.report);
+  assert.deepEqual(await act(), denied);
+  await send(operator, "revoke", null);
+  await send(operator, "admin:access", { role: "network" });
+  assert.deepEqual(await act(), denied);
+  await send(operator, "admin:access", {});
+  assert.equal((await subjects()).find(row => row.id === b.actor).blocked, false);
+  assert.deepEqual((await log()).cases, []);
+  const block = await act();
+  assert.ok(block.id);
+  assert.deepEqual(await act(), denied);
+  assert.equal((await subjects()).find(row => row.id === b.actor).blocked, true);
+  assert.ok((await act({ blocked: false, prior: block.id })).id);
+  const [{ entries }] = (await log()).cases;
+  assert.deepEqual(entries.map(e => e.action), ["login-block", "login-restore"]);
+  assert.equal(entries[0].hash, entries[1].hash);
+});
+
+test("workerd: IP association is still required at commit, failed linkage rolls back, public rows omit all network identifiers", async t => {
+  const { a, b, operator, send, act, link, open, log, subjects, restart } = await mixed(t);
+  await open();
+  const ip = { id: proof(201), kind: "ip", until: Date.now() + 60000 };
+  const pair = { account: b.actor, report: link.report };
+  for (const binding of [null, { ...pair, account: a.actor }, { ...pair, once: true }]) {
+    await send(operator, "connection", binding);
+    assert.deepEqual(await act(ip), denied);
+    assert.equal((await subjects()).find(row => row.kind === "ip").prior, null);
+    assert.deepEqual((await log()).cases, []);
+  }
+  await send(operator, "connection", pair);
+  const timeout = await act(ip);
+  assert.ok(timeout.id);
+  assert.equal((await subjects()).find(row => row.kind === "ip").until, ip.until);
+  const hide = await act({ hidden: true }, "profile");
+  assert.ok(hide.id);
+  const restrict = await act({ blocked: true }, "responses");
+  assert.ok(restrict.id);
+  await restart();
+  const page = await log();
+  assert.deepEqual(page.cases.map(row => row.caseId), [link.caseId]);
+  const [network, profile, response] = page.cases[0].entries;
+  assert.deepEqual([network.scope, network.action, network.reason], ["ip", "login-timeout", "Fraud or deception"]);
+  assert.equal(network.username, undefined);
+  assert.equal(profile.scope, "user");
+  assert.equal(profile.username, "target-user");
+  assert.equal(profile.action, "profile-hide");
+  assert.equal(response.action, "response-block");
+  assert.equal(profile.hash, response.hash);
+  assert.notEqual(network.hash, profile.hash);
+  for (const secret of [ip.id, proof(207), a.actor, b.actor, operator.actor, link.report, link.ruling, proof(5),
+    "Internal observation", "Private report", "For review", "Example connection"])
+    assert.ok(!JSON.stringify(page).includes(secret));
+  assert.deepEqual(await send(operator, "peerNotice", timeout.id), denied);
+  await send(operator, "rename", true);
+  assert.ok((await log()).cases[0].entries.every(row => !row.username));
+  await send(operator, "rename", false);
+  const change = await submit(operator, { caseId: link.caseId, mode: "anonymize", reason: "Private request",
+    prior: restrict.id }, { operation: "set-takedown-publicity" });
+  assert.ok((await send(operator, "moderate", change)).id);
+  assert.ok((await log()).cases[0].entries.every(row => !row.username));
+  await send(operator, "seal", b.actor);
+  assert.deepEqual((await log()).cases, []);
+  assert.deepEqual(await send(null, "log", { after: timeout.id }), { cases: [], after: null });
+});
+
+test("workerd: granting visibility later cannot publish an originally private account action", async t => {
+  const { b, operator, send, act, open, log, subjects } = await mixed(t);
+  await open();
+  await send(operator, "seal", b.actor);
+  assert.ok((await act({ hidden: true }, "profile")).id);
+  assert.equal((await subjects()).find(row => row.id === b.actor).profile.hidden, true);
+  await send(operator, "seal", null);
+  assert.deepEqual((await log()).cases, []);
+});

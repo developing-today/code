@@ -16,11 +16,11 @@ unmigrated entries block the completeness claim until covered.
 
 ## Completeness: NOT COMPLETE
 
-The V2 exit gate is not met. Three paths are `unmigrated` (federated query
-slices are not yet routed through the uniform admission pipeline; no production
-object-bucket adapter exists; the Notion import programme has no gate and no
-store apply path yet) and
-most paths are `partial`: they reach a real fixed check today (signature
+The V2 exit gate is not met. Of the 20 inventoried paths, nine are `gated`,
+three are `unmigrated` (federated query slices are not yet routed through the
+uniform admission pipeline; no production object-bucket adapter exists; the
+Notion import programme has no gate and no store apply path yet), and eight
+are `partial`: they reach a real fixed check today (signature
 verification, the membership admission gate, the blob gate, import
 verification) but not yet the full uniform pipeline (versioned-config
 resolution, replay/idempotency, tenant/scope authorization, pre-commit

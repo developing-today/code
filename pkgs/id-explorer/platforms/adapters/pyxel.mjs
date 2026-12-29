@@ -2073,6 +2073,12 @@ export function validatePyxelCoreWasm(rawBytes, { maxPages = MAX_CORE_WASM_PAGES
 }
 
 function compileCoreModule(rawCoreBytes) {
+  if (rawCoreBytes instanceof WebAssembly.Module) {
+    if (WebAssembly.Module.imports(rawCoreBytes).length !== 0) {
+      return { ok: false, code: "imports_forbidden", reason: "Pyxel core WASM must have zero imports" };
+    }
+    return { ok: true, mod: rawCoreBytes, digest: null };
+  }
   const valid = validatePyxelCoreWasm(rawCoreBytes);
   if (!valid.ok) return valid;
   const bytes = toBytes(rawCoreBytes);
@@ -2320,6 +2326,178 @@ function decodePyx1StateToJson(bytes) {
     heap,
     globals,
   };
+}
+
+const FORBIDDEN_VAR_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const EMPTY_FROZEN_VARS = Object.freeze({});
+
+function freezeVariableTree(root) {
+  if (root === null || typeof root !== "object") return root;
+  const stack = [root];
+  const seen = new Set();
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (cur === null || typeof cur !== "object" || seen.has(cur)) continue;
+    seen.add(cur);
+    if (Array.isArray(cur)) {
+      for (let i = 0; i < cur.length; i++) {
+        const el = cur[i];
+        if (el !== null && typeof el === "object" && !seen.has(el)) {
+          stack.push(el);
+        }
+      }
+    } else {
+      const keys = Object.keys(cur);
+      for (let i = 0; i < keys.length; i++) {
+        const v = cur[keys[i]];
+        if (v !== null && typeof v === "object" && !seen.has(v)) {
+          stack.push(v);
+        }
+      }
+    }
+    Object.freeze(cur);
+  }
+  return root;
+}
+
+function extractPyx1Variables(bytes) {
+  if (bytes.length < 44 || bytes[0] !== 0x50 || bytes[1] !== 0x59 || bytes[2] !== 0x58 || bytes[3] !== 0x31) {
+    return EMPTY_FROZEN_VARS;
+  }
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const screenW = dv.getUint16(4, true);
+  const screenH = dv.getUint16(6, true);
+  const hasU = bytes[17] !== 0;
+  const hasD = bytes[18] !== 0;
+  const kdLen = dv.getUint16(20, true);
+  const pkdLen = dv.getUint16(22, true);
+  const audLen = dv.getUint16(24, true);
+  const heapCount = dv.getUint32(28, true);
+  const globalsCount = dv.getUint32(32, true);
+
+  const st = {
+    pos: 44 + screenW * screenH + STORAGE_BYTES + kdLen * 4 + pkdLen * 4 + audLen * 12,
+  };
+  if (st.pos > bytes.length) return EMPTY_FROZEN_VARS;
+
+  const globals = new Array(globalsCount);
+  for (let i = 0; i < globalsCount; i++) {
+    const k = readU16Str(dv, st);
+    const v = decodePyx1Val(dv, st);
+    globals[i] = [k, v];
+  }
+  const updateFn = hasU ? decodePyx1Val(dv, st) : null;
+  const drawFn = hasD ? decodePyx1Val(dv, st) : null;
+
+  const heap = new Array(heapCount);
+  for (let id = 0; id < heapCount; id++) {
+    const htag = dv.getUint8(st.pos++);
+    if (htag === 0 || htag === 1) {
+      const cnt = dv.getUint32(st.pos, true);
+      st.pos += 4;
+      const items = new Array(cnt);
+      for (let k = 0; k < cnt; k++) items[k] = decodePyx1Val(dv, st);
+      heap[id] = { t: htag === 0 ? "list" : "tuple", items };
+    } else if (htag === 2) {
+      const cnt = dv.getUint32(st.pos, true);
+      st.pos += 4;
+      const entries = new Array(cnt);
+      for (let k = 0; k < cnt; k++) {
+        entries[k] = [decodePyx1Val(dv, st), decodePyx1Val(dv, st)];
+      }
+      heap[id] = { t: "dict", entries };
+    } else if (htag === 3) {
+      const clsName = readU16Str(dv, st);
+      const cnt = dv.getUint32(st.pos, true);
+      st.pos += 4;
+      const fields = new Array(cnt);
+      for (let k = 0; k < cnt; k++) {
+        const fk = readU16Str(dv, st);
+        const fv = decodePyx1Val(dv, st);
+        fields[k] = [fk, fv];
+      }
+      heap[id] = { t: "inst", clsName, fields };
+    } else {
+      return EMPTY_FROZEN_VARS;
+    }
+  }
+
+  const resolveVal = (v, depth, seen) => {
+    if (!v || typeof v !== "object") return undefined;
+    if (v.t === "none") return null;
+    if (v.t === "bool" || v.t === "str") return v.v;
+    if (v.t === "num") return Number.isFinite(v.v) ? (Object.is(v.v, -0) ? 0 : v.v) : null;
+    if (v.t === "ref") {
+      const id = v.id;
+      if (depth >= 3 || !Number.isInteger(id) || id < 0 || id >= heap.length || seen.has(id)) {
+        return undefined;
+      }
+      const node = heap[id];
+      if (!node) return undefined;
+      seen.add(id);
+      let res;
+      if (node.t === "inst") {
+        const obj = Object.create(null);
+        for (const [fk, fv] of node.fields) {
+          if (typeof fk !== "string" || FORBIDDEN_VAR_KEYS.has(fk)) continue;
+          const rv = resolveVal(fv, depth + 1, seen);
+          if (rv !== undefined) obj[fk] = rv;
+        }
+        res = obj;
+      } else if (node.t === "dict") {
+        const obj = Object.create(null);
+        for (const [dk, dvVal] of node.entries) {
+          const rk = dk && (dk.t === "str" || dk.t === "num") ? String(dk.v) : null;
+          if (!rk || FORBIDDEN_VAR_KEYS.has(rk)) continue;
+          const rv = resolveVal(dvVal, depth + 1, seen);
+          if (rv !== undefined) obj[rk] = rv;
+        }
+        res = obj;
+      } else if (node.t === "list" || node.t === "tuple") {
+        const arr = [];
+        const lim = Math.min(node.items.length, 64);
+        for (let i = 0; i < lim; i++) {
+          arr.push(resolveVal(node.items[i], depth + 1, seen));
+        }
+        res = arr;
+      }
+      seen.delete(id);
+      return res;
+    }
+    return undefined;
+  };
+
+  const out = {};
+  const seen = new Set();
+  for (const [name, val] of globals) {
+    if (typeof name !== "string" || FORBIDDEN_VAR_KEYS.has(name)) continue;
+    const rv = resolveVal(val, 0, seen);
+    if (rv !== undefined) out[name] = rv;
+  }
+  const boundSelf =
+    (updateFn && updateFn.t === "bound" && updateFn.self) ||
+    (drawFn && drawFn.t === "bound" && drawFn.self) ||
+    null;
+  if (boundSelf && !Object.prototype.hasOwnProperty.call(out, "self")) {
+    const resolvedSelf = resolveVal(boundSelf, 0, seen);
+    if (resolvedSelf && typeof resolvedSelf === "object") {
+      out.self = resolvedSelf;
+    }
+  }
+  return freezeVariableTree(out);
+}
+
+function lookupVariablePath(vars, path) {
+  if (!vars || typeof path !== "string" || path.length === 0) return undefined;
+  const parts = path.split(".");
+  let cur = vars;
+  for (const seg of parts) {
+    if (!seg || FORBIDDEN_VAR_KEYS.has(seg)) return undefined;
+    if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
+    if (!Object.prototype.hasOwnProperty.call(cur, seg)) return undefined;
+    cur = cur[seg];
+  }
+  return cur;
 }
 
 function validateAndEncodeJsonToPyx1(s, funcsByName, classesByName, targetBuf) {
@@ -2746,11 +2924,15 @@ export function createPyxelAdapter(options = {}, extraOpts = undefined) {
   const descriptor = descRes.value;
 
   let defaultCoreBytes =
-    secondaryOpts.coreWasmBytes !== undefined
-      ? secondaryOpts.coreWasmBytes
-      : primaryOpts.coreWasmBytes !== undefined
-        ? primaryOpts.coreWasmBytes
-        : null;
+    secondaryOpts.coreWasmModule !== undefined
+      ? secondaryOpts.coreWasmModule
+      : primaryOpts.coreWasmModule !== undefined
+        ? primaryOpts.coreWasmModule
+        : secondaryOpts.coreWasmBytes !== undefined
+          ? secondaryOpts.coreWasmBytes
+          : primaryOpts.coreWasmBytes !== undefined
+            ? primaryOpts.coreWasmBytes
+            : null;
   let cachedMod = null;
   let cachedModDigest = null;
 
@@ -2767,15 +2949,24 @@ export function createPyxelAdapter(options = {}, extraOpts = undefined) {
   let abiMs = 0;
   let budgetMisses = 0;
   let lastErrorCode = null;
+  let varCacheGen = 0;
+  let cachedVarsGen = -1;
+  let cachedVars = null;
 
   function ensureCompiledModule(overrideBytes) {
     const raw = overrideBytes !== undefined && overrideBytes !== null ? overrideBytes : defaultCoreBytes;
     if (!raw) {
-      return { ok: false, code: "missing_core_wasm", reason: "coreWasmBytes is required to run pyxel WASM core" };
+      return { ok: false, code: "missing_core_wasm", reason: "coreWasmBytes or coreWasmModule is required to run pyxel WASM core" };
+    }
+    if (raw instanceof WebAssembly.Module) {
+      if (WebAssembly.Module.imports(raw).length !== 0) {
+        return { ok: false, code: "imports_forbidden", reason: "Pyxel core WASM must have zero imports" };
+      }
+      return { ok: true, mod: raw };
     }
     const bytes = toBytes(raw);
     if (!bytes) {
-      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array or ArrayBuffer" };
+      return { ok: false, code: "invalid_input", reason: "coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
     }
     const digest = sha256Hex(bytes);
     if (cachedMod && cachedModDigest === digest) {
@@ -2884,7 +3075,11 @@ export function createPyxelAdapter(options = {}, extraOpts = undefined) {
       }
       const copy = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes.slice(0));
 
-      const modRes = ensureCompiledModule(meta.coreWasmBytes);
+      const metaCore =
+        meta.coreWasmModule !== undefined && meta.coreWasmModule !== null
+          ? meta.coreWasmModule
+          : meta.coreWasmBytes;
+      const modRes = ensureCompiledModule(metaCore);
       if (!modRes.ok) {
         loadMs = nowMs() - t0;
         lastErrorCode = modRes.code;
@@ -2929,8 +3124,8 @@ export function createPyxelAdapter(options = {}, extraOpts = undefined) {
         ? decodeRegistryFromCore(new Uint8Array(instRes.memory.buffer, regPtr, regLen))
         : { funcsByName: new Set(), classesByName: new Map() };
 
-      if (meta.coreWasmBytes !== undefined && meta.coreWasmBytes !== null) {
-        defaultCoreBytes = meta.coreWasmBytes;
+      if (metaCore !== undefined && metaCore !== null) {
+        defaultCoreBytes = metaCore;
       }
       core = instRes;
       registry = nextReg;
@@ -2946,6 +3141,7 @@ export function createPyxelAdapter(options = {}, extraOpts = undefined) {
       abiMs = 0;
       budgetMisses = 0;
       lastErrorCode = null;
+      varCacheGen += 1;
       return { ok: true, sha256: loadedSha256, cartId: loadedCartId };
     },
     runFrame() {
@@ -2960,9 +3156,13 @@ export function createPyxelAdapter(options = {}, extraOpts = undefined) {
           frameDirty: ex.pyxel_get_frame_dirty() !== 0,
         };
       }
+      varCacheGen += 1;
       return runOneFrame();
     },
-    step: runOneFrame,
+    step() {
+      varCacheGen += 1;
+      return runOneFrame();
+    },
     tickTimer() {
       if (!loaded || !core) return { ok: false, frameCount: 0 };
       return { ok: true, paused, frameCount: core.exports.pyxel_get_frame_count() >>> 0 };
@@ -3027,6 +3227,7 @@ export function createPyxelAdapter(options = {}, extraOpts = undefined) {
       }
       paused = false;
       lastErrorCode = null;
+      varCacheGen += 1;
       return { ok: true, sha256: loadedSha256 };
     },
     eject() {
@@ -3043,6 +3244,8 @@ export function createPyxelAdapter(options = {}, extraOpts = undefined) {
       abiMs = 0;
       budgetMisses = 0;
       lastErrorCode = null;
+      varCacheGen += 1;
+      cachedVars = null;
     },
     snapshot() {
       if (!loaded || !core) {
@@ -3125,6 +3328,7 @@ export function createPyxelAdapter(options = {}, extraOpts = undefined) {
       }
       paused = p.paused;
       lastErrorCode = null;
+      varCacheGen += 1;
       return { ok: true };
     },
     getDiagnostics() {
@@ -3166,6 +3370,39 @@ export function createPyxelAdapter(options = {}, extraOpts = undefined) {
       return new Uint8Array(core.memory.buffer.slice(ptr, ptr + len));
     },
     getAudioEvents: readAudioEventsFromCore,
+    getVariables() {
+      if (!loaded || !core) return EMPTY_FROZEN_VARS;
+      if (cachedVars && cachedVarsGen === varCacheGen) return cachedVars;
+      try {
+        const ex = core.exports;
+        const n = ex.pyxel_save_state() >>> 0;
+        if (n === 0) return EMPTY_FROZEN_VARS;
+        const ptr = ex.pyxel_get_state_ptr() >>> 0;
+        const raw = new Uint8Array(core.memory.buffer, ptr, n);
+        cachedVars = extractPyx1Variables(raw);
+        cachedVarsGen = varCacheGen;
+        return cachedVars;
+      } catch {
+        return EMPTY_FROZEN_VARS;
+      }
+    },
+    readVariable(path) {
+      if (!loaded || !core) return undefined;
+      if (!cachedVars || cachedVarsGen !== varCacheGen) {
+        try {
+          const ex = core.exports;
+          const n = ex.pyxel_save_state() >>> 0;
+          if (n === 0) return undefined;
+          const ptr = ex.pyxel_get_state_ptr() >>> 0;
+          const raw = new Uint8Array(core.memory.buffer, ptr, n);
+          cachedVars = extractPyx1Variables(raw);
+          cachedVarsGen = varCacheGen;
+        } catch {
+          return undefined;
+        }
+      }
+      return lookupVariablePath(cachedVars, path);
+    },
     getDebugState() {
       if (!loaded || !core) {
         return {

@@ -4,9 +4,7 @@
 //! matching, single-line name filtering, `MAX_LISTED_WORLDS` truncation,
 //! `more` flag accuracy, and JSON serialization shape for the Android shell.
 
-use id_android_remote::directory::{
-    HostDirectory, ListedWorld, MAX_LISTED_WORLDS, host_directory,
-};
+use id_android_remote::directory::{HostDirectory, ListedWorld, MAX_LISTED_WORLDS, host_directory};
 use serde_json::json;
 
 #[test]

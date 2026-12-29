@@ -18,12 +18,7 @@ fn share_limits(objects: u64, bytes: u64, rpm: u32) -> ShareServingLimits {
     }
 }
 
-fn owner_limits(
-    objects: u64,
-    bytes: u64,
-    window_ms: u64,
-    concurrent: u32,
-) -> OwnerAggregateLimits {
+fn owner_limits(objects: u64, bytes: u64, window_ms: u64, concurrent: u32) -> OwnerAggregateLimits {
     OwnerAggregateLimits {
         max_objects_per_window: objects,
         max_bytes_per_window: bytes,
@@ -35,7 +30,10 @@ fn owner_limits(
 #[test]
 fn effective_clamps_owner_tuning_to_platform_ceilings_and_validates_zeros() {
     let defaults = ShareServingLimits::v1_defaults();
-    assert_eq!(defaults.max_objects_per_fetch, DEFAULT_MAX_OBJECTS_PER_FETCH);
+    assert_eq!(
+        defaults.max_objects_per_fetch,
+        DEFAULT_MAX_OBJECTS_PER_FETCH
+    );
     assert_eq!(defaults.max_bytes_per_fetch, DEFAULT_MAX_BYTES_PER_FETCH);
     assert_eq!(
         defaults.max_requests_per_minute,
@@ -164,7 +162,10 @@ fn serving_gate_aggregate_refusal_preserves_reader_rate_headroom() {
         ServingRefusal::OwnerAggregateExceeded.name(),
         "owner_aggregate_exceeded"
     );
-    assert_eq!(ServingRefusal::OwnerAggregateExceeded.retry_after_ms(), None);
+    assert_eq!(
+        ServingRefusal::OwnerAggregateExceeded.retry_after_ms(),
+        None
+    );
     assert!(!ServingRefusal::OwnerAggregateExceeded.is_rate_limited());
     assert_eq!(gate.remaining_requests("s1", "r1", &s_limits, 1_500), 1);
 
@@ -197,7 +198,10 @@ fn concurrency_tracking_and_pruning_bound_retained_windows() {
     let mut gate = ServingGate::new(owner_limits(10, 1_000, 5_000, 1));
     let s_limits = share_limits(10, 1_000, 5);
 
-    assert!(gate.serve_fetch("owner-a", "s1", "r1", &[10], 0, &s_limits, 0).is_ok());
+    assert!(
+        gate.serve_fetch("owner-a", "s1", "r1", &[10], 0, &s_limits, 0)
+            .is_ok()
+    );
     assert_eq!(gate.tracked_rate_windows(), 1);
     assert_eq!(gate.tracked_owner_windows(), 1);
 

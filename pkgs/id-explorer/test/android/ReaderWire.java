@@ -9,13 +9,8 @@ import org.json.JSONObject;
 
 /** Fleet test process only. Read the JS reader's real ticket, byte stream and request. */
 public final class ReaderWire implements PermissionAdmission.Owner {
-    private final PermissionAdmission.Request request;
+    private PermissionAdmission.Request request;
     private Runnable withdrawal;
-
-    private ReaderWire(JSONObject ticket) {
-        request = new PermissionAdmission.Request(ticket.getString("app"), ticket.getString("publisher"),
-                ticket.getString("buildSha256"), ticket.getString("slug"), ticket.getString("nonce"), this);
-    }
 
     @Override public boolean current(PermissionAdmission.Request candidate) {
         return candidate == request;
@@ -32,12 +27,19 @@ public final class ReaderWire implements PermissionAdmission.Owner {
         String page = input.getString("page");
         permissions.navigate(page);
         byte[] wasm = Base64.getDecoder().decode(input.getString("wasm"));
-        try (InputStream stream = permissions.module(OfflineAssets.modulePath(request.slug),
+        try (InputStream stream = permissions.module(OfflineAssets.modulePath("arcade"),
                 new ByteArrayInputStream(wasm))) {
             if (stream.readAllBytes().length != wasm.length) throw new AssertionError();
         }
-        PermissionAdmission.Session session = permissions.admit(request, () -> page, ignored -> () -> {});
-        if (!session.current() || !request.protocol().equals(input.getString("marker"))) throw new AssertionError();
+        boolean[] closed = {false};
+        PermissionReader reader = new PermissionReader(input.getString("app"), input.getString("publisher"),
+                input.getString("build"), "arcade", this, (candidate, released) -> {
+                    request = candidate;
+                    return permissions.admit(candidate, () -> page, ignored -> released);
+                }, ignored -> closed[0] = true);
+        reader.receive(input.getString("ticket"));
+        if (closed[0] || withdrawal == null || !request.protocol().equals(input.getString("marker")))
+            throw new AssertionError();
         long now = System.currentTimeMillis();
         PermissionSheet sheet = new PermissionSheet(input.getString("wire"), request.app,
                 request.publisher, request.build, now);
@@ -45,12 +47,12 @@ public final class ReaderWire implements PermissionAdmission.Owner {
         String cap = input.getString("cap");
         JSONObject choice = sheet.asks.get(0).answer("once", "", "", now, cap, cap);
         withdrawal.run();
-        if (session.current() || withdrawal != null) throw new AssertionError();
+        if (!closed[0] || withdrawal != null) throw new AssertionError();
         return new JSONObject().put("id", sheet.id).put("choices", new JSONArray().put(choice));
     }
 
     public static void main(String[] args) throws Exception {
         JSONObject input = new JSONObject(new String(System.in.readAllBytes(), StandardCharsets.UTF_8));
-        System.out.println(new ReaderWire(input.getJSONObject("ticket")).run(input));
+        System.out.println(new ReaderWire().run(input));
     }
 }

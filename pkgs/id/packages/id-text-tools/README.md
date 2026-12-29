@@ -128,6 +128,7 @@ selection and edit, reject it or use an editor-specific rebase.
 
 The package exports `AsciiWords`, `EditSpan` and `LineWrap`.
 `LineWrap` tracks a column budget, including the separator between words.
-The consumer suite covers exact fits, a wrap at the next column and zero
-width. `TextToolsBoundary1533z` covers identifier conversion and Unicode
-byte and UTF-16 boundaries.
+Run `roc test tests/package.roc` to execute the
+[consumer suite](tests/package.roc): `Consumer` covers exact fits, a wrap at
+the next column and zero width, and `TextToolsBoundary1533z` covers
+identifier conversion and Unicode byte and UTF-16 boundaries.
