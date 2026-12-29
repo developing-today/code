@@ -60,12 +60,12 @@ fn mk_audit(
     runtime: &str,
     scope: AuditScope,
     verdict: AuditVerdict,
-) -> AuditReport {
-    AuditReport {
+) -> anyhow::Result<AuditReport> {
+    Ok(AuditReport {
         version: VERSION,
         role: AuditorRole::Independent,
         match_id: agreement.game_id.clone(),
-        agreement: agreement.agreement_hash().expect("agreement hash"),
+        agreement: agreement.agreement_hash()?,
         transcript: h("transcript-1"),
         evidence,
         logic_hash: agreement.logic_hash,
@@ -76,7 +76,7 @@ fn mk_audit(
         verdict,
         plausibility: None,
         metadata: Vec::new(),
-    }
+    })
 }
 
 struct DisputedFixture {
@@ -87,9 +87,9 @@ struct DisputedFixture {
 }
 
 impl DisputedFixture {
-    fn new() -> Self {
+    fn new() -> anyhow::Result<Self> {
         let agreement = mk_agreement();
-        let ag_hash = agreement.agreement_hash().expect("agreement hash");
+        let ag_hash = agreement.agreement_hash()?;
         let claim_a = ResultClaim {
             agreement: ag_hash,
             outcome: hex_id(pid(1)),
@@ -102,7 +102,7 @@ impl DisputedFixture {
             final_state_hash: h("final-state-b"),
             frontiers: vec![h("transcript-1")],
         };
-        Self {
+        Ok(Self {
             genesis: vec![
                 mk_signed("genesis-a", pid(1), 0, agreement.clone()),
                 mk_signed("genesis-b", pid(2), 0, agreement.clone()),
@@ -117,7 +117,7 @@ impl DisputedFixture {
                 seq: 1,
             }],
             agreement,
-        }
+        })
     }
 
     fn evidence<'a>(&'a self, audits: &'a [Signed<AuditReport>]) -> Evidence<'a> {
@@ -132,8 +132,9 @@ impl DisputedFixture {
 }
 
 #[test]
-fn default_policy_fails_closed_on_disputed_match_even_with_confirmed_report() {
-    let fx = DisputedFixture::new();
+fn default_policy_fails_closed_on_disputed_match_even_with_confirmed_report() -> anyhow::Result<()>
+{
+    let fx = DisputedFixture::new()?;
     let audits = vec![mk_signed(
         "audit-1",
         pid(9),
@@ -144,7 +145,7 @@ fn default_policy_fails_closed_on_disputed_match_even_with_confirmed_report() {
             RUNTIME,
             AuditScope::FullHistory,
             AuditVerdict::ResultConfirmed,
-        ),
+        )?,
     )];
     let ev = fx.evidence(&audits);
     let red = reduce(&fx.agreement, &ev);
@@ -156,11 +157,12 @@ fn default_policy_fails_closed_on_disputed_match_even_with_confirmed_report() {
     assert_eq!(out.reports.len(), 1);
     assert_eq!(out.reports[0].standing, AuditStanding::Confirmed);
     assert!(!out.reports[0].relied_on);
+    Ok(())
 }
 
 #[test]
-fn sampled_partial_report_never_elevates_to_audit_resolved() {
-    let fx = DisputedFixture::new();
+fn sampled_partial_report_never_elevates_to_audit_resolved() -> anyhow::Result<()> {
+    let fx = DisputedFixture::new()?;
     let intervals = vec![
         CheckpointInterval { first: 0, last: 4 },
         CheckpointInterval {
@@ -182,7 +184,7 @@ fn sampled_partial_report_never_elevates_to_audit_resolved() {
             AuditVerdict::PartiallyVerified {
                 intervals: intervals.clone(),
             },
-        ),
+        )?,
     )];
     let ev = fx.evidence(&audits);
     let red = reduce(&fx.agreement, &ev);
@@ -198,11 +200,12 @@ fn sampled_partial_report_never_elevates_to_audit_resolved() {
     assert_eq!(out.reports.len(), 1);
     assert!(out.reports[0].relied_on);
     assert_eq!(out.reports[0].standing, AuditStanding::Partial(intervals));
+    Ok(())
 }
 
 #[test]
-fn unaccepted_runtime_or_auditor_cannot_resolve_dispute() {
-    let fx = DisputedFixture::new();
+fn unaccepted_runtime_or_auditor_cannot_resolve_dispute() -> anyhow::Result<()> {
+    let fx = DisputedFixture::new()?;
     let audits = vec![
         mk_signed(
             "audit-wrong-runtime",
@@ -214,7 +217,7 @@ fn unaccepted_runtime_or_auditor_cannot_resolve_dispute() {
                 "wasm32-unknown",
                 AuditScope::FullHistory,
                 AuditVerdict::ResultConfirmed,
-            ),
+            )?,
         ),
         mk_signed(
             "audit-wrong-auditor",
@@ -226,7 +229,7 @@ fn unaccepted_runtime_or_auditor_cannot_resolve_dispute() {
                 RUNTIME,
                 AuditScope::FullHistory,
                 AuditVerdict::ResultConfirmed,
-            ),
+            )?,
         ),
     ];
     let ev = fx.evidence(&audits);
@@ -241,11 +244,12 @@ fn unaccepted_runtime_or_auditor_cannot_resolve_dispute() {
     assert_eq!(out.basis, CountingBasis::None);
     assert_eq!(out.reports.len(), 2);
     assert!(out.reports.iter().all(|r| !r.relied_on));
+    Ok(())
 }
 
 #[test]
-fn accepted_diverging_or_invalid_report_vetoes_accepted_confirmation() {
-    let fx = DisputedFixture::new();
+fn accepted_diverging_or_invalid_report_vetoes_accepted_confirmation() -> anyhow::Result<()> {
+    let fx = DisputedFixture::new()?;
     let div_interval = CheckpointInterval { first: 2, last: 3 };
     let audits = vec![
         mk_signed(
@@ -258,7 +262,7 @@ fn accepted_diverging_or_invalid_report_vetoes_accepted_confirmation() {
                 RUNTIME,
                 AuditScope::FullHistory,
                 AuditVerdict::ResultConfirmed,
-            ),
+            )?,
         ),
         mk_signed(
             "audit-diverge",
@@ -272,7 +276,7 @@ fn accepted_diverging_or_invalid_report_vetoes_accepted_confirmation() {
                 AuditVerdict::ReplayDiverges {
                     interval: div_interval,
                 },
-            ),
+            )?,
         ),
     ];
     let ev = fx.evidence(&audits);
@@ -291,11 +295,12 @@ fn accepted_diverging_or_invalid_report_vetoes_accepted_confirmation() {
         out.reports[1].standing,
         AuditStanding::Diverges(div_interval)
     );
+    Ok(())
 }
 
 #[test]
-fn confirmation_naming_conflicting_claims_resolves_nothing() {
-    let fx = DisputedFixture::new();
+fn confirmation_naming_conflicting_claims_resolves_nothing() -> anyhow::Result<()> {
+    let fx = DisputedFixture::new()?;
     let audits = vec![mk_signed(
         "audit-ambiguous",
         pid(9),
@@ -306,7 +311,7 @@ fn confirmation_naming_conflicting_claims_resolves_nothing() {
             RUNTIME,
             AuditScope::FullHistory,
             AuditVerdict::ResultConfirmed,
-        ),
+        )?,
     )];
     let ev = fx.evidence(&audits);
     let red = reduce(&fx.agreement, &ev);
@@ -319,11 +324,12 @@ fn confirmation_naming_conflicting_claims_resolves_nothing() {
     let out = handoff(&policy, &fx.agreement, &ev, &red);
     assert_eq!(out.state, V1MatchState::Disputed);
     assert_eq!(out.basis, CountingBasis::None);
+    Ok(())
 }
 
 #[test]
-fn two_accepted_confirmations_for_different_outcomes_fail_closed() {
-    let fx = DisputedFixture::new();
+fn two_accepted_confirmations_for_different_outcomes_fail_closed() -> anyhow::Result<()> {
+    let fx = DisputedFixture::new()?;
     let audits = vec![
         mk_signed(
             "audit-a",
@@ -335,7 +341,7 @@ fn two_accepted_confirmations_for_different_outcomes_fail_closed() {
                 RUNTIME,
                 AuditScope::FullHistory,
                 AuditVerdict::ResultConfirmed,
-            ),
+            )?,
         ),
         mk_signed(
             "audit-b",
@@ -347,7 +353,7 @@ fn two_accepted_confirmations_for_different_outcomes_fail_closed() {
                 RUNTIME,
                 AuditScope::FullHistory,
                 AuditVerdict::ResultConfirmed,
-            ),
+            )?,
         ),
     ];
     let ev = fx.evidence(&audits);
@@ -361,4 +367,5 @@ fn two_accepted_confirmations_for_different_outcomes_fail_closed() {
     let out = handoff(&policy, &fx.agreement, &ev, &red);
     assert_eq!(out.state, V1MatchState::Disputed);
     assert_eq!(out.basis, CountingBasis::None);
+    Ok(())
 }
