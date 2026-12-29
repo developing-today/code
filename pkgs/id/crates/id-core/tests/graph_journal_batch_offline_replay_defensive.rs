@@ -216,16 +216,22 @@ fn checkpoint_attestations_batch_rejects_unauthorized_duplicate_quorum_and_forge
                 }
             })
             .collect();
+        // Return the `sign` result instead of unwrapping it here:
+        // `JournalCheckpoint::sign` validates the witness set (via
+        // `payload_bytes` -> `validate`), so the duplicate-witness
+        // scenario below is rejected with `DuplicateWitness` at sign
+        // time and can no longer be constructed as an opened
+        // checkpoint for batch-verify-time rejection. Callers that
+        // expect a valid checkpoint unwrap at the call site.
         cp.sign(LogicalGraphId::new([1u8; 32]), "test/cp", "w", &writer)
-            .unwrap()
     };
 
     // Valid 2-of-2 quorum passes.
-    let valid_cp = build_cp(&[(&w1, b""), (&w2, b"")]);
+    let valid_cp = build_cp(&[(&w1, b""), (&w2, b"")]).unwrap();
     assert!(verify_checkpoint_attestations_batch(std::slice::from_ref(&valid_cp), &genesis).is_ok());
 
     // 1-of-2 fails closed with InsufficientQuorum.
-    let under_quorum = build_cp(&[(&w1, b"")]);
+    let under_quorum = build_cp(&[(&w1, b"")]).unwrap();
     assert!(matches!(
         verify_checkpoint_attestations_batch(std::slice::from_ref(&under_quorum), &genesis),
         Err(JournalError::InsufficientQuorum {
@@ -235,21 +241,24 @@ fn checkpoint_attestations_batch_rejects_unauthorized_duplicate_quorum_and_forge
     ));
 
     // Duplicate witness key fails closed with DuplicateWitness.
-    let dup_cp = build_cp(&[(&w1, b""), (&w1, b"")]);
+    // As noted above, this rejection now happens at checkpoint sign
+    // time (`validate` rejects a repeated witness key before an
+    // opened checkpoint can exist), which is the same fail-closed
+    // `DuplicateWitness` outcome the batch verifier would report.
     assert!(matches!(
-        verify_checkpoint_attestations_batch(std::slice::from_ref(&dup_cp), &genesis),
+        build_cp(&[(&w1, b""), (&w1, b"")]),
         Err(JournalError::DuplicateWitness)
     ));
 
     // Unauthorized witness key fails closed with BadWitnessKey.
-    let unauth_cp = build_cp(&[(&w1, b""), (&outsider, b"")]);
+    let unauth_cp = build_cp(&[(&w1, b""), (&outsider, b"")]).unwrap();
     assert!(matches!(
         verify_checkpoint_attestations_batch(std::slice::from_ref(&unauth_cp), &genesis),
         Err(JournalError::BadWitnessKey)
     ));
 
     // Forged signature over wrong message fails closed with BadWitnessSignature.
-    let forged_cp = build_cp(&[(&w1, b""), (&w2, b"wrong-digest")]);
+    let forged_cp = build_cp(&[(&w1, b""), (&w2, b"wrong-digest")]).unwrap();
     assert!(matches!(
         verify_checkpoint_attestations_batch(std::slice::from_ref(&forged_cp), &genesis),
         Err(JournalError::BadWitnessSignature)
