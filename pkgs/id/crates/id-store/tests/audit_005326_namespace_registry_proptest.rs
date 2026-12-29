@@ -17,7 +17,11 @@ use proptest::prelude::*;
 const ADMIN_SCOPE: &str = "registry-admin";
 
 fn valid_ident_strategy() -> impl Strategy<Value = String> {
-    "[a-z][a-z0-9_-]{1,18}".prop_map(String::from)
+    // NamespaceId's contract is a letter followed by letters, digits or
+    // hyphens (id_core::namespace_definition::is_name_rest) — underscores
+    // are not permitted in namespace names, so the generator must not
+    // produce them (minimal failing case was ns_name = "a_").
+    "[a-z][a-z0-9-]{1,18}".prop_map(String::from)
 }
 
 fn valid_context_field_strategy() -> impl Strategy<Value = String> {

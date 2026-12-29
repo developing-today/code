@@ -230,6 +230,13 @@ proptest! {
         let Ok(index) = GraphIndex::open(&dir.path().join("idx.redb")) else {
             return Err(TestCaseError::fail("GraphIndex::open failed"));
         };
+        // A fresh index has no tables until rebuild runs (GraphIndex::open
+        // docs); subscribe_pattern reads full index state, so initialize
+        // the empty index first (this file's other tests rebuild with
+        // triples; this one needs no content).
+        if index.rebuild(std::iter::empty()).is_err() {
+            return Err(TestCaseError::fail("rebuild failed"));
+        }
         let policy = StaticPolicy {
             readable: true,
             generation: 1,

@@ -99,9 +99,13 @@ proptest! {
         for (g, r) in memberships {
             group_map.insert(hash(g), r);
         }
+        // The closure takes its own clone: the expected-value computation
+        // below still reads the original map (E0382 otherwise). The map is
+        // not mutated after this point, so the snapshot is equivalent.
+        let group_map_live = group_map.clone();
         let groups = GroupRoles::new(move |group, member| {
             if member == reader {
-                group_map.get(&group).copied()
+                group_map_live.get(&group).copied()
             } else {
                 None
             }
