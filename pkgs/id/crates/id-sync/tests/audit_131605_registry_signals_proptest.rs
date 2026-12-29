@@ -73,8 +73,10 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
     /// `curators(wid, now)` includes a world strictly when `now < expires_at`
-    /// and `visibility == Visibility::Listed`, and excludes it at `now == expires_at`,
-    /// after expiry, or when unlisted.
+    /// and `visibility == Visibility::Listed`, and excludes it at `now == expires_at`
+    /// or after expiry. An unlisted announcement never reaches `curators`:
+    /// `Registry::include` refuses it at submission, so the registry that
+    /// was offered it publishes an empty list.
     #[test]
     fn prop_curators_respect_expiry_and_visibility_boundaries(
         reg_seed in 1_u8..=40,
@@ -111,6 +113,15 @@ proptest! {
         prop_assert!(signals.curators(&wid, expires_at + extra_past).is_empty());
 
         // Unlisted announcement must never appear in `curators`.
+        // Production refuses it one step earlier, at submission:
+        // `Registry::include` (crates/id-sync/src/registry.rs:360-364)
+        // runs `verify_at(now)` and then bails with "an unlisted
+        // announcement is never submitted to a registry" when the
+        // visibility is not `Listed` — the same rule production's own
+        // `inclusion_rules` test asserts (registry.rs:838-842). At
+        // `issued_at + 1` this announcement is otherwise live
+        // (`ttl >= 10`), so the refusal is the visibility rule, not
+        // expiry. The offered registry therefore publishes empty.
         let mut reg_u = make_registry(reg_seed.wrapping_add(100), "unlisted").map_err(to_prop_err)?;
         let unlisted = make_announcement(
             world_seed,
@@ -121,7 +132,20 @@ proptest! {
             "unlisted",
         )
         .map_err(to_prop_err)?;
-        reg_u.include(unlisted, issued_at + 1).map_err(to_prop_err)?;
+        let include_outcome = reg_u.include(unlisted, issued_at + 1);
+        let include_err_text = match &include_outcome {
+            Ok(_) => String::new(),
+            Err(err) => format!("{err}"),
+        };
+        prop_assert!(
+            include_outcome.is_err(),
+            "Registry::include must refuse an unlisted announcement"
+        );
+        prop_assert!(
+            include_err_text
+                .contains("an unlisted announcement is never submitted to a registry"),
+            "include refusal must name the unlisted rule"
+        );
         let snap_u = reg_u.publish(issued_at + 2).map_err(to_prop_err)?;
         let unlisted_lists = vec![snap_u];
         let unlisted_signals = SignalLists::verified(&unlisted_lists).map_err(to_prop_err)?;
