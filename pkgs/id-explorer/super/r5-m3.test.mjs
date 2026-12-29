@@ -5,7 +5,7 @@ import test from 'node:test'
 import {fileURLToPath} from 'node:url'
 import {cabinetBack, cabinetURL, cabinetView, fetchCabinetScores, isReplayCapable} from './cabinet.mjs'
 import {createSuperBackHandler} from './main.mjs'
-import {createRunSyncClient, isPoolExcludedId, normalizeRunConsent, readRunConsent} from '../player/replay-viewer.mjs'
+import {createRunSyncClient, isPoolExcludedId, localGraphFields, normalizeRunConsent, readRunConsent} from '../player/replay-viewer.mjs'
 import {createAppServices} from '../player/club/app-services.mjs'
 import {mountScorebook} from '../player/club/scores.mjs'
 
@@ -229,11 +229,44 @@ test('R5-M3 • cabinetBack hidden close A -> open B -> visible -> close B leave
   assert.deepEqual(stack[0], {room: 'hotel'})
 })
 
-test('R5-M3 • fetchCabinetScores queries trust=all, aroundViewer=1, returns viewerRank #9,420 and excludes Pool', async () => {
+test('R5-M3 • fetchCabinetScores defaults to verified_tier (Option 4 hidden), supports explicit trust=all + aroundViewer=1, returns viewerRank #9,420 and excludes Pool', async () => {
   const owner = 'u-' + 'a'.repeat(64)
+  // Default call hides self_reported/offline (Option 4 default-hidden)
+  const defRes = await fetchCabinetScores({id: 'comet-rally'}, {
+    owner,
+    fetchImpl: async (url, opts) => {
+      const u = new URL(url, 'https://id.test')
+      if (u.pathname === '/try/league/api') {
+        assert.equal(u.searchParams.get('trust'), 'verified_tier')
+        assert.equal(u.searchParams.get('aroundViewer'), '1')
+        assert.equal(u.searchParams.get('includeOffline'), null)
+        assert.equal(u.searchParams.get('includeSelfReported'), null)
+        assert.equal(opts.credentials, 'same-origin')
+        return {
+          ok: true,
+          json: async () => ({
+            scope: 'comet-rally',
+            totalPlayers: 10000,
+            viewerRank: {rank: 9420, totalPlayers: 10000, score: 12, trust: 'self_reported'},
+            viewerWindow: [{displayName: 'You', score: 12, rank: 9420, trust: 'self_reported'}],
+            rows: [{displayName: 'Ace', score: 500, rank: 1, trust: 'verified'}],
+          }),
+        }
+      }
+      return {ok: true, json: async () => ({items: []})}
+    },
+  })
+  assert.equal(defRes.scores.length, 1)
+  assert.equal(defRes.scores[0].player, 'Ace')
+  assert.equal(defRes.viewerRank, null)
+  assert.equal(defRes.viewerWindow.length, 0)
+
+  // Explicit opt-in (trust=all + includeOffline=true) surfaces all tiers and viewerRank #9,420
   const urls = []
   const res = await fetchCabinetScores({id: 'comet-rally'}, {
     owner,
+    trust: 'all',
+    includeOffline: true,
     fetchImpl: async (url, opts) => {
       urls.push({url, opts})
       const u = new URL(url, 'https://id.test')
@@ -265,6 +298,8 @@ test('R5-M3 • fetchCabinetScores queries trust=all, aroundViewer=1, returns vi
   const mergedBoard = await fetchCabinetScores({id: 'comet-rally'}, {
     owner,
     limit: 25,
+    trust: 'all',
+    includeOffline: true,
     fetchImpl: async url => {
       const u = new URL(url, 'https://id.test')
       if (u.pathname === '/try/league/api') {
@@ -602,38 +637,44 @@ function makeMiniDom() {
 }
 
 test('R5-M3 i3 • cabinet.mjs deduplicates real trust=all rows without runId and maps unknown trust to Self-reported', async () => {
+  const leaguePayload = {
+    scope: 'comet-rally',
+    totalPlayers: 0,
+    offset: 0,
+    rows: [
+      {displayName: 'Alice', score: 100, rank: 1, trust: 'verified'},
+      {displayName: 'Bob', score: 90, rank: 2, trust: 'self_reported'},
+      {displayName: 'Carol', score: 80, rank: 3, trust: 'step_assisted'},
+      {displayName: 'Dave', score: 70, rank: 4, trust: 'offline'},
+      {displayName: 'Mallory', score: 60, rank: 5, trust: 'unverified_future'},
+    ],
+    // Bucket-local rank: 1 in secondary arrays must dedupe against combined ranks 2,3,4!
+    selfReportedRows: [{displayName: 'Bob', score: 90, rank: 1, trust: 'self_reported'}],
+    stepAssistedRows: [{displayName: 'Carol', score: 80, rank: 1, trust: 'step_assisted'}],
+    offlineRows: [{displayName: 'Dave', score: 70, rank: 1, trust: 'offline'}],
+    viewerRank: {rank: 9420, totalPlayers: 0, score: 12, trust: 'self_reported'},
+    viewerWindow: [
+      {displayName: 'Bob', score: 90, trust: 'self_reported'}, // no runId, missing rank
+      {displayName: 'Eve', score: 12, rank: 9420, trust: 'self_reported'},
+    ],
+  }
+  const fetchImpl = async url => {
+    const u = new URL(url, 'https://id.test')
+    if (u.pathname === '/try/league/api') {
+      return {ok: true, json: async () => leaguePayload}
+    }
+    return {ok: true, json: async () => ({items: []})}
+  }
+  // Default (verified_tier) filters out self_reported/step_assisted/offline/unknown rows
+  const verifiedOnly = await fetchCabinetScores({id: 'comet-rally'}, {limit: 25, fetchImpl})
+  assert.deepEqual(verifiedOnly.scores.map(r => [r.player, r.tier, r.rank]), [['Alice', 'Verified', 1]])
+
+  // Explicit trust=all + includeOffline=true surfaces and dedupes all buckets
   const res = await fetchCabinetScores({id: 'comet-rally'}, {
     limit: 25,
-    fetchImpl: async url => {
-      const u = new URL(url, 'https://id.test')
-      if (u.pathname === '/try/league/api') {
-        return {
-          ok: true,
-          json: async () => ({
-            scope: 'comet-rally',
-            totalPlayers: 0,
-            offset: 0,
-            rows: [
-              {displayName: 'Alice', score: 100, rank: 1, trust: 'verified'},
-              {displayName: 'Bob', score: 90, rank: 2, trust: 'self_reported'},
-              {displayName: 'Carol', score: 80, rank: 3, trust: 'step_assisted'},
-              {displayName: 'Dave', score: 70, rank: 4, trust: 'offline'},
-              {displayName: 'Mallory', score: 60, rank: 5, trust: 'unverified_future'},
-            ],
-            // Bucket-local rank: 1 in secondary arrays must dedupe against combined ranks 2,3,4!
-            selfReportedRows: [{displayName: 'Bob', score: 90, rank: 1, trust: 'self_reported'}],
-            stepAssistedRows: [{displayName: 'Carol', score: 80, rank: 1, trust: 'step_assisted'}],
-            offlineRows: [{displayName: 'Dave', score: 70, rank: 1, trust: 'offline'}],
-            viewerRank: {rank: 9420, totalPlayers: 0, score: 12, trust: 'self_reported'},
-            viewerWindow: [
-              {displayName: 'Bob', score: 90, trust: 'self_reported'}, // no runId, missing rank
-              {displayName: 'Eve', score: 12, rank: 9420, trust: 'self_reported'},
-            ],
-          }),
-        }
-      }
-      return {ok: true, json: async () => ({items: []})}
-    },
+    trust: 'all',
+    includeOffline: true,
+    fetchImpl,
   })
   assert.deepEqual(
     res.scores.map(r => [r.player, r.tier, r.rank]),
@@ -778,7 +819,7 @@ test('R5-M3 i3 • cabinetView hides Scores on Pool, dedupes viewerWindow withou
       sync()
       await new Promise(resolve => setTimeout(resolve,0))
       assert.equal(requests,2)
-      assert.match(drawer.allText(),/Night · 95 · Verified · Watch/)
+      assert.match(drawer.allText(),/Night · 95 · Verified · Roc · Watch/)
       api.close()
     }
 
@@ -837,6 +878,14 @@ test('R5-M3 i3 • cabinetView hides Scores on Pool, dedupes viewerWindow withou
       await new Promise(r => setTimeout(r, 15))
       const drawer = dialog.querySelector('.cabinet-scores')
       assert.ok(drawer)
+      // Option 4 default-hidden: self_reported rows are hidden until opt-in checkbox is enabled
+      assert.equal(drawer.allText().includes('OverlapBob'), false)
+      const cb = drawer.querySelector('.cabinet-self-reported-toggle')?.children?.[0]
+      assert.ok(cb, 'Expected self-reported opt-in checkbox in cabinet drawer')
+      seenOffsets.length = 0
+      cb.checked = true
+      cb.onchange()
+      await new Promise(r => setTimeout(r, 15))
       const text1 = drawer.allText()
       // OverlapBob appears exactly once (not duplicated by selfReportedRows or viewerWindow)
       assert.equal(text1.split('OverlapBob').length - 1, 1)
@@ -1007,6 +1056,15 @@ test('R5-M3 i3 • scores.mjs dedupes viewerWindow without runId/rank and omits 
     const opened = await book.openStandings()
     assert.equal(opened, true)
     await new Promise(r => setTimeout(r, 15))
+    // Option 4 default-hidden: self-reported rows are hidden before opt-in checkbox is enabled
+    const defaultText = host.allText()
+    assert.equal(defaultText.includes('SelfOne'), false)
+    assert.equal(defaultText.includes('Neighbor'), false)
+    const cb = host.querySelectorAll(el => el.tagName === 'INPUT' && el.type === 'checkbox')[0]
+    assert.ok(cb, 'Expected self-reported opt-in checkbox in scorebook')
+    cb.checked = true
+    cb.onchange()
+    await new Promise(r => setTimeout(r, 15))
     const text = host.allText()
     assert.equal(text.split('SelfOne').length - 1, 1, 'SelfOne must appear once (no viewerWindow duplicate)')
     assert.equal(text.split('Neighbor').length - 1, 1)
@@ -1125,6 +1183,7 @@ test('R5-M3 i4 • player.mjs guards visibilitychange/pagehide on ended sessions
         addEventListener(type, fn) { winListeners.set(type, fn) },
         dispatchEvent() {},
       },
+      localGraphFields,
       Event,
       Promise,
       Map,
@@ -1286,6 +1345,7 @@ test('R5-M3 i5 • persistLocalRun skips putRun when getRun rejects on ended run
       verifyBackoff: new Map(),
       pendingLocalWrites: new Map(),
       window: {dispatchEvent() {}},
+      localGraphFields,
       Event,
       Promise,
       Symbol,
@@ -1430,6 +1490,7 @@ test('R5-M3 i5 • archiveDetachedSession preserves synced/verified/verifyDone/v
       verifiedRunSyncOwner: () => 'u-' + 'a'.repeat(64),
       activeRunConsent: () => ({privateArchive: true, publicGraph: true}),
       emitSyncState() {},
+      localGraphFields,
       Promise,
       Symbol,
       Map,
@@ -1814,6 +1875,7 @@ test('R5-M6 i2 • player.mjs inlineVerify maps status properly, enforces Pool g
       verifiedRunSyncOwner: () => owner,
       activeRunConsent: () => ({ privateArchive: true, publicGraph: !pool }),
       emitSyncState: (state, detail) => syncEvents.push({ state, ...detail }),
+      localGraphFields,
       Promise, Symbol, Map, Set, Math, Number, Date, Array,
     }
     vm.createContext(ctx)

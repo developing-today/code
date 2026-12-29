@@ -540,6 +540,12 @@ export function validatePico8CoreWasm(
 }
 
 function compileCoreModule(rawCoreBytes) {
+  if (rawCoreBytes instanceof WebAssembly.Module) {
+    if (WebAssembly.Module.imports(rawCoreBytes).length !== 0) {
+      return { ok: false, code: "imports_forbidden", reason: "PICO-8 core WASM must have zero imports" };
+    }
+    return { ok: true, mod: rawCoreBytes, digest: null };
+  }
   const valid = validatePico8CoreWasm(rawCoreBytes);
   if (!valid.ok) return valid;
   const cached = _moduleCache.get(valid.digest);
@@ -709,6 +715,149 @@ function decodePic8StateToJson(bytes, paused) {
     paused, halted,
     vmState: { globals, deletedGlobals, tables, envs, closures },
   };
+}
+
+const FORBIDDEN_VAR_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const EMPTY_FROZEN_VARS = Object.freeze({});
+
+function freezeVariableTree(root) {
+  if (root === null || typeof root !== "object") return root;
+  const stack = [root];
+  const seen = new Set();
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (cur === null || typeof cur !== "object" || seen.has(cur)) continue;
+    seen.add(cur);
+    if (Array.isArray(cur)) {
+      for (let i = 0; i < cur.length; i++) {
+        const el = cur[i];
+        if (el !== null && typeof el === "object" && !seen.has(el)) {
+          stack.push(el);
+        }
+      }
+    } else {
+      const keys = Object.keys(cur);
+      for (let i = 0; i < keys.length; i++) {
+        const v = cur[keys[i]];
+        if (v !== null && typeof v === "object" && !seen.has(v)) {
+          stack.push(v);
+        }
+      }
+    }
+    Object.freeze(cur);
+  }
+  return root;
+}
+
+function extractPic8Variables(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 64 || bytes[0] !== 0x50 || bytes[1] !== 0x49 || bytes[2] !== 0x43 || bytes[3] !== 0x38) {
+    return EMPTY_FROZEN_VARS;
+  }
+  const audioCount = dv.getUint16(57, true);
+  const traceCount = bytes[59];
+  const cdNameLen = dv.getInt32(60, true);
+  let pos =
+    64 +
+    FB_PIXELS +
+    RAM_BYTES +
+    SPRITES_BYTES +
+    CARTDATA_SLOTS * 4 +
+    16 +
+    16 +
+    MAP_BYTES +
+    FLAGS_BYTES +
+    (cdNameLen >= 0 ? cdNameLen : 0) +
+    audioCount * 24;
+  if (pos > bytes.length) return EMPTY_FROZEN_VARS;
+  for (let i = 0; i < traceCount; i++) {
+    if (pos + 2 > bytes.length) return EMPTY_FROZEN_VARS;
+    const tl = dv.getUint16(pos, true);
+    pos += 2 + tl;
+  }
+  if (pos + 24 > bytes.length) return EMPTY_FROZEN_VARS;
+  const readU32 = () => { const v = dv.getUint32(pos, true); pos += 4; return v; };
+  const readStr = () => { const len = readU32(); const s = _utf8Dec.decode(bytes.subarray(pos, pos + len)); pos += len; return s; };
+  const readVal = () => {
+    const tag = bytes[pos++];
+    switch (tag) {
+      case 0: return null;
+      case 1: return bytes[pos++] !== 0;
+      case 2: {
+        const v = dv.getFloat64(pos, true);
+        pos += 8;
+        return Number.isFinite(v) ? (Object.is(v, -0) ? 0 : v) : null;
+      }
+      case 3: return readStr();
+      case 4: return ["tbl", readU32()];
+      case 6: { readU32(); return undefined; }
+      case 7: { readU32(); return undefined; }
+      default: return null;
+    }
+  };
+  /* funcCount */ readU32();
+  const tblN = readU32();
+  /* envN */ readU32();
+  /* clsN */ readU32();
+  const userGN = readU32();
+  const delGN = readU32();
+
+  const globals = [];
+  for (let i = 0; i < userGN; i++) globals.push([readStr(), readVal()]);
+  for (let i = 0; i < delGN; i++) {
+    const len = readU32();
+    pos += len;
+  }
+  const tables = [];
+  for (let i = 0; i < tblN; i++) {
+    const ec = readU32();
+    const entries = [];
+    for (let j = 0; j < ec; j++) entries.push([readVal(), readVal()]);
+    tables.push(entries);
+  }
+  const resolveVal = (v, depth, seen) => {
+    if (v === undefined) return undefined;
+    if (v === null || typeof v !== "object") return v;
+    if (Array.isArray(v) && v[0] === "tbl") {
+      const idx = v[1];
+      if (depth >= 3 || !Number.isInteger(idx) || idx < 0 || idx >= tables.length || seen.has(idx)) {
+        return undefined;
+      }
+      seen.add(idx);
+      const obj = Object.create(null);
+      for (const [tk, tv] of tables[idx]) {
+        if (typeof tk !== "string" && typeof tk !== "number") continue;
+        const k = String(tk);
+        if (FORBIDDEN_VAR_KEYS.has(k)) continue;
+        const rv = resolveVal(tv, depth + 1, seen);
+        if (rv !== undefined) obj[k] = rv;
+      }
+      seen.delete(idx);
+      return obj;
+    }
+    return undefined;
+  };
+  const out = {};
+  const seen = new Set();
+  for (const [name, val] of globals) {
+    if (typeof name !== "string" || FORBIDDEN_VAR_KEYS.has(name)) continue;
+    const rv = resolveVal(val, 0, seen);
+    if (rv !== undefined) out[name] = rv;
+  }
+  return freezeVariableTree(out);
+}
+
+function lookupVariablePath(vars, path) {
+  if (!vars || typeof path !== "string" || path.length === 0) return undefined;
+  const parts = path.split(".");
+  let cur = vars;
+  for (const seg of parts) {
+    if (!seg || FORBIDDEN_VAR_KEYS.has(seg)) return undefined;
+    if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
+    if (!Object.prototype.hasOwnProperty.call(cur, seg)) return undefined;
+    cur = cur[seg];
+  }
+  return cur;
 }
 
 function validateAndEncodeJsonToPic8(p, funcCount) {
@@ -1035,7 +1184,12 @@ export function createPico8Adapter(arg1, arg2) {
   if (!descRes.ok) throw new Error(`invalid PICO-8 descriptor: ${descRes.errors.join("; ")}`);
   const descriptor = descRes.value;
 
-  let coreWasmBytes = secondaryOpts.coreWasmBytes || primaryOpts.coreWasmBytes || null;
+  let coreWasmBytes =
+    secondaryOpts.coreWasmModule ||
+    primaryOpts.coreWasmModule ||
+    secondaryOpts.coreWasmBytes ||
+    primaryOpts.coreWasmBytes ||
+    null;
   let core = null;
   const rgbaOut = new Uint8Array(FB_PIXELS * 4);
 
@@ -1052,11 +1206,14 @@ export function createPico8Adapter(arg1, arg2) {
   let pinnedBytes = null;
   let loadedCartId = null;
   let loadedSha256 = null;
+  let varCacheGen = 0;
+  let cachedVarsGen = -1;
+  let cachedVars = null;
 
   function ensureCoreModule(overrideBytes) {
     const raw = overrideBytes || coreWasmBytes;
     if (!raw) {
-      return { ok: false, code: "missing_core_wasm", reason: "PICO-8 adapter requires coreWasmBytes (zero JS VM fallback)" };
+      return { ok: false, code: "missing_core_wasm", reason: "PICO-8 adapter requires coreWasmBytes or coreWasmModule (zero JS VM fallback)" };
     }
     const res = compileCoreModule(raw);
     if (!res.ok) return res;
@@ -1229,14 +1386,20 @@ export function createPico8Adapter(arg1, arg2) {
     load(bytes, rawMeta) {
       const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const cartId = typeof meta.cartId === "string" && meta.cartId.trim() ? meta.cartId.trim() : null;
-      return loadInternal(bytes, { preserveCartData: false, cartId, overrideCoreBytes: meta.coreWasmBytes || null });
+      const overrideCoreBytes = meta.coreWasmModule || meta.coreWasmBytes || null;
+      varCacheGen += 1;
+      return loadInternal(bytes, { preserveCartData: false, cartId, overrideCoreBytes });
     },
     runFrame() {
       if (!loaded || !core) return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
       if (paused) return { ok: true, ran: false, frameCount: core.exports.pico8_get_frame_count(), frameDirty: false };
+      varCacheGen += 1;
       return executeOneFrame();
     },
-    step() { return executeOneFrame(); },
+    step() {
+      varCacheGen += 1;
+      return executeOneFrame();
+    },
     tickTimer() {
       if (!loaded || !core) return { ok: false, frameCount: 0 };
       return { ok: true, frameCount: core.exports.pico8_get_frame_count() };
@@ -1278,6 +1441,7 @@ export function createPico8Adapter(arg1, arg2) {
     resetSameRom(rawOpts) {
       const { preserveCartData = true } = rawOpts !== null && typeof rawOpts === "object" ? rawOpts : {};
       if (!pinnedBytes) return { ok: false, code: "not_loaded", reason: "no cartridge pinned to reset" };
+      varCacheGen += 1;
       return loadInternal(pinnedBytes, { preserveCartData, cartId: loadedCartId });
     },
     eject() {
@@ -1291,6 +1455,8 @@ export function createPico8Adapter(arg1, arg2) {
       frameDirty = false;
       fuelUsed = 0;
       lastErrorCode = null;
+      varCacheGen += 1;
+      cachedVars = null;
     },
     snapshot() {
       if (!loaded || !core || !loadedSha256) {
@@ -1346,6 +1512,7 @@ export function createPico8Adapter(arg1, arg2) {
       paused = envelope.payload.paused;
       frameDirty = ex.pico8_get_frame_dirty() !== 0;
       lastErrorCode = null;
+      varCacheGen += 1;
       return { ok: true };
     },
     getDiagnostics() {
@@ -1388,6 +1555,37 @@ export function createPico8Adapter(arg1, arg2) {
     },
     getAudioEvents: readAudioEventsFromCore,
     getTraceEntries: readTraceEntriesFromCore,
+    getVariables() {
+      if (!loaded || !core) return EMPTY_FROZEN_VARS;
+      if (cachedVars && cachedVarsGen === varCacheGen) return cachedVars;
+      try {
+        const ex = core.exports;
+        const len = ex.pico8_save_state();
+        if (len === 0) return EMPTY_FROZEN_VARS;
+        const bin = new Uint8Array(core.memory.buffer, ex.pico8_get_state_ptr(), len);
+        cachedVars = extractPic8Variables(bin);
+        cachedVarsGen = varCacheGen;
+        return cachedVars;
+      } catch {
+        return EMPTY_FROZEN_VARS;
+      }
+    },
+    readVariable(path) {
+      if (!loaded || !core) return undefined;
+      if (!cachedVars || cachedVarsGen !== varCacheGen) {
+        try {
+          const ex = core.exports;
+          const len = ex.pico8_save_state();
+          if (len === 0) return undefined;
+          const bin = new Uint8Array(core.memory.buffer, ex.pico8_get_state_ptr(), len);
+          cachedVars = extractPic8Variables(bin);
+          cachedVarsGen = varCacheGen;
+        } catch {
+          return undefined;
+        }
+      }
+      return lookupVariablePath(cachedVars, path);
+    },
     getDebugState() {
       if (!loaded || !core) {
         return { pc: 0, registers: {}, flags: {}, cycleCount: 0, frameCount: 0, memorySize: 0, vramSize: FB_PIXELS, regions: [] };

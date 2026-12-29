@@ -356,8 +356,8 @@ test("oracle: storeResponse publishes cartridges, hydrates launch URLs across al
   assert.equal(discChip8.kind, "cartridge");
   assert.equal(discChip8.systemId, "chip8");
   assert.equal(discChip8.launch, expectedLaunch);
-  assert.equal(discChip8.leaderboardSupport.eligible, false);
-  assert.equal(discChip8.leaderboardSupport.reason, "cartridge");
+  assert.equal(discChip8.leaderboardSupport.eligible, true);
+  assert.equal(discChip8.leaderboardSupport.reason, null);
 
   // 8. Private paged GET /try/store/api?page=1
   const pageRes = await storeResponse(getReq("/try/store/api?page=1&q=Brick"), db, actor, null, null, { privatePages: true });
