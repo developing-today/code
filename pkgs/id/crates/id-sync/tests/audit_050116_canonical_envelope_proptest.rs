@@ -90,7 +90,7 @@ proptest! {
 
         let mut bad = encoded;
         bad.extend_from_slice(&trailing);
-        prop_assert!(matches!(ReplyRouteV1::decode(&bad), Err(EnvelopeError::Malformed(_))));
+        prop_assert!(matches!(ReplyRouteV1::decode(&bad), Err(EnvelopeError::Malformed(_))), "expected Err");
     }
 
     #[test]
@@ -104,13 +104,13 @@ proptest! {
         prop_assert!(matches!(
             check_carrier_floor(&adapter, 3, false),
             Err(EnvelopeError::CarrierDowngrade { tier: 2, required: 3, .. })
-        ));
+        ), "expected Err(EnvelopeError::ReplyRoute)");
         prop_assert_eq!(check_carrier_floor(&adapter, 3, true).expect("encrypted floor 3"), 3);
 
         prop_assert!(matches!(
             check_carrier_floor(&unknown, 0, true),
             Err(EnvelopeError::UnknownCarrier(_))
-        ));
+        ), "expected Err(EnvelopeError::UnknownCarrier)");
     }
 
     #[test]
@@ -134,7 +134,7 @@ proptest! {
         prop_assert!(matches!(
             chain.delegate(&mid_key, leaf_key.verifying_key().to_bytes(), root_scope[..1].to_vec(), root_exp),
             Err(EnvelopeError::Chain(_))
-        ));
+        ), "expected Err(EnvelopeError::Chain)");
 
         let sub_scope = root_scope[..1].to_vec();
         let sub_exp = root_exp - 100;
@@ -150,7 +150,7 @@ proptest! {
         widened
             .delegate(&mid_key, leaf_key.verifying_key().to_bytes(), root_scope, sub_exp)
             .expect("sign widened link");
-        prop_assert!(matches!(widened.verify(), Err(EnvelopeError::Chain(_))));
+        prop_assert!(matches!(widened.verify(), Err(EnvelopeError::Chain(_))), "expected Err");
     }
 
     #[test]
@@ -245,11 +245,11 @@ proptest! {
         prop_assert!(matches!(
             env.to_frame(base_frame.clone(), None),
             Err(EnvelopeError::ReplyRoute(_))
-        ));
+        ), "expected None");
 
         let frame_bytes = env.to_frame(base_frame, Some(&route)).expect("to_frame");
         let (opened_env, opened_route) = open_frame(&frame_bytes).expect("open_frame");
-        prop_assert_eq!(opened_env, env);
+        prop_assert_eq!(&opened_env, &env);
         prop_assert_eq!(opened_route, Some(route));
 
         let mut stripped = FrameV1::decode(&frame_bytes).expect("decode frame");
@@ -257,7 +257,7 @@ proptest! {
         prop_assert!(matches!(
             bind_reply_route(&opened_env, &stripped),
             Err(EnvelopeError::ReplyRoute(_))
-        ));
+        ), "expected Err(EnvelopeError::ReplyRoute)");
     }
 
     #[test]

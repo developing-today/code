@@ -294,7 +294,7 @@ proptest! {
         prop_assert!(outcome.is_stopped());
         prop_assert!(outcome.local_not_found);
         prop_assert_eq!(outcome.stopped, Some(StopReason::Deadline));
-        prop_assert_eq!(outcome.failed_at, vec![first]);
+        prop_assert_eq!(&outcome.failed_at, &vec![first]);
         prop_assert_eq!(outcome.pending, None);
         prop_assert_eq!(outcome.not_asked.len(), peer_count - 1);
         prop_assert_eq!(search.remaining_remotes(), peer_count - 1);

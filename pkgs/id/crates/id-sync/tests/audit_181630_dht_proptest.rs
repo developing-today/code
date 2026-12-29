@@ -28,7 +28,7 @@ proptest! {
         let policy = DhtPolicy::from_worlds(worlds);
 
         if expected_set.is_empty() {
-            prop_assert_eq!(policy, DhtPolicy::Off);
+            prop_assert_eq!(&policy, &DhtPolicy::Off);
             prop_assert!(policy.is_off());
             prop_assert!(!policy.is_on());
             prop_assert!(!policy.is_server_wide());

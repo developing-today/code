@@ -90,7 +90,7 @@ proptest! {
         prop_assert!(coord.is_empty());
 
         let first = coord.observe(req_a, resv_a, expires_at, now);
-        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: resv_a });
+        prop_assert_eq!(first.clone(), ShortCircuit::NewWork { reservation: resv_a });
         prop_assert!(first.requires_execution());
         prop_assert!(!first.is_short_circuited());
         prop_assert_eq!(coord.in_flight_count(), 1);
@@ -104,7 +104,7 @@ proptest! {
         // Duplicate attaches to original reservation, never minting a fresh one.
         let attached = coord.observe(req_a, resv_other, expires_at, now);
         prop_assert_eq!(
-            attached,
+            attached.clone(),
             ShortCircuit::Attached {
                 reservation: resv_a,
                 attachments: 1,

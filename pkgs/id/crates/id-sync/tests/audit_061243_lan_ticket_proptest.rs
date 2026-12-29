@@ -122,7 +122,7 @@ proptest! {
         prop_assert_eq!(&canonical, &ticket.canonical_signing_bytes());
 
         let parsed_ep = ticket.verify(Some(expected_expiry - 1)).expect("verify live");
-        prop_assert_eq!(parsed_ep.to_string(), ticket.endpoint_ticket);
+        prop_assert_eq!(parsed_ep.to_string(), ticket.endpoint_ticket.clone());
 
         let uri = ticket.to_uri().expect("encode uri");
         prop_assert!(uri.starts_with(SHAPE2_TICKET_URI_PREFIX));
@@ -234,7 +234,7 @@ proptest! {
         prop_assert!(matches!(
             Shape2Ticket::from_uri(&bad_payload_uri, None),
             Err(LanTicketError::DecodeError(_))
-        ));
+        ), "expected None");
 
         let empty_world = make_payload(
             9,
@@ -252,7 +252,7 @@ proptest! {
         prop_assert!(matches!(
             Shape2Ticket::sign(empty_world, &key_a),
             Err(LanTicketError::EmptyField { field: "world_id" })
-        ));
+        ), "expected Err(LanTicketError::EmptyField)");
 
         let insecure_relay = make_payload(
             9,
@@ -270,7 +270,7 @@ proptest! {
         prop_assert!(matches!(
             Shape2Ticket::sign(insecure_relay, &key_a),
             Err(LanTicketError::InvalidRelayUrl(_))
-        ));
+        ), "expected Err(LanTicketError::InvalidRelayUrl)");
     }
 
     #[test]

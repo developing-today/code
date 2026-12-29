@@ -101,7 +101,7 @@ proptest! {
             prop_assert!(matches!(
                 rec_before.status,
                 RecordStatus::Flagged { cause: AffectCause::AdmittedBeforeRevocation, .. }
-            ));
+            ), "expected RecordStatus::Flagged");
             prop_assert!(rec_before.status.is_releasable());
             prop_assert_eq!(rec_before.status.historical_validity(), HistoricalValidity::Indeterminate);
         } else {
@@ -112,7 +112,7 @@ proptest! {
             prop_assert!(matches!(
                 rec_under.status,
                 RecordStatus::Quarantined { cause: AffectCause::AdmittedUnderRevocation, .. }
-            ));
+            ), "expected RecordStatus::Quarantined");
             prop_assert!(!rec_under.status.is_releasable());
             prop_assert_eq!(rec_under.status.historical_validity(), HistoricalValidity::Indeterminate);
         } else {

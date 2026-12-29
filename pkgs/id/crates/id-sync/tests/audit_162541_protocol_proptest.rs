@@ -52,18 +52,20 @@ proptest! {
             RankedFind::new(&query, prefer_name, Some(FindWindow::Last(k)), &[])
                 .map_err(|err| TestCaseError::fail(format!("RankedFind(Last) failed: {err}")))?;
 
-        for tag in &tags {
+        // TagInfo is not Clone; rebuild each tag deterministically per push.
+        for (i, n) in names.iter().enumerate() {
+            let seed = (i as u8).wrapping_add(1);
             f_all
-                .push(tag.clone())
+                .push(make_tag(n, seed))
                 .map_err(|err| TestCaseError::fail(format!("push(all) failed: {err}")))?;
             f_count
-                .push(tag.clone())
+                .push(make_tag(n, seed))
                 .map_err(|err| TestCaseError::fail(format!("push(count) failed: {err}")))?;
             f_first
-                .push(tag.clone())
+                .push(make_tag(n, seed))
                 .map_err(|err| TestCaseError::fail(format!("push(first) failed: {err}")))?;
             f_last
-                .push(tag.clone())
+                .push(make_tag(n, seed))
                 .map_err(|err| TestCaseError::fail(format!("push(last) failed: {err}")))?;
         }
 

@@ -62,7 +62,7 @@ proptest! {
         }
 
         let comp = front.complete(&key, Fetched::Found { value: val, ttl_ms }, t0);
-        prop_assert_eq!(comp.answer, Answer::Found(val));
+        prop_assert_eq!(&comp.answer, &Answer::Found(val));
         prop_assert_eq!(comp.waiters, expected_waiters);
         prop_assert!(is_current(&comp.answer));
         prop_assert_eq!(front.in_flight(), 0);
@@ -86,7 +86,7 @@ proptest! {
             match offline_within.answer {
                 Answer::Offline(off) => {
                     prop_assert_eq!(off.value, val);
-                    prop_assert!(matches!(off.staleness, Staleness::WithinLease { .. }));
+                    prop_assert!(matches!(off.staleness, Staleness::WithinLease { .. }), "expected Staleness::WithinLease");
                 }
                 other => {
                     return Err(TestCaseError::fail(format!(
@@ -103,7 +103,7 @@ proptest! {
         match offline_expired.answer {
             Answer::Offline(off) => {
                 prop_assert_eq!(off.value, val);
-                prop_assert!(matches!(off.staleness, Staleness::Expired { .. }));
+                prop_assert!(matches!(off.staleness, Staleness::Stale { .. }), "expected Staleness::Stale");
             }
             other => {
                 return Err(TestCaseError::fail(format!(
@@ -138,7 +138,7 @@ proptest! {
             },
             base_ms,
         );
-        prop_assert_eq!(c_nf.answer, Answer::NotFound);
+        prop_assert_eq!(&c_nf.answer, &Answer::NotFound);
         prop_assert!(is_current(&c_nf.answer));
         prop_assert_eq!(front.lookup(&missing_key, base_ms + 500), Lookup::Absent);
 
@@ -149,7 +149,7 @@ proptest! {
             Lookup::Fetch { serve: None }
         );
         let c_unk = front.complete(&missing_key, Fetched::Unavailable, after_neg);
-        prop_assert_eq!(c_unk.answer, Answer::Unknown);
+        prop_assert_eq!(&c_unk.answer, &Answer::Unknown);
         prop_assert!(!is_current(&c_unk.answer));
 
         // Capacity cap invariant across distinct verified bindings.

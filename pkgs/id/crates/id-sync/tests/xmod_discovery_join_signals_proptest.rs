@@ -8,8 +8,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
+use id_caps::declaration::ProviderIdentity;
 use id_caps::world_facts::{
-    FACTS_HASH_ALGORITHM, PersistencePolicy, ProviderIdentity, SignedWorldFacts,
+    FACTS_HASH_ALGORITHM, PersistencePolicy, SignedWorldFacts,
     WORLD_FACTS_FORMAT_VERSION, WorldFacts,
 };
 use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
@@ -120,7 +121,7 @@ proptest! {
         prop_assert_eq!(resolution.announcement, newer);
         prop_assert_eq!(resolution.layer, Layer::Registry(list_b.list.registry_key));
         prop_assert!(resolution.considered.iter().any(|(_, o)| matches!(o, Outcome::Chosen)));
-        prop_assert!(resolution.considered.iter().any(|(_, o)| matches!(o, Outcome::Superseded { seq } if *seq == seq_low)));
+        prop_assert!(resolution.considered.iter().any(|(_, o)| matches!(o, Outcome::Superseded { seq } if *seq == seq_low)), "expected the asserted condition to hold");
 
         // SignalLists must see both curators for the world.
         let lists = [list_a, list_b];
@@ -165,7 +166,7 @@ proptest! {
         let signals = SignalLists::verified(&lists).unwrap();
         let history = signals.history(&world_id);
         prop_assert_eq!(history.len(), 1);
-        prop_assert!(matches!(history[0].current(), Some(HistoryState::Delisted { .. })));
+        prop_assert!(matches!(history[0].current(), Some(HistoryState::Delisted { .. })), "expected Some");
     }
 
     #[test]
@@ -190,7 +191,7 @@ proptest! {
         );
         let mismatch = facts_state(&ann.announcement, Some(&facts_b));
         prop_assert!(!mismatch.is_verified());
-        prop_assert!(matches!(mismatch, FactsState::Mismatched(_)));
+        prop_assert!(matches!(mismatch, FactsState::Mismatched(_)), "expected FactsState::Mismatched");
         prop_assert_eq!(mismatch.disclosure(), FACTS_MISMATCH_DISCLOSURE);
 
         let relay_url = format!("https://{relay_host}.example.com");

@@ -9,8 +9,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
+use id_caps::declaration::ProviderIdentity;
 use id_caps::world_facts::{
-    FACTS_HASH_ALGORITHM, PersistencePolicy, ProviderIdentity, SignedWorldFacts,
+    FACTS_HASH_ALGORITHM, PersistencePolicy, SignedWorldFacts,
     WORLD_FACTS_FORMAT_VERSION, WorldFacts,
 };
 use id_sync::announcement::{Announcement, Occupancy, Subject, Visibility};
@@ -87,7 +88,7 @@ proptest! {
 
         // Relay payload round-trip + signature verification.
         let decoded_item = PkarrItem::from_relay_payload(&payload).unwrap();
-        prop_assert_eq!(decoded_item, item);
+        prop_assert_eq!(decoded_item.clone(), item);
         decoded_item.verify(&world_id).unwrap();
 
         // Full announcement + facts resolution.
@@ -110,7 +111,7 @@ proptest! {
 
         // Discovery join facts_state must verify cleanly.
         let state = facts_state(&signed_ann.announcement, Some(&resolved_facts));
-        prop_assert!(matches!(state, FactsState::Verified(_)));
+        prop_assert!(matches!(state, FactsState::Verified(_)), "expected FactsState::Verified");
     }
 
     #[test]

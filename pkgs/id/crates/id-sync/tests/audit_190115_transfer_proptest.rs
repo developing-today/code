@@ -64,7 +64,7 @@ proptest! {
         prop_assert_eq!(cloned.outcome(), receipt.outcome());
         prop_assert_eq!(cloned.pushed_bytes(), receipt.pushed_bytes());
         prop_assert_eq!(cloned.is_renamed(), receipt.is_renamed());
-        prop_assert!(!format!("{receipt:?}").is_empty());
+        prop_assert!(!format!("{receipt:?}").is_empty(), "expected the asserted condition to hold");
     }
 }
 

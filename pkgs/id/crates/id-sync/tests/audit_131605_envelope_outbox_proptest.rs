@@ -113,7 +113,7 @@ proptest! {
         prop_assert!(outbox.enqueue_artifact(&target, art).is_ok());
 
         for attempt in 1..MAX_ATTEMPTS {
-            prop_assert!(outbox.record(&key, now, Outcome::Retry(format!("err-{attempt}"))).is_ok());
+            prop_assert!(outbox.record(&key, now, Outcome::Retry(format!("err-{attempt}"))).is_ok(), "expected the asserted condition to hold");
             let Some(entry) = outbox.entry(&key) else {
                 prop_assert!(false, "entry missing during retries");
                 return Ok(());

@@ -253,7 +253,7 @@ proptest! {
         let cloned = admissions.clone();
         prop_assert_eq!(&cloned, &admissions);
         prop_assert_eq!(cloned.admitted.len(), admitted.len());
-        prop_assert!(format!("{admissions:?}").contains(&initiator));
+        prop_assert!(format!("{admissions:?}").contains(&initiator), "expected the asserted condition to hold");
 
         let shifted = SessionAdmissions {
             initiator,

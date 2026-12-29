@@ -193,10 +193,7 @@ proptest! {
         prop_assert_eq!(verified.scope, scope);
 
         let err = SuiteRegistry::with_allowlist(&[]).verify(&bytes, &pk);
-        prop_assert_eq!(
-            err,
-            Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1))
-        );
+        prop_assert_eq!(&err, &Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1)));
         if let Err(e) = err {
             prop_assert!(e.is_policy_rejection());
             prop_assert_eq!(e.label(), "disallowed_suite");
@@ -232,7 +229,7 @@ proptest! {
         let unknown_bytes = encode_canonical(&canonical_map(unknown_entries))
             .map_err(|e| TestCaseError::fail(format!("{e}")))?;
         let res_unknown = SuiteRegistry::v1().verify(&unknown_bytes, &pk);
-        prop_assert_eq!(res_unknown, Err(SuiteError::UnknownSuite(bad_suite)));
+        prop_assert_eq!(&res_unknown, &Err(SuiteError::UnknownSuite(bad_suite)));
         if let Err(e) = res_unknown {
             prop_assert!(e.is_policy_rejection());
             prop_assert_eq!(e.label(), "unknown_suite");
@@ -258,7 +255,7 @@ proptest! {
         let bad_len_bytes = encode_canonical(&canonical_map(bad_len_entries))
             .map_err(|e| TestCaseError::fail(format!("{e}")))?;
         let res_len = SuiteRegistry::v1().verify(&bad_len_bytes, &pk);
-        prop_assert_eq!(res_len, Err(SuiteError::BadSignatureLength(bad_sig_len)));
+        prop_assert_eq!(&res_len, &Err(SuiteError::BadSignatureLength(bad_sig_len)));
         if let Err(e) = res_len {
             prop_assert!(!e.is_policy_rejection());
             prop_assert_eq!(e.label(), "bad_signature_length");
@@ -289,7 +286,7 @@ proptest! {
         let pk_b = SigningKey::from_bytes(&seed_b).verifying_key().to_bytes();
 
         let wrong_key = SuiteRegistry::v1().verify(&bytes, &pk_b);
-        prop_assert_eq!(wrong_key, Err(SuiteError::InvalidSignature));
+        prop_assert_eq!(&wrong_key, &Err(SuiteError::InvalidSignature));
         if let Err(e) = wrong_key {
             prop_assert!(!e.is_policy_rejection());
             prop_assert_eq!(e.label(), "invalid_signature");

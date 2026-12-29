@@ -34,7 +34,7 @@ proptest! {
         let mut config = ClientDiscoveryConfig::fresh_self_host();
         prop_assert!(config.is_invite_only());
         prop_assert_eq!(config.subscription_count(), 0);
-        prop_assert_eq!(config, ClientDiscoveryConfig::default());
+        prop_assert_eq!(&config, &ClientDiscoveryConfig::default());
 
         let mut expected: Vec<[u8; 32]> = Vec::new();
         for b in raw_keys {
@@ -81,7 +81,7 @@ proptest! {
         let configured = base
             .with_relay_required(relay_required)
             .with_facts_required(facts_required);
-        prop_assert_eq!(configured.subscribed_registries, vec![curated]);
+        prop_assert_eq!(&configured.subscribed_registries, &vec![curated]);
         prop_assert_eq!(configured.relay_required, relay_required);
         prop_assert_eq!(configured.facts_required, facts_required);
         prop_assert_eq!(

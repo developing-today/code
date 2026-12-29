@@ -130,7 +130,7 @@ proptest! {
             prop_assert!(matches!(
                 verify(&empty_reg, receipt, valid_from),
                 Err(ReceiptError::Binding(_))
-            ));
+            ), "expected Err(ReceiptError::Binding)");
         }
 
         prop_assert_eq!(check_presence(&r_vp.body, &payload), Ok(()));
@@ -166,7 +166,7 @@ proptest! {
             observed_at: issued_at,
             location: "disk://local".to_owned(),
         })
-        .admits_content());
+        .admits_content(), "expected the asserted condition to hold");
 
         let mut ledger = ReceiptLedger::new();
         prop_assert!(ledger.is_empty());

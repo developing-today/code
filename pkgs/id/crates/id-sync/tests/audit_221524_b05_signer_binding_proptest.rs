@@ -54,14 +54,11 @@ proptest! {
 
         // Binding an already-bound key to a different identity must fail closed.
         let conflict = reg.bind(&id_b, key1);
-        prop_assert_eq!(
-            conflict,
-            Err(BindingError::IdentityMismatch {
+        prop_assert_eq!(&conflict, &Err(BindingError::IdentityMismatch {
                 claimed: id_b.clone(),
                 bound_to: id_a.clone(),
                 key_fingerprint: key_fingerprint(&key1),
-            })
-        );
+            }));
         if let Err(e) = conflict {
             prop_assert!(e.is_identity_failure());
             prop_assert_eq!(e.label(), "identity_mismatch");
@@ -103,12 +100,9 @@ proptest! {
         // Empty registry rejects with UnboundKey even for a valid signature.
         let mut reg = BindingRegistry::new();
         let unbound = verify_bound_signature(&reg, &id_a, &pk, &preimage, &sig);
-        prop_assert_eq!(
-            unbound,
-            Err(BindingError::UnboundKey {
+        prop_assert_eq!(&unbound, &Err(BindingError::UnboundKey {
                 key_fingerprint: key_fingerprint(&pk),
-            })
-        );
+            }));
         if let Err(e) = unbound {
             prop_assert!(e.is_identity_failure());
             prop_assert_eq!(e.label(), "unbound_key");
@@ -136,7 +130,7 @@ proptest! {
         let mut bad_sig = sig;
         bad_sig[corrupt_idx] ^= 0x01;
         let bad = verify_bound_signature(&reg, &id_a, &pk, &preimage, &bad_sig);
-        prop_assert_eq!(bad, Err(BindingError::BadSignature));
+        prop_assert_eq!(&bad, &Err(BindingError::BadSignature));
         if let Err(e) = bad {
             prop_assert!(!e.is_identity_failure());
             prop_assert_eq!(e.label(), "bad_signature");

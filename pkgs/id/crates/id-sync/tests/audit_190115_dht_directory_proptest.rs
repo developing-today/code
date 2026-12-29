@@ -29,13 +29,13 @@ proptest! {
         prop_assert!(validate(&valid).is_ok());
 
         prop_assert!(validate(&name).is_err());
-        prop_assert!(validate(&format!("{kind}:")).is_err());
-        prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err());
-        prop_assert!(validate(&format!("{kind}:{}", "a".repeat(65))).is_err());
-        prop_assert!(validate(&format!("{kind}:Upper_{name}")).is_err());
-        prop_assert!(validate(&format!("{kind}:{name}/sub")).is_err());
-        prop_assert!(validate(&format!("{kind}:{name} extra")).is_err());
-        prop_assert!(validate(&format!("{kind}:*")).is_err());
+        prop_assert!(validate(&format!("{kind}:")).is_err(), "expected the asserted condition to hold");
+        prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err(), "expected the asserted condition to hold");
+        prop_assert!(validate(&format!("{kind}:{}", "a".repeat(65))).is_err(), "expected the asserted condition to hold");
+        prop_assert!(validate(&format!("{kind}:Upper_{name}")).is_err(), "expected the asserted condition to hold");
+        prop_assert!(validate(&format!("{kind}:{name}/sub")).is_err(), "expected the asserted condition to hold");
+        prop_assert!(validate(&format!("{kind}:{name} extra")).is_err(), "expected the asserted condition to hold");
+        prop_assert!(validate(&format!("{kind}:*")).is_err(), "expected the asserted condition to hold");
     }
 
     /// `Directory::new` accepts 1..=32 valid selectors, rejects empty lists,

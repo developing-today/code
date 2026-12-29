@@ -13,8 +13,9 @@ use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
     Admission, AdmissionError, Admitted, AudienceV1, BodyKindV1, CanonicalEnvelopeV1,
     CapabilityChainV1, ENV_VERSION, EnvelopeError, EnvelopeFieldsV1, JournalLinkV1, PayloadV1,
-    ReplyRouteV1, bind_reply_route, check_reply_route_floor,
+    EXT_REPLY_ROUTE, ReplyRouteV1, bind_reply_route, check_reply_route_floor,
 };
+use id_sync::wire_frame::{FrameV1, SCHEMA_MAJOR};
 
 fn signing_key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
@@ -345,18 +346,42 @@ fn offline_replay_reply_route_binding_and_unknown_carrier_floor_fail_closed() {
     committed_fields.reply_route_hash = Some(route_hash);
     let committed_env = committed_fields.sign(&issuer).unwrap();
 
-    assert_eq!(
-        bind_reply_route(&committed_env, Some(&route_bytes)).unwrap(),
-        Some(route)
-    );
+    // bind_reply_route now takes the carrying frame: the route travels as
+    // the frame's EXT_REPLY_ROUTE extension, checked against the commitment.
+    let base_frame = FrameV1 {
+        major: SCHEMA_MAJOR,
+        minor: 0,
+        kind: 0,
+        flags: 0,
+        sender: issuer.verifying_key().to_bytes(),
+        recipient: None,
+        stream_id: 1,
+        sequence: 1,
+        timestamp_ms: 1000,
+        extensions: Vec::new(),
+        payload: Vec::new(),
+    };
+    let frame_bytes = committed_env
+        .to_frame(base_frame.clone(), Some(&route))
+        .unwrap();
+    let frame = FrameV1::decode(&frame_bytes).unwrap();
+    assert_eq!(bind_reply_route(&committed_env, &frame).unwrap(), Some(route));
+
+    let mut stripped = FrameV1::decode(&frame_bytes).unwrap();
+    stripped.extensions.retain(|(k, _)| *k != EXT_REPLY_ROUTE);
     assert!(matches!(
-        bind_reply_route(&committed_env, None),
+        bind_reply_route(&committed_env, &stripped),
         Err(EnvelopeError::ReplyRoute(_))
     ));
-    let mut mutated_route = route_bytes.clone();
-    mutated_route[0] ^= 0x01;
+
+    let mut mutated = FrameV1::decode(&frame_bytes).unwrap();
+    for (k, v) in &mut mutated.extensions {
+        if *k == EXT_REPLY_ROUTE {
+            v[0] ^= 0x01;
+        }
+    }
     assert!(matches!(
-        bind_reply_route(&committed_env, Some(&mutated_route)),
+        bind_reply_route(&committed_env, &mutated),
         Err(EnvelopeError::ReplyRoute(_))
     ));
 
@@ -364,8 +389,11 @@ fn offline_replay_reply_route_binding_and_unknown_carrier_floor_fail_closed() {
     let uncommitted_env = make_fields(&issuer, chain, [0x31; 16], 2, None, b"req2".to_vec())
         .sign(&issuer)
         .unwrap();
+    let plain_bytes = uncommitted_env.to_frame(base_frame, None).unwrap();
+    let mut injected = FrameV1::decode(&plain_bytes).unwrap();
+    injected.extensions.push((EXT_REPLY_ROUTE, route_bytes));
     assert!(matches!(
-        bind_reply_route(&uncommitted_env, Some(&route_bytes)),
+        bind_reply_route(&uncommitted_env, &injected),
         Err(EnvelopeError::ReplyRoute(_))
     ));
 }

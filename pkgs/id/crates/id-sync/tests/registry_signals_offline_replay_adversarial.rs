@@ -90,8 +90,8 @@ fn offline_replay_verified_rejects_tampered_signature_and_same_seq_equivocation(
     assert!(format!("{equiv_err:#}").contains("two different lists at seq 1"));
 
     // 3. Same-state republication at same seq deduplicates idempotently to latest published_at.
-    let verified =
-        SignalLists::verified(&[snap1_repub, snap1]).expect("same-state republish accepted");
+    let snap1_pair = [snap1_repub, snap1];
+    let verified = SignalLists::verified(&snap1_pair).expect("same-state republish accepted");
     let curators = verified.curators(&world_id(), NOW);
     assert_eq!(curators.len(), 1);
     assert_eq!(curators[0].published_at, NOW - 120);

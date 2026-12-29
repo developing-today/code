@@ -8,7 +8,7 @@
 //! (Refs #12279, Refs #12232).
 
 use ed25519_dalek::SigningKey;
-use id_core::graph::record::{GraphRecord, SignedRecord};
+use id_core::graph::record::{GraphRecord, OpenedRecord};
 use id_core::graph::term::{Term, Triple};
 use id_core::signed_envelope::LogicalGraphId;
 use id_sync::federation::record_join::{JoinRefusal, check_join, is_joined_record};
@@ -16,7 +16,7 @@ use id_sync::federation::record_join::{JoinRefusal, check_join, is_joined_record
 const GRAPH_A: [u8; 32] = [0x11; 32];
 const GRAPH_B: [u8; 32] = [0x22; 32];
 
-fn make_signed(key_bytes: [u8; 32], graph: [u8; 32]) -> Result<(SigningKey, SignedRecord, Vec<u8>), String> {
+fn make_signed(key_bytes: [u8; 32], graph: [u8; 32]) -> Result<(SigningKey, OpenedRecord, Vec<u8>), String> {
     let key = SigningKey::from_bytes(&key_bytes);
     let record = GraphRecord::new(
         LogicalGraphId::new(graph),

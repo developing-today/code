@@ -46,7 +46,9 @@ fn serve_page_reconstructs_full_snapshot_across_resumes_and_oversized_objects(
             owner_tuned_limits: None,
             now_ms: 1_000 + u64::from(pages) * 10,
         };
-        let page = serving.serve_page(&ctx, &snapshot, cursor)?;
+        let page = serving
+            .serve_page(&ctx, &snapshot, cursor)
+            .map_err(|e| format!("serve_page refused: {e:?}"))?;
         pages += 1;
         for obj in page.objects {
             collected.push(obj.clone());
@@ -79,7 +81,9 @@ fn serve_page_reconstructs_full_snapshot_across_resumes_and_oversized_objects(
         owner_tuned_limits: None,
         now_ms: 2_000,
     };
-    let tail = serving.serve_page(&end_ctx, &snapshot, 999)?;
+    let tail = serving
+        .serve_page(&end_ctx, &snapshot, 999)
+        .map_err(|e| format!("serve_page refused: {e:?}"))?;
     assert!(tail.is_empty());
     assert!(tail.is_complete());
     assert!(!tail.is_capped());
