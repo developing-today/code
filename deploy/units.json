@@ -37,6 +37,8 @@
     "ci.worker-release": {
       "globs": [
         ".github/workflows/cf-worker-versions-release.yml",
+        ".github/workflows/id-nav-auto-release.yml",
+        ".github/workflows/pm-search-door-deploy.yml",
         ".github/scripts/cf-worker-version-release.sh",
         ".github/scripts/record-worker-deploy.sh"
       ],
@@ -1529,7 +1531,10 @@
         "infra/cargo-target-broker/**",
         "infra/queue-backup/**",
         "infra/fleet-paperwork/**",
-        "infra/tigerbeetle/**"
+        "infra/tigerbeetle/**",
+        "infra/opencode-drive-history/**",
+        "infra/opencode-drive-recovery/**",
+        "infra/restic-drive-archive/**"
       ],
       "excludes": ["infra/github-backup/worker/**", "infra/github-backup/rehost/worker/**"],
       "keep_ignored": [],
