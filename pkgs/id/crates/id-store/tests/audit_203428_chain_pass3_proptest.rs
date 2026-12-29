@@ -62,7 +62,7 @@ proptest! {
     #[test]
     fn prop_sign_decode_roundtrip_id_stability_and_tamper_rejection(
         key_seed in any::<[u8; 32]>(),
-        seq_num in 0u64..=10_000u64,
+        seq_num in 0u32..=10_000u32,
         kind in generic_kind_strategy(),
         has_group in any::<bool>(),
         after_len in 0usize..=MAX_AFTER,
@@ -105,7 +105,7 @@ proptest! {
         key_seed in any::<[u8; 32]>(),
         extra_kind_len in 1usize..=32usize,
         extra_after in 1usize..=8usize,
-        nonzero_seq in 1u64..=10_000u64,
+        nonzero_seq in 1u32..=10_000u32,
         salt in any::<u64>(),
     ) {
         let key = SigningKey::from_bytes(&key_seed);

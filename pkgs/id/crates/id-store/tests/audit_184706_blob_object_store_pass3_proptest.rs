@@ -16,6 +16,7 @@ use id_core::graph::blob_object::{
     DEFAULT_BAO_CHUNK_LOG, LogicalBlobId, OpenedBlobObject,
 };
 use id_core::signed_envelope::LogicalGraphId;
+use id_core::graph::version::HeadView;
 use id_store::blob_object_store::{BlobObjectStore, BlobObjectStoreError, PutOutcome};
 use proptest::prelude::*;
 
@@ -59,7 +60,7 @@ proptest! {
 
         prop_assert!(store.has_object(&signed.id).unwrap());
         prop_assert!(store.has_payload(&signed.blob.content_id).unwrap());
-        prop_assert_eq!(store.get_verified_bytes(&signed.id).unwrap(), Some(payload));
+        prop_assert_eq!(store.get_verified_bytes(&signed.blob.content_id).unwrap(), Some(payload));
         prop_assert_eq!(store.get_object(&signed.id).unwrap().unwrap().id, signed.id);
     }
 
@@ -94,7 +95,10 @@ proptest! {
 
         let logical_id = LogicalBlobId::new([logical; 32]);
         prop_assert_eq!(store.versions_of(&logical_id).unwrap().len(), 2);
-        prop_assert_eq!(store.heads_of(&logical_id).unwrap(), vec![v2.id]);
+        prop_assert_eq!(
+            store.heads_of(&logical_id, None).unwrap(),
+            HeadView::Single(id_core::graph::term::ObjectRef::Envelope(v2.id))
+        );
         prop_assert_eq!(store.succeeds_edges().unwrap().len(), 1);
     }
 
@@ -117,10 +121,11 @@ proptest! {
             store.pin_content(&signed.blob.content_id, "   "),
             Err(BlobObjectStoreError::InvalidPinReason)
         ));
+        let migration_reason = format!("migration:{reason}");
         prop_assert!(matches!(
-            store.pin_content(&signed.blob.content_id, &format!("migration:{reason}")),
+            store.pin_content(&signed.blob.content_id, &migration_reason),
             Err(BlobObjectStoreError::InvalidPinReason)
-        ));
+        ), "expected InvalidPinReason");
 
         let safe_reason = format!("audit-{reason}");
         store.pin_content(&signed.blob.content_id, &safe_reason).unwrap();
@@ -171,7 +176,7 @@ proptest! {
         prop_assert_eq!(store.list_objects().unwrap().len(), inserted.len());
         let reachable = store.reachable_content_ids().unwrap();
         for signed in &inserted {
-            prop_assert!(reachable.contains(&signed.blob.content_id));
+            prop_assert!(reachable.contains(signed.blob.content_id.digest()));
         }
     }
 }

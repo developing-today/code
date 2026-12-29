@@ -199,7 +199,19 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("checkpoint: {err:?}")))?;
         let restored = MigrationScheduler::resume(limits, &bytes)
             .map_err(|err| TestCaseError::fail(format!("resume: {err:?}")))?;
-        prop_assert_eq!(restored, sched);
+        // Checkpointing writes leased jobs as queued (scheduler.rs
+        // checkpoint doc), so the restored scheduler is not equal to the
+        // pre-checkpoint one when tick leased a job: it holds every job
+        // with nothing in flight, and its own checkpoint round-trips
+        // exactly (production test
+        // a_checkpoint_resumes_every_job_and_requeues_leased_ones).
+        let (rq, rl, rw, rp) = restored.counts();
+        prop_assert_eq!(rl, 0);
+        prop_assert_eq!(rq + rw + rp, count);
+        let restored_again = MigrationScheduler::resume(limits, &restored.checkpoint()
+            .map_err(|err| TestCaseError::fail(format!("checkpoint 2: {err:?}")))?)
+            .map_err(|err| TestCaseError::fail(format!("resume 2: {err:?}")))?;
+        prop_assert_eq!(restored_again, restored);
 
         if garbage != bytes {
             let bad = MigrationScheduler::resume(limits, &garbage);

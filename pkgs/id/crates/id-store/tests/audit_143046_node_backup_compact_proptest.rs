@@ -69,7 +69,7 @@ proptest! {
 
         let report = compact_redb_file(&db_path)
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
-        prop_assert_eq!(report.path, db_path);
+        prop_assert_eq!(&report.path, &db_path);
         prop_assert!(report.before_bytes > 0);
         prop_assert!(report.after_bytes > 0);
         prop_assert_eq!(

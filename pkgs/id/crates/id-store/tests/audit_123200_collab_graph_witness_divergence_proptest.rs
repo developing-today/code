@@ -2,7 +2,7 @@
 //! (`DocumentLog::verified_divergence`, common-base discovery, incomparable pin checks,
 //! owner/build/ceiling enforcement, and parent-order symmetry).
 
-use ed25519_dalek::SigningKey;
+use p2panda_core::SigningKey;
 use id_store::collab_graph::witness::NoteWitness;
 use id_store::collab_graph::{Descriptor, DocumentLog};
 use proptest::prelude::*;

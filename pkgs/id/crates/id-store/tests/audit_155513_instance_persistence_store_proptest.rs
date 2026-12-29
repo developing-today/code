@@ -58,7 +58,7 @@ proptest! {
                 epoch,
                 t0 + 1,
             );
-            prop_assert!(matches!(dup, Err(GamePersistenceStoreError::InstanceAlreadyExists(ref id)) if id == &inst));
+            prop_assert!(matches!(dup, Err(GamePersistenceStoreError::InstanceAlreadyExists(ref id)) if id == &inst), "expected InstanceAlreadyExists");
             rec
         };
 
@@ -89,7 +89,7 @@ proptest! {
         prop_assert!(matches!(
             zero,
             Err(GamePersistenceStoreError::Contract(GamePersistenceError::StaleWriteEpoch { .. }))
-        ));
+        ), "expected Contract");
 
         store
             .create_instance(
@@ -106,7 +106,7 @@ proptest! {
         prop_assert!(matches!(
             stale,
             Err(GamePersistenceStoreError::Contract(GamePersistenceError::StaleWriteEpoch { .. }))
-        ));
+        ), "expected Contract");
 
         let ok = store
             .put_autosave(&inst, 1, 1, epoch, &payload, false, 21, None)
@@ -168,7 +168,7 @@ proptest! {
         let reopened = GamePersistenceStore::open(&path)
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
         let res = reopened.get_blob_verified(&digest);
-        prop_assert!(matches!(res, Err(GamePersistenceStoreError::CorruptBlob { .. })));
+        prop_assert!(matches!(res, Err(GamePersistenceStoreError::CorruptBlob { .. })), "expected CorruptBlob");
     }
 
     #[test]

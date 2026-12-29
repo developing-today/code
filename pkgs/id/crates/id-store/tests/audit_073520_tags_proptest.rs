@@ -79,18 +79,21 @@ proptest! {
             parse_search_query("\"\""),
             Err(SearchQueryError::EmptyQuotedLiteral)
         );
+        let empty_component_query = format!("{tok}:\"\"");
+        let empty_key_query = format!("\"\":{tok}");
+        let unterminated_query = format!("\"{tok}");
         prop_assert!(matches!(
-            parse_search_query(&format!("{tok}:\"\"")),
+            parse_search_query(&empty_component_query),
             Err(SearchQueryError::EmptyQuotedComponent { .. })
-        ));
+        ), "expected EmptyQuotedComponent");
         prop_assert!(matches!(
-            parse_search_query(&format!("\"\":{tok}")),
+            parse_search_query(&empty_key_query),
             Err(SearchQueryError::EmptyQuotedComponent { .. })
-        ));
+        ), "expected EmptyQuotedComponent");
         prop_assert!(matches!(
-            parse_search_query(&format!("\"{tok}")),
+            parse_search_query(&unterminated_query),
             Err(SearchQueryError::UnterminatedQuote { .. })
-        ));
+        ), "expected UnterminatedQuote");
     }
 
     #[test]
@@ -118,7 +121,7 @@ proptest! {
         set_modified(&mut doc, &from);
         prop_assert!(get_modified_time(&doc, &from).is_some());
 
-        add_archive_tag(&mut doc, &from, &archive_name, &hash_hex);
+        add_archive_tag(&mut doc, &from, &archive_name, &hash_hex, "manual");
         let count_before = doc.tags.len();
 
         transfer_tags(&mut doc, &from, &to);
@@ -126,7 +129,8 @@ proptest! {
         prop_assert!(doc.tags.iter().all(|t| t.subject != from));
         prop_assert!(doc.tags.iter().any(|t| t.subject == to && t.key == key));
 
-        prop_assert!(is_internal_tag(&format!(".{from}")));
+        let dot_from = format!(".{from}");
+        prop_assert!(is_internal_tag(&dot_from));
         prop_assert!(!is_internal_tag(&from));
     }
 }

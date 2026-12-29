@@ -10,6 +10,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::graph::journal::JournalId;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_core::graph::journal_handover::HandoverId;
 use id_store::graph_journal_maintenance::{
     HandoverOutcome, JournalMaintenanceError, JournalPinReason, JournalRetentionPin,
@@ -69,7 +70,7 @@ proptest! {
         created_mono_ms in 0_u64..1_000_000_u64,
         reason in arb_pin_reason(),
     ) {
-        let journal_id = JournalId::from(journal_bytes);
+        let journal_id = JournalId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, journal_bytes));
         let valid_pin = JournalRetentionPin {
             journal_id,
             pin_id: valid_id.clone(),
@@ -131,7 +132,7 @@ proptest! {
         delta in 1_u64..1_000_000_u64,
         reason in arb_pin_reason(),
     ) {
-        let journal_id = JournalId::from(journal_bytes);
+        let journal_id = JournalId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, journal_bytes));
 
         let zero_seq = JournalRetentionPin {
             journal_id,
@@ -184,7 +185,7 @@ proptest! {
         now_mono_ms in 0_u64..25_000_000_u64,
         reason in arb_pin_reason(),
     ) {
-        let journal_id = JournalId::from(journal_bytes);
+        let journal_id = JournalId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, journal_bytes));
         let exp = created_mono_ms.saturating_add(ttl);
 
         let indefinite = JournalRetentionPin {
@@ -234,7 +235,7 @@ proptest! {
         pin_id in arb_valid_pin_id(),
         reason in arb_pin_reason(),
     ) {
-        let handover_id = HandoverId::from(id_bytes);
+        let handover_id = HandoverId::new(id_bytes);
         let applied = HandoverOutcome::Applied {
             handover_id,
             active_epoch: epoch,

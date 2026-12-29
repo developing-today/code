@@ -229,7 +229,7 @@ proptest! {
         let reopened = BlobObjectStore::open(&db_path)
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
         let res = BlobMigrationStore::new(&reopened).get_migration(&plan_id);
-        prop_assert!(matches!(res, Err(BlobMigrationStoreError::CorruptRecord { .. })));
+        prop_assert!(matches!(res, Err(BlobMigrationStoreError::CorruptRecord { .. })), "expected CorruptRecord");
     }
 
     #[test]
@@ -294,7 +294,7 @@ proptest! {
         let reopened = BlobObjectStore::open(&db_path)
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
         let res = BlobMigrationStore::new(&reopened).get_migration(&plan_id);
-        prop_assert!(matches!(res, Err(BlobMigrationStoreError::CorruptRecord { .. })));
+        prop_assert!(matches!(res, Err(BlobMigrationStoreError::CorruptRecord { .. })), "expected CorruptRecord");
     }
 
     #[test]
@@ -359,7 +359,7 @@ proptest! {
         let reopened = BlobObjectStore::open(&db_path)
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
         let res = BlobMigrationStore::new(&reopened).active_migration_pins();
-        prop_assert!(matches!(res, Err(BlobMigrationStoreError::CorruptRecord { .. })));
+        prop_assert!(matches!(res, Err(BlobMigrationStoreError::CorruptRecord { .. })), "expected CorruptRecord");
     }
 
     #[test]

@@ -20,8 +20,9 @@ use id_store::note_checkpoints::{
     CheckpointError, GroupRoles, NoteAccess, NoteCheckpoints, NoteGrant, NotePolicyRecord,
     NotePrincipal, NoteRole,
 };
-use id_store::notes::{AuthorKey, DocumentRef};
-use iroh_blobs::Hash;
+use id_core::waiting::AuthorKey;
+use id_store::documents::DocumentRef;
+use p2panda_core::Hash;
 use proptest::prelude::*;
 
 fn hash_from_u32(n: u32) -> Hash {

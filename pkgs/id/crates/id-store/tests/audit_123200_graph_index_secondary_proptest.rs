@@ -120,8 +120,8 @@ proptest! {
                     direction: ScanDirection::Asc,
                     include_retracted: false,
                 },
-                32,
                 None,
+                32,
             )
             .map_err(|err| TestCaseError::fail(format!("scan live asc: {err}")))?;
         prop_assert_eq!(live_asc.rows.len(), usize::try_from(count - 1).unwrap_or(0));
@@ -137,8 +137,8 @@ proptest! {
                     direction: ScanDirection::Desc,
                     include_retracted: true,
                 },
-                32,
                 None,
+                32,
             )
             .map_err(|err| TestCaseError::fail(format!("scan all desc: {err}")))?;
         prop_assert_eq!(all_desc.rows.len(), usize::try_from(count).unwrap_or(0));
@@ -168,17 +168,21 @@ proptest! {
 
         idx.retract(RetractionEntry::assertion(graph, key_a, ret_rec))
             .map_err(|err| TestCaseError::fail(format!("retract assertion: {err}")))?;
-        prop_assert!(idx.is_retracted(graph, key_a).map_err(|e| TestCaseError::fail(format!("{e}")))?);
-        prop_assert!(!idx.is_retracted(graph, key_b).map_err(|e| TestCaseError::fail(format!("{e}")))?);
-        prop_assert!(!idx.is_record_retracted(graph, rec1).map_err(|e| TestCaseError::fail(format!("{e}")))?);
+        let hoisted_1 = idx.is_retracted(graph, key_a).map_err(|e| TestCaseError::fail(format!("{e}")))?;
+        prop_assert!(hoisted_1);
+        let hoisted_2 = idx.is_retracted(graph, key_b).map_err(|e| TestCaseError::fail(format!("{e}")))?;
+        prop_assert!(!hoisted_2);
+        let hoisted_3 = idx.is_record_retracted(graph, rec1).map_err(|e| TestCaseError::fail(format!("{e}")))?;
+        prop_assert!(!hoisted_3);
 
         idx.retract(RetractionEntry::whole_record(graph, rec2, ret_rec))
             .map_err(|err| TestCaseError::fail(format!("retract whole: {err}")))?;
-        prop_assert!(idx.is_record_retracted(graph, rec2).map_err(|e| TestCaseError::fail(format!("{e}")))?);
-        prop_assert!(
-            idx.is_retracted(graph, AssertionKey { record: rec2, index: idx_b })
-                .map_err(|e| TestCaseError::fail(format!("{e}")))?
-        );
+        let hoisted_4 = idx.is_record_retracted(graph, rec2).map_err(|e| TestCaseError::fail(format!("{e}")))?;
+        prop_assert!(hoisted_4);
+        let hoisted_rec2 = idx
+            .is_retracted(graph, AssertionKey { record: rec2, index: idx_b })
+            .map_err(|e| TestCaseError::fail(format!("{e}")))?;
+        prop_assert!(hoisted_rec2);
     }
 
     #[test]
@@ -201,9 +205,9 @@ proptest! {
             direction: ScanDirection::Asc,
             include_retracted: false,
         };
-        prop_assert_eq!(idx.scan_author_seq(&q_ok, 0, None), Err(IndexError::LimitOutOfRange(0)));
+        prop_assert_eq!(idx.scan_author_seq(&q_ok, None, 0), Err(IndexError::LimitOutOfRange(0)));
         prop_assert_eq!(
-            idx.scan_author_seq(&q_ok, ROW_CEILING + 1, None),
+            idx.scan_author_seq(&q_ok, None, ROW_CEILING + 1),
             Err(IndexError::LimitOutOfRange(ROW_CEILING + 1))
         );
 
@@ -212,7 +216,7 @@ proptest! {
             seq_end: Some(start - delta),
             ..q_ok
         };
-        prop_assert_eq!(idx.scan_author_seq(&q_inv, 10, None), Err(IndexError::InvalidRange));
+        prop_assert_eq!(idx.scan_author_seq(&q_inv, None, 10), Err(IndexError::InvalidRange));
     }
 
     #[test]
@@ -239,15 +243,15 @@ proptest! {
         .map_err(|err| TestCaseError::fail(format!("rebuild: {err}")))?;
 
         let all = idx
-            .scan_retractions(&RetractionQuery { graph, filter: RetractionFilter::All }, 16, None)
+            .scan_retractions(&RetractionQuery { graph, filter: RetractionFilter::All }, None, 16)
             .map_err(|err| TestCaseError::fail(format!("all: {err}")))?;
         prop_assert_eq!(all.rows.len(), 2);
 
         let only_whole = idx
             .scan_retractions(
                 &RetractionQuery { graph, filter: RetractionFilter::WholeRecord(rec2) },
-                16,
                 None,
+                16,
             )
             .map_err(|err| TestCaseError::fail(format!("whole: {err}")))?;
         prop_assert_eq!(only_whole.rows.len(), 1);
@@ -256,8 +260,8 @@ proptest! {
         let only_assertion = idx
             .scan_retractions(
                 &RetractionQuery { graph, filter: RetractionFilter::Assertion(key1) },
-                16,
                 None,
+                16,
             )
             .map_err(|err| TestCaseError::fail(format!("assertion: {err}")))?;
         prop_assert_eq!(only_assertion.rows.len(), 1);

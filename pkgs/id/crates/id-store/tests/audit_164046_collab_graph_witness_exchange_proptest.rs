@@ -218,28 +218,31 @@ proptest! {
             owner: [key_byte.wrapping_add(1); 32],
             ..auth
         };
-        prop_assert!(local
+        let fork_rejected_1 = local
             .log
             .sync_fork_proof(&local.doc, &peer_proof, &wrong_owner, allow, |_, _, _| {
                 Ok(pm_doc(&right_text))
             })
-            .is_err());
+            .is_err();
+        prop_assert!(fork_rejected_1);
 
         // Denied predicate rejected.
-        prop_assert!(local
+        let fork_rejected_2 = local
             .log
             .sync_fork_proof(&local.doc, &peer_proof, &auth, |_| false, |_, _, _| {
                 Ok(pm_doc(&right_text))
             })
-            .is_err());
+            .is_err();
+        prop_assert!(fork_rejected_2);
 
         // Mismatched fold output rejected.
-        prop_assert!(local
+        let fork_rejected_3 = local
             .log
             .sync_fork_proof(&local.doc, &peer_proof, &auth, allow, |_, _, _| {
                 Ok(pm_doc("wrong-fold-output"))
             })
-            .is_err());
+            .is_err();
+        prop_assert!(fork_rejected_3);
 
         // Local head remains strictly on left_snap.
         prop_assert_eq!(local.log.latest(&local.doc, "private").unwrap().0.head, left_snap.head);
@@ -270,30 +273,33 @@ proptest! {
 
         // Truncated proof rejected.
         let trunc_len = proof.len().saturating_sub(cut);
-        prop_assert!(local
+        let fork_rejected_4 = local
             .log
             .sync_fork_proof(&local.doc, &proof[..trunc_len], &auth, allow, |_, _, _| {
                 Ok(pm_doc("zorig"))
             })
-            .is_err());
+            .is_err();
+        prop_assert!(fork_rejected_4);
 
         // Trailing space breaks canonical JSON byte equality.
         let mut noncanonical = proof;
         noncanonical.push(b' ');
-        prop_assert!(local
+        let fork_rejected_5 = local
             .log
             .sync_fork_proof(&local.doc, &noncanonical, &auth, allow, |_, _, _| {
                 Ok(pm_doc("zorig"))
             })
-            .is_err());
+            .is_err();
+        prop_assert!(fork_rejected_5);
 
         // Arbitrary garbage rejected.
-        prop_assert!(local
+        let fork_rejected_6 = local
             .log
             .sync_fork_proof(&local.doc, &garbage, &auth, allow, |_, _, _| {
                 Ok(pm_doc("zorig"))
             })
-            .is_err());
+            .is_err();
+        prop_assert!(fork_rejected_6);
     }
 
     /// Supplying a foreign doc ID or mismatched editor build fails closed.
@@ -318,12 +324,13 @@ proptest! {
         let proof = peer.log.fork_proof(&peer.doc, &right.head, &auth, allow).unwrap();
 
         if foreign_doc != local.doc {
-            prop_assert!(local
+            let fork_rejected_7 = local
                 .log
                 .sync_fork_proof(&foreign_doc, &proof, &auth, allow, |_, _, _| {
                     Ok(pm_doc("yorig"))
                 })
-                .is_err());
+                .is_err();
+            prop_assert!(fork_rejected_7);
         }
 
         let wrong_build = graph_id("f");
@@ -331,12 +338,13 @@ proptest! {
             build: &wrong_build,
             ..auth
         };
-        prop_assert!(local
+        let fork_rejected_8 = local
             .log
             .sync_fork_proof(&local.doc, &proof, &bad_build_auth, allow, |_, _, _| {
                 Ok(pm_doc("yorig"))
             })
-            .is_err());
+            .is_err();
+        prop_assert!(fork_rejected_8);
     }
 
     /// `AuthorCollision` and `ForkSync` preserve value equality, clone fidelity,
@@ -356,7 +364,8 @@ proptest! {
             received: received_op,
         };
         prop_assert_eq!(collision.clone(), collision);
-        prop_assert!(!format!("{collision:?}").is_empty());
+        let collision_debug = format!("{collision:?}");
+        prop_assert!(!collision_debug.is_empty());
 
         let single = ForkSync::Single {
             head: heads[0].clone(),

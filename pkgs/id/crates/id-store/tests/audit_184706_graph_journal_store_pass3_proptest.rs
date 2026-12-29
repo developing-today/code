@@ -97,7 +97,7 @@ proptest! {
             prop_assert_eq!(store.get_entry(&entry.id).unwrap().unwrap().id, entry.id);
         }
 
-        prop_assert!(store.verify_integrity().is_ok());
+        prop_assert!(store.verify_integrity(&genesis.id, CheckpointTrustPolicy::FullChainOnly).is_ok());
     }
 
     /// Replaying a linear `StrictChain` of `1..=5` entries via `open_journal`
@@ -125,7 +125,7 @@ proptest! {
         prop_assert!(matches!(
             replay.status,
             JournalStatus::Clean { head_seq, .. } if head_seq == expected_seq
-        ));
+        ), "expected Clean");
     }
 
     /// Entries signed by unauthorized keys never appear in `authorized_successors`

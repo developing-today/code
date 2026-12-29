@@ -165,7 +165,7 @@ proptest! {
 
         let decoded = read_snapshot(&exp_fwd.bytes).unwrap();
         assert_eq!(decoded.len(), rows.len());
-        let expected_gen = epoch.to_string();
+        let expected_gen = epoch.to_text();
         for item in &decoded {
             assert_eq!(item.generation, expected_gen);
         }
@@ -240,8 +240,8 @@ proptest! {
         ),
     ) {
         let epoch = EpochKey::snapshot(generation_num);
-        let gen_str = epoch.to_string();
-        let other_gen_str = EpochKey::snapshot(generation_num + 1).to_string();
+        let gen_str = epoch.to_text();
+        let other_gen_str = EpochKey::snapshot(generation_num + 1).to_text();
 
         let mut snap_rows = Vec::new();
         let mut model: BTreeMap<String, Vec<(u64, LocationState)>> = BTreeMap::new();

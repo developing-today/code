@@ -122,7 +122,7 @@ proptest! {
             .get_instance(&inst)
             .map_err(|e| TestCaseError::fail(e.to_string()))?
             .ok_or_else(|| TestCaseError::fail("missing restored instance"))?;
-        prop_assert!(matches!(rec.policy, InstancePersistencePolicy::AutoSaved { .. }));
+        prop_assert!(matches!(rec.policy, InstancePersistencePolicy::AutoSaved { .. }), "expected AutoSaved");
         let hist = store
             .policy_history(&inst)
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
@@ -148,7 +148,7 @@ proptest! {
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
 
         let res = restore_node_backup(&archive, &dst_root, &NodeRestoreOptions::default());
-        prop_assert!(matches!(res, Err(NodeBackupError::TargetNotEmpty(_))));
+        prop_assert!(matches!(res, Err(NodeBackupError::TargetNotEmpty(_))), "expected TargetNotEmpty");
         let still = fs::read_to_string(&keep).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert_eq!(still, marker);
     }

@@ -334,7 +334,12 @@ fn offline_replay_fold_rejects_tampered_signature_scope_mismatch_and_truncated_r
     bad_sig[2].signature[0] ^= 0x01;
     let err = StreamSubscription::subscribe(&lifecycle, &bad_sig, 0, ctx, true)
         .expect_err("tampered signature must fail");
-    assert!(matches!(err, SubscribeError::Stream(_)));
+    // record_id() is the content ID of the complete signed encoding
+    // (id-core stream_record.rs record_id), so a tampered signature byte
+    // changes the record ID and the fold's chain check — which runs
+    // before verify_signature in stream_subscribe.rs — rejects it as
+    // ChainMismatch at that record's sequence, still fail-closed.
+    assert_eq!(err, SubscribeError::ChainMismatch { sequence: 2 });
 }
 
 #[test]

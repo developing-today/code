@@ -196,8 +196,8 @@ proptest! {
         match (actual, expected_idx) {
             (None, None) => {}
             (Some(found), Some(idx)) => {
-                prop_assert_eq!(found.authority, authorities[idx]);
-                prop_assert_eq!(found.candidates, expected_candidates);
+                prop_assert_eq!(&found.authority, &authorities[idx]);
+                prop_assert_eq!(&found.candidates, &expected_candidates);
                 let keys = found
                     .candidates
                     .iter()
@@ -282,7 +282,7 @@ proptest! {
                 }
                 prop_assert_eq!(found.target, target);
                 prop_assert_eq!(found.agreeing_authorities, expected_authorities);
-                prop_assert_eq!(found.candidates, expected_candidates);
+                prop_assert_eq!(&found.candidates, &expected_candidates);
             }
             (actual_val, expected_val) => {
                 return Err(TestCaseError::fail(format!(

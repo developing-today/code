@@ -64,7 +64,7 @@ proptest! {
         let deadline = created_ms + ttl_ms;
         // Strictly before deadline, force_close = false must refuse.
         let before = coord.expire_ephemeral_instance("inst-eph", deadline - 1, 1, false);
-        prop_assert!(matches!(before, Err(CoordinatorError::CannotExpireInstance { .. })));
+        prop_assert!(matches!(before, Err(CoordinatorError::CannotExpireInstance { .. })), "expected CannotExpireInstance");
 
         // Renewing at deadline - 1 shifts the deadline to (deadline - 1) + renew_ttl_ms.
         let renewed = coord
@@ -79,7 +79,7 @@ proptest! {
         prop_assert!(matches!(
             before_renewed,
             Err(CoordinatorError::CannotExpireInstance { .. })
-        ));
+        ), "expected CannotExpireInstance");
 
         let tombstoned = coord
             .expire_ephemeral_instance("inst-eph", new_deadline, 1, false)
@@ -103,7 +103,7 @@ proptest! {
             Err(CoordinatorError::Contract(
                 GamePersistenceError::LocalOwnershipCannotExpire { .. }
             ))
-        ));
+        ), "expected Contract");
     }
 
     /// `PinnedPermanent` instances refuse expiration even with `force_close = true`,
@@ -152,7 +152,7 @@ proptest! {
         );
 
         let forced = coord.expire_ephemeral_instance("inst-perm", 50_000, 1, true);
-        prop_assert!(matches!(forced, Err(CoordinatorError::CannotExpireInstance { .. })));
+        prop_assert!(matches!(forced, Err(CoordinatorError::CannotExpireInstance { .. })), "expected CannotExpireInstance");
 
         let sweep = coord.run_gc_sweep(50_000 + sweep_delta).unwrap();
         prop_assert_eq!(sweep.objects_collected, 0);
@@ -235,14 +235,14 @@ proptest! {
         prop_assert!(matches!(
             updated.policy,
             InstancePersistencePolicy::PinnedPermanent { .. }
-        ));
+        ), "expected PinnedPermanent");
         prop_assert!(coord.ephemeral_window("inst-up").is_none());
 
         let expire_res = coord.expire_ephemeral_instance("inst-up", 1_000 + ttl_ms + 5_000, 1, true);
         prop_assert!(matches!(
             expire_res,
             Err(CoordinatorError::CannotExpireInstance { .. })
-        ));
+        ), "expected CannotExpireInstance");
 
         let sweep = coord.run_gc_sweep(1_000 + ttl_ms + 10_000).unwrap();
         prop_assert_eq!(sweep.objects_collected, 0);
@@ -284,7 +284,7 @@ proptest! {
         prop_assert!(matches!(
             updated.policy,
             InstancePersistencePolicy::Ephemeral { .. }
-        ));
+        ), "expected Ephemeral");
         prop_assert!(coord.ephemeral_window("inst-dn").is_some());
 
         let expire_at = 2_000 + demote_ttl_ms;

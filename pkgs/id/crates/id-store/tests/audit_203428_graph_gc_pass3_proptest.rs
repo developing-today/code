@@ -288,7 +288,7 @@ proptest! {
         stale_barrier.add_explicit_pin(b_kept, "extra").unwrap();
         assert!(matches!(
             execute_planned_blob_gc_sweep(&store, &mut stale_barrier, &plan),
-            Err(BlobGcError::StaleBarrierEpoch { .. })
+            Err(BlobGcError::StaleSweepPlan { .. })
         ));
 
         // Executing against the matching barrier reclaims exact unique_size.

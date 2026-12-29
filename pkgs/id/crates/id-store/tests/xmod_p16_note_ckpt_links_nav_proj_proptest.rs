@@ -105,7 +105,7 @@ proptest! {
         prop_assert!(matches!(
             check_note_link_op(&wrong_kind, &op),
             Err(NoteLinkError::KindMismatch { .. })
-        ));
+        ), "expected KindMismatch");
 
         let empty_op = NoteLinkOp::Assert {
             source: Hash::from_bytes(src_seed),
@@ -117,7 +117,7 @@ proptest! {
         prop_assert!(matches!(
             check_note_link_op(LINK_KIND, &empty_op),
             Err(NoteLinkError::Field(_))
-        ));
+        ), "expected Field");
 
         let oversize_op = NoteLinkOp::Assert {
             source: Hash::from_bytes(src_seed),
@@ -129,7 +129,7 @@ proptest! {
         prop_assert!(matches!(
             check_note_link_op(LINK_KIND, &oversize_op),
             Err(NoteLinkError::Field(_))
-        ));
+        ), "expected Field");
     }
 
     #[test]
@@ -166,7 +166,7 @@ proptest! {
 
     #[test]
     fn prop_calendar_date_validation_and_outline_cardinality(
-        year in 1900i32..=2200i32,
+        year in 1900u16..=2200u16,
         month in 1u8..=12u8,
         day in 1u8..=31u8,
         invalid_month in prop_oneof![Just(0u8), 13u8..=255u8],
@@ -196,7 +196,7 @@ proptest! {
 
         let blocks: Vec<Block> = (0..block_count)
             .map(|i| Block {
-                id: BlockId::from_u64((i + 1) as u64),
+                id: BlockId(format!("{}", i + 1)),
                 kind: BlockKind::Paragraph,
                 text: format!("block-{i}"),
                 children: Vec::new(),

@@ -51,21 +51,31 @@ proptest! {
             let store = GraphJournalStore::open(&db_path)
                 .map_err(|err| TestCaseError::fail(format!("open 1: {err}")))?;
             let maint = GraphJournalMaintenanceStore::new(&store);
-            prop_assert!(maint.list_handovers(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_empty());
-            prop_assert!(maint.list_retention_pins(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_empty());
-            prop_assert!(maint.list_writer_fences(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_empty());
-            prop_assert!(maint.list_fork_resolutions(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_empty());
-            prop_assert!(maint.list_archived_fork_entries(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_empty());
-            prop_assert!(maint.get_prune_tombstone(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_none());
-            prop_assert!(!maint.is_writer_fenced(&jid, &writer_key).map_err(|e| TestCaseError::fail(format!("{e}")))?);
+            let hoisted_1 = maint.list_handovers(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_empty();
+            prop_assert!(hoisted_1);
+            let hoisted_2 = maint.list_retention_pins(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_empty();
+            prop_assert!(hoisted_2);
+            let hoisted_3 = maint.list_writer_fences(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_empty();
+            prop_assert!(hoisted_3);
+            let hoisted_4 = maint.list_fork_resolutions(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_empty();
+            prop_assert!(hoisted_4);
+            let hoisted_5 = maint.list_archived_fork_entries(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_empty();
+            prop_assert!(hoisted_5);
+            let hoisted_6 = maint.get_prune_tombstone(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_none();
+            prop_assert!(hoisted_6);
+            let hoisted_7 = maint.is_writer_fenced(&jid, &writer_key).map_err(|e| TestCaseError::fail(format!("{e}")))?;
+            prop_assert!(!hoisted_7);
         }
 
         let reopened = GraphJournalStore::open(&db_path)
             .map_err(|err| TestCaseError::fail(format!("open 2: {err}")))?;
         let maint = GraphJournalMaintenanceStore::new(&reopened);
-        prop_assert!(maint.list_handovers(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_empty());
-        prop_assert!(maint.list_retention_pins(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_empty());
-        prop_assert!(maint.get_prune_tombstone(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_none());
+        let hoisted_8 = maint.list_handovers(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_empty();
+        prop_assert!(hoisted_8);
+        let hoisted_9 = maint.list_retention_pins(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_empty();
+        prop_assert!(hoisted_9);
+        let hoisted_10 = maint.get_prune_tombstone(&jid).map_err(|e| TestCaseError::fail(format!("{e}")))?.is_none();
+        prop_assert!(hoisted_10);
     }
 
     #[test]

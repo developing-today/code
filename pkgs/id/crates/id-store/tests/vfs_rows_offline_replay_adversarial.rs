@@ -406,8 +406,8 @@ fn offline_replay_incremental_project_row_matches_full_project_rows_and_twenty_c
     let all_rows = project_rows(&index, &table);
     assert_eq!(all_rows.len(), 2);
 
-    let loc_a = TypedLocator::parse(LOC_A).expect("parse LOC_A");
-    let loc_b = TypedLocator::parse(LOC_B).expect("parse LOC_B");
+    let loc_a = TypedLocator::parse_tagged(LOC_A).expect("parse LOC_A");
+    let loc_b = TypedLocator::parse_tagged(LOC_B).expect("parse LOC_B");
     let row_a = project_row(&index, &table, &spec_a.content, &loc_a).expect("row_a");
     let row_b = project_row(&index, &table, &spec_b.content, &loc_b).expect("row_b");
     assert!(all_rows.contains(&row_a));

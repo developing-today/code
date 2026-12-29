@@ -116,7 +116,8 @@ proptest! {
             UnpinSourceOutcome::Unpinned,
             UnpinSourceOutcome::AlreadyUnpinned
         );
-        prop_assert!(!format!("{o:?}").is_empty());
+        let o_debug = format!("{o:?}");
+        prop_assert!(!o_debug.is_empty());
     }
 
     #[test]

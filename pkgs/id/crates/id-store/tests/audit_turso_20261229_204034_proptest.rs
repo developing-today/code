@@ -167,34 +167,38 @@ proptest! {
         prop_assert!(!dbg_libsql.contains(&token));
         prop_assert!(dbg_https.contains("<redacted>"));
         prop_assert!(dbg_libsql.contains("<redacted>"));
-        prop_assert!(dbg_libsql.contains(&format!("https://{host}/v2/pipeline")));
+        let pipeline_url = format!("https://{host}/v2/pipeline");
+        prop_assert!(dbg_libsql.contains(&pipeline_url));
 
         // Loopback HTTP is accepted; non-loopback HTTP is rejected.
         prop_assert!(HttpTransport::new("http://localhost:8080", token.clone()).is_ok());
         prop_assert!(HttpTransport::new("http://127.0.0.1:8080", token.clone()).is_ok());
         prop_assert!(HttpTransport::new("http://[::1]:8080", token.clone()).is_ok());
+        let http_url = format!("http://{host}");
         prop_assert!(matches!(
-            HttpTransport::new(&format!("http://{host}"), token.clone()),
+            HttpTransport::new(&http_url, token.clone()),
             Err(TursoError::Transport(_))
-        ));
+        ), "expected Transport");
 
         // Unsupported schemes, empty URLs, missing host, and whitespace are rejected.
+        let bad_scheme_url = format!("{bad_scheme}://{host}");
         prop_assert!(matches!(
-            HttpTransport::new(&format!("{bad_scheme}://{host}"), token.clone()),
+            HttpTransport::new(&bad_scheme_url, token.clone()),
             Err(TursoError::Transport(_))
-        ));
+        ), "expected Transport");
         prop_assert!(matches!(
             HttpTransport::new("", token.clone()),
             Err(TursoError::Transport(_))
-        ));
+        ), "expected Transport");
         prop_assert!(matches!(
             HttpTransport::new("https://", token.clone()),
             Err(TursoError::Transport(_))
-        ));
+        ), "expected Transport");
+        let whitespace_url = format!("https://{host}{whitespace}path");
         prop_assert!(matches!(
-            HttpTransport::new(&format!("https://{host}{whitespace}path"), token),
+            HttpTransport::new(&whitespace_url, token),
             Err(TursoError::Transport(_))
-        ));
+        ), "expected Transport");
     }
 
     #[test]
@@ -233,7 +237,7 @@ proptest! {
                 "SELECT ?",
                 vec![SqlValue::Float(bad_float)],
             ));
-            prop_assert!(matches!(err, Err(TursoError::Protocol(_))));
+            prop_assert!(matches!(err, Err(TursoError::Protocol(_))), "expected Protocol");
         }
         prop_assert!(transport.recorded_requests()?.is_empty());
 
@@ -292,12 +296,12 @@ proptest! {
         let mut conn = Connection::new(transport);
 
         prop_assert!(!conn.in_transaction());
-        prop_assert!(matches!(conn.commit(), Err(TursoError::Transaction(_))));
-        prop_assert!(matches!(conn.rollback(), Err(TursoError::Transaction(_))));
+        prop_assert!(matches!(conn.commit(), Err(TursoError::Transaction(_))), "expected Transaction");
+        prop_assert!(matches!(conn.rollback(), Err(TursoError::Transaction(_))), "expected Transaction");
 
         conn.begin().map_err(map_turso_err)?;
         prop_assert!(conn.in_transaction());
-        prop_assert!(matches!(conn.begin(), Err(TursoError::Transaction(_))));
+        prop_assert!(matches!(conn.begin(), Err(TursoError::Transaction(_))), "expected Transaction");
 
         if use_commit {
             conn.commit().map_err(map_turso_err)?;
@@ -307,11 +311,11 @@ proptest! {
         prop_assert!(!conn.in_transaction());
 
         conn.close().map_err(map_turso_err)?;
-        prop_assert!(matches!(conn.close(), Err(TursoError::Closed)));
+        prop_assert!(matches!(conn.close(), Err(TursoError::Closed)), "expected Closed");
         prop_assert!(matches!(
             conn.execute(&Statement::new("SELECT 1")),
             Err(TursoError::Closed)
-        ));
+        ), "expected Closed");
     }
 
     #[test]
@@ -356,11 +360,11 @@ proptest! {
         prop_assert!(matches!(
             conn.execute(&Statement::new("SELECT 1")),
             Err(TursoError::Protocol(_))
-        ));
+        ), "expected Protocol");
         prop_assert!(matches!(
             conn.execute(&Statement::new("SELECT 1")),
             Err(TursoError::Protocol(_))
-        ));
+        ), "expected Protocol");
     }
 
     #[test]
@@ -378,7 +382,7 @@ proptest! {
         // Format mismatch on open must fail with TursoError::Format.
         let bad_open_transport = ScriptedTransport::new(open_store_responses(Some(bad_format.as_bytes()))?);
         let opened = TenantStore::open(bad_open_transport);
-        prop_assert!(matches!(opened, Err(TursoError::Format(_))));
+        prop_assert!(matches!(opened, Err(TursoError::Format(_))), "expected Format");
 
         // Valid open with existing matching format.
         let transport = ScriptedTransport::new(open_store_responses(Some(TENANT_STORE_FORMAT.as_bytes()))?);
@@ -389,11 +393,11 @@ proptest! {
         prop_assert!(matches!(
             store.get(&unknown_table, b"k"),
             Err(TursoError::UnknownTable(_))
-        ));
+        ), "expected UnknownTable");
         prop_assert!(matches!(
             store.multi_values(&unknown_table, b"k"),
             Err(TursoError::UnknownTable(_))
-        ));
+        ), "expected UnknownTable");
 
         // WrongKind rejected before issuing any transport call.
         let entry = STORE_TABLES[table_idx];
@@ -406,15 +410,15 @@ proptest! {
                         actual: TableKind::Single,
                         ..
                     })
-                ));
+                ), "expected WrongKind");
                 prop_assert!(matches!(
                     store.multi_put(entry.name, b"k", b"v"),
                     Err(TursoError::WrongKind { .. })
-                ));
+                ), "expected WrongKind");
                 prop_assert!(matches!(
                     store.multi_remove(entry.name, b"k", b"v"),
                     Err(TursoError::WrongKind { .. })
-                ));
+                ), "expected WrongKind");
             }
             TableKind::Multi => {
                 prop_assert!(matches!(
@@ -424,23 +428,23 @@ proptest! {
                         actual: TableKind::Multi,
                         ..
                     })
-                ));
+                ), "expected WrongKind");
                 prop_assert!(matches!(
                     store.put(entry.name, b"k", b"v"),
                     Err(TursoError::WrongKind { .. })
-                ));
+                ), "expected WrongKind");
                 prop_assert!(matches!(
                     store.remove(entry.name, b"k"),
                     Err(TursoError::WrongKind { .. })
-                ));
+                ), "expected WrongKind");
                 prop_assert!(matches!(
                     store.scan(entry.name, .., 10),
                     Err(TursoError::WrongKind { .. })
-                ));
+                ), "expected WrongKind");
                 prop_assert!(matches!(
                     store.scan_prefix(entry.name, b"p", 10),
                     Err(TursoError::WrongKind { .. })
-                ));
+                ), "expected WrongKind");
             }
         }
         // None of the rejected table validations should have sent a pipeline request.

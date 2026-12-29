@@ -2,7 +2,7 @@
 //! (`MergeChange`, `MergeAuthority`, `DocumentLog::save_verified_merge` fail-closed
 //! signer, witness-receipt, and document-state invariants).
 
-use ed25519_dalek::SigningKey;
+use p2panda_core::SigningKey;
 use id_store::collab_graph::witness::NoteWitness;
 use id_store::collab_graph::witness::merge::MergeAuthority;
 use id_store::collab_graph::{Descriptor, DocumentLog, MergeChange};
@@ -228,10 +228,9 @@ proptest! {
         let copied = change;
         prop_assert_eq!(copied.merged_at, merged_at);
         prop_assert_eq!(copied.expected_head, None);
-        prop_assert_eq!(
-            copied.signer.verifying_key().as_bytes(),
-            signer.verifying_key().as_bytes()
-        );
+        let copied_vk = copied.signer.verifying_key();
+        let signer_vk = signer.verifying_key();
+        prop_assert_eq!(copied_vk.as_bytes(), signer_vk.as_bytes());
     }
 
     #[test]

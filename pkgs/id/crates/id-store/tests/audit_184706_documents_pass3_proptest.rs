@@ -37,7 +37,8 @@ proptest! {
         prop_assert_eq!(doc.size, bytes.len() as u64);
         prop_assert!(doc.check().is_ok());
         prop_assert!(doc.verify_content(&bytes).is_ok());
-        prop_assert_eq!(doc.blob_hash().as_bytes(), doc.content.as_bytes());
+        let blob_hash = doc.blob_hash();
+        prop_assert_eq!(blob_hash.as_bytes(), doc.content.as_bytes());
     }
 
     /// `verify_content` checks byte length before hash, returning `DocumentError::Size`

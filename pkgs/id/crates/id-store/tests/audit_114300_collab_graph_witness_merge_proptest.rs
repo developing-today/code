@@ -2,7 +2,7 @@
 //! (`Choice`, `Resolution`, `MergeReceipt`, `ReviewedMerge`, `NoteWitness::merge`,
 //! `MergeAuthority`, and `DocumentLog::verified_merge`).
 
-use ed25519_dalek::SigningKey;
+use p2panda_core::SigningKey;
 use id_store::collab_graph::witness::NoteWitness;
 use id_store::collab_graph::witness::merge::{
     Choice, MergeAuthority, MergeReceipt, Resolution, ReviewedMerge,
@@ -150,48 +150,29 @@ proptest! {
 
         let mut dup_obj = valid_receipt(salt, 0);
         dup_obj.objects[1] = dup_obj.objects[0].clone();
-        prop_assert!(
-            NoteWitness::merge(
-                &signer,
-                &desc,
-                &parents,
-                &ReviewedMerge {
-                    receipt: dup_obj,
-                    pm: sample_pm("dup-obj"),
-                }
-            )
-            .is_err()
-        );
+        let dup_obj_review = ReviewedMerge {
+            receipt: dup_obj,
+            pm: sample_pm("dup-obj"),
+        };
+        prop_assert!(NoteWitness::merge(&signer, &desc, &parents, &dup_obj_review).is_err());
 
         let mut target_in_obj = valid_receipt(salt, 0);
         target_in_obj.target = target_in_obj.objects[2].clone();
+        let target_in_obj_review = ReviewedMerge {
+            receipt: target_in_obj,
+            pm: sample_pm("target-in-obj"),
+        };
         prop_assert!(
-            NoteWitness::merge(
-                &signer,
-                &desc,
-                &parents,
-                &ReviewedMerge {
-                    receipt: target_in_obj,
-                    pm: sample_pm("target-in-obj"),
-                }
-            )
-            .is_err()
+            NoteWitness::merge(&signer, &desc, &parents, &target_in_obj_review).is_err()
         );
 
         let mut dup_res = valid_receipt(salt, 2);
         dup_res.resolutions[1].conflict = dup_res.resolutions[0].conflict.clone();
-        prop_assert!(
-            NoteWitness::merge(
-                &signer,
-                &desc,
-                &parents,
-                &ReviewedMerge {
-                    receipt: dup_res,
-                    pm: sample_pm("dup-res"),
-                }
-            )
-            .is_err()
-        );
+        let dup_res_review = ReviewedMerge {
+            receipt: dup_res,
+            pm: sample_pm("dup-res"),
+        };
+        prop_assert!(NoteWitness::merge(&signer, &desc, &parents, &dup_res_review).is_err());
     }
 
     #[test]
@@ -248,22 +229,18 @@ proptest! {
         };
 
         // Unknown document fails closed.
-        prop_assert!(
-            log.verified_merge(&doc_id, &witness.head(), &auth, |_| true, |_, _| {
-                Err(anyhow::anyhow!("replay must not run"))
-            })
-            .is_err()
-        );
+        let unknown_res = log.verified_merge(&doc_id, &witness.head(), &auth, |_| true, |_, _| {
+            Err(anyhow::anyhow!("replay must not run"))
+        });
+        prop_assert!(unknown_res.is_err());
 
         // Witnessed non-merge origin also fails closed on verified_merge.
         let snap = log
             .save_verified(&desc, &[], None, &pm, &witness, owner_vk, |_, _, _| Ok(()))
             .map_err(|err| TestCaseError::fail(format!("save_verified: {err}")))?;
-        prop_assert!(
-            log.verified_merge(&doc_id, &snap.head, &auth, |_| true, |_, _| {
-                Err(anyhow::anyhow!("replay must not run"))
-            })
-            .is_err()
-        );
+        let non_merge_res = log.verified_merge(&doc_id, &snap.head, &auth, |_| true, |_, _| {
+            Err(anyhow::anyhow!("replay must not run"))
+        });
+        prop_assert!(non_merge_res.is_err());
     }
 }
