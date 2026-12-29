@@ -56,8 +56,8 @@ proptest! {
         ],
     ) {
         prop_assert!(validate(&name).is_err());
-        prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err());
-        prop_assert!(validate(&format!("room:{name}{bad_char}")).is_err());
+        prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err(), "expected the asserted condition to hold");
+        prop_assert!(validate(&format!("room:{name}{bad_char}")).is_err(), "expected the asserted condition to hold");
     }
 
     #[test]

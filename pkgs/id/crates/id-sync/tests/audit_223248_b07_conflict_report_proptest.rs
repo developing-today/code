@@ -290,7 +290,7 @@ proptest! {
             object_id,
             report_id,
             by: e_merge,
-        }));
+        }), "expected the asserted condition to hold");
     }
 
     #[test]

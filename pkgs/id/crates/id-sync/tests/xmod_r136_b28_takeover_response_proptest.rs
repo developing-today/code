@@ -125,11 +125,11 @@ proptest! {
             match exposure.window {
                 Window::Prior => {
                     prop_assert!(exposure.admitted_at < suspected_from);
-                    prop_assert!(matches!(exposure.status, RecordStatus::Flagged { .. }));
+                    prop_assert!(matches!(exposure.status, RecordStatus::Flagged { .. }), "expected RecordStatus::Flagged");
                 }
                 Window::Suspect => {
                     prop_assert!(exposure.admitted_at >= suspected_from);
-                    prop_assert!(matches!(exposure.status, RecordStatus::Quarantined { .. }));
+                    prop_assert!(matches!(exposure.status, RecordStatus::Quarantined { .. }), "expected RecordStatus::Quarantined");
                 }
             }
         }
@@ -190,7 +190,7 @@ proptest! {
                 },
                 t_declare,
             )
-            .is_ok());
+            .is_ok(), "expected the asserted condition to hold");
 
         prop_assert_eq!(
             resp.decision(&key_1, "srv-beta", t_declare),

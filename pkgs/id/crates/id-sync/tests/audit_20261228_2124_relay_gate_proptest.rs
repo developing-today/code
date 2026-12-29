@@ -135,7 +135,7 @@ proptest! {
         prop_assert!(matches!(
             refused,
             GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
-        ));
+        ), "expected GateDecision::Refuse");
         prop_assert_eq!(gate.forwarded(), 0);
 
         // Authorizing later via frontier_mut allows the previously refused message to forward.

@@ -142,14 +142,14 @@ proptest! {
                 prop_assert_eq!(row.attribution.len(), 2);
                 prop_assert_eq!(row.attribution[0].0, r1.registry_key());
                 prop_assert_eq!(row.attribution[1].0, r2.registry_key());
-                prop_assert!(matches!(row.attribution[0].1, Standing::Listed { .. }));
+                prop_assert!(matches!(row.attribution[0].1, Standing::Listed { .. }), "expected Standing::Listed");
                 match reg2_mode {
                     0 => {
-                        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { .. }));
+                        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { .. }), "expected Standing::Listed");
                         prop_assert_eq!(row.listed_by().len(), 2);
                     }
                     1 => {
-                        prop_assert!(matches!(row.attribution[1].1, Standing::Delisted { .. }));
+                        prop_assert!(matches!(row.attribution[1].1, Standing::Delisted { .. }), "expected Standing::Delisted");
                         prop_assert_eq!(row.listed_by().len(), 1);
                     }
                     _ => {

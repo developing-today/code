@@ -280,7 +280,7 @@ proptest! {
         prop_assert!(store.audit().contains(&AuditEntry::Held {
             object_id: obj,
             event_id: child_id,
-        }));
+        }), "expected the asserted condition to hold");
 
         let h_parent = VersionHeader {
             object_id: obj,

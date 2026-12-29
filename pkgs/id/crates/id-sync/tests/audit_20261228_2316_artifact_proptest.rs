@@ -76,7 +76,7 @@ proptest! {
             other => {
                 let err = record_profile(&buf).unwrap_err();
                 prop_assert_eq!(err, ProfileError::Unrecognized(other));
-                prop_assert!(err.to_string().contains(&format!("0x{other:02x}")));
+                prop_assert!(err.to_string().contains(&format!("0x{other:02x}")), "expected the asserted condition to hold");
             }
         }
     }
@@ -204,7 +204,7 @@ proptest! {
         let unknown_kind = format!("future_{unknown_suffix}");
 
         // seq == 0 fails.
-        prop_assert!(SignedArtifact::sign(&key, 0, "", &unknown_kind, json!({})).is_err());
+        prop_assert!(SignedArtifact::sign(&key, 0, "", &unknown_kind, json!({})).is_err(), "expected the asserted condition to hold");
 
         // Unknown kind succeeds at seq >= 1 and parses to None.
         let art = SignedArtifact::sign(&key, 1, "", &unknown_kind, json!({"x": 1})).unwrap();

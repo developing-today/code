@@ -111,7 +111,7 @@ proptest! {
         let Ok(mut file) = OpenOptions::new().append(true).open(&path) else {
             return Err(TestCaseError::fail("journal must open for append"));
         };
-        prop_assert!(file.write_all(b"{\"op\":\"queued\",\"truncated").is_ok());
+        prop_assert!(file.write_all(b"{\"op\":\"queued\",\"truncated").is_ok(), "expected the asserted condition to hold");
         drop(file);
 
         let Ok(reopened) = Outbox::open(&path) else {
