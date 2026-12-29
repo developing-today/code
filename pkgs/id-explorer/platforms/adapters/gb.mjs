@@ -994,11 +994,15 @@ function nowMs() {
 }
 
 function compileCoreModule(coreWasmBytes, maxMemoryBytes) {
-  const precheck = validateGbCoreWasm(coreWasmBytes, { maxMemoryBytes });
-  if (!precheck.ok) return precheck;
+  const isPrecomp = coreWasmBytes instanceof WebAssembly.Module;
+  let precheck = null;
+  if (!isPrecomp) {
+    precheck = validateGbCoreWasm(coreWasmBytes, { maxMemoryBytes });
+    if (!precheck.ok) return precheck;
+  }
   let mod;
   try {
-    mod = new WebAssembly.Module(coreWasmBytes);
+    mod = isPrecomp ? coreWasmBytes : new WebAssembly.Module(coreWasmBytes);
   } catch (err) {
     return { ok: false, code: "wasm_compile_error", reason: safeErrorMessage(err) };
   }
@@ -1047,10 +1051,17 @@ function callCoreU32(fn, ...args) {
 
 function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
   const options = rawOptions && typeof rawOptions === "object" ? rawOptions : null;
-  const pinnedCoreWasmOpt = options ? options.coreWasm : undefined; // single read
+  const pinnedCoreWasmOpt = options
+    ? options.coreWasmModule !== undefined
+      ? options.coreWasmModule
+      : options.coreWasmBytes !== undefined
+        ? options.coreWasmBytes
+        : options.coreWasm
+    : undefined;
   const hasPinnedCore = pinnedCoreWasmOpt !== undefined && pinnedCoreWasmOpt !== null;
   const pinnedCoreWasm = (() => {
     if (!hasPinnedCore) return null;
+    if (pinnedCoreWasmOpt instanceof WebAssembly.Module) return pinnedCoreWasmOpt;
     const b = toBytes(pinnedCoreWasmOpt);
     if (!b) return null;
     try {
@@ -1088,18 +1099,22 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
     const hasOverride = overrideBytes !== undefined && overrideBytes !== null;
     let src;
     if (hasOverride) {
-      const raw = toBytes(overrideBytes);
-      if (!raw) {
-        return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array or ArrayBuffer" };
-      }
-      try {
-        src = UINT8_SLICE.call(raw);
-      } catch {
-        return { ok: false, code: "invalid_input", reason: "coreWasm bytes could not be copied" };
+      if (overrideBytes instanceof WebAssembly.Module) {
+        src = overrideBytes;
+      } else {
+        const raw = toBytes(overrideBytes);
+        if (!raw) {
+          return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
+        }
+        try {
+          src = UINT8_SLICE.call(raw);
+        } catch {
+          return { ok: false, code: "invalid_input", reason: "coreWasm bytes could not be copied" };
+        }
       }
     } else if (hasPinnedCore) {
       if (!pinnedCoreWasm) {
-        return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array or ArrayBuffer" };
+        return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
       }
       src = pinnedCoreWasm;
     } else {
@@ -1165,7 +1180,13 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
       let rawCartId;
       try {
         const opts = rawOpts && typeof rawOpts === "object" ? rawOpts : null;
-        rawCoreWasm = opts ? opts.coreWasm : undefined; // single read
+        rawCoreWasm = opts
+          ? opts.coreWasmModule !== undefined
+            ? opts.coreWasmModule
+            : opts.coreWasmBytes !== undefined
+              ? opts.coreWasmBytes
+              : opts.coreWasm
+          : undefined;
         rawCartId = opts ? opts.cartId : undefined; // single read
       } catch (err) {
         lastErrorCode = "invalid_options";
@@ -1900,6 +1921,8 @@ export function createAdapter(rawOptions) {
     !("descriptor" in rawOptions) &&
     !("systemDescriptor" in rawOptions) &&
     !("coreWasm" in rawOptions) &&
+    !("coreWasmBytes" in rawOptions) &&
+    !("coreWasmModule" in rawOptions) &&
     ("limits" in rawOptions ||
       "capabilities" in rawOptions ||
       "license" in rawOptions ||
