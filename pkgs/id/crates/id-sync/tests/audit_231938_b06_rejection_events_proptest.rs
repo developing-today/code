@@ -158,7 +158,9 @@ proptest! {
     fn valid_admission_then_replay_records_single_bound_replay(
         seed in any::<[u8; 32]>(),
         event_id in any::<[u8; 32]>(),
-        payload in prop::collection::vec(any::<u8>(), 0..128),
+        // The gate's semantic validation refuses empty payloads, so the
+        // validly-admitted envelope carries at least one byte.
+        payload in prop::collection::vec(any::<u8>(), 1..128),
         path in arb_path(),
         now in 1_000u64..100_000,
     ) {

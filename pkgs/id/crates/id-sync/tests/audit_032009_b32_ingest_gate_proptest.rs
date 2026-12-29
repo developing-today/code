@@ -20,7 +20,9 @@ proptest! {
     fn universal_gate_uniform_across_all_ingress_paths_and_replay_idempotent(
         seed in any::<[u8; 32]>(),
         event_id in any::<[u8; 32]>(),
-        payload in prop::collection::vec(any::<u8>(), 0..128),
+        // The gate's semantic validation refuses empty payloads, so the
+        // universally-admitted envelope carries at least one byte.
+        payload in prop::collection::vec(any::<u8>(), 1..128),
         now in 500u64..100_000,
         max_age in 10u64..300,
         max_future_skew in 10u64..100,

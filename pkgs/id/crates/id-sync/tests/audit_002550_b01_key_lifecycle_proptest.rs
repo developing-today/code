@@ -54,7 +54,10 @@ proptest! {
             prop_assert!(!gen1.is_current());
             prop_assert_eq!(gen1.superseded_by, Some(2));
             prop_assert!(gen1.covers(t0));
-            prop_assert!(gen1.covers(t1.saturating_add(overlap)));
+            // Coverage is half-open [valid_from, valid_until): the outgoing
+            // generation covers up to (but not including) t1 + overlap.
+            prop_assert!(gen1.covers(t1.saturating_add(overlap).saturating_sub(1)));
+            prop_assert!(!gen1.covers(t1.saturating_add(overlap)));
             let past_gen1 = t1.saturating_add(overlap).saturating_add(1);
             prop_assert!(!gen1.covers(past_gen1));
             prop_assert!(gen1.is_expired_at(past_gen1));

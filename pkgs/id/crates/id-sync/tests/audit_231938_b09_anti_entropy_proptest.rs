@@ -123,9 +123,11 @@ proptest! {
             prop_assert_eq!(&f.missing_local, &r.missing_remote);
             prop_assert_eq!(&f.missing_remote, &r.missing_local);
             prop_assert_eq!(f.missing_count(), f.missing_local.len() + f.missing_remote.len());
+            // is_symmetric is defined (b09_anti_entropy.rs) as both sides
+            // missing the same number of versions.
             prop_assert_eq!(
                 f.is_symmetric(),
-                !f.missing_local.is_empty() && !f.missing_remote.is_empty()
+                f.missing_local.len() == f.missing_remote.len()
             );
         }
     }
@@ -191,7 +193,8 @@ fn reconcile_withholds_out_of_scope_versions_and_empty_boundaries() {
         missing_remote: Vec::new(),
     };
     assert_eq!(empty_div.missing_count(), 0);
-    assert!(!empty_div.is_symmetric());
+    // Equal (zero) missing counts on both sides: symmetric by definition.
+    assert!(empty_div.is_symmetric());
 
     let signing_key = SigningKey::from_bytes(&[42u8; 32]);
     let mut left = make_replica("left", "tenant-a", &signing_key, &["world/private"]);

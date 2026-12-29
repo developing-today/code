@@ -220,8 +220,17 @@ fn commitment_error_bounds_and_labels() {
         Err(CommitmentError::EmptyRecipients)
     );
 
+    // The cap applies to the canonical (deduplicated) key count, so the
+    // over-cap set must hold MAX_RECIPIENTS + 1 *distinct* keys.
+    let distinct: Vec<[u8; 32]> = (0..=MAX_RECIPIENTS)
+        .map(|i| {
+            let mut k = [0u8; 32];
+            k[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            k
+        })
+        .collect();
     let too_many = CommitmentBody {
-        recipients: RecipientSet::Exact(vec![[9u8; 32]; MAX_RECIPIENTS + 1]),
+        recipients: RecipientSet::Exact(distinct),
         ..empty
     };
     let signed_many = sign_commitment(&too_many, &sk);
