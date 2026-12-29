@@ -278,3 +278,42 @@ fn synthesize_session_caps_degrades_optional_clause_and_refuses_denied_required_
         ));
     }
 }
+
+
+// ---- fix-forward r11 content-compare union (published/wants-protocol-drift-20261225-180221-session-synth-synth-contract-v2) ----
+// Assertions unique to this generation, composed onto the generation
+// already on main; main's items above are untouched. Provenance:
+// run-2026-12-22-aggregate/compare_cc_r11.json + analyze_cc_r11.json.
+
+#[test]
+fn intersect_offer_sets_computes_cap_intersection_and_rejects_disallowed_caps_cc11() {
+    let mut a = CapOfferSet::default();
+    let mut a_params = BTreeMap::new();
+    a_params.insert(String::from("max_bytes"), ParamVal::Int(8192));
+    a.caps.insert(String::from("Ui"), a_params);
+    a.caps.insert(String::from("Line"), BTreeMap::new());
+
+    let mut b = CapOfferSet::default();
+    let mut b_params = BTreeMap::new();
+    b_params.insert(String::from("max_bytes"), ParamVal::Int(2048));
+    b.caps.insert(String::from("Ui"), b_params);
+    b.caps.insert(String::from("RocJson"), BTreeMap::new());
+
+    let intersected = intersect_offer_sets(&a, &b, None, &PROVIDER_REGISTRY);
+    assert!(intersected.is_ok());
+    if let Ok(set) = intersected {
+        assert_eq!(set.caps.len(), 1);
+        assert!(set.caps.contains_key("Ui"));
+        assert_eq!(
+            set.caps.get("Ui").and_then(|m| m.get("max_bytes")),
+            Some(&ParamVal::Int(2048))
+        );
+    }
+
+    let mut bad = CapOfferSet::default();
+    bad.caps.insert(String::from("RegistryProbe"), BTreeMap::new());
+    assert!(matches!(
+        intersect_offer_sets(&bad, &b, None, &PROVIDER_REGISTRY),
+        Err(SessionSynthError::DisallowedCapability { .. })
+    ));
+}
