@@ -6,8 +6,8 @@ use anyhow::Result;
 use id_android_remote::file_read::{
     CLIENT_FILE_READ, FileReadAsk, FileReadProvider, FileReadStep, MAX_FILE_READ_BYTES,
     MAX_PATH_NAMES, REFUSAL_BUSY, REFUSAL_EXPIRED, REFUSAL_INVALID_PATH, REFUSAL_IO,
-    REFUSAL_MALFORMED, REFUSAL_NOT_A_FILE, REFUSAL_NOT_FOUND, REFUSAL_NOT_GRANTED,
-    REFUSAL_REVOKED, REFUSAL_TOO_LARGE, path_names,
+    REFUSAL_MALFORMED, REFUSAL_NOT_A_FILE, REFUSAL_NOT_FOUND, REFUSAL_NOT_GRANTED, REFUSAL_REVOKED,
+    REFUSAL_TOO_LARGE, path_names,
 };
 use serde_json::{Value, json};
 
@@ -126,7 +126,10 @@ fn complete_encodes_hex_caps_size_normalizes_errors_and_checks_deadlines() -> Re
         "args": {"path": "a.txt"},
         "deadline_ms": 1000,
     });
-    assert_eq!(expect_refusal(provider.request(&bad_provider, 0))?, REFUSAL_MALFORMED);
+    assert_eq!(
+        expect_refusal(provider.request(&bad_provider, 0))?,
+        REFUSAL_MALFORMED
+    );
     assert_eq!(
         expect_refusal(provider.request(&make_req("", "a.txt", 1000), 0))?,
         REFUSAL_MALFORMED

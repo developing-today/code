@@ -28,8 +28,22 @@ fn records_frame_trims_omits_blanks_and_enforces_limits() -> Result<()> {
     // Exact MAX_PREFIX_BYTES is accepted; +1 byte or control char is rejected.
     let exact = "k".repeat(MAX_PREFIX_BYTES);
     assert!(records_frame("world.records", Some(&exact), None).is_ok());
-    assert!(records_frame("world.records", Some(&"k".repeat(MAX_PREFIX_BYTES + 1)), None).is_err());
-    assert!(records_frame("world.records", None, Some(&"c".repeat(MAX_PREFIX_BYTES + 1))).is_err());
+    assert!(
+        records_frame(
+            "world.records",
+            Some(&"k".repeat(MAX_PREFIX_BYTES + 1)),
+            None
+        )
+        .is_err()
+    );
+    assert!(
+        records_frame(
+            "world.records",
+            None,
+            Some(&"c".repeat(MAX_PREFIX_BYTES + 1))
+        )
+        .is_err()
+    );
     assert!(records_frame("world.records", Some("a\nb"), None).is_err());
     assert!(records_frame("world.records", None, Some("a\tb")).is_err());
     Ok(())
