@@ -106,6 +106,7 @@ export const WORKER_BINDINGS: WorkerBindingSpec[] = [
   { name: "id-mail", binding: "ID_MAIL", service: "mail" },
   { name: "id-explorer", binding: "ID_EXPLORER" },
   { name: "id-launchpad", binding: "ID_LAUNCHPAD" },
+  { name: "id-nav", binding: "ID_NAV" },
   { name: "atlas-search", binding: "ATLAS_SEARCH" },
   { name: "d1-gateway", binding: "D1_GATEWAY" },
   { name: "cold-store-rehydrator", binding: "COLD_STORE_REHYDRATOR" },

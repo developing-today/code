@@ -71,6 +71,7 @@ interface Env {
   FLEET_CONDUCTOR_HOSTED?: WorkerBinding;
   DRIVE_DOOR?: WorkerBinding;
   ID_EXPLORER?: WorkerBinding;
+  ID_NAV?: WorkerBinding;
   ATLAS_SEARCH?: WorkerBinding;
   D1_GATEWAY?: WorkerBinding;
   COLD_STORE_REHYDRATOR?: WorkerBinding;
