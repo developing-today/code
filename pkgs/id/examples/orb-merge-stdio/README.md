@@ -35,3 +35,33 @@ orb, change the score or board, or write to `OM1` checkpoints.
 Implemented in [`main.roc`](main.roc) with [`build.sh`](build.sh) and
 [`smoke.py`](smoke.py) (prints `ID_ORB_MERGE_NATIVE_OK`,
 `ID_ORB_NATIVE_CHECKPOINT_OK`, and `ID_ORB_SCOUT_OK`).
+
+## Output Frame and Replies
+
+Implemented in [`main.roc`](main.roc):
+
+- `init : U64 -> Model` passes the host `U64` seed directly to `Game.new(seed)`
+  with initial reply `Drop numbered orbs into the bin. Match tiers to make larger orbs. Type help.`.
+- `view : Model -> Str` emits `ORB MERGE <playing|top_out|turn_limit> turns=<n> score=<n> best=<n>`,
+  followed by a 15-row by 20-column ASCII bin (`|...|` with `.` empty, `1`–`9`,
+  or `A` for tier 10) and the current reply line.
+- Drop and error replies: drops reply `DROPPED`, `MERGED tier=<tier>`, or
+  `TOP OUT: the bin cannot accept this drop.`; errors reply
+  `ERROR column must be an integer from 0 to 800` (prefixed `SCOUT: ` for
+  `scout`), `ERROR invalid seed`, `ERROR run ended; use restart`,
+  `ERROR turn limit; use restart`, `ERROR invalid run state`,
+  `ERROR cannot rewind replay`, and `Unknown command. Type help.`.
+
+## Host ABI & Platform Contract
+
+- Targets the native `x64musl` 3-callback stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
+  `roc_update`, `roc_view`), driven by
+  [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
+  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+- Distinct from the 8-callback Wasm host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1):
+  `roc-stdio` omits `layout`, `records`, `wants` (see
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), `snapshot`,
+  and `restore`.

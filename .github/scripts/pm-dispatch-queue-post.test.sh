@@ -11,6 +11,7 @@ set -euo pipefail
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../actions/pm-dispatch-queue" && pwd)/post-task.sh"
 ACTION_YML="$(dirname "$SCRIPT")/action.yml"
 WATCHER_YML="$(cd "$(dirname "${BASH_SOURCE[0]}")/../workflows" && pwd)/main-broken.yml"
+FLAKE_INPUTS_YML="$(cd "$(dirname "${BASH_SOURCE[0]}")/../workflows" && pwd)/flake-inputs-update.yml"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin"
@@ -219,5 +220,15 @@ grep -Fq 'dedupe_key: main-broken-run-${{ steps.identify.outputs.run_id }}-dispa
 grep -Fq '[ -n "$INPUT_ISSUE_NUMBER" ] || [ "$INPUT_ISSUE" != "true" ]' "$ACTION_YML" || fail "action does not restrict retries to existing-issue or no-issue requests"
 echo "pass: action restricts retries to existing-issue or no-issue requests"
 echo "pass: watcher append supplies the per-run key that makes retries idempotent and dedupes repeat firings for one run (#9546)"
+
+# The daily flake-inputs-update workflow's existing-tracking-issue enqueue
+# attaches with issue_number but historically sent no dedupe_key, so the
+# action refused to retry transient pm-dispatch 502s for the one scheduled
+# run that keeps failing (#6992). It must pass an invocation-stable key:
+# stable across retries of one run attempt, unique per attempt (so a later
+# failing run still enqueues a fresh fix task) and carrying the issue number.
+grep -Fq 'dedupe_key: flake-inputs-update-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.failure-issue.outputs.number }}' "$FLAKE_INPUTS_YML" ||
+  fail "flake-inputs-update queue dispatch does not supply its invocation-stable dedupe_key (#6992)"
+echo "pass: flake-inputs-update existing-issue enqueue supplies the per-attempt dedupe key (#6992)"
 
 echo "pm-dispatch-queue-post.test: all contract tests passed"

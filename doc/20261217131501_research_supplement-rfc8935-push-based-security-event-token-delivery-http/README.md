@@ -30,3 +30,10 @@ RFC 8935 (November 2020; Backman, Jones, Scurtescu, Ansari, and Nadalin) defines
 - **Bounded Retries & Backoff**: When transient transport or recipient errors occur, the SET Transmitter SHOULD delay retransmission appropriately (e.g., exponential backoff with jitter) to avoid overwhelming the SET Recipient, while bounding retry horizons to prevent queue buildup.
 - **Idempotency via `jti`**: Recipients MUST tolerate duplicate deliveries caused by network timeouts after receipt by deduplicating on `(iss, jti)`.
 - **Subject Correlation Minimization**: SET Issuers and Transmitters should select subject identifier formats carefully so pushed events do not unintentionally enable cross-service correlation or de-anonymization.
+  | Protocol Aspect | RFC 8935 Requirement | Security & Interop Rationale |
+  | --- | --- | --- |
+  | HTTP Method & Transport | `POST` over TLS (`https`) to a recipient-provisioned endpoint | Protects event confidentiality and transmitter-to-recipient integrity in transit. |
+  | `Content-Type` Header | MUST be `application/secevent+jwt` | Explicitly signals an RFC 8417 SET payload rather than generic JSON or OAuth tokens. |
+  | `Accept` Header | MUST be `application/json` | Ensures structured JSON error responses when transmission or validation fails. |
+  | Request Body | Raw compact-serialized JWT representing the SET | No wrapper JSON object; body is the SET itself (`Accept-Language` MAY be included for localized error descriptions). |
+  | Success Response | HTTP `202 Accepted` with an **empty** response body | Decouples delivery acknowledgment from asynchronous downstream event processing. |

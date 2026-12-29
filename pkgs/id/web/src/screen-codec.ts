@@ -41,6 +41,20 @@ const COMPRESSION_NONE = 0;
 const COMPRESSION_DEFLATE = 1;
 /** The shared session frame limit, matching the Rust codec. */
 export const MAX_SCREEN_FRAME_BYTES = 1024 * 1024;
+/** Dimension ceilings (#26185): byte cap alone still allowed a
+ * 65535x65535 header to drive renderer allocation. Real screens are
+ * far below these; anything past them is malformed/hostile. */
+export const MAX_SCREEN_WIDTH = 1024;
+export const MAX_SCREEN_HEIGHT = 512;
+export const MAX_SCREEN_CELLS = 262144;
+export const MAX_SCREEN_RUNS = 16384;
+
+function validDimensions(
+  value: Record<string, unknown>,
+): value is Record<string, unknown> & { width: number; height: number } {
+  const { width, height } = value;
+  return isUint(width, MAX_SCREEN_WIDTH) && isUint(height, MAX_SCREEN_HEIGHT) && width * height <= MAX_SCREEN_CELLS;
+}
 /** StyleToken's serialized names (id-core world_presentation). */
 const STYLE_TOKENS = new Set(["emphasis", "muted", "heading", "code", "warning", "success", "link"]);
 
@@ -96,7 +110,7 @@ function decodeCell(value: unknown): ScreenPatch["runs"][number]["cells"][number
   ) {
     return null;
   }
-  if (typeof value.symbol !== "string") return null;
+  if (typeof value.symbol !== "string" || value.symbol.length > 16) return null;
   if (!isUint(value.fg, 0xff) || !isUint(value.bg, 0xff) || !isUint(value.columns, 0xff)) return null;
   if (typeof value.bold !== "boolean") return null;
   const token = "token" in value ? value.token : null;
@@ -117,14 +131,19 @@ function decodePatch(value: unknown): ScreenPatch | null {
   if (!isRecord(value) || !hasExactlyKeys(value, ["version", "width", "height", "runs"])) {
     return null;
   }
-  if (!isUint(value.version, 0xff) || !isUint(value.width, 0xffff) || !isUint(value.height, 0xffff)) {
+  if (!validDimensions(value) || !isUint(value.version, 0xff)) {
     return null;
   }
-  if (!Array.isArray(value.runs)) return null;
+  if (!Array.isArray(value.runs) || value.runs.length > MAX_SCREEN_RUNS) return null;
+  const area = value.width * value.height;
+  let cellCount = 0;
   const runs: ScreenPatch["runs"] = [];
   for (const runValue of value.runs) {
     if (!isRecord(runValue) || !hasExactlyKeys(runValue, ["start", "cells"])) return null;
-    if (!isUint(runValue.start, 0xffffffff) || !Array.isArray(runValue.cells)) return null;
+    if (!isUint(runValue.start, 0xffffffff) || runValue.start >= Math.max(area, 1) || !Array.isArray(runValue.cells))
+      return null;
+    cellCount += runValue.cells.length;
+    if (cellCount > MAX_SCREEN_CELLS) return null;
     const cells: ScreenPatch["runs"][number]["cells"] = [];
     for (const cellValue of runValue.cells) {
       const cell = decodeCell(cellValue);
@@ -289,7 +308,7 @@ function decodeTaggedCell(value: unknown): ScreenPatchV2["runs"][number]["cells"
   ) {
     return null;
   }
-  if (typeof value.symbol !== "string") return null;
+  if (typeof value.symbol !== "string" || value.symbol.length > 16) return null;
   if (!isUint(value.fg, 0xff) || !isUint(value.bg, 0xff) || !isUint(value.columns, 0xff)) return null;
   if (typeof value.bold !== "boolean") return null;
   const token = "token" in value ? value.token : null;
@@ -313,14 +332,19 @@ function decodeTaggedPatch(value: unknown): ScreenPatchV2 | null {
     return null;
   }
   if (value.version !== 2) return null;
-  if (!isUint(value.width, 0xffff) || !isUint(value.height, 0xffff)) {
+  if (!validDimensions(value)) {
     return null;
   }
-  if (!Array.isArray(value.runs)) return null;
+  if (!Array.isArray(value.runs) || value.runs.length > MAX_SCREEN_RUNS) return null;
+  const area = value.width * value.height;
+  let cellCount = 0;
   const runs: ScreenPatchV2["runs"] = [];
   for (const runValue of value.runs) {
     if (!isRecord(runValue) || !hasExactlyKeys(runValue, ["start", "cells"])) return null;
-    if (!isUint(runValue.start, 0xffffffff) || !Array.isArray(runValue.cells)) return null;
+    if (!isUint(runValue.start, 0xffffffff) || runValue.start >= Math.max(area, 1) || !Array.isArray(runValue.cells))
+      return null;
+    cellCount += runValue.cells.length;
+    if (cellCount > MAX_SCREEN_CELLS) return null;
     const cells: ScreenPatchV2["runs"][number]["cells"] = [];
     for (const cellValue of runValue.cells) {
       const cell = decodeTaggedCell(cellValue);

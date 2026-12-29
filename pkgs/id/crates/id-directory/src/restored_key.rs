@@ -37,6 +37,23 @@ pub enum RestoreStatus {
     Retired(String),
 }
 
+impl RestoreStatus {
+    /// Whether the restored key is still active and needs rotation.
+    #[must_use]
+    pub const fn is_rotation_pending(&self) -> bool {
+        matches!(self, Self::RotationPending(_))
+    }
+
+    /// The restored public key (hex) named by this status, if any.
+    #[must_use]
+    pub fn public_key(&self) -> Option<&str> {
+        match self {
+            Self::NotRestored => None,
+            Self::RotationPending(key) | Self::Retired(key) => Some(key.as_str()),
+        }
+    }
+}
+
 /// Records that the key with public key `public_key` (hex) was restored
 /// from a backup, replacing any earlier marker.
 ///
@@ -50,6 +67,14 @@ pub enum RestoreStatus {
 ///
 /// Fails if the marker cannot be written.
 pub fn mark_restored(marker: impl AsRef<Path>, public_key: &str) -> Result<()> {
+    let public_key = public_key.trim();
+    if public_key.is_empty()
+        || public_key
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        anyhow::bail!("restore marker public key must be a non-empty single token");
+    }
     let marker = marker.as_ref();
     let tmp = marker_tmp(marker);
     let result =
@@ -107,8 +132,14 @@ pub fn settle(marker: impl AsRef<Path>, keyset: Option<&KeysetState>) -> Result<
     if rotation_pending(keyset, &restored) {
         return Ok(RestoreStatus::RotationPending(restored));
     }
-    std::fs::remove_file(marker)
-        .with_context(|| format!("could not remove restore marker {}", marker.display()))?;
+    match std::fs::remove_file(marker) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("could not remove restore marker {}", marker.display()));
+        }
+    }
     Ok(RestoreStatus::Retired(restored))
 }
 
@@ -271,5 +302,43 @@ mod tests {
                 .is_none()
         );
         assert!(!keyset_path.exists());
+    }
+
+    #[test]
+    fn mark_restored_rejects_blank_or_control_keys_without_clobbering_prior_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join(RESTORED_KEY_FILE);
+        let prior = public_hex(&SigningKey::from_bytes(&[12; 32]));
+        mark_restored(&marker, &prior).unwrap();
+
+        for bad in ["", "   ", "abc\ndef", "abc def", "abc\0def"] {
+            assert!(
+                mark_restored(&marker, bad).is_err(),
+                "expected invalid key {bad:?} to be rejected"
+            );
+        }
+        assert_eq!(restored_key(&marker).unwrap(), Some(prior));
+    }
+
+    #[test]
+    fn restore_status_helpers_reflect_variant_state() {
+        assert!(!RestoreStatus::NotRestored.is_rotation_pending());
+        assert_eq!(RestoreStatus::NotRestored.public_key(), None);
+
+        let pending_status = RestoreStatus::RotationPending("abcd".to_owned());
+        assert!(pending_status.is_rotation_pending());
+        assert_eq!(pending_status.public_key(), Some("abcd"));
+
+        let retired_status = RestoreStatus::Retired("abcd".to_owned());
+        assert!(!retired_status.is_rotation_pending());
+        assert_eq!(retired_status.public_key(), Some("abcd"));
+    }
+
+    #[test]
+    fn whitespace_only_marker_is_treated_as_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join(RESTORED_KEY_FILE);
+        std::fs::write(&marker, "  \n\t  ").unwrap();
+        assert_eq!(restored_key(&marker).unwrap(), None);
     }
 }

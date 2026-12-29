@@ -182,6 +182,25 @@ impl TypedCapExpr {
         }
     }
 
+    /// Every capability named in this expression.
+    #[must_use]
+    pub fn names(&self) -> BTreeSet<CapName> {
+        let mut out = BTreeSet::new();
+        self.collect_names(&mut out);
+        out
+    }
+
+    /// Whether this expression names no capabilities.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Atom { .. } => false,
+            Self::AllOf(items) | Self::AnyOf(items) | Self::Prefer(items) => {
+                items.iter().all(Self::is_empty)
+            }
+        }
+    }
+
     fn collect_names(&self, out: &mut BTreeSet<CapName>) {
         match self {
             Self::Atom { cap, .. } => {
@@ -275,6 +294,68 @@ impl TypedCapProfile {
             clause.expr.collect_names(&mut out);
         }
         out
+    }
+
+    /// Every capability named in the required expression.
+    #[must_use]
+    pub fn required_names(&self) -> BTreeSet<CapName> {
+        self.required.names()
+    }
+
+    /// Every capability named across all optional clauses.
+    #[must_use]
+    pub fn optional_names(&self) -> BTreeSet<CapName> {
+        let mut out = BTreeSet::new();
+        for clause in &self.optional {
+            clause.expr.collect_names(&mut out);
+        }
+        out
+    }
+
+    /// Whether `cap` appears anywhere in the profile (required or optional).
+    #[must_use]
+    pub fn contains(&self, cap: CapName) -> bool {
+        self.names().contains(&cap)
+    }
+
+    /// Whether the profile declares at least one optional clause.
+    #[must_use]
+    pub fn has_optional(&self) -> bool {
+        !self.optional.is_empty()
+    }
+
+    /// Look up an optional clause by its unique identifier.
+    #[must_use]
+    pub fn optional_clause(&self, id: &str) -> Option<&TypedOptionalClause> {
+        self.optional.iter().find(|clause| clause.id == id)
+    }
+
+    /// Capability names this profile names (required or optional) that
+    /// `other` does not — the typed form of a profile diff, for review
+    /// surfaces that must show what an update newly asks for (#26114).
+    /// Names compare as [`CapName`], never as raw strings.
+    #[must_use]
+    pub fn names_not_in(&self, other: &Self) -> BTreeSet<CapName> {
+        self.names().difference(&other.names()).copied().collect()
+    }
+
+    /// True when every capability this profile names is also named by
+    /// `other`: an update that stays within an already-granted profile
+    /// needs no new consent for capability names.
+    #[must_use]
+    pub fn is_subset_of(&self, other: &Self) -> bool {
+        self.names().is_subset(&other.names())
+    }
+
+    /// Required names of this profile that `other` does not name at
+    /// all — the subset of [`Self::names_not_in`] that would refuse,
+    /// rather than merely degrade, if ungranted.
+    #[must_use]
+    pub fn required_names_not_in(&self, other: &Self) -> BTreeSet<CapName> {
+        self.required_names()
+            .difference(&other.names())
+            .copied()
+            .collect()
     }
 }
 
@@ -402,5 +483,76 @@ mod tests {
         assert_eq!(profile.to_doc(), parsed);
         let names: Vec<String> = profile.names().iter().map(ToString::to_string).collect();
         assert_eq!(names, vec!["chat.history", "http.fetch", "time.now"]);
+    }
+
+    #[test]
+    fn typed_expr_and_profile_query_helpers_reflect_structure() {
+        let empty = TypedCapExpr::AllOf(vec![]);
+        assert!(empty.is_empty());
+        assert!(empty.names().is_empty());
+
+        let time_now = CapName::parse("time.now").unwrap();
+        let chat_history = CapName::parse("chat.history").unwrap();
+        let random_u64 = CapName::parse("random.u64").unwrap();
+
+        let input = doc(
+            CapExpr::atom("time.now"),
+            vec![OptionalClause {
+                id: "history".into(),
+                expr: CapExpr::atom("chat.history"),
+                degrade_note: Some("no scrollback".into()),
+            }],
+        );
+        let profile = TypedCapProfile::from_doc(&input).unwrap();
+        assert!(!profile.required.is_empty());
+        assert!(profile.required_names().contains(&time_now));
+        assert!(!profile.required_names().contains(&chat_history));
+        assert!(profile.optional_names().contains(&chat_history));
+        assert!(profile.contains(time_now));
+        assert!(profile.contains(chat_history));
+        assert!(!profile.contains(random_u64));
+        assert!(profile.has_optional());
+        assert_eq!(
+            profile
+                .optional_clause("history")
+                .unwrap()
+                .degrade_note
+                .as_deref(),
+            Some("no scrollback")
+        );
+        assert!(profile.optional_clause("missing").is_none());
+    }
+    #[test]
+    fn profile_diff_helpers_compare_typed_names() {
+        let base = TypedCapProfile::from_doc(&doc(
+            CapExpr::atom("time.now"),
+            vec![OptionalClause {
+                id: "history".into(),
+                expr: CapExpr::atom("chat.history"),
+                degrade_note: None,
+            }],
+        ))
+        .unwrap();
+        let widened = TypedCapProfile::from_doc(&doc(
+            CapExpr::AllOf(vec![CapExpr::atom("time.now"), CapExpr::atom("http.fetch")]),
+            vec![OptionalClause {
+                id: "history".into(),
+                expr: CapExpr::atom("chat.history"),
+                degrade_note: None,
+            }],
+        ))
+        .unwrap();
+        let names =
+            |set: BTreeSet<CapName>| set.iter().map(|name| name.as_str()).collect::<Vec<_>>();
+        assert!(base.is_subset_of(&widened));
+        assert!(!widened.is_subset_of(&base));
+        assert_eq!(names(widened.names_not_in(&base)), vec!["http.fetch"]);
+        assert_eq!(
+            names(widened.required_names_not_in(&base)),
+            vec!["http.fetch"]
+        );
+        assert!(base.names_not_in(&widened).is_empty());
+        assert!(base.required_names_not_in(&widened).is_empty());
+        assert!(base.is_subset_of(&base));
     }
 }

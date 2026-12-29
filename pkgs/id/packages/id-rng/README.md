@@ -85,8 +85,32 @@ does not provide secret randomness or read clocks, files, or the host.
 - `Rng.roll_balanced_die(state, sides)` rolls an N-sided die (`1..=sides`)
   via `draw_balanced_index`, returning `Err(InvalidSides)` when `sides` is
   zero or `Err(RejectionLimit)` if the attempt budget expires.
+- `Rng.draw_bool(state)` advances the legacy xorshift stream once and
+  returns `{ state, value }` with `value` true when `next % 2 == 1`.
+- `Rng.draw_range(state, min, max)` advances once and draws an inclusive
+  value in `[min, max]` using modulo projection (safe across the full `U64`
+  span), returning `Err(EmptyRange)` when `min > max`.
+- `Rng.draw_balanced_range(state, min, max)` draws an unbiased inclusive
+  value in `[min, max]` via bounded rejection sampling (safe across the
+  full `U64` span), returning `Err(EmptyRange)` when `min > max` or
+  `Err(RejectionLimit)` if the attempt budget expires.
 
-The [external consumer](tests/Consumer.roc) pins fixed seed and step
-vectors, split replay from a saved state, and a bounded non-repetition
-check. The latter is a sanity check, not a proof of the full period.
+## Low-level exported helpers
+
+In addition to the high-level replay and deal APIs above, [`Rng.roc`](Rng.roc) exports five low-level helper functions:
+
+- `Rng.park_miller_balanced : U64, U64, U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange, ZeroState, RejectionLimit])` — bounded Park–Miller rejection-sampling loop `(state, count, accept_limit, remaining)` backing `park_miller_draw`.
+- `Rng.advance_bounded : U64, U64, (U64 -> U64) -> Try(U64, [TooManySteps])` — generic bounded step advancer capped at `4096` transitions, used by `advance_steps` and `advance_park_miller_steps`.
+- `Rng.advance_raw : U64, U64, (U64 -> U64) -> U64` — unbounded recursive transition helper `(state, remaining, transition)` invoked by `advance_bounded`.
+- `Rng.draw_balanced : U64, U64, U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange, RejectionLimit])` — bounded xorshift rejection-sampling loop `(state, count, accept_limit, remaining)` backing `draw_balanced_index`.
+- `Rng.draw_legacy_prefix : U64, List(a), U64 -> { state : U64, cards : List(a), left : List(a) }` — unchecked legacy prefix-deal loop backing `legacy_deal_prefix` after deck-size and count validation.
+
+Run with the repository-pinned Roc compiler on Fleet:
+
+    roc test pkgs/id/packages/id-rng/tests/package.roc
+
+The [package manifest](package.roc) exposes `Rng` with no dependencies ([`Rng.roc`](Rng.roc) carries 13 inline `expect` assertions). The [external consumer](tests/Consumer.roc) (78 `expect` assertions) pins
+fixed seed and step vectors, split replay from a saved state, and a bounded
+non-repetition check. The latter is a sanity check, not a proof of the full
+period. The [test manifest](tests/package.roc) also runs [`RngInvariants0629z`](tests/RngInvariants0629z.roc) (6 `expect` assertions) and [`RngScale1533z`](tests/RngScale1533z.roc) (5 `expect` assertions).
 This package does not migrate app adapters or change saved formats.

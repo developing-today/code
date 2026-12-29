@@ -71,3 +71,13 @@ Travel fuel costs (`Sector.distance`): `0` to the same port, `3` between
   the same verified replay as `Sector.replay` and returns full move, jump,
   purchase, sale, fuel, and credit accounting with no partial ledger on
   rejection. This is local replay arithmetic, not proof of live play.
+
+## Testing
+
+```sh
+cd pkgs/id/packages/id-star-sector
+roc test tests/package.roc
+```
+
+The [consumer suite](tests/package.roc) exposes 3 test modules (`Consumer`,
+`OpportunityConsumer`, and `LedgerConsumer`).

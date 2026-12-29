@@ -57,3 +57,11 @@ Because commit throughput is bounded by the latency of atomic `put-if-absent` lo
 
 - Armbrust et al., "Delta Lake: High-Performance ACID Table Storage over Cloud Object Stores", PVLDB 2020: https://www.vldb.org/pvldb/vol13/p3411-armbrust.pdf
 - UC Berkeley Mirror of PVLDB 2020 Paper: https://people.eecs.berkeley.edu/~matei/papers/2020/vldb_delta_lake.pdf
+  | Action | Responsibility |
+  | --- | --- |
+  | `metaData` | Replaces current table metadata: schema, partition columns, storage format, and configuration flags (such as append-only). |
+  | `add` | Adds an immutable data object path, size, modification timestamp, per-column statistics (record count, null counts, min/max values), and `dataChange` (`false` for pure compaction/rearrangement). |
+  | `remove` | Logical tombstone marking a data file removed at a timestamp; physical deletion is deferred past a retention window to protect concurrent readers and time travel. |
+  | `txn` | Persists application-specific `(appId, version)` tokens so streaming sinks achieve idempotent, exactly-once commits across retries. |
+  | `protocol` | Upgrades minimum reader and writer protocol versions required to safely access the table. |
+  | `commitInfo` | Stores provenance and audit metadata (operation type, user/engine identifiers). |

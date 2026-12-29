@@ -19,7 +19,7 @@ import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
 import { pagesPath, pagesResponse } from "./pages.mjs";
-import { peoplePath, peopleResponse } from "./people.mjs";
+import { accountBadge, peoplePath, peopleResponse } from "./people.mjs";
 import { circleResponse } from "./circles.mjs";
 import { kenneyThumbnail } from "../graph/kenney/worker.mjs";
 import { graphResponse } from "./graph.mjs";
@@ -40,14 +40,31 @@ import {
 } from "./private-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { androidPresenters, validClientId } from "./google.mjs";
+import { accountSignInAllowed } from "./account-login-policy.mjs";
 import { PublisherAccounts } from "./identity.mjs";
+import { primaryMaintenance, primaryMaintenancePath, scheduledPrimary } from "./namespace-maintenance.mjs";
+import { internalPrimary, operatorClaim } from "./namespace-registry.mjs";
+import { checkWeightRequest, readPublishedWeights, weightsPath, weightVersion } from "./namespace-weights.mjs";
 import { starterResponse } from "./starter";
-import { authenticateStoreToken, storeResponse } from "./store.mjs";
+import { atlasSearchResponse, authenticateStoreToken, semanticSearchResponse, storeResponse } from "./store.mjs";
 import { sweepPackages } from "./r2.mjs";
 
 import { superRequest } from "../super/world.mjs";
 import { consumeQueueBatch, createDefaultQueueHandlers } from "./queues.mjs";
 import { runsPublicSchemaSql, verifyServerRun } from "./runs.mjs";
+
+function appendManifestSrcCsp(policy: string): string {
+  if (!policy) return policy;
+  if (/(?:^|;)\s*manifest-src(?:\s|;|$)/i.test(policy)) return policy;
+  const trimmed = policy.replace(/[\s;]+$/, "");
+  if (!trimmed) return policy;
+  return trimmed + "; manifest-src 'self'";
+}
+
+function hasManifestNone(policy: string | null): boolean {
+  if (!policy) return false;
+  return /(?:^|;)\s*manifest-src\s+'none'\s*(?:;|$)/i.test(policy);
+}
 
 interface QueueLike<T = unknown> {
   send(message: T, options?: { contentType?: string; delaySeconds?: number }): Promise<void>;
@@ -55,6 +72,7 @@ interface QueueLike<T = unknown> {
 }
 
 interface Env {
+  PRIMARY_NAMESPACE_MIGRATION?: string;
   SUPER_WORLD?: DurableObjectNamespace;
   STORE: DurableObjectNamespace;
   PACKAGES: R2Bucket;
@@ -72,6 +90,11 @@ interface Env {
   SUPER_JOBS_DLQ?: QueueLike;
   ASSET_CDN_BASE_URL?: string;
   R2_SIGNED_URL_SECRET?: string;
+  SUPER_ADMIN_EMAILS?: string;
+  AI?: { run(model: string, input: { text: string[] }): Promise<{ data?: number[][] }> };
+  PM_SEARCH_DOOR_SVC?: Fetcher;
+  ATLAS_DOOR_URL?: string;
+  ATLAS_DOOR_TOKEN?: string;
 }
 
 const R2_CDN_MANIFEST_VERSION = "id.r2-cdn/v1";
@@ -452,6 +475,7 @@ function ifNoneMatchHit(header: string | null, etag: string): boolean {
 
 export class PublicLaunchpad {
   accounts: PublisherAccounts;
+  private maintainPrimaries: (request: Request) => Promise<Response>;
   private roomSeats = new Map<string, { game: string; version: string; code: string; expires: number }>();
   liveModule?: WebAssembly.Module;
   realmModule?: WebAssembly.Module;
@@ -467,6 +491,7 @@ export class PublicLaunchpad {
       (actorId: string, sessionHashes: string[]) =>
         revokePrivateSessions(this.env.STORE, actorId, sessionHashes, (p: Promise<unknown>) => this.state.waitUntil(p)),
     );
+    this.maintainPrimaries = primaryMaintenance(state, env, this.accounts);
   }
   // Bound write attempts before hashing, storage or remote I/O. An expired
   // window is reusable even after hibernation. Quotas remain provisional.
@@ -536,6 +561,9 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     const { pathname: path, origin } = new URL(request.url);
+    if (path === primaryMaintenancePath) return this.maintainPrimaries(request);
+    if (path === internalPrimary) return operatorClaim(request, this.env, this.accounts.namespaces);
+    if (path.startsWith(weightsPath)) return readPublishedWeights(request, this.accounts.namespaces);
     if (path === roomPath)
       return roomResponse(
         request,
@@ -620,9 +648,21 @@ export class PublicLaunchpad {
           { headers: { "cache-control": "private, no-store" } },
         );
       }
+      if (reqUrl.origin === "https://catalog.internal" && request.headers.get("x-super-auth-lookup") === "1") {
+        const actor = await this.accounts.actor(request);
+        const rootAdmin =
+          !actor.guest &&
+          (actor.admin === true || this.accounts.isSuperRootAdmin(actor.id, this.env?.SUPER_ADMIN_EMAILS));
+        return Response.json(
+          { id: actor.guest ? null : actor.id, rootAdmin },
+          { headers: { "cache-control": "private, no-store" } },
+        );
+      }
       const actor = await this.accounts.actor(request);
       return Response.json(
-        { id: actor.guest ? null : actor.id },
+        !actor.guest && request.headers.get("accept") === "application/vnd.launchpad.badge+json"
+          ? { id: actor.id, ...accountBadge(this.state.storage, actor.id) }
+          : { id: actor.guest ? null : actor.id },
         { headers: { "cache-control": "private, no-store" } },
       );
     }
@@ -646,7 +686,14 @@ export class PublicLaunchpad {
     }
     if (path === "/try/store/auth") {
       const bucket = request.headers.get("x-auth-admission") || "other";
-      return this.accounts.handle(request, (max?: number) => this.admitGraph("auth:" + bucket, max), bucket);
+      // The rotating rate bucket is never a stable network identity.
+      // Only a verified account can match a committed user decision.
+      return this.accounts.handle(
+        request,
+        (max?: number) => this.admitGraph("auth:" + bucket, max),
+        bucket,
+        (actor: string | null) => accountSignInAllowed(this.accounts.sql, actor),
+      );
     }
     if (new URL(request.url).pathname === "/try/graph/api") {
       if (new URL(request.url).searchParams.has("reference")) {
@@ -660,6 +707,7 @@ export class PublicLaunchpad {
         await this.accounts.actor(request),
         (id: string, max?: number, bytes?: number, maxBytes?: number) => this.admitGraph(id, max, bytes, maxBytes),
         (room: string) => this.state.waitUntil(notifyChat(this.env.STORE, room)),
+        this.accounts.namespaces,
       );
     }
     // Explorer can invoke this object over its private binding after verifying
@@ -681,9 +729,17 @@ export class PublicLaunchpad {
         );
       }
     } else {
-      actor = await this.accounts.actor(request);
+      const sessionActor = await this.accounts.actor(request);
+      const isRootAdmin =
+        !sessionActor.guest && this.accounts.isSuperRootAdmin(sessionActor.id, this.env?.SUPER_ADMIN_EMAILS);
+      actor = isRootAdmin ? { ...sessionActor, admin: true } : sessionActor;
     }
-    const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES);
+    const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES, {
+      graph: this.env.GRAPH,
+      graphBlobs: this.env.GRAPH_BLOBS,
+      waitUntil: (p: Promise<unknown>) => this.state.waitUntil(p),
+      admitOpen: (key: string) => this.admitGraph("store-open:" + key, 30),
+    });
     if (!curator) response.headers.set("X-Launchpad-Accounts", "passkeys");
     return response;
   }
@@ -716,12 +772,14 @@ export function appendServerTiming(headers: Headers, entries: string[]): void {
 
 function applyResponseHeaders(
   response: Response,
-  opts: { computeMs: number; edgeCacheStatus?: "HIT" | "MISS" | "BYPASS" },
+  opts: { computeMs: number; catalogMs?: number; edgeCacheStatus?: "HIT" | "MISS" | "BYPASS" },
 ): Response {
   if (response.status === 101) return response;
   const timingEntry = `compute;dur=${Math.max(0, opts.computeMs).toFixed(2)}`;
   const apply = (headers: Headers) => {
-    appendServerTiming(headers, [timingEntry]);
+    const entries = [timingEntry];
+    if (opts.catalogMs !== undefined) entries.push(`catalog;dur=${Math.max(0, opts.catalogMs).toFixed(2)}`);
+    appendServerTiming(headers, entries);
     if (opts.edgeCacheStatus) headers.set("x-id-edge-cache", opts.edgeCacheStatus);
   };
   try {
@@ -740,7 +798,7 @@ function applyResponseHeaders(
 }
 
 export function isEdgeCacheableRequest(request: Request, url: URL): boolean {
-  if (!EDGE_CACHEABLE_PUBLIC_PATHS.has(url.pathname)) return false;
+  if (!EDGE_CACHEABLE_PUBLIC_PATHS.has(url.pathname) && !weightVersion(url)) return false;
   if (request.method !== "GET") return false;
   if (url.search !== "") return false;
   if (request.headers.has("cookie")) return false;
@@ -826,11 +884,27 @@ export async function withPublicEdgeCache(
 }
 
 export default {
+  scheduled: scheduledPrimary,
   async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
     const reqStart = performance.now();
     const url = new URL(request.url);
+    if (url.pathname === internalPrimary || url.pathname === primaryMaintenancePath)
+      return new Response(null, { status: 404 });
+    let catalogMs: number | undefined;
     const finish = (response: Response, edgeCacheStatus?: "HIT" | "MISS" | "BYPASS") =>
-      applyResponseHeaders(response, { computeMs: performance.now() - reqStart, edgeCacheStatus });
+      applyResponseHeaders(response, { computeMs: performance.now() - reqStart, catalogMs, edgeCacheStatus });
+
+    if (url.pathname.startsWith(weightsPath)) {
+      const error = checkWeightRequest(request);
+      if (error) return finish(error);
+      const { response, status } = await withPublicEdgeCache(
+        request,
+        url,
+        () => env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(url.href, { method: request.method })),
+        ctx,
+      );
+      return finish(response, status);
+    }
 
     if (["GET", "HEAD"].includes(request.method) && EDGE_CACHEABLE_FAVICON_PATHS.has(url.pathname)) {
       const { response, status } = await withPublicEdgeCache(
@@ -923,13 +997,18 @@ export default {
         )
           return superRequest(request, env, null);
         let actor = null;
+        let rootAdmin = false;
         if (signedIn) {
           const profile = await env.STORE.get(env.STORE.idFromName("catalog")).fetch(
-            new Request(new URL("/try/player/profile", url), { headers: { cookie: request.headers.get("cookie")! } }),
+            new Request("https://catalog.internal/try/player/profile", {
+              headers: { cookie: request.headers.get("cookie")!, "x-super-auth-lookup": "1" },
+            }),
           );
-          actor = (await profile.json<{ id: string | null }>()).id;
+          const data = await profile.json<{ id: string | null; rootAdmin?: boolean }>();
+          actor = data.id;
+          rootAdmin = data.rootAdmin === true;
         }
-        return superRequest(request, env, actor);
+        return superRequest(request, env, actor, { rootAdmin });
       }
       if (url.pathname === chatPath) {
         const headers = new Headers(request.headers);
@@ -954,6 +1033,7 @@ export default {
             version: 1,
             visibility: "public",
             endpoint: new URL("/try/graph/api", url).href,
+            rankingWeights: new URL(weightsPath, url).href,
             gameRooms: new URL(roomPath, url).href,
             replays: replayRoutes(url.origin, env.RUN_ISSUER_ORIGIN),
             rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections", sprites: "sprites" },
@@ -1094,6 +1174,36 @@ export default {
         return routeRuns(request, env, null);
       if (url.pathname === "/try/haven/api" && !signedIn) return routeHaven(request, env.STORE, null);
       if (url.pathname === "/try/realms/api" && !signedIn) return routeRealm(request, env.STORE, null);
+      if (url.pathname === "/try/store/api/semantic") {
+        return semanticSearchResponse(request, env, { ctx });
+      }
+      if (url.pathname === "/try/store/api/atlas") {
+        const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
+        const current = async () => {
+          if (!signedIn) return null;
+          const profile = await env.STORE.get(env.STORE.idFromName("catalog")).fetch(
+            new Request("https://catalog.internal/try/player/profile", {
+              headers: { cookie: request.headers.get("cookie")! },
+            }),
+          );
+          if (!profile.ok) throw Error("Atlas profile unavailable");
+          const info = await profile.json<{ id: string | null }>();
+          return typeof info?.id === "string" && info.id ? info.id : null;
+        };
+        try {
+          const id = await current();
+          const result = await atlasSearchResponse(request, env, id ? { id, guest: false } : null);
+          if (!id || !result.ok) return result;
+          // A linked identity can change without the session cookie changing.
+          // Recheck at delivery, after the full upstream body has arrived.
+          const active = await current();
+          if (!active) return Response.json({ results: [], authenticated: false }, { status: 401, headers });
+          if (active !== id) return Response.json({ results: [], error: "account_changed" }, { status: 409, headers });
+          return result;
+        } catch {
+          return Response.json({ results: [], unavailable: true }, { status: 503, headers });
+        }
+      }
       if (
         url.pathname === roomPath ||
         url.pathname === keysPath ||
@@ -1140,6 +1250,17 @@ export default {
           }
           headers.set("authorization", auth);
         }
+        if (url.pathname === "/try/store/api" && request.method === "POST") {
+          const minute = Math.floor(Date.now() / 60000);
+          const key = new TextEncoder().encode(
+            minute + ":store:" + (request.headers.get("cf-connecting-ip") || "anonymous"),
+          );
+          const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", key));
+          headers.set(
+            "x-catalog-bucket",
+            Array.from(digest.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join(""),
+          );
+        }
         if (url.pathname === savePath) {
           const command = request.headers.get("x-id-save");
           if (command && command.length <= 8192) headers.set("x-id-save", command);
@@ -1161,6 +1282,8 @@ export default {
           headers.set("x-save-admission", Array.from(new Uint8Array(hash, 0, 12)).join("."));
         }
         if (url.pathname === "/try/store/auth") {
+          const site = request.headers.get("sec-fetch-site");
+          if (site) headers.set("sec-fetch-site", site);
           if (/^Dalvik[/]/.test(request.headers.get("user-agent") || "")) headers.set("user-agent", "Dalvik/legacy");
           const client =
             Math.floor(Date.now() / 60000) + ":auth:" + (request.headers.get("cf-connecting-ip") || "local");
@@ -1205,12 +1328,78 @@ export default {
             Array.from(digest.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join(""),
           );
         }
-        return env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(request, { headers }));
+        // Measure the catalog actor round trip, not its CPU time.
+        const catalogStart = performance.now();
+        const response = await env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(request, { headers }));
+        catalogMs = performance.now() - catalogStart;
+        return response;
       }
       if (url.pathname.startsWith("/try/") || url.pathname === "/try") {
         const result = await starterResponse(request, env.STARTER);
         // Super caches only an unpersonalized shell. It loads its account on the live origin.
-        if (url.pathname.startsWith("/try/super/")) return result;
+        if (url.pathname.startsWith("/try/super/")) {
+          const isSuperHtml =
+            result.ok &&
+            (request.method === "GET" || request.method === "HEAD") &&
+            (result.headers.get("content-type")?.startsWith("text/html") ?? false);
+          if (!isSuperHtml) return result;
+          // Preserve unpersonalized caching contract: no env.STORE lookup, no Vary: Cookie/Authorization,
+          // no Cache-Control rewrite, and keep style-src 'self' strictly intact.
+          const superHeaders = new Headers(result.headers);
+          const superCsp = superHeaders.get("content-security-policy");
+          const nextSuperCsp = superCsp ? appendManifestSrcCsp(superCsp) : superCsp;
+          if (superCsp && nextSuperCsp && nextSuperCsp !== superCsp) {
+            superHeaders.set("content-security-policy", nextSuperCsp);
+          }
+          const superSkipsManifest = hasManifestNone(nextSuperCsp);
+          let superHasManifest = false;
+          let superMetaManifestNone = false;
+          const superRewrite = new HTMLRewriter()
+            .on("meta[http-equiv]", {
+              element(el) {
+                if (el.getAttribute("http-equiv")?.toLowerCase() === "content-security-policy") {
+                  if (hasManifestNone(el.getAttribute("content"))) superMetaManifestNone = true;
+                }
+              },
+            })
+            .on("link[rel]", {
+              element(el) {
+                if ((el.getAttribute("rel") ?? "").toLowerCase().split(/\s+/).includes("manifest")) {
+                  superHasManifest = true;
+                }
+              },
+            })
+            .on("body", {
+              element(el) {
+                el.setAttribute("data-people", "1");
+                el.setAttribute("data-private-saves", "1");
+                el.setAttribute("data-shell-mode", "super");
+              },
+            })
+            .on("head", {
+              element(el) {
+                el.append(
+                  '<link rel="stylesheet" href="/try/community/appearance.css">' +
+                    '<link rel="stylesheet" href="/try/community/shell.css">' +
+                    '<script type="module" blocking="render" src="/try/community/appearance.mjs"></script>' +
+                    '<script type="module" src="/try/community/shell.mjs"></script>',
+                  { html: true },
+                );
+                el.onEndTag((end) => {
+                  if (!superHasManifest && !superSkipsManifest && !superMetaManifestNone) {
+                    end.before('<link rel="manifest" href="/try/store/manifest.webmanifest">', { html: true });
+                  }
+                });
+              },
+            });
+          return superRewrite.transform(
+            new Response(result.body, {
+              status: result.status,
+              statusText: result.statusText,
+              headers: superHeaders,
+            }),
+          );
+        }
         const isHtml = result.headers.get("content-type")?.startsWith("text/html");
         if (!result.ok || (request.method !== "GET" && request.method !== "HEAD") || !isHtml) {
           if (
@@ -1233,9 +1422,19 @@ export default {
             } else if (url.pathname === "/try/store/icon.svg") {
               headers.set("Content-Type", "image/svg+xml");
               headers.set("Cache-Control", "public, max-age=86400");
-            } else if (/^\/try\/(?:store|community|player|reach|live)\/.+\.(?:mjs|js|css)$/i.test(url.pathname)) {
+            } else if (
+              /^\/try\/(?:store|community|player|reach|live|system|platforms|warehouse-sim)\/.+\.(?:mjs|js|css)$/i.test(
+                url.pathname,
+              )
+            ) {
               // Unversioned entrypoints change with the HTML and Worker APIs.
               // Revalidate before use instead of serving stale UI across a release.
+              headers.set("Cache-Control", "no-cache");
+            } else if (
+              url.pathname === "/try/player/catalog.json" ||
+              /^\/try\/player\/apps\/[a-z0-9_-]+-web\.wasm$/.test(url.pathname)
+            ) {
+              // These mutable URLs change together during a release.
               headers.set("Cache-Control", "no-cache");
             } else if (/\.(?:mjs|js|css|wasm|json|png|svg|woff2)$/i.test(url.pathname)) {
               headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
@@ -1254,6 +1453,18 @@ export default {
           ["/obsidian/editor", "/try/player/?app=obsidian"],
           ["/apps/graph", "/try/graph/"],
         ]);
+        // Decide the namespace on the server before any synchronous game reads.
+        // Skip static, redirected, public graph, peer and explicitly local pages.
+        const noOverride = !hasOverride(url.searchParams);
+        // Only trim the surrounding launcher in the dedicated arcade view.
+        // Keep saves, socket policies, league scoring and identity unchanged.
+        const cabinet =
+          noOverride &&
+          url.searchParams.get("cabinet") === "1" &&
+          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal|warehouse-sim|system(?:\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?)?)\/(?:index\.html)?$/.test(
+            url.pathname,
+          );
+        const isStorePath = (p: string) => /^\/try\/store(?:\/(?:index\.html)?)?$/.test(p);
         const rewrite = new HTMLRewriter().on("a[href]", {
           element(el) {
             const href = el.getAttribute("href");
@@ -1265,28 +1476,16 @@ export default {
               dest.pathname = "/try/store/";
               if (everyday && !el.hasAttribute("class")) el.setInnerContent("Open Launchpad ↗");
             }
-            if (dest.pathname === "/try/store/" && url.pathname !== "/try/store/") {
-              // An app may be inside the launcher's iframe, but the store
-              // itself deliberately refuses framing.
-              el.setAttribute("target", "_blank");
-              el.setAttribute("rel", "noopener noreferrer");
+            if (isStorePath(dest.pathname) && !isStorePath(url.pathname)) {
+              // Preserve same-tab navigation back to Launchpad on top-level pages.
+              // Inside cabinet iframes, navigate the top frame because /try/store/ sends frame-ancestors 'none'.
               el.setAttribute("href", withTarget(dest.href, url));
+              if (cabinet) el.setAttribute("target", "_top");
             } else if (dest.pathname.startsWith("/try/")) {
               el.setAttribute("href", withTarget(target, url));
             }
           },
         });
-        // Decide the namespace on the server before any synchronous game reads.
-        // Skip static, redirected, public graph, peer and explicitly local pages.
-        const noOverride = !hasOverride(url.searchParams);
-        // Only trim the surrounding launcher in the dedicated arcade view.
-        // Keep saves, socket policies, league scoring and identity unchanged.
-        const cabinet =
-          noOverride &&
-          url.searchParams.get("cabinet") === "1" &&
-          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(
-            url.pathname,
-          );
         if (cabinet)
           rewrite.on("body", {
             element(el) {
@@ -1348,18 +1547,17 @@ export default {
         // discussions. Keep its ordinary link without mounting a broken
         // network panel or starting subscriptions while editing local data.
         let localOnly = false;
+        let metaManifestNone = false;
         rewrite.on("meta[http-equiv]", {
           element(el) {
-            if (
-              el.getAttribute("http-equiv")?.toLowerCase() === "content-security-policy" &&
-              /(?:^|;)\s*connect-src\s+'none'\s*(?:;|$)/i.test(el.getAttribute("content") ?? "")
-            ) {
-              localOnly = true;
-              if (saves && /^\/try\/(?:crew|tables)\/(?:index\.html)?$/.test(url.pathname))
-                el.setAttribute(
-                  "content",
-                  el.getAttribute("content")!.replace(/connect-src\s+'none'/i, "connect-src 'self'"),
-                );
+            if (el.getAttribute("http-equiv")?.toLowerCase() === "content-security-policy") {
+              const content = el.getAttribute("content") ?? "";
+              if (hasManifestNone(content)) metaManifestNone = true;
+              if (/(?:^|;)\s*connect-src\s+'none'\s*(?:;|$)/i.test(content)) {
+                localOnly = true;
+                if (saves && /^\/try\/(?:crew|tables)\/(?:index\.html)?$/.test(url.pathname))
+                  el.setAttribute("content", content.replace(/connect-src\s+'none'/i, "connect-src 'self'"));
+              }
             }
           },
         });
@@ -1391,7 +1589,7 @@ export default {
                 `Open the <a href="${href("/try/player/?app=file-explorer")}">file browser</a>, ` +
                   `<a href="${href("/try/player/?app=obsidian")}">notes</a> or ` +
                   `<a href="${href("/try/graph/")}">connection map</a> in your browser. ` +
-                  `Your work stays on this device unless you export or publish it.`,
+                  `Your work is cached locally for fast offline access and syncs to Cloudflare when you sign in to Launchpad.`,
                 { html: true },
               );
             },
@@ -1404,6 +1602,7 @@ export default {
             element(el) {
               el.before(
                 '<nav class="graph-links" aria-label="Public graph">' +
+                  '<a href="/try/super/">Super</a>' +
                   '<a href="/try/pages/">Pages</a><a href="/try/community/">My profile</a>' +
                   '<a href="/try/store/?appearance=1" data-id-appearance>Appearance</a>' +
                   '<a href="/try/reach/">Aurora Reach</a><a href="/try/sprites/">Sprite Studio</a><strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
@@ -1423,7 +1622,7 @@ export default {
           rewrite.on("#midway", {
             element(el) {
               el.prepend(
-                '<a href="/try/realms/hollow.html">Play Bell Hollow</a><a href="/try/realms/expedition.html">Play Lantern Trail</a><a href="/try/realms/">Play Realms ↗</a>',
+                '<a href="/try/realms/hollow.html">Play Bell Hollow</a><a href="/try/realms/expedition.html">Play Lantern Trail</a><a href="/try/realms/">Play Realms</a>',
                 { html: true },
               );
             },
@@ -1450,25 +1649,59 @@ export default {
               extraConnect.push(wsBase + chatPath);
             }
           }
-          let policy = result.headers.get("content-security-policy")!;
-          policy = policy.replace("connect-src 'self'", "connect-src 'self' " + extraConnect.join(" "));
-          if (room === "store") {
-            if (!policy.includes("worker-src")) policy += "; worker-src 'self'";
-            if (!policy.includes("manifest-src")) policy += "; manifest-src 'self'";
+          let policy = result.headers.get("content-security-policy");
+          if (policy) {
+            policy = policy.replace("connect-src 'self'", "connect-src 'self' " + extraConnect.join(" "));
+            if (room === "store" && !policy.includes("worker-src")) policy += "; worker-src 'self'";
+            policy = appendManifestSrcCsp(policy);
+            result.headers.set("content-security-policy", policy);
           }
-          result.headers.set("content-security-policy", policy);
           rewrite.on("head", {
             element(el) {
               if (cabinet) return;
               el.append('<link rel="stylesheet" href="/try/community/palette.css">', { html: true });
-              if (room === "store")
-                el.append('<link rel="manifest" href="/try/store/manifest.webmanifest">', { html: true });
             },
           });
           rewrite.on("body", {
             element(el) {
               if (localOnly || cabinet) return;
               el.append('<script type="module" src="/try/community/palette.mjs"></script>', { html: true });
+            },
+          });
+        }
+        const strictLocalRoute = room === "tables" || room === "crew";
+        if (noOverride && !cabinet) {
+          let hasManifest = false;
+          if (!strictLocalRoute) {
+            const policy = result.headers.get("content-security-policy");
+            const nextPolicy = policy ? appendManifestSrcCsp(policy) : policy;
+            if (policy && nextPolicy && nextPolicy !== policy) {
+              result.headers.set("content-security-policy", nextPolicy);
+            }
+          }
+          const headerManifestNone = hasManifestNone(result.headers.get("content-security-policy"));
+          rewrite.on("link[rel]", {
+            element(el) {
+              if ((el.getAttribute("rel") ?? "").toLowerCase().split(/\s+/).includes("manifest")) {
+                hasManifest = true;
+              }
+            },
+          });
+          rewrite.on("head", {
+            element(el) {
+              el.onEndTag((end) => {
+                if (localOnly) return;
+                if (!hasManifest && !headerManifestNone && !metaManifestNone) {
+                  end.before('<link rel="manifest" href="/try/store/manifest.webmanifest">', { html: true });
+                }
+                end.before('<link rel="stylesheet" href="/try/community/shell.css">', { html: true });
+              });
+            },
+          });
+          rewrite.on("body", {
+            element(el) {
+              if (localOnly) return;
+              el.append('<script type="module" src="/try/community/shell.mjs"></script>', { html: true });
             },
           });
         }
@@ -1485,12 +1718,15 @@ export default {
               el.setAttribute("data-league", "1");
             },
           });
-        if (room === "live" && !hasOverride(url.searchParams))
+        if (room === "live" && !hasOverride(url.searchParams)) {
+          const isRace = /^\/try\/live\/races(?:\/|$)/.test(url.pathname);
           rewrite.on("body", {
             element(el) {
               el.setAttribute("data-live-cloud", "");
+              if (isRace) el.setAttribute("data-shell-mode", "race");
             },
           });
+        }
         if (room === "sprites" && !hasOverride(url.searchParams))
           rewrite.on("body", {
             element(el) {
@@ -1528,9 +1764,13 @@ export default {
           rewrite.on(discussionHost, {
             element(el) {
               el.append(
-                '<a data-discuss-app target="_blank" rel="noopener noreferrer" href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
+                "<a data-discuss-app" +
+                  (localOnly ? ' target="_blank" rel="noopener noreferrer"' : "") +
+                  ' href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
                   room +
-                  '">Discuss this app ↗</a>',
+                  '">Discuss this app' +
+                  (localOnly ? " ↗" : "") +
+                  "</a>",
                 { html: true },
               );
             },

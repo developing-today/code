@@ -1,3 +1,8 @@
+//! Contract tests for `../src/grid.rs` and `../src/screen.rs`.
+//! Verifies total grid accessors and portable `"kind":"screen"` JSON used by
+//! `plaza_view`/`plaza_layout` under `../../roc-world/ABI.md` (Plaza guest ABI v1);
+//! calls Rust helpers directly without invoking Wasm ABI exports.
+
 use plaza_sdk::grid::Grid;
 use plaza_sdk::screen::{Screen, Style, box_edge, json_quote};
 

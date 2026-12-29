@@ -54,3 +54,9 @@ Primary references:
 3. **Redirect `http://apex` -> `https://apex` Before `https://www`**: Preserve
    same-host HTTPS upgrade semantics so both RFC 6797 clients and the preload
    validator observe the apex HSTS header on the first HTTPS hop.
+   | Directive / Requirement | Semantics | Preload List Requirement (`hstspreload.org`) |
+   | --- | --- | --- |
+   | **`max-age=<seconds>`** | Duration the browser caches the HTTPS-only policy (`max-age=0` clears a dynamic policy) | At least `31536000` seconds (1 year); `63072000` (2 years) recommended |
+   | **`includeSubDomains`** | Extends HTTPS-only enforcement to every nested subdomain | **Required** -- applies to ALL subdomains, including private/internal ones |
+   | **`preload`** | Non-RFC-6797 opt-in signal authorizing inclusion in browser preload lists | **Required** on the base registrable domain's HTTPS response |
+   | **Redirect & Header Chain** | Browsers ignore `Strict-Transport-Security` over plaintext HTTP | Port 80 (if open) must redirect to HTTPS on the **same host** first; the HTTPS apex must emit HSTS even when redirecting to `www` |

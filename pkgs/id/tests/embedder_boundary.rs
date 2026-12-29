@@ -92,7 +92,7 @@ fn write_fixture(root: &std::path::Path) -> Written {
         .insert(link(&ids["errands"], "before", &ids["weekend"], "", false).unwrap())
         .unwrap();
     store
-        .insert(property(&related, "pinned", json!(true)).unwrap())
+        .insert(property(&related, "pinned", &json!(true)).unwrap())
         .unwrap();
     ids.insert("related", related);
     Written { ids }

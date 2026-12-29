@@ -10,6 +10,7 @@ import { HDR_BINDING, HDR_IROH, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../
 import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { BridgeRevocationRegistry, type BridgeOutboxHook, type BridgePrepareHook } from "../src/bridge-admission.ts";
 import { BridgeStore, BRIDGE_SCHEMA } from "../src/bridge-store.ts";
+import { SyncCoord } from "../src/sync-coord.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import type { CborValue } from "../../../hosted-primitives/src/canonical-cbor.ts";
@@ -595,6 +596,139 @@ test("a hibernating bridge session survives an eviction before every frame (#154
   await withWorkerdGlobals(() => runWsSession({ evict: true }));
 });
 
+test("a WebSocket session rewrites its watermark only when the heads change (#30258)", async () => {
+  await withWorkerdGlobals(async () => {
+    const key = await importIdKey(new Uint8Array(32).fill(66));
+    const author = await importIdKey(new Uint8Array(32).fill(67));
+    const host = makeHibernatingDO();
+    const events = await chainOf(author, 3);
+    const clientSql = memorySql();
+    for (const statement of BRIDGE_SCHEMA) clientSql.exec(statement);
+    const clientStore = new BridgeStore(clientSql as never);
+    clientStore.ingestBatch(events, Date.now());
+    const sync = async () => {
+      const { client: socket, server } = await openWs(host.doA(), key.publicHex);
+      await new BridgeClient(clientTransport(socket), { store: clientStore, key, bindingId: BINDING }).sync();
+      // Close, so the next session may take the row.
+      socket.close();
+      await new Promise((r) => setTimeout(r, 0));
+      await server.settled();
+    };
+    const writes: string[] = [];
+    const exec = host.sql.exec.bind(host.sql);
+    (host.sql as { exec: typeof exec }).exec = (query: string, ...params: unknown[]) => {
+      if (/^\s*(INSERT INTO|UPDATE) sync_coord/.test(query))
+        writes.push(/watermark/.test(query) ? "watermark" : "touch");
+      return exec(query, ...params);
+    };
+    await sync();
+    const first = [...writes];
+    assert.ok(first.includes("watermark"), "the session that brought the events writes them");
+    // A second session with nothing new: one write when it takes the
+    // row, then only touches.
+    writes.length = 0;
+    await sync();
+    assert.equal(writes.filter((w) => w === "watermark").length, 1, writes.join(","));
+    assert.ok(writes.filter((w) => w === "touch").length >= 2, writes.join(","));
+    assert.deepEqual(new SyncCoord(host.sql as never, BINDING).get(key.publicHex)!.watermark, [
+      { author: author.publicHex, next_seq: 3, head: events[2]!.id },
+    ]);
+  });
+});
+
+test("a WebSocket client with more than 256 authors can say HELLO and sync (#30578)", async () => {
+  await withWorkerdGlobals(async () => {
+    const key = await importIdKey(new Uint8Array(32).fill(68));
+    const host = makeHibernatingDO({ evict: true });
+    const clientSql = memorySql();
+    for (const statement of BRIDGE_SCHEMA) clientSql.exec(statement);
+    const clientStore = new BridgeStore(clientSql as never);
+    const events: SignedEvent[] = [];
+    for (let n = 0; n < 300; n++) {
+      const seed = new Uint8Array(32);
+      new DataView(seed.buffer).setUint32(0, 7000 + n);
+      events.push(...(await chainOf(await importIdKey(seed), 1)));
+    }
+    clientStore.ingestBatch(events, Date.now());
+    const { client: socket, server } = await openWs(host.doA(), key.publicHex);
+    const result = await new BridgeClient(clientTransport(socket), {
+      store: clientStore,
+      key,
+      bindingId: BINDING,
+    }).sync();
+    assert.ok(result.token);
+    const doStore = new BridgeStore(host.sql as never);
+    assert.equal(doStore.heads().length, 300);
+    assert.deepEqual(doStore.canonical(), clientStore.canonical());
+    // The stored session state does not carry the client's 300 heads.
+    const rows = host.sql.exec("SELECT state FROM bridge_ws_sessions").toArray() as { state: string }[];
+    assert.ok(rows.length > 0);
+    for (const row of rows) assert.deepEqual((JSON.parse(row.state) as { announced: unknown[] }).announced, []);
+    socket.close();
+    await new Promise((r) => setTimeout(r, 0));
+    await server.settled();
+  });
+});
+
+test("paged HELLO and RESUME keep every frame small with thousands of authors (#30609)", async () => {
+  await withWorkerdGlobals(async () => {
+    const key = await importIdKey(new Uint8Array(32).fill(69));
+    const host = makeHibernatingDO({ evict: true });
+    // The object knows 5,000 authors' chains: one plain HELLO answer
+    // would carry all of them in one frame.
+    const insert = host.sql;
+    for (let n = 0; n < 5000; n++) {
+      insert.exec(
+        "INSERT INTO bridge_chains (author, next_seq, head, frozen) VALUES (?, 0, NULL, 0)",
+        n.toString(16).padStart(64, "0"),
+      );
+    }
+    const clientSql = memorySql();
+    for (const statement of BRIDGE_SCHEMA) clientSql.exec(statement);
+    const clientStore = new BridgeStore(clientSql as never);
+    const author = await importIdKey(new Uint8Array(32).fill(70));
+    const events = await chainOf(author, 3);
+    clientStore.ingestBatch(events, Date.now());
+    const sync = async (resumeToken: string | null) => {
+      const { client: socket, server } = await openWs(host.doA(), key.publicHex);
+      const sizes: number[] = [];
+      const base = clientTransport(socket);
+      const transport: FrameTransport = {
+        ...base,
+        onMessage: (cb) =>
+          base.onMessage((d) => {
+            sizes.push(d.length);
+            cb(d);
+          }),
+      };
+      const result = await new BridgeClient(transport, {
+        store: clientStore,
+        key,
+        bindingId: BINDING,
+        pagedHeads: true,
+        resumeToken,
+      }).sync();
+      socket.close();
+      await new Promise((r) => setTimeout(r, 0));
+      await server.settled();
+      return { result, sizes };
+    };
+    const first = await sync(null);
+    assert.ok(first.result.token);
+    // Read at HELLO, before this session's events arrived.
+    assert.equal(first.result.serverHeads.length, 5000);
+    assert.ok(Math.max(...first.sizes) < 512 * 1024, `largest frame ${Math.max(...first.sizes)} bytes`);
+    const doStore = new BridgeStore(host.sql as never);
+    assert.equal(doStore.chainOf(author.publicHex).next_seq, 3);
+    // A paged RESUME by token alone answers with the same heads.
+    const again = await sync(first.result.token);
+    assert.equal(again.result.serverHeads.length, 5001);
+    assert.ok(Math.max(...again.sizes) < 512 * 1024);
+    // A RESUME with an unknown token is refused as before.
+    await assert.rejects(() => sync("not-a-token"), /resume_rejected/);
+  });
+});
+
 async function runWsSession(opts: { evict: boolean }): Promise<void> {
   const key = await importIdKey(new Uint8Array(32).fill(61));
   const author = await importIdKey(new Uint8Array(32).fill(65));
@@ -634,7 +768,7 @@ async function runWsSession(opts: { evict: boolean }): Promise<void> {
     .toArray()[0];
   assert.equal(activeCoord.tenant_id, BINDING);
   assert.equal(activeCoord.state, "active");
-  assert.deepEqual(JSON.parse(String(activeCoord.watermark)), [
+  assert.deepEqual(new SyncCoord(sql as never, BINDING).get(key.publicHex)!.watermark, [
     { author: author.publicHex, next_seq: 3, head: events[2].id },
   ]);
 
@@ -645,7 +779,7 @@ async function runWsSession(opts: { evict: boolean }): Promise<void> {
   assert.equal(wsSessionRows(sql), 0);
   const idleCoord = sql.exec("SELECT state, watermark FROM sync_coord WHERE peer_id = ?", key.publicHex).toArray()[0];
   assert.equal(idleCoord.state, "idle");
-  assert.deepEqual(JSON.parse(String(idleCoord.watermark)), [
+  assert.deepEqual(new SyncCoord(sql as never, BINDING).get(key.publicHex)!.watermark, [
     { author: author.publicHex, next_seq: 3, head: events[2].id },
   ]);
 
@@ -1257,4 +1391,32 @@ test("a push can answer with its batch's authors' heads alone (#29956)", async (
   assert.deepEqual(await push(as.slice(1), { "x-bridge-heads-for": "batch" }), [a.publicHex]);
   // Not asked: every author, as before.
   assert.deepEqual(await push(as.slice(1)), [a.publicHex, b.publicHex, c.publicHex].sort());
+});
+
+test("a push asking for its batch's heads gets its batch's conflicts alone (#30230)", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(96));
+  const { doA } = makeDO();
+  const [a, c] = await Promise.all([97, 98].map((fill) => importIdKey(new Uint8Array(32).fill(fill))));
+  const push = async (events: SignedEvent[], extra: Record<string, string> = {}) => {
+    const batch = encodeBatch(events.map((e) => e.bytes));
+    const nonce = await challenge(doA, key.publicHex);
+    const res = await doA.fetch(
+      routed("/v1/bridge/push", key.publicHex, {
+        method: "POST",
+        headers: { ...(await proofHeaders(key, nonce, "push", batch)), ...extra },
+        body: batch as BodyInit,
+      }),
+    );
+    assert.equal(res.status, 200);
+    return ((await res.json()) as { conflicts: { author: string }[] }).conflicts.map((r) => r.author);
+  };
+  const other = (k: IdKey, body: string) =>
+    signEvent(k, { seq: 0, backlink: null, kind: "message", body: new TextEncoder().encode(body) });
+  await push([await other(a, "one")]);
+  // a forks at seq 0.
+  assert.deepEqual(await push([await other(a, "two")]), [a.publicHex]);
+  // c's batch, asking for its own: a's fork is not repeated.
+  assert.deepEqual(await push([await other(c, "one")], { "x-bridge-heads-for": "batch" }), []);
+  // Not asked: every fork, as before.
+  assert.deepEqual(await push([await other(c, "one")]), [a.publicHex]);
 });

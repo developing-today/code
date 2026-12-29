@@ -179,6 +179,26 @@ function readRecentlyOpened(): RecentlyOpenedEntry[] {
   }
 }
 
+/**
+ * Record a document open for the home recents list (#26264). The reader
+ * above shipped without a writer, so the list could never populate.
+ * Newest first, de-duplicated by name, capped well above the render
+ * limit so deleted entries do not crowd out older existing ones.
+ * Storage failures are ignored: recents are a convenience, never a
+ * reason to fail opening a document.
+ */
+export function recordRecentlyOpened(name: string, openedAt: number = Date.now()): void {
+  if (!name || !Number.isFinite(openedAt)) return;
+  try {
+    const entries = readRecentlyOpened().filter((entry) => entry.name !== name);
+    entries.unshift({ name, openedAt });
+    entries.sort((a, b) => b.openedAt - a.openedAt || a.name.localeCompare(b.name));
+    localStorage.setItem(RECENTLY_OPENED_KEY, JSON.stringify(entries.slice(0, 50)));
+  } catch {
+    // localStorage unavailable/full: recents simply do not update.
+  }
+}
+
 async function fileExistsForHome(name: string): Promise<boolean> {
   try {
     const response = await fetchWorldRequest(fetch, `/api/files?search=${encodeURIComponent(name)}`);

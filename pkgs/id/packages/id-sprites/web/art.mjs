@@ -744,3 +744,188 @@ for(const [key,glyph] of Object.entries(badges)) create('badge/'+key,1,200,({box
     for(let i=0;i<7;i++) if(row&(64>>i)) box(5+2*i,4+2*y,2,2,'i')
   })
 },{tags:['ui','button',key]})
+
+// Representative 24x24 animated stock sprites for the 16 CLI game archetypes.
+// Uses family/slot `arcade` and only palettes.grove inks.
+create('arcade/rogue-hero',4,140,({box,dot,line,glint},n)=>{
+  const bob=n%2
+  box(8,3+bob,8,5,'#'); box(9,4+bob,6,3,'j'); box(10,4+bob,4,1,'h')
+  box(8,8+bob,8,4,'#'); box(9,8+bob,6,3,'p'); dot(10,9+bob,'#'); dot(13,9+bob,'#')
+  box(7,12+bob,10,6,'#'); box(8,12+bob,8,5,'B'); box(9,13+bob,6,3,'j')
+  box(5,12+bob,2,5,'#'); box(5,13+bob,2,3,'c'); dot(6,14+bob,'y')
+  line(18,7+bob-(n===2?1:0),18,16+bob,'l'); dot(18,6+bob-(n===2?1:0),'w')
+  box(17,15+bob,3,1,'y'); dot(18,16+bob,'b')
+  box(9,18,2,4,'#'); box(13,18,2,4,'#'); box(9,20,2,2,'d'); box(13,20,2,2,'d')
+  if(n===1||n===3) glint(19,6+bob,'Y',1)
+},{tags:['cli','roguelike','dungeon','adventurer']})
+
+create('arcade/snake-head',4,140,({box,dot,oval,glint},n)=>{
+  const dy=n%2
+  oval(12,12+dy,8,6,'#'); oval(12,12+dy,7,5,'f'); oval(12,11+dy,6,4,'v')
+  box(8,9+dy,8,2,'m')
+  box(7,10+dy,3,3,'w'); dot(8,11+dy,'#')
+  box(14,10+dy,3,3,'w'); dot(15,11+dy,'#')
+  dot(10,15+dy,'#'); dot(13,15+dy,'#')
+  const tLen=n===0||n===2?3:5
+  box(11,17+dy,2,tLen,'R')
+  dot(10,17+dy+tLen,'R'); dot(13,17+dy+tLen,'R')
+  if(n===2) glint(18,6,'Y',1)
+},{tags:['cli','snake','serpent','pellet']})
+
+create('arcade/sokoban-crate',4,140,({box,dot,line,glint},n)=>{
+  const glow=n%2===0?'u':'i'
+  box(2,2,20,20,'#'); box(3,3,18,18,'a')
+  box(4,4,3,1,glow); box(4,4,1,3,glow)
+  box(17,4,3,1,glow); box(19,4,1,3,glow)
+  box(4,19,3,1,glow); box(4,17,1,3,glow)
+  box(17,19,3,1,glow); box(19,17,1,3,glow)
+  box(5,5,14,14,'#'); box(6,6,12,12,'b'); box(7,7,10,10,'c')
+  box(7,7,10,2,'p'); box(7,15,10,2,'d')
+  line(7,7,16,16,'b'); line(16,7,7,16,'b')
+  box(10,10,4,4,n===2?'Y':'y'); dot(11,11,'w')
+  if(n===1||n===3) glint(18,6,'i',1)
+},{tags:['cli','sokoban','crate','warehouse']})
+
+create('arcade/starfighter',4,140,({box,dot,line,glint},n)=>{
+  const f=2+(n%3)
+  box(10,2,4,3,'#'); box(11,3,2,2,'w')
+  box(8,5,8,6,'#'); box(9,5,6,5,'l'); box(10,6,4,3,'h'); dot(11,6,'I')
+  box(4,11,16,5,'#'); box(5,12,14,3,'j'); box(8,11,8,5,'l'); box(10,12,4,3,'u')
+  box(2,14,3,4,'#'); box(3,14,1,3,n%2?'y':'o')
+  box(19,14,3,4,'#'); box(20,14,1,3,n%2?'y':'o')
+  box(9,16,6,2,'k')
+  box(10,18,4,f,'o'); box(11,18,2,Math.max(1,f-1),'Y')
+  if(n===3) glint(12,2,'I',1)
+},{tags:['cli','space-shooter','ship','laser']})
+
+create('arcade/maze-sentry',4,140,({box,dot},n)=>{
+  const scan=8+n*2
+  box(6,3,12,9,'#'); box(7,4,10,7,'s'); box(8,4,8,2,'l')
+  box(8,7,8,3,'#'); box(scan,7,2,3,'R'); dot(scan,8,'Y')
+  box(5,12,14,6,'#'); box(6,13,12,4,'k'); box(8,14,8,2,'s')
+  box(3,13,2,4,'l'); box(19,13,2,4,'l')
+  box(7,18,4,4,'#'); box(13,18,4,4,'#')
+  box(8,19+(n%2),2,2,'l'); box(14,20-(n%2),2,2,'l')
+},{tags:['cli','maze-arcade','robot','patrol']})
+
+create('arcade/bomber-hero',4,140,({box,dot,oval,glint},n)=>{
+  const bob=n%2
+  oval(10,8+bob,6,5,'#'); oval(10,8+bob,5,4,'w'); box(7,7+bob,6,3,'p')
+  dot(8,8+bob,'#'); dot(11,8+bob,'#'); box(9,2+bob,2,2,'X')
+  box(6,13+bob,8,5,'#'); box(7,13+bob,6,4,'j'); box(7,16+bob,6,1,'y')
+  box(7,18,2,4,'#'); box(11,18,2,4,'#'); box(7,20,2,2,'R'); box(11,20,2,2,'R')
+  oval(18,15,4,4,'#'); oval(18,15,3,3,'k'); dot(17,14,'l')
+  box(18,10,1,2,'c'); glint(18+(n%2),9,'Y',n%2)
+},{tags:['cli','bomber','bomb','blast']})
+
+create('arcade/centipede-bug',4,140,({box,dot,oval},n)=>{
+  const s=n%2
+  oval(7,12+s,4,4,'#'); oval(7,12+s,3,3,'v'); dot(6,11+s,'R'); dot(8,11+s,'R')
+  dot(4,8+s,'y'); dot(5,9+s,'y'); dot(9,8+s,'y'); dot(8,9+s,'y')
+  oval(13,13-s,4,4,'#'); oval(13,13-s,3,3,'f'); box(12,12-s,2,2,'m')
+  oval(18,12+s,4,4,'#'); oval(18,12+s,3,3,'v'); box(17,11+s,2,2,'m')
+  for(const lx of [6,12,17]){
+    box(lx,16+(lx===12?-s:s),1,3,'y')
+    box(lx+2,16+(lx===12?s:-s),1,3,'y')
+  }
+},{tags:['cli','centipede','crawler','mushroom']})
+
+create('arcade/defense-turret',4,140,({box,dot,oval,glint},n)=>{
+  const recoil=n===1?1:0
+  box(10,2+recoil,4,8,'#'); box(11,3+recoil,2,6,'l'); dot(11,3+recoil,'i')
+  box(4,16,16,6,'#'); box(5,17,14,4,'k'); box(6,18,12,2,'s')
+  oval(12,13,6,5,'#'); oval(12,13,5,4,'s'); oval(12,12,4,3,'l')
+  oval(12,13,2,2,n%2?'u':'h'); dot(12,12,'w')
+  if(n===1) glint(12,2,'Y',1)
+  if(n===3) dot(12,13,'i')
+},{tags:['cli','tower-defense','turret','cannon']})
+
+create('arcade/cart-runner',4,140,({box,dot,oval},n)=>{
+  const bounceY=n%2
+  box(2,19,20,2,'l'); box(2,21,20,1,'s')
+  for(let rx=3;rx<21;rx+=4) box(rx,21,2,2,'b')
+  box(5,9+bounceY,14,7,'#'); box(6,10+bounceY,12,5,'j'); box(7,10+bounceY,10,2,'h')
+  box(9,5+bounceY,6,4,'#'); box(10,6+bounceY,4,3,'y'); box(11,7+bounceY,2,2,'p')
+  box(19,11+bounceY,2,2,'Y'); if(n%2===0) box(21,11+bounceY,2,2,'i')
+  oval(8,17,2,2,'#'); oval(16,17,2,2,'#')
+  dot(8+(n%2?1:0)-1,17,'l'); dot(16+(n%2?1:0)-1,17,'l')
+},{tags:['cli','platformer-runner','cart','minecart']})
+
+create('arcade/tetromino-block',4,140,({box,dot},n)=>{
+  const cells=[[9,4],[3,10],[9,10],[15,10]]
+  cells.forEach(([cx,cy],idx)=>{
+    const hi=idx===n?'i':'u'
+    box(cx,cy,6,6,'#')
+    box(cx+1,cy+1,4,4,'t')
+    box(cx+1,cy+1,4,1,hi)
+    box(cx+1,cy+1,1,4,hi)
+    box(cx+2,cy+2,2,2,idx===n?'w':'u')
+    dot(cx+4,cy+4,'a')
+  })
+},{tags:['cli','tetromino','blocks','puzzle']})
+
+create('arcade/artillery-tank',4,140,({box,dot,glint},n)=>{
+  const shift=n%2
+  box(14,7,8,3,'#'); box(15,8,6,1,'l')
+  box(6,6,9,6,'#'); box(7,7,7,4,'f'); box(8,7,5,2,'v')
+  box(3,12,18,5,'#'); box(4,13,16,3,'g'); box(5,13,14,2,'f')
+  box(3,17,18,4,'#'); box(4,18,16,2,'k')
+  for(let tx=4+shift;tx<20;tx+=3) box(tx,18,2,2,'s')
+  if(n===2) glint(22,8,'Y',1)
+  if(n===3) dot(21,8,'o')
+},{tags:['cli','artillery-tank','tank','cannon']})
+
+create('arcade/sonar-sub',4,140,({box,dot,oval},n)=>{
+  const dy=n%2
+  box(10,4+dy,2,5,'#'); box(10,4+dy,5,2,'#'); box(11,5+dy,3,1,'y')
+  box(8,8+dy,6,4,'#'); box(9,9+dy,4,3,'y')
+  oval(12,14+dy,9,4,'#'); oval(12,14+dy,8,3,'o'); oval(12,13+dy,7,2,'y')
+  box(7,13+dy,2,2,'h'); box(11,13+dy,2,2,'h'); box(15,13+dy,2,2,'h')
+  box(2,12+dy,2,4,'s'); dot(2,13+dy+n%2,'i')
+  const r=n+2
+  dot(18+n,6,'i'); dot(20,4+n,'u'); dot(12,21-(r%3),'u')
+},{tags:['cli','submarine-sonar','submarine','ocean']})
+
+create('arcade/lunar-lander',4,140,({box,dot,line,oval},n)=>{
+  const flame=2+(n%3)
+  box(7,3,10,8,'#'); box(8,4,8,6,'y'); box(9,4,6,2,'Y')
+  box(10,6,4,3,'#'); box(11,6,2,2,'h'); dot(11,6,'I')
+  box(5,11,14,4,'#'); box(6,12,12,2,'l'); box(8,12,8,2,'s')
+  line(6,15,3,20,'l'); box(2,20,3,1,'w')
+  line(17,15,20,20,'l'); box(19,20,3,1,'w')
+  box(10,15,4,flame,'o'); box(11,15,2,Math.max(1,flame-1),'Y'); dot(11,15,'w')
+},{tags:['cli','lander','lunar','rocket']})
+
+create('arcade/sea-mine',4,140,({box,dot,oval,glint},n)=>{
+  for(const [sx,sy] of [[11,2],[11,20],[2,11],[20,11],[5,5],[17,5],[5,17],[17,17]]){
+    box(sx,sy,2,2,'#'); dot(sx,sy,'l')
+  }
+  oval(12,12,7,7,'#'); oval(12,12,6,6,'k'); oval(11,11,4,4,'s')
+  dot(9,9,'l'); dot(10,9,'w')
+  oval(12,12,2,2,n%2===0?'R':'o')
+  if(n===0||n===2) glint(12,12,'Y',1)
+},{tags:['cli','minesweeper-logic','mine','logic']})
+
+create('arcade/brawler-mage',4,140,({box,dot,line,glint},n)=>{
+  const bob=n%2
+  box(9,2+bob,6,2,'#'); box(7,4+bob,10,3,'#'); box(8,4+bob,8,2,'q'); box(10,3+bob,4,1,'Q')
+  box(8,7+bob,8,4,'#'); box(9,8+bob,6,2,'p'); dot(10,8+bob,'#'); dot(13,8+bob,'#')
+  box(6,11+bob,12,8,'#'); box(7,12+bob,10,6,'V'); box(9,12+bob,6,5,'q'); box(11,13+bob,2,4,'y')
+  line(19,6,19,20,'b'); box(18,5,3,3,n%2?'u':'i'); dot(19,6,'w')
+  if(n%2===0) glint(19,6,'I',2)
+  box(8,19,3,3,'#'); box(13,19,3,3,'#')
+},{tags:['cli','horde-brawler','mage','arena']})
+
+create('arcade/sandbox-atom',4,140,({dot,oval,glint},n)=>{
+  oval(12,12,4,4,'#'); oval(12,12,3,3,'u'); dot(11,11,'w')
+  const pts=[[12,4],[19,8],[19,16],[12,20],[5,16],[5,8]]
+  for(let i=0;i<pts.length;i++){
+    const [px,py]=pts[i]
+    dot(px,py,'B')
+  }
+  const a=pts[(n*2)%6], b=pts[(n*2+3)%6]
+  oval(a[0],a[1],2,2,'#'); oval(a[0],a[1],1,1,'y'); dot(a[0],a[1],'w')
+  oval(b[0],b[1],2,2,'#'); oval(b[0],b[1],1,1,'X'); dot(b[0],b[1],'P')
+  if(n%2) glint(12,12,'i',1)
+},{tags:['cli','sim-sandbox','sandbox','simulation']})
+

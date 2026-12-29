@@ -43,8 +43,9 @@ policy.
 ### `lab-docs.yml` — build only
 
 `.github/workflows/lab-docs.yml` mirrors the fleet book's build
-job: on push to `main` and on `workflow_dispatch`, it builds
-`.#lab-docs`, stages the result, and verifies the rendered site
+job: on push to `main`, nightly on its schedule (`17 7 * * *` UTC,
+tracked in `doc/fleet-schedule-registry.md` Surface 4), and on
+`workflow_dispatch`, it builds `.#lab-docs`, stages the result, and verifies the rendered site
 (the index page exists). It **never deploys**. Its job is to fail
 by name on `main` when a chapter breaks the build — a missing
 `SUMMARY.md` target under `create-missing = false`, a bad link, a
@@ -53,8 +54,10 @@ broken derivation — before the deploy path is involved.
 ### `mcpx-docs.yml` — the combined Pages deploy
 
 The deploy lives inside the existing
-`.github/workflows/mcpx-docs.yml`, whose deploy staging gains the
-Lab Book. The reason is a hard constraint of GitHub Pages:
+`.github/workflows/mcpx-docs.yml` (running on pushes to `main`,
+nightly at `17 7 * * *` UTC per `doc/fleet-schedule-registry.md`
+Surface 4, and on `workflow_dispatch`), whose deploy staging
+includes the Lab Book alongside all sibling books. The reason is a hard constraint of GitHub Pages:
 
 **One repository has one Pages site, and a Pages deploy replaces
 the whole site.**
@@ -69,7 +72,12 @@ combined site:
 
 ```text
 site/          ← the mcpx book, built with siteUrl "/code/"
+site/fleet/    ← the fleet book, built with siteUrl "/code/fleet/"
+site/atlas/    ← the Atlas book, built with siteUrl "/code/atlas/"
+site/id/       ← the id book, built with siteUrl "/code/id/"
+site/code/     ← the Code Book, built with siteUrl "/code/code/"
 site/lab/      ← the Lab Book, built with siteUrl "/code/lab/"
+site/pm/       ← the PM book, built with siteUrl "/code/pm/"
 ```
 
 The Lab Book is therefore reached at
@@ -79,10 +87,6 @@ is `/code/lab/` — the `/code/` project-site prefix plus the
 through the same publish shape as the sibling books: a staging
 job (`configure-pages` + `upload-pages-artifact`) and a separate
 publish job with the `pages` concurrency group.
-
-The combined-deploy staging for this book is landed by the
-programme coordinator; this book's own change deliberately does
-not edit `mcpx-docs.yml`.
 
 GitHub Pages for `developing-today/code` is **already enabled**
 with `build_type = "workflow"` (source: GitHub Actions). There

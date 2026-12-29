@@ -139,15 +139,24 @@ test("oracle: player and vault ship styles in player.css without runtime <style>
   assert.match(vaultAcRule.body, /min-height:\s*40px\b/);
   assert.match(vaultAcRule.body, /padding:\s*6px 10px\b/);
   const vaultAcActiveIdx = playerBlocks.findIndex(
-    (b) => normalizePrelude(b.prelude) === '.vault-ac button[aria-selected="true"], .vault-ac button:hover',
+    (b) => normalizePrelude(b.prelude) === '.vault-ac button[aria-selected="true"]',
   );
   assert.ok(
     vaultAcActiveIdx > vaultAcBaseIdx,
-    "selected/hover .vault-ac button rule block must follow .vault-shell .vault-ac button",
+    "selected .vault-ac button rule block must follow .vault-shell .vault-ac button",
   );
   const vaultAcActiveRule = playerBlocks[vaultAcActiveIdx];
-  assert.ok(hasDeclaration(vaultAcActiveRule.body, "background", "#332f56"), "selected/hover .vault-ac button must set background: #332f56");
-  assert.ok(hasDeclaration(vaultAcActiveRule.body, "border-color", "#968ace"), "selected/hover .vault-ac button must set border-color: #968ace");
+  assert.ok(hasDeclaration(vaultAcActiveRule.body, "background", "#332f56"), "selected .vault-ac button must set background: #332f56");
+  assert.ok(hasDeclaration(vaultAcActiveRule.body, "border-color", "#968ace"), "selected .vault-ac button must set border-color: #968ace");
+  const hoverGuards = playerBlocks.filter(
+    (b) => b.prelude.startsWith("@media") && /\(\s*hover\s*:\s*hover\s*\)/i.test(b.prelude),
+  );
+  const vaultAcHoverRule = hoverGuards.flatMap((b) => blocks(b.body)).find(
+    (b) => normalizePrelude(b.prelude) === ".vault-ac button:hover",
+  );
+  assert.ok(vaultAcHoverRule, ".vault-ac button:hover must sit inside @media (hover: hover)");
+  assert.ok(hasDeclaration(vaultAcHoverRule.body, "background", "#332f56"), "hover .vault-ac button must set background: #332f56");
+  assert.ok(hasDeclaration(vaultAcHoverRule.body, "border-color", "#968ace"), "hover .vault-ac button must set border-color: #968ace");
 
   for (const selector of [
     "#surface .plain-pre.illustrated",

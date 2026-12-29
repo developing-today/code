@@ -243,6 +243,36 @@ impl ScreenGrid {
         }
         runs
     }
+
+    /// Return `true` when the grid contains no rows.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// Number of rendered rows in this grid.
+    #[must_use]
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Total number of styled cells across all rows.
+    #[must_use]
+    pub fn cell_count(&self) -> usize {
+        self.rows.iter().map(Vec::len).sum()
+    }
+
+    /// Borrow the styled cells for a single row by zero-based index.
+    #[must_use]
+    pub fn row(&self, index: usize) -> Option<&[RenderCell]> {
+        self.rows.get(index).map(Vec::as_slice)
+    }
+
+    /// Return `true` if any cell in the grid carries the bold attribute.
+    #[must_use]
+    pub fn has_bold_cells(&self) -> bool {
+        self.rows.iter().flatten().any(|cell| cell.bold)
+    }
 }
 
 /// Map an xterm-256 palette index to its sRGB color.
@@ -297,6 +327,20 @@ pub fn palette_color(index: u8) -> Color {
 #[derive(Resource, Clone, Debug, Default)]
 pub struct PresentedView(pub Option<SessionView>);
 
+impl PresentedView {
+    /// Return `true` when a host view is currently mounted.
+    #[must_use]
+    pub fn is_present(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Sequence number of the currently presented view, if any.
+    #[must_use]
+    pub fn sequence(&self) -> Option<u64> {
+        self.0.as_ref().map(|view| view.sequence)
+    }
+}
+
 /// The trusted form currently rendered (#8938), or `None`.
 ///
 /// The session loop feeds every new view through
@@ -320,6 +364,12 @@ impl PresentedForm {
             Some(FormStatusOutcome::RePresented(_)) => self.0.widgets(),
             _ => None,
         }
+    }
+
+    /// Return `true` when a trusted form is actively mounted.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.0.active().is_some()
     }
 }
 
@@ -924,5 +974,34 @@ mod tests {
                 "1. Send".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn screen_grid_and_presented_resource_query_helpers_reflect_state() {
+        let empty = ScreenGrid::from_text("");
+        assert!(empty.is_empty());
+        assert_eq!(empty.row_count(), 0);
+        assert_eq!(empty.cell_count(), 0);
+        assert!(empty.row(0).is_none());
+        assert!(!empty.has_bold_cells());
+
+        let view = screen_view();
+        let grid = ScreenGrid::from_view(&view);
+        assert!(!grid.is_empty());
+        assert_eq!(grid.row_count(), 1);
+        assert_eq!(grid.cell_count(), 2);
+        assert_eq!(grid.row(0).map(<[RenderCell]>::len), Some(2));
+        assert!(grid.row(1).is_none());
+        assert!(grid.has_bold_cells());
+
+        let mut presented = PresentedView::default();
+        assert!(!presented.is_present());
+        assert_eq!(presented.sequence(), None);
+        presented.0 = Some(view);
+        assert!(presented.is_present());
+        assert_eq!(presented.sequence(), Some(7));
+
+        let form = PresentedForm::default();
+        assert!(!form.is_active());
     }
 }

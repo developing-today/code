@@ -167,13 +167,18 @@ fn decode_residue(author: AuthorKey, seq: SeqNum, bytes: &[u8]) -> Result<Residu
         .ok_or_else(|| corrupt("a residue is shorter than its contents"))?;
     offset += 4;
     let count = u32::from_be_bytes(count) as usize;
+    // The count comes from stored bytes. Check it against the hashes that
+    // follow before reserving, so a damaged row is an error rather than a
+    // multi-gigabyte allocation.
+    match count.checked_mul(32).map(|len| offset + len) {
+        Some(end) if end == bytes.len() => {}
+        Some(end) if end < bytes.len() => return Err(corrupt("a residue has trailing bytes")),
+        _ => return Err(corrupt("a residue is shorter than its contents")),
+    }
     let mut after = Vec::with_capacity(count);
     for _ in 0..count {
         after.push(hash_at(bytes, offset)?);
         offset += 32;
-    }
-    if offset != bytes.len() {
-        return Err(corrupt("a residue has trailing bytes"));
     }
     Ok(Residue {
         author,
@@ -1060,5 +1065,34 @@ mod tests {
         let pruned = store.prune_behind_cut(&[events[3].id], &[]).unwrap();
         assert_eq!(pruned, 4);
         store.check_invariants().unwrap();
+    }
+
+    #[test]
+    fn a_residue_with_a_damaged_dependency_count_is_an_error_not_an_allocation() {
+        let residue = Residue {
+            author: [7; 32],
+            seq: 3,
+            id: Hash::digest(b"id"),
+            backlink: None,
+            after: vec![Hash::digest(b"a"), Hash::digest(b"b")],
+        };
+        let good = encode_residue(&residue).unwrap();
+        assert_eq!(
+            decode_residue([7; 32], 3, &good).unwrap().after,
+            residue.after
+        );
+        // The count sits right after the id and the backlink flag.
+        let at = 32 + 1;
+        for count in [u32::MAX, 3, 1] {
+            let mut bad = good.clone();
+            bad[at..at + 4].copy_from_slice(&count.to_be_bytes());
+            assert!(
+                decode_residue([7; 32], 3, &bad).is_err(),
+                "count {count} must be rejected"
+            );
+        }
+        let mut extra = good.clone();
+        extra.push(0);
+        assert!(decode_residue([7; 32], 3, &extra).is_err());
     }
 }

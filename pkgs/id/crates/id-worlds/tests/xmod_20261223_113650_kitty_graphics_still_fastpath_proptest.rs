@@ -1,3 +1,8 @@
+//! ABI scope: host-side Rust property test (`kitty_graphics`/`kitty_still`/`kitty_fastpath`);
+//! defines no C/WASM FFI exports or Roc platform shims. Guest-to-host ABI contracts
+//! live in `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
+//!
 //! Cross-module property-based tests for `kitty_graphics`, `kitty_still`, and
 //! `kitty_fastpath` (audit run `20261223-113650`, pick #2 `[2f52f7d20def]`).
 

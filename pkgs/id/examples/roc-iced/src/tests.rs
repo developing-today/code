@@ -1,3 +1,7 @@
+// Parity test comparing the wasm32 Study Cards guest (`web_*` ABI in
+// `../../roc-web-wasm/ABI.md`) against the native `study-stdio` host
+// (3-callback stdio ABI in `../../roc-stdio/platform.roc`); distinct
+// from the 16-export Plaza `plaza_*` ABI (`../../roc-world/ABI.md`).
 use super::*;
 use std::io::Write;
 use std::process::{Command, Stdio};

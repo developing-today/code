@@ -13,8 +13,10 @@ not implement a clock or wall kicks (scoring is replay-derived via `score`,
 
 ## Commands and replies
 
-Blank lines leave the board unchanged. Unknown commands print the `help`
-summary.
+Implemented in [`main.roc`](main.roc): `init : U64 -> Model` passes the host
+`U64` seed directly to `Game.new(seed)` with initial reply
+`Type help for drop commands.`. Blank lines leave the board unchanged.
+Unknown commands print the `help` summary.
 
 - `drop <column 0-9> <spawn|right|reverse|left>` — hard-drop the current
   piece (`LOCK row=<y> cleared=<n>`, or `ERROR invalid column`,
@@ -30,12 +32,14 @@ summary.
 - `next` — show the next three pieces (`NEXT <p1> <p2> <p3>`) without
   changing the board, preview, score, or checkpoint; ended runs reply
   `NEXT unavailable; game over`.
-- `undo` — rewind the last accepted drop (`UNDID last drop.`, or
-  `No accepted drop to undo.` on the initial board). Rewinds board, score,
-  next pieces, and save token together, works after `load`, and can be
+- `undo` — rewind the last accepted drop (`UNDID last drop.`,
+  `No accepted drop to undo.` on the initial board, or
+  `ERROR current replay cannot be rewound` if replay fails). Rewinds board,
+  score, next pieces, and save token together, works after `load`, and can be
   repeated back to the initial board; there is no new save format or ranked
   undo.
-- `score` — show the replay-derived total (`SCORE points=<p> lines=<l> turns=<t>`):
+- `score` — show the replay-derived total (`SCORE points=<p> lines=<l> turns=<t>`,
+  or `ERROR current replay cannot be scored` if evaluation fails):
   2 points per hard-drop row plus 100, 300, 500, or 800 for clearing 1–4
   lines in a single turn. Checkpoints do not embed scores; replay recomputes
   them after `load`.
@@ -70,3 +74,17 @@ unchanged. The example does not write files.
 
 Each rendered frame begins with `TETROMINO piece=<I|J|L|O|S|T|Z> <playing|game_over>`,
 followed by the 20 board rows and the latest reply line.
+
+## Host ABI & Platform Contract
+
+- Targets the native `x64musl` 3-callback stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
+  `roc_update`, `roc_view`), driven by
+  [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
+  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+- Distinct from the 8-callback Wasm host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1):
+  `roc-stdio` omits `layout`, `records`, `wants` (see
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), `snapshot`,
+  and `restore`.

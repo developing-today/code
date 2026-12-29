@@ -38,3 +38,11 @@ Diagnostic colorization obeys `PG_COLOR` (`always`, `auto`, or `never`).
 ## 4. Verification Boundary
 
 This supplement is docs-only (`compiled_by_producer: false`). It summarizes upstream PostgreSQL `pg_archivecleanup` behavior for database operations reference without modifying repository code or claiming compiled verification.
+
+| Flag        | Long Form                | Behavior                                                                                                                        |
+| :---------- | :----------------------- | :------------------------------------------------------------------------------------------------------------------------------ |
+| `-b`        | `--clean-backup-history` | Also deletes `.backup` history files older than `oldestkeptwalfile`.                                                            |
+| `-d`        | `--debug`                | Emits detailed diagnostic logs to `stderr`.                                                                                     |
+| `-n`        | `--dry-run`              | Prints filenames that would be deleted to `stdout` without removing them.                                                       |
+| `-x ext`    | `--strip-extension=ext`  | Strips a compression suffix (e.g., `-x .gz`) from archive filenames before evaluating whether they precede `oldestkeptwalfile`. |
+| `-V` / `-?` | `--version` / `--help`   | Prints version or CLI usage information and exits.                                                                              |

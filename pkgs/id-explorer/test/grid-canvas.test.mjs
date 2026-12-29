@@ -158,7 +158,7 @@ test("parseSlipstreamState extracts racer distances and heats", () => {
   assert.equal(state.b.dist, 4);
 });
 
-import { abyssSwipe, abyssStep, abyssPanelActions, drawAbyssTile } from "../player/club/grid-canvas.mjs";
+import { abyssSwipe, abyssStep, abyssPanelActions, drawAbyssTile, drawCoverFallback } from "../player/club/grid-canvas.mjs";
 
 test("Abyss oracle • one command per tile tap, avoiding traps, stone and merchant detours",()=>{
   const rows=["#######","#@^..>#","#..M..#","#.....#","#######"].map(r=>[...r]);
@@ -195,3 +195,227 @@ test("Abyss bag actions distinguish consumables from gear and keep the original 
     ["use ward","Use Ward Scroll"],["equip 3","Equip Warded Cloak"]
   ]);
 });
+
+test("oracle: drawCoverFallback blocks Object.prototype family keys and coercible objects from leaking into fillStyle", () => {
+  const badFamilies = [
+    "toString",
+    "constructor",
+    "valueOf",
+    "__proto__",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toLocaleString",
+    { toString() { return "arcade"; } },
+  ];
+  for (const family of badFamilies) {
+    const fills = [];
+    const ctx = {
+      set fillStyle(v) { fills.push(v); },
+      set strokeStyle(_) {},
+      set lineWidth(_) {},
+      set font(_) {},
+      set textAlign(_) {},
+      set textBaseline(_) {},
+      fillRect() {},
+      beginPath() {},
+      roundRect() {},
+      fill() {},
+      stroke() {},
+      fillText() {},
+    };
+    drawCoverFallback(ctx, 320, 200, "test-game", { name: "Test", family }, "");
+    assert.ok(fills.length > 0, "cover rendered fills");
+    for (const v of fills) {
+      assert.equal(typeof v, "string", `fillStyle must be string for family=${String(family)}, got ${typeof v}`);
+      assert.equal(v.includes("native code"), false, `fillStyle must not leak [native code]: ${v}`);
+      assert.equal(v.includes("function "), false, `fillStyle must not leak function source: ${v}`);
+    }
+  }
+});
+
+test("oracle: drawAbyssTile ignores Object.prototype keys, coercible objects, and degenerate sizes without throwing", () => {
+  const badTokens = [
+    "toString",
+    "constructor",
+    "__proto__",
+    "valueOf",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    { toString() { return "@"; } },
+    null,
+    undefined,
+  ];
+  for (const token of badTokens) {
+    const fills = [];
+    const rects = [];
+    const ctx = {
+      set fillStyle(v) { fills.push(v); },
+      fillRect(x, y, w, h) { rects.push({ x, y, w, h }); },
+    };
+    assert.doesNotThrow(() => drawAbyssTile(ctx, token, 0, 0, 24), `token=${String(token)}`);
+    assert.equal(rects.length, 2, `unknown/prototype token=${String(token)} draws only base floor tiles`);
+    for (const v of fills) {
+      assert.equal(typeof v, "string");
+      assert.equal(v.includes("native code"), false);
+    }
+  }
+  // Degenerate sizes early-return cleanly
+  for (const size of [0, -10, NaN, Infinity]) {
+    const rects = [];
+    const ctx = { set fillStyle(_) {}, fillRect(...a) { rects.push(a); } };
+    assert.doesNotThrow(() => drawAbyssTile(ctx, "@", 0, 0, size));
+    assert.equal(rects.length, 0);
+  }
+});
+
+test("oracle: drawCoverFallback guards degenerate dimensions and clamps tiny dimensions to non-negative finite geometry", () => {
+  const makeRecorder = (withRoundRect) => {
+    const ops = [];
+    const ctx = {
+      set fillStyle(_) {},
+      set strokeStyle(_) {},
+      set lineWidth(_) {},
+      set font(_) {},
+      set textAlign(_) {},
+      set textBaseline(_) {},
+      fillRect(x, y, w, h) { ops.push({ op: "fillRect", x, y, w, h }); },
+      beginPath() {},
+      fill() {},
+      stroke() {},
+      moveTo(x, y) { ops.push({ op: "moveTo", x, y }); },
+      lineTo(x, y) { ops.push({ op: "lineTo", x, y }); },
+      quadraticCurveTo(cpx, cpy, x, y) { ops.push({ op: "qCurve", cpx, cpy, x, y }); },
+      closePath() {},
+      fillText(_t, x, y, maxW) { ops.push({ op: "fillText", x, y, maxW }); },
+    };
+    if (withRoundRect) {
+      ctx.roundRect = (x, y, w, h, r) => ops.push({ op: "roundRect", x, y, w, h, r });
+    }
+    return { ctx, ops };
+  };
+
+  // Degenerate inputs must draw nothing at all
+  const degenerate = [
+    [0, 0],
+    [-10, 50],
+    [50, -10],
+    [-5, -5],
+    [NaN, 100],
+    [100, NaN],
+    [Infinity, 100],
+    [100, Infinity],
+  ];
+  for (const [w, h] of degenerate) {
+    const { ctx, ops } = makeRecorder(true);
+    assert.doesNotThrow(() => drawCoverFallback(ctx, w, h, "test", { name: "Test", family: "arcade" }, "LINE 1"));
+    assert.equal(ops.length, 0, `degenerate (${w}x${h}) must early-return with zero drawing ops`);
+  }
+
+  // Tiny positive dimensions must produce only finite, non-negative rect widths/heights/radii
+  const tiny = [[1, 1], [4, 4], [8, 8], [12, 12], [20, 20], [40, 40]];
+  for (const withRoundRect of [true, false]) {
+    for (const opening of ["", "ROW 1\nROW 2"]) {
+      for (const [w, h] of tiny) {
+        const { ctx, ops } = makeRecorder(withRoundRect);
+        assert.doesNotThrow(() => drawCoverFallback(ctx, w, h, "test", { name: "Test", family: "arcade" }, opening));
+        assert.ok(ops.length >= 1, `tiny (${w}x${h}) draws background fillRect`);
+        for (const rec of ops) {
+          for (const [k, v] of Object.entries(rec)) {
+            if (k === "op") continue;
+            if (v === undefined) continue;
+            assert.ok(Number.isFinite(v), `${rec.op}.${k} finite for ${w}x${h}`);
+            if (k === "w" || k === "h" || k === "r" || k === "maxW") {
+              assert.ok(v >= 0, `${rec.op}.${k}=${v} non-negative for ${w}x${h}`);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test("oracle: extractTextGrid, computeExteriorVoid, tilePalette, drawCoverFallback survive Object.create(null) and createGridCanvas rejects negative rect clicks", async () => {
+  const { computeExteriorVoid, tilePalette, createGridCanvas } = await import("../player/club/grid-canvas.mjs");
+  const nullProto = Object.create(null);
+
+  const g = extractTextGrid("", {
+    grid: [
+      [nullProto, "#", "#"],
+      ["#", "@", "#"],
+      ["#", "#", Symbol("cell")],
+    ],
+  });
+  assert.ok(g && g.rows.length === 3);
+  assert.equal(g.rows[0][0], "");
+  assert.equal(g.rows[2][2], "");
+
+  assert.doesNotThrow(() => computeExteriorVoid([[nullProto, "#"], ["#", Symbol("x")]]));
+  assert.doesNotThrow(() => tilePalette(nullProto, "sokoban"));
+  assert.doesNotThrow(() => tilePalette(Symbol("tok"), "sokoban"));
+
+  const fills = [];
+  const ctx = {
+    set fillStyle(v) { fills.push(v); },
+    set strokeStyle(_) {},
+    set lineWidth(_) {},
+    set font(_) {},
+    set textAlign(_) {},
+    set textBaseline(_) {},
+    fillRect() {},
+    beginPath() {},
+    roundRect() {},
+    fill() {},
+    stroke() {},
+    fillText() {},
+  };
+  assert.doesNotThrow(() => drawCoverFallback(ctx, 240, 144, nullProto, { name: nullProto, family: nullProto }, ""));
+  assert.ok(fills.length > 0);
+
+  // Negative/NaN bounding rect click must emit zero commands
+  let clickFn = null;
+  let rect = { left: 0, top: 0, width: -480, height: -288 };
+  const fakeCanvas = {
+    width: 0,
+    height: 0,
+    style: {},
+    dataset: {},
+    isConnected: false,
+    setAttribute() {},
+    addEventListener(type, fn) { if (type === "click") clickFn = fn; },
+    getBoundingClientRect: () => rect,
+    getContext: () => ({
+      save() {}, restore() {}, setTransform() {}, fillRect() {}, strokeRect() {},
+      beginPath() {}, roundRect() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {},
+      closePath() {}, fill() {}, stroke() {}, fillText() {}, arc() {},
+    }),
+  };
+  const oldDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", {
+    value: { createElement: () => fakeCanvas },
+    configurable: true,
+  });
+  try {
+    const sent = [];
+    const draw = createGridCanvas("sokoban", cmd => sent.push(cmd));
+    const pre = {
+      isConnected: false,
+      clientWidth: 360,
+      dataset: { scale: "1" },
+      classList: { add() {}, remove() {} },
+      querySelector: () => null,
+      replaceChildren() {},
+    };
+    draw(pre, "######\n#. $@#\n######", null, true);
+    assert.ok(clickFn, "click listener installed");
+    clickFn({ clientX: -240, clientY: -144 });
+    rect = { left: 0, top: 0, width: NaN, height: 288 };
+    clickFn({ clientX: 120, clientY: 120 });
+    assert.deepEqual(sent, [], "negative and NaN rects must never dispatch click commands");
+  } finally {
+    if (oldDoc) Object.defineProperty(globalThis, "document", oldDoc);
+    else delete globalThis.document;
+  }
+});
+
+

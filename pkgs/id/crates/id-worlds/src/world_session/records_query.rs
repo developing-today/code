@@ -3,6 +3,12 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+/// Conservative per-entry byte estimate used by paginated `records` queries.
+#[must_use]
+const fn record_page_entry_size(key_len: usize, value_len: usize) -> usize {
+    key_len.saturating_add(value_len).saturating_add(8)
+}
+
 use super::{
     JoinCapability, MAX_RECORDS_PAGE_BYTES, SelectedRecordOutcome, SelectedRecordStatus,
     ServerFrame, SessionIo, WorldHandle, WorldMetrics, WorldService, send_json,
@@ -96,7 +102,9 @@ pub(super) async fn selected_records_session<I: SessionIo>(
     if authorized {
         for (index, id) in ids.iter().enumerate() {
             let Some(value) = records.get(id.as_str()) else {
-                selection[index].status = SelectedRecordStatus::Missing;
+                if let Some(entry) = selection.get_mut(index) {
+                    entry.status = SelectedRecordStatus::Missing;
+                }
                 continue;
             };
             // Client budgets count encoded VALUES, identically to both planners.
@@ -110,7 +118,9 @@ pub(super) async fn selected_records_session<I: SessionIo>(
                 continue;
             }
             granted.insert(id.clone(), value.clone());
-            selection[index].status = SelectedRecordStatus::Granted;
+            if let Some(entry) = selection.get_mut(index) {
+                entry.status = SelectedRecordStatus::Granted;
+            }
             let encoded = serde_json::to_vec(&ServerFrame::SelectedRecords {
                 request_id,
                 sequence,
@@ -121,9 +131,11 @@ pub(super) async fn selected_records_session<I: SessionIo>(
             .ok_or("record encoding failed")?;
             if encoded.len() > MAX_RECORDS_PAGE_BYTES {
                 granted.remove(id.as_str());
-                selection[index].status = SelectedRecordStatus::OverBudget;
+                if let Some(entry) = selection.get_mut(index) {
+                    entry.status = SelectedRecordStatus::OverBudget;
+                }
             } else {
-                ready_bytes += size;
+                ready_bytes = ready_bytes.saturating_add(size);
             }
         }
     }
@@ -172,8 +184,9 @@ pub(super) async fn records_session<I: SessionIo>(
         {
             continue;
         }
-        let size = key.len() + serde_json::to_vec(value).map_or(0, |v| v.len()) + 8;
-        if used + size > MAX_RECORDS_PAGE_BYTES {
+        let value_len = serde_json::to_vec(value).map_or(0, |v| v.len());
+        let size = record_page_entry_size(key.len(), value_len);
+        if used.saturating_add(size) > MAX_RECORDS_PAGE_BYTES {
             // `next_after` is exclusive on the client, so it must be the
             // last key *included* here; anything else would skip a record.
             if page.is_empty() {
@@ -182,7 +195,7 @@ pub(super) async fn records_session<I: SessionIo>(
             more = true;
             break;
         }
-        used += size;
+        used = used.saturating_add(size);
         last_included = Some(key.clone());
         page.insert(key.clone(), value.clone());
     }
@@ -201,4 +214,76 @@ pub(super) async fn records_session<I: SessionIo>(
         return Err("connection closed");
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn record_page_entry_size_saturates_and_exceeds_inputs(
+            key_len in any::<usize>(),
+            value_len in any::<usize>(),
+        ) {
+            let size = record_page_entry_size(key_len, value_len);
+            prop_assert!(size >= 8);
+            prop_assert!(size >= key_len);
+            prop_assert!(size >= value_len);
+            if let Some(exact) = key_len.checked_add(value_len).and_then(|n| n.checked_add(8)) {
+                prop_assert_eq!(size, exact);
+            } else {
+                prop_assert_eq!(size, usize::MAX);
+            }
+        }
+
+        #[test]
+        fn record_page_entry_size_is_monotonic_in_both_arguments(
+            k1 in 0usize..=1_000_000,
+            k_delta in 0usize..=1_000_000,
+            v1 in 0usize..=1_000_000,
+            v_delta in 0usize..=1_000_000,
+        ) {
+            let base = record_page_entry_size(k1, v1);
+            let grown = record_page_entry_size(k1 + k_delta, v1 + v_delta);
+            prop_assert_eq!(grown, base + k_delta + v_delta);
+        }
+
+        #[test]
+        fn page_budget_saturation_never_wraps_on_large_entries(
+            used in 0usize..=MAX_RECORDS_PAGE_BYTES,
+            key_len in any::<usize>(),
+            value_len in any::<usize>(),
+        ) {
+            let size = record_page_entry_size(key_len, value_len);
+            let total = used.saturating_add(size);
+            prop_assert!(total >= used);
+            prop_assert!(total >= size);
+            if size > MAX_RECORDS_PAGE_BYTES {
+                prop_assert!(total > MAX_RECORDS_PAGE_BYTES);
+            }
+        }
+
+        #[test]
+        fn selected_record_outcome_serializes_id_and_status(
+            id in ".{1,64}",
+            status in prop_oneof![
+                Just(SelectedRecordStatus::Granted),
+                Just(SelectedRecordStatus::Missing),
+                Just(SelectedRecordStatus::OverBudget),
+                Just(SelectedRecordStatus::Denied),
+            ],
+        ) {
+            let outcome = SelectedRecordOutcome {
+                id: id.clone(),
+                status,
+            };
+            let val = serde_json::to_value(&outcome).unwrap();
+            prop_assert_eq!(val.get("id").and_then(serde_json::Value::as_str), Some(id.as_str()));
+            prop_assert!(val.get("status").and_then(serde_json::Value::as_str).is_some());
+        }
+    }
 }

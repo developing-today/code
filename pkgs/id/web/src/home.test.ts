@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initHome, parseHomeFeed, renderTagList } from "./home";
+import { initHome, parseHomeFeed, recordRecentlyOpened, renderTagList } from "./home";
 
 const validFeed = {
   scope: "public local",
@@ -107,6 +107,24 @@ describe("recently opened documents", () => {
       "doc-2.md",
       "doc-1.md",
     ]);
+  });
+});
+
+describe("recordRecentlyOpened (#26264)", () => {
+  it("records opens newest-first, de-duplicated by name", () => {
+    recordRecentlyOpened("a.md", 100);
+    recordRecentlyOpened("b.md", 200);
+    recordRecentlyOpened("a.md", 300);
+    expect(JSON.parse(localStorage.getItem("id_recently_opened_v1:anonymous") ?? "[]")).toEqual([
+      { name: "a.md", openedAt: 300 },
+      { name: "b.md", openedAt: 200 },
+    ]);
+  });
+
+  it("ignores empty names and non-finite timestamps", () => {
+    recordRecentlyOpened("", 100);
+    recordRecentlyOpened("a.md", Number.NaN);
+    expect(localStorage.getItem("id_recently_opened_v1:anonymous")).toBeNull();
   });
 });
 

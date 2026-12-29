@@ -40,6 +40,6 @@ fn constants_core_kind_and_error_classes_match_contract() {
 
     for (err, expected_class) in cases {
         assert_eq!(err.class(), expected_class);
-        assert!(!err.to_string().is_empty());
+        assert_ne!(err.to_string(), "");
     }
 }

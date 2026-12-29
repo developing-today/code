@@ -314,7 +314,7 @@ defineSuperCase(
     await j.page.locator("#panel").getByRole("button", { name: "Amber ale • mild", exact: true }).click();
     await j.page.locator("#panel").waitFor({ state: "hidden" });
 
-    const mildBuzz = await j.page.evaluate(() => Number(JSON.parse(localStorage.getItem("super.guest.buzz") || "0")));
+    const mildBuzz = await j.page.evaluate(() => Number(JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => /^super\..+\.buzz$/.test(k)) ?? "") || "0")));
     const nowAfterMild = Date.now();
     ctx.assert.equal(mildBuzz > nowAfterMild, true);
 
@@ -329,7 +329,7 @@ defineSuperCase(
     await j.page.locator("#panel").waitFor({ state: "hidden" });
     await j.page.waitForTimeout(450);
 
-    const strongBuzz = await j.page.evaluate(() => Number(JSON.parse(localStorage.getItem("super.guest.buzz") || "0")));
+    const strongBuzz = await j.page.evaluate(() => Number(JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => /^super\..+\.buzz$/.test(k)) ?? "") || "0")));
     ctx.assert.equal(strongBuzz > mildBuzz, true);
 
     const drunkPose = [...j.wsSent.slice(sentBeforeStrong)].reverse().find((m) => m.type === "pose" && m.drunk >= 0.5);
@@ -342,7 +342,7 @@ defineSuperCase(
     await j.page.locator("#panel").waitFor({ state: "hidden" });
     await j.page.waitForTimeout(250);
 
-    const clearedBuzz = await j.page.evaluate(() => Number(JSON.parse(localStorage.getItem("super.guest.buzz") || "0")));
+    const clearedBuzz = await j.page.evaluate(() => Number(JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => /^super\..+\.buzz$/.test(k)) ?? "") || "0")));
     ctx.assert.equal(clearedBuzz <= Date.now() + 50, true);
   },
 );

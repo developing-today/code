@@ -65,7 +65,7 @@ try {
   const first=await actor();
   // The public catalog marks guests only. Check the actual issued identity below.
   assert.match(first.id,/^u-[0-9a-f]{64}$/);
-  assert.ok(button.endsWith(first.id.slice(-8)));
+  assert.ok(!button.includes(first.id.slice(-8)));
   assert.deepEqual(commands.map(c=>c.op),["key","key","finish"]);
   assert.deepEqual(Object.keys(commands[2].response).sort(),["id","signature"]);
   assert.deepEqual(first,{id:"u-"+commands[2].response.id,admin:false});
@@ -180,7 +180,7 @@ try {
   other.setDefaultTimeout(15000);
   await other.goto(home+"?account=1");
   const secondButton=await other.locator("#device-id:enabled").innerText();
-  assert.notEqual(secondButton,button);
+  assert.equal(secondButton,button);
   await other.click("#android-begin");
   await other.waitForSelector("#android-open");
   assert.match(await other.getAttribute("#android-open","href"),/^\/try\/store\/\?android=[a-f0-9]{64}$/);

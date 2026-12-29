@@ -173,7 +173,7 @@ export function editContact(api,back,peer){
   if(!book.unlock()||api.safety.hidden(peer.id))return back()
   const root=api.panel('Private contact'),entry=book.get(peer.id)
   book.protect(true)
-  add(root,'p',peer.name+' · '+peer.id.slice(-8))
+  add(root,'p',peer.name)
   add(root,'small','Names can change. This visitor’s room ID is '+peer.id+'.')
   const label=add(root,'label','Petname ')
   const input=add(label,'input')
@@ -215,7 +215,7 @@ export function friends(api,back){
     if(!people.length)add(root,'p','Choose Private contact beside a visitor in the hotel menu.')
     for(const {id} of people){
       const visitor=roster.get(id),peer=visitor??{id,name:'Away'}
-      const row=add(root,'div',book.label(peer)+' · '+id.slice(-8)+' ')
+      const row=add(root,'div',book.label(peer)+' ')
       row.className='people'
       if(visitor)add(row,'small',api.room(peer.x,peer.y))
       action(row,'Edit',()=>editContact(api,()=>friends(api,back),peer))

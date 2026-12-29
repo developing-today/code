@@ -35,6 +35,6 @@ fn before_pages_older_entries_and_stops_at_oldest_position() {
 
     // Cursor is now at e1; another before() returns empty and keeps cursor unchanged.
     let (at_origin, empty) = ledger.before(&key, older_cursor.as_bytes(), 1_000).unwrap();
-    assert!(empty.is_empty());
+    assert_eq!(empty, [] as [id_core::graph::feed_cursor::FeedEntry; 0]);
     assert_eq!(at_origin, older_cursor);
 }
