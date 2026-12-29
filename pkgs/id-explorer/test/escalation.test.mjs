@@ -178,6 +178,25 @@ test("no default ride-along, positive user rule batches with separate choices, b
   assert.equal(trace.retained.length, 2);
 });
 
+test("a delayed timer cannot let a stale shared sheet grant access or record a permanent denial", async () => {
+  for (const [timeoutMs, lifetime] of [[60_000, 1000], [1000, 60_000]]) {
+    const { request, trace } = await fixture({
+      policy: { timeoutMs, classify: () => "share" },
+      answer(model, signal, trace) {
+        if (model.requests.length === 1) return [once];
+        trace.now += Math.min(timeoutMs, lifetime);
+        return [once, { action: "never" }];
+      },
+    });
+    const replies = await Promise.all([request(effect()), request(effect(tick, { expires: start + lifetime }))]);
+    assert.deepEqual(replies, [deny, deny]);
+    assert.deepEqual(trace.sequence, ["pause", "prompt", "retain", "retain", "resume"]);
+    for (const item of trace.retained) assert.equal((await evidence(item)).decision, "deny");
+    trace.now += 300_000;
+    assert.equal((await request(effect(tick))).status, "grant");
+  }
+});
+
 test("invalid scopes, app styling, text controls and malformed effects never reach the host dialog", async () => {
   const { request, trace } = await fixture();
   for (const invalid of [null, {}, { ...effect(), cap: "graph.get" }, { ...effect(), style: {} },
@@ -298,8 +317,9 @@ test("an expired native sheet denies only its request and a late reply cannot cl
     const { request, trace } = await fixture({ answer: a.prompt });
     const first = a.receive(), waiting = request(effect(read("a"), { expires: start + 25 }));
     const stale = await first;
+    // Even with no native reply, the host must dismiss the sheet at request expiry.
     trace.now += 25;
-    a.send({ id: stale.id, choices: null });
+    assert.deepEqual(await a.receive(), { id: stale.id, cancel: true });
     assert.deepEqual(await waiting, deny);
     assert.equal(a.surface.inert, false);
 

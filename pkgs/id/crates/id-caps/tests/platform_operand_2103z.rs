@@ -60,14 +60,21 @@ fn canvas_spec(fallback: Fallback) -> OptionalSpecialization {
 fn integrate_and_embed_preserve_isolation_and_fold_backed_specializations() -> Result<()> {
     let parent = profile(&["layout.self"], &[]);
     let child = profile(&["Screen"], &[]);
-    let full_host = declaration("roc-desktop", &["gpu", "canvas"], &["gpu.compute", "canvas.draw"]);
+    let full_host = declaration(
+        "roc-desktop",
+        &["gpu", "canvas"],
+        &["gpu.compute", "canvas.draw"],
+    );
 
     // Under Integrate, a backed impure specialization joins the unified profile.
     let integrated = evaluate_on_platform(
         CompositionMode::Integrate,
         &parent,
         &child,
-        &[gpu_spec(Fallback::Unspecialized), canvas_spec(Fallback::Unspecialized)],
+        &[
+            gpu_spec(Fallback::Unspecialized),
+            canvas_spec(Fallback::Unspecialized),
+        ],
         &full_host,
         &PROVIDER_REGISTRY,
     )?;
@@ -95,7 +102,13 @@ fn integrate_and_embed_preserve_isolation_and_fold_backed_specializations() -> R
     )?;
     assert_eq!(embedded.integrated, vec!["canvas".to_owned()]);
     assert_eq!(embedded.outcome.parent_effective, parent);
-    assert!(embedded.outcome.child_effective.pure.contains("canvas.draw"));
+    assert!(
+        embedded
+            .outcome
+            .child_effective
+            .pure
+            .contains("canvas.draw")
+    );
     assert!(embedded.outcome.is_isolated());
     Ok(())
 }
@@ -111,7 +124,10 @@ fn unspecialized_fallback_degrades_on_missing_component_or_missing_capability() 
         CompositionMode::Integrate,
         &parent,
         &child,
-        &[gpu_spec(Fallback::Unspecialized), canvas_spec(Fallback::Unspecialized)],
+        &[
+            gpu_spec(Fallback::Unspecialized),
+            canvas_spec(Fallback::Unspecialized),
+        ],
         &partial_host,
         &PROVIDER_REGISTRY,
     )?;

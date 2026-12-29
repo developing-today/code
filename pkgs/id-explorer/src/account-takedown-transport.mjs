@@ -24,6 +24,18 @@ export function takedownTransport(principal, send = fetch) {
   }
   return Object.freeze({
     call(op, value = {}, signal) { return post(reviewPath, { actor, op, value }, signal); },
+    async readCircle(route, signal) {
+      if (route?.viewer !== actor || route.op !== "object" ||
+          typeof route.circle !== "string" || typeof route.id !== "string")
+        throw Error("Invalid circle post");
+      // Reconstruct a read only. A notice is never a generic Circle command.
+      const { circle, id } = route;
+      const result = await post("/try/community/circles",
+        { viewer: actor, op: "object", circle, id, direction: "out", limit: 1 }, signal);
+      if (result?.viewer !== actor || result.object?.kind !== "post" ||
+          result.object.id !== id || typeof result.object.text !== "string") throw Error("Post unavailable");
+      return { viewer: actor, circle, id, text: result.object.text };
+    },
     submit(path, packet, signal) {
       if ((path !== formPaths.filing && path !== formPaths.official) || packet?.signed?.event?.actor !== actor)
         throw Error("Invalid filing");

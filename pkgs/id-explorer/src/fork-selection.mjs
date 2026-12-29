@@ -61,7 +61,7 @@ export function forkSelection(authority, forks, trust, actor, request) {
       await verifyActionReceipt(receipt, issuer) && issuer === home());
   }
 
-  async function remember(input) {
+  async function remember(input, guard = null) {
     const snapshot = offered;
     offered = null;
     check(snapshot && same(snapshot.decision, input));
@@ -81,6 +81,7 @@ export function forkSelection(authority, forks, trust, actor, request) {
         current.rule === decision.rule && ["policy", "weights", "winner", "via", "mode"].every(k =>
           trace[k] === current.trace[k]) && trust.key(actor) === key && home() === receipt.event.home &&
         Date.now() >= at && canRead(parent, target));
+      guard?.();
       sql("INSERT INTO fork_selections(ledger,actor,parent,record) VALUES(?,?,?,?)",
         ledger, actor, parent, JSON.stringify(record));
       return ledger;

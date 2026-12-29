@@ -31,10 +31,8 @@ fn env_id(seed: u8) -> EnvelopeId {
 }
 
 fn policy_for(keys: &[&SigningKey], quorum_m: u16) -> JournalCheckpointPolicy {
-    let witness_keys: BTreeSet<[u8; 32]> = keys
-        .iter()
-        .map(|k| k.verifying_key().to_bytes())
-        .collect();
+    let witness_keys: BTreeSet<[u8; 32]> =
+        keys.iter().map(|k| k.verifying_key().to_bytes()).collect();
     JournalCheckpointPolicy {
         max_entries: 16,
         quorum_m,
@@ -64,7 +62,10 @@ fn journal_handover_constants_domains_and_error_classes() {
     }
 
     let err_cases: [(HandoverError, &str); 7] = [
-        (HandoverError::UnsupportedVersion { found: 2 }, "unsupported"),
+        (
+            HandoverError::UnsupportedVersion { found: 2 },
+            "unsupported",
+        ),
         (HandoverError::WeakKey { field: "k" }, "weak_key"),
         (HandoverError::DuplicateWitness, "bad_witness"),
         (
@@ -166,7 +167,10 @@ fn witness_handover_validation_dual_quorum_sign_and_cbor_round_trip() {
     bad_epoch.to_epoch = 3;
     assert!(matches!(
         bad_epoch.validate(),
-        Err(HandoverError::InvalidField { field: "to_epoch", .. })
+        Err(HandoverError::InvalidField {
+            field: "to_epoch",
+            ..
+        })
     ));
 
     let mut epoch0_with_prev = valid_payload.clone();
@@ -180,7 +184,10 @@ fn witness_handover_validation_dual_quorum_sign_and_cbor_round_trip() {
     zero_seq.anchor_seq = 0;
     assert!(matches!(
         zero_seq.validate(),
-        Err(HandoverError::InvalidField { field: "anchor_seq", .. })
+        Err(HandoverError::InvalidField {
+            field: "anchor_seq",
+            ..
+        })
     ));
 
     let mut same_id = valid_payload.clone();
@@ -194,13 +201,8 @@ fn witness_handover_validation_dual_quorum_sign_and_cbor_round_trip() {
     ));
 
     // Dual-quorum sign, CBOR round-trip, verify, and wrong-policy rejection.
-    let signed = WitnessHandoverCheckpoint::sign(
-        valid_payload,
-        &outgoing,
-        &[&old_k],
-        &[&new_k],
-    )
-    .unwrap();
+    let signed =
+        WitnessHandoverCheckpoint::sign(valid_payload, &outgoing, &[&old_k], &[&new_k]).unwrap();
     let bytes = signed.to_canonical_cbor().unwrap();
     let decoded = WitnessHandoverCheckpoint::decode_canonical(&bytes).unwrap();
     assert_eq!(decoded, signed);

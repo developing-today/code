@@ -187,7 +187,10 @@ fn validation_boundaries_and_cbor_roundtrip() {
     for bad_name in ["", "a/b", &"x".repeat(MAX_NAME_BYTES + 1)] {
         let mut d = valid.clone();
         d.scope.name = bad_name.to_owned();
-        assert!(matches!(d.validate(), Err(AttributeError::MalformedScope(_))));
+        assert!(matches!(
+            d.validate(),
+            Err(AttributeError::MalformedScope(_))
+        ));
     }
 
     // Invalid kind, retention_policy_id, revision == 0

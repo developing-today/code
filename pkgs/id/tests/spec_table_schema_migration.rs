@@ -60,11 +60,7 @@ fn schema_migration_constants_and_plan_validation_table() {
 
 #[test]
 fn schema_migration_throttled_backfill_and_oversized_first_record() {
-    let recs: Vec<(&[u8], &[u8])> = vec![
-        (b"k1", b"abcdefghij"),
-        (b"k2", b"xy"),
-        (b"k3", b"z"),
-    ];
+    let recs: Vec<(&[u8], &[u8])> = vec![(b"k1", b"abcdefghij"), (b"k2", b"xy"), (b"k3", b"z")];
     let mut r1 = MigrationRunner::new(plan());
     let tiny_bytes = TickBudget {
         max_records: 10,
@@ -261,7 +257,8 @@ fn schema_migration_checkpoint_resume_and_rejection_table() {
     let resumed = MigrationRunner::resume(p.clone(), &cp).unwrap();
     assert_eq!(resumed, runner);
 
-    let other_plan = MigrationPlan::new(schema(b"schema-v1"), schema(b"schema-v2"), "other").unwrap();
+    let other_plan =
+        MigrationPlan::new(schema(b"schema-v1"), schema(b"schema-v2"), "other").unwrap();
     assert_eq!(
         MigrationRunner::resume(other_plan, &cp).unwrap_err(),
         MigrationError::PlanMismatch

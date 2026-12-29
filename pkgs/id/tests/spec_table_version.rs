@@ -166,7 +166,10 @@ fn version_dag_head_view_branching_and_owner_selection() {
     dag.admit(SucceedsEdge::new(v1, v2a)).unwrap();
     dag.admit(SucceedsEdge::new(v1, v2b)).unwrap();
 
-    assert_eq!(dag.head_view(&obj, None), HeadView::Branches(vec![v2a, v2b]));
+    assert_eq!(
+        dag.head_view(&obj, None),
+        HeadView::Branches(vec![v2a, v2b])
+    );
     assert_eq!(
         dag.head_view(&obj, Some(&v2b)),
         HeadView::Selected {

@@ -65,13 +65,22 @@ fn recover_enforces_grant_and_provider_contract_table() -> Result<()> {
     let revoked_grant = CurrentGrant::default();
 
     // Idempotent intent with send grant -> Resend; revoked -> Refuse.
-    assert_eq!(ledger.recover(&req_idem, send_grant)?, RecoveryAction::Resend);
-    assert_eq!(ledger.recover(&req_idem, revoked_grant)?, RecoveryAction::Refuse);
+    assert_eq!(
+        ledger.recover(&req_idem, send_grant)?,
+        RecoveryAction::Resend
+    );
+    assert_eq!(
+        ledger.recover(&req_idem, revoked_grant)?,
+        RecoveryAction::Refuse
+    );
 
     // Once committed, reading receipt requires may_read_receipt.
     let receipt = [0x11u8; 32];
     ledger.committed(&id_idem, receipt)?;
-    assert_eq!(ledger.recover(&req_idem, revoked_grant)?, RecoveryAction::Refuse);
+    assert_eq!(
+        ledger.recover(&req_idem, revoked_grant)?,
+        RecoveryAction::Refuse
+    );
     let read_grant = CurrentGrant {
         may_send: false,
         may_read_receipt: true,
@@ -95,7 +104,10 @@ fn recover_enforces_grant_and_provider_contract_table() -> Result<()> {
     let id_none = ledger.intend(&req_none, ProviderContract::None)?;
     ledger.reply_lost(&id_none)?;
     assert_eq!(ledger.state(&id_none), Some(&EffectState::Uncertain));
-    assert_eq!(ledger.recover(&req_none, send_grant)?, RecoveryAction::Uncertain);
+    assert_eq!(
+        ledger.recover(&req_none, send_grant)?,
+        RecoveryAction::Uncertain
+    );
     Ok(())
 }
 
@@ -118,9 +130,15 @@ fn channel_state_enforces_monotonic_versions_signatures_and_verified_rollbacks()
 
     // Wrong channel and bad signature are rejected without mutating state.
     let wrong_chan = ChannelDecision::sign(&key, "nightly", 2, d2, None);
-    assert_eq!(state.apply(&wrong_chan, |_, _| true), Err(ChannelError::WrongChannel));
+    assert_eq!(
+        state.apply(&wrong_chan, |_, _| true),
+        Err(ChannelError::WrongChannel)
+    );
     let bad_sig = ChannelDecision::sign(&other_key, "stable", 2, d2, None);
-    assert_eq!(state.apply(&bad_sig, |_, _| true), Err(ChannelError::BadSignature));
+    assert_eq!(
+        state.apply(&bad_sig, |_, _| true),
+        Err(ChannelError::BadSignature)
+    );
 
     // Replaying version <= current is rejected.
     assert_eq!(
@@ -138,7 +156,10 @@ fn channel_state_enforces_monotonic_versions_signatures_and_verified_rollbacks()
 
     // Rollback to d1 requires higher version, checkpoint, and compatibility check.
     let bad_rb = ChannelDecision::sign(&key, "stable", 3, d1, None);
-    assert_eq!(state.apply(&bad_rb, |_, _| true), Err(ChannelError::BadRollback));
+    assert_eq!(
+        state.apply(&bad_rb, |_, _| true),
+        Err(ChannelError::BadRollback)
+    );
 
     let incompat_rb = ChannelDecision::sign(&key, "stable", 3, d1, Some(checkpoint));
     assert_eq!(

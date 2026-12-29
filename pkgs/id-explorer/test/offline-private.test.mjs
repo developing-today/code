@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { buildOfflineShell,publicOfflineRoots } from "../offline-shell-build.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
+import { offlinePlan } from "../src/offline-install.mjs";
 import { privateOfflineService } from "../src/offline-private-service.mjs";
 import { fixture } from "./offline-install-fixture.mjs";
 import { intakeFor } from "./takedown-accounts.mjs";
@@ -19,7 +20,7 @@ import { owned } from "./owned-checklist-fixture.mjs";
 const exported = async key=>[...new Uint8Array(await crypto.subtle.exportKey("raw",key))];
 const sha256 = data=>createHash("sha256").update(data).digest("hex");
 
-async function setup(t,bytes) {
+async function setup(t,bytes,grouped=false) {
   const f = await fixture(t,bytes && { bytes,actions:[
     { op:"input",text:"add a Milk",participant:1 },{ op:"touch",text:"check a",participant:1 },
   ] });
@@ -32,26 +33,34 @@ async function setup(t,bytes) {
   const access = { expires:Date.now()+60000,
     policy:{ host:{ label:"pilot",settings:{ pin:true,allowStale:true,retainMs:60000 } } } };
   const state = { access,status:"active" };
+  const entry = { ...record,title:"Checklist" };
+  let collection;
+  if (grouped) {
+    const second = await f.publish(f.boot.manifest,"2");
+    const next = offlinePlan({ ...record,query:{ ...record.query,version:"2",
+      pin:{ binding:second.id,target:f.boot.manifest.id } } });
+    collection = { scope:"Checklist versions",entries:[entry,{ ...next,title:"Checklist" }],
+      popular:[record.id],recommended:[next.id] };
+  }
   const service = privateOfflineService({
     storage:db,accounts,home:host.home,authority:host.authority,signingKey:signer.privateKey,
     archive:{
       read:(_,id)=>state.manifest??host.read(id),admission:(_,id)=>host.admission(id),
       status:()=>state.status,
     },
-    entry:{ ...record,title:"Checklist" },
-    policy:{ eligible:()=>f.status.eligible,access:()=>state.access },
+    ...(grouped ? { collection } : { entry }),
+    policy:{ eligible:()=>f.status.eligible,access:(_,id)=>state.denied===id ? null :
+      state.changed===id ? { ...access,policy:{} } : state.access },
     pack:async (_,id,signal,transfer)=>{
       if (transfer) await state.wait?.();
       const pack = f.serverPack(id);
       return state.blocked===id ? { ...pack,authorize:()=>false } : pack;
     },
   });
-  return { ...f,state,roots,accounts,service };
+  return { ...f,state,roots,accounts,service,collection };
 }
 
-test("signed session required for plans and every pack, including after an async account change",async t=>{
-  const f = await setup(t);
-  const { accounts,record,service,state,boot,source,hide,roots } = f;
+function client({ accounts,service }) {
   const base = "https://private.test";
   const request = (path,body,cookie="",origin=base)=>new Request(base+path,{ method:"POST",
     headers:{ "content-type":"application/json",origin,cookie },body:JSON.stringify(body) });
@@ -67,6 +76,49 @@ test("signed session required for plans and every pack, including after an async
   }
   const epoch = crypto.randomUUID();
   const query = (op,params,cookie,origin)=>service(request("/private-install/",{ op,epoch,...params },cookie,origin));
+  return { query,authenticate,request };
+}
+
+test("signed scope binds ranked versions, each approval and withdrawal belongs to its own pin",async t=>{
+  const f = await setup(t,undefined,true);
+  const { query,authenticate } = client(f);
+  const cookie = await authenticate();
+  const [a,b] = f.collection.entries;
+  const response = await query("catalog",{},cookie);
+  assert.equal(response.status,200);
+  const { grant,proof,releases } = await response.json();
+  assert.equal(grant.schema,"id.offline-collection/v1");
+  assert.equal(grant.scope,"Checklist versions");
+  assert.deepEqual(grant.selections,{ complete:[a.id,b.id],popular:[a.id],recommended:[b.id] });
+  assert.deepEqual(releases.map(row=>row.binding.id),[a.query.pin.binding,b.query.pin.binding]);
+  const keyPin = await crypto.subtle.importKey("raw",new Uint8Array(f.roots.permit),"Ed25519",false,["verify"]);
+  const verify = value=>crypto.subtle.verify("Ed25519",keyPin,new Uint8Array(proof),encode(JSON.stringify(value)));
+  assert.ok(await verify(grant));
+  assert.ok(!await verify({ ...grant,selections:{ ...grant.selections,complete:[b.id] } }));
+  const [first,second] = grant.items.map(({ grant })=>({
+    session:grant.session,approval:grant.approval,installation:grant.plan.id }));
+  const pack = { id:a.boot,members:f.boot.plan.rows.map(row=>row.object) };
+  assert.equal((await query("status",first,cookie)).status,204);
+  assert.equal((await query("status",second,cookie)).status,204);
+  assert.equal((await query("status",{ ...first,installation:b.id },cookie)).status,410);
+  assert.equal((await query("pack",{ ...pack,...first,installation:b.id },cookie)).status,410);
+  assert.equal((await query("pack",{ ...pack,...first,installation:undefined },cookie)).status,400);
+  f.state.changed = b.id;
+  assert.equal((await query("catalog",{},cookie)).status,503,"cannot mix cache preferences");
+  f.state.changed = null;
+  f.state.wait = ()=>{ f.state.denied = a.id; };
+  assert.equal((await query("pack",{ ...pack,...first },cookie)).status,410);
+  assert.equal((await query("pack",{ ...pack,...second },cookie)).status,200);
+  const after = await (await query("catalog",{},cookie)).json();
+  assert.deepEqual(after.grant.items.map(item=>item.grant.plan.id),[b.id]);
+  assert.deepEqual(after.grant.selections,{ complete:null,popular:null,recommended:[b.id] });
+  assert.ok(await crypto.subtle.verify("Ed25519",keyPin,new Uint8Array(after.proof),encode(JSON.stringify(after.grant))));
+});
+
+test("signed session required for plans and every pack, including after an async account change",async t=>{
+  const f = await setup(t);
+  const { accounts,record,state,boot,source,hide,roots } = f;
+  const { query,authenticate,request } = client(f);
   assert.equal((await query("catalog")).status,401);
   const cookie = await authenticate();
   assert.equal((await query("catalog",{},cookie,"https://wrong.test")).status,403);
@@ -155,10 +207,11 @@ test("signed session required for plans and every pack, including after an async
   assert.equal((await query("pack",{ ...pack,approval:next.approval },cookie)).status,401);
 });
 
-for (const withdrawal of ["catalog","takedown"]) test("signed-in Store survives shutdown until withdrawal by "+withdrawal,
+for (const withdrawal of ["catalog","takedown","member"]) test("signed-in Store survives shutdown until withdrawal by "+withdrawal,
   { skip:!process.env.CHROME_BIN || !process.env.ID_OWNED_PLAYER,timeout:120000 },async t=>{
     const { wasm } = await owned();
-    const f = await setup(t,wasm.bytes);
+    const grouped = withdrawal==="member";
+    const f = await setup(t,wasm.bytes,grouped);
     const { host,record,db,accounts,service,roots } = f;
     const advertise = version=>db.transactionSync(()=>host.catalog.write({ id:owner },{ op:"publish",
       listing:{ namespace:owner,name:"test",version,title:"Checklist",description:"Private installation",
@@ -273,13 +326,13 @@ for (const withdrawal of ["catalog","takedown"]) test("signed-in Store survives 
     assert.deepEqual(transfers,[record.boot,...record.late]);
     await tap(first,"Open offline");
     await card.getByText(/Offline play/).waitFor();
-    // This private host has a permit only for release 1. Moving the
-    // Store label must not hide it or turn that permit into release 2.
+    // The Store may advertise version 2. Always prefer the last-used
+    // version, and offer version 2 only with its own signed permit.
     advertise("2");
     await first.reload();
     await card.getByText("Ready offline.",{ exact:true }).waitFor();
     assert.match(await card.innerText(),/Version 1 · Build/);
-    assert.equal(await first.getByRole("button",{ name:"View Store version" }).count(),0);
+    assert.equal(await first.getByRole("button",{ name:"View Store version" }).count(),grouped ? 1 : 0);
     assert.deepEqual(transfers,[record.boot,...record.late]);
     const home = origin+path;
     await first.goto(origin+"/try/super/");
@@ -288,6 +341,21 @@ for (const withdrawal of ["catalog","takedown"]) test("signed-in Store survives 
     assert.equal(await link.getAttribute("href"),"/private-offline/");
     await first.locator("#menu").tap();
     await tap(first,"Offline apps");
+    if (grouped) {
+      const preview = first.getByRole("region",{ name:"Offline set" });
+      for (const [kind,versions] of [["Popular",["1"]],["Recommended",["2"]],["Complete set",["1","2"]]]) {
+        await tap(first,kind);
+        await preview.getByText(/Checklist versions/).waitFor();
+        const labels = await preview.getByRole("listitem").allTextContents();
+        assert.deepEqual(labels,versions.map(v=>"Checklist · "+v+" · Build "+record.variant.buildSha256.slice(0,12)));
+        assert.deepEqual(transfers,[record.boot,...record.late]);
+        if (kind!=="Complete set") await tap(first,"All offline apps");
+      }
+      await tap(first,"Resume set download");
+      await first.getByText(/Set pinned. Select each app/).waitFor();
+      assert.match(await preview.innerText(),/0 bytes missing.*4 of 4 packs pinned/);
+      await tap(first,"All offline apps");
+    }
     await tap(first,"Checklist · 1 · Last used");
     await first.getByText("Ready offline.",{ exact:true }).waitFor();
     // No connected visit to the offline page. Store prepared the shell.
@@ -310,6 +378,7 @@ for (const withdrawal of ["catalog","takedown"]) test("signed-in Store survives 
     const previous = await cold.getByLabel("App view").elementHandle();
     await context.setOffline(true);
     if (withdrawal==="catalog") f.hide();
+    else if (grouped) f.state.denied = record.id;
     else {
       const report = await intakeFor(f);
       await (await report(f.late.file.hash)).suspend();
@@ -328,6 +397,13 @@ for (const withdrawal of ["catalog","takedown"]) test("signed-in Store survives 
     await tap(cold,"Checklist · 1 · Last used");
     await cold.getByText(/withdrawn. Opening is blocked/).waitFor();
     assert.equal(await cold.getByRole("button",{ name:"Open offline" }).count(),0);
+    if (grouped) {
+      await tap(cold,"All offline apps");
+      await tap(cold,"Checklist · 2");
+      await tap(cold,"Open offline");
+      await cold.getByText(/Offline play.*last-known permission/).waitFor();
+      assert.deepEqual(transfers,[record.boot,...record.late]);
+    }
     await context.setOffline(false);
     const other = await context.newPage();
     await other.goto(origin+"/logout");

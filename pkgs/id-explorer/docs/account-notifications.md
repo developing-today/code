@@ -67,6 +67,14 @@ The resolver must return the exact opaque reference, source, class, kind
 and timestamp. A retry of the identical receipt yields the same card.
 The browser has no command for inserting receipts or posts.
 
+Private ID and PM panels can use `readCircle` from
+`takedownTransport(principal)` alongside its `call` method. Both requests
+must reach the same authenticated catalog. The panel checks the current
+notice route before and after loading the selected post. The reader
+sends only a same-origin object read. The panel shows the post as plain
+text in a dismissible dialog and discards it on sign-out. Hosts without
+the reader retain their own authorized `open` handler.
+
 Set `circleFollows: true` on the catalog host and in the panel to use
 Circles for community activity. Supply `trust.canFollow` and
 `trust.canReadActivity` alongside the current ceiling. Pass

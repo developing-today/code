@@ -139,9 +139,8 @@ fn profile_diff_distinguishes_new_required_from_new_optional_capabilities() {
         TypedCapProfile::from_doc(&base_doc),
         TypedCapProfile::from_doc(&update_doc),
     ) {
-        let to_strs = |set: BTreeSet<CapName>| -> Vec<&str> {
-            set.iter().map(|n| n.as_str()).collect()
-        };
+        let to_strs =
+            |set: BTreeSet<CapName>| -> Vec<&str> { set.iter().map(|n| n.as_str()).collect() };
 
         assert!(base.is_subset_of(&update));
         assert!(!update.is_subset_of(&base));

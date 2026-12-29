@@ -13,7 +13,9 @@ use id_core::graph::query::{
     TermPattern, TriplePattern, Variable, run,
 };
 use id_core::graph::term::{ObjectRef, Term, Triple};
-use id_core::graph::view::{Completeness, GraphView, LABEL_CHARS, NodeState, ViewError, term_label};
+use id_core::graph::view::{
+    Completeness, GraphView, LABEL_CHARS, NodeState, ViewError, term_label,
+};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
 

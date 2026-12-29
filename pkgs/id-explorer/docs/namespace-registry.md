@@ -71,6 +71,39 @@ of the primary, without inferring when an older account was created.
   Other public objects, private records and invited publisher IDs never
   qualify an account for projection.
 
+### Checking retained enrollment
+
+Before and after a window, call `await inventoryPrimaryNamespaces(accounts, limit)`
+inside the private catalog. The helper reads the first 16 rows of each retained
+source by default (limit 1–32), with one extra row to detect truncation. When
+`complete` is false, all counts describe only the sampled prefixes. Even a
+complete scan excludes accounts without retained evidence and owners known
+only from public names.
+
+Compare `scanned` and `eligibleRows` with `uniqueAccounts` to distinguish
+duplicate evidence from distinct principals. Each principal contributes once
+to `verified`, `missing`, `invalid` or `unverified`. A missing or malformed
+public verification key sets `homeAvailable` to false and leaves existing
+receipts unverified. A public key alone cannot confirm signing readiness.
+The check never opens the signing key, creates accounts
+or advances migration progress. Retry from the beginning after an interruption
+or a change to the verification key. Keep these aggregate counts private.
+
+When the prefix is truncated, use `for await (const counts of
+scanPrimaryEvidence(accounts, limit))` inside the private catalog. Each
+step checks at most 32 rows from one source and returns cumulative counts.
+The final step sets `complete` when all captured source ranges have been
+read. These totals count evidence rows. Multiple retained credentials can
+reference the same account. Never add page totals or interpret them as a
+count of distinct accounts. A missing home, missing or invalid evidence,
+or an interrupted walk cannot establish verified enrollment.
+
+Run the walk on a quiescent catalog or an authorized consistent copy.
+It freezes expiry evaluation and upper row numbers at the start. It does
+not hold a database snapshot between steps, so repeat the walk after
+changes or interruption. It never advances the enrollment checkpoint,
+returns an actor list, or authorizes a migration.
+
 ### Scheduled migration window
 
 The Launchpad release exports the Worker scheduled handler. The checked-in

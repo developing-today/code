@@ -71,7 +71,10 @@ fn wrong_signer_or_tampered_fields_fail_signature_verification() {
     // Mutating epoch after signing breaks the signature.
     let mut tampered = SignedPlatformDeclaration::sign(decl, &signer_a);
     tampered.declaration.epoch = 3;
-    assert_eq!(tampered.verify_signature(), Err(PlatformRefusal::BadSignature));
+    assert_eq!(
+        tampered.verify_signature(),
+        Err(PlatformRefusal::BadSignature)
+    );
 }
 
 #[test]
@@ -139,8 +142,14 @@ fn refusal_codes_are_stable_wire_identifiers() {
         PlatformRefusal::UnsupportedFormat(2).code(),
         "unsupported_format"
     );
-    assert_eq!(PlatformRefusal::EmptyField("platform").code(), "empty_field");
-    assert_eq!(PlatformRefusal::EmptyList("components").code(), "empty_list");
+    assert_eq!(
+        PlatformRefusal::EmptyField("platform").code(),
+        "empty_field"
+    );
+    assert_eq!(
+        PlatformRefusal::EmptyList("components").code(),
+        "empty_list"
+    );
     assert_eq!(
         PlatformRefusal::DuplicateEntry("x".to_owned()).code(),
         "duplicate_entry"

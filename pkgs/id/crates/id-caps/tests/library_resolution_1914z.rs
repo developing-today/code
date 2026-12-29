@@ -20,13 +20,7 @@ impl MapRegistry {
         }
     }
 
-    fn insert(
-        &mut self,
-        hash: &str,
-        name: &str,
-        reqs: Vec<(&str, Option<u32>)>,
-        deps: Vec<&str>,
-    ) {
+    fn insert(&mut self, hash: &str, name: &str, reqs: Vec<(&str, Option<u32>)>, deps: Vec<&str>) {
         let manifest = LibraryManifest {
             name: name.to_owned(),
             version: "1.0.0".to_owned(),
@@ -53,10 +47,12 @@ impl MapRegistry {
 
 impl ManifestRegistry for MapRegistry {
     fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
-        self.manifests.get(manifest_hash).map(|(manifest, deps)| RegistryEntry {
-            manifest,
-            dependencies: deps.as_slice(),
-        })
+        self.manifests
+            .get(manifest_hash)
+            .map(|(manifest, deps)| RegistryEntry {
+                manifest,
+                dependencies: deps.as_slice(),
+            })
     }
 }
 
@@ -73,7 +69,12 @@ fn req(hash: &str, name: &str, source: ImportSource) -> ImportRequest {
 #[test]
 fn resolves_transitive_closure_and_merges_unpinned_into_pinned() {
     let mut reg = MapRegistry::new();
-    reg.insert("h-root", "root-lib", vec![("fs.read", None)], vec!["h-leaf"]);
+    reg.insert(
+        "h-root",
+        "root-lib",
+        vec![("fs.read", None)],
+        vec!["h-leaf"],
+    );
     reg.insert(
         "h-leaf",
         "leaf-lib",
@@ -108,7 +109,11 @@ fn refuses_cycles_unknown_manifests_and_pin_conflicts() {
     let mut cycle_reg = MapRegistry::new();
     cycle_reg.insert("h-a", "lib-a", vec![], vec!["h-b"]);
     cycle_reg.insert("h-b", "lib-b", vec![], vec!["h-a"]);
-    let cyc = resolve_import(&cycle_reg, &req("h-a", "lib-a", ImportSource::Registry), None);
+    let cyc = resolve_import(
+        &cycle_reg,
+        &req("h-a", "lib-a", ImportSource::Registry),
+        None,
+    );
     assert!(!cyc.is_resolved());
     assert!(cyc.transitive_requirements.is_empty());
     assert!(matches!(

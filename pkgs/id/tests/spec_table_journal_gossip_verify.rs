@@ -36,7 +36,11 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn open_test_genesis(session_id: &str, writer: &SigningKey, witness: &SigningKey) -> OpenedJournalGenesis {
+fn open_test_genesis(
+    session_id: &str,
+    writer: &SigningKey,
+    witness: &SigningKey,
+) -> OpenedJournalGenesis {
     let genesis = JournalGenesis {
         scope: JournalScope::Session {
             session_id: session_id.to_owned(),
@@ -53,7 +57,8 @@ fn open_test_genesis(session_id: &str, writer: &SigningKey, witness: &SigningKey
             witness_keys: BTreeSet::from([witness.verifying_key().to_bytes()]),
         },
     };
-    genesis.sign(LogicalGraphId::new([0x10; 32]), "ctx", "writer", writer)
+    genesis
+        .sign(LogicalGraphId::new([0x10; 32]), "ctx", "writer", writer)
         .unwrap()
 }
 
