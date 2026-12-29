@@ -60,6 +60,20 @@ fn make_payload(
     }
 }
 
+macro_rules! prop_try {
+    ($result:expr, $message:literal) => {
+        $result.map_err(|error| {
+            proptest::test_runner::TestCaseError::fail(format!("{}: {error}", $message))
+        })?
+    };
+}
+
+macro_rules! prop_some {
+    ($option:expr, $message:literal) => {
+        $option.ok_or_else(|| proptest::test_runner::TestCaseError::fail($message))?
+    };
+}
+
 proptest! {
     #[test]
     fn shape2_ticket_uri_and_json_roundtrip_and_expiry(
@@ -74,7 +88,7 @@ proptest! {
     ) {
         let key = SigningKey::from_bytes(&signer_seed);
         let payload = make_payload(ep_seed, world_id, app_id, instance_id, path_status, issued_at_ms, ttl_ms);
-        let ticket = Shape2Ticket::sign(payload, &key).expect("valid ticket signs");
+        let ticket = prop_try!(Shape2Ticket::sign(payload, &key), "valid ticket signs");
 
         let expires_at = issued_at_ms + ttl_ms;
         prop_assert_eq!(ticket.expires_at_ms(), expires_at);
@@ -82,10 +96,13 @@ proptest! {
         prop_assert!(!ticket.is_expired(expires_at - 1));
         prop_assert!(ticket.is_expired(expires_at));
 
-        let uri = ticket.to_uri().expect("to_uri succeeds");
+        let uri = prop_try!(ticket.to_uri(), "to_uri succeeds");
         prop_assert!(uri.starts_with(SHAPE2_TICKET_URI_PREFIX));
 
-        let from_uri = Shape2Ticket::from_uri(&uri, Some(expires_at - 1)).expect("from_uri verifies");
+        let from_uri = prop_try!(
+            Shape2Ticket::from_uri(&uri, Some(expires_at - 1)),
+            "from_uri verifies"
+        );
         prop_assert_eq!(&from_uri, &ticket);
 
         // Expired at expires_at
@@ -101,8 +118,8 @@ proptest! {
         );
 
         // JSON lossless round-trip
-        let json = serde_json::to_string(&ticket).expect("json serializes");
-        let from_json: Shape2Ticket = serde_json::from_str(&json).expect("json deserializes");
+        let json = prop_try!(serde_json::to_string(&ticket), "json serializes");
+        let from_json: Shape2Ticket = prop_try!(serde_json::from_str(&json), "json deserializes");
         prop_assert_eq!(&from_json, &ticket);
         prop_assert!(from_json.verify(Some(issued_at_ms)).is_ok());
 
@@ -160,7 +177,7 @@ proptest! {
             make_payload(ep_seed, "w1".to_owned(), "app1".to_owned(), "i1".to_owned(), ConnectionPathKind::EncryptedRelay, issued_at, ttl),
             &key_a,
         )
-        .expect("t1 signs");
+        .map_err(|error| proptest::test_runner::TestCaseError::fail(format!("t1 signs: {error}")))?;
 
         prop_assert_eq!(dir.upsert_ticket(t1.clone(), "Room 1", 1, 4, issued_at), Ok(()));
         prop_assert_eq!(dir.len(), 1);
@@ -170,7 +187,7 @@ proptest! {
             make_payload(ep_seed, "w1".to_owned(), "app1".to_owned(), "i1".to_owned(), ConnectionPathKind::LanDirect, issued_at + 1, ttl),
             &key_b,
         )
-        .expect("t_hijack signs");
+        .map_err(|error| proptest::test_runner::TestCaseError::fail(format!("t_hijack signs: {error}")))?;
         prop_assert_eq!(
             dir.upsert_ticket(t_hijack, "Hijack", 1, 4, issued_at + 1),
             Err(LanTicketError::SignerMismatch {
@@ -184,7 +201,7 @@ proptest! {
             make_payload(ep_seed, "w1".to_owned(), "app1".to_owned(), "i1".to_owned(), ConnectionPathKind::LanDirect, issued_at - 1, ttl),
             &key_a,
         )
-        .expect("t_stale signs");
+        .map_err(|error| proptest::test_runner::TestCaseError::fail(format!("t_stale signs: {error}")))?;
         prop_assert_eq!(
             dir.upsert_ticket(t_stale, "Stale", 1, 4, issued_at + 1),
             Err(LanTicketError::StaleTicket {
@@ -195,7 +212,7 @@ proptest! {
 
         // Live path upgrade succeeds without mutating the signed ticket
         prop_assert!(dir.record_path_upgrade("w1", "i1", ConnectionPathKind::LanDirect, Some(2), None, issued_at + 2));
-        let entry = dir.get("w1", "i1").expect("entry present");
+        let entry = prop_some!(dir.get("w1", "i1"), "entry present");
         prop_assert_eq!(entry.observed_path, ConnectionPathKind::LanDirect);
         prop_assert_eq!(&entry.ticket, &t1);
 
