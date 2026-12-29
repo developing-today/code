@@ -75,7 +75,7 @@ fn replay_guard_blocks_duplicate_nonces_and_enforces_boot_and_skew_windows()
         signature: "00".repeat(64),
     };
     let err = match verify_signed(&mut guard, &stale, "GET", "/directory", b"", now) {
-        Ok(()) => {
+        Ok(_) => {
             return Err(std::io::Error::other("stale signed request was accepted").into());
         }
         Err(err) => err,
