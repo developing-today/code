@@ -1,11 +1,13 @@
-//! Integration contract tests for `id_pg::error` and `id_pg::refusal`.
+//! Integration contract tests for the `id_pg` error and refusal surface
+//! (the `error` and `refusal` modules are private on current main; the
+//! types are re-exported at the crate root).
 //!
 //! Covers `classify_response`, §6.2 grantee error collapse byte-identity,
 //! owner diagnostic visibility, retryable vs client-error classification,
 //! and JSON escaping for `TypeMapping` errors.
 
-use id_pg::error::{AdapterError, Audience, ErrorCode, Failure, classify_response};
-use id_pg::refusal::{Feature, Refusal, RefusalCode};
+use id_pg::{AdapterError, Audience, ErrorCode, Failure, classify_response};
+use id_pg::{Feature, Refusal, RefusalCode};
 
 #[test]
 fn classify_response_distinguishes_2xx_json_from_non_json_and_non_2xx() {

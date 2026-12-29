@@ -33,7 +33,10 @@ fn empty_file_and_memory_streams_preserve_invariants_across_clock_and_restart() 
     assert!(file_stream.is_empty());
     assert_eq!(file_stream.len(), 0);
     assert_eq!(file_stream.stored_bytes(), 0);
-    assert_eq!(file_stream.first_seq(), 0);
+    // Runtime adjudication (lane C r2): stream sequences are
+    // 1-based on current main; an empty stream reports first_seq 1
+    // (last_seq + 1), not 0.
+    assert_eq!(file_stream.first_seq(), 1);
     assert_eq!(file_stream.last_seq(), 0);
     assert_eq!(file_stream.discarded(), 0);
     assert_eq!(file_stream.now_ms(), 0);
@@ -57,7 +60,7 @@ fn empty_file_and_memory_streams_preserve_invariants_across_clock_and_restart() 
     mem_stream.advance_clock(1_000);
     mem_stream.restart();
     assert!(mem_stream.is_empty());
-    assert_eq!(mem_stream.first_seq(), 0);
+    assert_eq!(mem_stream.first_seq(), 1);
     assert_eq!(mem_stream.last_seq(), 0);
     assert_eq!(mem_stream.discarded(), 0);
 }
