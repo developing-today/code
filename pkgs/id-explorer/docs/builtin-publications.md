@@ -94,10 +94,15 @@ no module are counted separately. Duplicate IDs or targets fail the check.
 
 The operator reads and verifies all module files before publishing the first
 slot. Each promotion then reads its file again and reopens its current proof.
-The receipt covers every slot and the final catalog digest. Check `current()`
-again at handoff and discard a stale receipt. The staging directory must
-remain immutable through handoff. Each app commits independently. A later
-failure leaves earlier commits in place and returns no catalog receipt.
+After the proof checks and any promoted head checks, the operator reopens
+each module in catalog order. It verifies the approved length and SHA-256
+with a single 64 KiB buffer, then checks the catalog digest again.
+
+This final pass verifies each file at the time of its read. Keep the stage
+immutable through handoff. Check `current()` again for authority and
+publication changes. It does not read the files. Discard a stale receipt.
+Each app commits independently. A later failure leaves earlier commits
+in place and returns no catalog receipt.
 Retry against the same reviewed selection to reuse those commits. A changed
 binding needs new approval. This private check does not authorize deployment.
 
@@ -217,8 +222,8 @@ neither a signing key nor a writable publication index.
 The check pins the staged bytes, resolves every exact release, rechecks
 the retained signatures and holds, and refuses missing objects. It does
 not run guests, fetch missing objects, or promote any slot. It returns
-`{ revision, catalogSha256, verifiedSlots }` only after the final catalog
-and authority checks. The result describes that instant. Recheck live
+`{ revision, catalogSha256, verifiedSlots }` only after the same final module,
+catalog and authority checks. The result describes those reads. Recheck live
 authority before serving or promoting anything.
 
 ### Retain the reviewed source tree
@@ -396,6 +401,17 @@ directory) and `ID_LISTING_CATALOG_SHA256` (the independent catalog
 digest). Use the matching entry sources. The test checks the file hash
 of each selected module and exercises only the private fixture authority.
 A staged pass cannot prove an independent rebuild or public promotion.
+
+For a complete check across forms, portable games and individual listings,
+use `ID_LISTING_DEMOS=@catalog node --test test/builtin-catalog-demos.test.mjs`.
+For four Fleet jobs, select `@catalog:0/4` through `@catalog:3/4` on the
+same revision and stage. The check sorts all executable IDs, excludes
+services and assigns each ID to exactly one job. It refuses a missing
+preview or a different staged roster before splitting the work. This
+includes the Notes Wall tutorial in its actual source directory. Set the
+directory and its digest together, or omit both for local builds. Each job
+checks the bytes it selects. A complete result needs all jobs. The
+existing `all` selection still checks just the individual listings.
 
 ### Measure paired demo openings
 

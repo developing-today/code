@@ -7,7 +7,8 @@ import { MirrorSignals } from "./namespace-mirror-signals.mjs";
 import { stableId } from "./namespace-registry.mjs";
 import { NamespaceSearch } from "./namespace-search.mjs";
 import { NamespaceSignals } from "./namespace-signals.mjs";
-import { activeAccount } from "./namespace-state.mjs";
+import { dispatchForkAction } from "./private-fork-actions.mjs";
+import { activeAccount, catalogRoot } from "./namespace-state.mjs";
 
 const check = ok => { if (!ok) throw Error("revision-unavailable"); };
 const graph = id => typeof id === "string" && stableId.test(id);
@@ -49,8 +50,11 @@ function selection(result) {
     winner.target, trace.policy, trace.scope.proof, trace.scope.registration]);
 }
 
-export function privateGraphBrowser({ accounts, origin, trust }) {
+export function privateGraphBrowser({ accounts, origin, trust, allowOwner, ownerActions }) {
   const authority = accounts.namespaces, { federation } = trust;
+  check(allowOwner === undefined || typeof allowOwner === "function");
+  if (ownerActions !== undefined) check(allowOwner && typeof ownerActions?.authorize === "function" &&
+    typeof ownerActions.query === "function" && typeof trust.active === "function");
   check(new URL(origin).origin === origin && origin.startsWith("https://") &&
     federation?.authority === authority && typeof federation.prepare === "function");
   for (const field of ["ceiling", "eligible", "normalize", "index", "policy", "exists", "object", "canRead", "bindings"])
@@ -65,12 +69,21 @@ export function privateGraphBrowser({ accounts, origin, trust }) {
   const forks = new GraphForks(authority, trust);
   const views = new Map();
 
+  // A separate authenticated owner host may offer actions for an unpinned
+  // local head. The browser token is never a publication authorization.
+  function ownerCurrent(actor, scope) {
+    const root = catalogRoot(authority.sql, scope.namespace);
+    return root?.owner === actor && root.era === scope.era && root.freeze === "none" &&
+      trust.policy(actor) === scope.policy && allowOwner(actor, scope) === true;
+  }
+
   function current(request, session, view) {
     const live = accounts.links.identity(session.sessionHash);
     check(!request.signal.aborted && session.expires > Date.now() && live?.id === session.id &&
       live.root === session.id && activeAccount(authority.sql, session.id) && trust.federation === federation);
     if (view) check(views.get(view.token) === view && view.actor === session.id &&
       view.hash === session.sessionHash && view.expires > Date.now());
+    if (view?.owner) check(ownerCurrent(session.id, view.owner));
   }
 
   function anchor(view, record) {
@@ -95,9 +108,16 @@ export function privateGraphBrowser({ accounts, origin, trust }) {
     check(selection(await resolve(input, session.id)) === chosen);
     anchor(view, read());
     current(request, session);
+    const { home, era, bindingEra } = result.winner;
+    if (allowOwner && input.pin === null && result.trace.scope.registration === null && bindingEra === era) {
+      const scope = Object.freeze({ target, binding, namespace, home, era, policy: result.trace.policy,
+        query: Object.freeze({ ...input.query }) });
+      if (ownerCurrent(session.id, scope)) view.owner = scope;
+    }
     if (views.size >= 64) views.delete(views.keys().next().value);
     views.set(view.token, view);
-    return Response.json({ view: view.token, target, binding, namespace, home: result.winner.home,
+    return Response.json({ view: view.token, target, binding, namespace, home,
+      ...(view.owner ? { owner: { era, policy: view.owner.policy } } : {}),
       lifetime: view.expires - Date.now() }, { headers });
   }
 
@@ -121,6 +141,40 @@ export function privateGraphBrowser({ accounts, origin, trust }) {
     return response;
   }
 
+  // Internal only. The host rechecks the request before each action and
+  // must independently authorize its exact inputs and signing operation.
+  async function verifiedOwner(request, token) {
+    check(request.method === "POST" && new URL(request.url).origin === origin &&
+      request.headers.get("origin") === origin && request.headers.get("content-type")?.split(";")[0] === "application/json");
+    const session = await accounts.sessionInfo(request), view = views.get(token);
+    check(view?.owner && session?.id === view.actor && session.root === session.id);
+    current(request, session, view);
+    const base = await forks.prepareView(view.root, session.id, limits);
+    check(selection(await resolve(view, session.id)) === view.chosen);
+    anchor(view, base());
+    current(request, session, view);
+    return { scope: Object.freeze({ actor: session.id, ...view.owner }), view,
+      current: () => current(request, session, view) };
+  }
+
+  async function ownerScope(request, token) {
+    return (await verifiedOwner(request, token)).scope;
+  }
+
+  // The authenticated bridge calls this directly. Never route it through
+  // fetch. A decimal byte array needs up to four wire bytes per file byte.
+  async function ownerAction(request) {
+    try {
+      const packet = await readBoundedJson(request, 5 << 20);
+      const owner = await verifiedOwner(request, packet.view);
+      const result = await dispatchForkAction({ authority, forks, trust, host: ownerActions, ...owner }, packet);
+      await verifiedOwner(request, packet.view);
+      return result;
+    } catch {
+      throw Error("revision-unavailable");
+    }
+  }
+
   async function fetch(request) {
     try {
       check(request.method === "POST" && request.url === origin + "/private/graph-browser" &&
@@ -134,5 +188,5 @@ export function privateGraphBrowser({ accounts, origin, trust }) {
     } catch { /* Do not disclose which name, session or permission was absent. */ }
     return Response.json({ error: "revision-unavailable" }, { status: 403, headers });
   }
-  return Object.freeze({ fetch });
+  return Object.freeze({ fetch, ...(allowOwner ? { ownerScope } : {}), ...(ownerActions ? { ownerAction } : {}) });
 }

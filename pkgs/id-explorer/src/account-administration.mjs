@@ -3,6 +3,7 @@
 import { identifier, publicKey } from "./payments/stage.mjs";
 import { initializeResponseAccess, responseAccess } from "./account-response-access.mjs";
 import { adminStages } from "./run-admin-stages.mjs";
+import { loginDecision } from "./account-login-policy.mjs";
 import { AccountRunControls } from "./account-run-controls.mjs";
 import { OverridePolicies } from "./namespace-override-policy.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
@@ -143,10 +144,7 @@ export class AccountAdministration {
   }
 
   #current(kind, id) {
-    const last = this.#authority.sql(`SELECT id,blocked,expires FROM account_login_decisions
-      WHERE kind=? AND subject=? ORDER BY seq DESC LIMIT 1`, kind, id)[0];
-    const blocked = !!last?.blocked && (last.expires === null || last.expires > Date.now());
-    return { prior: last?.id ?? null, blocked, until: blocked ? last.expires : null };
+    return loginDecision(this.#authority.sql, kind, id);
   }
 
   // The host maps the verified connection to an opaque, stable identifier.

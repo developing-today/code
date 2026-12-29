@@ -139,6 +139,30 @@ and relationship values are checked again before delivery. Retry the
 entire lookup after a stale result. A pinned or historical ranking must
 use independently captured observations through the regular resolver.
 
+## Optional delegation signals for live sessions
+
+A private host can supply a synchronous
+`trust.personalizeDelegate(reader, scope, owner, delegate)` in addition
+to the owner permission. Return true only for an authorized reader and
+publication, including its kind and signature. Scope includes the query
+name, signed path, namespace and home, era, binding, target and policy.
+Use the same pinned `key(actor)` and `ceiling(actor)` checks as the
+private namespace catalog. Neither the query nor a weight grants access.
+
+`delegated` applies only to the admitted binding signed by a delegate.
+Each grant must still be active in the current era. Its prefix must
+cover both the signed path and the queried alias. A manager's grant and
+each narrower grant must pass the same scope rules as publication.
+Expiration, revocation or a changed issuer key removes the credit.
+Historical bindings remain readable under their existing policy.
+
+`delegateFriend` adds weight for an accepted pair between the reader
+and that publication's delegate. No other person's contact list is read.
+A pending invitation or a follow is insufficient. This does not transfer
+ownership or the owner's relationship signals to a delegate. Without
+permission both delegation inputs stay unknown. The checks run again
+before delivery and no delegate ID or grant history enters the answer.
+
 ## Optional Atlas trust for live sessions
 
 A private host can set `trust.atlas = atlasRanking({ env, permitted, publication })`
@@ -172,3 +196,41 @@ reader's ceiling. Verified trust also requires the registry's verified
 class. Friend trust requires an accepted relationship. Explicit and
 canonical candidates and mirrors receive no Atlas weight. A stale scope
 or changed observation aborts the lookup. Retry with fresh evidence.
+
+## Optional public interactions for live sessions
+
+Configure `trust.publicInteractions` only for a private host with one
+authoritative, current public graph D1 index. Omit it when the host has
+only a partial archive, a lagging replica or an incomplete shard. Supply
+these three members.
+
+- `db` is the public graph D1 binding. The lookup sends only admitted
+  object IDs and a row limit. It sends no cookie, account or query name.
+- `permitted(reader, scope)` must synchronously return true for this
+  reader and exact local publication. The scope includes the namespace,
+  home, era, binding, target, path, kind, signature and policy. Only
+  public current-era bindings with verified object closure qualify.
+- `visibility(reader, scope, event)` must synchronously return
+  `"public"` only if the authenticated source, actor, action and all
+  listed direct links remain eligible and publicly visible under current
+  policy, including takedowns. The event contains their IDs and the
+  server timestamp. The host must enforce current access independently.
+
+Ranked contributions from this source carry `source: "public-interactions"`.
+Here `uniqueUsers` means distinct signed-in accounts that publicly
+interacted with the exact object. Their earliest eligible interaction
+sets first-seen time and each distinct publication adds one activity.
+These counts cannot establish visits, downloads or executions.
+`comments` counts direct comments and replies. `links` counts distinct
+incoming edges reconstructed from the authenticated actions. A comment
+can contribute to all three signals. A target's own publication, an
+unrelated imported link and a retry add no weight. Account IDs, event
+IDs, excerpts and individual timestamps stay out of the ranking answer.
+
+The host reads at most 16 eligible candidates and checks for overflow
+after 128 indexed event references per object. An over-limit lookup or
+object leaves those measurements unknown. The host verifies action and
+publication identities, rechecks the event rows after scoring, and
+rechecks the session, permission, visibility and publication before
+returning a live answer. Retry a changed or withdrawn projection from
+the beginning. The two reads do not establish a historical snapshot.

@@ -105,7 +105,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "7188b4b11aa32b248dc554cd523805728e1dcb03"
+      "lastDeployedCommit": "b27a9e01dd04896a1e166e7d379d2a287be75789"
     },
     {
       "name": "github-ci",
@@ -157,7 +157,7 @@
       "workflow": "desktop-commander-auto-release.yml",
       "address": "https://commander.security.cab",
       "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "7188b4b11aa32b248dc554cd523805728e1dcb03"
+      "lastDeployedCommit": "3aa6dce73f9ed00dbf4da9003f1a37725460999d"
     },
     {
       "name": "fleet-hosted",
@@ -170,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "7188b4b11aa32b248dc554cd523805728e1dcb03"
+      "lastDeployedCommit": "8c92848e08b9d406bcf5f53d25802a7ed9fe4a96"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -183,7 +183,7 @@
       "workflow": "fleet-conductor-hosted-deploy.yml",
       "address": "https://fleet-conductor-hosted.developing-today.workers.dev",
       "next": "Main pushes touching pkgs/fleet/conductor-hosted use the CF-1 versions build, health gate, and promotion path; manual version-id rollback remains available. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
-      "lastDeployedCommit": "d5c53d2f629df1eee7b1707d5ea46df3d3c40c01"
+      "lastDeployedCommit": "5119d88ac45ce0c5a45f6886cfec39975f91e374"
     },
     {
       "name": "agent-inbox",
@@ -342,6 +342,19 @@
       "lastDeployedCommit": "b441ca0c9814b65da543ec8bd1c9c099f894c95d"
     },
     {
+      "name": "id-nav",
+      "title": "id.nav executor",
+      "group": "id",
+      "path": "pkgs/id/nav-worker",
+      "does": "The hosted executor for the id.nav grant surface (#32882): answers the mcpx caller's POST /v1/nav from the synced snapshot in the id-nav-snapshots R2 bucket (current.json), byte-for-byte with the Rust executor over the same snapshot. Fails closed without the door-provisioned ID_NAV_SERVICE_TOKEN.",
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "id-nav-auto-release.yml",
+      "address": "https://id-nav.developing-today.workers.dev",
+      "next": "Main pushes under pkgs/id/nav-worker/ run typecheck/tests, upload the merge SHA with the ID_NAV_SERVICE_TOKEN fetched from the Fleet Secrets Door, verify the secret and SNAPSHOTS bindings at 0%, promote only after /version matches, and record the deployed commit. The first deploy is the workflow's confirmed bootstrap operation; manual deploy/rollback is through id-nav-auto-release.yml with explicit confirmation.",
+      "lastDeployedCommit": "0208d5ad731dcc82a7ad90869f8718c450c04765"
+    },
+    {
       "name": "id-mail",
       "title": "id mail Worker",
       "group": "id",
@@ -428,7 +441,7 @@
       "workflow": "cf-container-hello-deploy.yml",
       "address": "https://cf-container-hello.developing-today.workers.dev",
       "next": "A debugging aid: taken down once the lab hub's containers start reliably, or listed with the rest.",
-      "lastDeployedCommit": "20d7d4a15aad2cc15f24f3f84ef3ff9c0109d171"
+      "lastDeployedCommit": "3aa6dce73f9ed00dbf4da9003f1a37725460999d"
     },
     {
       "name": "bedside-and-away-backend",

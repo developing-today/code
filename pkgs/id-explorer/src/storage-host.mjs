@@ -106,6 +106,8 @@ export function storageHost(storage, { authority, operator, access, actor, autho
     check(bytes instanceof Uint8Array && bytes.byteLength <= MAX_PACK);
     const data = new Uint8Array(bytes);
     const file = uploadFile(field(input, "file"));
+    // An interrupted stream holds account-wide capacity across aliases.
+    streams.pruneUploads();
     const id = newId();
     const result = usage.store({ id, namespace, object, bytes: data, file }, event => {
       current(session, scope);

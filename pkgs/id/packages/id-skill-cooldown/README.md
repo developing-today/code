@@ -42,3 +42,13 @@ roster is returned. An empty batch is a no-op.
   - Functions: `start`, `status`, `ticks_until`, `spend`, `spend_batch`,
     `advance`, and read-only queries `ability_count`, `has_ability`, `can_spend`,
     `ready_ids`, and `all_full`.
+
+## Testing
+
+```sh
+cd pkgs/id/packages/id-skill-cooldown
+roc test tests/package.roc
+```
+
+The [consumer suite](tests/package.roc) exposes 4 test modules (`Consumer`,
+`RosterConsumer`, `ForecastConsumer`, and `RosterForecastConsumer`).

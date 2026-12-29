@@ -295,6 +295,15 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     events: ["push", "workflow_dispatch"],
     names: [FLEET_HOSTED_MCP_TOKEN_NAME, ID_NAV_SERVICE_TOKEN_NAME],
   },
+  {
+    workflow: "id-nav-auto-release.yml",
+    events: ["push", "workflow_dispatch"],
+    // CF_DEPLOY_TOKEN is here for the release's R2 bucket-ensure step
+    // only: the GitHub-staged CLOUDFLARE_API_TOKEN is Workers-scoped
+    // and cannot see R2, so the bucket list/create runs on the door
+    // token (#34996). Deploys keep the staged token.
+    names: [ID_NAV_SERVICE_TOKEN_NAME, CF_DEPLOY_TOKEN],
+  },
 ];
 
 /** GET /v1/secrets/actions/lookup — a GitHub Actions job may read

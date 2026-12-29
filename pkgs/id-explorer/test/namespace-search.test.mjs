@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { activity, relations } from "../community/action-record.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
 import { peopleResponse } from "../src/people.mjs";
@@ -327,6 +329,25 @@ async function directory(t) {
   return { ...f, lookup, act, request };
 }
 
+test("session ranking explains a revert from signed local history without releasing the old target", async t => {
+  const { lookup, publish, put, weights, objects } = await directory(t);
+  weights.values.reverts = -4;
+  const a = put("first"), b = put("second"), other = put("stable");
+  await publish(alice, a);
+  await publish(alice, b);
+  await publish(alice, a);
+  await publish(bob, other);
+  const answer = await lookup(operator);
+  assert.equal(answer.winner.target, other);
+  const row = answer.ranked.find(item => item.target === a);
+  assert.equal(row.score, -668);
+  assert.deepEqual(row.contributions.find(c => c.signal === "reverts"),
+    { signal: "reverts", weight: -4, value: 167, points: -668 });
+  assert.ok(!JSON.stringify(answer).includes(b));
+  objects.delete(b);
+  assert.equal((await lookup(operator)).ranked.find(item => item.target === a).score, 0);
+});
+
 test("session rank reads only the reader's follows and accepted pairs after admission", async t => {
   const { lookup, publish, put, act, authority } = await directory(t);
   const a = put("a"), b = put("b");
@@ -474,6 +495,88 @@ test("delegation never lends ownership weight, and an in-flight transfer require
   assert.equal((await lookup(bob)).winner.score, 8000);
 });
 
+async function delegatedSession(t) {
+  const f = await directory(t);
+  const { authority, primary, keys, delegates, clock, put, index, names, lookup, weights } = f;
+  const era = (await authority.primary(alice)).proof.id;
+  const issue = async (actor, data) => delegates.commit(await signNamespaceAction(keys.get(actor), {
+    schema: "id.namespace.action/v1", namespace: primary, era, owner: alice, actor, grant: null,
+    nonce: crypto.randomUUID(), at: clock.now, ...data,
+  }));
+  const window = { namespace: primary, start: clock.now, end: clock.now + 2000 };
+  const manager = await issue(alice, { operation: "grant",
+    area: { ...window, prefix: "math", recipient: operator, role: "manage-delegates" } });
+  const grant = await issue(operator, { operation: "grant", grant: manager.id,
+    area: { ...window, prefix: "math/fn", recipient: bob, role: "publish" } });
+  const path = "math/fn/add", target = put("delegated text");
+  const { id: binding } = await issue(bob, { operation: "publish", grant: grant.id, path, version: "", target });
+  index.push({ namespace: primary, path, binding });
+  names.set(binding, path);
+  Object.assign(weights.values, { delegated: 3, delegateFriend: 4 });
+  const permission = (reader, scope, owner, actor) => reader === operator && owner === alice && actor === bob &&
+    scope.namespace === primary && scope.binding === binding && scope.era === era && scope.path === path &&
+    scope.target === target && scope.kind === "text" && scope.signature === null;
+  const ranked = () => lookup(operator, { name: names.get(binding), kind: "text" });
+  const score = async () => (await ranked()).winner.score;
+  return { ...f, permission, manager, grant, binding, path, issue, ranked, score, end: window.end };
+}
+
+test("live delegated weight and the reader's accepted pair apply only to the admitted signed path", async t => {
+  const { trust, score, ranked, manager, grant, act, permission, names, binding, path, primary, lookup } =
+    await delegatedSession(t);
+  assert.equal(await score(), 0, "owner personalization does not opt in the delegate");
+  trust.personalizeDelegate = permission;
+  assert.equal(await score(), 3000);
+  await act(operator, bob, "follow");
+  const { ticket } = (await act(operator, bob, "invite")).pair;
+  assert.equal(await score(), 3000, "neither a bookmark nor a pending invitation is a friendship");
+  await act(bob, operator, "accept", { ticket });
+  const answer = await ranked();
+  assert.equal(answer.winner.score, 7000);
+  const points = key => answer.winner.contributions.find(item => item.signal === key).points;
+  assert.deepEqual(["delegated", "delegateFriend", "own", "friend", "contact"].map(points), [3000, 4000, 0, 0, 0]);
+  for (const secret of [alice, bob, operator, manager.id, grant.id, ticket])
+    assert.ok(!JSON.stringify(answer).includes(secret));
+  names.set(binding, "math/fn/sub");
+  assert.equal(await score(), 7000);
+  names.set(binding, "math/fns/add");
+  assert.equal(await score(), 0, "an indexed alias cannot widen the grant");
+  names.set(binding, path);
+  await act(operator, bob, "block");
+  assert.equal(await score(), 3000);
+  trust.personalizeDelegate = () => assert.fail("explicit and kind-mismatched requests never consult delegates");
+  assert.equal((await lookup(operator, { name: path, namespace: primary })).trace.via, "explicit");
+  assert.equal((await lookup(operator, { name: path, kind: "data" })).winner, null);
+});
+
+test("manager key changes and ancestor revocation remove credit without erasing a committed binding", async t => {
+  const { trust, score, permission, manager, issue, pins } = await delegatedSession(t);
+  trust.personalizeDelegate = permission;
+  const prior = pins.get(operator);
+  pins.set(operator, pins.get(bob));
+  assert.equal(await score(), 0);
+  pins.set(operator, prior);
+  assert.equal(await score(), 3000);
+  await issue(alice, { operation: "revoke", target: manager.id });
+  assert.equal(await score(), 0);
+});
+
+test("a changing delegation permission, pair or grant expiry cancels a live score", async t => {
+  const { trust, ranked, permission, clock, end, weights, act, authority, score } = await delegatedSession(t);
+  const { ticket } = (await act(operator, bob, "invite")).pair;
+  await act(bob, operator, "accept", { ticket });
+  trust.personalizeDelegate = permission;
+  weights.values.probe = 0;
+  trust.extensions = { probe() { trust.personalizeDelegate = () => false; return 0; } };
+  await assert.rejects(ranked(), { code: "stale" });
+  trust.personalizeDelegate = permission;
+  trust.extensions.probe = () => { authority.sql("DELETE FROM social_pairs WHERE ticket=?", ticket); return 0; };
+  await assert.rejects(ranked(), { code: "stale" });
+  trust.extensions.probe = () => { clock.now = end; return 0; };
+  await assert.rejects(ranked(), { code: "stale" });
+  assert.equal(await score(), 0);
+});
+
 async function scopedAtlas(t) {
   const f = await directory(t);
   const { trust, weights, put, authority, keys, delegates, index, names } = f;
@@ -590,4 +693,114 @@ test("Atlas is live and opt-in, rechecks the grant and refuses unavailable or mi
   state.during = () => { authority.sql("DELETE FROM web_sessions WHERE publisher=?", alice); };
   await assert.rejects(lookup(alice), { code: "stale" });
   assert.deepEqual(state.reads, []);
+});
+
+async function interactionDirectory(t) {
+  const f = await directory(t);
+  const { trust, put, publish, weights, primary } = f;
+  const target = put("public target"), { entry } = await publish(alice, target);
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(`CREATE TABLE events(seq INTEGER PRIMARY KEY,id,actor,room,created,reply);
+    CREATE TABLE post_context(seq INTEGER PRIMARY KEY,target,category,quote_id,image);
+    CREATE TABLE publication_actions(seq INTEGER PRIMARY KEY,id,body,verb,edge);
+    CREATE TABLE publication_refs(ref,seq,PRIMARY KEY(ref,seq));
+    CREATE TABLE objects(id TEXT PRIMARY KEY,body);`);
+  const add = (key, file) => db.prepare("INSERT INTO objects VALUES(?,?)").run(key, JSON.stringify(file));
+  function publishEvent(seq, actor, fields) {
+    const file = { kind: "file", format: "text", label: "public", size: 1, hash: id(seq), sources: [] };
+    const source = descriptor(file);
+    const record = activity({ actor, room: "links", object: source, ...fields });
+    const edge = relations(source, record.value, record.id).at(-1);
+    add(source, file);
+    add(record.id, record.object);
+    add(edge.id, edge.object);
+    db.prepare("INSERT INTO events VALUES(?,?,?,?,?,?)").run(seq, source, actor, "links", seq * 1000, record.value.replyTo);
+    db.prepare("INSERT INTO post_context VALUES(?,?,NULL,?,NULL)").run(seq, record.value.target, record.value.quote);
+    db.prepare("INSERT INTO publication_actions VALUES(?,?,?,?,?)")
+      .run(seq, record.id, JSON.stringify(record.value), fields.verb, edge.id);
+    db.prepare("INSERT INTO publication_refs VALUES(?,?)").run(target, seq);
+    return record;
+  }
+  const first = publishEvent(1, alice, { verb: "comment", target, subject: target });
+  publishEvent(2, alice, { verb: "quote", quote: target });
+  publishEvent(3, bob, { verb: "reply", replyTo: target });
+  const state = { queries: 0, allowed: true, hidden: false };
+  trust.publicInteractions = {
+    db: {
+      prepare: sql => ({ bind: (...args) => {
+        assert.deepEqual(args, [target, 129]);
+        return () => db.prepare(sql).all(...args);
+      } }),
+      async batch(statements) {
+        state.queries++;
+        state.beforeRead?.();
+        return statements.map(statement => ({ success: true, results: statement() }));
+      },
+    },
+    permitted: (reader, scope) => state.allowed && reader === operator && scope.target === target &&
+      scope.classification === "public" && scope.namespace === primary && scope.binding === entry.binding &&
+      scope.name === query.name && scope.kind === query.kind,
+    visibility: (reader, scope, event) => event.actor === bob && state.hidden ? "private" : "public",
+  };
+  Object.assign(weights.values, { uniqueUsers: 1, comments: 1, links: 1 });
+  return { ...f, db, first, target, state };
+}
+
+test("session counts distinct public participants, comments and direct links after admission only", async t => {
+  const { lookup, state, first, primary, objects, target } = await interactionDirectory(t);
+  await lookup(operator, { ...query, namespace: primary });
+  await lookup(operator, { ...query, kind: "data" });
+  objects.get(target).status = "withdrawn";
+  assert.equal((await lookup(operator)).winner, null);
+  objects.get(target).status = "verified";
+  state.allowed = false;
+  assert.equal((await lookup(operator)).winner.score, 0);
+  assert.equal(state.queries, 0);
+  state.allowed = true;
+  const answer = await lookup(operator);
+  const facts = answer.winner.contributions.filter(row => row.source === "public-interactions");
+  assert.deepEqual(facts.map(row => [row.signal, row.value]), [["uniqueUsers", 44], ["comments", 91], ["links", 130]]);
+  assert.equal(state.queries, 2);
+  for (const secret of [alice, bob, operator, first.id, first.value.object, "firstSeen"])
+    assert.ok(!JSON.stringify(answer).includes(secret));
+  state.hidden = true;
+  assert.equal((await lookup(operator)).winner.score, 162);
+});
+
+test("a stale public action, visibility, permission or target cancels the live result", async t => {
+  const { lookup, trust, weights, state, db, objects, target } = await interactionDirectory(t);
+  weights.values.probe = 0;
+  trust.extensions = { probe() { state.hidden = true; return 0; } };
+  const stale = () => assert.rejects(lookup(operator), { code: "stale" });
+  await stale();
+  state.hidden = false;
+  trust.extensions.probe = () => { state.allowed = false; return 0; };
+  await stale();
+  state.allowed = true;
+  trust.extensions.probe = () => { db.exec("DELETE FROM publication_refs WHERE seq=1"); return 0; };
+  await stale();
+  trust.extensions.probe = () => 0;
+  state.queries = 0;
+  state.beforeRead = () => { if (state.queries === 2) objects.get(target).status = "withdrawn"; };
+  await stale();
+  objects.get(target).status = "verified";
+  db.prepare("UPDATE events SET actor=? WHERE seq=2").run(bob);
+  await stale();
+});
+
+test("an oversized public reference history never contributes a partial count", async t => {
+  const { lookup, db, target } = await interactionDirectory(t);
+  const ref = db.prepare("INSERT INTO publication_refs VALUES(?,?)");
+  const event = db.prepare("INSERT INTO events VALUES(?,?,?,?,?,NULL)");
+  for (let seq = 4; seq <= 129; seq++) {
+    event.run(seq, target, alice, "chat", 9000);
+    ref.run(target, seq);
+  }
+  const { winner } = await lookup(operator);
+  for (const signal of ["uniqueUsers", "comments", "links"]) {
+    const contribution = winner.contributions.find(row => row.signal === signal);
+    assert.equal(contribution.value, null);
+    assert.equal(contribution.points, 0);
+  }
 });

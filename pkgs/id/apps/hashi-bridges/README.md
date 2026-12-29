@@ -123,8 +123,8 @@ Declared in `app.toml` (`id = "hashi-bridges"`, `name = "Hashi Bridges"`, `versi
 
 ## Host ABI & Platform Contracts
 
-- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
-- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `Game.stdio_program`.
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), the native `x64musl` 3-callback `roc-stdio` host ([`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` ([`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)) and `web/main.roc` ([`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)) expose `Game.program` (`game/Game.roc:74`); `stdio/main.roc` ([`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)) exposes `Game.stdio_program` (`game/Game.roc:80`).
 - **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:909-910` (`wants = |_model| "{}"`).
 - **Build scripts & outputs:** `program/build.sh` (`program/hashi-bridges.wasm`), `web/build.sh` (`web/hashi-bridges-web.wasm`, checked via `wasm_size_budget hashi-bridges hashi-bridges-web.wasm`), and `stdio/build.sh` (`stdio/hashi-bridges-stdio`) enforce a zero-argument interface and exit with status `2` on unexpected arguments.
 

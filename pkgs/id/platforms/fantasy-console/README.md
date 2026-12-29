@@ -8,8 +8,8 @@ the ID research fan-out (#18437, Tracks D and F), expanded under
 classified separately from ID/Roc app execution platforms under
 [#32083](https://github.com/developing-today/code/issues/32083).
 
-> **Important taxonomy boundary (#32083):** None of the 18 declarations in
-> this directory (backing all 20 Epic #31813 cartridge systems) is an
+> **Important taxonomy boundary (#32083):** None of the 23 declarations in
+> this directory (backing all 25 registered cartridge systems) is an
 > **ID/Roc app execution platform**. Ordinary ID/Roc catalog apps compile
 > to ~8.4 MiB Plaza ABI v1 WebAssembly and run on actual ID/Roc app
 > platforms (`roc-world`, `roc-web-wasm`, `roc-html`, `roc-stdio`,
@@ -61,7 +61,7 @@ to state:
 - its **companion processes** (`companions = []`), and
 - its **performance class** for ECS-shaped workloads (`ecs-*`).
 
-## Catalogue (18 declarations covering all 20 Epic #31813 systems)
+## Catalogue (23 declarations covering all 25 registered cartridge systems)
 
 | File                   | Epic #31813 system ID(s)       | Upstream name                       | Compatibility tier  | Guest format                                                                                   |
 | ---------------------- | ------------------------------ | ----------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------- |
@@ -83,6 +83,11 @@ to state:
 | `gb.toml`              | `gb`                           | Game Boy (DMG)                      | `homebrew-subset`   | Game Boy DMG homebrew ROM (`.gb`, firmware-free, no audio)                                     |
 | `gbc.toml`             | `gbc`                          | Game Boy Color (CGB)                | `homebrew-subset`   | Game Boy Color / DMG-compat homebrew ROM (`.gbc`, `.gb`, firmware-free, no audio)              |
 | `gba.toml`             | `gba`                          | Game Boy Advance                    | `homebrew-subset`   | Game Boy Advance homebrew ROM (`.gba`, firmware-free HLE, modes 0/3/4, no audio)               |
+| `dos.toml`             | `dos`                          | DOS (8086 Real-Mode)                | `homebrew-subset`   | DOS 8086 flat `.COM` executable (`.com`, VGA Mode 13h, INT 10h/16h/21h HLE, no audio)          |
+| `snes.toml`            | `snes`                         | Super Nintendo Entertainment System (SNES) | `homebrew-subset` | SNES LoROM homebrew cartridge (`.sfc`, `.smc`, 256×224 BG1 PPU, no audio)                      |
+| `genesis.toml`         | `genesis`                      | Sega Genesis / Mega Drive           | `homebrew-subset`   | Sega Genesis / Mega Drive homebrew ROM (`.md`, `.bin`, `.gen`, TMSS-free VDP, no audio)        |
+| `psx.toml`             | `psx`                          | Sony PlayStation (PSX)              | `homebrew-subset`   | PlayStation PS-X EXE homebrew executable (`.exe`, `.psx`, OpenBIOS HLE, no audio)              |
+| `n64.toml`             | `n64`                          | Nintendo 64                         | `homebrew-subset`   | Nintendo 64 big-endian homebrew ROM (`.z64`, firmware-free HLE, RSP/RDP/audio omitted)         |
 
 ## The minimal profile
 

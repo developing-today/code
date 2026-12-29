@@ -5,6 +5,7 @@ import { verifiedTree } from "./closure-tree.mjs";
 import { splitName } from "./graph-names.mjs";
 import { actionId, chainId, decode, recordId, verifyActor } from "./namespace-delegates.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
+import { publicInteractions } from "./namespace-public-interactions.mjs";
 import { rankNamespaces } from "./namespace-ranking.mjs";
 import { stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { matchesSignalOwner } from "./namespace-signals.mjs";
@@ -219,6 +220,7 @@ export class NamespaceSearch {
     session?.current();
     const before = context(trust, query, reader, pin);
     const provider = session && query.namespace == null ? trust.atlas : undefined;
+    const activity = session && query.namespace == null ? trust.publicInteractions : undefined;
     const verified = [];
     for (const entry of before.entries) {
       const result = await candidate(sql, trust, entry, reader, query, before, pin);
@@ -248,8 +250,14 @@ export class NamespaceSearch {
         ceiling: before.ceiling, origin: trust.socialOrigin }), session.current);
       check(typeof atlas?.trusted === "function" && typeof atlas.current === "function", "stale");
     }
+    let interactions;
     function active() {
-      if (session && query.namespace == null) check(trust.atlas === provider, "stale");
+      if (session && query.namespace == null)
+        check(trust.atlas === provider && trust.publicInteractions === activity, "stale");
+      if (interactions) {
+        session.current();
+        check(interactions.current(), "stale");
+      }
       if (atlas) {
         session.current();
         check(atlas.current() === true, "stale");
@@ -258,31 +266,60 @@ export class NamespaceSearch {
       if (scope) check(scope.current(), "stale");
       session?.current();
     }
+    function admit(item, now) {
+      if (!current(sql, trust, item, reader, pin, now)) {
+        // Never rank a partial set after a verified ownership era changed.
+        if (session && !item.facts.mirror && !item.facts.canonical)
+          check(catalogRoot(sql, item.entry.namespace)?.era === item.facts.era, "stale");
+        return null;
+      }
+      const proof = closure(prepared ?? trust, item.base, reader, before.ceiling, now);
+      if (!proof || (query.kind != null && query.kind !== proof.metadata.kind) ||
+          (query.signature != null && query.signature !== proof.metadata.signature)) return null;
+      return proof;
+    }
+    // Only an admitted, current-era public target can cross into the
+    // public event index. Never send the reader or the search text to D1.
+    if (activity !== undefined) {
+      active();
+      const scopes = atomic(() => {
+        check(before.snapshot.mode === "live" && same(before, context(trust, query, reader, pin)), "stale");
+        const offered = [], now = Date.now();
+        for (const item of verified) {
+          const { facts, base } = item;
+          if (facts.classification !== "public" || facts.canonical || facts.mirror || base.bindingEra !== base.era) continue;
+          const proof = admit(item, now);
+          if (proof) offered.push(Object.freeze({ ...base, ...proof.metadata, classification: facts.classification }));
+        }
+        return offered;
+      });
+      interactions = await publicInteractions(activity, reader, scopes, active);
+    }
+    const admitted = new Map();
+    function recheck() {
+      check(same(before, context(trust, query, reader, pin)), "stale");
+      const release = Date.now();
+      for (const { item, expires, metadata } of admitted.values()) {
+        check(release < expires && (interactions ? same(admit(item, release)?.metadata, metadata) :
+          current(sql, trust, item, reader, pin, release)), "stale");
+      }
+    }
     // A live release can read its own catalog transaction. Check
     // immediately around this synchronous one, with no intervening await.
     active();
     const answer = atomic(() => {
       check(same(before, context(trust, query, reader, pin)), "stale");
       const { policy, weights, snapshot, ceiling } = before;
-      const now = Date.now(), candidates = [], admitted = new Map(), canonical = new Set();
+      const now = Date.now(), candidates = [], canonical = new Set();
       for (const item of verified) {
-        if (!current(sql, trust, item, reader, pin, now)) {
-          // Never rank a partial set after a verified ownership era changed.
-          if (session && !item.facts.mirror && !item.facts.canonical)
-            check(catalogRoot(sql, item.entry.namespace)?.era === item.facts.era, "stale");
-          continue;
-        }
-        const { base, record, facts } = item;
-        const proof = closure(prepared ?? trust, base, reader, ceiling, now);
+        const proof = admit(item, now);
         if (!proof) continue;
-        const { metadata, expires } = proof;
-        if ((query.kind != null && query.kind !== metadata.kind) ||
-          (query.signature != null && query.signature !== metadata.signature)) continue;
+        const { base, record, facts } = item, { metadata, expires } = proof;
         const { namespace, target, binding, era, bindingEra, name } = base;
         let social = null;
         if (query.namespace == null && !facts.canonical) {
-          social = session ? session.read(facts, snapshot.mode) :
-            trust.social?.(Object.freeze({ ...base, ...metadata, id: target }), reader);
+          const scope = Object.freeze({ ...base, ...metadata, id: target });
+          social = session ? session.read(facts, snapshot.mode, scope, record.event.actor) : trust.social?.(scope, reader);
         }
         if (atlas && social && !facts.mirror && !facts.canonical && bindingEra === era) {
           const trusted = atlas.trusted(Object.freeze({ ...base, ...metadata }),
@@ -290,7 +327,9 @@ export class NamespaceSearch {
           check(typeof trusted === "boolean", "stale");
           social = Object.freeze({ ...social, trusted, trustedFriend: trusted && social.friend === true });
         }
-        admitted.set(binding, { item, expires });
+        const publicFacts = interactions?.read(binding, metadata);
+        if (publicFacts) social = Object.freeze({ ...social, ...publicFacts });
+        admitted.set(binding, { item, expires, metadata });
         if (facts.canonical && !facts.mirror) canonical.add(binding);
         candidates.push({ namespace, era, bindingEra, target, binding, name, ...metadata, version: record.event.version,
           created: record.receipt.event.timestamp, signals: facts, social });
@@ -300,10 +339,7 @@ export class NamespaceSearch {
         asOf: snapshot.asOf ?? now, weights, ceiling, extensions: trust.extensions,
         admit: item => admitted.has(item.binding), canonical: item => canonical.has(item.binding),
       });
-      check(same(before, context(trust, query, reader, pin)), "stale");
-      const release = Date.now();
-      for (const { item, expires } of admitted.values())
-        check(release < expires && current(sql, trust, item, reader, pin, release), "stale");
+      recheck();
       const trace = { ...result.trace, policy, pin: pin !== null };
       if (scope && result.winner) {
         const { namespace, home, proof, registration } = scope.root;
@@ -312,6 +348,11 @@ export class NamespaceSearch {
       return Object.freeze({ ...result, trace: Object.freeze(trace) });
     });
     active();
+    if (interactions) {
+      await interactions.verify();
+      atomic(recheck);
+      active();
+    }
     return answer;
   }
 }

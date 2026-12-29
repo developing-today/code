@@ -167,3 +167,9 @@ as, arguments, exit code, elapsed milliseconds) to an invocation ledger;
 failing to write the ledger never alters the result.
 
 Source: https://github.com/developing-today/code/blob/main/pkgs/fleet/crates/fleet/src/main.rs and https://github.com/developing-today/code/blob/main/pkgs/fleet/crates/fleet-registry/src/lib.rs
+## Scheduled invocations
+
+Recurring invocations of `fleet` domains and companion services across Muse
+cron, OpenCode and laptop systemd timers, GitHub Actions workflows, and
+Cloudflare Worker cron triggers are cataloged in the
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md).

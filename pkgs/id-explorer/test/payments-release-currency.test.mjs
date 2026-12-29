@@ -603,7 +603,8 @@ for (const cap of ["3", "2"]) {
           "today.developing.id.launchpad.ReaderWire"], { timeout: 5000, encoding: "utf8",
           input: JSON.stringify({ ticket, page: win.location.href, marker: "id.permissions/v1/" + ticket.nonce,
             wasm: Buffer.from(f.bytes).toString("base64"), wire: event.data, cap }) })) :
-          { id: shown.id, choices: [{ action: "once", caps: { per_tx: cap, total: cap } }] };
+          { id: shown.id, choices: [{ action: "once", maxUses: 1, expires: shown.requests[0].expires,
+            caps: { per_tx: cap, total: cap } }] };
         port2.postMessage(JSON.stringify(reply));
       };
       win.receiver({ data: "id.permissions/v1/" + ticket.nonce, ports: [port1], source: null, isTrusted: true });

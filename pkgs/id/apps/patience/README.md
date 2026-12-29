@@ -55,13 +55,14 @@ workflow's board-games job.
 - **Web Interface:** `[interfaces.web] mode = "adapter"`, `route = "/patience"`, `wasm_bundle = "web/patience-web.wasm"`
 - **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` with 39 inline `expect` tests in `game/Game.roc` and 6 in `stdio/main.roc`, 45 total)
 
-Additional build and test targets from `pkgs/id/apps/patience/`:
+Additional build and test targets from the repository root:
 
 ```sh
-roc test game/main.roc
-roc test stdio/main.roc
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/patience/game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/patience/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/patience/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/patience/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/patience/stdio/build.sh
 ```
 
 Arcade pass: live score/grade where missing, `hint` (score cost, names or

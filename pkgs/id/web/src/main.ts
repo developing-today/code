@@ -45,13 +45,7 @@ import { isSaveShortcut } from "./save-shortcut";
 import { registerShellServiceWorker } from "./sw-policy";
 import { checkAssetsAfterReconnect, loadedAssetManifest, swapStylesheet } from "./asset-reload";
 import { cycleTheme, getTheme, initTheme, setTheme, syncThemeButtons, type Theme } from "./theme";
-import {
-  initMarkColor,
-  isValidMarkColor,
-  setMarkColor,
-  syncMarkColorButtons,
-  syncMarkImages,
-} from "./mark-color";
+import { initMarkColor, isValidMarkColor, setMarkColor, syncMarkColorButtons, syncMarkImages } from "./mark-color";
 import { fetchWorldGet, fetchWorldRequest } from "./world-http";
 
 /**

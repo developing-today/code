@@ -95,7 +95,7 @@ Implemented in [`main.roc`](main.roc):
 - **Checkpoints and UTF-8 caps**:
   - Single-case `save` prints `SAVE <token>` (or `ERROR invalid notebook state`); `load <token>` prints `LOADED AC1` or `ERROR invalid AC1 checkpoint`.
   - Bundle `save all` prints `SAVE ALL ACA1|<folio|seal|bell>|<folio_ac1>|<seal_ac1>|<bell_ac1>`. `load all <token>` enforces a `170`-byte UTF-8 cap on the full `load all ...` command line and a `160`-byte UTF-8 cap on `<token>`, replying `LOADED ACA1` or `ERROR invalid ACA1 bundle` (including on bare `load all`).
-- **Progress and verification replies**: `progress` prints `PROGRESS active=<folio|seal|bell> folio=<n>/3(<open|review|closed>) seal=<n>/4(<state>) bell=<n>/4(<state>)`. Verification and inspection replies include `CLUES <ids>`, `ERROR unknown clue`, `ERROR unknown person`, `Case closed. Restart to investigate again.`, `Assign each person a distinct room and object.` (or `watch and object` in `bell`), `CONTRADICTION <id>; read that clue again.`, `SOLVED: the witnesses agree with your reconstruction.` (`folio`/`seal`), `SOLVED: the four watches and objects agree.` (`bell`), and `ERROR notebook has ambiguous hypotheses` on `timeline`.
+- **Progress and verification replies**: `progress` prints `PROGRESS active=<folio|seal|bell> folio=<n>/3(<open|review|closed>) seal=<n>/4(<state>) bell=<n>/4(<state>)`. Hypothesis, verification, and inspection replies include `NOTED hypothesis`, `CLEARED hypothesis`, `That room or object is already assigned. Clear the other hypothesis first.` (or `That watch or object ...` in `bell`), `ERROR use a person, room, and object from options.` (or `watch` in `bell`), `CLUES <ids>`, `ERROR unknown clue`, `ERROR unknown person`, `Case closed. Restart to investigate again.`, `Assign each person a distinct room and object.` (or `watch and object` in `bell`), `CONTRADICTION <id>; read that clue again.`, `SOLVED: the witnesses agree with your reconstruction.` (`folio`/`seal`), `SOLVED: the four watches and objects agree.` (`bell`), `ERROR notebook has ambiguous hypotheses` on `timeline`, and `Unknown command. Type help.` on unrecognized input in `seal`/`bell` (`folio` prints the `help` summary).
 
 ## Host ABI & Platform Contract
 
@@ -104,6 +104,9 @@ Implemented in [`main.roc`](main.roc):
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
   (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
-- Distinct from the Wasm host contracts in
+- Distinct from the 8-callback Wasm host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1):
+  `roc-stdio` omits `layout`, `records`, `wants` (see
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), `snapshot`,
+  and `restore`. `init` ignores the host `U64` seed and starts in `FolioCase`.
