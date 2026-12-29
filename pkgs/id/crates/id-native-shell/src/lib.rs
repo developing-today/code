@@ -36,6 +36,14 @@
 //! pinned/recent/discovered, keyboard navigation into per-world
 //! sessions that coexist, and the accessible text table the
 //! graphical list renders line for line.
+//!
+//! Additional public modules cover trusted native form widgets
+//! ([`form`], #8938), F13.7 step-4 per-world client provider grants
+//! and local audit ([`providers`]), read-only host-data shell
+//! commands ([`commands`]), request-scoped readiness projections for
+//! saved offline working sets ([`offline_working_set`]), and the
+//! local-only Ollama consent boundary for `--suggest-tags`
+//! ([`tag_suggestions`]).
 
 pub mod audio;
 pub mod commands;

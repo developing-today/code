@@ -1,0 +1,8 @@
+{
+  "schema": "id.arcade-bundle/v1",
+  "title": "Proto Probe",
+  "__proto__": { "polluted": true },
+  "sprites": {},
+  "onStart": [],
+  "onUpdate": []
+}

@@ -321,6 +321,9 @@ mod tests {
         let render_only = SurfaceGrants::from_granted_names(&["Screen".to_owned()]).unwrap();
         assert_eq!(render_only.len(), 1);
         assert!(!render_only.is_full());
-        assert_eq!(render_only.missing(), vec![Surface::Input, Surface::AudioOut]);
+        assert_eq!(
+            render_only.missing(),
+            vec![Surface::Input, Surface::AudioOut]
+        );
     }
 }

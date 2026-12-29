@@ -13,9 +13,11 @@
 ## Seed Scope
 
 Extract architectural lessons from `N64Recomp`, `XenonRecomp`/`ReXGlue`, and `VF2-NX-Modern` for ROC Arcade:
+
 1. **JIT-Free Wasm32 & iOS Portability**: Pure AOT compilation (Roc -> native / Wasm32) avoids `W^X` restrictions on browsers, iOS, and locked handhelds.
 2. **Configurable Arcade Refresh Rates**: Support fractional arcade tick rates (e.g., `57.52 Hz` Sega Model 2, `59.94 Hz` NTSC, `60.00 Hz`) via a fixed-timestep accumulator decoupled from host display VSync.
 3. **Hash-Verified Asset Packs**: Decouple immutable content bundles from runtime binaries with SHA-256 verification at cartridge load.
 
 ## Open Questions
+
 - Should ROC Arcade's host tick rate be declared in the cartridge manifest as an exact rational (`numerator / denominator`) to avoid floating-point drift?

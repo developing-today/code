@@ -25,12 +25,12 @@ fn strict_chain_folds_cleanly_ignores_unauthorized_and_freezes_on_equivocation()
         app_module_hash: raw_content_id(b"mod"),
         initial_writer_set: WriterSetSpec {
             epoch: 0,
-            writers: [writer.verifying_key().to_bytes()].into_iter().collect(),
+            writers: std::iter::once(writer.verifying_key().to_bytes()).collect(),
         },
         checkpoint_policy: JournalCheckpointPolicy {
             max_entries: 8,
             quorum_m: 1,
-            witness_keys: [witness.verifying_key().to_bytes()].into_iter().collect(),
+            witness_keys: std::iter::once(witness.verifying_key().to_bytes()).collect(),
         },
     }
     .sign(graph, "ctx", "writer", &writer)

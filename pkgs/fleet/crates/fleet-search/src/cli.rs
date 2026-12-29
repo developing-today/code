@@ -605,6 +605,7 @@ fn proto_request(parsed: &SearchArgs) -> Result<SearchRequest, CliError> {
         vector_backend,
         page_limit: None,
         context: parsed.context.clone(),
+        launchpad_user: None,
     })
 }
 

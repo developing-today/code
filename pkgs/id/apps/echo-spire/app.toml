@@ -5,6 +5,8 @@ version = "0.1.0"
 description = "Climb twelve deterministic precision hazard rooms and replay every attempt simultaneously with the multi-ghost overlay."
 primary_genre = "precision-platformer"
 genres = ["precision-platformer", "arcade", "replay-overlay"]
+topics = ["arcade"]
+tags = ["speedrun", "ghost-race", "precision"]
 
 [program]
 kind = "roc-world"

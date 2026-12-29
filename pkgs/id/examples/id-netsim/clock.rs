@@ -1,5 +1,8 @@
 //! Receiver-local readings for synthetic peers. These readings do not
 //! feed back into the global delivery schedule or loss windows.
+//!
+//! Pure native Rust clock-offset simulation module; invokes no Wasm guest ABI
+//! exports (see `../roc-world/ABI.md` for Plaza Wasm32 guest ABI v1).
 
 use std::collections::BTreeMap;
 

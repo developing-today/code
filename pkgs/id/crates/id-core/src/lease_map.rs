@@ -163,14 +163,14 @@ impl LeaseMap {
                 RenewOutcome::Failed(RenewFailure::Cancelled)
             } else if entry.expires_at <= now {
                 RenewOutcome::Failed(RenewFailure::Expired)
-            } else if self
+            } else if let Some(&current_epoch) = self
                 .epoch_high_water
                 .get(key)
-                .is_some_and(|&high| entry.epoch < high)
+                .filter(|&&high| entry.epoch < high)
             {
                 RenewOutcome::Failed(RenewFailure::Fenced {
                     entry_epoch: entry.epoch,
-                    current_epoch: self.epoch_high_water[key],
+                    current_epoch,
                 })
             } else {
                 entry.expires_at = now.saturating_add(duration);
@@ -346,7 +346,7 @@ mod tests {
         assert!(map.apply_expiry(7, 3, 200));
         assert_eq!(map.expires_at(7), Some(200));
         map.cancel(7);
-        assert!(map.live_entries(10).is_empty());
+        assert_eq!(map.live_entries(10), Vec::new());
         assert!(!map.apply_expiry(7, 3, 500));
         assert_eq!(map.reap_expired(200), vec![7]);
         assert!(!map.apply_expiry(7, 3, 500));
@@ -360,5 +360,28 @@ mod tests {
         assert_eq!(map.reap_expired(150), vec![1]);
         assert_eq!(map.len(), 1);
         assert_eq!(map.expires_at(2), Some(300));
+    }
+
+    #[test]
+    fn max_epoch_and_saturating_expiry_do_not_overflow() {
+        let mut map = LeaseMap::new();
+        assert!(map.register(9, u64::MAX - 5, u64::MAX).is_ok());
+        assert_eq!(
+            map.register(9, u64::MAX, u64::MAX),
+            Err(RenewFailure::Fenced {
+                entry_epoch: u64::MAX,
+                current_epoch: u64::MAX,
+            })
+        );
+        let outcomes = map.renew_all(u64::MAX - 10, 100);
+        assert_eq!(
+            outcomes,
+            vec![(
+                9,
+                RenewOutcome::Renewed {
+                    expires_at: u64::MAX
+                }
+            )]
+        );
     }
 }

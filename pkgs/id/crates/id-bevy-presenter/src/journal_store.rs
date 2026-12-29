@@ -760,7 +760,10 @@ fn check_batch(
                 ));
             };
             if batch.position != expected {
-                return Err(format!("position {} where {expected} should be", batch.position));
+                return Err(format!(
+                    "position {} where {expected} should be",
+                    batch.position
+                ));
             }
         }
     } else if format == JOURNAL_FORMAT && batch.position != 1 {
@@ -1080,10 +1083,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("journal.jsonl");
 
-        write_lines(
-            &path,
-            &[r#"{"id_bevy_journal":1,"unexpected_field":true}"#],
-        );
+        write_lines(&path, &[r#"{"id_bevy_journal":1,"unexpected_field":true}"#]);
         assert!(matches!(
             JournalStore::open(&path),
             Err(StoreError::Corrupt { line: 1, .. })

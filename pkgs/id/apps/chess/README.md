@@ -9,16 +9,14 @@ pins, discovered checks, and moving into check are all handled by
 the one filter. Checkmate and stalemate end the game; a side to move
 with no legal move loses if it is in check and draws if it is not.
 
-The AI is weak on purpose — that is the acceptance bar, not a bug.
-It looks exactly one ply ahead and scores a move only by the
-material it captures this turn, plus the promotion bonus and a
-whisper for advancing a pawn. Uniform jitter of 0..40 rides on
-every score, and one draw in four ignores the scores entirely and
-plays a uniformly random legal move. It never checks whether the
-piece it just moved can be recaptured, never looks at the
-opponent's threats, and has no opening book. A beginner is
-genuinely hampered; anyone good at chess — plenty of children —
-beats it easily.
+The default AI (level 1) is weak on purpose — that is the acceptance bar,
+not a bug. At level 1 it looks one ply ahead and scores a move only by
+captured material, promotion bonus, and pawn advancement, with uniform
+jitter of 0..40 and a 1-in-4 uniformly random blunder draw. `game/Game.roc`
+also supports level 2 (halves the opponent's best reply capture, jitter
+0..15, 1-in-10 blunder draw) and level 3 (subtracts the opponent's best
+reply capture in full, jitter 0..5, no blunder draw); none of the levels
+uses an opening book.
 
 Everything is a pure function of the model and the event:
 keystrokes are journaled like any other world input, the AI replies
@@ -27,7 +25,7 @@ randomness comes from a xorshift PRNG carried in the model, so the
 journal replays a game exactly. `update` routes host events by
 their JSON `cap` field and everything else through `Key.parse`.
 The game
-is turn-based and subscribes only to `players`: `wants` is
+is turn-based. Its default subscription is
 `{"v":1,"subscribe":["players"],"requests":[]}`.
 
 Controls: arrow keys or WASD move the cursor (brackets; green marks
@@ -47,15 +45,31 @@ negotiated — alternate, primary (cursor moves, erase/rewrite), or
 the low-write text mode from the #14861 harness slices. The game
 never changes when the mode does.
 
-Records are published as JSON: `{"white": 16, "black": 15,
-"phase": "playing", "plies": 7, "turn": "black", "white_player": "ann",
-"black_player": "AI"}`, so `id world records` and
+Records are published as a 16-field JSON object (`choices`, `check`,
+`white`, `black`, `phase`, `plies`, `turn`, `board`, `level`, `score`,
+`last_move`, `material_white`, `material_black`, `white_player`,
+`black_player`, and `app_result` containing `app_id`, `result_kind`,
+`players`, `outcome`, and `summary`), so `id world records` and
 `id world mirror` show the game state and can replicate it
 peer-to-peer. Snapshots are the whole model as one JSON object —
 board, castling rights, and en-passant target included — and
 `restore` reads it back with per-field defaults and clamps; a board
 that is not exactly 64 piece bytes falls back to the opening
 position instead of trapping.
+
+## Local replay
+
+For a game driven entirely by recorded participant inputs, start with
+the unsigned seed `18446744073709551615` (`18446744073709551615n` in
+JavaScript). This preset requests no subscriptions and ignores host
+events. Participant inputs claim seats under the usual turn rules.
+Only local snapshots include `"local_only":1`. Restoring a local save
+or starting another game in that session keeps the preset. All other
+launch seeds and legacy saves retain the `players` subscription.
+
+For a solo opening, participant 1 sends `e2e4` and the AI replies.
+For two seats, participants 1 and 2 each send `[Up]` in that order
+before playing `e2e4` and `e7e5` respectively.
 
 ## Two players
 
@@ -111,9 +125,12 @@ artifact-reuse check, not a live game or a server restart. The artifact
 still contains wasm bundles, not an `id` executable; runtime provisioning
 and the Actions/Blacksmith/laptop game remain outstanding under #15112.
 
-## Build
+## Build and test
 
 ```sh
+# Run the 126 inline `expect` tests in game/Game.roc
+roc test game/main.roc
+
 cd program
 ROC=/path/to/roc ZIG=zig ./build.sh
 ```
@@ -146,20 +163,27 @@ command. It omits the bearer invitation and uses mode `0600` on Unix.
 
 ## Platforms, stdio, and browser WASM (`app.toml`)
 
-`app.toml` declares all 8 supported platforms (`roc-world`, `roc-web-wasm`,
-`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`)
-with `default_surface = "screen"`, `line_mode = true`,
-`wasm_bundle = "web/chess-web.wasm"`, `purity = "impure"`, and
-`permissions = ["players"]`.
+`app.toml` declares `[app]` (`id = "chess"`, `name = "Chess"`,
+`version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`),
+`[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]`
+(`mode = "adapter"`, `route = "/chess"`), and `[platforms]` with all 8 supported
+platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`,
+`roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "screen"`,
+`line_mode = true`, `wasm_bundle = "web/chess-web.wasm"`, `purity = "impure"`,
+and `permissions = ["players"]`.
 
-All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
-shared across `program/main.roc` (`roc-world` for `id` CLI/server),
+The platform-agnostic game and its inline tests live in `game/Game.roc`,
+shared across `program/main.roc` (`roc-world` for `id` CLI/server via `program/build.sh`),
 `stdio/main.roc` (`roc-stdio` standalone CLI via `stdio/build.sh`), and
-`web/main.roc` (`../../examples/roc-web-wasm/` for direct browser execution):
+`web/main.roc` (`web/build.sh` and `../../examples/roc-web-wasm/` for direct browser execution):
 
 ```sh
 cd web
 ROC=/path/to/roc ZIG=zig ./build.sh
 # Or build and stage chess via the multi-app browser builder (omit `chess` to build all apps):
 bash ../../examples/roc-web-wasm/build-apps.sh chess
+
+# Standalone stdio binary:
+cd ../stdio
+ROC=/path/to/roc ZIG=zig ./build.sh
 ```

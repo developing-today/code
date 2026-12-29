@@ -17,7 +17,7 @@ fn signed_ad(
     ttl: u64,
 ) -> id_core::transport_advertisement::SignedAdvertisement {
     TransportAdvertisement {
-        subject: subject.to_string(),
+        subject: subject.to_owned(),
         transports: vec![],
         issued_at,
         expires_at: issued_at + ttl,

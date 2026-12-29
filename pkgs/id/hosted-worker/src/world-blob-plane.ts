@@ -40,6 +40,25 @@ export interface WorldBlobReadCapability {
 
 const WORLD_BLOB_CAPABILITY_VERSION = "world-blob-cap/v1";
 const WORLD_NAME_RE = /^[a-z0-9_-]{1,64}$/;
+const encoder = new TextEncoder();
+
+function requireWorldOwner(world: WorldBlobOwner): WorldBlobOwner {
+  if (typeof world !== "object" || world === null) {
+    throw new FailClosed(400, "invalid_world_owner", "world owner is missing or malformed; failing closed");
+  }
+  return world;
+}
+
+function parseCapabilityTime(raw: unknown, code: string, message: string): number {
+  if (typeof raw !== "string" || raw.length === 0 || raw.includes("|")) {
+    throw new FailClosed(400, code, message);
+  }
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) {
+    throw new FailClosed(400, code, message);
+  }
+  return parsed;
+}
 
 function worldName(raw: string): string {
   if (typeof raw !== "string" || !WORLD_NAME_RE.test(raw)) {
@@ -50,8 +69,9 @@ function worldName(raw: string): string {
 
 /** A stable R2 object key scoped by the stored world partition and name. */
 export function worldBlobObjectKey(world: WorldBlobOwner, contentId: string): string {
-  const jurisdiction = parseJurisdiction(world.jurisdiction);
-  const name = worldName(world.name);
+  const owner = requireWorldOwner(world);
+  const jurisdiction = parseJurisdiction(owner.jurisdiction);
+  const name = worldName(owner.name);
   const content = parseContentId(contentId);
   return `worlds/${jurisdiction}/${name}/${content}`;
 }
@@ -75,7 +95,7 @@ async function capabilityMac(key: Uint8Array, binding: string): Promise<string> 
     false,
     ["sign"],
   );
-  const signature = await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(binding) as BufferSource);
+  const signature = await crypto.subtle.sign("HMAC", cryptoKey, encoder.encode(binding) as BufferSource);
   return Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -89,17 +109,16 @@ export async function mintWorldBlobReadCapability(
   if (!(key instanceof Uint8Array) || key.byteLength < 32) {
     throw new FailClosed(500, "world_blob_capability_unavailable", "world blob capability key is not configured");
   }
-  const jurisdiction = parseJurisdiction(world.jurisdiction);
+  const owner = requireWorldOwner(world);
+  const jurisdiction = parseJurisdiction(owner.jurisdiction);
+  parseCapabilityTime(expiresAt, "invalid_capability_expiry", "capability expiry is not parseable");
   const unsigned = {
     jurisdiction,
-    worldName: worldName(world.name),
+    worldName: worldName(owner.name),
     contentId: parseContentId(contentId),
     operation: "read" as const,
     expiresAt,
   };
-  if (Number.isNaN(Date.parse(expiresAt))) {
-    throw new FailClosed(400, "invalid_capability_expiry", "capability expiry is not parseable");
-  }
   return { ...unsigned, mac: await capabilityMac(key, capabilityBinding(unsigned)) };
 }
 
@@ -111,8 +130,12 @@ export async function verifyWorldBlobReadCapability(
   capability: WorldBlobReadCapability,
   now: string,
 ): Promise<void> {
-  const jurisdiction = parseJurisdiction(world.jurisdiction);
-  const name = worldName(world.name);
+  const owner = requireWorldOwner(world);
+  if (typeof capability !== "object" || capability === null) {
+    throw new FailClosed(400, "invalid_capability", "world blob capability is missing or malformed");
+  }
+  const jurisdiction = parseJurisdiction(owner.jurisdiction);
+  const name = worldName(owner.name);
   const content = parseContentId(contentId);
   if (capability.operation !== "read") {
     throw new FailClosed(403, "capability_wrong_operation", "world blob capability does not grant read");
@@ -123,11 +146,12 @@ export async function verifyWorldBlobReadCapability(
   if (capability.contentId !== content) {
     throw new FailClosed(403, "capability_wrong_object", "world blob capability is for a different object");
   }
-  const expiresMs = Date.parse(capability.expiresAt);
-  const nowMs = Date.parse(now);
-  if (Number.isNaN(expiresMs) || Number.isNaN(nowMs)) {
-    throw new FailClosed(400, "capability_bad_time", "world blob capability time is not parseable");
-  }
+  const expiresMs = parseCapabilityTime(
+    capability.expiresAt,
+    "capability_bad_time",
+    "world blob capability time is not parseable",
+  );
+  const nowMs = parseCapabilityTime(now, "capability_bad_time", "world blob capability time is not parseable");
   if (nowMs >= expiresMs) {
     throw new FailClosed(401, "capability_expired", "world blob capability has expired");
   }
@@ -142,6 +166,7 @@ export async function verifyWorldBlobReadCapability(
 }
 
 function timingSafeEqual(left: string, right: string): boolean {
+  if (left.length !== right.length) return false;
   let difference = 0;
   for (let i = 0; i < left.length; i++) difference |= left.charCodeAt(i) ^ right.charCodeAt(i);
   return difference === 0;
@@ -149,7 +174,8 @@ function timingSafeEqual(left: string, right: string): boolean {
 
 /** Select the R2 bucket for the jurisdiction recorded on the world. */
 export function worldBlobsBindingFor(env: WorldBlobsEnv, world: WorldBlobOwner): WorldBlobBucket {
-  const jurisdiction = parseJurisdiction(world.jurisdiction);
+  const owner = requireWorldOwner(world);
+  const jurisdiction = parseJurisdiction(owner.jurisdiction);
   const binding = WORLD_BLOBS_BINDING_FOR_JURISDICTION[jurisdiction];
   const bucket = env[binding];
   if (!bucket || typeof bucket.list !== "function") {

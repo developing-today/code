@@ -1,5 +1,8 @@
 // Physics is in world units and seconds. Rendering scale and wall time never
 // enter the integrator. A checkpoint needs just config, data, tick and target.
+// ABI boundary: pure JS browser physics simulator; invokes no Wasm guest
+// exports from ../../roc-world/ABI.md (`plaza_*`, v1), ../../roc-web-wasm/ABI.md
+// (`web_*`, v1), or ../../roc-stdio/platform.roc.
 export const WIDTH = 1200, HEIGHT = 750;
 export const MAX_BIRDS = 1_000_000, MAX_FLOCKS = 32, MAX_CENTERS = 32;
 const DT = 1 / 60;

@@ -2516,3 +2516,60 @@ mod duplicate_key_tests {
         assert!(validate_import_envelope(&import_event(duplicated), &digest).is_err());
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn prop_check_journal_version_accepts_only_supported_range(
+            extra_max in 0u32..16,
+            version in 0u32..32,
+        ) {
+            let max_supported = JOURNAL_VERSION.saturating_add(extra_max);
+            let res = check_journal_version(version, max_supported);
+            let in_range = (JOURNAL_VERSION..=max_supported).contains(&version);
+            prop_assert_eq!(res.is_ok(), in_range);
+        }
+
+        #[test]
+        fn prop_validate_entity_ref_enforces_non_blank_length_and_no_control_chars(
+            valid in "[a-zA-Z0-9_.:/-]{1,256}",
+            extra in 1usize..=64,
+            ctrl in prop_oneof![Just('\0'), Just('\n'), Just('\r'), Just('\x1b'), Just('\x7f')],
+        ) {
+            prop_assert!(validate_entity_ref(&valid).is_ok());
+            prop_assert!(validate_entity_ref("").is_err());
+            prop_assert!(validate_entity_ref("   \t  ").is_err());
+            prop_assert!(validate_entity_ref(&"a".repeat(256 + extra)).is_err());
+            prop_assert!(validate_entity_ref(&format!("ent{ctrl}1")).is_err(), "entity ref with control char must be rejected");
+        }
+
+        #[test]
+        fn prop_world_core_new_and_empty_restore_enforce_id_and_participant_bounds(
+            world_id in "[a-z0-9_-]{1,32}",
+            participants in 1usize..=256,
+        ) {
+            let mut limits = WorldLimits::default();
+            limits.participants = participants;
+
+            let core = WorldCore::new(world_id.clone(), limits.clone()).unwrap();
+            prop_assert_eq!(core.current_sequence(), 0);
+            prop_assert!(!core.checkpoint_due());
+
+            let restored = WorldCore::restore(world_id.clone(), limits.clone(), Vec::new()).unwrap();
+            prop_assert_eq!(restored.core.current_sequence(), 0);
+
+            let replica = WorldCore::restore_replica(world_id, limits.clone(), Vec::new()).unwrap();
+            prop_assert_eq!(replica.core.current_sequence(), 0);
+
+            prop_assert!(WorldCore::new("   ", limits.clone()).is_err());
+            let mut zero_limits = limits;
+            zero_limits.participants = 0;
+            prop_assert!(WorldCore::new("valid-world", zero_limits).is_err());
+        }
+    }
+}

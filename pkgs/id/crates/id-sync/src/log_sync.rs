@@ -54,7 +54,8 @@ use id_core::connectivity::connect;
 use id_core::frames::{read_frame, write_frame};
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
-use id_core::sync_method::{Answer, Request, SyncMethod, SyncStats, SyncSupport, choose};
+use id_core::sync_history::SyncHistory;
+use id_core::sync_method::{Answer, Estimate, Request, SyncMethod, SyncStats, SyncSupport, choose};
 use id_core::time::unix_ms;
 use id_events::event_store::sync::RangeStore;
 use id_events::event_store::{BlockLookup, Ingest};
@@ -413,6 +414,85 @@ where
     SharedEventStore<S>: RangeStore,
 {
     sync_with_inner(endpoint, peer, store, topic, stats, deadline, None).await
+}
+
+/// The group-sync initiator (IDEA-0208): it keeps a [`SyncHistory`] per topic and peer, so each
+/// session's method comes from a stated estimate instead of a default, and records every completed
+/// session for the next choice.
+///
+/// The caller supplies the chain count it holds for the topic (`C` in [`choose`]) and the clock;
+/// [`SyncHistory::to_bytes`] gives the history to persist across restarts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Initiator {
+    history: SyncHistory,
+}
+
+impl Initiator {
+    /// An initiator with no history: every peer starts unbootstrapped, so its first session runs
+    /// `LogSync`.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// An initiator resuming a persisted history.
+    #[must_use]
+    pub const fn from_history(history: SyncHistory) -> Self {
+        Self { history }
+    }
+
+    /// The history, for persisting.
+    #[must_use]
+    pub const fn history(&self) -> &SyncHistory {
+        &self.history
+    }
+
+    /// Count `events` local writes on `topic`; every known peer of the topic lacks them until its
+    /// next session.
+    pub fn note_local_writes(&mut self, topic: Hash, events: u64) {
+        self.history.note_local_writes(topic.as_bytes(), events);
+    }
+
+    /// The estimate the next session with `peer` on `topic` would use.
+    #[must_use]
+    pub fn estimate(&self, topic: Hash, peer: EndpointId, chains: u64, now_ms: u64) -> Estimate {
+        self.history
+            .estimate(topic.as_bytes(), peer.as_bytes(), chains, now_ms)
+    }
+
+    /// Run one session with `peer` on `topic` and record it. With `admission`, the session is
+    /// signed and admitted as [`sync_with`] does; without, it is a legacy session. A failed session
+    /// is not recorded, so the next attempt uses the same estimate.
+    ///
+    /// # Errors
+    ///
+    /// The session's [`SyncError`].
+    #[allow(clippy::too_many_arguments)]
+    pub async fn sync<S: EventStoreBackend>(
+        &mut self,
+        endpoint: &Endpoint,
+        peer: EndpointAddr,
+        store: &SharedEventStore<S>,
+        topic: Hash,
+        chains: u64,
+        now_ms: u64,
+        deadline: Duration,
+        admission: Option<Arc<SyncAdmissionConfig>>,
+    ) -> Result<Outcome, SyncError>
+    where
+        SharedEventStore<S>: RangeStore,
+    {
+        let peer_id = peer.id;
+        let estimate = self.estimate(topic, peer_id, chains, now_ms);
+        let outcome =
+            sync_with_inner(endpoint, peer, store, topic, &estimate, deadline, admission).await?;
+        self.history.complete(
+            topic.as_bytes(),
+            peer_id.as_bytes(),
+            outcome.completed_session(now_ms),
+        );
+        Ok(outcome)
+    }
 }
 
 /// Syncs `topic` with `peer`, signing outgoing LogSync operations and admitting incoming signed
@@ -2394,6 +2474,85 @@ mod tests {
         );
         store_a.check_invariants().unwrap();
         store_b.check_invariants().unwrap();
+    }
+
+    /// IDEA-0208: the initiator's first session with a peer runs `LogSync`, its history then
+    /// gives a small estimate, and the next session runs Range over the same handshake.
+    #[tokio::test]
+    async fn test_the_initiator_records_history_and_moves_from_log_to_range() {
+        let topic = group(9);
+        let alice = key(21);
+        let alice_events = chain_of(&alice, 4, topic);
+        let (_da, store_a) = open();
+        let (_db, store_b) = open();
+        ingest_all(&store_a, &alice_events[..3]);
+
+        let (server, _router, mut results) =
+            responder_support(&store_a, Arc::new(LogAndRange)).await;
+        let client = endpoint().await;
+        let mut initiator = Initiator::new();
+        let peer = server.id();
+        assert_eq!(
+            initiator
+                .estimate(topic, peer, 1_000, 0)
+                .last_completed_sync_ms,
+            None
+        );
+
+        let first = initiator
+            .sync(
+                &client,
+                loopback(&server),
+                &store_b,
+                topic,
+                1_000,
+                1_000,
+                DEADLINE,
+                None,
+            )
+            .await
+            .unwrap();
+        results.recv().await.unwrap().unwrap();
+        assert_eq!(
+            first.method,
+            SyncMethod::Log,
+            "an unknown peer starts with LogSync"
+        );
+        assert_eq!(first.received.accepted, 3);
+        let record = initiator
+            .history()
+            .record(topic.as_bytes(), peer.as_bytes())
+            .copied()
+            .unwrap();
+        assert_eq!(record.last_completed_ms, 1_000);
+        assert_eq!(record.last_method, SyncMethod::Log);
+
+        // One completed session: the estimate is the last exchange (3), under the crossover
+        // for 1,000 chains, so the next session runs Range.
+        ingest_all(&store_a, &alice_events[3..]);
+        let second = initiator
+            .sync(
+                &client,
+                loopback(&server),
+                &store_b,
+                topic,
+                1_000,
+                2_000,
+                DEADLINE,
+                None,
+            )
+            .await
+            .unwrap();
+        results.recv().await.unwrap().unwrap();
+        assert_eq!(second.method, SyncMethod::Range);
+        assert_eq!(second.received.accepted, 1);
+        assert_eq!(
+            applied(&store_a, &[&alice], 4),
+            applied(&store_b, &[&alice], 4)
+        );
+
+        let restored = SyncHistory::from_bytes(&initiator.history().to_bytes().unwrap()).unwrap();
+        assert_eq!(&restored, initiator.history());
     }
 
     /// #179: a first frame that is not a `Request` is refused as a frame error, never

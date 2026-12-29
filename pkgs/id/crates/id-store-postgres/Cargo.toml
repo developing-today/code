@@ -1,0 +1,22 @@
+[package]
+name = "id-store-postgres"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "Opt-in Postgres record-store capability profile for ID/Atlas slice 9110-10 (#10175)"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+id-core = { path = "../id-core", default-features = false }
+
+[lints.rust]
+unsafe_code = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+rust_2024_compatibility = { level = "warn", priority = -1 }
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+
+[lints.clippy]
+correctness = { level = "deny", priority = -1 }
+all = { level = "warn", priority = -2 }
+pedantic = { level = "warn", priority = -2 }

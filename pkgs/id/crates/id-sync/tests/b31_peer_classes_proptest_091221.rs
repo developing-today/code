@@ -180,8 +180,8 @@ proptest! {
     }
 
     /// `CompletenessAuthority` and `CrossTenantAccess` are never granted by
-    /// any non-unknown peer class, and `QueryRelay` is allowed if and only if
-    /// `relay_granted` is explicitly true.
+    /// any non-unknown peer class. `QueryRelay` requires an outbound class
+    /// and a separate explicit relay grant.
     #[test]
     fn privileged_operations_and_relay_grant_invariants(
         class in prop_oneof![
@@ -216,7 +216,9 @@ proptest! {
             Decision::Deny(DenyReason::NotGrantedByClass)
         );
 
-        let expected_relay = if relay_granted {
+        let expected_relay = if class == PeerClass::AcceptSignedFrom {
+                Decision::Deny(DenyReason::ClassForbids)
+            } else if relay_granted {
             Decision::Allow
         } else {
             Decision::Deny(DenyReason::NotGrantedByClass)

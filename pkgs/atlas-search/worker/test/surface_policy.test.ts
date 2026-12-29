@@ -104,7 +104,7 @@ describe("Atlas four-surface corpus refusal (#17146)", () => {
 
   it("keys each surface's cached answer by its own scope, so a wider entry cannot be served narrow", async () => {
     // The same normalized query under a wider scope must not collide with
-    // the narrow surface's key (KEY_SCHEMA 4 binds corpora into the key).
+    // the narrow surface's key (KEY_SCHEMA binds corpora into the key).
     const wide = await queryKey({
       q: "lease expiry",
       ceiling: "personal",

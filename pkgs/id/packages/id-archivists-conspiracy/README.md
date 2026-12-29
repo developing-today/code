@@ -1,43 +1,105 @@
-# Archivist's Conspiracy: The Missing Folio
+# Archivist's Conspiracy
 
-A pure first case (`Case`) for a fictional deduction game. The investigator
-reads four witness entries (`Case.evidence`) and assigns Mara, Orin, and Rhea
-to unique rooms and objects. Submit a full grid (`Case.submit`); the verifier
-returns the first conflicting notebook entry, not the solution. Tests exhaust all 36 complete grids and
-verify exactly one is consistent.
+Zero-dependency evidence, deduction verifiers, and local notebook checkpoints
+for three fictional mystery cases. [`package.roc`](package.roc) exposes six
+modules: `Case` and `Notebook` (The Missing Folio), `Seal` and `SealNotebook`
+(The Misplaced Seal), and `Bell` and `BellNotebook` (The Bell at Midnight).
 
-This package has no clock, host, saved game, or graph dependency. A
-terminal game, additional cases, checkpointing, and ID Graph evidence
-remain separate milestones.
+This package has no clock, host, saved-game storage, or graph dependency.
+Host/terminal adoption for the newer cases and ID Graph evidence remain
+separate milestones.
 
-`Notebook.save` and `Notebook.load` use a bounded local AC1 token for this
-case. Partial hypotheses can be wrong as long as they assign each person,
-room, and object at most once. An asserted solve must pass the actual case
-verifier. The token uses stable person ordering independent of edit order;
-it is not a public proof or a graph record.
+## The Missing Folio (`Case`, `Notebook`)
 
-## The Misplaced Seal
+`Case` (`Case.evidence`, `Case.submit`) implements the first pure case. The
+investigator reads four witness entries (`Case.evidence : List(Evidence)`) and
+assigns `Mara`, `Orin`, and `Rhea` to unique rooms and objects. Submit a full
+grid via `Case.submit : List(Assignment) -> Try({}, Failure)`; the verifier
+returns the first conflicting clue (`Contradiction(Str)`) or `IncompleteGrid`,
+not the solution. Tests exhaust all 36 complete grids and verify exactly one
+is consistent.
 
-`Seal` is a second pure case with four people, four places, four objects
-and six linked witness facts. Tests visit all 576 complete grids and
-verify one solution. The existing Missing Folio and its AC1 notebook
-remain separate. The terminal does not offer this second case yet.
+- **Exported `Case` types**:
+  - `Person := [Mara, Orin, Rhea].{}`
+  - `Room := [Dock, Loft, Gallery].{}`
+  - `Object := [Key, Note, Ribbon].{}`
+  - `Assignment := { person : Person, room : Room, item : Object }.`
+  - `Evidence := { id : Str, text : Str }.`
+  - `Failure := [IncompleteGrid, Contradiction(Str)].`
+- **`Notebook`** (`Notebook.save : Snapshot -> Try(Str, Failure)`,
+  `Notebook.load : Str -> Try(Snapshot, Failure)`) uses a bounded 20-byte
+  local `AC1:folio` checkpoint token. Partial hypotheses can be wrong as long
+  as they assign each person, room, and object at most once; an asserted solve
+  must pass `Case.submit`. The token uses stable person ordering (`Mara`,
+  `Orin`, `Rhea`) independent of edit order and is not a public proof or graph
+  record.
+  - Exported types: `Snapshot := { rows : List(Case.Assignment), solved : Bool }.`,
+    `Failure := [Invalid].`
 
-The pure Misplaced Seal notebook (`SealNotebook.save` / `SealNotebook.load`) uses a fixed 22-byte AC1:seal checkpoint.
-Pairs follow Ivo, Nera, Sol, Tavi; each stores room then object (or -- for an empty row).
-Unfinished theories can be wrong, but must not duplicate rooms, objects, or people.
-The solved flag requires a valid solution. The Folio format is unchanged.
+## The Misplaced Seal (`Seal`, `SealNotebook`)
 
-The Bell at Midnight adds a third pure case. Its four watches are
-ordered: witness clues depend on earlier and immediately-next times.
-The verifier requires distinct people, watches, and objects and reports
-the first violated clue. The package test checks all 576 complete grids.
+`Seal` (`Seal.evidence : List(Case.Evidence)`,
+`Seal.submit : List(Assignment) -> Try({}, Failure)`) is a second pure case
+with four people, four rooms, four objects, and six linked witness facts.
+Tests visit all 576 complete grids and verify one solution.
 
-The pure Bell notebook (`BellNotebook.save` / `BellNotebook.load`) uses its own 22-byte AC1:bell checkpoint, with
-watch/object pairs in Edda, Faris, Lio, Uma order. Empty rows use --.
-Wrong unfinished theories are allowed; a solved flag requires a valid
-grid. Earlier case tokens remain unchanged. Host adoption is separate.
+- **Exported `Seal` types**:
+  - `Person := [Ivo, Nera, Sol, Tavi].`
+  - `Room := [Vault, Roof, Archive, Cellar].`
+  - `Object := [Lens, SealStamp, Map, Chalk].`
+  - `Assignment := { person : Person, room : Room, item : Object }.`
+  - `Failure := [IncompleteGrid, Contradiction(Str)].`
+- **`SealNotebook`** (`SealNotebook.save : Snapshot -> Try(Str, Failure)`,
+  `SealNotebook.load : Str -> Try(Snapshot, Failure)`) uses a fixed 22-byte
+  `AC1:seal` checkpoint. Pairs follow `Ivo`, `Nera`, `Sol`, `Tavi`; each
+  stores room then object (or `--` for an empty row). Unfinished theories can
+  be wrong without duplicating people, rooms, or objects; `solved: Bool.True`
+  requires a valid solution.
+  - Exported types: `Snapshot := { rows : List(Seal.Assignment), solved : Bool }.`,
+    `Failure := [Invalid].`
 
-Use Bell.chronology to render a player’s hypotheses in watch order.
-It keeps empty slots visible, rejects ambiguous duplicates and does not
-verify or expose the puzzle solution.
+## The Bell at Midnight (`Bell`, `BellNotebook`)
+
+`Bell` (`Bell.evidence : List(Case.Evidence)`,
+`Bell.submit : List(Assignment) -> Try({}, Failure)`,
+`Bell.chronology : List(Assignment) -> Try(List(Entry), Failure)`) adds a
+third pure case whose four watches are ordered: witness clues depend on
+earlier and immediately-next watches. `Bell.chronology` renders a player's
+hypotheses in watch order, keeps empty slots visible, rejects ambiguous
+duplicates, and neither verifies nor exposes the solution. The package test
+checks all 576 complete grids.
+
+- **Exported `Bell` types**:
+  - `Person := [Edda, Faris, Lio, Uma].`
+  - `Watch := [Dawn, Midday, Dusk, Midnight].`
+  - `Object := [Compass, Quill, BellClapper, Ledger].`
+  - `Assignment := { person : Person, watch : Watch, item : Object }.`
+  - `Failure := [IncompleteGrid, Contradiction(Str)].`
+  - `Entry := { watch : Watch, hypotheses : List(Assignment) }.`
+- **`BellNotebook`** (`BellNotebook.save : Snapshot -> Try(Str, Failure)`,
+  `BellNotebook.load : Str -> Try(Snapshot, Failure)`) uses its own 22-byte
+  `AC1:bell` checkpoint with watch/object pairs in `Edda`, `Faris`, `Lio`,
+  `Uma` order (`--` for empty rows).
+  - Exported types: `Snapshot := { rows : List(Bell.Assignment), solved : Bool }.`,
+    `Failure := [Invalid].`
+
+## Manifest and consumer tests
+
+Run `roc test tests/package.roc` from this directory (or
+`roc test packages/id-archivists-conspiracy/tests/package.roc` from `pkgs/id`)
+using the pinned toolchain:
+
+- [`package.roc`](package.roc) — exports `[Case, Notebook, Seal, SealNotebook, Bell, BellNotebook]`.
+- [`tests/package.roc`](tests/package.roc) — mounts `deduction: "../package.roc"` and runs 43 consumer `expect`s across six suites:
+  - [`tests/Consumer.roc`](tests/Consumer.roc) (7 `expect`s)
+  - [`tests/NotebookConsumer.roc`](tests/NotebookConsumer.roc) (6 `expect`s)
+  - [`tests/SealConsumer.roc`](tests/SealConsumer.roc) (7 `expect`s)
+  - [`tests/SealNotebookConsumer.roc`](tests/SealNotebookConsumer.roc) (6 `expect`s)
+  - [`tests/BellConsumer.roc`](tests/BellConsumer.roc) (11 `expect`s)
+  - [`tests/BellNotebookConsumer.roc`](tests/BellNotebookConsumer.roc) (6 `expect`s)
+
+## Fleet Schedule & CI Governance
+
+- **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
+- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

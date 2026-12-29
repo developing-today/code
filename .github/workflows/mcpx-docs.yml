@@ -65,7 +65,7 @@ on:
   workflow_dispatch:
 
 # Let active builds and Pages publication finish. Only the latest pending
-# main push per book is needed. Manual, nightly and PR checks are independent.
+# main push per book is needed. Manual and nightly runs are independent (no pull_request trigger).
 concurrency:
   group: docs-${{ github.workflow }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
   cancel-in-progress: false

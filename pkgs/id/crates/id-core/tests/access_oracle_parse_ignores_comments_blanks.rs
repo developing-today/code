@@ -1,4 +1,4 @@
-//! AccessPolicy oracle: parse_allowed_nodes strips comments and blanks.
+//! `AccessPolicy` oracle: `parse_allowed_nodes` strips comments and blanks.
 //!
 //! Refs #10192
 

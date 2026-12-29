@@ -43,6 +43,7 @@ pub const MOUNTED_ROUTES: [LoginRoute; 11] = [
 ];
 
 /// A handler that serves one login route.
+#[collapse_debuginfo(yes)]
 macro_rules! serve_at {
     ($route:expr) => {
         |State(authorizer): State<Arc<LoginAuthorizer>>, headers: HeaderMap, body: Bytes| {

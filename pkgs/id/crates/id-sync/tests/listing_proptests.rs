@@ -311,7 +311,7 @@ proptest! {
         prop_assert!(signed.is_some());
         if let Some(ann) = signed {
             let res = verify_listing(&ann, None, source, expires_at + past);
-            prop_assert!(matches!(res, Err(ListingRefusal::Announcement(_))));
+            prop_assert!(matches!(res, Err(ListingRefusal::Announcement(_))), "expected Err(ListingRefusal::Announcement)");
             if let Err(err) = res {
                 prop_assert_eq!(err.code(), "listing.announcement");
             }

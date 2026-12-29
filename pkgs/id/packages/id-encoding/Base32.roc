@@ -108,6 +108,36 @@ Base32 := {}.{
             Err(_) => Bool.False
         }
     }
+
+    ## True when `text` is valid standard Base32 whose decoded bytes are valid UTF-8.
+    is_valid_str : Str -> Bool
+    is_valid_str = |text| match decode_str(text) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## True when `text` is valid extended-hex Base32 whose decoded bytes are valid UTF-8.
+    is_valid_hex_str : Str -> Bool
+    is_valid_hex_str = |text| match decode_hex_str(text) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Normalize valid standard Base32 (any case, optional padding) to canonical
+    ## uppercase padded RFC 4648 Base32.
+    canonicalize : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    canonicalize = |text| match decode(text) {
+        Ok(bytes) => Ok(encode(bytes))
+        Err(err) => Err(err)
+    }
+
+    ## Normalize valid extended-hex Base32 (any case, optional padding) to
+    ## canonical uppercase padded RFC 4648 Base32hex.
+    canonicalize_hex : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    canonicalize_hex = |text| match decode_hex(text) {
+        Ok(bytes) => Ok(encode_hex(bytes))
+        Err(err) => Err(err)
+    }
 }
 
 alphabet : List(U8)
@@ -168,3 +198,11 @@ expect Base32.decode_hex_str("CPNMU") == Ok("foo")
 expect Base32.decode_hex_str("CPNMW===") == Err(InvalidChar(4))
 expect Base32.decode_hex_str("VS======") == Err(BadUtf8)
 expect List.map([0, 2, 4, 5, 7, 8, 10, 16], Base32.decoded_max_len) == [0, 1, 2, 3, 4, 5, 6, 10]
+expect Base32.is_valid_str("NBSWY3DP") == Bool.True
+expect Base32.is_valid_str("74======") == Bool.False
+expect Base32.is_valid_hex_str("D1IMOR3F") == Bool.True
+expect Base32.is_valid_hex_str("VS======") == Bool.False
+expect Base32.canonicalize("mzxw6") == Ok("MZXW6===")
+expect Base32.canonicalize("MZXW1===") == Err(InvalidChar(4))
+expect Base32.canonicalize_hex("cpnmu") == Ok("CPNMU===")
+expect Base32.canonicalize_hex("CPNMW===") == Err(InvalidChar(4))

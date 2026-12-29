@@ -25,7 +25,7 @@
 //! and the request, and the intent carries the result explicitly, so a
 //! replay re-derives the same decision from journal data (design §4).
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use bevy::input::ButtonInput;
 use bevy::prelude::{
@@ -229,10 +229,17 @@ pub struct PresentedFrame {
 }
 
 impl PresentedFrame {
-    /// The drawn entity for `id`, if any.
+    /// The drawn entity for `id`, if any. Frames built by the presenter
+    /// are ID-sorted, so a present sprite lookup takes O(log n).
     #[must_use]
     pub fn entity(&self, id: &str) -> Option<&DrawnEntity> {
-        self.entities.iter().find(|drawn| drawn.id == id)
+        match self
+            .entities
+            .binary_search_by(|drawn| drawn.id.as_str().cmp(id))
+        {
+            Ok(index) => Some(&self.entities[index]),
+            Err(_) => self.entities.iter().find(|drawn| drawn.id == id),
+        }
     }
 
     /// Number of drawn entities in this frame.
@@ -582,14 +589,15 @@ fn draw_sprites(
     mut commands: Commands<'_, '_>,
 ) {
     let size = Vec2::splat(PIXELS_PER_UNIT * 0.8);
-    let mut placed = Vec::new();
+    // The frame is visited once; a hash set avoids rescanning placed IDs.
+    let mut placed = HashSet::with_capacity(frame.entities.len());
     for (entity, sprite, mut transform, mut look) in &mut sprites {
         if let Some(drawn) = frame.entity(&sprite.id) {
             let (x, y) = to_pixels(drawn.at);
             transform.translation.x = x;
             transform.translation.y = y;
             look.color = colour(drawn, avatar.as_deref());
-            placed.push(sprite.id.clone());
+            placed.insert(sprite.id.clone());
         } else {
             commands.entity(entity).despawn();
         }
@@ -624,6 +632,77 @@ pub fn drawn_sprites(world: &mut World) -> Vec<(String, [f32; 2])> {
         .collect();
     drawn.sort_by(|a, b| a.0.cmp(&b.0));
     drawn
+}
+
+#[cfg(test)]
+mod sprite_lookup_tests {
+    use std::{hint::black_box, time::Instant};
+
+    use super::*;
+
+    #[test]
+    fn sorted_frame_lookup_matches_linear_oracle_and_measures_large_frames() {
+        let entities: Vec<_> = (0..10_000)
+            .map(|index| DrawnEntity {
+                id: format!("entity-{index:05}"),
+                name: None,
+                at: [0.0, 0.0],
+                predicted: false,
+            })
+            .collect();
+        let frame = PresentedFrame {
+            applied: None,
+            entities,
+            stale: false,
+        };
+        let ids: Vec<_> = (0..10_000)
+            .step_by(10)
+            .rev()
+            .map(|i| format!("entity-{i:05}"))
+            .collect();
+        let start = Instant::now();
+        let linear: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                black_box(
+                    frame
+                        .entities
+                        .iter()
+                        .find(|drawn| drawn.id == *id)
+                        .map(|drawn| &drawn.id),
+                )
+            })
+            .collect();
+        let linear_time = start.elapsed();
+        let start = Instant::now();
+        let indexed: Vec<_> = ids
+            .iter()
+            .map(|id| black_box(frame.entity(id).map(|drawn| &drawn.id)))
+            .collect();
+        let indexed_time = start.elapsed();
+        assert_eq!(indexed, linear);
+
+        let placed = ids.clone();
+        let placed_set: HashSet<_> = ids.iter().cloned().collect();
+        let start = Instant::now();
+        let linear_membership: Vec<_> = frame
+            .entities
+            .iter()
+            .map(|drawn| black_box(placed.contains(&drawn.id)))
+            .collect();
+        let linear_membership_time = start.elapsed();
+        let start = Instant::now();
+        let indexed_membership: Vec<_> = frame
+            .entities
+            .iter()
+            .map(|drawn| black_box(placed_set.contains(&drawn.id)))
+            .collect();
+        let indexed_membership_time = start.elapsed();
+        assert_eq!(indexed_membership, linear_membership);
+        eprintln!(
+            "10,000 entities / 1,000 sprite IDs: lookup linear={linear_time:?}, sorted={indexed_time:?}; membership linear={linear_membership_time:?}, hash={indexed_membership_time:?}"
+        );
+    }
 }
 
 /// The cues queued on the audio surface so far, oldest first.

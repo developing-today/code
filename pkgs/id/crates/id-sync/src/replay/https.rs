@@ -74,7 +74,10 @@ async fn get(client: &Client, url: Url, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         ensure!(
-            bytes.len() + chunk.len() <= limit,
+            bytes
+                .len()
+                .checked_add(chunk.len())
+                .is_some_and(|total| total <= limit),
             "replay response too large"
         );
         bytes.extend_from_slice(&chunk);
@@ -175,9 +178,9 @@ where
     for id in ids {
         if !graph.contains(&id)? {
             let evidence = fetch_with(graph, &base, &id, &mut read).await?;
-            step.copied += 1;
+            step.copied = step.copied.saturating_add(1);
             if evidence.trust != Trust::Pinned {
-                step.quarantined += 1;
+                step.quarantined = step.quarantined.saturating_add(1);
             }
         }
     }
@@ -292,6 +295,142 @@ mod tests {
             "https://mirror.example/?x=1",
         ] {
             assert!(base(origin, false).is_err());
+        }
+    }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            /// `validate_cursor` accepts non-empty strings with no control
+            /// characters and at most 2048 UTF-16 code units, and rejects all
+            /// others (including supplementary-plane chars counted as 2 units).
+            #[test]
+            fn validate_cursor_matches_utf16_and_control_rules(
+                s in prop_oneof![
+                    Just(String::new()),
+                    Just("\u{1F600}".repeat(1024)),
+                    Just("\u{1F600}".repeat(1025)),
+                    Just("a".repeat(2048)),
+                    Just("a".repeat(2049)),
+                    "\\PC{0,64}",
+                ],
+            ) {
+                let expected_ok = !s.is_empty()
+                    && s.encode_utf16().count() <= 2048
+                    && !s.chars().any(char::is_control);
+                prop_assert_eq!(validate_cursor(&s).is_ok(), expected_ok);
+            }
+
+            /// `base` accepts only bare `https://<host>[:<port>]/` origins
+            /// without userinfo, non-root path, query, or fragment, and maps
+            /// `include_untrusted` strictly to `?includeUntrusted=1`.
+            #[test]
+            fn base_enforces_bare_https_origin(
+                label in "[a-z0-9]{1,12}",
+                port in prop::option::of(1024_u16..65535),
+                include_untrusted in any::<bool>(),
+            ) {
+                let origin = match port {
+                    Some(p) => format!("https://{label}.example:{p}"),
+                    None => format!("https://{label}.example"),
+                };
+                let url = base(&origin, include_untrusted).unwrap();
+                prop_assert_eq!(url.scheme(), "https");
+                prop_assert_eq!(url.path(), PATH);
+                prop_assert_eq!(
+                    url.query(),
+                    if include_untrusted { Some("includeUntrusted=1") } else { None }
+                );
+
+                // Non-HTTPS, extra path, query, fragment, or userinfo must fail.
+                prop_assert!(base(&origin.replacen("https://", "http://", 1), include_untrusted).is_err());
+                let extra_url = format!("{origin}/extra");
+                prop_assert!(base(&extra_url, include_untrusted).is_err());
+                let query_url = format!("{origin}/?a=1");
+                prop_assert!(base(&query_url, include_untrusted).is_err());
+                let frag_url = format!("{origin}/#frag");
+                prop_assert!(base(&frag_url, include_untrusted).is_err());
+                let userinfo_url = format!("https://user@{label}.example");
+                prop_assert!(base(&userinfo_url, include_untrusted).is_err());
+            }
+
+            /// `mirror_with` rejects any page whose `cursor` repeats the input
+            /// cursor, and never performs object reads on a rejected page.
+            #[test]
+            fn mirror_with_rejects_repeated_cursor_without_object_fetches(
+                cursor in "[a-zA-Z0-9_-]{1,32}",
+            ) {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                rt.block_on(async {
+                    let dir = tempdir().unwrap();
+                    let graph = ReplayGraph::open(dir.path(), &[]).unwrap();
+                    let page = json!({"objects": [], "cursor": cursor}).to_string().into_bytes();
+                    let mut fetched_paths = Vec::new();
+                    let res = mirror_with(&graph, ORIGIN, Some(&cursor), false, |url, _| {
+                        fetched_paths.push(url.path().to_owned());
+                        ready(Ok(page.clone()))
+                    })
+                    .await;
+                    assert!(res.is_err());
+                    assert_eq!(fetched_paths, vec![PATH.to_owned()]);
+                });
+            }
+
+            /// `mirror_with` filters non-official or warning-flagged entries
+            /// when `include_untrusted == false`, while admitting them when
+            /// `include_untrusted == true`, and retries are idempotent.
+            #[test]
+            fn mirror_with_trust_filtering_and_idempotent_retry(
+                trust in prop_oneof![Just("official"), Just("foreign"), Just("community")],
+                warning in any::<bool>(),
+                include_untrusted in any::<bool>(),
+            ) {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                rt.block_on(async {
+                    let dir = tempdir().unwrap();
+                    let graph = ReplayGraph::open(dir.path(), &[ISSUER.to_owned()]).unwrap();
+                    let page = json!({
+                        "objects": [{"id": ID, "trust": trust, "warning": warning}],
+                        "cursor": null
+                    })
+                    .to_string()
+                    .into_bytes();
+                    let expect_fetch = include_untrusted || (trust == "official" && !warning);
+                    let first = mirror_with(&graph, ORIGIN, None, include_untrusted, |url, _| {
+                        ready(Ok(if url.path() == PATH {
+                            page.clone()
+                        } else {
+                            WIRE.as_bytes().to_vec()
+                        }))
+                    })
+                    .await
+                    .unwrap();
+                    assert_eq!(first.next, None);
+                    assert_eq!(first.copied, usize::from(expect_fetch));
+                    assert_eq!(first.quarantined, 0);
+
+                    // Second pass over the same page must copy 0 objects.
+                    let second = mirror_with(&graph, ORIGIN, None, include_untrusted, |url, _| {
+                        ready(Ok(if url.path() == PATH {
+                            page.clone()
+                        } else {
+                            WIRE.as_bytes().to_vec()
+                        }))
+                    })
+                    .await
+                    .unwrap();
+                    assert_eq!(second.copied, 0);
+                    assert_eq!(second.quarantined, 0);
+                });
+            }
         }
     }
 }

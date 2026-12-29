@@ -56,3 +56,9 @@ inaccurate tail-latency quantiles.
 
 - OpenTelemetry Specification -- Metrics Data Model (`Sum`, `Histogram`, `ExponentialHistogram`, Aggregation Temporality):
   https://opentelemetry.io/docs/specs/otel/metrics/data-model/
+  | Metric Data Type | Key Attributes | Temporality & Semantics |
+  | --- | --- | --- |
+  | **`Sum`** | `aggregation_temporality` (`Delta` or `Cumulative`), `is_monotonic` (`true`/`false`) | Monotonic `Sum` represents counters (only increasing between resets); non-monotonic `Sum` represents `UpDownCounter` quantities |
+  | **`Gauge`** | Instantaneous sampled value (no aggregation temporality) | Represents point-in-time state (e.g., queue depth, temperature) |
+  | **`Histogram`** | Explicit bucket boundaries, `sum`, `count`, optional `min`/`max`, optional buckets | A `Histogram` without bucket counts conveys `sum` and `count` only (equivalent to a single `(-Inf, +Inf)` bucket) |
+  | **`ExponentialHistogram`** | Status: **Stable**; compressed exponential bucket boundaries + `sum`, `count`, `min`, `max` | Captures high dynamic range with small relative error and zero manual bucket tuning |

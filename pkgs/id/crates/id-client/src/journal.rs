@@ -70,6 +70,20 @@ pub enum SyncState {
     Synchronized,
 }
 
+impl SyncState {
+    /// True when a clean session has confirmed the event with a peer.
+    #[must_use]
+    pub const fn is_synchronized(self) -> bool {
+        matches!(self, Self::Synchronized)
+    }
+
+    /// True when the event is saved locally but still awaits peer confirmation.
+    #[must_use]
+    pub const fn is_pending(self) -> bool {
+        matches!(self, Self::SavedLocally)
+    }
+}
+
 /// Volatile counters for outbound range connections on this journal handle.
 ///
 /// The dialer samples Iroh's connection-wide UDP payload counters just
@@ -90,6 +104,18 @@ pub struct JournalTraffic {
 }
 
 impl JournalTraffic {
+    /// Combined outgoing and incoming UDP payload bytes, saturating on overflow.
+    #[must_use]
+    pub const fn total_bytes(&self) -> u64 {
+        self.sent_bytes.saturating_add(self.received_bytes)
+    }
+
+    /// True when no outbound range connections have been sampled yet.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.connections == 0
+    }
+
     fn record(&mut self, sent: u64, received: u64) {
         self.connections = self.connections.saturating_add(1);
         self.sent_bytes = self.sent_bytes.saturating_add(sent);
@@ -108,6 +134,26 @@ pub struct SyncReport {
     pub received: usize,
     /// Whether the last session was clean, confirming every earlier save.
     pub clean: bool,
+}
+
+impl SyncReport {
+    /// Combined sent and received event count, saturating on overflow.
+    #[must_use]
+    pub const fn total_events(&self) -> usize {
+        self.sent.saturating_add(self.received)
+    }
+
+    /// True when no events were sent or received during this sync.
+    #[must_use]
+    pub const fn is_idle(&self) -> bool {
+        self.sent == 0 && self.received == 0
+    }
+
+    /// True when the final session was clean and confirmed prior local saves.
+    #[must_use]
+    pub const fn is_confirmed(&self) -> bool {
+        self.clean
+    }
 }
 
 /// A caller-authorized replica selection for a single reconnect attempt.
@@ -139,6 +185,14 @@ pub struct RoutedSyncReport {
     pub fell_back: bool,
     /// The existing range-session accounting for that replica.
     pub sync: SyncReport,
+}
+
+impl RoutedSyncReport {
+    /// True when the routed replica completed a clean session.
+    #[must_use]
+    pub const fn is_confirmed(&self) -> bool {
+        self.sync.clean
+    }
 }
 
 /// The client's local journal: one [`LocalEvents`] store in an
@@ -200,7 +254,7 @@ fn dir_bytes(dir: &Path) -> Result<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{JournalTraffic, dir_bytes};
+    use super::{JournalTraffic, SyncReport, SyncState, dir_bytes};
 
     /// Oracle: direction-specific sums, saturating independently.
     #[test]
@@ -274,6 +328,46 @@ mod tests {
             "an unreadable subtree measured as complete"
         );
         Ok(())
+    }
+
+    #[test]
+    fn sync_state_predicates() {
+        assert!(SyncState::Synchronized.is_synchronized());
+        assert!(!SyncState::Synchronized.is_pending());
+        assert!(SyncState::SavedLocally.is_pending());
+        assert!(!SyncState::SavedLocally.is_synchronized());
+    }
+
+    #[test]
+    fn journal_traffic_total_bytes_and_empty() {
+        let mut traffic = JournalTraffic::default();
+        assert!(traffic.is_empty());
+        assert_eq!(traffic.total_bytes(), 0);
+
+        traffic.record(120, 80);
+        assert!(!traffic.is_empty());
+        assert_eq!(traffic.total_bytes(), 200);
+
+        traffic.record(u64::MAX, 50);
+        assert_eq!(traffic.total_bytes(), u64::MAX);
+    }
+
+    #[test]
+    fn sync_report_totals_idle_and_confirmed() {
+        let idle = SyncReport::default();
+        assert_eq!(idle.total_events(), 0);
+        assert!(idle.is_idle());
+        assert!(!idle.is_confirmed());
+
+        let clean = SyncReport {
+            sessions: 2,
+            sent: 3,
+            received: 4,
+            clean: true,
+        };
+        assert_eq!(clean.total_events(), 7);
+        assert!(!clean.is_idle());
+        assert!(clean.is_confirmed());
     }
 }
 

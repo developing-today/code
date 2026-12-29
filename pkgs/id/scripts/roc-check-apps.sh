@@ -84,13 +84,20 @@ targets() {
 targets check | xargs -0 -r -P "$jobs" -I{} bash -c 'check_one "$1"' _ {} >"$results"
 
 test_one() {
-  local main="$1" out
+  local main="$1" out cache
   shift
-  if out="$(timeout 300 roc test "$@" "$main" 2>&1)" && grep -qE '^All \([0-9]+\) tests passed' <<<"$out"; then
+  # Isolate each package's compilation cache (#29667): the pinned nightly
+  # can reuse a cached build produced for another app with a different
+  # dependency set and then fail expects that pass from scratch (JWT
+  # Inspect after a full sweep). A private cache dir per target makes the
+  # first run authoritative; the --no-cache retry below stays as backstop.
+  cache="$(mktemp -d)"
+  if out="$(XDG_CACHE_HOME="$cache" timeout 300 roc test "$@" "$main" 2>&1)" && grep -qE '^All \([0-9]+\) tests passed' <<<"$out"; then
     printf 'ok %s\n' "$main"
   else
     printf 'FAIL %s\n%s\n' "$main" "$(tail -20 <<<"$out")"
   fi
+  rm -rf -- "$cache"
 }
 export -f test_one
 

@@ -22,5 +22,5 @@ fn slice_decode_rejects_duplicate_key_and_non_utf8() {
     ];
     let utf8_err =
         from_slice_without_duplicate_keys::<Item>(bad_utf8).expect_err("invalid UTF-8 must fail");
-    assert!(!utf8_err.to_string().is_empty());
+    assert_ne!(utf8_err.to_string(), "");
 }

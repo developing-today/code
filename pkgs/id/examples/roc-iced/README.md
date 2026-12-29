@@ -7,8 +7,11 @@ exports from [roc-web-wasm ABI v1](../roc-web-wasm/ABI.md) (`memory`,
 `web_abi_version`, `web_init`, `web_alloc`, `web_free`, `web_update`,
 `web_records`, `web_view`, and `web_out_len`) with 64 MiB memory, 500 million
 fuel per call group, 256 KiB input, and 1 MiB output caps (leaving
-`web_layout`, `web_wants`, `web_snapshot`, `web_restore`, `web_error_ptr`,
-and `web_error_len` unused). The Iced build selects Tiny Skia, leaving the
+`web_layout`, `web_wants` (governed by
+[`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+[`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)),
+`web_snapshot`, `web_restore`, `web_error_ptr`, and `web_error_len`
+unused). The Iced build selects Tiny Skia, leaving the
 egui, eframe and wgpu renderers disabled.
 No browser, server or terminal process is used by the window.
 
@@ -68,7 +71,12 @@ day. Duplicate button callbacks carry the old view revision and are ignored.
 Repeated view construction never mutates the guest. The test also checks
 hidden answers, bad imports and the shared library's semantic view output.
 
-This is the Iced experiment in [#22770](https://github.com/developing-today/code/issues/22770).
-Slint, committed IME text, assistive technology and timed measurements on
-physical devices remain separate work. Software display evidence covers
-the tested configuration only.
+This is the Iced experiment in [#22770](https://github.com/developing-today/code/issues/22770);
+the software-rendered Slint comparison slice lives alongside it in
+[`../roc-slint/README.md`](../roc-slint/README.md). Committed IME text,
+assistive technology and timed measurements on physical devices remain
+separate work. Software display evidence covers the tested configuration only.
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` (including this Iced comparison slice) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

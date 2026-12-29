@@ -1,3 +1,8 @@
+//! ABI.md drift audit (2026-12-28T18:22:20Z, base 4b6a3aad2b58, Refs #20792, Refs #20785):
+//! Pure Rust integration test suite exercising `pkgs/id/crates/id-caps/src/governance.rs`.
+//! Contains zero `extern "C"`, `#[no_mangle]`, `roc_fx_*`, or `#[repr(C)]` FFI symbols;
+//! no drift against `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_caps::governance::GovernanceScopes;

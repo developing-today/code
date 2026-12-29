@@ -10,8 +10,8 @@ fn auth_id_display_distinguishes_key_and_group_variants() {
     let group_id = AuthId::Group(group_hash);
 
     assert_ne!(key_id, group_id);
-    assert!(!key_id.to_string().is_empty());
-    assert!(!group_id.to_string().is_empty());
+    assert_ne!(key_id.to_string(), "");
+    assert_ne!(group_id.to_string(), "");
 }
 
 #[test]

@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "zzt",
+  "component": "clean-room-zzt-oop-adapter-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/asiekierka/reconstruction-of-zzt",
+  "revision": "ef32f440c07e5abe52b924e1ea6b0417f8f1ac6c",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room classic ZZT binary world parser, bounded ZZT-OOP interpreter, dual RGBA/text renderer (pkgs/id-explorer/platforms/adapters/zzt.mjs), and original world fixtures (pkgs/id-explorer/platforms/fixtures/zzt/). Uses asiekierka/reconstruction-of-zzt (MIT, noting upstream 'Copyright 1991 Epic MegaGames, used with permission') strictly as behavioral specification. Strictly excludes TOOLS/LZEXE.EXE, TOOLS/LZEXE.DOC, BUILD.BAT, and RES/DEMO.ZZT; zero DOS binaries or Epic demo assets are vendored or bundled.",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

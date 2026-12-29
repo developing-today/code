@@ -3,6 +3,8 @@
 ## completion record playthroughs read (`Record`), and the line commands every
 ## app shares (`Commands`, `Panel`). It implements the 8-function ABI v1
 ## program record and the 3-function `App.stdio_program` adapter.
+## ABI specs: `../../roc-world/ABI.md` (`plaza_*`, 16 exports), `../../roc-web-wasm/ABI.md`
+## (`web_*`, 14 exports), and `../../roc-stdio/platform.roc` (3-callback native stdio).
 import kit.Commands
 import kit.Panel
 import midway.Tape

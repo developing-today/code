@@ -218,7 +218,7 @@ export function createRhythmStudio(id, { send, audioPrefs } = {}) {
   let lastBeat = { beatInBar: 1, barIndex: 1, accented: true, time: 0 };
   let metroState = parseMetronomeState(null, "");
   let lastRhythmData = parseRhythmState(null, "");
-  let tapStartMs = null;
+  let tapStartMs = null, lastTapMs = null;
 
   const canvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
   if (canvas) {
@@ -239,7 +239,7 @@ export function createRhythmStudio(id, { send, audioPrefs } = {}) {
       const x = ((event.clientX - rect.left) / rect.width) * 480;
       const y = ((event.clientY - rect.top) / rect.height) * 288;
       if (id === "rhythm-lanes") {
-        const laneW = 84;
+        const { laneW } = highway();
         const left = (480 - laneW * 4) / 2;
         const idx = Math.floor((x - left) / laneW);
         if (idx >= 0 && idx < 4) send(LANE_KEYS[idx]);
@@ -249,9 +249,9 @@ export function createRhythmStudio(id, { send, audioPrefs } = {}) {
           toggleAudioLoop();
         } else {
           const nowMs = Math.round(performance.now());
-          if (tapStartMs === null || nowMs - tapStartMs > 3000) tapStartMs = nowMs;
+          if (tapStartMs === null || lastTapMs === null || nowMs - lastTapMs > 3000) tapStartMs = nowMs;
+          lastTapMs = nowMs;
           send("tap " + (nowMs - tapStartMs));
-          tapStartMs = nowMs;
         }
       }
     });
@@ -321,15 +321,21 @@ export function createRhythmStudio(id, { send, audioPrefs } = {}) {
     else startLoop();
   }
 
+  // A portrait phone has room for a taller highway: more warning per note.
+  const highway = () => {
+    const tall = typeof matchMedia === "function" && matchMedia("(max-width: 600px) and (orientation: portrait)").matches;
+    return tall ? { height: 520, laneW: 116 } : { height: 288, laneW: 84 };
+  };
+
   function drawRhythmLanes(ctx) {
+    const { height, laneW } = highway();
     ctx.fillStyle = INK;
-    ctx.fillRect(0, 0, 480, 288);
+    ctx.fillRect(0, 0, 480, height);
 
     const rows = Math.max(16, lastRhythmData.gridRows.length || 16);
-    const laneW = 84;
     const left = (480 - laneW * 4) / 2;
     const top = 34;
-    const laneH = 222;
+    const laneH = height - 66;
     const rowH = laneH / rows;
 
     // Header telemetry bar
@@ -473,7 +479,7 @@ export function createRhythmStudio(id, { send, audioPrefs } = {}) {
 
   function paintOnly() {
     if (!canvas) return null;
-    const ctx = prepareCanvas(canvas);
+    const ctx = prepareCanvas(canvas, 480, id === "rhythm-lanes" ? highway().height : 288);
     if (!ctx) return null;
     if (id === "rhythm-lanes") drawRhythmLanes(ctx);
     else if (id === "metronome-tap-tempo") drawMetronome(ctx);

@@ -70,6 +70,7 @@ export function reserve(catalog, actor, command, now = Date.now()) {
   check(usage.mine < 4 && usage.pending < 32, "Too many simultaneous uploads.", 429);
   check(usage.owned + size <= 128 * MiB && usage.total + size <= 2048 * MiB,
     "Package storage quota reached.", 409);
+  catalog.reservePublication(namespace, name, size, now);
   const upload = crypto.randomUUID();
   catalog.rows(`INSERT INTO package_objects(token, actor, namespace, name, size, phase, expires, metadata)
     VALUES (?, ?, ?, ?, ?, 'ready', ?, ?)`,
@@ -77,7 +78,7 @@ export function reserve(catalog, actor, command, now = Date.now()) {
   return { upload };
 }
 
-export async function putPackage(request, catalog, storage, actor, bucket) {
+export async function putPackage(request, catalog, storage, actor, bucket, initial) {
   const url = new URL(request.url);
   check(!actor.guest && (actor.apiToken === true || request.headers.get("origin") === url.origin) &&
     request.headers.get("content-type") === "application/octet-stream", "Expected a signed-in same-origin upload.", 403);
@@ -107,7 +108,14 @@ export async function putPackage(request, catalog, storage, actor, bucket) {
     }
     check(uploaded?.size === command.size, "Unexpected package size.", 422);
     // Recheck grants after the asynchronous transfer and before publication.
-    return storage.transactionSync(() => catalog.publish(actor, command, token));
+    // A private first release also reopens its exact admitted build
+    // and verifies the uploader session after R2 has consumed the body.
+    if (initial) await initial.recheck(token);
+    return storage.transactionSync(() => {
+      const result = catalog.publish(actor, command, token, Date.now(), initial?.draft, initial?.beforeCommit);
+      initial?.onPublished?.(result.id);
+      return result;
+    });
   } catch (error) {
     catalog.rows("UPDATE package_objects SET phase = 'trash' WHERE token = ? AND phase = 'writing'", token);
     throw error;

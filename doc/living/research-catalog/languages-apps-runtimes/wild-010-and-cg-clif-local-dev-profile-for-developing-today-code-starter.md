@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Benchmark an opt-in fast local dev profile for Rust workspaces in `developing-today/code`:
+
 1. Measure incremental `cargo nextest` rebuild times with `rust-lld` vs. `wild 0.10.0` (on ext4/tmpfs, explicitly warning against BTRFS `target/` mounts).
 2. Test nightly `rustc_codegen_cranelift` on core `id` and `fleet` crates while keeping Nix/release builds strictly on LLVM + `rust-lld` + ThinLTO.

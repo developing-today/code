@@ -100,9 +100,9 @@ function save() {
     if (broken || saveStorage().getItem(key)!==lastSave) throw new Error();
     lastSave=serialized();
     saveStorage().setItem(key,lastSave);
-    message.textContent="Saved in this browser.";
+    message.textContent="Cached locally; syncs to Cloudflare when signed in on Launchpad.";
   } catch {
-    message.textContent="Local save unavailable or changed in another tab. Save a file to keep this voyage.";
+    message.textContent="Local cache unavailable or changed in another tab. Save a file to keep this voyage.";
     $("report").textContent+=" Save a file to keep this voyage.";
   }
 }

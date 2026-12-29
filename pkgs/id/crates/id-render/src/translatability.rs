@@ -1389,10 +1389,7 @@ pub fn compare_platforms(
 /// Returns every [`PlatformFamily`] where `kind` has `target_grade`, in
 /// [`PlatformFamily::ALL`] order (empty if `kind` is unknown).
 #[must_use]
-pub fn platforms_with_grade(
-    kind: &str,
-    target_grade: FidelityGrade,
-) -> Vec<PlatformFamily> {
+pub fn platforms_with_grade(kind: &str, target_grade: FidelityGrade) -> Vec<PlatformFamily> {
     lookup(kind).map_or_else(Vec::new, |row| {
         row.cells
             .iter()
