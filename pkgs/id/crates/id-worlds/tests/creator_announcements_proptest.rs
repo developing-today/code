@@ -102,7 +102,7 @@ proptest! {
             &out1[0],
             EvaluationOutcome::FiredDeliveryPending { id: oid, late_by_ms, .. }
             if oid == &id && *late_by_ms == lateness_ms
-        ));
+        ), "expected EvaluationOutcome::FiredDeliveryPending");
         let entry = log.get(&id).unwrap();
         prop_assert_eq!(entry.state.is_late(), lateness_ms > ON_TIME_GRACE_MS);
 
@@ -111,7 +111,7 @@ proptest! {
             .evaluate(fire_ms.saturating_add(10), &worlds, &mut NoDelivery, None)
             .unwrap();
         prop_assert_eq!(out2.len(), 1);
-        prop_assert!(matches!(&out2[0], EvaluationOutcome::StillPending { id: oid, .. } if oid == &id));
+        prop_assert!(matches!(&out2[0], EvaluationOutcome::StillPending { id: oid, .. } if oid == &id), "expected EvaluationOutcome::StillPending");
 
         // Evaluation with AcceptingDelivery -> Delivered, then quiescent
         let mut delivery = AcceptingDelivery {
@@ -152,7 +152,7 @@ proptest! {
         // Cancel first, and verify double-cancel fails with NotScheduled
         log.cancel(&id_cancel, now_ms + 10, None).unwrap();
         let err = log.cancel(&id_cancel, now_ms + 20, None).unwrap_err();
-        prop_assert!(matches!(err, AnnouncementError::NotScheduled { .. }));
+        prop_assert!(matches!(err, AnnouncementError::NotScheduled { .. }), "expected AnnouncementError::NotScheduled");
 
         // Release world before due time -> second announcement is Skipped
         worlds.release(&world_id);
@@ -165,7 +165,7 @@ proptest! {
         prop_assert!(matches!(
             log.get(&id_skip).map(|e| &e.state),
             Some(AnnouncementState::Skipped { .. })
-        ));
+        ), "expected Some");
     }
 
     #[test]

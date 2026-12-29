@@ -123,7 +123,7 @@ proptest! {
         let candidate = build_bundle(&cand_name, v_cand, None, &cand_key)?;
 
         let result = check_line(&installed, candidate.manifest());
-        prop_assert!(matches!(result, Err(UpdateRefusal::WrongLine { .. })));
+        prop_assert!(matches!(result, Err(UpdateRefusal::WrongLine { .. })), "expected Err");
     }
 
     #[test]

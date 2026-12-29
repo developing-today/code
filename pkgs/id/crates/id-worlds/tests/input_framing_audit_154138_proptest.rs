@@ -244,15 +244,15 @@ proptest! {
 
         let mut esc_asm = InputAssembler::default();
         let esc_err = esc_asm.push(&[0x1b, 0x1b], now);
-        prop_assert!(matches!(esc_err, Err(AssemblyError::MalformedEscape { .. })));
+        prop_assert!(matches!(esc_err, Err(AssemblyError::MalformedEscape { .. })), "expected Err");
 
         let mut csi_asm = InputAssembler::default();
         let csi_err = csi_asm.push(&[0x1b, b'[', bad_csi_byte], now);
-        prop_assert!(matches!(csi_err, Err(AssemblyError::MalformedEscape { .. })));
+        prop_assert!(matches!(csi_err, Err(AssemblyError::MalformedEscape { .. })), "expected Err");
 
         let mut utf8_asm = InputAssembler::default();
         let utf8_err = utf8_asm.push(&[bad_utf8_lead], now);
-        prop_assert!(matches!(utf8_err, Err(AssemblyError::InvalidUtf8 { .. })));
+        prop_assert!(matches!(utf8_err, Err(AssemblyError::InvalidUtf8 { .. })), "expected Err");
     }
 }
 

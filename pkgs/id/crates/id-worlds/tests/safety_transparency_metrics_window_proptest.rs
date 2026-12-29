@@ -203,7 +203,7 @@ proptest! {
         prop_assert!(matches!(
             replay(wrong_world_bytes.as_slice(), &closures, &req, &OWNER_ONLY),
             Err(TransparencyError::WrongWorld { ref found }) if found == &world_b
-        ));
+        ), "expected the asserted condition to hold");
 
         // Unsupported version -> UnsupportedJournalVersion
         let bad_ver_bytes = encode_journal(&[JournalEntry::Created {
@@ -213,7 +213,7 @@ proptest! {
         prop_assert!(matches!(
             replay(bad_ver_bytes.as_slice(), &closures, &req, &OWNER_ONLY),
             Err(TransparencyError::UnsupportedJournalVersion { version }) if version == bad_version
-        ));
+        ), "expected the asserted condition to hold");
 
         // Duplicate header on line 2 -> Malformed { line: 2 }
         let dup_header = encode_journal(&[
@@ -229,7 +229,7 @@ proptest! {
         prop_assert!(matches!(
             replay(dup_header.as_slice(), &closures, &req, &OWNER_ONLY),
             Err(TransparencyError::Malformed { line: 2 })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Oversized line -> OversizedLine { line: 1 }
         let tiny_req = ViewRequest {
@@ -243,7 +243,7 @@ proptest! {
         prop_assert!(matches!(
             replay(dup_header.as_slice(), &closures, &tiny_req, &OWNER_ONLY),
             Err(TransparencyError::OversizedLine { line: 1 })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Torn trailing line preserves preceding entries and flags journal_torn_tail
         let mut torn = encode_journal(&[

@@ -135,7 +135,7 @@ proptest! {
                 &key,
             ),
             Err(ReportError::Malformed(_))
-        ));
+        ), "expected the asserted condition to hold");
 
         // Oversized world_id rejected.
         let long_world = "a".repeat(MAX_WORLD_ID_BYTES + 1);
@@ -150,7 +150,7 @@ proptest! {
                 &key,
             ),
             Err(ReportError::Malformed(_))
-        ));
+        ), "expected the asserted condition to hold");
 
         // Control char in detail rejected.
         let ctrl_detail = format!("ok{bad_ctrl}bad");
@@ -165,7 +165,7 @@ proptest! {
                 &key,
             ),
             Err(ReportError::Malformed(_))
-        ));
+        ), "expected the asserted condition to hold");
 
         // Oversized detail rejected.
         let long_detail = "x".repeat(MAX_DETAIL_BYTES + 1);
@@ -180,7 +180,7 @@ proptest! {
                 &key,
             ),
             Err(ReportError::Malformed(_))
-        ));
+        ), "expected the asserted condition to hold");
 
         // Non-hex ListedProgram content_hash rejected.
         prop_assert!(matches!(
@@ -194,7 +194,7 @@ proptest! {
                 &key,
             ),
             Err(ReportError::Malformed(_))
-        ));
+        ), "expected the asserted condition to hold");
     }
 
     #[test]

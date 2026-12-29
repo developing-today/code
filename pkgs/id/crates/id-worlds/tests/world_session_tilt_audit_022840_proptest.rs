@@ -38,7 +38,7 @@ proptest! {
         prop_assert_eq!(sample.z_rad_s().to_bits(), z.to_bits());
         prop_assert_eq!(sample.elapsed_since_activation_us(), elapsed_us);
         prop_assert_eq!(sample, sample);
-        prop_assert!(!format!("{sample:?}").is_empty());
+        prop_assert!(!format!("{sample:?}").is_empty(), "expected the asserted condition to hold");
     }
 
     /// Supplying `NaN`, `+inf`, or `-inf` on any axis (X, Y, or Z) always fails

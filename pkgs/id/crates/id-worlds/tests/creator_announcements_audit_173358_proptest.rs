@@ -115,7 +115,7 @@ proptest! {
         let empty_worlds = AuthorWorlds::new();
         prop_assert!(!empty_worlds.is_published(&AnnouncementSubject::World {
             world_id: world_id.clone(),
-        }));
+        }), "expected the asserted condition to hold");
 
         // Unpublished subject is refused without mutating the log.
         let unpub_err = log.schedule(
@@ -311,7 +311,7 @@ proptest! {
             return Err(TestCaseError::fail(format!("cancel failed: {err}")));
         }
         let double_cancel = log.cancel(&id_cancel, now_ms.saturating_add(2), None);
-        prop_assert!(matches!(double_cancel, Err(AnnouncementError::NotScheduled { .. })));
+        prop_assert!(matches!(double_cancel, Err(AnnouncementError::NotScheduled { .. })), "expected Err");
 
         // Evaluate after due time with subject unpublished: id_skip is skipped, id_cancel stays cancelled.
         let mut channel = RecordingDelivery::new();
@@ -324,6 +324,6 @@ proptest! {
 
         // Cancelling a skipped announcement is refused.
         let cancel_skipped = log.cancel(&id_skip, due_at_ms.saturating_add(20), None);
-        prop_assert!(matches!(cancel_skipped, Err(AnnouncementError::NotScheduled { .. })));
+        prop_assert!(matches!(cancel_skipped, Err(AnnouncementError::NotScheduled { .. })), "expected Err");
     }
 }

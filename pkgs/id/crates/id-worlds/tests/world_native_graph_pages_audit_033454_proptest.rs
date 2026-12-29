@@ -137,12 +137,12 @@ proptest! {
         prop_assert!(Snapshot::pin(&with_ctrl, Vec::new(), 4).is_err());
 
         prop_assert!(Snapshot::pin(&term, Vec::new(), 4).is_err());
-        prop_assert!(Snapshot::pin(&format!("unknown:{term}"), Vec::new(), 4).is_err());
+        prop_assert!(Snapshot::pin(&format!("unknown:{term}"), Vec::new(), 4).is_err(), "expected the asserted condition to hold");
         prop_assert!(Snapshot::pin("names:   ", Vec::new(), 4).is_err());
         prop_assert!(Snapshot::pin("links:not-a-cid", Vec::new(), 4).is_err());
         prop_assert!(
             Snapshot::pin(&format!("names:{term}"), vec!["not-a-cid".to_owned()], 4).is_err()
-        );
+        , "expected the asserted condition to hold");
     }
 
     /// Paginating a `Snapshot` through `Session` delivers every visible item in

@@ -127,7 +127,7 @@ proptest! {
             err,
             Err(RegistryError::ProvenanceViolation { ref offered, .. })
                 if offered == &b2.manifest().content_hash
-        ));
+        ), "expected Err");
         prop_assert_eq!(reg.len(), 1);
 
         // Identical duplicates yield zero conflicts; distinct hashes yield one.

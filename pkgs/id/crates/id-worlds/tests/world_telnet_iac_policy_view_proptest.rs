@@ -152,7 +152,7 @@ proptest! {
 
         let nvt = format_telnet_view(&styled, true);
         prop_assert!(!nvt.contains('\x1b'));
-        prop_assert!(!nvt.contains('\u{009b}'));
+        prop_assert!(!nvt.contains('\u{009b}'), "expected the asserted condition to hold");
         if !nvt.is_empty() {
             prop_assert!(nvt.ends_with("\r\n"));
         }

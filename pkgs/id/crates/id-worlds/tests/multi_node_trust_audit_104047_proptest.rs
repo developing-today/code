@@ -117,14 +117,14 @@ proptest! {
         prop_assert!(matches!(
             store.verify_attestation(&att, too_early_now),
             Err(CrossHostTrustError::IssuedInFuture { .. })
-        ));
+        ), "expected too_early_now");
         prop_assert_eq!(store.highest_epoch(&host_key, &world_id), None);
 
         // Expired at exact expires_at_ms fails closed.
         prop_assert!(matches!(
             store.verify_attestation(&att, att.expires_at_ms()),
             Err(CrossHostTrustError::Expired { .. })
-        ));
+        ), "expected att");
         prop_assert_eq!(store.highest_epoch(&host_key, &world_id), None);
 
         // Valid attestation advances epoch watermark.
@@ -151,7 +151,7 @@ proptest! {
             store.verify_attestation(&att, issued_at_ms),
             Err(CrossHostTrustError::EpochRegression { observed, min_expected, .. })
                 if observed == epoch && min_expected == higher_epoch
-        ));
+        ), "expected issued_at_ms");
         prop_assert_eq!(store.highest_epoch(&host_key, &world_id), Some(higher_epoch));
     }
 
@@ -213,7 +213,7 @@ proptest! {
         prop_assert!(matches!(
             store.verify_cross_world_frame(&frame1, false, CarrierKind::Https, &route_policy, now_ms),
             Err(CrossHostTrustError::CrossWorldWriteForbidden { .. })
-        ));
+        ), "expected false");
         prop_assert_eq!(store.highest_epoch(&host_key, &source_world), None);
 
         // Valid frame commits epoch and nonce atomically.
@@ -255,7 +255,7 @@ proptest! {
             store.verify_cross_world_frame(&replay_frame, true, CarrierKind::IrohQuic, &route_policy, now_ms),
             Err(CrossHostTrustError::ReplayNonce { nonce, last_seen })
                 if nonce == nonce1 && last_seen == nonce1
-        ));
+        ), "expected true");
         prop_assert_eq!(store.highest_epoch(&host_key, &source_world), Some(1));
 
         // Strictly greater nonce succeeds and advances both watermarks.

@@ -161,7 +161,7 @@ proptest! {
         if is_author_scope {
             prop_assert_eq!(other, MemoLookup::Miss);
         } else {
-            prop_assert!(matches!(other, MemoLookup::Hit { .. }));
+            prop_assert!(matches!(other, MemoLookup::Hit { .. }), "expected MemoLookup::Hit");
         }
     }
 

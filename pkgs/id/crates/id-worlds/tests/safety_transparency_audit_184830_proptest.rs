@@ -112,7 +112,7 @@ proptest! {
             limits: ViewLimits::default(),
         };
         let foreign = replay(Cursor::new(&header_only), &closures, &foreign_req, &authority);
-        prop_assert!(matches!(foreign, Err(TransparencyError::WrongWorld { .. })));
+        prop_assert!(matches!(foreign, Err(TransparencyError::WrongWorld { .. })), "expected Err");
 
         // Authorized reader on valid header yields empty clean view with schema version 1.
         let ok_req = ViewRequest {
@@ -163,7 +163,7 @@ proptest! {
             limits: ViewLimits::default(),
         };
         let malformed_res = replay(Cursor::new(&malformed), &closures, &req_default, &authority);
-        prop_assert!(matches!(malformed_res, Err(TransparencyError::Malformed { line: 2 })));
+        prop_assert!(matches!(malformed_res, Err(TransparencyError::Malformed { line: 2 })), "expected Err");
 
         // Line exceeding max_line_bytes fails closed with LineTooLong.
         let mut oversized = header;
@@ -178,6 +178,6 @@ proptest! {
             },
         };
         let too_long = replay(Cursor::new(&oversized), &closures, &req_tight, &authority);
-        prop_assert!(matches!(too_long, Err(TransparencyError::LineTooLong { .. })));
+        prop_assert!(matches!(too_long, Err(TransparencyError::LineTooLong { .. })), "expected Err");
     }
 }

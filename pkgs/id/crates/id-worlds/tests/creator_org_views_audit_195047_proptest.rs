@@ -175,6 +175,6 @@ proptest! {
         prop_assert!(matches!(
             view.index.source,
             IndexSource::Rebuilt { reason: "missing", .. }
-        ));
+        ), "expected IndexSource::Rebuilt");
     }
 }

@@ -144,8 +144,8 @@ proptest! {
             if idx == 0 {
                 let expected_verb = if place { "a=T" } else { "a=t" };
                 prop_assert!(keys.starts_with(expected_verb));
-                prop_assert!(keys.contains(&format!("f=32,t=d,s={width},v={height}")));
-                prop_assert!(keys.contains(&format!("i={image_id}")));
+                prop_assert!(keys.contains(&format!("f=32,t=d,s={width},v={height}")), "expected the asserted condition to hold");
+                prop_assert!(keys.contains(&format!("i={image_id}")), "expected the asserted condition to hold");
                 prop_assert_eq!(keys.contains("o=z"), compress);
             }
             if idx < last_idx {
@@ -184,7 +184,7 @@ proptest! {
             },
             Action::Store,
         );
-        prop_assert!(matches!(mismatch, Err(KittyGraphicsError::SizeMismatch { .. })));
+        prop_assert!(matches!(mismatch, Err(KittyGraphicsError::SizeMismatch { .. })), "expected Err");
     }
 
     #[test]
@@ -266,7 +266,7 @@ proptest! {
         };
 
         let placed = encode_placement(image_id, placement);
-        prop_assert!(placed.starts_with(&format!("\x1b_Ga=p,i={image_id}")));
+        prop_assert!(placed.starts_with(&format!("\x1b_Ga=p,i={image_id}")), "expected the asserted condition to hold");
         prop_assert!(placed.ends_with(",q=2\x1b\\"));
         prop_assert_eq!(placed.contains(",p="), placement.placement_id.is_some());
         prop_assert_eq!(placed.contains(",c="), placement.columns.is_some());

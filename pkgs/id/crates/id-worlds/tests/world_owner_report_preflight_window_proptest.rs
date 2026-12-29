@@ -145,7 +145,7 @@ proptest! {
         prop_assert!(matches!(
             wrong_res,
             Err(OwnerReportError::WrongWorld { ref found }) if found == &other_id
-        ));
+        ), "expected Err");
 
         let bad_version = MAX_JOURNAL_VERSION.saturating_add(extra_ver);
         let bad_ver_header = created_header_line(&expected_id, bad_version);
@@ -153,7 +153,7 @@ proptest! {
         prop_assert!(matches!(
             ver_res,
             Err(OwnerReportError::UnsupportedJournalVersion { version }) if version == bad_version
-        ));
+        ), "expected Err");
     }
 
     #[test]

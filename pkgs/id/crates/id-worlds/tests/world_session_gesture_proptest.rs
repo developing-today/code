@@ -76,7 +76,7 @@ proptest! {
         });
 
         // Same-cell move emits nothing.
-        prop_assert!(gestures.handle(TouchInput::Move { pointer_id, x: x1, y: y1 }).is_empty());
+        prop_assert!(gestures.handle(TouchInput::Move { pointer_id, x: x1, y: y1 }).is_empty(), "expected the asserted condition to hold");
 
         // Move to a distinct cell emits drag_move.
         let move_out = gestures.handle(TouchInput::Move { pointer_id, x: x2, y: y2 });
@@ -243,7 +243,7 @@ proptest! {
                     at_ms: down_ms - 1,
                 })
                 .is_empty()
-        );
+        , "expected the asserted condition to hold");
         // Non-active pointer Move/Up/Cancel are ignored.
         prop_assert!(
             gestures
@@ -253,7 +253,7 @@ proptest! {
                     y,
                 })
                 .is_empty()
-        );
+        , "expected the asserted condition to hold");
         prop_assert!(
             gestures
                 .handle(TouchInput::Up {
@@ -263,8 +263,8 @@ proptest! {
                     at_ms: down_ms + 50,
                 })
                 .is_empty()
-        );
-        prop_assert!(gestures.handle(TouchInput::Cancel { pointer_id: p2 }).is_empty());
+        , "expected the asserted condition to hold");
+        prop_assert!(gestures.handle(TouchInput::Cancel { pointer_id: p2 }).is_empty(), "expected the asserted condition to hold");
 
         // Matching Cancel ends the active press cleanly.
         let cancel = gestures.handle(TouchInput::Cancel { pointer_id: p1 });

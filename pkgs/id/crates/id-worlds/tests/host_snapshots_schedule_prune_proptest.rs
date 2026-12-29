@@ -215,8 +215,8 @@ proptest! {
             return Err(TestCaseError::fail("valid duration must parse"));
         };
         prop_assert_eq!(parsed, value.saturating_mul(scale));
-        prop_assert!(parse_duration_secs(&format!("{value}w")).is_err());
-        prop_assert!(parse_duration_secs(&format!("{}d", u64::MAX)).is_err());
+        prop_assert!(parse_duration_secs(&format!("{value}w")).is_err(), "expected the asserted condition to hold");
+        prop_assert!(parse_duration_secs(&format!("{}d", u64::MAX)).is_err(), "expected the asserted condition to hold");
 
         let u1 = SnapshotUsage { sets: 1, bytes: bytes_a };
         let u2 = SnapshotUsage { sets: 2, bytes: bytes_b };

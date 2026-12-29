@@ -192,7 +192,7 @@ proptest! {
         if expected_world != actual_world {
             let bytes = encode_journal(&[header(&actual_world)]);
             let err = replay(bytes.as_slice(), &closures, &req, &StaticAuth(true)).unwrap_err();
-            prop_assert!(matches!(err, TransparencyError::WrongWorld { found } if found == actual_world));
+            prop_assert!(matches!(err, TransparencyError::WrongWorld { found } if found == actual_world), "expected TransparencyError::WrongWorld");
         }
 
         // Version 0 -> UnsupportedJournalVersion
@@ -203,7 +203,7 @@ proptest! {
         prop_assert!(matches!(
             replay(v0.as_slice(), &closures, &req, &StaticAuth(true)),
             Err(TransparencyError::UnsupportedJournalVersion { version: 0 })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Version > MAX_JOURNAL_VERSION -> UnsupportedJournalVersion
         let future_ver = MAX_JOURNAL_VERSION.saturating_add(extra_version);
@@ -214,14 +214,14 @@ proptest! {
         prop_assert!(matches!(
             replay(vf.as_slice(), &closures, &req, &StaticAuth(true)),
             Err(TransparencyError::UnsupportedJournalVersion { version }) if version == future_ver
-        ));
+        ), "expected the asserted condition to hold");
 
         // Duplicate header on line 2 -> Malformed { line: 2 }
         let dup = encode_journal(&[header(&expected_world), header(&expected_world)]);
         prop_assert!(matches!(
             replay(dup.as_slice(), &closures, &req, &StaticAuth(true)),
             Err(TransparencyError::Malformed { line: 2 })
-        ));
+        ), "expected the asserted condition to hold");
     }
 
     #[test]
@@ -264,6 +264,6 @@ proptest! {
         prop_assert!(matches!(
             replay(bytes.as_slice(), &ClosureLog::new(), &tight_req, &StaticAuth(true)),
             Err(TransparencyError::OversizedLine { line: 1 })
-        ));
+        ), "expected the asserted condition to hold");
     }
 }

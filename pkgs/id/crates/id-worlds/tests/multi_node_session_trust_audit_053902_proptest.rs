@@ -140,7 +140,7 @@ proptest! {
         prop_assert!(matches!(
             store.verify_attestation(&over_ttl, now_ms),
             Err(CrossHostTrustError::InvalidTtl { .. })
-        ));
+        ), "expected now_ms");
 
         // Future issuance beyond max_clock_skew_ms fails closed.
         let future_att = HostAttestation::sign(
@@ -156,13 +156,13 @@ proptest! {
         prop_assert!(matches!(
             store.verify_attestation(&future_att, now_ms),
             Err(CrossHostTrustError::IssuedInFuture { .. })
-        ));
+        ), "expected now_ms");
 
         // Expired at now_ms == expires_at_ms fails closed.
         prop_assert!(matches!(
             store.verify_attestation(&valid_att, valid_att.expires_at_ms()),
             Err(CrossHostTrustError::Expired { .. })
-        ));
+        ), "expected valid_att");
 
         // Accepting valid_att advances highest_epoch.
         prop_assert!(store.verify_attestation(&valid_att, now_ms).is_ok());
@@ -187,7 +187,7 @@ proptest! {
         prop_assert!(matches!(
             store.verify_attestation(&valid_att, now_ms),
             Err(CrossHostTrustError::EpochRegression { .. })
-        ));
+        ), "expected now_ms");
         prop_assert_eq!(
             store.highest_epoch(&host_key, &world_id),
             Some(base_epoch + delta)
@@ -251,7 +251,7 @@ proptest! {
                 now_ms,
             ),
             Err(CrossHostTrustError::ReplayNonce { nonce: 1, last_seen: 1 })
-        ));
+        ), "expected true");
         prop_assert_eq!(store.highest_epoch(&host_key, &source_world), Some(1));
         prop_assert_eq!(store.last_nonce(&host_key, &source_world, &target_world), Some(1));
 
@@ -268,7 +268,7 @@ proptest! {
                 now_ms,
             ),
             Err(CrossHostTrustError::CrossWorldWriteForbidden { .. })
-        ));
+        ), "expected false");
         prop_assert_eq!(store.highest_epoch(&host_key, &source_world), Some(1));
         prop_assert_eq!(store.last_nonce(&host_key, &source_world, &target_world), Some(1));
 
@@ -305,7 +305,7 @@ proptest! {
                 now_ms,
             ),
             Err(CrossHostTrustError::SameWorldCrossFrame { .. })
-        ));
+        ), "expected true");
         prop_assert_eq!(store.highest_epoch(&host_key, &source_world), Some(1));
     }
 

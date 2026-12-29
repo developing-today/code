@@ -219,7 +219,7 @@ proptest! {
         );
 
         prop_assert!(Arc::ptr_eq(opener.host(), &host));
-        prop_assert!(format!("{opener:?}").contains("HostedOpener"));
+        prop_assert!(format!("{opener:?}").contains("HostedOpener"), "expected the asserted condition to hold");
 
         opener.closed(&admitted);
         opener.closed(&unknown);

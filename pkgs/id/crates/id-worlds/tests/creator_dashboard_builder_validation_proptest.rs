@@ -140,7 +140,7 @@ proptest! {
             wrong_res,
             Err(DashboardError::WrongWorld { ref world_id, ref found })
                 if world_id == &expected_id && found == &other_id
-        ));
+        ), "expected Err");
 
         let bad_version = MAX_JOURNAL_VERSION.saturating_add(extra_ver);
         let bad_ver_line = created_header_line(&expected_id, bad_version);
@@ -153,7 +153,7 @@ proptest! {
             ver_res,
             Err(DashboardError::UnsupportedJournalVersion { ref world_id, version })
                 if world_id == &expected_id && version == bad_version
-        ));
+        ), "expected Err");
 
         let dashboard = builder.finish(None);
         prop_assert!(dashboard.worlds.is_empty());
