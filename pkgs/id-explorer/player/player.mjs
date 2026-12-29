@@ -436,7 +436,15 @@ const drawClub = game?.family ? clubBoard(id,sendKeys) : null;
 const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true, guided = true;
 const dockyardModes = new Map([["solo", "Solo"], ["launch", "Launch"]]);
-const pad = id === "dockyard-dash" ? {
+const orchardActions = {
+  a:"left", w:"up", s:"down", d:"right", x:"pane-x", z:"pane-z", p:"pair", h:"hint",
+};
+const pad = id === "glass-orchard" ? {
+  ...game,
+  hint: "Move the cursor with arrows or WASD. Place a pane with X or Z. Each hint raises the grade bar by 2. Concede forfeits the match.",
+  keys: [...game.keys.slice(0,4), ["x","Place →"], ["z","Place ↓"], ["p","Pair"], ["cpu","CPU"],
+    ["h","Hint"], ["concede","Concede"], ["next","Next"]],
+} : id === "dockyard-dash" ? {
   ...game,
   hint: "Solo races the CPU. Launch starts two-player. A uses WASD and X, B uses IJKL and M.",
   keys: [...game.keys, ...dockyardModes],
@@ -1325,6 +1333,16 @@ function syncWindowTaxLevel(view) {
   if (level) level.disabled = !view.includes("V level before play");
 }
 
+function syncOrchardControls(view) {
+  const available = new Set(view.match(/^Buttons: (.+)$/m)?.[1].split(" | "));
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    button.hidden = !available.has(orchardActions[key] ?? key);
+    if (key === "x") button.textContent = view.includes("x down-right") ? "Place ↘" : "Place →";
+    if (key === "z") button.textContent = view.includes("z down-left") ? "Place ↙" : "Place ↓";
+  }
+}
+
 function syncDockyardControls(view) {
   // Follow the guest after a reset, rematch or restored race.
   const choosing = view.includes("[solo]");
@@ -1621,6 +1639,7 @@ function controls(kind) {
   }
   $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
   if (id === "dockyard-dash") syncDockyardControls(viewText);
+  if (id === "glass-orchard") syncOrchardControls(viewText);
   pilot?.mount();
   quakeTerminal?.destroy(); quakeTerminal = undefined;
   document.body.classList.toggle("deck-top", deckPosition(localStorage.getItem(DECK_POSITION_KEY)) === "top");
@@ -2102,7 +2121,7 @@ function input(text,repeating=false,computerSeat) {
     if (game) {
       const key = id === "dockyard-dash" && dockyardModes.has(text) ? text
         : id === "crank-castle" && Object.hasOwn(castleActions,text) ? text
-        : id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
+        : id==="glass-orchard" && (text === "cpu" || text === "concede" || /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text))
         ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
             ? text : id==="cave-copter" && (text==="thrust-on" || text==="thrust-off") ? text : gameKey(text);
@@ -2651,6 +2670,7 @@ function paint(preserve = false, steering = false) {
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
   if (id === "dockyard-dash") syncDockyardControls(view);
+  if (id === "glass-orchard") syncOrchardControls(view);
   if (id === "crank-castle") syncCastleControls(view);
   if (id==="domino-docks") syncDominoHint(view);
   syncDeclaredDeck(view);
