@@ -22,7 +22,12 @@ const SCOPE_OTHER: &str = "scope-beta";
 const DOMAIN_OK: &str = "tenant-one";
 const DOMAIN_OTHER: &str = "tenant-two";
 
-fn make_policy(class: PeerClass, ops: &[Operation], valid_from: Option<u64>, expires_at: Option<u64>) -> PeerPolicy {
+fn make_policy(
+    class: PeerClass,
+    ops: &[Operation],
+    valid_from: Option<u64>,
+    expires_at: Option<u64>,
+) -> PeerPolicy {
     PeerPolicy {
         peer_id: "peer-1".to_owned(),
         class,
@@ -69,14 +74,16 @@ fn arb_record_with_id(id: String) -> impl Strategy<Value = ScopedRecord> {
         prop::option::of(prop_oneof![Just("dig-a"), Just("dig-b"), Just("dig-c")]),
     )
         .prop_map(
-            move |(scope, trust_domain, authorized, admitted_at, expires_at, digest)| ScopedRecord {
-                record_id: id.clone(),
-                scope: scope.to_owned(),
-                trust_domain: trust_domain.to_owned(),
-                authorized,
-                admitted_at,
-                expires_at,
-                digest: digest.map(str::to_owned),
+            move |(scope, trust_domain, authorized, admitted_at, expires_at, digest)| {
+                ScopedRecord {
+                    record_id: id.clone(),
+                    scope: scope.to_owned(),
+                    trust_domain: trust_domain.to_owned(),
+                    authorized,
+                    admitted_at,
+                    expires_at,
+                    digest: digest.map(str::to_owned),
+                }
             },
         )
 }

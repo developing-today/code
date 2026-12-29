@@ -3,9 +3,7 @@
 //!
 //! Refs #20785.
 
-use id_worlds::release_preflight::{
-    UnverifiedRelease, VerifiedRelease, verify_active_release,
-};
+use id_worlds::release_preflight::{UnverifiedRelease, VerifiedRelease, verify_active_release};
 use proptest::prelude::*;
 
 proptest! {
