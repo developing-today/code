@@ -180,7 +180,8 @@ fn select_freshest_priority_clock_skew_and_degraded_fallback_table() {
         None,
     )];
     let rival_signed = rival.sign(&key);
-    let Some(sel3) = select_freshest(&[fresh_skew_ok, rival_signed], &pinned, now) else {
+    let candidates3 = [fresh_skew_ok, rival_signed];
+    let Some(sel3) = select_freshest(&candidates3, &pinned, now) else {
         panic!("expected tie selection");
     };
     assert!(!sel3.degraded);
