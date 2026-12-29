@@ -300,7 +300,7 @@
       "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
       "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
-      "lastDeployedCommit": "74d129f3cb40b9e88318c679773331e59c33cfa0"
+      "lastDeployedCommit": "6e4632543c56f2f2b57b5dc4f3808f8e8775ead7"
     },
     {
       "name": "fleet-git-rehost",
