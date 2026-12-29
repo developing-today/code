@@ -139,6 +139,30 @@ and relationship values are checked again before delivery. Retry the
 entire lookup after a stale result. A pinned or historical ranking must
 use independently captured observations through the regular resolver.
 
+## Optional delegation signals for live sessions
+
+A private host can supply a synchronous
+`trust.personalizeDelegate(reader, scope, owner, delegate)` in addition
+to the owner permission. Return true only for an authorized reader and
+publication, including its kind and signature. Scope includes the query
+name, signed path, namespace and home, era, binding, target and policy.
+Use the same pinned `key(actor)` and `ceiling(actor)` checks as the
+private namespace catalog. Neither the query nor a weight grants access.
+
+`delegated` applies only to the admitted binding signed by a delegate.
+Each grant must still be active in the current era. Its prefix must
+cover both the signed path and the queried alias. A manager's grant and
+each narrower grant must pass the same scope rules as publication.
+Expiration, revocation or a changed issuer key removes the credit.
+Historical bindings remain readable under their existing policy.
+
+`delegateFriend` adds weight for an accepted pair between the reader
+and that publication's delegate. No other person's contact list is read.
+A pending invitation or a follow is insufficient. This does not transfer
+ownership or the owner's relationship signals to a delegate. Without
+permission both delegation inputs stay unknown. The checks run again
+before delivery and no delegate ID or grant history enters the answer.
+
 ## Optional Atlas trust for live sessions
 
 A private host can set `trust.atlas = atlasRanking({ env, permitted, publication })`

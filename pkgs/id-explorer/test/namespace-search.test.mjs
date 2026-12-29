@@ -493,6 +493,88 @@ test("delegation never lends ownership weight, and an in-flight transfer require
   assert.equal((await lookup(bob)).winner.score, 8000);
 });
 
+async function delegatedSession(t) {
+  const f = await directory(t);
+  const { authority, primary, keys, delegates, clock, put, index, names, lookup, weights } = f;
+  const era = (await authority.primary(alice)).proof.id;
+  const issue = async (actor, data) => delegates.commit(await signNamespaceAction(keys.get(actor), {
+    schema: "id.namespace.action/v1", namespace: primary, era, owner: alice, actor, grant: null,
+    nonce: crypto.randomUUID(), at: clock.now, ...data,
+  }));
+  const window = { namespace: primary, start: clock.now, end: clock.now + 2000 };
+  const manager = await issue(alice, { operation: "grant",
+    area: { ...window, prefix: "math", recipient: operator, role: "manage-delegates" } });
+  const grant = await issue(operator, { operation: "grant", grant: manager.id,
+    area: { ...window, prefix: "math/fn", recipient: bob, role: "publish" } });
+  const path = "math/fn/add", target = put("delegated text");
+  const { id: binding } = await issue(bob, { operation: "publish", grant: grant.id, path, version: "", target });
+  index.push({ namespace: primary, path, binding });
+  names.set(binding, path);
+  Object.assign(weights.values, { delegated: 3, delegateFriend: 4 });
+  const permission = (reader, scope, owner, actor) => reader === operator && owner === alice && actor === bob &&
+    scope.namespace === primary && scope.binding === binding && scope.era === era && scope.path === path &&
+    scope.target === target && scope.kind === "text" && scope.signature === null;
+  const ranked = () => lookup(operator, { name: names.get(binding), kind: "text" });
+  const score = async () => (await ranked()).winner.score;
+  return { ...f, permission, manager, grant, binding, path, issue, ranked, score, end: window.end };
+}
+
+test("live delegated weight and the reader's accepted pair apply only to the admitted signed path", async t => {
+  const { trust, score, ranked, manager, grant, act, permission, names, binding, path, primary, lookup } =
+    await delegatedSession(t);
+  assert.equal(await score(), 0, "owner personalization does not opt in the delegate");
+  trust.personalizeDelegate = permission;
+  assert.equal(await score(), 3000);
+  await act(operator, bob, "follow");
+  const { ticket } = (await act(operator, bob, "invite")).pair;
+  assert.equal(await score(), 3000, "neither a bookmark nor a pending invitation is a friendship");
+  await act(bob, operator, "accept", { ticket });
+  const answer = await ranked();
+  assert.equal(answer.winner.score, 7000);
+  const points = key => answer.winner.contributions.find(item => item.signal === key).points;
+  assert.deepEqual(["delegated", "delegateFriend", "own", "friend", "contact"].map(points), [3000, 4000, 0, 0, 0]);
+  for (const secret of [alice, bob, operator, manager.id, grant.id, ticket])
+    assert.ok(!JSON.stringify(answer).includes(secret));
+  names.set(binding, "math/fn/sub");
+  assert.equal(await score(), 7000);
+  names.set(binding, "math/fns/add");
+  assert.equal(await score(), 0, "an indexed alias cannot widen the grant");
+  names.set(binding, path);
+  await act(operator, bob, "block");
+  assert.equal(await score(), 3000);
+  trust.personalizeDelegate = () => assert.fail("explicit and kind-mismatched requests never consult delegates");
+  assert.equal((await lookup(operator, { name: path, namespace: primary })).trace.via, "explicit");
+  assert.equal((await lookup(operator, { name: path, kind: "data" })).winner, null);
+});
+
+test("manager key changes and ancestor revocation remove credit without erasing a committed binding", async t => {
+  const { trust, score, permission, manager, issue, pins } = await delegatedSession(t);
+  trust.personalizeDelegate = permission;
+  const prior = pins.get(operator);
+  pins.set(operator, pins.get(bob));
+  assert.equal(await score(), 0);
+  pins.set(operator, prior);
+  assert.equal(await score(), 3000);
+  await issue(alice, { operation: "revoke", target: manager.id });
+  assert.equal(await score(), 0);
+});
+
+test("a changing delegation permission, pair or grant expiry cancels a live score", async t => {
+  const { trust, ranked, permission, clock, end, weights, act, authority, score } = await delegatedSession(t);
+  const { ticket } = (await act(operator, bob, "invite")).pair;
+  await act(bob, operator, "accept", { ticket });
+  trust.personalizeDelegate = permission;
+  weights.values.probe = 0;
+  trust.extensions = { probe() { trust.personalizeDelegate = () => false; return 0; } };
+  await assert.rejects(ranked(), { code: "stale" });
+  trust.personalizeDelegate = permission;
+  trust.extensions.probe = () => { authority.sql("DELETE FROM social_pairs WHERE ticket=?", ticket); return 0; };
+  await assert.rejects(ranked(), { code: "stale" });
+  trust.extensions.probe = () => { clock.now = end; return 0; };
+  await assert.rejects(ranked(), { code: "stale" });
+  assert.equal(await score(), 0);
+});
+
 async function scopedAtlas(t) {
   const f = await directory(t);
   const { trust, weights, put, authority, keys, delegates, index, names } = f;
