@@ -47,6 +47,11 @@ class IdNavAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("name=mcpx.id-nav-service-token", workflow)
         self.assertIn("audience=fleet-secrets-turso-admin", workflow)
         self.assertIn("refusing to release an id-nav version", workflow)
+        # A one-name lookup answers in the door's single-entry shape
+        # ({name, found, value}); the extraction must read that shape
+        # as well as the entries list, or a granted, found token still
+        # extracts as empty (the first bootstrap runs' failure).
+        self.assertIn("elif .found == true", workflow)
 
     def test_bootstrap_is_explicit_and_first_deploy_only(self):
         workflow = WORKFLOW.read_text()
