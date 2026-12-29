@@ -27,7 +27,7 @@ function textFile(text) {
   return { file, bytes: [...bytes], id: descriptor(file) };
 }
 const quotes = [1, 2].map(i => textFile("Today " + i));
-const edits = ["Edited local line", "Another local line"].map(textFile);
+const edits = ["Edited local line", "Another local line\nToday 2"].map(textFile);
 
 async function fixture(t, federationConfig = null) {
   const contents = await readFile(wasm);
@@ -612,7 +612,7 @@ async function browserProof(runtime, owner, remote, advance, handle, visitor) {
     await page.context().addCookies([{ name: owner.cookie.slice(0, split),
       value: owner.cookie.slice(split + 1), url: origin, secure: true, httpOnly: true }]);
     const calls = [];
-    let switchReader = false, deniedStatus;
+    let switchReader = false, interruptSearch = false, deniedStatus;
     await page.route("**/*", async route => {
       const request = route.request();
       if (request.url() === origin + "/")
@@ -626,7 +626,8 @@ async function browserProof(runtime, owner, remote, advance, handle, visitor) {
       const input = request.postDataJSON();
       calls.push(input);
       // A new session cannot read a view opened by the previous reader.
-      const switched = switchReader && input.method === "read" && input.id === handle.target;
+      const switched = (switchReader || (interruptSearch && calls.at(-2)?.id === edits[1].id)) &&
+        input.method === "read" && input.id === handle.target;
       const response = await runtime.dispatchFetch(request.url(), {
         method: request.method(), body: request.postData(), headers: {
           cookie: switched ? visitor.cookie : headers.cookie, origin: headers.origin, "content-type": headers["content-type"],
@@ -644,9 +645,31 @@ async function browserProof(runtime, owner, remote, advance, handle, visitor) {
     await page.getByLabel("Kind (optional)").fill("text");
     await button("Open revision").click();
     await text("Today 2");
+    const similarId = edits[1].id.split(".")[1].slice(0, 10);
+    const scan = [handle.target, ...edits.map(row => row.id), handle.target];
+    calls.length = 0;
+    await button("Find similar").click();
+    await text("66.67% shared · " + similarId);
+    assert.deepEqual(calls.map(row => row.id), scan);
+    assert.ok(calls.every(row => row.method === "read" && row.view === calls[0].view));
+    await button("Compare result " + similarId).click();
+    await text("66.67% shared lines");
+    assert.equal(await button("Publish merge").count(), 0);
+    // Change the authenticated reader only on the final source read.
+    calls.length = 0;
+    interruptSearch = true;
+    await button("Find similar").click();
+    await text("Revision unavailable. Check the name and your access, then reopen it.");
+    assert.deepEqual(calls.map(row => row.id), scan);
+    assert.equal(deniedStatus, 403);
+    assert.equal(await page.locator(".gf").count(), 0);
+    interruptSearch = false;
+    deniedStatus = undefined;
+    await button("Open revision").click();
+    await text("Today 2");
     await button("Compare siblings").click();
     await text("Edited local line");
-    await text("Another local line");
+    await text("Another local line Today 2");
     assert.equal(await button("Publish merge").count(), 0);
     const short = edits[0].id.split(".")[1].slice(0, 10);
     await button("Open " + short).click();
@@ -676,6 +699,7 @@ async function browserProof(runtime, owner, remote, advance, handle, visitor) {
     calls.length = 0;
     await button("Compare pin with current").click();
     await text("Revision comparison");
+    await text("0% shared lines");
     assert.equal(await page.locator(".gf-remove").textContent(), "− 1  Today 2 · EOF");
     assert.equal(await page.locator(".gf-add").textContent(), "+ 1  Today 1 · EOF");
     const lookup = { method: "open", reference: "delta", query: { name: "today", kind: "text" } };
@@ -710,7 +734,7 @@ async function browserProof(runtime, owner, remote, advance, handle, visitor) {
     assert.equal(await page.getByText("Today 1", { exact: true }).count(), 0);
     assert.equal(await button("Open current binding").count(), 0);
     assert.equal(await page.getByText("Pinned binding", { exact: true }).count(), 0);
-    console.log("PASS Chromium revision lookup, siblings, pin comparison, changed reader, live rebind, qualified home and logout");
+    console.log("PASS Chromium revision lookup, scoped similarity, siblings, pin comparison, changed reader, live rebind, qualified home and logout");
     return moved;
   } finally { await browser.close(); }
 }

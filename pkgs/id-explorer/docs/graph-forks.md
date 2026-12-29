@@ -157,6 +157,14 @@ view. A historical pin still requires current access. Restart, expiration
 or lost authorization requires reopening. The browser clears stale content
 on refusal, abort or local timeout. A five-minute view is not a grant.
 
+**Find similar** checks up to six distinct visible neighbors in order
+of parents, children and explicit related posts. It reads each through
+the same private view, checking the source and selected edges before
+and after the scan. It never enumerates the catalog. The percentage
+counts each shared line twice and divides by the combined line count,
+including line endings in the comparison. Binary, document and
+incompatible revisions stay unscored. Overlap cannot establish ancestry.
+
 This surface supports reading, comparing and navigating signed branches
 and related posts. It cannot sign or publish. It accepts up to 8 KiB per
 request, 32 incident edges and 8 MiB of files per branch inspection,
