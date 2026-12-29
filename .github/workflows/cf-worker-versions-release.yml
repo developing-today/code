@@ -254,7 +254,7 @@ jobs:
               dir="pkgs/lab-ops-hub"; build="npm test"
               health_url="https://lab-ops-hub.developing-today.workers.dev/api/health"
               health_marker="lab-ops-hub"
-              version_url="https://lab-ops-hub.developing-today.workers.dev/version" ;;
+              version_url="https://lab-ops-hub.developing-today.workers.dev/version"; driver="cf" ;;
             cf-container-hello)
               dir="pkgs/cf-container-hello"; build="python3 -m pip install -r ../lab-ops-hub/container/requirements.txt && npm test"
               health_url="https://cf-container-hello.developing-today.workers.dev/worker-marker"
