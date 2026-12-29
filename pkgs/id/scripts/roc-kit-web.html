@@ -568,49 +568,64 @@
         }
         dirty = false;
       }
+      // The recipe's "scale" lines, in order. Once the app keeps a workspace
+      // (history, presets), its snapshot is a ws1 document whose state line
+      // holds the recipe, with control characters and % escaped as %XX; a
+      // challenge run adds a line of its own before it.
+      function recipeEntries(text) {
+        let lines = text.split("\n");
+        if (lines.includes("ws1")) {
+          const state = lines.find((line) => line.startsWith("state\t"));
+          const recipe = state
+            ? state
+                .slice(6)
+                .replace(/%([0-9A-F]{2})/g, (_, h) =>
+                  String.fromCharCode(parseInt(h, 16)),
+                )
+            : "";
+          lines = recipe.split("\n");
+        }
+        return lines.filter((line) => line.startsWith("scale "));
+      }
       function recipeActions() {
         // Original quantities and labels come from the canonical snapshot.
         // Scaled and rounded display strings are never used as command inputs.
         const rows = $("stage").querySelectorAll(".sem-page > .sem-text");
-        app
-          .snapshot()
-          .split("\n")
-          .slice(1)
-          .forEach((line, index) => {
-            const [, , , amount, ...words] = line.split(" ");
-            const label = words.join(" ");
-            const row = rows[index + 1];
-            if (!row) return;
-            const title = document.createElement("span");
-            title.textContent = row.textContent;
-            row.classList.add("row", "ingredient");
-            row.replaceChildren(title);
-            for (const verb of ["Edit", "Remove"]) {
-              const button = document.createElement("button");
-              button.type = "button";
-              button.className = verb.toLowerCase();
-              button.textContent = verb;
-              button.setAttribute("aria-label", verb + " " + label);
-              button.onclick = () => {
-                if (verb === "Remove") {
-                  if (confirm("Remove " + label + "?")) send("remove " + label);
-                  return;
-                }
-                if (
-                  (field("amount").value || field("ingredient").value) &&
-                  !confirm("Replace the unfinished ingredient?")
-                )
-                  return;
-                field("amount").value = amount;
-                field("ingredient").value = label;
-                field("amount").dispatchEvent(
-                  new Event("input", { bubbles: true }),
-                );
-                field("amount").focus();
-              };
-              row.append(button);
-            }
-          });
+        recipeEntries(app.snapshot()).forEach((line, index) => {
+          const [, , , amount, ...words] = line.split(" ");
+          const label = words.join(" ");
+          const row = rows[index + 1];
+          if (!row) return;
+          const title = document.createElement("span");
+          title.textContent = row.textContent;
+          row.classList.add("row", "ingredient");
+          row.replaceChildren(title);
+          for (const verb of ["Edit", "Remove"]) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = verb.toLowerCase();
+            button.textContent = verb;
+            button.setAttribute("aria-label", verb + " " + label);
+            button.onclick = () => {
+              if (verb === "Remove") {
+                if (confirm("Remove " + label + "?")) send("remove " + label);
+                return;
+              }
+              if (
+                (field("amount").value || field("ingredient").value) &&
+                !confirm("Replace the unfinished ingredient?")
+              )
+                return;
+              field("amount").value = amount;
+              field("ingredient").value = label;
+              field("amount").dispatchEvent(
+                new Event("input", { bubbles: true }),
+              );
+              field("amount").focus();
+            };
+            row.append(button);
+          }
+        });
       }
       function paint(sync = true) {
         const view = app.view();

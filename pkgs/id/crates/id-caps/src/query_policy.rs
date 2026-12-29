@@ -27,6 +27,27 @@ pub enum QuerySensitivity {
     S3,
 }
 
+impl QuerySensitivity {
+    /// Whether this sensitivity level is public (`S0`).
+    #[must_use]
+    pub const fn is_public(self) -> bool {
+        matches!(self, Self::S0)
+    }
+
+    /// Whether this sensitivity level is restricted (`S3`).
+    #[must_use]
+    pub const fn is_restricted(self) -> bool {
+        matches!(self, Self::S3)
+    }
+
+    /// Whether data at this sensitivity level may be served to `origin`.
+    /// Restricted (`S3`) data is never available to remote queries.
+    #[must_use]
+    pub const fn allows_origin(self, origin: QueryOrigin) -> bool {
+        !(matches!(origin, QueryOrigin::Remote) && matches!(self, Self::S3))
+    }
+}
+
 /// Execution origin resolved by the serving server, never by query input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueryOrigin {
@@ -34,6 +55,20 @@ pub enum QueryOrigin {
     Local,
     /// Remote execution; restricted data is always withheld.
     Remote,
+}
+
+impl QueryOrigin {
+    /// Whether this origin represents local execution.
+    #[must_use]
+    pub const fn is_local(self) -> bool {
+        matches!(self, Self::Local)
+    }
+
+    /// Whether this origin represents remote execution.
+    #[must_use]
+    pub const fn is_remote(self) -> bool {
+        matches!(self, Self::Remote)
+    }
 }
 
 /// Server-resolved classification inputs reused by classified query-serving
@@ -61,6 +96,32 @@ impl<'a> ClassifiedQueryContext<'a> {
             clearance,
             origin,
         }
+    }
+
+    /// Requester's server-resolved clearance.
+    #[must_use]
+    pub const fn clearance(&self) -> QuerySensitivity {
+        self.clearance
+    }
+
+    /// Server-resolved execution origin.
+    #[must_use]
+    pub const fn origin(&self) -> QueryOrigin {
+        self.origin
+    }
+
+    /// Effective maximum sensitivity for `graph`, defaulting to `S2` when unlabeled.
+    #[must_use]
+    pub fn effective_sensitivity(&self, graph: &LogicalGraphId) -> QuerySensitivity {
+        self.classifications.get(graph).copied().unwrap_or_default()
+    }
+
+    /// Whether this context's clearance and origin permit reading `graph`'s classification
+    /// (independent of underlying graph authority).
+    #[must_use]
+    pub fn permits_classification(&self, graph: &LogicalGraphId) -> bool {
+        let level = self.effective_sensitivity(graph);
+        level <= self.clearance && level.allows_origin(self.origin)
     }
 
     /// Compose these inputs over an existing graph authority.
@@ -100,8 +161,7 @@ impl GraphReadPolicy for ClassifiedGraphPolicy<'_> {
             return false;
         }
         let classification = self.classifications.get(graph).copied().unwrap_or_default();
-        classification <= self.clearance
-            && !(self.origin == QueryOrigin::Remote && classification == QuerySensitivity::S3)
+        classification <= self.clearance && classification.allows_origin(self.origin)
     }
 
     fn authority_generation(&self) -> u64 {
@@ -134,5 +194,38 @@ impl GraphReadPolicy for ClassifiedGraphPolicy<'_> {
     fn disclosure_profile(&self) -> DisclosureProfile {
         // S3 withholding must not reveal whether a named graph exists.
         DisclosureProfile::LowDisclosure
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sensitivity_and_origin_predicates_match_s3_withholding_rule() {
+        assert!(QuerySensitivity::S0.is_public());
+        assert!(!QuerySensitivity::S2.is_public());
+        assert!(QuerySensitivity::S3.is_restricted());
+        assert!(!QuerySensitivity::S2.is_restricted());
+        assert_eq!(QuerySensitivity::default(), QuerySensitivity::S2);
+
+        assert!(QueryOrigin::Local.is_local());
+        assert!(!QueryOrigin::Local.is_remote());
+        assert!(QueryOrigin::Remote.is_remote());
+        assert!(!QueryOrigin::Remote.is_local());
+
+        assert!(QuerySensitivity::S0.allows_origin(QueryOrigin::Remote));
+        assert!(QuerySensitivity::S2.allows_origin(QueryOrigin::Remote));
+        assert!(!QuerySensitivity::S3.allows_origin(QueryOrigin::Remote));
+        assert!(QuerySensitivity::S3.allows_origin(QueryOrigin::Local));
+    }
+
+    #[test]
+    fn context_exposes_clearance_and_origin() {
+        let catalogue = HashMap::new();
+        let ctx = ClassifiedQueryContext::new(&catalogue, QuerySensitivity::S3, QueryOrigin::Local);
+        assert_eq!(ctx.clearance(), QuerySensitivity::S3);
+        assert_eq!(ctx.origin(), QueryOrigin::Local);
     }
 }

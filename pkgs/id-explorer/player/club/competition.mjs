@@ -4,5 +4,5 @@
 export function competitionKey(receipt, cohort) {
   const {issuer, appId, revision, abi, buildSha256, validatorSha256, gameMode, settingsHash} = receipt;
   return JSON.stringify([issuer, appId, revision, abi, buildSha256, validatorSha256, gameMode,
-    settingsHash, settingsHash ? null : receipt.settings, cohort]);
+    settingsHash, settingsHash ? null : receipt.settings, cohort, receipt.scoringPolicy]);
 }

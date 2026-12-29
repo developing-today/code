@@ -1,9 +1,12 @@
-//! Minimal JSON mirroring `RocJson.roc`: dependency-free decode/encode
-//! with the same contract points the examples rely on — number lexemes
-//! are preserved as strings (no implicit float conversion), decode is
-//! bounded (at most 65,536 bytes and 64 nested arrays/objects), object
-//! `get` returns the FIRST matching key, and encoding validates number
-//! lexemes instead of emitting malformed JSON.
+//! Minimal JSON mirroring `RocJson.roc` for Plaza ABI v1 Rust guests
+//! (`../roc-world/ABI.md`: `plaza_records`, `plaza_wants`,
+//! `plaza_snapshot`, and `plaza_restore` UTF-8 JSON payloads):
+//! dependency-free decode/encode with the same contract points the
+//! examples rely on — number lexemes are preserved as strings (no
+//! implicit float conversion), decode is bounded (at most 65,536 bytes
+//! and 64 nested arrays/objects), object `get` returns the FIRST
+//! matching key, and encoding validates number lexemes instead of
+//! emitting malformed JSON.
 
 pub const MAX_DECODE_BYTES: usize = 65_536;
 pub const MAX_OUTPUT_BYTES: usize = 65_536;

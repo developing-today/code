@@ -1,8 +1,10 @@
 # id-midway-kit
 
 The save, replay and result plumbing that seeded one-seat Midway games share.
-It is pure Roc: it reads no clock, file or host, and depends only on
-[id-json](../id-json/README.md) for string escaping.
+It is pure Roc: it reads no clock, file or host. Its dependencies are
+[id-json](../id-json/README.md) for string escaping and the pure
+[roc-world helpers](../../examples/roc-world/package.roc) for canonical
+integer parsing and JSON replay.
 
 ```roc
 import kit.Tape
@@ -35,6 +37,10 @@ to 9.
   back to exactly the same text. Any other text, including a tape with a key
   the game would ignore, returns `Err(Refused)`, so a game falls back to its
   fresh start with `?? init(0)`.
+- `Tape.write_seed(tag, seed, keys)` and
+  `Tape.replay_seed(text, tag, { seeds, budget }, start, step, snapshot)` are
+  the same pair for a save with no level digit. `start` then takes only the
+  seed.
 
 ## Record
 
@@ -118,6 +124,20 @@ program = Inspect.stdio(Game.program)
 `restore <text>` loads one, `view` returns to the board, and `quit` or `exit`
 prints `BYE <app_id>`. Its model is `{ state, inspect : U64 }`.
 
+`Inspect.stdio_turns(game, app_id, summary, seat)` is the line protocol of
+two-seat board games. Every line gets a reply that ends in `summary(state)`:
+`READY` on start, `OK` for an empty line, `BYE` on `quit` or `exit`, and
+`RESET` on `reset` or `RESET`. `records` and `state` show the records. Any
+other line is a move by `seat(state)`. The reply is `OK <app_id> move=<line>`
+when the game's snapshot changes, and `ERR: move refused <line>` when it
+does not. The game needs `init`, `update`, `records` and `snapshot`. Its
+model is `{ game, reply }`.
+
+`Inspect.stdio_status(game, app_id, summary, status)` is the same kind of
+adapter for live games: `READY` and `BYE` end in `summary(state)`, `view`
+shows the board, `records` and `state` show the records, and any other line
+is player 1's input answered with `OK <status(next)>`.
+
 ## Small rules
 
 - `Record.level_name(difficulty)` is the word a game shows for its level:
@@ -143,3 +163,31 @@ Puzzles that save their seed, every command and a hash use
 replays the history from the seed and keeps the result only when every
 command changed the game, the replayed history matches and the hash agrees;
 anything else gives `start(0)`.
+
+A game that answers a refused command with a notice but does not tape the
+refusal can keep that one line beside the save, so a world host that restores
+the save publishes the same records (#32066):
+
+```roc
+snapshot = |model| HistorySave.with_note(snapshot_body(model), "notice", model.notice)
+restore = |text| HistorySave.keep_note(text, "notice", restore_body(text), |m| m.notice, |m, note| { ..m, notice: note }, snapshot)
+```
+
+`keep_note` keeps the note only when the text is exactly the save of the
+noted game, so an edited or refused save restores as `restore_body` left it,
+and a save written before the note existed keeps the replayed note.
+
+`with_list` and `keep_list` do the same for a list of lines, such as the audio
+cues of the last frame:
+
+```roc
+snapshot = |model| HistorySave.with_list(snapshot_body(model), "audio_cues", model.cues)
+restore = |text| HistorySave.keep_list(text, "audio_cues", restore_body(text), |m| m.cues, |m, cues| { ..m, cues }, snapshot)
+```
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the shared `id-midway-kit` Roc package (`pkgs/id/packages/id-midway-kit`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

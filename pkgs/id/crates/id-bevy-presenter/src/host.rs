@@ -44,6 +44,35 @@ impl ArenaHost {
         }
     }
 
+    /// The demo arena with a custom half-extent (non-finite or negative values
+    /// fall back to [`ARENA_HALF_EXTENT`]).
+    #[must_use]
+    pub fn with_half_extent(granted: Vec<String>, half_extent: f64) -> Self {
+        let mut host = Self::demo(granted);
+        if half_extent.is_finite() && half_extent >= 0.0 {
+            host.half_extent = half_extent;
+        }
+        host
+    }
+
+    /// Configured half-extent of the arena in world units.
+    #[must_use]
+    pub const fn half_extent(&self) -> f64 {
+        self.half_extent
+    }
+
+    /// Whether this host grants the named provider.
+    #[must_use]
+    pub fn has_grant(&self, provider: &str) -> bool {
+        self.granted.iter().any(|entry| entry == provider)
+    }
+
+    /// Number of providers granted by this host.
+    #[must_use]
+    pub fn grant_count(&self) -> usize {
+        self.granted.len()
+    }
+
     /// The providers that enable every presenter surface.
     #[must_use]
     pub fn every_surface() -> Vec<String> {
@@ -124,5 +153,33 @@ impl AppendGate for ArenaHost {
 impl HostedWorld for ArenaHost {
     fn granted(&self) -> Vec<String> {
         self.granted.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ARENA_HALF_EXTENT, ArenaHost};
+    use crate::provider::Surface;
+
+    #[test]
+    fn host_queries_report_extent_and_grants() {
+        let host = ArenaHost::demo(ArenaHost::every_surface());
+        assert_eq!(host.half_extent(), ARENA_HALF_EXTENT);
+        assert_eq!(host.grant_count(), Surface::ALL.len());
+        assert!(host.has_grant(Surface::ALL[0].provider()));
+        assert!(!host.has_grant("nonexistent.provider"));
+    }
+
+    #[test]
+    fn with_half_extent_accepts_non_negative_and_falls_back_on_invalid() {
+        let custom = ArenaHost::with_half_extent(Vec::new(), 5.5);
+        assert_eq!(custom.half_extent(), 5.5);
+        assert_eq!(custom.grant_count(), 0);
+
+        let negative = ArenaHost::with_half_extent(Vec::new(), -1.0);
+        assert_eq!(negative.half_extent(), ARENA_HALF_EXTENT);
+
+        let nan_host = ArenaHost::with_half_extent(Vec::new(), f64::NAN);
+        assert_eq!(nan_host.half_extent(), ARENA_HALF_EXTENT);
     }
 }

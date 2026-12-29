@@ -1,3 +1,7 @@
+// Integration tests for the native egui `roc-semantic-desk` host driving
+// Wasm32 guests over the 14-export `web_*` ABI (`../../roc-web-wasm/ABI.md`),
+// distinct from the 16-export Plaza `plaza_*` ABI (`../../roc-world/ABI.md`)
+// and the 3-callback native stdio ABI (`../../roc-stdio/platform.roc`).
 use super::*;
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
 

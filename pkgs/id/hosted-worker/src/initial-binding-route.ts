@@ -149,12 +149,18 @@ export async function handleInitialBindingRequest(req: Request, env: InitialBind
       const registry = new TenancyRegistry(env.TENANCY_DB);
       if (url.pathname === ACCOUNT_READ_PATH) {
         const sub = url.searchParams.get("sub");
-        if (sub === null) throw new FailClosed(400, "invalid_account_subject", "provider subject is required");
+        // A blank subject names no provider identity: refuse it before
+        // the registry is read.
+        if (sub === null || sub.trim() === "") {
+          throw new FailClosed(400, "invalid_account_subject", "provider subject is required");
+        }
         const account = await registry.accountBySubject(sub);
         return account ? json({ result: "found", ...account }) : json({ result: "missing" });
       }
       const bindingId = url.searchParams.get("binding_id");
-      if (bindingId === null) throw new FailClosed(400, "invalid_binding_record", "binding id is required");
+      if (bindingId === null || bindingId.trim() === "") {
+        throw new FailClosed(400, "invalid_binding_record", "binding id is required");
+      }
       const binding = await registry.bindingDetails(bindingId);
       return binding ? json({ result: "found", ...binding }) : json({ result: "missing" });
     }

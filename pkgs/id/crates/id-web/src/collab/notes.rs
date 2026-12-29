@@ -35,6 +35,7 @@ pub const NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME: &str = ".note-checkpoints.json";
 /// every note as public; the policies are what keep a scoped note
 /// scoped, so the two are always written and read together.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NoteCheckpointSnapshot {
     /// The applied note events, in the order they were recorded.
     pub events: Vec<AppliedNote>,
@@ -64,6 +65,7 @@ pub struct NoteCheckpointSnapshot {
 /// stored separately in [`ChangelogSummaryMaterial`]. A restore decodes
 /// the records and verifies the chain end to end from its first entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NoteChangelogRecord {
     /// The note the changelog belongs to.
     pub note: Hash,
@@ -73,6 +75,7 @@ pub struct NoteChangelogRecord {
 
 /// One salted v2 summary stored outside its immutable changelog entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ChangelogSummaryMaterial {
     /// Signed-record version that defines how to verify the commitment.
     pub record_version: u64,
@@ -392,4 +395,54 @@ pub(crate) fn parse_note_doc_id(doc_id: &str) -> Option<Hash> {
 #[must_use]
 pub fn note_session_key(note_id: &Hash) -> String {
     format!("note:{note_id}")
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn note_checkpoint_snapshot_round_trips_and_rejects_unknown_field() {
+        let snap = NoteCheckpointSnapshot {
+            events: Vec::new(),
+            policies: Vec::new(),
+            changelogs: Vec::new(),
+            summary_materials: Vec::new(),
+            grants: None,
+        };
+        let mut val = serde_json::to_value(&snap).unwrap();
+        let decoded: NoteCheckpointSnapshot = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(decoded, snap);
+
+        val.as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<NoteCheckpointSnapshot>(val).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
+    }
+
+    #[test]
+    fn changelog_summary_material_round_trips_and_rejects_unknown_field() {
+        let mat = ChangelogSummaryMaterial {
+            record_version: 2,
+            commitment: "deadbeef".to_owned(),
+            material: vec![1, 2, 3],
+        };
+        let mut val = serde_json::to_value(&mat).unwrap();
+        let decoded: ChangelogSummaryMaterial = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(decoded, mat);
+
+        val.as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<ChangelogSummaryMaterial>(val).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
+    }
+
+    #[test]
+    fn note_changelog_record_rejects_unknown_field() {
+        let err = serde_json::from_str::<NoteChangelogRecord>(r#"{"injected":true}"#).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
+    }
 }

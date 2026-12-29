@@ -183,3 +183,234 @@ fn lineage_chain_is_explicit_and_rotations_are_monotone() {
         Err(LifecycleError::AlreadyEnrolled)
     ));
 }
+
+mod b01_proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn distinct_keypairs(seeds: &[[u8; 32]]) -> Vec<(SigningKey, [u8; 32])> {
+        let mut out: Vec<(SigningKey, [u8; 32])> = Vec::new();
+        for &seed in seeds {
+            let pair = keypair(seed);
+            if !out.iter().any(|(_, vk)| vk == &pair.1) {
+                out.push(pair);
+            }
+        }
+        out
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// Multi-rotation lineage maintains explicit doubly-linked generations,
+        /// strictly increasing generation numbers 1..=N, and preserves historical
+        /// verification and exact generation attribution after arbitrary rotations.
+        #[test]
+        fn prop_multi_rotation_preserves_history_and_chain_links(
+            seeds in prop::collection::vec(any::<[u8; 32]>(), 2..=6),
+            start_t in 1u64..100_000,
+            deltas in prop::collection::vec(1u64..10_000, 1..=5),
+            overlaps in prop::collection::vec(0u64..5_000, 1..=5),
+            msg in prop::collection::vec(any::<u8>(), 0..64),
+        ) {
+            let pairs = distinct_keypairs(&seeds);
+            prop_assume!(pairs.len() >= 2);
+
+            let mut lineage = KeyLineage::new();
+            let g1 = lineage.enroll(pairs[0].1, start_t).unwrap();
+            prop_assert_eq!(g1, 1);
+
+            let mut rot_times = vec![start_t];
+            let mut cur_t = start_t;
+            let rot_count = (pairs.len() - 1).min(deltas.len()).min(overlaps.len());
+            for idx in 0..rot_count {
+                cur_t = cur_t.saturating_add(deltas[idx]);
+                let expected_gen = (idx as u64) + 2;
+                let got_gen = lineage
+                    .rotate(pairs[idx + 1].1, cur_t, overlaps[idx])
+                    .unwrap();
+                prop_assert_eq!(got_gen, expected_gen);
+                rot_times.push(cur_t);
+            }
+
+            let gens = lineage.generations();
+            prop_assert_eq!(gens.len(), rot_count + 1);
+            prop_assert_eq!(lineage.current(), gens.last());
+
+            // Verify explicit doubly-linked chain invariants.
+            for (i, g) in gens.iter().enumerate() {
+                let expected_gen = (i as u64) + 1;
+                prop_assert_eq!(g.generation, expected_gen);
+                prop_assert_eq!(g.valid_from, rot_times[i]);
+                if i == 0 {
+                    prop_assert_eq!(g.supersedes, None);
+                } else {
+                    prop_assert_eq!(g.supersedes, Some(expected_gen - 1));
+                }
+                if i + 1 == gens.len() {
+                    prop_assert_eq!(g.superseded_by, None);
+                    prop_assert_eq!(g.valid_until, None);
+                } else {
+                    prop_assert_eq!(g.superseded_by, Some(expected_gen + 1));
+                    let expected_until = rot_times[i + 1].saturating_add(overlaps[i]);
+                    prop_assert_eq!(g.valid_until, Some(expected_until));
+                }
+
+                // Event signed at g.valid_from verifies and attributes to g.generation
+                // even after all subsequent rotations have completed.
+                let sig = sign(&pairs[i].0, &msg);
+                let att = lineage.verify_at(&pairs[i].1, &msg, &sig, g.valid_from).unwrap();
+                prop_assert_eq!(att.generation, expected_gen);
+                prop_assert_eq!(att.fingerprint, g.fingerprint());
+            }
+        }
+
+        /// Overlap window half-open interval [valid_from, valid_until) holds at
+        /// every boundary including overlap == 0 and saturating u64::MAX.
+        #[test]
+        fn prop_overlap_window_half_open_boundaries(
+            seed_a in any::<[u8; 32]>(),
+            seed_b in any::<[u8; 32]>(),
+            t_enroll in 1u64..1_000_000,
+            delta in 1u64..1_000_000,
+            overlap in 0u64..1_000_000,
+            msg in prop::collection::vec(any::<u8>(), 1..32),
+        ) {
+            let (sk_a, vk_a) = keypair(seed_a);
+            let (sk_b, vk_b) = keypair(seed_b);
+            prop_assume!(vk_a != vk_b);
+
+            let t_rot = t_enroll.saturating_add(delta);
+            let until = t_rot.saturating_add(overlap);
+
+            let mut lineage = KeyLineage::new();
+            lineage.enroll(vk_a, t_enroll).unwrap();
+            lineage.rotate(vk_b, t_rot, overlap).unwrap();
+
+            let sig_a = sign(&sk_a, &msg);
+            let sig_b = sign(&sk_b, &msg);
+
+            // Before valid_from -> rejected for both generations.
+            prop_assert_eq!(
+                lineage.verify_at(&vk_a, &msg, &sig_a, t_enroll - 1),
+                Err(LifecycleError::KeyNotValidAtTime {
+                    generation: 1,
+                    at: t_enroll - 1,
+                })
+            );
+            prop_assert_eq!(
+                lineage.verify_at(&vk_b, &msg, &sig_b, t_rot - 1),
+                Err(LifecycleError::KeyNotValidAtTime {
+                    generation: 2,
+                    at: t_rot - 1,
+                })
+            );
+
+            // Last valid instant for generation 1 is until - 1 (since t_enroll < t_rot <= until).
+            let last_ok = until - 1;
+            let att_last = lineage.verify_at(&vk_a, &msg, &sig_a, last_ok).unwrap();
+            prop_assert_eq!(att_last.generation, 1);
+
+            // Exclusive upper bound `until` is rejected for generation 1.
+            prop_assert_eq!(
+                lineage.verify_at(&vk_a, &msg, &sig_a, until),
+                Err(LifecycleError::KeyNotValidAtTime {
+                    generation: 1,
+                    at: until,
+                })
+            );
+
+            // Generation 2 has open upper bound: verifies at t_rot and at u64::MAX.
+            prop_assert_eq!(
+                lineage.verify_at(&vk_b, &msg, &sig_b, t_rot).unwrap().generation,
+                2
+            );
+            prop_assert_eq!(
+                lineage.verify_at(&vk_b, &msg, &sig_b, u64::MAX).unwrap().generation,
+                2
+            );
+        }
+
+        /// Error paths: NotEnrolled, AlreadyEnrolled, NonMonotonicRotation,
+        /// DuplicateKey, UnknownKey, and BadSignature on single-bit tamper.
+        #[test]
+        fn prop_error_paths_and_tamper_rejection(
+            seed_a in any::<[u8; 32]>(),
+            seed_b in any::<[u8; 32]>(),
+            t_enroll in 10u64..10_000,
+            bad_rot_offset in 0u64..=10,
+            msg in prop::collection::vec(any::<u8>(), 1..64),
+            flip_byte_idx in 0usize..64,
+            flip_bit in 0u8..8,
+        ) {
+            let (sk_a, vk_a) = keypair(seed_a);
+            let (_sk_b, vk_b) = keypair(seed_b);
+            prop_assume!(vk_a != vk_b);
+
+            let mut lineage = KeyLineage::new();
+            // Rotate before enroll fails with NotEnrolled.
+            prop_assert_eq!(
+                lineage.rotate(vk_a, t_enroll, 0),
+                Err(LifecycleError::NotEnrolled)
+            );
+
+            lineage.enroll(vk_a, t_enroll).unwrap();
+            // Second enroll fails with AlreadyEnrolled.
+            prop_assert_eq!(
+                lineage.enroll(vk_b, t_enroll + 1),
+                Err(LifecycleError::AlreadyEnrolled)
+            );
+
+            // Non-monotonic rotation (at <= current_from) fails.
+            let bad_at = t_enroll - bad_rot_offset;
+            prop_assert_eq!(
+                lineage.rotate(vk_b, bad_at, 0),
+                Err(LifecycleError::NonMonotonicRotation {
+                    current_from: t_enroll,
+                    at: bad_at,
+                })
+            );
+
+            // Reusing an existing key fails with DuplicateKey.
+            prop_assert_eq!(
+                lineage.rotate(vk_a, t_enroll + 1, 0),
+                Err(LifecycleError::DuplicateKey)
+            );
+
+            // Unknown key fails with UnknownKey.
+            let sig_a = sign(&sk_a, &msg);
+            prop_assert_eq!(
+                lineage.verify_at(&vk_b, &msg, &sig_a, t_enroll),
+                Err(LifecycleError::UnknownKey)
+            );
+
+            // Single-bit flip in signature fails with BadSignature.
+            let mut tampered_sig = sig_a;
+            tampered_sig[flip_byte_idx] ^= 1u8 << flip_bit;
+            prop_assert_eq!(
+                lineage.verify_at(&vk_a, &msg, &tampered_sig, t_enroll),
+                Err(LifecycleError::BadSignature)
+            );
+        }
+
+        /// Fingerprint is deterministic, 64 lowercase hex chars, and injective.
+        #[test]
+        fn prop_fingerprint_format_and_injectivity(
+            seed_a in any::<[u8; 32]>(),
+            seed_b in any::<[u8; 32]>(),
+        ) {
+            let (_sk_a, vk_a) = keypair(seed_a);
+            let (_sk_b, vk_b) = keypair(seed_b);
+            let mut la = KeyLineage::new();
+            let mut lb = KeyLineage::new();
+            la.enroll(vk_a, 1).unwrap();
+            lb.enroll(vk_b, 1).unwrap();
+
+            let fp_a = la.generations()[0].fingerprint();
+            let fp_b = lb.generations()[0].fingerprint();
+            prop_assert_eq!(fp_a.len(), 64);
+            prop_assert!(fp_a.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+            prop_assert_eq!(fp_a == fp_b, vk_a == vk_b);
+        }
+    }
+}

@@ -3,8 +3,8 @@ id = "bomber-arena"
 name = "Bomber Arena"
 version = "0.1.0"
 description = "Duel a computer rival in a seeded bomb maze. Drop bombs that burst in a cross three beats later, break soft blocks for extra bombs and reach, and catch the rival in a blast without standing in one yourself."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "arcade"
+genres = ["arcade", "action", "maze"]
 
 [program]
 kind = "roc-world"

@@ -204,6 +204,43 @@ impl InMemoryStore {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Look up a recorded factory account row by its derived `account_id`.
+    #[must_use]
+    pub fn account_by_id(&self, account_id: &str) -> Option<&AccountRecord> {
+        self.accounts.iter().find(|a| a.account_id == account_id)
+    }
+
+    /// All recorded factory account rows for `ledger_id`, in insertion order.
+    #[must_use]
+    pub fn accounts_for_ledger(&self, ledger_id: u32) -> Vec<AccountRecord> {
+        self.accounts
+            .iter()
+            .filter(|a| a.ledger_id == ledger_id)
+            .cloned()
+            .collect()
+    }
+
+    /// Total number of allocated ledgers across all kinds.
+    #[must_use]
+    pub fn allocation_count(&self) -> usize {
+        self.allocations.len()
+    }
+
+    /// Total number of registered currencies.
+    #[must_use]
+    pub fn currency_count(&self) -> usize {
+        self.currencies_by_id.len()
+    }
+
+    /// Whether the store has no allocations, currencies, grants, or accounts.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.allocations.is_empty()
+            && self.currencies_by_id.is_empty()
+            && self.grants.is_empty()
+            && self.accounts.is_empty()
+    }
 }
 
 impl InMemoryStore {
@@ -447,5 +484,167 @@ impl<T: Store + ?Sized> Store for &mut T {
 
     fn insert_account(&mut self, account: AccountRecord) -> Result<(), StoreError> {
         (**self).insert_account(account)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CURRENCY_RANGE_START;
+    use crate::registry::{AccountKind, IssuerRole, SupplyPolicy};
+
+    fn sample_currency(ledger_id: u32, currency_id: &str, symbol: &str) -> CurrencyRecord {
+        CurrencyRecord {
+            ledger_id,
+            currency_id: currency_id.to_owned(),
+            name: format!("Currency {symbol}"),
+            symbol: symbol.to_owned(),
+            scale: 2,
+            issuer_id: "issuer-1".to_owned(),
+            supply_policy: SupplyPolicy {
+                mintable: true,
+                cap: None,
+                policy_uri: None,
+            },
+            status: CurrencyStatus::Active,
+            graph_object_id: None,
+        }
+    }
+
+    #[test]
+    fn empty_store_and_allocation_constraints() -> Result<(), StoreError> {
+        let mut store = InMemoryStore::new();
+        assert!(store.is_empty());
+        assert_eq!(store.allocation_count(), 0);
+        assert_eq!(store.currency_count(), 0);
+
+        store.insert_allocation(Allocation {
+            ledger_id: 1,
+            kind: LedgerKind::System,
+            owner_ref: "sys-1".to_owned(),
+        })?;
+        store.insert_allocation(Allocation {
+            ledger_id: CURRENCY_RANGE_START,
+            kind: LedgerKind::Currency,
+            owner_ref: "cur-1".to_owned(),
+        })?;
+        assert!(!store.is_empty());
+        assert_eq!(store.allocation_count(), 2);
+        assert_eq!(store.highest_in_range(LedgerKind::System), Some(1));
+        assert_eq!(
+            store.highest_in_range(LedgerKind::Currency),
+            Some(CURRENCY_RANGE_START)
+        );
+        assert_eq!(
+            store.insert_allocation(Allocation {
+                ledger_id: CURRENCY_RANGE_START,
+                kind: LedgerKind::Currency,
+                owner_ref: "cur-dup".to_owned(),
+            }),
+            Err(StoreError::AlreadyAllocated(CURRENCY_RANGE_START))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn currency_grant_and_account_uniqueness_and_queries() -> Result<(), StoreError> {
+        let mut store = InMemoryStore::new();
+        store.insert_allocation(Allocation {
+            ledger_id: 5,
+            kind: LedgerKind::System,
+            owner_ref: "sys".to_owned(),
+        })?;
+        assert_eq!(
+            store.insert_currency(sample_currency(5, "bad-kind", "BAD")),
+            Err(StoreError::LedgerNotCurrency(5))
+        );
+        assert_eq!(
+            store.insert_currency(sample_currency(CURRENCY_RANGE_START, "unalloc", "UNA")),
+            Err(StoreError::UnknownLedger(CURRENCY_RANGE_START))
+        );
+
+        store.insert_allocation(Allocation {
+            ledger_id: CURRENCY_RANGE_START,
+            kind: LedgerKind::Currency,
+            owner_ref: "cur-1".to_owned(),
+        })?;
+        store.insert_currency(sample_currency(CURRENCY_RANGE_START, "cur-1", "USDX"))?;
+        assert_eq!(store.currency_count(), 1);
+
+        store.set_currency_status(CURRENCY_RANGE_START, CurrencyStatus::Frozen)?;
+        assert_eq!(
+            store.currency_by_id("cur-1").map(|c| c.status),
+            Some(CurrencyStatus::Frozen)
+        );
+
+        let grant = IssuerGrant {
+            ledger_id: CURRENCY_RANGE_START,
+            account_id: "issuer-1".to_owned(),
+            role: IssuerRole::Issuer,
+            granted_by: None,
+        };
+        store.insert_grant(grant.clone())?;
+        assert_eq!(store.insert_grant(grant), Err(StoreError::DuplicateGrant));
+
+        let acct = AccountRecord {
+            account_id: "acct-hex-1".to_owned(),
+            ledger_id: CURRENCY_RANGE_START,
+            owner_id: "holder-1".to_owned(),
+            kind: AccountKind::Holder,
+            salt: String::new(),
+        };
+        store.insert_account(acct.clone())?;
+        assert_eq!(store.account_by_id("acct-hex-1"), Some(&acct));
+        assert_eq!(
+            store.accounts_for_ledger(CURRENCY_RANGE_START),
+            vec![acct.clone()]
+        );
+        assert_eq!(
+            store.insert_account(AccountRecord {
+                account_id: "acct-hex-2".to_owned(),
+                ..acct
+            }),
+            Err(StoreError::DuplicateAccountSlot)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn snapshot_excludes_non_currency_allocations_and_mut_ref_delegates() -> Result<(), StoreError>
+    {
+        let mut store = InMemoryStore::new();
+        {
+            let mut_ref: &mut InMemoryStore = &mut store;
+            Store::insert_allocation(
+                &mut &mut *mut_ref,
+                Allocation {
+                    ledger_id: 2,
+                    kind: LedgerKind::Tenancy,
+                    owner_ref: "tenant-1".to_owned(),
+                },
+            )?;
+            Store::insert_allocation(
+                &mut &mut *mut_ref,
+                Allocation {
+                    ledger_id: CURRENCY_RANGE_START,
+                    kind: LedgerKind::Currency,
+                    owner_ref: "cur-1".to_owned(),
+                },
+            )?;
+            Store::insert_currency(
+                &mut &mut *mut_ref,
+                sample_currency(CURRENCY_RANGE_START, "cur-1", "EURX"),
+            )?;
+        }
+
+        let snapshot = store.currency_registry_snapshot();
+        assert!(snapshot.is_some());
+        if let Some(snap) = snapshot {
+            assert_eq!(snap.allocations.len(), 1);
+            assert_eq!(snap.allocations[0].ledger_id, CURRENCY_RANGE_START);
+            assert_eq!(snap.currencies.len(), 1);
+            assert_eq!(snap.currencies[0].currency_id, "cur-1");
+        }
+        Ok(())
     }
 }

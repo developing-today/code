@@ -40,3 +40,8 @@ This supplement synthesizes PostgreSQL `CREATE UNLOGGED TABLE` write-ahead log (
 
 - [`CREATE TABLE` -- PostgreSQL Documentation](https://www.postgresql.org/docs/current/sql-createtable.html)
 - [Operations Cheat Sheet -- PostgreSQL Wiki](https://wiki.postgresql.org/wiki/Operations_cheat_sheet)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Silent data loss after host crash or failover | Storing durable business state in `UNLOGGED` tables or relying on standby replicas to retain unlogged rows | Restrict `UNLOGGED` tables to rebuildable caches, staging tables, or ephemeral session/scratch data |
+  | Unexpected write-lock outage during `SET LOGGED` | Running `ALTER TABLE ... SET LOGGED` on a large active table without accounting for full rewrite and WAL spike | Schedule durability conversions during maintenance windows or migrate via dual-write / shadow table swap |
+  | Standby query errors or empty reads | Querying an unlogged table on a hot standby replica where the relation is empty/unaccessible | Route unlogged-table workloads strictly to the primary or replace with logged tables when replicas read them |

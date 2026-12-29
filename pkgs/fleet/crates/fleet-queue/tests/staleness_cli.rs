@@ -12,6 +12,15 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tiny_http::{Response, Server, StatusCode};
 
+/// Resolves the `repo-queue` binary under test (#24851): a runtime
+/// `CARGO_BIN_EXE_repo-queue` (set when the test package has been
+/// relocated) wins over the compile-time path Cargo baked in.
+fn repo_queue_bin() -> std::path::PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_repo-queue")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_repo-queue")))
+}
+
 fn home() -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -24,7 +33,7 @@ fn home() -> PathBuf {
 }
 
 fn run(home: &std::path::Path, url: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_repo-queue"))
+    Command::new(repo_queue_bin())
         .args([
             "staleness",
             "--queue",

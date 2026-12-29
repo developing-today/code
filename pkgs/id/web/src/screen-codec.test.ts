@@ -6,6 +6,9 @@ import {
   decodeViewPatch,
   decodeViewPatchAsync,
   MAX_SCREEN_FRAME_BYTES,
+  MAX_SCREEN_HEIGHT,
+  MAX_SCREEN_RUNS,
+  MAX_SCREEN_WIDTH,
   SCREEN_CODEC_VERSION,
   SCREEN_CODEC_VERSION_COMPRESSED,
 } from "./screen-codec";
@@ -219,6 +222,16 @@ describe("decodeTaggedViewPatchAsync (Screen v2 compressed parity)", () => {
 
   const PLAIN_TAGGED = packr.pack({ version: SCREEN_CODEC_VERSION, frame: TAGGED_FRAME });
 
+  it("rejects invalid heights in both ordinary and tagged patches", () => {
+    for (const height of ["1", null, -1, 1.5, MAX_SCREEN_HEIGHT + 1]) {
+      const patch = { ...TAGGED_FRAME.patch, height, runs: [] };
+      const frame = { ...TAGGED_FRAME, patch };
+      expect(decodeTaggedViewPatch(packr.pack({ version: SCREEN_CODEC_VERSION, frame }))).toBeNull();
+      const ordinary = { ...frame, patch: { ...patch, version: 1 } };
+      expect(decodeViewPatch(packr.pack({ version: SCREEN_CODEC_VERSION, frame: ordinary }))).toBeNull();
+    }
+  });
+
   it("decodes plain version-1 and compressed version-2 tagged frames", async () => {
     expect(decodeTaggedViewPatch(PLAIN_TAGGED)).toEqual(TAGGED_FRAME);
     expect(await decodeTaggedViewPatchAsync(PLAIN_TAGGED)).toEqual(TAGGED_FRAME);
@@ -259,5 +272,34 @@ describe("decodeTaggedViewPatchAsync (Screen v2 compressed parity)", () => {
       payload: await deflate(new Uint8Array(MAX_SCREEN_FRAME_BYTES + 1)),
     });
     expect(await decodeTaggedViewPatchAsync(oversized)).toBeNull();
+  });
+});
+
+describe("dimension ceilings (#26185)", () => {
+  const frame = (width: number, height: number, runs: unknown[] = []) =>
+    new Packr({ useRecords: false }).pack({
+      version: 1,
+      frame: {
+        sequence: 1,
+        view_revision: 1,
+        base_view_revision: null,
+        resume_token: null,
+        patch: { version: 1, width, height, runs },
+      },
+    });
+  it("accepts the ceiling and rejects past it", () => {
+    expect(decodeViewPatch(frame(MAX_SCREEN_WIDTH, 1))).not.toBeNull();
+    expect(decodeViewPatch(frame(MAX_SCREEN_WIDTH + 1, 1))).toBeNull();
+    expect(decodeViewPatch(frame(1, MAX_SCREEN_HEIGHT))).not.toBeNull();
+    expect(decodeViewPatch(frame(1, MAX_SCREEN_HEIGHT + 1))).toBeNull();
+    expect(decodeViewPatch(frame(65535, 65535))).toBeNull();
+    // Area ceiling: each side legal, product is not.
+    expect(decodeViewPatch(frame(MAX_SCREEN_WIDTH, MAX_SCREEN_HEIGHT))).toBeNull();
+  });
+  it("rejects run-count and out-of-area starts", () => {
+    const run = { start: 0, cells: [] };
+    expect(decodeViewPatch(frame(2, 1, Array(MAX_SCREEN_RUNS + 1).fill(run)))).toBeNull();
+    expect(decodeViewPatch(frame(2, 1, [{ start: 2, cells: [] }]))).toBeNull();
+    expect(decodeViewPatch(frame(2, 1, [{ start: 1, cells: [] }]))).not.toBeNull();
   });
 });

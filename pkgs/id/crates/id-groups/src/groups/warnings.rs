@@ -60,6 +60,27 @@ pub enum Warning {
 }
 
 impl Warning {
+    /// Stable warning kind label for structured telemetry and metrics.
+    #[must_use]
+    pub const fn kind_label(&self) -> &'static str {
+        match self {
+            Self::Size { .. } => "size",
+            Self::Churn { .. } => "churn",
+        }
+    }
+
+    /// Whether this warning is a member-count threshold crossing.
+    #[must_use]
+    pub const fn is_size(&self) -> bool {
+        matches!(self, Self::Size { .. })
+    }
+
+    /// Whether this warning is a device re-add churn burst.
+    #[must_use]
+    pub const fn is_churn(&self) -> bool {
+        matches!(self, Self::Churn { .. })
+    }
+
     /// The text for the server log and the CLI status line.
     pub fn message(&self) -> String {
         match self {
@@ -141,6 +162,38 @@ impl Evaluator {
             warnings.push(Warning::Churn { readds });
         }
         warnings
+    }
+
+    /// Number of groups currently tracked by this evaluator.
+    #[must_use]
+    pub fn tracked_groups(&self) -> usize {
+        self.groups.len()
+    }
+
+    /// Whether no groups are currently tracked.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+
+    /// How many size thresholds `group` has crossed so far (`0` if untracked).
+    #[must_use]
+    pub fn crossed_thresholds(&self, group: &Hash) -> usize {
+        self.groups.get(group).map_or(0, |tracked| tracked.crossed)
+    }
+
+    /// Whether the churn burst detector for `group` is currently armed (`true` if untracked).
+    #[must_use]
+    pub fn is_churn_armed(&self, group: &Hash) -> bool {
+        self.groups
+            .get(group)
+            .is_none_or(|tracked| tracked.churn_armed)
+    }
+
+    /// Drops tracking state for `group` (for example, after deletion or eviction).
+    /// Returns `true` if the group was previously tracked.
+    pub fn forget_group(&mut self, group: &Hash) -> bool {
+        self.groups.remove(group).is_some()
     }
 }
 
@@ -341,6 +394,42 @@ mod tests {
                 .message()
                 .contains("4 device re-adds")
         );
+    }
+
+    #[test]
+    fn test_warning_kind_labels_and_predicates() {
+        let w_size = size(96, 96);
+        assert_eq!(w_size.kind_label(), "size");
+        assert!(w_size.is_size());
+        assert!(!w_size.is_churn());
+
+        let w_churn = Warning::Churn { readds: 4 };
+        assert_eq!(w_churn.kind_label(), "churn");
+        assert!(w_churn.is_churn());
+        assert!(!w_churn.is_size());
+    }
+
+    #[test]
+    fn test_evaluator_introspection_and_forget_group() {
+        let mut evaluator = Evaluator::default();
+        let g = group();
+        assert!(evaluator.is_empty());
+        assert_eq!(evaluator.tracked_groups(), 0);
+        assert_eq!(evaluator.crossed_thresholds(&g), 0);
+        assert!(evaluator.is_churn_armed(&g));
+
+        let warnings = observe(&mut evaluator, 128, &[1, 2, 3, 4], 4);
+        assert_eq!(warnings.len(), 3);
+        assert!(!evaluator.is_empty());
+        assert_eq!(evaluator.tracked_groups(), 1);
+        assert_eq!(evaluator.crossed_thresholds(&g), 2);
+        assert!(!evaluator.is_churn_armed(&g));
+
+        assert!(evaluator.forget_group(&g));
+        assert!(!evaluator.forget_group(&g));
+        assert!(evaluator.is_empty());
+        assert_eq!(evaluator.crossed_thresholds(&g), 0);
+        assert!(evaluator.is_churn_armed(&g));
     }
 
     proptest! {

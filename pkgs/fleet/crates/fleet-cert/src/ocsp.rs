@@ -51,7 +51,7 @@ fn sha1(data: &[u8]) -> [u8; 20] {
         msg.push(0);
     }
     msg.extend_from_slice(&bit_len.to_be_bytes());
-    for block in msg.chunks_exact(64) {
+    for block in msg.as_chunks::<64>().0 {
         let mut w = [0u32; 80];
         for i in 0..16 {
             w[i] = u32::from_be_bytes([
@@ -299,7 +299,7 @@ pub fn unhex(text: &str) -> Result<Vec<u8>> {
     }
     let mut out = Vec::with_capacity(text.len() / 2);
     let bytes = text.as_bytes();
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let s = std::str::from_utf8(pair).unwrap_or("");
         let v = u8::from_str_radix(s, 16)
             .map_err(|_| CertError::usage(format!("invalid hex serial '{text}'")))?;
@@ -425,7 +425,8 @@ pub enum OcspSigner {
     /// A delegated responder certificate (profile
     /// `ocsp-responder`) signs; its key comes from `source`.
     Delegated {
-        cert: CertInfo,
+        // Boxed: CertInfo is large; unboxed the enum is >=424 bytes.
+        cert: Box<CertInfo>,
         key_file: String,
         source: SignerSource,
     },
@@ -437,7 +438,7 @@ impl OcspSigner {
     pub fn cert<'i>(&'i self, issuer: &'i CertInfo) -> &'i CertInfo {
         match self {
             OcspSigner::Direct { .. } => issuer,
-            OcspSigner::Delegated { cert, .. } => cert,
+            OcspSigner::Delegated { cert, .. } => cert.as_ref(),
         }
     }
     fn key_algorithm(&self, issuer: &CertInfo) -> AlgorithmId {
@@ -591,14 +592,13 @@ fn status_der(status: &OcspStatus) -> Vec<u8> {
 /// Sign one OCSP response. Returns the full OCSPResponse DER
 /// (responseStatus `successful`, a single SingleResponse).
 pub fn sign_response(req: &OcspSignRequest) -> Result<Vec<u8>> {
-    if let OcspStatus::Revoked { reason, .. } = req.status {
-        if let Some(r) = reason {
-            if r == 7 || r > 10 {
-                return Err(CertError::usage(format!(
-                    "revocation reason {r} is not an assigned CRLReason code"
-                )));
-            }
-        }
+    if let OcspStatus::Revoked { reason, .. } = req.status
+        && let Some(r) = reason
+        && (r == 7 || r > 10)
+    {
+        return Err(CertError::usage(format!(
+            "revocation reason {r} is not an assigned CRLReason code"
+        )));
     }
     let signer_cert = req.signer.cert(&req.issuer);
     let signer_key = req.signer.load()?;
@@ -749,10 +749,10 @@ fn parse_basic_response(der: &[u8]) -> Result<OcspResponseInfo> {
     // Optional version [0] EXPLICIT INTEGER — present only for
     // non-v1 responses; skip it when present.
     let save = t.pos;
-    if let Ok((tag, _, _)) = t.read() {
-        if tag != 0xa0 {
-            t.pos = save;
-        }
+    if let Ok((tag, _, _)) = t.read()
+        && tag != 0xa0
+    {
+        t.pos = save;
     }
     {
         let (tag, content, _) = t.read()?;
@@ -868,7 +868,8 @@ fn verify_signature_with(cert_der: &[u8], sig_oid: &str, msg: &[u8], sig: &[u8])
         Ok(k) => k,
         Err(_) => return false,
     };
-    let ok = match sig_oid {
+
+    match sig_oid {
         "1.3.101.112" => UnparsedPublicKey::new(&ED25519, &key)
             .verify(msg, sig)
             .is_ok(),
@@ -882,8 +883,7 @@ fn verify_signature_with(cert_der: &[u8], sig_oid: &str, msg: &[u8], sig: &[u8])
             .verify(msg, sig)
             .is_ok(),
         _ => false,
-    };
-    ok
+    }
 }
 
 fn secs_between(a: Rfc3339, b: Rfc3339) -> i64 {
@@ -1220,13 +1220,13 @@ pub fn synthetic_e2e(dir: &std::path::Path) -> Result<Vec<Check>> {
         .iter()
         .find(|r| r.role == "issuer" && r.primary && r.algorithm == AlgorithmId::P256)
         .ok_or_else(|| CertError::engine("synthetic issuer has no primary P-256 record"))?;
-    let issuer = cert_of(&issuer_bundle, &issuer_record)?;
+    let issuer = cert_of(&issuer_bundle, issuer_record)?;
     let leaf_bundle = load_bundle(&leaf_dir)?;
     let leaf_record = &leaf_bundle.manifest.certificates[0];
-    let leaf = cert_of(&leaf_bundle, &leaf_record)?;
+    let leaf = cert_of(&leaf_bundle, leaf_record)?;
     let responder_bundle = load_bundle(&responder_dir)?;
     let responder_record = &responder_bundle.manifest.certificates[0];
-    let responder = cert_of(&responder_bundle, &responder_record)?;
+    let responder = cert_of(&responder_bundle, responder_record)?;
     let leaf_serial = unhex(&leaf.serial_hex)?;
     let eku_ok = cert_has_ocsp_signing_eku(&responder.der)?;
     push(
@@ -1239,7 +1239,7 @@ pub fn synthetic_e2e(dir: &std::path::Path) -> Result<Vec<Check>> {
     );
 
     let delegated = OcspSigner::Delegated {
-        cert: responder.clone(),
+        cert: Box::new(responder.clone()),
         key_file: "leaf.pk8".to_string(),
         source: SignerSource {
             key_dir: responder_dir.join("private/keys"),

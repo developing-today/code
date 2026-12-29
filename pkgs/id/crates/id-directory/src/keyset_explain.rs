@@ -52,6 +52,7 @@ pub enum Role {
 /// One current holder of a role, with the chain citation for the
 /// record that put it there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Actor {
     /// The key hex (or binding id, for [`Role::IdpBinding`]).
     pub key: String,
@@ -69,6 +70,7 @@ pub struct Actor {
 /// One line of the "how it changed" timeline: a record on the
 /// canonical chain, summarised, with its citation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TimelineEntry {
     /// Lamport position of the record.
     pub lamport: u64,
@@ -83,6 +85,7 @@ pub struct TimelineEntry {
 /// The three governance answers for one identity, derived from a
 /// log anchored at a caller-trusted genesis.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct KeysetExplanation {
     /// The identity id (the genesis admin key).
     pub identity_id: String,
@@ -98,6 +101,7 @@ pub struct KeysetExplanation {
 
 /// Q3: what one key may do, at role level.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct KeyPermissions {
     /// The roles the key currently holds (empty for an unknown or
     /// fully revoked key).
@@ -497,5 +501,58 @@ mod tests {
     fn explain_rejects_an_untrusted_genesis() {
         let (log, _, _) = fixture();
         assert!(explain(&log, &"0".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn explain_types_reject_unknown_fields() {
+        let (log, genesis, _) = fixture();
+        let view = explain(&log, &genesis.hash).unwrap();
+
+        let mut actor_val = serde_json::to_value(&view.actors[0]).unwrap();
+        let actor_rt: Actor = serde_json::from_value(actor_val.clone()).unwrap();
+        assert_eq!(actor_rt, view.actors[0]);
+        actor_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let actor_err = serde_json::from_value::<Actor>(actor_val).unwrap_err();
+        assert!(
+            actor_err.to_string().contains("unknown field"),
+            "{actor_err}"
+        );
+
+        let mut entry_val = serde_json::to_value(&view.timeline[0]).unwrap();
+        let entry_rt: TimelineEntry = serde_json::from_value(entry_val.clone()).unwrap();
+        assert_eq!(entry_rt, view.timeline[0]);
+        entry_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let entry_err = serde_json::from_value::<TimelineEntry>(entry_val).unwrap_err();
+        assert!(
+            entry_err.to_string().contains("unknown field"),
+            "{entry_err}"
+        );
+
+        let mut view_val = serde_json::to_value(&view).unwrap();
+        let view_rt: KeysetExplanation = serde_json::from_value(view_val.clone()).unwrap();
+        assert_eq!(view_rt, view);
+        view_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let view_err = serde_json::from_value::<KeysetExplanation>(view_val).unwrap_err();
+        assert!(view_err.to_string().contains("unknown field"), "{view_err}");
+
+        let valid_perms = r#"{"roles":["guardian"],"may_administer":false,"may_act_as_device":false,"may_approve_recovery":true,"scope_note":"role-level only"}"#;
+        let parsed_perms: KeyPermissions = serde_json::from_str(valid_perms).unwrap();
+        assert!(parsed_perms.may_approve_recovery);
+
+        let injected_perms = r#"{"roles":["guardian"],"may_administer":false,"may_act_as_device":false,"may_approve_recovery":true,"scope_note":"role-level only","injected":true}"#;
+        let perms_err = serde_json::from_str::<KeyPermissions>(injected_perms).unwrap_err();
+        assert!(
+            perms_err.to_string().contains("unknown field"),
+            "{perms_err}"
+        );
     }
 }

@@ -363,6 +363,53 @@ test("snapshots preserve numeric and range JSON values and replay dedupes", asyn
   expect((await store.readAll())[1].value).toEqual({ low: 1, high: 3 });
   db.close();
 });
+test("snapshot dashboard coalesces reads without masking explicit history or new writes", async () => {
+  const db = new Database(":memory:");
+  db.exec(
+    `create table agg_usage_snapshots(snapshot_key text primary key,ts text,service_id text,metric_id text,unit text,source text,value text,limit_value real,resets_at text,observed_by text)`,
+  );
+  const sqlite = localClient(db);
+  let reads = 0;
+  let fail = true;
+  const client = {
+    ...sqlite,
+    async query<T>(sql: string): Promise<T[]> {
+      if (sql.startsWith("select")) {
+        reads++;
+        if (fail) throw new Error("temporary read failure");
+      }
+      return sqlite.query<T>(sql);
+    },
+  };
+  const store = createTursoSnapshotsRemote(async () => client);
+  const directWriter = createTursoSnapshotsRemote(async () => sqlite);
+  const base = {
+    ts: "2026-11-18T00:00:00.000Z",
+    serviceId: "service",
+    metricId: "m",
+    value: { low: 1, high: 3 },
+    unit: "usd",
+    source: "api",
+    observedBy: "test",
+  } as const;
+  await store.append([base]);
+  const dashboard = store.readDashboard!;
+  await expect(dashboard()).rejects.toThrow("temporary read failure");
+  fail = false;
+  const [first, second] = await Promise.all([dashboard(), dashboard()]);
+  expect(reads).toBe(2);
+  first[0].value = 99;
+  expect(second[0].value).toEqual(base.value);
+  expect((await dashboard())[0].value).toEqual(base.value);
+  expect(reads).toBe(2);
+  await directWriter.append([{ ...base, value: 42 }]);
+  expect(await store.readAll()).toHaveLength(2);
+  expect(await dashboard()).toHaveLength(1);
+  await store.append([{ ...base, value: 43 }]);
+  expect(await dashboard()).toHaveLength(3);
+  expect(reads).toBe(4);
+  db.close();
+});
 test("unknown dialect and unsafe numeric result are rejected", async () => {
   expect(() => storeStatement("select x::uuid")).toThrow("unsupported");
   const c = createTursoStoreClient("https://example.test", "test", (async () =>

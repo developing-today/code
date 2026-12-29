@@ -61,5 +61,5 @@ fn submit_checks_hash_signature_attribute_then_opened_in_order() {
         srv.submit("closed/list", data, &hash, &owner.verifying_key(), &sig),
         Err(Refusal::NotOpened)
     );
-    assert!(!format!("{}", Refusal::NotOpened).is_empty());
+    assert_ne!(format!("{}", Refusal::NotOpened), "");
 }

@@ -44,6 +44,25 @@ pub const BENCHMARKS: [&str; 23] = [
 /// benchmark.
 pub const UNKNOWN_ONLY_EXIT_CODE: i32 = 2;
 
+/// Whether `name` is a registered `world_bench` benchmark name.
+pub fn is_known_benchmark(name: &str) -> bool {
+    BENCHMARKS.contains(&name)
+}
+
+/// Zero-based dispatch index of `name` in [`BENCHMARKS`], or `None` if unknown.
+pub fn benchmark_index(name: &str) -> Option<usize> {
+    BENCHMARKS.iter().position(|&candidate| candidate == name)
+}
+
+/// Return all registered benchmark names starting with `prefix` in dispatch order.
+pub fn matching_benchmarks(prefix: &str) -> Vec<&'static str> {
+    BENCHMARKS
+        .iter()
+        .copied()
+        .filter(|name| name.starts_with(prefix))
+        .collect()
+}
+
 /// The rejection message for an `--only` value, or `None` when the value
 /// is acceptable (a known benchmark name, or no `--only` at all).
 ///
@@ -52,7 +71,7 @@ pub const UNKNOWN_ONLY_EXIT_CODE: i32 = 2;
 /// benchmark names.
 pub fn only_rejection(only: Option<&str>) -> Option<String> {
     let name = only?;
-    if BENCHMARKS.contains(&name) {
+    if is_known_benchmark(name) {
         return None;
     }
     Some(format!(
@@ -65,7 +84,12 @@ pub fn only_rejection(only: Option<&str>) -> Option<String> {
 mod tests {
     #![allow(clippy::expect_used)]
 
-    use super::{BENCHMARKS, UNKNOWN_ONLY_EXIT_CODE, only_rejection};
+    use std::collections::HashSet;
+
+    use super::{
+        BENCHMARKS, UNKNOWN_ONLY_EXIT_CODE, benchmark_index, is_known_benchmark,
+        matching_benchmarks, only_rejection,
+    };
 
     #[test]
     fn unknown_name_is_rejected_with_valid_names_listed() {
@@ -103,5 +127,39 @@ mod tests {
     #[test]
     fn absent_only_is_accepted() {
         assert_eq!(only_rejection(None), None);
+    }
+
+    #[test]
+    fn lookup_and_prefix_helpers_match_dispatch_order() {
+        assert!(is_known_benchmark("journal_append_fsync"));
+        assert!(!is_known_benchmark("unknown_bench"));
+        assert_eq!(benchmark_index("journal_append_fsync"), Some(0));
+        assert_eq!(benchmark_index("frame_cost"), Some(BENCHMARKS.len() - 1));
+        assert_eq!(benchmark_index("unknown_bench"), None);
+
+        assert_eq!(
+            matching_benchmarks("stress_"),
+            vec![
+                "stress_gen",
+                "stress_selfcheck",
+                "stress_mem",
+                "stress_join"
+            ]
+        );
+        assert!(matching_benchmarks("no_such_prefix_").is_empty());
+    }
+
+    #[test]
+    fn benchmark_registry_has_unique_trimmed_names() {
+        let mut seen = HashSet::new();
+        for name in BENCHMARKS {
+            assert_eq!(
+                name,
+                name.trim(),
+                "benchmark name must not have padding: {name}"
+            );
+            assert!(!name.is_empty(), "benchmark name must not be empty");
+            assert!(seen.insert(name), "duplicate benchmark name: {name}");
+        }
     }
 }

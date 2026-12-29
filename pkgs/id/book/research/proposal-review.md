@@ -21,7 +21,7 @@ Use the review to decide scope. The initial December 12 review left 60 mismatche
 
 ## Check the next batch before enqueueing
 
-Use [proposal_readback.py](../../scripts/proposal_readback.py) with Python 3.11 or later. The operator first reviews each source item as a unit. Retain the original array and its revision alongside the generated output. This example is synthetic.
+Use `pkgs/id/scripts/proposal_readback.py` with Python 3.11 or later. The operator first reviews each source item as a unit. Retain the original array and its revision alongside the generated output. This example is synthetic.
 
 ```json
 [

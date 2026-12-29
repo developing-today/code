@@ -33,10 +33,12 @@ use crate::commands::writer_set::open_store;
 use crate::{KEY_FILE, load_or_create_keypair};
 use id_events::local_events::DIR_NAME;
 use id_sync::admission::BridgeBatchAdmission;
+use id_sync::bridge::BridgeLimits;
 use id_sync::bridge::Head;
+use id_sync::bridge_export::{PagedExport, export_page_limit, export_paged};
 use id_sync::bridge_http::{
-    BridgeHttpClient, HostedPullPath, LogFallback, ReqwestHttp, TransferReport, pull_all,
-    pull_hosted, push_all,
+    BridgeHttpClient, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_REQUEST_TIMEOUT, HostedPullPath,
+    LogFallback, ReqwestHttp, TransferReport, pull_all, pull_hosted, push_all,
 };
 use id_sync::federation::slices::b02_key_revocation::RevocationRegistry;
 use id_sync::hosted_graph_sync::{HostedGraphSyncCoordinator, SyncDirection};
@@ -71,6 +73,31 @@ fn heads_json(heads: &[Head]) -> serde_json::Value {
             .map(|head| json!({ "author": head.author, "next_seq": head.next_seq, "head": head.head }))
             .collect::<Vec<_>>()
     )
+}
+
+/// The largest blob `id hosted export` reads: above the hosted
+/// worker's largest request body, so every stored blob fits.
+const MAX_EXPORT_BLOB_BYTES: usize = 128 * 1024 * 1024;
+
+/// Writes a paged export under `out`: `objects.json` (the objects in
+/// the `ExportObject` wire shape, sorted by hash) and one file per
+/// cited blob under `blobs/`, named by its SHA-256.
+fn write_export(out: &Path, export: &PagedExport) -> Result<()> {
+    let objects_path = out.join("objects.json");
+    if objects_path.exists() {
+        bail!("{} already holds an export", out.display());
+    }
+    let blobs_dir = out.join("blobs");
+    std::fs::create_dir_all(&blobs_dir)
+        .with_context(|| format!("create {}", blobs_dir.display()))?;
+    for blob in &export.blobs {
+        let path = blobs_dir.join(&blob.hash);
+        std::fs::write(&path, &blob.bytes).with_context(|| format!("write {}", path.display()))?;
+    }
+    let objects = serde_json::to_vec(&export.objects).context("serialize the exported objects")?;
+    std::fs::write(&objects_path, objects)
+        .with_context(|| format!("write {}", objects_path.display()))?;
+    Ok(())
 }
 
 fn print_heads(heads: &[Head], json: bool) {
@@ -281,6 +308,39 @@ pub async fn cmd_hosted(
             let client = BridgeHttpClient::new(binding.clone(), key, url.clone());
             let mut http = ReqwestHttp::new()?;
             match other {
+                HostedCommand::Export { out, .. } => {
+                    let mut blob_http =
+                        ReqwestHttp::with_bounds(DEFAULT_REQUEST_TIMEOUT, MAX_EXPORT_BLOB_BYTES)?;
+                    let limit =
+                        export_page_limit(&BridgeLimits::default(), DEFAULT_MAX_RESPONSE_BYTES);
+                    let export = export_paged(&client, &mut http, &mut blob_http, limit)
+                        .await
+                        .with_context(|| format!("export binding {binding} at {url}"))?;
+                    write_export(&out, &export)?;
+                    if json {
+                        println!(
+                            "{}",
+                            json!({
+                                "objects": export.objects.len(),
+                                "blobs": export.blobs.len(),
+                                "watermark": export.watermark,
+                                "pages": export.pages,
+                                "restarts": export.restarts,
+                                "out": out.display().to_string(),
+                            })
+                        );
+                    } else {
+                        println!(
+                            "export objects={} blobs={} watermark={} pages={} out={}",
+                            export.objects.len(),
+                            export.blobs.len(),
+                            export.watermark,
+                            export.pages,
+                            out.display()
+                        );
+                    }
+                    Ok(())
+                }
                 HostedCommand::Heads { .. } => {
                     let heads = client
                         .heads(&mut http)

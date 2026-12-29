@@ -88,8 +88,8 @@ impl<'a> WorldCallerContextVerifier<'a> {
     ///
     /// Returns [`WorldCallerVerifierConfigError::SecretTooShort`] if `secret`
     /// is shorter than 32 bytes, or
-    /// [`WorldCallerVerifierConfigError::EmptyIssuerOrAudience`] if either
-    /// `issuer` or `audience` is blank.
+    /// [`WorldCallerVerifierConfigError::EmptyIssuerOrAudience`] if `issuer` or
+    /// `audience` is empty or whitespace-only.
     pub fn new(
         secret: &'a [u8],
         issuer: &'a str,
@@ -116,8 +116,8 @@ impl<'a> WorldCallerContextVerifier<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`InvalidWorldCallerContext`] if the token is malformed, fails
-    /// HS256 verification, or violates any pinned header, claim, or time rule.
+    /// Returns [`InvalidWorldCallerContext`] if the token fails framing, header,
+    /// MAC, claim, binding-id, or 30-second window validation.
     pub fn verify(
         &self,
         token: &str,
@@ -563,6 +563,182 @@ mod tests {
                     Err(InvalidWorldCallerContext)
                 );
             }
+        }
+    }
+}
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod proptests {
+    use proptest::prelude::*;
+    use serde_json::json;
+
+    use super::*;
+
+    fn sign_hs256(key: &[u8], header: &serde_json::Value, claims: &serde_json::Value) -> String {
+        let header_seg = URL_SAFE_NO_PAD.encode(serde_json::to_vec(header).unwrap());
+        let claims_seg = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).unwrap());
+        let signing_input = format!("{header_seg}.{claims_seg}");
+        let mut mac = HmacSha256::new_from_slice(key).unwrap();
+        mac.update(signing_input.as_bytes());
+        let sig_seg = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+        format!("{signing_input}.{sig_seg}")
+    }
+
+    fn jurisdiction_case(idx: u8) -> (&'static str, WorldCallerJurisdiction) {
+        match idx % 3 {
+            0 => ("us", WorldCallerJurisdiction::Us),
+            1 => ("eu", WorldCallerJurisdiction::Eu),
+            _ => ("fedramp", WorldCallerJurisdiction::Fedramp),
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn verifier_config_enforces_min_secret_and_non_empty_issuer_audience(
+            secret in prop::collection::vec(any::<u8>(), 0..64),
+            issuer in "[ a-z]{0,12}",
+            audience in "[ a-z]{0,12}",
+        ) {
+            let res = WorldCallerContextVerifier::new(&secret, &issuer, &audience);
+            if secret.len() < MIN_SECRET_BYTES {
+                prop_assert_eq!(res.err(), Some(WorldCallerVerifierConfigError::SecretTooShort));
+            } else if issuer.trim().is_empty() || audience.trim().is_empty() {
+                prop_assert_eq!(
+                    res.err(),
+                    Some(WorldCallerVerifierConfigError::EmptyIssuerOrAudience)
+                );
+            } else {
+                prop_assert!(res.is_ok());
+            }
+        }
+
+        #[test]
+        fn valid_hs256_token_verifies_only_inside_exact_30s_window(
+            secret in any::<[u8; 32]>(),
+            binding_id in "[0-9a-f]{32}",
+            jur_idx in 0u8..3u8,
+            iat in 10u64..10_000_000_000u64,
+            offset in 0u64..60u64,
+        ) {
+            let (wire_jur, expected_jur) = jurisdiction_case(jur_idx);
+            prop_assert_eq!(expected_jur.as_str(), wire_jur);
+
+            let verifier =
+                WorldCallerContextVerifier::new(&secret, "https://worker.test", "world-svc")
+                    .unwrap();
+            let header = json!({ "alg": "HS256", "typ": WORLD_CALLER_CONTEXT_TYPE });
+            let claims = json!({
+                "iss": "https://worker.test",
+                "aud": "world-svc",
+                "sub": binding_id,
+                "jurisdiction": wire_jur,
+                "iat": iat,
+                "exp": iat + WORLD_CALLER_CONTEXT_LIFETIME_SECONDS,
+            });
+            let token = sign_hs256(&secret, &header, &claims);
+            let now = iat + offset;
+
+            if offset < WORLD_CALLER_CONTEXT_LIFETIME_SECONDS {
+                prop_assert_eq!(
+                    verifier.verify(&token, now),
+                    Ok(VerifiedWorldCaller {
+                        binding_id: binding_id.clone(),
+                        jurisdiction: expected_jur,
+                    })
+                );
+            } else {
+                prop_assert_eq!(verifier.verify(&token, now), Err(InvalidWorldCallerContext));
+            }
+
+            // Before iat must fail closed.
+            prop_assert_eq!(
+                verifier.verify(&token, iat - 1),
+                Err(InvalidWorldCallerContext)
+            );
+
+            // Wrong lifetime (exp != iat + 30) must fail closed even when signed.
+            let bad_lifetime = json!({
+                "iss": "https://worker.test",
+                "aud": "world-svc",
+                "sub": binding_id,
+                "jurisdiction": wire_jur,
+                "iat": iat,
+                "exp": iat + WORLD_CALLER_CONTEXT_LIFETIME_SECONDS + 1,
+            });
+            let bad_token = sign_hs256(&secret, &header, &bad_lifetime);
+            prop_assert_eq!(verifier.verify(&bad_token, iat), Err(InvalidWorldCallerContext));
+        }
+
+        #[test]
+        fn wrong_secret_tampered_sig_and_uppercase_binding_id_fail_closed(
+            secret in any::<[u8; 32]>(),
+            other_secret in any::<[u8; 32]>(),
+            binding_id in "[0-9a-f]{32}",
+            flip_pos in 0usize..43usize,
+        ) {
+            prop_assume!(secret != other_secret);
+            let verifier =
+                WorldCallerContextVerifier::new(&secret, "https://worker.test", "world-svc")
+                    .unwrap();
+            let wrong_verifier =
+                WorldCallerContextVerifier::new(&other_secret, "https://worker.test", "world-svc")
+                    .unwrap();
+            let header = json!({ "alg": "HS256", "typ": WORLD_CALLER_CONTEXT_TYPE });
+            let claims = json!({
+                "iss": "https://worker.test",
+                "aud": "world-svc",
+                "sub": binding_id,
+                "jurisdiction": "us",
+                "iat": 1_000,
+                "exp": 1_030,
+            });
+            let token = sign_hs256(&secret, &header, &claims);
+
+            prop_assert_eq!(
+                wrong_verifier.verify(&token, 1_005),
+                Err(InvalidWorldCallerContext)
+            );
+
+            let mut parts: Vec<String> = token.split('.').map(str::to_owned).collect();
+            let mut sig_bytes = parts[2].clone().into_bytes();
+            if let Some(slot) = sig_bytes.get_mut(flip_pos) {
+                *slot = if *slot == b'A' { b'B' } else { b'A' };
+            }
+            parts[2] = String::from_utf8(sig_bytes).unwrap();
+            prop_assert_eq!(
+                verifier.verify(&parts.join("."), 1_005),
+                Err(InvalidWorldCallerContext)
+            );
+
+            // Uppercase binding_id must fail closed whenever it contains a-f.
+            let upper = binding_id.to_ascii_uppercase();
+            if upper != binding_id {
+                let upper_claims = json!({
+                    "iss": "https://worker.test",
+                    "aud": "world-svc",
+                    "sub": upper,
+                    "jurisdiction": "us",
+                    "iat": 1_000,
+                    "exp": 1_030,
+                });
+                let upper_token = sign_hs256(&secret, &header, &upper_claims);
+                prop_assert_eq!(
+                    verifier.verify(&upper_token, 1_005),
+                    Err(InvalidWorldCallerContext)
+                );
+            }
+        }
+
+        #[test]
+        fn arbitrary_untrusted_strings_never_panic_and_fail_closed(
+            raw in ".*",
+            now in any::<u64>(),
+        ) {
+            let secret = [7u8; 32];
+            let verifier =
+                WorldCallerContextVerifier::new(&secret, "https://worker.test", "world-svc")
+                    .unwrap();
+            prop_assert_eq!(verifier.verify(&raw, now), Err(InvalidWorldCallerContext));
         }
     }
 }

@@ -51,3 +51,7 @@ The Worker (`worker.mjs`) exercises two local D1 seams:
   and [D1 read replication](https://developers.cloudflare.com/d1/best-practices/read-replication/).
   Local Wrangler cannot prove regional replica routing, production
   `served_by_region`/`served_by_primary`, or production replica behavior.
+
+## Schedule & CI registry alignment
+
+- **Worker cron triggers:** none (`wrangler.toml` for `id-d1-journal-poc` declares no `[triggers]` / `crons` and binds only local `--persist-to` D1 databases `DB`, `TENANT_A_DB`, and `TENANT_B_DB`). This Worker is a local-only smoke proof of concept that is never deployed to Cloudflare, so it has no Surface 7 row in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md).

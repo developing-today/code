@@ -318,9 +318,10 @@ export function readSessionTask(row: Record<string, unknown> | undefined) {
 }
 
 export function recheckSql(kind: "quarantine" | "time"): string {
-  const predicate = kind === "quarantine"
-    ? "instr(last_error, 'quarantined by claim path') = 1"
-    : "CASE WHEN json_valid(ready_condition) THEN json_extract(ready_condition, '$.kind') END = 'time'";
+  const predicate =
+    kind === "quarantine"
+      ? "instr(last_error, 'quarantined by claim path') = 1"
+      : "CASE WHEN json_valid(ready_condition) THEN json_extract(ready_condition, '$.kind') END = 'time'";
   return `SELECT ${TASK_COLS} FROM tasks WHERE status = 'blocked' AND ${predicate} ORDER BY updated_at, id LIMIT ?`;
 }
 
@@ -1258,7 +1259,12 @@ export class LibSQLQueueStore implements QueueStore {
     return this.db.exec(LANE_SHARE_ROWS_SQL, from, through).toArray().map(readLaneShareRow);
   }
 
-  async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>, recheck?: { leaseFree: true; quarantineEventId?: number }): Promise<boolean> {
+  async conditionalUpdateTask(
+    id: number,
+    guard: Partial<TaskRow>,
+    set: Partial<TaskRow>,
+    recheck?: { leaseFree: true; quarantineEventId?: number },
+  ): Promise<boolean> {
     const grec = guard as Record<string, unknown>;
     const srec = set as Record<string, unknown>;
     const setCols = Object.keys(srec);

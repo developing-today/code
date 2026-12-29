@@ -85,7 +85,8 @@ pub(super) async fn offer(
             ensure!(id.to_string() == *peer, "expected canonical peer ID");
         }
         let reference = reference_pack(&objects)?;
-        let (endpoint, ticket) = transport::listen(pin, options.relay).await?;
+        let (endpoint, ticket) =
+            transport::listen(pin, options.relay, options.operator_relay).await?;
         let mut tmp = NamedTempFile::new_in(path.parent().context("expected ticket path")?)?;
         serde_json::to_writer(&mut tmp, &ticket)?;
         tmp.flush()?;
@@ -143,8 +144,14 @@ pub(super) async fn fetch(
     options: &FetchArgs,
 ) -> Result<Value> {
     tokio::time::timeout(Duration::from_secs(options.transfer.timeout), async {
-        let (endpoint, conn, mut send, mut recv, pin) =
-            transport::connect(ticket, options.transfer.relay, &options.from).await?;
+        let (endpoint, conn, mut send, mut recv, pin) = transport::connect(
+            ticket,
+            options.transfer.relay,
+            options.transfer.operator_relay,
+            &options.from,
+            options.expect_pin.as_deref(),
+        )
+        .await?;
         let mut flags = [0];
         recv.read_exact(&mut flags).await?;
         ensure!(flags[0] <= 1, "unknown graph transfer flags");

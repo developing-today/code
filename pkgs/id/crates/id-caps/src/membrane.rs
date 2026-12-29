@@ -37,6 +37,14 @@ use crate::composition_purity::CompositionMode;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct HandleId(pub u64);
 
+impl HandleId {
+    /// Numeric identifier assigned to this handle in mint order.
+    #[must_use]
+    pub const fn as_u64(self) -> u64 {
+        self.0
+    }
+}
+
 /// The boundary a derived handle crossed when it was minted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Boundary {
@@ -46,6 +54,30 @@ pub enum Boundary {
     Integrate,
     /// Out to an external agent or MCP bridge.
     ExternalBridge,
+}
+
+impl Boundary {
+    /// Stable machine-readable boundary name (`"embed"`, `"integrate"`, or `"external_bridge"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Embed => "embed",
+            Self::Integrate => "integrate",
+            Self::ExternalBridge => "external_bridge",
+        }
+    }
+
+    /// Whether this boundary stays within the host process (`Embed` or `Integrate`).
+    #[must_use]
+    pub const fn is_in_process(self) -> bool {
+        matches!(self, Self::Embed | Self::Integrate)
+    }
+
+    /// Whether this boundary crosses out to an external agent or MCP bridge.
+    #[must_use]
+    pub const fn is_external(self) -> bool {
+        matches!(self, Self::ExternalBridge)
+    }
 }
 
 impl From<CompositionMode> for Boundary {
@@ -83,6 +115,25 @@ impl fmt::Display for MembraneError {
         match self {
             Self::UnknownHandle(id) => write!(f, "handle {} was never minted", id.0),
             Self::Revoked(id) => write!(f, "handle {} has been revoked", id.0),
+        }
+    }
+}
+
+impl MembraneError {
+    /// The handle ID referenced by this error.
+    #[must_use]
+    pub const fn handle_id(&self) -> HandleId {
+        match self {
+            Self::UnknownHandle(id) | Self::Revoked(id) => *id,
+        }
+    }
+
+    /// Stable machine-readable error code (`"unknown_handle"` or `"revoked"`).
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownHandle(_) => "unknown_handle",
+            Self::Revoked(_) => "revoked",
         }
     }
 }
@@ -221,6 +272,66 @@ impl Membrane {
             .filter(|id| self.is_live(*id))
             .collect()
     }
+
+    /// Total number of minted handles (live and revoked) in this membrane.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.handles.len()
+    }
+
+    /// Whether no handles have been minted in this membrane yet.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.handles.is_empty()
+    }
+
+    /// Number of currently live handles in this membrane.
+    #[must_use]
+    pub fn live_count(&self) -> usize {
+        self.handles.keys().filter(|id| self.is_live(**id)).count()
+    }
+
+    /// Number of revoked handles recorded in this membrane.
+    #[must_use]
+    pub fn revoked_count(&self) -> usize {
+        self.revoked.len()
+    }
+
+    /// The parent handle `id` was derived from, or `None` for roots and unknown handles.
+    #[must_use]
+    pub fn parent(&self, id: HandleId) -> Option<HandleId> {
+        self.handles.get(&id).and_then(|handle| handle.parent)
+    }
+
+    /// Whether `id` is a minted root handle (no parent).
+    #[must_use]
+    pub fn is_root(&self, id: HandleId) -> bool {
+        self.handles
+            .get(&id)
+            .is_some_and(|handle| handle.parent.is_none())
+    }
+
+    /// Derivation depth of `id` (`0` for a root, `1` for a direct child, etc.),
+    /// or `None` if `id` was never minted.
+    #[must_use]
+    pub fn depth(&self, id: HandleId) -> Option<usize> {
+        let mut current = self.handles.get(&id)?;
+        let mut hops = 0;
+        while let Some(parent_id) = current.parent {
+            hops += 1;
+            current = self.handles.get(&parent_id)?;
+        }
+        Some(hops)
+    }
+
+    /// Direct children derived from `id`, in mint order.
+    #[must_use]
+    pub fn children(&self, id: HandleId) -> BTreeSet<HandleId> {
+        self.handles
+            .iter()
+            .filter_map(|(child, handle)| (handle.parent == Some(id)).then_some(*child))
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -325,5 +436,54 @@ mod tests {
             Boundary::from(CompositionMode::Integrate),
             Boundary::Integrate
         );
+    }
+
+    #[test]
+    fn introspection_helpers_expose_graph_shape_and_counts() {
+        let empty = Membrane::new();
+        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+        assert_eq!(empty.live_count(), 0);
+        assert_eq!(empty.revoked_count(), 0);
+
+        let (mut membrane, root, pane, bridge, other) = world();
+        assert!(!membrane.is_empty());
+        assert_eq!(membrane.len(), 4);
+        assert_eq!(membrane.live_count(), 4);
+        assert_eq!(membrane.revoked_count(), 0);
+        assert_eq!(root.as_u64(), 0);
+
+        assert!(membrane.is_root(root));
+        assert!(!membrane.is_root(pane));
+        assert!(!membrane.is_root(HandleId(99)));
+        assert_eq!(membrane.parent(root), None);
+        assert_eq!(membrane.parent(pane), Some(root));
+        assert_eq!(membrane.parent(bridge), Some(pane));
+        assert_eq!(membrane.depth(root), Some(0));
+        assert_eq!(membrane.depth(pane), Some(1));
+        assert_eq!(membrane.depth(bridge), Some(2));
+        assert_eq!(membrane.depth(HandleId(99)), None);
+        assert_eq!(membrane.children(root), ids(&[pane.0]));
+        assert_eq!(membrane.children(pane), ids(&[bridge.0]));
+        assert!(membrane.children(other).is_empty());
+
+        assert_eq!(Boundary::Embed.as_str(), "embed");
+        assert!(Boundary::Embed.is_in_process());
+        assert!(!Boundary::Embed.is_external());
+        assert_eq!(Boundary::Integrate.as_str(), "integrate");
+        assert!(Boundary::Integrate.is_in_process());
+        assert_eq!(Boundary::ExternalBridge.as_str(), "external_bridge");
+        assert!(Boundary::ExternalBridge.is_external());
+
+        assert!(membrane.revoke(pane).is_ok());
+        assert_eq!(membrane.live_count(), 2);
+        assert_eq!(membrane.revoked_count(), 2);
+
+        let err = MembraneError::Revoked(bridge);
+        assert_eq!(err.handle_id(), bridge);
+        assert_eq!(err.code(), "revoked");
+        let unknown = MembraneError::UnknownHandle(HandleId(77));
+        assert_eq!(unknown.handle_id(), HandleId(77));
+        assert_eq!(unknown.code(), "unknown_handle");
     }
 }

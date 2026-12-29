@@ -22,7 +22,7 @@ fn csprng_generated_set_produces_ten_unique_valid_codes() {
         let code = set.code(slot);
         assert_eq!(code.canonical().len(), RECOVERY_CODE_LEN);
         assert_eq!(code.printed().len(), RECOVERY_CODE_LEN + 4);
-        assert!(canonicals.insert(code.canonical().to_string()));
+        assert!(canonicals.insert(code.canonical().to_owned()));
         let commit = set.commitments()[usize::from(slot.index())];
         assert!(commits.insert(commit.0));
         assert!(code.matches(&id, slot, &commit));
