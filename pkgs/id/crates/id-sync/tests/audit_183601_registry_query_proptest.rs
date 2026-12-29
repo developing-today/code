@@ -124,8 +124,8 @@ proptest! {
         prop_assert_eq!(past_err.bound, life);
         prop_assert_eq!(past_err.list.copy_age, life + 1);
         let msg = past_err.to_string();
-        prop_assert!(msg.contains(&format!("{}s old", life + 1)));
-        prop_assert!(msg.contains(&format!("{life}s announcement lifetime")));
+        prop_assert!(msg.contains(&format!("{}s old", life + 1)), "expected the asserted condition to hold");
+        prop_assert!(msg.contains(&format!("{life}s announcement lifetime")), "expected the asserted condition to hold");
     }
 
     #[test]
@@ -227,7 +227,7 @@ proptest! {
         prop_assert!(matches!(
             row.attribution[1],
             (k, Standing::Listed { seq: s, .. }) if k == key_bytes(6) && s == seq
-        ));
+        ), "expected the asserted condition to hold");
         prop_assert_eq!(&row.attribution[2], &(key_bytes(7), Standing::Silent));
         prop_assert_eq!(row.listed_by(), vec![key_bytes(6)]);
     }

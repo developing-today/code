@@ -225,7 +225,7 @@ proptest! {
         prop_assert!(matches!(
             serving.serve_page(&ctx_now, &snap, 0),
             Err(ServingRefusal::RateLimited { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         let later = t0.saturating_add(60_001);
         serving.prune(later);

@@ -114,10 +114,10 @@ proptest! {
         );
 
         let before = registry.find_record("r-before");
-        prop_assert!(before.is_some_and(|r| matches!(r.status, RecordStatus::Flagged { .. }) && r.status.is_releasable()));
+        prop_assert!(before.is_some_and(|r| matches!(r.status, RecordStatus::Flagged { .. }) && r.status.is_releasable()), "expected RecordStatus::Flagged");
 
         let at_from = registry.find_record("r-at-from");
-        prop_assert!(at_from.is_some_and(|r| matches!(r.status, RecordStatus::Quarantined { .. }) && !r.status.is_releasable()));
+        prop_assert!(at_from.is_some_and(|r| matches!(r.status, RecordStatus::Quarantined { .. }) && !r.status.is_releasable()), "expected RecordStatus::Quarantined");
 
         let at_until = registry.find_record("r-at-until");
         prop_assert!(at_until.is_some_and(|r| matches!(r.status, RecordStatus::Accepted)));
@@ -253,7 +253,7 @@ proptest! {
                     recorded_at: from,
                 })
                 .is_ok()
-        );
+        , "expected the asserted condition to hold");
 
         prop_assert_eq!(
             registry.admission_decision(&key, "peer-x", from),

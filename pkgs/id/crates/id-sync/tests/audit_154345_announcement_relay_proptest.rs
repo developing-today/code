@@ -146,11 +146,11 @@ proptest! {
         let base_b = format!("{base_a}{}", "/".repeat(slashes));
         prop_assert!(RelaySinks::new([base_a.clone(), base_b]).is_err());
 
-        prop_assert!(RelaySinks::new([format!("{host}.example.net")]).is_err());
-        prop_assert!(RelaySinks::new([format!("ftp://{host}.example.net")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host}.example.net?x=1")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host}.example.net#frag")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host}.example.net/a b")]).is_err());
+        prop_assert!(RelaySinks::new([format!("{host}.example.net")]).is_err(), "expected the asserted condition to hold");
+        prop_assert!(RelaySinks::new([format!("ftp://{host}.example.net")]).is_err(), "expected the asserted condition to hold");
+        prop_assert!(RelaySinks::new([format!("https://{host}.example.net?x=1")]).is_err(), "expected the asserted condition to hold");
+        prop_assert!(RelaySinks::new([format!("https://{host}.example.net#frag")]).is_err(), "expected the asserted condition to hold");
+        prop_assert!(RelaySinks::new([format!("https://{host}.example.net/a b")]).is_err(), "expected the asserted condition to hold");
         prop_assert!(RelaySinks::new(["https://"]).is_err());
         prop_assert!(RelaySinks::new(["http:///path"]).is_err());
     }
