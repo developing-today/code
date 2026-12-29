@@ -50,10 +50,14 @@ From the repository root, through Fleet:
 ```sh
 # Run the 113 inline `expect` tests in game/Game.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/rhythm-lanes/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/rhythm-lanes/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/rhythm-lanes/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/rhythm-lanes/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/rhythm-lanes/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/rhythm-lanes/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/rhythm-lanes/stdio/build.sh
 nix develop ./pkgs/id --command node pkgs/id/apps/rhythm-lanes/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app rhythm-lanes
 ```
 
 ## Host ABI & Platform Contracts
