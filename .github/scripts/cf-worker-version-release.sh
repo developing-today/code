@@ -18,7 +18,11 @@
 # project config (cloudflare.config.ts
 # `bindings.text(process.env.GITHUB_SHA)`), so the caller must run
 # with GITHUB_SHA set to the same commit; a set-but-different
-# GITHUB_SHA is refused before any subprocess.
+# GITHUB_SHA is refused before any subprocess. The cf supplied must
+# accept --worker on `workers versions get` (the release system
+# supplies the Worker's own cf pin or the workflow's cf@1.3.0
+# wrapper); the seat's 1.0.0-beta.20, whose versions get knows only
+# --worker-id, is not a supported driver binary.
 #
 # Defaults: --attempts 20, --delay-seconds 6. Unknown, duplicate,
 # missing, or malformed arguments exit 2 before any subprocess, network
@@ -249,6 +253,8 @@ elif isinstance(payload, dict):
         rows = result
     elif isinstance(result, dict):
         rows = result.get("items") or result.get("deployments") or []
+    if not rows and isinstance(payload.get("deployments"), list):
+        rows = payload["deployments"]
 deployments = [d for d in rows if isinstance(d, dict)]
 deployments.sort(key=lambda d: str(d.get("created_on") or ""))
 versions = (deployments[-1].get("versions") or []) if deployments else []
