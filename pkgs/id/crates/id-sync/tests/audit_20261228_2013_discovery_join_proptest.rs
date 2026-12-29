@@ -99,7 +99,7 @@ proptest! {
     #[test]
     fn prop_route_for_enforces_relay_required_and_disclosures(
         relay_required in any::<bool>(),
-        relay in proptest::option::of("https://[a-z]{3,10}\.example"),
+        relay in proptest::option::of(r"https://[a-z]{3,10}\.example"),
     ) {
         let mut config = ClientDiscoveryConfig::fresh_self_host();
         config.relay_required = relay_required;

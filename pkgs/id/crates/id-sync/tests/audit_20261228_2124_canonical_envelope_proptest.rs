@@ -43,7 +43,7 @@ fn arb_payload() -> impl Strategy<Value = PayloadV1> {
 }
 
 fn arb_sorted_scope() -> impl Strategy<Value = Vec<String>> {
-    prop::collection::btree_set("[a-z]{2,8}\.[a-z]{2,8}", 1..6)
+    prop::collection::btree_set(r"[a-z]{2,8}\.[a-z]{2,8}", 1..6)
         .prop_map(|set| set.into_iter().collect())
 }
 

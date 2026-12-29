@@ -188,9 +188,17 @@ proptest! {
             plan.pending_transfer_count(),
             local_only_count + remote_only_count + remote_tombstone_count
         );
+        // Scheduled transfers also record non-tolerated divergence:
+        // MissingRemote for local-only and MissingLocal for remote-only
+        // records (b08_sync_scope.rs:767,783; is_tolerated at :443-452
+        // excludes both), alongside ContentMismatch and the tombstones'
+        // DeletedByPolicy.
         prop_assert_eq!(
             plan.actionable_divergence_count(),
-            shared_mismatch_count + remote_tombstone_count
+            local_only_count
+                + remote_only_count
+                + shared_mismatch_count
+                + remote_tombstone_count
         );
         prop_assert_eq!(plan.tolerated_divergence_count(), unauth_local_count);
 

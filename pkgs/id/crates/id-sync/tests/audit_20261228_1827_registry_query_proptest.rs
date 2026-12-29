@@ -134,7 +134,14 @@ proptest! {
 
         let issued = BASE_NOW;
         let expires = BASE_NOW + lifetime;
-        let Some(w_fresh) = sign_world(21, "harbor", 1, Occupancy::HasRoom, issued, expires) else {
+        // The fresh copy is published at check time (below), so its world
+        // must still be live then: Registry::publish drops announcements
+        // with now >= expires_at (registry.rs:489-491; production test
+        // publishing_drops_expired_announcements_without_a_tombstone,
+        // registry.rs:868). Its lifetime therefore spans past check_now.
+        let fresh_expires = BASE_NOW + lifetime + extra_age + 1;
+        let check_now = BASE_NOW + lifetime + extra_age;
+        let Some(w_fresh) = sign_world(21, "harbor", 1, Occupancy::HasRoom, issued, fresh_expires) else {
             return Err(TestCaseError::fail("w_fresh must sign"));
         };
         let Some(w_stale) = sign_world(22, "reef", 1, Occupancy::HasRoom, issued, expires) else {
@@ -144,19 +151,18 @@ proptest! {
         prop_assert!(fresh_reg.include(w_fresh, issued).is_ok());
         prop_assert!(stale_reg.include(w_stale, issued).is_ok());
 
-        let Ok(fresh_list) = fresh_reg.publish(BASE_NOW + lifetime) else {
+        let Ok(fresh_list) = fresh_reg.publish(check_now) else {
             return Err(TestCaseError::fail("fresh_reg must publish"));
         };
         let Ok(stale_list) = stale_reg.publish(BASE_NOW) else {
             return Err(TestCaseError::fail("stale_reg must publish"));
         };
 
-        prop_assert_eq!(staleness_bound(&fresh_list.list), lifetime);
+        prop_assert_eq!(staleness_bound(&fresh_list.list), lifetime + extra_age + 1);
         prop_assert_eq!(staleness_bound(&stale_list.list), lifetime);
 
         // At exact bound, stale_list is still fresh; past bound it is refused.
         prop_assert!(list_freshness(&stale_list, BASE_NOW + lifetime).is_ok());
-        let check_now = BASE_NOW + lifetime + extra_age;
         let err = list_freshness(&stale_list, check_now);
         prop_assert!(err.is_err());
         if let Err(stale) = err {

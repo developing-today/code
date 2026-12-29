@@ -162,9 +162,11 @@ proptest! {
                 ab.missing_count(),
                 ab.missing_local.len() + ab.missing_remote.len()
             );
+            // is_symmetric is equal missing counts on both sides
+            // (b09_anti_entropy.rs:185-187), not both-sides-nonempty.
             prop_assert_eq!(
                 ab.is_symmetric(),
-                !ab.missing_local.is_empty() && !ab.missing_remote.is_empty()
+                ab.missing_local.len() == ab.missing_remote.len()
             );
             // Missing sets for the same object are strictly disjoint.
             prop_assert!(ab.missing_local.iter().all(|v| !ab.missing_remote.contains(v)));

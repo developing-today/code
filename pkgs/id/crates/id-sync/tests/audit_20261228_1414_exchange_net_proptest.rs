@@ -206,14 +206,15 @@ proptest! {
         bad_len in prop_oneof![0_usize..64_usize, 65_usize..96_usize],
     ) {
         let sig_bytes = vec![0_u8; bad_len];
+        let zero32 = vec![0_u8; 32];
         let bad_sig_json = serde_json::json!({
             "signer": "alice",
-            "verifying_key": [0_u8; 32],
+            "verifying_key": zero32.clone(),
             "signature": sig_bytes,
             "scope": "sync/a",
             "payload": [],
-            "payload_digest": [0_u8; 32],
-            "event_id": [0_u8; 32],
+            "payload_digest": zero32.clone(),
+            "event_id": zero32,
             "issued_at": 1_u64,
         });
         let dec: Result<WireEnvelope, _> = serde_json::from_value(bad_sig_json);

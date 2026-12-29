@@ -68,7 +68,7 @@ proptest! {
         prop_assert_eq!(outbox.finished_count(), 0);
 
         let env = sample_envelope(&env_id, base_now);
-        prop_assert_eq!(Payload::Envelope(env.clone()).key(&target), env_id);
+        prop_assert_eq!(Payload::Envelope(env.clone()).key(&target), env_id.clone());
         prop_assert!(outbox.enqueue(&target, env.clone()).is_ok());
         // Duplicate enqueue is refused.
         prop_assert!(outbox.enqueue(&target, env).is_err());

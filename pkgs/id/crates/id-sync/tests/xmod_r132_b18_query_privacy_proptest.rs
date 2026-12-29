@@ -352,7 +352,7 @@ proptest! {
         prop_assert_eq!(gate.send(auth_peer, &disc, now), Ok(()));
         prop_assert_eq!(gate.sent().len(), 1);
         prop_assert_eq!(gate.sent()[0].peer, auth_peer);
-        prop_assert_eq!(gate.sent()[0].fields, disc.fields());
+        prop_assert_eq!(&gate.sent()[0].fields, &disc.fields());
 
         let snap_before = gate.snapshot_at(now);
         prop_assert_eq!(

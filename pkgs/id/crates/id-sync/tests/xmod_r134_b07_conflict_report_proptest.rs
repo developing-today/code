@@ -48,7 +48,7 @@ proptest! {
         prop_assert_eq!(decoded.resolves, resolves);
         prop_assert_eq!(decoded.parents.as_slice(), expected_parents.as_slice());
         prop_assert_eq!(decoded.body.as_slice(), body.as_slice());
-        prop_assert_eq!(decoded.encode(), encoded);
+        prop_assert_eq!(decoded.encode(), encoded.clone());
 
         // Corrupted domain prefix must be rejected.
         let mut bad_domain = encoded.clone();
