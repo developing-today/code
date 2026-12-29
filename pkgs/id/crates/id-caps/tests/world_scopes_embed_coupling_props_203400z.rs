@@ -12,7 +12,8 @@ use id_caps::embed_coupling::{
     CouplingDirection, EmbedChannel, EmbedDisclosure, EmbedKind, EmbedRefusal, evaluate_embed,
     unannotated_names,
 };
-use id_caps::world_caps::{CapabilityProfile, PROVIDER_REGISTRY, PurityLevel};
+use id_caps::composition_purity::CapabilityProfile;
+use id_caps::world_caps::{PROVIDER_REGISTRY, PurityLevel};
 use id_caps::world_scopes::WorldScopes;
 use proptest::prelude::*;
 
@@ -169,13 +170,13 @@ proptest! {
         }
         let eval = evaluate_embed(&host, &child, &[], &waived, &PROVIDER_REGISTRY);
         if waive {
-            prop_assert!(!eval.refusals.iter().any(|r| matches!(r, EmbedRefusal::UnannotatedProviders { .. })));
+            prop_assert!(!eval.refusals.iter().any(|r| matches!(r, EmbedRefusal::UnannotatedProviders { .. })), "expected no UnannotatedProviders refusal");
         } else {
             prop_assert!(!eval.admitted());
             prop_assert!(eval.refusals.iter().any(|r| matches!(
                 r,
                 EmbedRefusal::UnannotatedProviders { names } if names.contains(&fake_cap)
-            )));
+            )), "expected UnannotatedProviders refusal naming the fake cap");
         }
     }
 

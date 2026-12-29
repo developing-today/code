@@ -33,6 +33,10 @@ fn pure_empty_surface_omits_declarations_while_impure_rejects_empty() -> Result<
 fn tag_names_are_injective_hex_and_declarations_are_order_deterministic() -> Result<(), String> {
     let time_cap = CapName::parse("time.now").map_err(|e| format!("parse time.now: {e}"))?;
     let http_cap = CapName::parse("http.fetch").map_err(|e| format!("parse http.fetch: {e}"))?;
+    // Composition needs caps with a typed result schema; per the current
+    // registry contract only time.now and random.u64 have one (http.fetch
+    // composition must fail closed), so random.u64 is the second composed cap.
+    let rand_cap = CapName::parse("random.u64").map_err(|e| format!("parse random.u64: {e}"))?;
 
     let req_time = request_tag_name(time_cap);
     let res_time = result_tag_name(time_cap);
@@ -48,12 +52,12 @@ fn tag_names_are_injective_hex_and_declarations_are_order_deterministic() -> Res
 
     let doc_ab = CapRequirementsDoc {
         schema_version: CAP_EXPR_SCHEMA_VERSION,
-        required: CapExpr::AllOf(vec![CapExpr::atom("time.now"), CapExpr::atom("http.fetch")]),
+        required: CapExpr::AllOf(vec![CapExpr::atom("time.now"), CapExpr::atom("random.u64")]),
         optional: Vec::new(),
     };
     let doc_ba = CapRequirementsDoc {
         schema_version: CAP_EXPR_SCHEMA_VERSION,
-        required: CapExpr::AllOf(vec![CapExpr::atom("http.fetch"), CapExpr::atom("time.now")]),
+        required: CapExpr::AllOf(vec![CapExpr::atom("random.u64"), CapExpr::atom("time.now")]),
         optional: Vec::new(),
     };
 
@@ -69,8 +73,8 @@ fn tag_names_are_injective_hex_and_declarations_are_order_deterministic() -> Res
     }
     if !decl_ab.has_request_tag(time_cap)
         || !decl_ab.has_result_tag(time_cap)
-        || !decl_ab.has_request_tag(http_cap)
-        || !decl_ab.has_result_tag(http_cap)
+        || !decl_ab.has_request_tag(rand_cap)
+        || !decl_ab.has_result_tag(rand_cap)
     {
         return Err("composed declarations missing expected request/result tags".to_owned());
     }

@@ -113,6 +113,7 @@ proptest! {
                     description: String::new(),
                     priority: Priority::Normal,
                     blocked_by: BTreeSet::new(),
+                    artifacts: Vec::new(),
                 },
                 T0 + 1,
             )
@@ -124,7 +125,7 @@ proptest! {
 
         // Stale version is refused.
         let stale_err = surfaces.claim(&registry, &worker(1), "tasks", item_id, 99, T0 + 2);
-        prop_assert!(matches!(stale_err, Err(SurfaceError::Stale { seen: 99, current: 1, .. })));
+        prop_assert!(matches!(stale_err, Err(SurfaceError::Stale { seen: 99, current: 1, .. })), "expected Stale surface error");
 
         // Worker 1 claims item at T0 + 2.
         let claim = surfaces
@@ -134,7 +135,7 @@ proptest! {
 
         // Worker 2 is contended while lease is live.
         let contended = surfaces.claim(&registry, &worker(2), "tasks", item_id, 2, T0 + 2 + delta_before);
-        prop_assert!(matches!(contended, Err(SurfaceError::Contended { .. })));
+        prop_assert!(matches!(contended, Err(SurfaceError::Contended { .. })), "expected Contended surface error");
 
         // Before expiry, expire_claims removes nothing.
         let before_exp = surfaces.expire_claims(T0 + 2 + delta_before);
@@ -342,7 +343,7 @@ proptest! {
         let old_catch_up = surfaces
             .catch_up(&registry, &worker(1), &sid, start_world_rev, T0 + 50)
             .map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
-        prop_assert!(matches!(old_catch_up, CatchUp::Snapshot { .. }));
+        prop_assert!(matches!(old_catch_up, CatchUp::Snapshot { .. }), "expected Snapshot catch-up");
 
         let current_catch_up = surfaces
             .catch_up(&registry, &worker(1), &sid, surfaces.revision(), T0 + 51)
@@ -391,6 +392,7 @@ fn work_surfaces_rejects_bad_definitions_and_oversized_inputs() {
                 description: String::new(),
                 priority: Priority::Normal,
                 blocked_by: BTreeSet::new(),
+                artifacts: Vec::new(),
             },
             T0 + 1,
         ),

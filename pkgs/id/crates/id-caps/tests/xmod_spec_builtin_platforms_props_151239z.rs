@@ -275,7 +275,7 @@ proptest! {
         prop_assert!(matches!(
             err,
             Err(SpecializationError::NonCanonicalField { field: "id", .. })
-        ));
+        ), "expected NonCanonicalField for id");
 
         let mut padded_plat = manifest.clone();
         padded_plat.entries[0].platform = format!(" {}", padded_plat.entries[0].platform);
@@ -283,7 +283,7 @@ proptest! {
         prop_assert!(matches!(
             err,
             Err(SpecializationError::NonCanonicalField { field: "platform", .. })
-        ));
+        ), "expected NonCanonicalField for platform");
 
         let mut dup = manifest.clone();
         let cloned_first = dup.entries[0].clone();
@@ -293,7 +293,7 @@ proptest! {
 
         let empty_supported: BTreeSet<String> = BTreeSet::new();
         let err = validate_specializations(&manifest, Some(&empty_supported), &PROVIDER_REGISTRY);
-        prop_assert!(matches!(err, Err(SpecializationError::UnsupportedPlatform { .. })));
+        prop_assert!(matches!(err, Err(SpecializationError::UnsupportedPlatform { .. })), "expected UnsupportedPlatform");
 
         let mut disallowed_cap = manifest.clone();
         disallowed_cap.entries[0].requires_capabilities.push(bad_cap.clone());
@@ -311,7 +311,7 @@ proptest! {
         let err = validate_specializations(&contra, None, &PROVIDER_REGISTRY);
         match err {
             Err(e @ SpecializationError::EquivalenceContradiction { .. }) => {
-                prop_assert!(!format!("{e}").is_empty());
+                prop_assert!(!format!("{}", e).is_empty());
             }
             other => prop_assert!(false, "expected EquivalenceContradiction, got {other:?}"),
         }
@@ -430,7 +430,7 @@ proptest! {
                 baseline_epoch,
                 candidate_epoch,
             } if *baseline_epoch == epoch && *candidate_epoch == epoch - 1
-        )));
+        )), "expected EpochRegression finding");
 
         // Same-epoch equivocation (different issued_at => different digest).
         let equiv_decl = surface.declaration(id, epoch, issued_at + 1);
@@ -440,7 +440,7 @@ proptest! {
         prop_assert!(equiv_report.findings.iter().any(|f| matches!(
             f,
             ParityDriftFinding::SameEpochDeclarationEquivocation { epoch: e, .. } if *e == epoch
-        )));
+        )), "expected SameEpochDeclarationEquivocation finding");
 
         // Distinct platforms -> PlatformMismatch (Blocking).
         if surface != other_surface {
@@ -452,7 +452,7 @@ proptest! {
             prop_assert!(mm_report.findings.iter().any(|f| matches!(
                 f,
                 ParityDriftFinding::PlatformMismatch { .. }
-            )));
+            )), "expected PlatformMismatch finding");
         }
     }
 
@@ -500,7 +500,7 @@ proptest! {
                 dropped_capabilities,
                 broke_passing_preflight: true,
             } if entry_id == "cap-guard" && dropped_capabilities.contains(&req_cap)
-        )));
+        )), "expected ActiveCapabilityDropped finding");
 
         let restored_decl = surface.declaration(id, epoch + 2, issued_at + 20);
         let restore_report =
@@ -513,7 +513,7 @@ proptest! {
                 entry_id,
                 restored_capabilities,
             } if entry_id == "cap-guard" && restored_capabilities.contains(&req_cap)
-        )));
+        )), "expected ActiveCapabilityRestored finding");
     }
 
     /// Escalating or reducing a specialization's divergence severity across an
@@ -562,7 +562,7 @@ proptest! {
                     before: b,
                     after: a,
                 } if entry_id == "sev-test" && *b == before && *a == after
-            )));
+            )), "expected DivergenceSeverityEscalated finding");
             if after == DivergenceSeverity::RulesDivergent {
                 prop_assert!(report.requires_blocking_action());
                 prop_assert!(report.findings.contains(&ParityDriftFinding::BlockingInterstitialIntroduced));
@@ -575,7 +575,7 @@ proptest! {
                     before: b,
                     after: a,
                 } if entry_id == "sev-test" && *b == before && *a == after
-            )));
+            )), "expected DivergenceSeverityReduced finding");
         }
 
         let summary = report.render_summary();

@@ -37,14 +37,19 @@ proptest! {
         prop_assert!(a.difference(b).intersect(b).is_empty());
         prop_assert_eq!(a.difference(b).union(a.intersect(b)), a);
 
-        // Attenuation succeeds iff self contains requested, returning requested.
+        // Attenuation succeeds iff self holds DELEGATE, requested keeps
+        // JOIN, and self's implied set contains requested, returning
+        // requested (world_scopes.rs `attenuate`).
+        let attenuable = a.contains(WorldScopes::DELEGATE)
+            && b.contains(WorldScopes::JOIN)
+            && a.implied().contains(b);
         match a.attenuate(b) {
             Some(att) => {
-                prop_assert!(a.contains(b));
+                prop_assert!(attenuable);
                 prop_assert_eq!(att, b);
             }
             None => {
-                prop_assert!(!a.contains(b));
+                prop_assert!(!attenuable);
             }
         }
 

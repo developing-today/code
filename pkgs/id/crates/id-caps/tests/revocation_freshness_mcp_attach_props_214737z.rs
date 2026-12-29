@@ -100,7 +100,7 @@ proptest! {
             .stricter_of(&c_a)
             .map_err(|e| TestCaseError::fail(format!("stricter_of ba failed: {e}")))?;
         prop_assert_eq!(stricter_ab.max_age_secs(), Some(age_a.min(age_b)));
-        prop_assert_eq!(stricter_ab, stricter_ba);
+        prop_assert_eq!(stricter_ab.clone(), stricter_ba);
         prop_assert!(stricter_ab.is_fail_closed());
 
         let mut contracts = NamespaceContracts::new();

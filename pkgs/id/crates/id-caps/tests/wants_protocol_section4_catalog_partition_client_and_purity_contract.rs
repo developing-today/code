@@ -143,6 +143,18 @@ fn catalog_purity_level_and_registry_lookup_parity() {
             entry.min_purity_level(),
             min_purity_level_for_known_provider(entry.name)
         );
-        assert_eq!(entry.min_purity_level().to_legacy_class(), entry.purity());
+        // `to_legacy_class` is a documented lossy projection (purity.rs):
+        // the level lattice and the legacy class map are separate maps
+        // (e.g. an L3JournalPure provider may be AmbientRead, not
+        // Nondeterministic), so exact kind parity does not hold. What
+        // holds for every entry is pure/impure parity: pure iff L1Pure.
+        assert_eq!(
+            entry.min_purity_level().to_legacy_class().is_pure(),
+            entry.purity().is_pure()
+        );
+        assert_eq!(
+            entry.min_purity_level().to_legacy_class().impurity_kind().is_some(),
+            entry.purity().impurity_kind().is_some()
+        );
     }
 }

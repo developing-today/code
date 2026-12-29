@@ -161,10 +161,13 @@ proptest! {
         if batch_len >= 1 && batch_len <= policy.max_batch_size {
             prop_assert!(batch_res.is_ok());
         } else {
-            prop_assert!(matches!(
-                batch_res,
-                Err(LeasePolicyError::BatchSizeOutOfBounds { .. })
-            ));
+            prop_assert!(
+                matches!(
+                    batch_res,
+                    Err(LeasePolicyError::BatchSizeOutOfBounds { .. })
+                ),
+                "expected BatchSizeOutOfBounds"
+            );
         }
     }
 

@@ -10,6 +10,7 @@ use id_caps::parcel::{
     account_key_valid, effective_at, parcel_id_valid,
 };
 use id_caps::used_caps::UsedCaps;
+use id_caps::world_caps::WANTS_VERSION;
 use id_caps::world_scopes::WorldScopes;
 use proptest::prelude::*;
 
@@ -126,14 +127,33 @@ proptest! {
             observed.insert("chat.say".to_owned());
         }
 
-        let scan = UsedCaps::new_analyzer(
-            observed.clone(),
-            certified,
-            BTreeSet::from(["Main.main".to_owned()]),
-            !certified,
-            BTreeSet::new(),
-        )
-        .expect("valid UsedCaps scan");
+        // `new_analyzer` is crate-private and `UsedCaps::new` seals
+        // certification (#25003), so a certified scan is restored through
+        // the public `parse_record` boundary (the pattern used by
+        // `factory_discreetness_offline_replay.rs`); uncertified scans use
+        // the public constructor directly.
+        let scan = if certified {
+            let record = serde_json::json!({
+                "v": WANTS_VERSION,
+                "subject": "worlds/test",
+                "used": observed.iter().collect::<Vec<_>>(),
+                "certified": true,
+                "entry_points": ["Main.main"],
+                "scope": "whole-world",
+            });
+            let (_subject, scan) = UsedCaps::parse_record(&record.to_string())
+                .expect("valid certified UsedCaps scan");
+            scan
+        } else {
+            UsedCaps::new(
+                observed.clone(),
+                false,
+                BTreeSet::from(["Main.main".to_owned()]),
+                true,
+                BTreeSet::new(),
+            )
+            .expect("valid UsedCaps scan")
+        };
 
         let disc = CapabilityDisclosure::from_scan(requested.clone(), Some(&scan))
             .expect("disclosure builds");

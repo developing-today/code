@@ -286,15 +286,18 @@ proptest! {
         safe_idx in 0usize..SAFE_REQUEST_HEADERS.len(),
         secret in "[a-z0-9][a-z0-9._-]{0,30}",
     ) {
+        // Current contract (http_request.rs `validate_host_header_bindings`,
+        // via `validate_http_fetch_entry`): `entry` is a host with an
+        // optional port, not a URL — a "https://…" entry is refused.
         let safe_binding = HostHeaderBinding {
-            entry: "https://api.example.com".to_owned(),
+            entry: "api.example.com".to_owned(),
             header: SAFE_REQUEST_HEADERS[safe_idx].to_owned(),
             secret: secret.clone(),
         };
         prop_assert!(validate_host_header_bindings(&[safe_binding]).is_err());
 
         let valid = HostHeaderBinding {
-            entry: "https://api.example.com".to_owned(),
+            entry: "api.example.com".to_owned(),
             header: "X-Api-Key".to_owned(),
             secret: secret.clone(),
         };
@@ -304,7 +307,7 @@ proptest! {
 
         for bad_secret in ["", ".", "..", "UPPER", "has/slash"] {
             let bad = HostHeaderBinding {
-                entry: "https://api.example.com".to_owned(),
+                entry: "api.example.com".to_owned(),
                 header: "x-api-key".to_owned(),
                 secret: bad_secret.to_owned(),
             };
@@ -312,7 +315,7 @@ proptest! {
         }
 
         let overlong_secret = HostHeaderBinding {
-            entry: "https://api.example.com".to_owned(),
+            entry: "api.example.com".to_owned(),
             header: "x-api-key".to_owned(),
             secret: "a".repeat(MAX_SECRET_NAME_BYTES + 1),
         };

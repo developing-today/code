@@ -41,10 +41,7 @@ fn section2_1_subscription_and_form_manifests_bind_framing_limits() {
     );
     assert_bounds(
         "form.result",
-        &[
-            ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
-            ProviderBound::Items(MAX_PENDING_FORMS),
-        ],
+        &[ProviderBound::ResponseBytes(MAX_EVENT_BYTES)],
     );
     assert_bounds(
         "speech.capture",

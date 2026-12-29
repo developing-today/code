@@ -322,7 +322,7 @@ proptest! {
             .collect();
         prop_assert_eq!(union, used);
         let impurity_keys: BTreeSet<String> = part.impurities.keys().cloned().collect();
-        prop_assert_eq!(impurity_keys, part.used_impure);
+        prop_assert_eq!(impurity_keys, part.used_impure.clone());
         if include_unknown {
             prop_assert!(part.used_impure.contains(UNKNOWN_CAP_USAGE_KEY));
         }
@@ -500,7 +500,7 @@ proptest! {
                 prop_assert!(matches!(
                     queue.resolutions()[0].decision,
                     SharedDecision::Approved { executed: true, .. }
-                ));
+                ), "expected Approved decision with executed: true");
                 prop_assert!(queue.resolutions()[0].executed_index.is_some());
 
                 // Role permissions are untouched: a second attempt by archivist is still refused.

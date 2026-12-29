@@ -128,8 +128,8 @@ proptest! {
         // Semilattice laws: commutativity, associativity, idempotence, identity.
         prop_assert_eq!(a.upsert(&b), b.upsert(&a));
         prop_assert_eq!(a.upsert(&b).upsert(&c), a.upsert(&b.upsert(&c)));
-        prop_assert_eq!(a.upsert(&a), a);
-        prop_assert_eq!(a.upsert(&CapabilityProfile::empty_pure()), a);
+        prop_assert_eq!(a.upsert(&a), a.clone());
+        prop_assert_eq!(a.upsert(&CapabilityProfile::empty_pure()), a.clone());
         prop_assert_eq!(a.upsert(&b).certified, a.certified && b.certified);
     }
 
@@ -146,8 +146,8 @@ proptest! {
         prop_assert!(embedded.is_isolated());
         prop_assert!(!embedded.is_unified());
         prop_assert!(!embedded.allow_direct_ipc);
-        prop_assert_eq!(embedded.parent_effective, parent);
-        prop_assert_eq!(embedded.child_effective, child);
+        prop_assert_eq!(embedded.parent_effective, parent.clone());
+        prop_assert_eq!(embedded.child_effective, child.clone());
         prop_assert!(embedded.unified.is_none());
         prop_assert!(embedded.unified_disclosure.is_none());
 
@@ -168,7 +168,7 @@ proptest! {
         prop_assert!(integrated.allow_direct_ipc);
         let expected = parent.upsert(&child);
         prop_assert_eq!(integrated.unified.as_ref(), Some(&expected));
-        prop_assert_eq!(integrated.parent_effective, expected);
+        prop_assert_eq!(integrated.parent_effective, expected.clone());
         prop_assert_eq!(integrated.child_effective, expected);
         prop_assert!(check_cross_boundary_call(
             CompositionMode::Integrate,
@@ -221,10 +221,13 @@ proptest! {
             default_equivalence: EquivalenceMode::IdenticalRules,
             entries: vec![contradictory_entry],
         };
-        prop_assert!(matches!(
-            validate_specializations(&contradictory, None, &PROVIDER_REGISTRY),
-            Err(SpecializationError::EquivalenceContradiction { .. })
-        ));
+        prop_assert!(
+            matches!(
+                validate_specializations(&contradictory, None, &PROVIDER_REGISTRY),
+                Err(SpecializationError::EquivalenceContradiction { .. })
+            ),
+            "expected EquivalenceContradiction"
+        );
     }
 
     #[test]
@@ -287,7 +290,7 @@ proptest! {
             &PROVIDER_REGISTRY,
         );
         prop_assert!(embed_out.parent_effective.is_pure());
-        prop_assert_eq!(embed_out.child_effective, spec_profile);
+        prop_assert_eq!(embed_out.child_effective, spec_profile.clone());
 
         let integrate_out = evaluate(
             CompositionMode::Integrate,

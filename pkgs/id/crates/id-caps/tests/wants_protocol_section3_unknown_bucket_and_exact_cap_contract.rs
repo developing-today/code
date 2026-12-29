@@ -103,6 +103,10 @@ fn section_3_unknown_cap_bucket_aggregation_and_set_allowed_filtering() {
         &BTreeSet::from(["time.now".to_owned()])
     );
 
+    // The ledger was constructed with granted = {"*"}: "*" is the wildcard
+    // grant shorthand, not a granted cap name, so the invariant is that
+    // deciding an unknown name never changes the granted set at all.
+    let granted_before = ledger.granted().clone();
     for unknown_name in ["*", "future.unregistered.cap", "custom.unknown.one"] {
         assert_eq!(
             ledger.decide_for(unknown_name, false),
@@ -112,7 +116,10 @@ fn section_3_unknown_cap_bucket_aggregation_and_set_allowed_filtering() {
             ledger.decide_for(unknown_name, true),
             Decision::Deny(CapError::unknown())
         );
-        assert!(!ledger.granted().contains(unknown_name));
+        assert_eq!(ledger.granted(), &granted_before);
+        if unknown_name != "*" {
+            assert!(!ledger.granted().contains(unknown_name));
+        }
         assert!(!ledger.usage().contains_key(unknown_name));
     }
 
@@ -127,7 +134,7 @@ fn section_3_unknown_cap_bucket_aggregation_and_set_allowed_filtering() {
 #[test]
 fn section_3_sensor_cap_families_precedence_and_explicit_grant_unlock() {
     let sensor_caps = [
-        "loc.current",
+        "loc.position",
         "loc.watch",
         "speech.transcribe",
         "speech.capture",

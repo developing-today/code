@@ -190,7 +190,7 @@ proptest! {
                 retention: Retention::Days(d),
                 ..
             } if d == days
-        ));
+        ), "expected DurableJournal Days retention");
         let Some(need_b) = parsed.needs.get("log_b") else {
             return Err(TestCaseError::fail("missing log_b"));
         };
@@ -200,7 +200,7 @@ proptest! {
                 retention: Retention::CompactAfter(c),
                 ..
             } if c == compact
-        ));
+        ), "expected DurableJournal CompactAfter retention");
 
         let zero_days = format!(
             "[storage.needs.log_zero]\n\
@@ -216,7 +216,7 @@ proptest! {
                 field: "retention",
                 ..
             })
-        ));
+        ), "expected InvalidValue for retention");
 
         let over_name = "a".repeat(MAX_NEED_NAME_BYTES + 1);
         let bad_name_doc = format!(
@@ -238,18 +238,18 @@ proptest! {
         sub in "[a-z0-9_-]{1,12}",
     ) {
         prop_assert!(is_valid_subscope(&parent, &parent));
-        prop_assert!(is_valid_subscope(&parent, &format!("{parent}/{sub}")));
-        prop_assert!(is_valid_subscope(&parent, &format!("{parent}:{sub}")));
+        prop_assert!(is_valid_subscope(&parent, &format!("{}/{}", parent, sub)));
+        prop_assert!(is_valid_subscope(&parent, &format!("{}:{}", parent, sub)));
 
         // Empty parent/child or empty suffix after delimiter must fail.
         prop_assert!(!is_valid_subscope("", &parent));
         prop_assert!(!is_valid_subscope(&parent, ""));
-        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}/")));
-        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}:")));
+        prop_assert!(!is_valid_subscope(&parent, &format!("{}/", parent)));
+        prop_assert!(!is_valid_subscope(&parent, &format!("{}:", parent)));
 
         // Prefix-collision escape without '/' or ':' delimiter must fail.
-        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}-admin")));
-        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}{sub}")));
+        prop_assert!(!is_valid_subscope(&parent, &format!("{}-admin", parent)));
+        prop_assert!(!is_valid_subscope(&parent, &format!("{}{}", parent, sub)));
     }
 
     /// Suite 5 (`quota_cap/token.rs`): Canonical CBOR encode/decode round-trips
@@ -355,7 +355,7 @@ proptest! {
                 leaf_pk,
             ),
             Err(QuotaCapError::ScopeWidening { .. })
-        ));
+        ), "expected ScopeWidening");
         let widened_limits = ResourceVector {
             storage_bytes: root_limits.storage_bytes.saturating_add(1),
             ..root_limits
@@ -504,17 +504,17 @@ proptest! {
             eligible: 0,
             approve: 0,
             reject: 0,
-        }));
+        }), "zero-eligible tally must not meet the threshold");
         prop_assert!(!valid.ordinary.met_by(Tally {
             eligible,
             approve: eligible,
             reject: 1,
-        }));
+        }), "tally with cast votes above eligible must not meet the threshold");
         prop_assert!(valid.ordinary.met_by(Tally {
             eligible,
             approve: eligible,
             reject: 0,
-        }));
+        }), "unanimous eligible tally must meet the threshold");
     }
 
     /// Suite 8 (`constitution.rs`): `ratify` enforces authority separation,

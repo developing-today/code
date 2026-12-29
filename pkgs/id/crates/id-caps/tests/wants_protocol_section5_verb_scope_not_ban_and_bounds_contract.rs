@@ -128,6 +128,6 @@ fn section5_empty_all_of_passes_and_empty_any_of_fails() {
 
     assert!(validate_lock(&empty_all).is_ok());
     assert!(validate_lock(&empty_any).is_ok());
-    assert!(evaluate(&empty_all, &facts, &resolver).allowed);
-    assert!(!evaluate(&empty_any, &facts, &resolver).allowed);
+    assert!(evaluate(&empty_all, &facts, &resolver).admitted);
+    assert!(!evaluate(&empty_any, &facts, &resolver).admitted);
 }

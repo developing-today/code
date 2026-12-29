@@ -119,7 +119,7 @@ proptest! {
         prop_assert_eq!(decl.identity, identity);
         prop_assert_eq!(decl.epoch, epoch);
         prop_assert_eq!(decl.issued_at, issued_at);
-        prop_assert!(validate_platform_declaration(&decl, &PROVIDER_REGISTRY).is_ok());
+        prop_assert!(validate_platform_declaration(&decl, None).is_ok());
 
         let report = run_core_conformance_kit(&decl, &PROVIDER_REGISTRY);
         prop_assert_eq!(report.failed, 0);

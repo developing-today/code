@@ -150,7 +150,7 @@ proptest! {
             prop_assert!(res.is_ok());
         }
         let over = ledger.authorize(&cap, &req, expires_at.saturating_sub(1));
-        prop_assert!(matches!(over, Err(CreationDenial::QuotaExhausted { .. })));
+        prop_assert!(matches!(over, Err(CreationDenial::QuotaExhausted { .. })), "expected QuotaExhausted creation denial");
         prop_assert!(!ledger.exhaustion_events().is_empty());
     }
 

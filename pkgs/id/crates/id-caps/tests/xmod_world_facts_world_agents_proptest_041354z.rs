@@ -8,6 +8,7 @@
 //! - `WorldAgents::new` initial presence, `holding`, `session`, `leave` (`NotPresent`),
 //!   and `set_caps` consistency.
 
+use id_caps::agent_quota_ledger::QuotaLedgerStore;
 use id_caps::world_agents::{ConcurrencyCaps, WorldAgents};
 use id_caps::world_facts::{PersistencePolicy, WorldFacts};
 use proptest::prelude::*;
@@ -68,7 +69,8 @@ proptest! {
         prop_assert!(agents.events().is_empty());
 
         // Leaving an agent that is not present returns Err(NotPresent).
-        let leave_res = agents.leave(&agent_key, now);
+        let mut store = QuotaLedgerStore::new();
+        let leave_res = agents.leave(&agent_key, &mut store, now);
         prop_assert!(matches!(leave_res, Err(ref e) if e.agent_key == agent_key));
 
         // Resetting caps to none clears all per-role limits.

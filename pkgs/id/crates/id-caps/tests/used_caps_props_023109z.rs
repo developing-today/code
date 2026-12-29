@@ -171,7 +171,7 @@ proptest! {
         let union: BTreeSet<String> = part.used_pure.union(&part.used_impure).cloned().collect();
         prop_assert_eq!(union, used.clone());
         prop_assert_eq!(part.used_pure, rec.used_pure());
-        prop_assert_eq!(part.used_impure, rec.used_impure());
+        prop_assert_eq!(part.used_impure.clone(), rec.used_impure());
         for imp in &part.used_impure {
             prop_assert!(part.impurities.contains_key(imp));
         }

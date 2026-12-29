@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use id_caps::composition_purity::{
     CapabilityProfile, CompositionMode, ISOLATION_BOUNDARY_VIOLATION, evaluate,
 };
-use id_caps::world_caps::{ProviderRegistry, UNKNOWN_CAP_USAGE_KEY};
+use id_caps::world_caps::{PROVIDER_REGISTRY, UNKNOWN_CAP_USAGE_KEY};
 
 fn set(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
@@ -25,7 +25,7 @@ fn composition_mode_helpers_and_wire_labels() {
 
 #[test]
 fn capability_profile_empty_unknown_wildcard_and_upsert() {
-    let registry = ProviderRegistry::default();
+    let registry = PROVIDER_REGISTRY;
     let empty = CapabilityProfile::empty_pure();
     assert!(empty.is_pure());
     assert!(empty.is_empty());
@@ -62,7 +62,7 @@ fn capability_profile_empty_unknown_wildcard_and_upsert() {
 
 #[test]
 fn evaluate_embed_isolates_and_integrate_unifies() {
-    let registry = ProviderRegistry::default();
+    let registry = PROVIDER_REGISTRY;
     let pure_parent = CapabilityProfile::empty_pure();
     let impure_child = CapabilityProfile::from_names(&registry, &set(&["custom.net"]));
 

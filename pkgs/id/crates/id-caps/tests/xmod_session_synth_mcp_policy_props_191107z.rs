@@ -102,16 +102,22 @@ proptest! {
         prop_assert_eq!(hex32.len(), 64);
         prop_assert!(hex32.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)));
         prop_assert_eq!(hex_decode_32(&hex32, "digest"), Ok(a));
-        prop_assert!(matches!(
-            hex_decode_32(&hex32[..62], "digest"),
-            Err(PreflightManifestError::InvalidField { field: "digest", .. })
-        ));
+        prop_assert!(
+            matches!(
+                hex_decode_32(&hex32[..62], "digest"),
+                Err(PreflightManifestError::InvalidField { field: "digest", .. })
+            ),
+            "expected InvalidField digest for truncated hex"
+        );
         if hex32.bytes().any(|c| (b'a'..=b'f').contains(&c)) {
             let upper = hex32.to_ascii_uppercase();
-            prop_assert!(matches!(
-                hex_decode_32(&upper, "digest"),
-                Err(PreflightManifestError::InvalidField { field: "digest", .. })
-            ));
+            prop_assert!(
+                matches!(
+                    hex_decode_32(&upper, "digest"),
+                    Err(PreflightManifestError::InvalidField { field: "digest", .. })
+                ),
+                "expected InvalidField digest for uppercase hex"
+            );
         }
 
         // 64-byte lowercase hex round-trip.
@@ -146,10 +152,13 @@ proptest! {
         if core.len() <= max_bytes {
             prop_assert_eq!(res, Ok(()));
         } else {
-            prop_assert!(matches!(
-                res,
-                Err(PreflightManifestError::InvalidField { field: "world_id", .. })
-            ));
+            prop_assert!(
+                matches!(
+                    res,
+                    Err(PreflightManifestError::InvalidField { field: "world_id", .. })
+                ),
+                "expected InvalidField world_id"
+            );
         }
 
         // Empty / whitespace / padded / control / line-separator inputs always fail closed.
@@ -242,31 +251,43 @@ proptest! {
         match tamper_mode {
             0 => {
                 decoded[last_idx].seq += 1;
-                prop_assert!(matches!(
-                    verify_audit_chain(&decoded, &vk),
-                    Err(AuditError::BrokenLink { .. })
-                ));
+                prop_assert!(
+                    matches!(
+                        verify_audit_chain(&decoded, &vk),
+                        Err(AuditError::BrokenLink { .. })
+                    ),
+                    "expected BrokenLink"
+                );
             }
             1 => {
                 decoded[last_idx].prev_hash[0] ^= 0xff;
-                prop_assert!(matches!(
-                    verify_audit_chain(&decoded, &vk),
-                    Err(AuditError::BrokenLink { .. })
-                ));
+                prop_assert!(
+                    matches!(
+                        verify_audit_chain(&decoded, &vk),
+                        Err(AuditError::BrokenLink { .. })
+                    ),
+                    "expected BrokenLink"
+                );
             }
             2 => {
                 decoded[last_idx].hash[0] ^= 0xff;
-                prop_assert!(matches!(
-                    verify_audit_chain(&decoded, &vk),
-                    Err(AuditError::HashMismatch { .. })
-                ));
+                prop_assert!(
+                    matches!(
+                        verify_audit_chain(&decoded, &vk),
+                        Err(AuditError::HashMismatch { .. })
+                    ),
+                    "expected HashMismatch"
+                );
             }
             _ => {
                 decoded[last_idx].signature[0] ^= 0xff;
-                prop_assert!(matches!(
-                    verify_audit_chain(&decoded, &vk),
-                    Err(AuditError::BadSignature { .. })
-                ));
+                prop_assert!(
+                    matches!(
+                        verify_audit_chain(&decoded, &vk),
+                        Err(AuditError::BadSignature { .. })
+                    ),
+                    "expected BadSignature"
+                );
             }
         }
     }
@@ -359,10 +380,13 @@ proptest! {
             prop_assert!(false, "failed to create PolicySession");
             return Ok(());
         };
-        prop_assert!(matches!(
-            session.act("world.join", &json!({ "capability": "cap-1" }), TEST_NOW),
-            PolicyOutcome::Executed(_)
-        ));
+        prop_assert!(
+            matches!(
+                session.act("world.join", &json!({ "capability": "cap-1" }), TEST_NOW),
+                PolicyOutcome::Executed(_)
+            ),
+            "expected Executed for world.join"
+        );
 
         // Mismatched screen_revision fails with StaleInput before rate limit / quota.
         let stale = session.act(
@@ -431,10 +455,13 @@ proptest! {
         lowered.tools.remove("chat.post");
         prop_assert_eq!(session.refresh_ceiling(lowered), Ok(()));
 
-        prop_assert!(matches!(
-            session.act("world.join", &json!({ "capability": "cap-1" }), TEST_NOW),
-            PolicyOutcome::Executed(_)
-        ));
+        prop_assert!(
+            matches!(
+                session.act("world.join", &json!({ "capability": "cap-1" }), TEST_NOW),
+                PolicyOutcome::Executed(_)
+            ),
+            "expected Executed for world.join"
+        );
         let refused_chat = session.act("chat.post", &json!({ "text": "nope" }), TEST_NOW + 1);
         prop_assert!(matches!(
             refused_chat,
@@ -495,10 +522,13 @@ proptest! {
         );
         prop_assert!(dup.is_err());
 
-        prop_assert!(matches!(
-            session_a.act("world.join", &json!({ "capability": "cap-1" }), TEST_NOW),
-            PolicyOutcome::Executed(_)
-        ));
+        prop_assert!(
+            matches!(
+                session_a.act("world.join", &json!({ "capability": "cap-1" }), TEST_NOW),
+                PolicyOutcome::Executed(_)
+            ),
+            "expected Executed for world.join"
+        );
         let spend_after_join = session_a.spend(TEST_NOW + 1);
         prop_assert_eq!(spend_after_join.frames, 1);
         prop_assert_eq!(spend_after_join.tool_calls, 1);

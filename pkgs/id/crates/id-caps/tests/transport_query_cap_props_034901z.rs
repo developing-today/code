@@ -54,6 +54,13 @@ proptest! {
         client_tier in proptest::option::of(0u8..=MAX_CARRIER_TIER),
         poll_ms in proptest::option::of(1u32..=10_000),
     ) {
+        // Current contract (transport_suitability.rs `validate`): an async
+        // app declares no target_tick_hz, so Async normalizes it to None.
+        let target_tick_hz = if latency_class == LatencyClass::Async {
+            None
+        } else {
+            target_tick_hz
+        };
         let decl = TransportSuitability {
             latency_class,
             target_tick_hz,

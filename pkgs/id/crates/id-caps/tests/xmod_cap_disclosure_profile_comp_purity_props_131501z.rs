@@ -25,14 +25,27 @@ fn subset_from_mask(mask: u8) -> BTreeSet<String> {
 }
 
 fn make_scan(names: BTreeSet<String>, certified: bool, partial: bool) -> UsedCaps {
-    UsedCaps::new_analyzer(
-        names,
-        certified,
-        BTreeSet::from(["Main.main".to_owned()]),
-        partial,
-        BTreeSet::new(),
-    )
-    .expect("valid analyzer UsedCaps")
+    if !certified {
+        return UsedCaps::new(
+            names,
+            false,
+            BTreeSet::from(["Main.main".to_owned()]),
+            partial,
+            BTreeSet::new(),
+        )
+        .expect("valid uncertified UsedCaps");
+    }
+    // Certified records are sealed (#25003): `UsedCaps::new` refuses
+    // `certified = true` and `new_analyzer` is crate-private, so restore a
+    // certified record through the public `parse_record` boundary
+    // (certified implies non-partial, per the production invariant).
+    let used_json: Vec<String> = names.iter().map(|s| format!("\"{s}\"")).collect();
+    let text = format!(
+        "{{\"v\":1,\"subject\":\"worlds/fixture\",\"used\":[{}],\"certified\":true,\"entry_points\":[\"Main.main\"],\"scope\":\"whole-world\"}}",
+        used_json.join(",")
+    );
+    let (_subject, record) = UsedCaps::parse_record(&text).expect("valid certified UsedCaps");
+    record
 }
 
 proptest! {
@@ -127,14 +140,14 @@ proptest! {
         prop_assert_eq!(prof_a.pure_count() + prof_a.impure_count(), prof_a.total_count());
         prop_assert_eq!(prof_a.is_pure(), prof_a.impure_count() == 0);
         prop_assert_eq!(prof_a.upsert(&prof_b), prof_b.upsert(&prof_a));
-        prop_assert_eq!(prof_a.upsert(&prof_a), prof_a);
+        prop_assert_eq!(prof_a.upsert(&prof_a), prof_a.clone());
 
         // Embed isolates parent and child with no direct IPC and no unified profile.
         let embed = evaluate(CompositionMode::Embed, &prof_a, &prof_b, &PROVIDER_REGISTRY);
         prop_assert!(!embed.allow_direct_ipc);
         prop_assert!(embed.unified.is_none());
-        prop_assert_eq!(embed.parent_effective, prof_a);
-        prop_assert_eq!(embed.child_effective, prof_b);
+        prop_assert_eq!(embed.parent_effective, prof_a.clone());
+        prop_assert_eq!(embed.child_effective, prof_b.clone());
 
         // Integrate enables direct IPC and unifies to parent.upsert(child).
         let integ = evaluate(CompositionMode::Integrate, &prof_a, &prof_b, &PROVIDER_REGISTRY);

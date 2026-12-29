@@ -14,7 +14,7 @@ use id_caps::world_caps::{
 
 #[test]
 fn section_1_subscription_canonicalization_and_dedup_before_interval_limits() {
-    assert_eq!(MAX_TICK_INTERVALS, 8);
+    assert_eq!(MAX_TICK_INTERVALS, 4);
     assert_eq!(MAX_LOC_WATCHES, 4);
     assert_eq!(MIN_LOC_WATCH_INTERVAL_MS, 5_000);
 

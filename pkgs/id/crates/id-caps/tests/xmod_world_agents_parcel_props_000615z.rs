@@ -369,7 +369,7 @@ proptest! {
             make_parcel("s1", None, &[&room_a], ParcelPolicy::default()),
             make_parcel("s2", None, &[&room_a], ParcelPolicy::default()),
         ];
-        prop_assert!(matches!(ParcelMap::new(overlap), Err(ParcelError::Overlap { .. })));
+        prop_assert!(matches!(ParcelMap::new(overlap), Err(ParcelError::Overlap { .. })), "expected Overlap");
 
         // Empty room extent rejected.
         let empty = vec![make_parcel("empty", None, &[], ParcelPolicy::default())];

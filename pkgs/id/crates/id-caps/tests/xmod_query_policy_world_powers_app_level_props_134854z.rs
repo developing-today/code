@@ -183,14 +183,15 @@ proptest! {
         if include_chat {
             caps.insert("chat.say".to_owned());
         }
-        let scan = UsedCaps::new_analyzer(
-            caps,
-            true,
-            BTreeSet::from(["Main.main".to_owned()]),
-            false,
-            BTreeSet::new(),
-        )
-        .expect("valid scan");
+        // Certified records are sealed (#25003): `UsedCaps::new` refuses
+        // `certified = true` and `new_analyzer` is crate-private, so restore
+        // a certified record through the public `parse_record` boundary.
+        let used_json: Vec<String> = caps.iter().map(|s| format!("\"{s}\"")).collect();
+        let text = format!(
+            "{{\"v\":1,\"subject\":\"worlds/fixture\",\"used\":[{}],\"certified\":true,\"entry_points\":[\"Main.main\"],\"scope\":\"whole-world\"}}",
+            used_json.join(",")
+        );
+        let (_subject, scan) = UsedCaps::parse_record(&text).expect("valid scan");
         let derived = derive_level(&scan, &PROVIDER_REGISTRY);
         prop_assert!(derived.certified);
         let declared = DeclaredLevel {

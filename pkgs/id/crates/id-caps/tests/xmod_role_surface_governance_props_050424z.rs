@@ -292,7 +292,7 @@ proptest! {
                         if existed { EVENT_ROLE_EDIT } else { EVENT_ROLE_CREATE }
                     );
                     prop_assert_eq!(
-                        res.event.outcome,
+                        res.event.outcome.clone(),
                         format!("refused:{}", RoleConfigError::BadReplenishment.code())
                     );
                     prop_assert_eq!(
@@ -310,13 +310,13 @@ proptest! {
                     if !expected_versions.contains_key(&name) {
                         prop_assert_eq!(res.decision, Err(RoleConfigError::UnknownRole));
                         prop_assert_eq!(
-                            res.event.outcome,
+                            res.event.outcome.clone(),
                             format!("refused:{}", RoleConfigError::UnknownRole.code())
                         );
                     } else if expected_grants.contains_key(&key) {
                         prop_assert_eq!(res.decision, Err(RoleConfigError::AlreadyGranted));
                         prop_assert_eq!(
-                            res.event.outcome,
+                            res.event.outcome.clone(),
                             format!("refused:{}", RoleConfigError::AlreadyGranted.code())
                         );
                     } else {
@@ -338,7 +338,7 @@ proptest! {
                     } else {
                         prop_assert_eq!(res.decision, Err(RoleConfigError::UnknownGrant));
                         prop_assert_eq!(
-                            res.event.outcome,
+                            res.event.outcome.clone(),
                             format!("refused:{}", RoleConfigError::UnknownGrant.code())
                         );
                     }
@@ -486,7 +486,7 @@ proptest! {
         let abandoned = host
             .edit_with_retry(&registry, &actor, "notes", 3, now, |_view, _stale| None)
             .unwrap();
-        prop_assert_eq!(abandoned, RetryOutcome::Abandoned { rejections: 0 });
+        prop_assert_eq!(abandoned.clone(), RetryOutcome::Abandoned { rejections: 0 });
         prop_assert!(abandoned.is_abandoned());
         prop_assert_eq!(abandoned.revision(), None);
         let after_rev = host.read(|s| s.document(&registry, &actor, "notes", now).unwrap().revision);
@@ -574,7 +574,7 @@ proptest! {
         if conflicts < max_attempts {
             let outcome = result.unwrap();
             prop_assert_eq!(
-                outcome,
+                outcome.clone(),
                 RetryOutcome::Edited {
                     revision: u64::from(conflicts) + 1,
                     rejections: conflicts,

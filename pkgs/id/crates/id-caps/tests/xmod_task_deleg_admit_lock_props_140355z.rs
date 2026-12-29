@@ -355,7 +355,7 @@ proptest! {
             let assign = deleg
                 .assignment(BOARD, item)
                 .ok_or_else(|| TestCaseError::fail("assignment must remain after release"))?;
-            prop_assert_eq!(assign.claimant, None);
+            prop_assert_eq!(assign.claimant.as_ref(), None);
             let ev = deleg
                 .events()
                 .last()
