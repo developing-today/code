@@ -14,9 +14,7 @@ use ed25519_dalek::SigningKey;
 use id_caps::factory_discreetness::{
     DiscreetnessRefusal, sense_key_projection, verify_factory_discreetness,
 };
-use id_caps::quota_cap::{
-    DrfScheduler, QuotaCapToken, ReclaimReason, ResourceVector,
-};
+use id_caps::quota_cap::{DrfScheduler, QuotaCapToken, ReclaimReason, ResourceVector};
 use id_caps::used_caps::UsedCaps;
 use id_caps::world_caps::{ImpurityKind, WANTS_VERSION};
 use id_core::jini_lease::{

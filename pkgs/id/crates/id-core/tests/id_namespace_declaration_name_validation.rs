@@ -1,3 +1,8 @@
+//! ABI drift audit (2026-12-28T20:11:12Z, base a1583d1e9f37): pure Rust
+//! integration test suite exercising pkgs/id/crates/id-core/src/id_namespace.rs
+//! with zero FFI symbols, host shims, or Roc platform bindings; no drift against
+//! pkgs/id/examples/roc-world/ABI.md, pkgs/id/examples/roc-web-wasm/ABI.md, or
+//! pkgs/id/examples/roc-stdio/platform.roc. (Refs #20792, Refs #20785)
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::id_namespace::{

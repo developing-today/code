@@ -18,6 +18,15 @@ test('oracle: preferred defaults match Screenshot #44 and include dragWalk and g
     gamepadJump:1,
     gamepadRun:5,
     chatButton:'bottom',
+    menuButton:'top',
+    settingsButton:'top',
+    padButton:'top',
+    profileButton:'top',
+    showRoom:true,
+    showKeys:true,
+    showJump:true,
+    showAction:true,
+    showRun:true,
   })
 })
 test('untrusted stale settings cannot lock out all movement or break the camera',()=>{
@@ -333,3 +342,13 @@ test('oracle: tapTarget stops sprint drag via window pointerup/pointercancel/blu
 
 
 
+
+test('oracle: shortcuts accept only known positions and settings cannot be hidden',()=>{
+  for(const value of ['hidden','top','bottom','',false,null,42]){
+    const prefs=options({chatButton:value,menuButton:value,settingsButton:value,showAction:value})
+    assert.equal(prefs.settingsButton,value==='bottom'?'bottom':'top')
+    assert.equal(prefs.chatButton,['hidden','top'].includes(value)?value:'bottom')
+    assert.equal(prefs.menuButton,['hidden','bottom'].includes(value)?value:'top')
+    assert.equal(prefs.showAction,value!==false)
+  }
+})

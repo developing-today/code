@@ -17,12 +17,10 @@ fn coord_strategy() -> impl Strategy<Value = f64> {
 
 fn zoom_input_strategy() -> impl Strategy<Value = ZoomInput> {
     prop_oneof![
-        (0u64..5, coord_strategy(), coord_strategy()).prop_map(|(pointer_id, x, y)| {
-            ZoomInput::Down { pointer_id, x, y }
-        }),
-        (0u64..6, coord_strategy(), coord_strategy()).prop_map(|(pointer_id, x, y)| {
-            ZoomInput::Move { pointer_id, x, y }
-        }),
+        (0u64..5, coord_strategy(), coord_strategy())
+            .prop_map(|(pointer_id, x, y)| { ZoomInput::Down { pointer_id, x, y } }),
+        (0u64..6, coord_strategy(), coord_strategy())
+            .prop_map(|(pointer_id, x, y)| { ZoomInput::Move { pointer_id, x, y } }),
         (0u64..6).prop_map(|pointer_id| ZoomInput::Up { pointer_id }),
         Just(ZoomInput::Cancel),
     ]

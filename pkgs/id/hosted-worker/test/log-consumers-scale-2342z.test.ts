@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import {
-  LogConsumers,
-  durableConsumerSql,
-  type CommitOrderReader,
-  type LogEntryRef,
-} from "../src/log-consumers.ts";
+import { LogConsumers, durableConsumerSql, type CommitOrderReader, type LogEntryRef } from "../src/log-consumers.ts";
 
 function fakeSqlite() {
   const db = new DatabaseSync(":memory:");
@@ -61,7 +56,8 @@ test("commit advances cursor for active lease holder and rejects mismatched hold
   assert.equal(committed.status, "committed");
   const st = await consumers.state("audit-fanout");
   assert.ok(st !== null);
-  assert.equal(st.cursor, 10);
+  assert.equal(st.committed, 10);
+  assert.equal(st.head, 50);
   assert.equal(st.lag, 40);
 });
 
@@ -79,14 +75,19 @@ test("seek resets cursor and clears active lease, and deleteGroup is idempotent"
 
   const leased = await consumers.poll("search-replay", "w1", 5, 60_000);
   assert.equal(leased.status, "leased");
+  const beforeSeek = await consumers.state("search-replay");
+  assert.equal(beforeSeek?.leaseHolder, "w1");
+  assert.equal(beforeSeek?.leaseUntil, clock + 60_000);
   assert.equal(await consumers.seek("search-replay", 25), true);
   assert.equal(await consumers.seek("missing-group", 5), false);
 
   const afterSeek = await consumers.state("search-replay");
   assert.ok(afterSeek !== null);
-  assert.equal(afterSeek.cursor, 25);
+  assert.equal(afterSeek.committed, 25);
+  assert.equal(afterSeek.head, 40);
   assert.equal(afterSeek.lag, 15);
-  assert.equal(afterSeek.lease, null);
+  assert.equal(afterSeek.leaseHolder, null);
+  assert.equal(afterSeek.leaseUntil, null);
 
   assert.equal(await consumers.deleteGroup("search-replay"), true);
   assert.equal(await consumers.deleteGroup("search-replay"), false);
@@ -95,7 +96,12 @@ test("seek resets cursor and clears active lease, and deleteGroup is idempotent"
 
 test("laggingGroups filters by minLag threshold and enforces limit across 30 groups", async () => {
   let clock = 30_000;
-  const consumers = new LogConsumers(durableConsumerSql(fakeSqlite()), fakeLog(100), () => clock, () => "l-1");
+  const consumers = new LogConsumers(
+    durableConsumerSql(fakeSqlite()),
+    fakeLog(100),
+    () => clock,
+    () => "l-1",
+  );
   await consumers.ensureSchema();
 
   for (let i = 0; i < 30; i++) {

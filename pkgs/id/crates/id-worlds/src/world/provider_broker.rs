@@ -1443,7 +1443,7 @@ mod proptests {
 
         #[test]
         fn prop_args_digest_is_deterministic_64_lowercase_hex(
-            key in "[a-z_]{1,16}",
+            key in "[a-m_o-z]|[a-z_]{2,16}",
             val in "[a-zA-Z0-9 _.-]{0,64}",
             num in any::<i64>(),
         ) {

@@ -54,3 +54,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/elevator-dispatch/stdio/build.
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
   - `purity = "pure"`, `permissions = []`.
   - `wants` (`game/Game.roc:513-514`) returns `"{}"` unconditionally (`wants = |_m| "{}"`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `game/Game.roc` exports the
+  8-field `program` record (`init`, `update`, `view`, `layout`, `records`,
+  `wants`, `snapshot`, `restore`) at line 56 with `wants = |_m| "{}"` (lines
+  513–514), matching `purity = "pure"` and `permissions = []` in `app.toml`
+  per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (verified by 36 inline `expect` tests in `game/Game.roc`).

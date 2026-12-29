@@ -376,14 +376,15 @@ played = |model, guess| { ..model, guesses: List.append(model.guesses, guess), s
 ## itself is never consulted, so a suggestion cannot leak it; the secret is
 ## simply always one of the codes that still fit.
 
-## Every four-peg code over the six colours, in colour order.
-all_codes : List(List(U64))
-all_codes = List.map(RocList.indices(1296), |n| [
+## Decode one ordinal in colour order. Keeping the full nested table
+## in the Wasm data segment exceeds the browser host’s initial memory.
+code_at : U64 -> List(U64)
+code_at = |n| [
     ((n / 216) % colours) + 1,
     ((n / 36) % colours) + 1,
     ((n / 6) % colours) + 1,
     (n % colours) + 1,
-])
+]
 
 ## Could `code` still be the secret, given every score so far and any
 ## hinted peg? Scoring is symmetric, so scoring the candidate against a
@@ -399,28 +400,35 @@ consistent_code = |model, code| {
     fits_scores and fits_hints
 }
 
-## The codes that still fit the board: the player's real progress meter,
-## from 1296 at the deal down to one when the code is forced.
-candidates : Model -> List(List(U64))
-candidates = |model| List.keep_if(all_codes, |code| consistent_code(model, code))
-
 distinct_colours : List(U64) -> U64
 distinct_colours = |code| List.len(List.keep_if(RocList.indices(colours), |k| count_of(code, k + 1) > 0))
 
-## The suggested code: a fitting code with the most distinct colours (the
-## most informative shape), earliest in colour order on a tie. The opening
-## suggestion is therefore ROYG. Empty only if no code fits, which a real
-## board never allows.
-suggested_code : Model -> List(U64)
-suggested_code = |model| suggested_from(candidates(model))
+## Count all consistent codes without retaining them. Strict improvement
+## keeps the earliest code on ties. Once four colours are present only
+## the count can change. No fit leaves the suggestion empty.
+Search : { count : U64, code : List(U64), distinct : U64 }
 
-suggested_from : List(List(U64)) -> List(U64)
-suggested_from = |fits| {
-    best = List.fold(fits, { code: [], distinct: 0 }, |acc, code| {
-        d = distinct_colours(code)
-        if d > acc.distinct { { code: code, distinct: d } } else { acc }
-    })
-    best.code
+candidates : Model -> Search
+candidates = |model| scan_codes(model, 0, { count: 0, code: [], distinct: 0 })
+
+scan_codes : Model, U64, Search -> Search
+scan_codes = |model, n, best| {
+    if n >= 1296 {
+        best
+    } else {
+        code = code_at(n)
+        next = if consistent_code(model, code) {
+            d = if best.distinct == pegs { pegs } else { distinct_colours(code) }
+            if d > best.distinct {
+                { count: best.count + 1, code: code, distinct: d }
+            } else {
+                { ..best, count: best.count + 1 }
+            }
+        } else {
+            best
+        }
+        scan_codes(model, n + 1, next)
+    }
 }
 
 handle_suggest : Model -> Model
@@ -429,11 +437,11 @@ handle_suggest = |model| {
         { ..model, last_msg: "ERROR: game_over ${outcome(model)}" }
     } else {
         fits = candidates(model)
-        code = suggested_from(fits)
+        code = fits.code
         if List.is_empty(code) {
             { ..model, last_msg: "ERROR: no_code_fits the scores so far" }
         } else {
-            { ..model, last_msg: "SUGGEST ${code_text(code)}: ${U64.to_str(List.len(fits))} codes fit the scores so far; guess it or vary it" }
+            { ..model, last_msg: "SUGGEST ${code_text(code)}: ${U64.to_str(fits.count)} codes fit the scores so far; guess it or vary it" }
         }
     }
 }
@@ -444,7 +452,7 @@ handle_auto = |model| {
     if over(model) {
         { ..model, last_msg: "ERROR: game_over ${outcome(model)}" }
     } else {
-        code = suggested_code(model)
+        code = candidates(model).code
         if List.is_empty(code) {
             { ..model, last_msg: "ERROR: no_code_fits the scores so far" }
         } else {
@@ -525,7 +533,7 @@ rows_text = |model| List.map_with_index(model.guesses, |g, i| {
 projection : Model -> List(Str)
 projection = |model| List.concat([
     "secret: ${secret_shown(model)}",
-    "candidates: ${U64.to_str(List.len(candidates(model)))} codes fit",
+    "candidates: ${U64.to_str(candidates(model).count)} codes fit",
 ], rows_text(model))
 
 status_line : Model -> Str
@@ -592,7 +600,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "rows_left", value: num(rows_left(model)) },
     { key: "score", value: num(score_shown(model)) },
     { key: "grade", value: RocJson.String(grade(model)) },
-    { key: "candidates", value: num(List.len(candidates(model))) },
+    { key: "candidates", value: num(candidates(model).count) },
     { key: "danger", value: RocJson.Bool(!over(model) and rows_left(model) <= 1) },
     { key: "level", value: num(model.level + 1) },
     { key: "hints", value: num(model.hints) },
@@ -877,7 +885,10 @@ expect {
     and play(m, ["suggest"]).last_msg == "SUGGEST OYGB: 625 codes fit the scores so far; guess it or vary it"
     and play(blind, ["suggest"]).last_msg == play(m, ["suggest"]).last_msg
     and candidates(blind) == candidates(m)
-    and List.len(candidates(init(3))) == 1296
+    and List.all(RocList.indices(1296), |n| consistent_code(blind, code_at(n)) == consistent_code(m, code_at(n)))
+    and code_at(0) == codes("RRRR")
+    and code_at(1295) == codes("PPPP")
+    and candidates(init(3)).count == 1296
     and List.any(projection(m), |l| l == "candidates: 625 codes fit")
     and Str.contains(records(m), "\"candidates\":625")
     and play(init(3), ["hint", "suggest"]).last_msg == "SUGGEST PROY: 216 codes fit the scores so far; guess it or vary it"

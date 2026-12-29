@@ -297,8 +297,8 @@ fn posture_validation_rejects_malformed_configurations() {
     let mut too_many = BTreeSet::new();
     for i in 0..=MAX_POSTURE_BUILDERS {
         let mut seed = [0u8; 32];
-        seed[0] = (i & 0xFF) as u8;
-        seed[1] = ((i >> 8) & 0xFF) as u8;
+        seed[0] = u8::try_from(i & 0xFF).unwrap();
+        seed[1] = u8::try_from((i >> 8) & 0xFF).unwrap();
         too_many.insert(SigningKey::from_bytes(&seed).verifying_key().to_bytes());
     }
     let oversized = VerificationPosture::TrustedBuilder {

@@ -20,7 +20,7 @@ While a round is running the calculator is paused and its previous result is hid
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface / input:** `default_surface = "semantic"`, `line_mode = true`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []`
-- **Runtime `wants` (`core/App.roc`):** emits `{}`.
+- **Runtime `wants` (`core/App.roc:33`):** `wants = |_model| "{}"`, conforming to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ## Commands, Bounds & Snapshots
 
@@ -38,7 +38,7 @@ Inputs are single-line commands capped at `400` UTF-8 bytes (`Commands.read(raw,
 - Single-word commands reject extra words (`hint please` uses no hint) instead of acting silently.
 
 - **`records`:** exported via `Panel.records(panel(model))`.
-- **`snapshot` / `restore`:** with no challenge started (all game fields at their defaults), `snapshot` keeps the legacy format: `""` when empty, or the space-joined validated input tokens (`bmi ...`, `bmr ...`, or `tdee ...`), and `restore` replays any string starting with `"bmi "`, `"bmr "`, or `"tdee "` through `update(init(0), 1, text)`, falling back to `init(0)` otherwise. Any non-default challenge state appends ` |game ` plus seventeen numbers (level, score, lives, tries, hints, streak, status, the seven undo-mirror fields, the undo flag as 1/0, then banked score and tier — additive: `restore` still accepts the older fifteen-number form as banked 0, tier 1, including the legacy quit-after-win shape); `restore` validates reachable-state consistency (canonical numbers and a valid calculator part; a playing state has a round/life/try, a win is round 6 with tries/hints reset, a loss has no lives/tries/streak, an idle state is untouched or a quit campaign, scores sit between the floor and ceiling the cleared rounds can have awarded at that tier, and a live undo mirror exists only while playing at this round or the one before), rebuilds the calculator part the legacy way, re-shows any already-paid hints, and falls back to `init(0)` on malformed or tampered input. A pending quit confirmation is not snapshotted, so restoring cancels it.
+- **`snapshot` / `restore`:** with no challenge started (all game fields at their defaults), `snapshot` keeps the legacy format: `""` when empty, or the space-joined validated input tokens (`bmi ...`, `bmr ...`, or `tdee ...`), and `restore` replays any string starting with `"bmi "`, `"bmr "`, or `"tdee "` through `update(init(0), 1, text)`, falling back to `init(0)` otherwise. Any non-default challenge state appends `|game` plus seventeen numbers (level, score, lives, tries, hints, streak, status, the seven undo-mirror fields, the undo flag as 1/0, then banked score and tier — additive: `restore` still accepts the older fifteen-number form as banked 0, tier 1, including the legacy quit-after-win shape); `restore` validates reachable-state consistency (canonical numbers and a valid calculator part; a playing state has a round/life/try, a win is round 6 with tries/hints reset, a loss has no lives/tries/streak, an idle state is untouched or a quit campaign, scores sit between the floor and ceiling the cleared rounds can have awarded at that tier, and a live undo mirror exists only while playing at this round or the one before), rebuilds the calculator part the legacy way, re-shows any already-paid hints, and falls back to `init(0)` on malformed or tampered input. A pending quit confirmation is not snapshotted, so restoring cancels it.
 
 ## Hosts and checks
 
@@ -48,28 +48,42 @@ Run these commands from the repository root (or omit the prefix when already ins
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/body-metrics-calc/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/body-metrics-calc/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/body-metrics-calc/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/body-metrics-calc/stdio/main.roc
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app body-metrics-calc
 nix develop ./pkgs/id --command bash pkgs/id/apps/body-metrics-calc/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/body-metrics-calc/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/body-metrics-calc/stdio/build.sh
 ```
 
-## Manifest metadata
-
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/body-metrics-calc` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/body-metrics-calc-web.wasm"`.
+All three standalone build scripts reject unexpected arguments (`exit 2`) and
+emit `program/body-metrics-calc.wasm`, `web/body-metrics-calc-web.wasm`
+(`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`,
+`wasm-tools strip`, `wasm-tools validate`, plus `wasm_size_budget` for web),
+and `stdio/body-metrics-calc-stdio` (`--target=x64musl`).
 
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`App.program` via `Panel.keep_status` at `core/App.roc:8-18`) targeting the
+  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program`, bundle `web/body-metrics-calc-web.wasm`) targeting the Web
+  Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
-  (`roc_init`, `roc_update`, `roc_view`), driven by
+  (`App.stdio_program` at `core/App.roc:20-29`) targeting the native `x64musl`
+  3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `core/App.roc:32-33` returns `"{}"` (no live
+  subscriptions or capability requests), matching `purity = "pure"` and
+  `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`) under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
+  (73 inline `expect` checks in `core/App.roc`).

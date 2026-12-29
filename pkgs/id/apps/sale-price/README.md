@@ -25,7 +25,7 @@ Declared in `app.toml` (`id = "sale-price"`, `version = "0.1.0"`, `primary_genre
 - **Build & test:** From `pkgs/id/apps/sale-price/` inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc  # 45 inline expect checks in core/App.roc
+roc test core/main.roc  # 49 inline expect checks in core/App.roc
 bash program/build.sh   # outputs program/sale-price.wasm
 bash web/build.sh       # outputs web/sale-price-web.wasm
 bash stdio/build.sh     # outputs stdio/sale-price-stdio
@@ -59,3 +59,20 @@ An arcade-quarter challenge mode sits alongside the calculator; with no challeng
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`core/App.roc:35-36`)**: returns `wants = |_model| "{}"`
+  per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching
+  [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`, 49 inline `expect` checks).
+
+## Manifest & Platforms
+
+- **Manifest (`app.toml`):** `id = "sale-price"`, `name = "Sale Price"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`.
+- **Program:** `[program]` `kind = "roc-world"`, `source = "program/"`.
+- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/sale-price"`, `wasm_bundle = "web/sale-price-web.wasm"`.
+- **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
+- **Purity & permissions:** `purity = "pure"`, `permissions = []`; verified against `core/App.roc:35-36` (`wants = |_model| "{}"`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+- **Verification commands (from repo root):**
+  - `nix develop ./pkgs/id --command roc test pkgs/id/apps/sale-price/core/main.roc` (49 inline `expect` checks in `core/App.roc`)
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/sale-price/program/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/sale-price/web/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/sale-price/stdio/build.sh`
+  - `node pkgs/id/apps/sale-price/test-web.mjs`

@@ -178,7 +178,7 @@ function timeline(query, viewer, circle, data) {
   return { viewer, circle, members, items: items.slice(0, limit).map(message), parent, next };
 }
 
-function post(query, viewer, data) {
+function post(query, viewer, data, indexPost) {
   const { circle, text, nonce, replyTo = null } = data;
   check(uuid(nonce), "Supply a unique message nonce.");
   check(typeof text === "string" && text.trim() && !/[\0\p{Cs}]/u.test(text), "Write a message.");
@@ -211,6 +211,9 @@ function post(query, viewer, data) {
     SELECT ?,?,?,?,?,?,?,?,?,coalesce(max(seq),0)+1 FROM circle_posts WHERE circle=? RETURNING seq`,
     id, circle, viewer, nonce, text, created, target, category, replyTo, circle)[0];
   if (quote || imageId) query("INSERT INTO circle_context VALUES(?,?,?,?)", circle, seq, quote, imageId);
+  // An opted-in private host indexes only new, authorized posts in this
+  // transaction. No body, destination or client-supplied event is forwarded.
+  if (indexPost) check(indexPost(id) === true, "Could not record the post.", 503);
   return { id };
 }
 
@@ -253,7 +256,7 @@ function objectPage(query, viewer, data) {
 
 // All membership checks and changes use the same synchronous transaction.
 // There is no await between authorizing a post and storing it.
-function dispatch(query, viewer, data) {
+function dispatch(query, viewer, data, indexPost) {
   const { op, circle: id, member } = data;
   const only = (...allowed) => check(Object.keys(data).every(k =>
     k === "op" || k === "viewer" || allowed.includes(k)), "Unexpected circle fields.");
@@ -296,7 +299,7 @@ function dispatch(query, viewer, data) {
   }
   if (op === "post") {
     only("circle", "text", "nonce", "target", "category", "replyTo", "quote", "image");
-    return post(query, viewer, data);
+    return post(query, viewer, data, indexPost);
   }
   check(op === "add" || op === "remove", "Unknown circle action.");
   only("circle", "member");
@@ -316,7 +319,7 @@ function dispatch(query, viewer, data) {
   return { ok: true };
 }
 
-export async function circleResponse(request, storage, actor, admit, notify = null) {
+export async function circleResponse(request, storage, actor, admit, notify = null, indexPost = null) {
   try {
     const { origin, searchParams } = new URL(request.url);
     const source = request.headers.get("origin");
@@ -340,7 +343,7 @@ export async function circleResponse(request, storage, actor, admit, notify = nu
     const query = database(storage);
     let membersToNotify = [];
     const payload = storage.transactionSync(() => {
-      const out = dispatch(query, viewer, data);
+      const out = dispatch(query, viewer, data, indexPost);
       if (notify && write && ["post", "add", "remove"].includes(data.op)) {
         membersToNotify = query("SELECT actor FROM circle_members WHERE circle=?", data.circle).map(r => r.actor);
         if (data.op === "remove" && publisher(data.member)) membersToNotify.push(data.member);

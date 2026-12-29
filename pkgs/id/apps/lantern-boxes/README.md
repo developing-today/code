@@ -15,7 +15,7 @@ Seed 0 is the legacy opening (`3x3` PvP, normal, cursor on the first edge). Othe
 
 ## Controls
 
-The view declares a state-aware `Buttons:` row of verbatim lowercase commands (for example `Buttons: [left] [right] [up] [down] [place] [hint] [help] [reset]` at the opening; `[undo]` appears once a move exists, `[hint]` disappears when hints are spent, the bot's turn offers `[ai]` instead of `[place]`, and a finished game offers `[rematch] [reset] [size] [help]`). Every bracketed token is an exact accepted command for that phase, and navigation plus `[place]` alone can claim every edge, so button-only wins and losses are both reachable. All commands are also case-insensitive and ignore spaces, so the text box and the Quake terminal drive the same commands (`place`, `PLACE`, and ` place ` are one command). Empty input is a no-op; junk or extra-argument input earns a notice and changes nothing else.
+The view declares a state-aware `Buttons:` row of verbatim lowercase commands (for example `Buttons: [left] [right] [up] [down] [place] [hint] [help] [reset]` at the opening; `[undo]` appears once a move exists, `[hint]` disappears when hints are spent, the bot's turn offers `[ai]` instead of `[place]`, and a finished game offers `[rematch] [reset] [size] [help]`). Every bracketed token is an exact accepted command for that phase, and navigation plus `[place]` alone can claim every edge, so button-only wins and losses are both reachable. All commands are also case-insensitive and ignore spaces, so the text box and the Quake terminal drive the same commands (`place`, `PLACE`, and `place` are one command). Empty input is a no-op; junk or extra-argument input earns a notice and changes nothing else.
 
 - `a`/`d` (or `left`/`right`): cycle backward/forward through open edges
 - `w`/`s` (or `up`/`down`): jump up/down between bands
@@ -43,18 +43,25 @@ In text mode, `+` marks posts, `[.]` marks the cursor, `(?)` marks a hint, `!` m
 
 ## Platforms and build
 
-Declared in `app.toml` (`id = "lantern-boxes"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`):
+Declared in `app.toml` (`id = "lantern-boxes"`, `name = "Lantern Boxes"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Web interface**: `mode = "adapter"`, `route = "/lantern-boxes"`, `wasm_bundle = "web/lantern-boxes-web.wasm"`
 - **Surface**: `default_surface = "text"`, `line_mode = true`
 - **Capabilities & tests**: `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, and 49 inline `expect` checks in `game/Game.roc`
 
-Build and test commands:
+Build and test commands from the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/lantern-boxes/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-boxes/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-boxes/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-boxes/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), the [`roc-stdio` host guide](../../examples/roc-stdio/README.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program` (`game/Game.roc:45-55`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) wraps `Game.program` with `Inspect.stdio(Game.program)` from `id-midway-kit`.
+- **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:1042-1043` (`wants = |_m| "{}"`).
+- **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` enforce a zero-argument interface (exiting with status `2` on unexpected arguments) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).

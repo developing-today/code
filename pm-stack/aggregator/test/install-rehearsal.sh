@@ -50,15 +50,13 @@ TEST_CLOUDFLARE_ACCOUNT_ID="0123456789abcdef0123456789abcdef"
 TEST_D1_DATABASE_ID="57d15925-b0b8-4466-a92c-c200a6af4c45"
 TEST_D1_DATABASE_ID_CHANGED="e3cf5078-1639-4c15-b078-378f0dc15621"
 export TEST_CLOUDFLARE_ACCOUNT_ID
-D1_GATEWAY_MANIFEST="$HOME_TEST/git/code/pkgs/d1-gateway/worker/wrangler.jsonc"
-mkdir -p "$(dirname "$D1_GATEWAY_MANIFEST")"
-cat >"$D1_GATEWAY_MANIFEST" <<JSONC
-{
-  // Deliberately compacted to prove selection is by the fleet-platform
-  // binding rather than the last database_id on a matching line.
-  "d1_databases": [{"binding":"DB_FLEET_PLATFORM","database_name":"fleet-platform","database_id":"$TEST_D1_DATABASE_ID"},{"binding":"DB_OTHER","database_name":"other","database_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},]
-}
-JSONC
+D1_GATEWAY_CONFIG="$HOME_TEST/git/code/pkgs/d1-gateway/worker/cloudflare.config.ts"
+mkdir -p "$(dirname "$D1_GATEWAY_CONFIG")"
+cat >"$D1_GATEWAY_CONFIG" <<TS
+// Deliberately compacted to prove selection is by the fleet-platform
+// binding rather than the last database ID on a matching line.
+export default { worker: { env: { DB_FLEET_PLATFORM: bindings.d1({ name: "fleet-platform", id: "$TEST_D1_DATABASE_ID" }), DB_OTHER: bindings.d1({ name: "other", id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }) } } };
+TS
 mkdir -p "$(dirname "$UNIT_DST")" "$(dirname "$STORE_UNIT")"
 cp "$PKG/../systemd/pm-aggregator.service" "$STORE_UNIT"
 printf '%s\n' '# preserved Home Manager unit' >>"$STORE_UNIT"
@@ -254,11 +252,11 @@ TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="
 grep -Fx "CLOUDFLARE_ACCOUNT_ID=$TEST_CLOUDFLARE_ACCOUNT_ID" "$STATE/.env" >/dev/null
 test "$(grep -c -F 'systemctl --user restart pm-aggregator.service' "$LOG")" = 2
 
-cat >"$D1_GATEWAY_MANIFEST" <<JSONC
-{
-  "d1_databases": [{"binding":"DB_FLEET_PLATFORM","database_name":"fleet-platform","database_id":"$TEST_D1_DATABASE_ID_CHANGED"},{"binding":"DB_OTHER","database_name":"other","database_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},]
-}
-JSONC
+cat >"$D1_GATEWAY_CONFIG" <<TS
+// Deliberately compacted to prove selection is by the fleet-platform
+// binding rather than the last database ID on a matching line.
+export default { worker: { env: { DB_FLEET_PLATFORM: bindings.d1({ name: "fleet-platform", id: "$TEST_D1_DATABASE_ID_CHANGED" }), DB_OTHER: bindings.d1({ name: "other", id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }) } } };
+TS
 TEST_LOG="$LOG" TEST_UNIT_DST="$UNIT_DST" TEST_REAL_CP="$REAL_CP" TEST_REAL_MV="$REAL_MV" \
   TEST_LIVE_VERSION="$(fixture_git rev-parse HEAD)" HOME="$HOME_TEST" PATH="$BIN:$PATH" \
   bash "$INSTALL_SRC/install.sh" >"$TMP/install-d1-change.out"

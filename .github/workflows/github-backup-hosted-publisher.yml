@@ -1,21 +1,11 @@
 name: github-backup hosted publisher
 
 # Hosted publisher for #15000: reconstruct the four source mirrors directly
-# from GitHub, then publish verified plain mirrors, R2 bundles, and rehost
+# from GitHub, then publish verified plain mirrors, Drive bundles, and rehost
 # packs. The rehost leg ends with live clone and ref verification.
 
 on:
   workflow_dispatch:
-    inputs:
-      bundle_target:
-        description: "Cold-bundle destination leg (drive since the 2026-12-24 proof run 51640713077; r2 is the retired leg)"
-        type: choice
-        options:
-          - r2
-          - drive
-          - both
-        default: drive
-        required: true
   schedule:
     - cron: "17 4 * * *"
 
@@ -106,7 +96,7 @@ jobs:
           gh auth setup-git
           python3 infra/github-backup/bin/plain_mirror_all.py --root "$HOSTED_BACKUP_ROOT"
 
-      - name: Install rclone for R2 bundles
+      - name: Install rclone for Drive bundles
         id: install-rclone
         # Run this independent backup toolchain after a prior mirror failure,
         # but not after cancellation or when setup never created its root.
@@ -114,25 +104,6 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq rclone
-
-      - name: Upload verified R2 bundles
-        # This upload is independent of the plain-mirror publish, but depends
-        # on both the reconstructed source root and a successful rclone install.
-        # Retired leg: runs only when a dispatch explicitly asks for r2
-        # or both; scheduled runs use the default, drive.
-        if: ${{ !cancelled() && steps.root.outputs.path != '' && steps.install-rclone.outcome == 'success' && (inputs.bundle_target == 'r2' || inputs.bundle_target == 'both') }}
-        env:
-          HOSTED_BACKUP_ROOT: ${{ steps.root.outputs.path }}
-          RCLONE_CONFIG_R2BAK_TYPE: s3
-          RCLONE_CONFIG_R2BAK_PROVIDER: Cloudflare
-          RCLONE_CONFIG_R2BAK_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          RCLONE_CONFIG_R2BAK_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          RCLONE_CONFIG_R2BAK_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          # Match the laptop/probe remote: this bucket-scoped token cannot
-          # HeadBucket, so skip that check without weakening object readback.
-          RCLONE_CONFIG_R2BAK_REGION: auto
-          RCLONE_CONFIG_R2BAK_NO_CHECK_BUCKET: "true"
-        run: python3 infra/github-backup/bin/bundle_r2_all.py --bucket supabase-backups --root "$HOSTED_BACKUP_ROOT"
 
       - name: Upload verified Drive bundles
         # R2 → Drive migration phase 2: the same verified cold bundles,
@@ -142,7 +113,7 @@ jobs:
         # the 2026-12-24 proof (run 51640713077, all four bundles
         # verified in Drive); failure-isolated like the rehost leg so
         # one leg's failure never hides the other's.
-        if: ${{ !cancelled() && steps.root.outputs.path != '' && steps.install-rclone.outcome == 'success' && inputs.bundle_target != 'r2' }}
+        if: ${{ !cancelled() && steps.root.outputs.path != '' && steps.install-rclone.outcome == 'success' }}
         env:
           HOSTED_BACKUP_ROOT: ${{ steps.root.outputs.path }}
           BACKUP_DRIVE_CLIENT_ID: ${{ secrets.BACKUP_DRIVE_CLIENT_ID }}

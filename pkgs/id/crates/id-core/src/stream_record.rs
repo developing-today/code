@@ -668,7 +668,7 @@ impl TerminalRecord {
         stream_id: StreamId,
         final_ref: Option<ContentId>,
     ) -> Result<Self, StreamError> {
-        check_final_ref(kind, &final_ref)?;
+        check_final_ref(kind, final_ref.as_ref())?;
         Ok(Self {
             kind,
             stream_id,
@@ -697,7 +697,7 @@ impl TerminalRecord {
     /// [`StreamError::FinalRefMismatch`] on a final-reference shape
     /// the kind forbids.
     pub fn body_value(&self) -> Result<Value, StreamError> {
-        check_final_ref(self.kind, &self.final_ref)?;
+        check_final_ref(self.kind, self.final_ref.as_ref())?;
         let mut entries = vec![
             ("v", Value::UInt(STREAM_FORMAT_VERSION)),
             ("kind", text(self.kind.token())),
@@ -774,7 +774,7 @@ impl TerminalRecord {
             signer: fields.digest("signer")?,
             signature,
         };
-        check_final_ref(record.kind, &record.final_ref)?;
+        check_final_ref(record.kind, record.final_ref.as_ref())?;
         Ok(record)
     }
 
@@ -1107,7 +1107,7 @@ impl StreamLifecycle {
         if record.stream_id != self.descriptor.stream_id {
             return Err(StreamError::StreamMismatch);
         }
-        check_final_ref(record.kind, &record.final_ref)?;
+        check_final_ref(record.kind, record.final_ref.as_ref())?;
         if !self.is_authorized(&record.signer) {
             return Err(StreamError::UnauthorizedSigner);
         }
@@ -1267,7 +1267,7 @@ fn check_scope(scope: &[u8]) -> Result<(), StreamError> {
 
 const fn check_final_ref(
     kind: TerminalKind,
-    final_ref: &Option<ContentId>,
+    final_ref: Option<&ContentId>,
 ) -> Result<(), StreamError> {
     match (kind, final_ref) {
         (TerminalKind::Completed, Some(_))

@@ -501,6 +501,25 @@ impl NavGraph {
         self.nodes.get(id)
     }
 
+    /// Every node in the graph, in id order.
+    pub fn nodes(&self) -> impl Iterator<Item = &Node> {
+        self.nodes.values()
+    }
+
+    /// Every edge in the graph, in insertion order.
+    #[must_use]
+    pub fn edges(&self) -> &[Edge] {
+        &self.edges
+    }
+
+    /// The disputed-thread candidates, as `(object, thread)` pairs in
+    /// `(object, thread)` order.
+    pub fn disputed_thread_candidates(&self) -> impl Iterator<Item = (&NodeId, &NodeId)> {
+        self.disputed_threads
+            .iter()
+            .flat_map(|(object, threads)| threads.iter().map(move |thread| (object, thread)))
+    }
+
     /// How many nodes the graph holds.
     #[must_use]
     pub fn node_count(&self) -> usize {
@@ -1380,6 +1399,7 @@ mod tests {
     }
 
     /// Walk every page of an operation and return all items in order.
+    #[allow(clippy::type_complexity)] // one-off operation fn-pointer in a test helper - see #30153
     fn walk(
         op: fn(&NavGraph, &Request, CanSee<'_>, &Bounds) -> Result<Page<Step>, NavError>,
         graph: &NavGraph,

@@ -230,6 +230,17 @@ tables. The orchestration writer is dual-key during the window: a
 document's user tier may arrive under `needsDrew` or `needsUser` and
 is stored as `needsUser`.
 
+`migrations/20261213_0001_force_rls.up.sql` applies `FORCE ROW LEVEL
+SECURITY` across all 23 shared-schema tables on PostgreSQL after first
+verifying inside a guarded `DO` block that every target table exists,
+has row-level security enabled, and is owned by a superuser or
+`BYPASSRLS` role so table-owner access is not broken. Its paired
+`.down.sql` restores `NO FORCE ROW LEVEL SECURITY` while leaving RLS
+enabled. The PostgreSQL-only guard block is tagged
+`-- turso: omit-postgres-only-block`, so the SQLite/Turso translator
+omits the migration cleanly (pinned by the empty golden file
+`golden/20261213_0001_force_rls.sqlite.sql`).
+
 Each paired `.down.sql` refuses to drop a non-empty table; the #6815 down
 migration drops its tables in reverse dependency order. The refusal is
 deliberate protection against an accidental data-loss rollback.
@@ -426,8 +437,8 @@ database.
 
 ## Scheduled CI coverage
 
-Nightly regression testing for `pm-stack/shared-schema` runs via `.github/workflows/pm-stack-tests.yml` and is tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+Nightly regression testing for `pm-stack/shared-schema` runs via [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml) and is tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4):
 
-- `.github/workflows/pm-stack-tests.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `test` job `timeout-minutes: 20`). It executes `pm-stack/shared-schema/test_ainventory_turso_guards.py`, `pm-stack/shared-schema/test_orchestration_writer_args.py`, `pm-stack/shared-schema/test_orchestration_writer_turso.py`, `pm-stack/shared-schema/test-migration.sh`, and `pm-stack/shared-schema/test-orchestration-migration.sh`.
+- [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml) runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `test` job `timeout-minutes: 20`). It executes `pm-stack/shared-schema/test_ainventory_turso_guards.py`, `pm-stack/shared-schema/test_orchestration_writer_args.py`, `pm-stack/shared-schema/test_orchestration_writer_turso.py`, `pm-stack/shared-schema/test-migration.sh`, and `pm-stack/shared-schema/test-orchestration-migration.sh`.
 
-Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever this scheduled workflow cadence or test suite list changes.
+Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever this scheduled workflow cadence or test suite list changes.

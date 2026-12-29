@@ -528,6 +528,15 @@ jobs:
           use-flakehub: false
           use-gha-cache: true
 
+      # Run the native x64musl proof once in the existing pinned Linux
+      # shell. Shard 2 has headroom for two independent musl builds.
+      - name: Verify native platform inputs and reproducible Roc builds
+        if: ${{ matrix.shard == 2 }}
+        run: >-
+          nix develop ./pkgs/id --command bash -c
+          'bash pkgs/id/examples/roc-world/test_build_native.sh &&
+          bash pkgs/id/examples/roc-world/test_rebuild_native.sh'
+
       - name: Build this shard's world programs
         run: nix develop ./pkgs/id --command bash pkgs/id/examples/roc-world/build-programs.sh --shard ${{ matrix.shard }}/4
 

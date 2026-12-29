@@ -36,6 +36,29 @@ class DesktopCommanderAutoReleaseContractTest(unittest.TestCase):
         self.assertIn("node release-version.mjs verify-version", workflow)
         self.assertIn("restore prior desktop-commander deployment", workflow)
 
+    def test_release_and_rollback_run_through_the_cf_driver(self):
+        # Oracle: #35124 cluster A — the bespoke desktop-commander
+        # release converts to the cf driver exactly like the proven
+        # developing-today-backup canary: CF_BIN from the Worker's own
+        # cf pin, --cf-bin to the shared driver, and the rollback legs
+        # through cf workers versions/deployments commands. No wrangler
+        # wiring survives in the workflow (the wrangler devDependency
+        # itself retires later, with cluster F supply).
+        workflow = WORKFLOW.read_text()
+        self.assertIn("CF_BIN=$PWD/node_modules/.bin/cf", workflow)
+        self.assertIn('--cf-bin "$CF_BIN"', workflow)
+        self.assertIn(
+            '"$CF_BIN" workers versions get "$VERSION_ID" --worker desktop-commander',
+            workflow,
+        )
+        self.assertIn(
+            '"$CF_BIN" workers deployments list --worker desktop-commander',
+            workflow,
+        )
+        self.assertIn("workers deployments create --worker desktop-commander", workflow)
+        self.assertNotIn("wrangler", workflow)
+        self.assertNotIn("WRANGLER", workflow)
+
     def test_version_checker_requires_all_secrets_and_the_existing_oauth_kv(self):
         checker = CHECKER.read_text()
         for binding in (

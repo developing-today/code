@@ -29,9 +29,36 @@ Declared in `app.toml` (`id = "binairo"`, `name = "Binairo"`, `version = "0.1.0"
 | `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/binairo-web.wasm` |
 | `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/binairo-stdio`  |
 
-All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text grid. Run unit tests with:
+All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text grid. Run unit tests, platform builds, and web host checks from the repository root:
 
 ```sh
-(source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/binairo/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/binairo/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/binairo/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/binairo/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/binairo/test-web.mjs
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`, 8-field record at `game/Game.roc:44`) targeting the Wasm32
+  8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`, bundle `web/binairo-web.wasm`) targeting the Web Wasm ABI v1
+  (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native
+  `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`),
+  driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `game/Game.roc:351` returns `"{}"` (no live host
+  subscriptions or requests), matching `purity = "pure"` and `permissions = []`
+  in `app.toml` under the host capability contract in
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (33 inline `expect` checks in `game/Game.roc`).

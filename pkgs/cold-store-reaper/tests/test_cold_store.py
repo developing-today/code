@@ -927,8 +927,8 @@ class FakeD1:
     """Captures D1 REST query calls; can be told to fail.
 
     If `db` (a sqlite3 connection) is set, SELECT statements are executed
-    against it for real and their rows returned — enough of D1 for the
-    backup-d1 export path. Non-SELECT statements are only recorded.
+    against it for the backup-d1 path and manifest inserts report SQLite's
+    actual change count. With no connection it only records the calls.
     """
 
     def __init__(self):
@@ -1026,13 +1026,18 @@ def make_d1_handler(fake: FakeD1):
                     },
                 )
                 return
+            entry = {"success": True, "results": []}
+            if fake.db is not None and sql.startswith("INSERT INTO "):
+                cursor = fake.db.execute(sql, payload["params"])
+                entry["meta"] = {"changes": cursor.rowcount}
+                fake.db.commit()
             self._send(
                 200,
                 {
                     "success": True,
                     "errors": [],
                     "messages": [],
-                    "result": [{"success": True, "results": []}],
+                    "result": [entry],
                 },
             )
 
@@ -1648,6 +1653,8 @@ class TestSyncManifest(ColdStoreTestBase):
             again = self.store.sync_manifest()  # re-sync must be safe + identical
         self.assertFalse(result["dry_run"])
         self.assertEqual(result["rows"], again["rows"])
+        self.assertIsNone(result["changes"])  # no D1 metadata in capture-only fake
+        self.assertIsNone(again["changes"])
         self.assertEqual(len(self.d1.requests), 2 * result["statements"])
         expected_path = (
             f"/accounts/{cold_store.DEFAULT_CF_ACCOUNT_ID}"
@@ -1682,6 +1689,58 @@ class TestSyncManifest(ColdStoreTestBase):
         for table, req in by_table.items():
             self.assertEqual(len(req["params"]) % col_counts[table], 0)
             self.assertGreater(len(req["params"]), 0)
+
+    def test_sync_skips_identical_rows_and_reconciles_null_safe_changes(self):
+        # Oracle: run the exact REST bodies in SQLite and verify both SQLite's
+        # row-change counts and destination content.
+        self.d1.db = sqlite3.connect(":memory:", check_same_thread=False)
+        self.addCleanup(self.d1.db.close)
+        self.d1.db.executescript(
+            (Path(cold_store.__file__).parent / "schema.sql").read_text()
+        )
+        local = self.store.db()
+        with local:
+            local.execute("UPDATE objects SET content_type=NULL")
+        local.close()
+        with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": "fake-cf-token"}):
+            first = self.store.sync_manifest()
+            self.assertGreater(first["changes"], 0)
+            second = self.store.sync_manifest()
+            self.assertEqual(second["rows"], first["rows"])
+            self.assertEqual(second["changes"], 0)
+            self.assertTrue(
+                all(counts["changes"] == 0 for counts in second["tables"].values())
+            )
+            # A destination-only ledger row is untouched, as in the old
+            # upsert-only sync; absence from source is not a delete request.
+            self.d1.db.execute(
+                "INSERT INTO transfer_ledger (id, direction, bytes) VALUES (99999, 'download', 1)"
+            )
+            self.d1.db.commit()
+            conn = self.store.db()
+            try:
+                for content_type in ("application/octet-stream", None):
+                    with conn:
+                        conn.execute(
+                            "UPDATE objects SET content_type=?", (content_type,)
+                        )
+                    changed = self.store.sync_manifest()
+                    self.assertEqual(changed["changes"], 1)
+                    self.assertEqual(changed["tables"]["objects"]["changes"], 1)
+                    self.assertEqual(
+                        self.d1.db.execute(
+                            "SELECT content_type FROM objects"
+                        ).fetchone()[0],
+                        content_type,
+                    )
+                self.assertEqual(
+                    self.d1.db.execute(
+                        "SELECT bytes FROM transfer_ledger WHERE id=99999"
+                    ).fetchone(),
+                    (1,),
+                )
+            finally:
+                conn.close()
 
     def test_sync_many_objects_stays_under_d1_param_limit(self):
         # Regression: D1 allows at most 100 bound parameters per query,

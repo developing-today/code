@@ -14,6 +14,7 @@
 RFC 9990 specifies the XML schema, delivery mechanics, external-destination authorization protocol, and extensibility model for DMARC aggregate feedback reports. Reports are generated periodically (typically once per UTC day starting at 0000 UTC) by Mail Receivers and sent to URIs listed in the `rua` tag of a domain's DMARC Policy Record (RFC 9989).
 
 Key rules:
+
 - A separate report MUST be generated for each **DMARC Policy Domain** encountered during the reporting period, though a single report may contain multiple `record` elements covering distinct `RFC5322.From` subdomains that share that policy domain.
 - Reports are scoped to a single policy configuration per report (if policy changed mid-period, senders MAY emit multiple reports or report the final observed configuration).
 - Counts include all received messages, even if blocked by downstream filtering agents.
@@ -33,10 +34,13 @@ Root element: `<feedback xmlns="urn:ietf:params:xml:ns:dmarc-2.0">` with require
    - Optional record-level namespaced extension elements.
 
 ### 2.1 Policy Override Reasons (`reason.type`)
+
 Allowed enum values: `local_policy`, `mailing_list`, `other`, `policy_test_mode` (exempted by `t=y`), `trusted_forwarder`.
 
 ### 2.2 Multiple DKIM Signatures Priority (Section 3.1.3)
+
 When a message carries multiple DKIM signatures, reports SHOULD include at most **100 signatures** per `row`, prioritized in order:
+
 1. Passing DKIM in strict alignment with `header_from`.
 2. Passing DKIM in relaxed alignment with `header_from`.
 3. Any other passing DKIM signatures.

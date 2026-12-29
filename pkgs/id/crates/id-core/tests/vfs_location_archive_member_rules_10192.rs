@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 const CID: &str =
     "content/raw-blake3-256.3333333333333333333333333333333333333333333333333333333333333333";
 
-fn fields_with(locator: &str, member: Value) -> Map<String, Value> {
+fn fields_with(locator: &str, member: &Value) -> Map<String, Value> {
     let Value::Object(m) = json!({
         "content_id": CID,
         "locator": locator,
@@ -26,7 +26,7 @@ fn fields_with(locator: &str, member: Value) -> Map<String, Value> {
 fn r2_archive_member_extends_display_path_and_serializes_to_json() {
     let f = fields_with(
         "r2/acct/archives/2026.tar",
-        json!({"path": "docs/readme.md", "offset": 1024, "length": 512}),
+        &json!({"path": "docs/readme.md", "offset": 1024, "length": 512}),
     );
     let proj = project(&json!({"schema_version": 1, "fields": f}));
     assert!(proj.projectable);
@@ -58,14 +58,14 @@ fn invalid_archive_member_shapes_relocate_with_expected_reasons() {
         json!({"path": "a.txt", "offset": 0, "length": 1, "extra": true}),
     ];
     for bad in unconvertible_cases {
-        let f = fields_with("laptop/h1/archive.tar", bad);
+        let f = fields_with("laptop/h1/archive.tar", &bad);
         let proj = project(&json!({"schema_version": 1, "fields": f}));
         assert!(proj.projectable);
         assert_eq!(proj.reports[0].path, "archive_member");
         assert_eq!(proj.reports[0].reason, Reason::Unconvertible);
     }
 
-    let f_non_obj = fields_with("laptop/h1/archive.tar", json!("not-an-object"));
+    let f_non_obj = fields_with("laptop/h1/archive.tar", &json!("not-an-object"));
     let proj_non_obj = project(&json!({"schema_version": 1, "fields": f_non_obj}));
     assert!(proj_non_obj.projectable);
     assert_eq!(proj_non_obj.reports[0].path, "archive_member");

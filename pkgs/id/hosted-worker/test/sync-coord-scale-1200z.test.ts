@@ -100,14 +100,8 @@ test("mergeWatermarks is commutative, associative, idempotent, and canonically s
 });
 
 test("watermarkProgress and mergeWatermarks reject malformed entries and duplicate authors", () => {
-  assert.throws(
-    () => watermarkProgress([{ author: "a", next_seq: -1, head: null }]),
-    /invalid sync watermark/,
-  );
-  assert.throws(
-    () => watermarkProgress([{ author: "a", next_seq: 1.5, head: null }]),
-    /invalid sync watermark/,
-  );
+  assert.throws(() => watermarkProgress([{ author: "a", next_seq: -1, head: null }]), /invalid sync watermark/);
+  assert.throws(() => watermarkProgress([{ author: "a", next_seq: 1.5, head: null }]), /invalid sync watermark/);
   assert.throws(
     () =>
       mergeWatermarks(
@@ -117,6 +111,6 @@ test("watermarkProgress and mergeWatermarks reject malformed entries and duplica
         ],
         [],
       ),
-    /duplicate sync watermark author|invalid sync watermark/,
+    /duplicate author in sync watermark/,
   );
 });

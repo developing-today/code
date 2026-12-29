@@ -13,15 +13,17 @@ Routes:
   `getContainer(env.HELLO_CONTAINER, name)` with URL-decoded `<name>`
   (returns HTTP 400 `{"error":"malformed percent-encoding in name"}`
   on malformed percent-encoding; `#2720`)
-- `/lite` — HelloLite (official image, instance_type "lite")
-- `/probe` — CrawlerProbe: the Lab Ops Hub crawler image inside a fresh
+- `/lite` — `HelloLite` via `env.HELLO_LITE` (official image, `instance_type` `"lite"`)
+- `/probe` — `CrawlerProbe` via `env.CRAWLER_PROBE`: the Lab Ops Hub crawler image inside a fresh
   container application (the isolation probe that split "our image" from
   "their platform" from "the wedged Oct-20 application")
 - `/worker-marker` — plain Worker response, to tell Worker-served from
   container-served apart (public; touches no container)
-- `/version` — unauthenticated `{ok, service, version}` deployed commit
-  stamp (`#15793`, verified by `cf-worker-versions-release.yml` and
-  polled by `pm-console-edge`; touches no container)
+- `GET /version` — unauthenticated `{ok, service, version}` deployed commit
+  stamp read from the deploy-stamped `VERSION` var (falls back to
+  `"unknown"` when unset; `405` on non-GET; `#15793`, verified by
+  `cf-worker-versions-release.yml` and polled by `pm-console-edge`;
+  touches no container)
 
 ## Auth — required before any deploy (#955)
 

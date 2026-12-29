@@ -12,7 +12,9 @@ use id_caps::library_gate::{
     GateInputs, GateOutcome, GateSubreason, IMPORT_REQUIREMENT_UNMET, check_import,
 };
 use id_caps::library_manifest::PlatformRequirement;
-use id_caps::library_resolution::{CheckedSurface, ImportSource, ResolutionOutcome, ResolutionRecord};
+use id_caps::library_resolution::{
+    CheckedSurface, ImportSource, ResolutionOutcome, ResolutionRecord,
+};
 use id_caps::query_cap::{
     AttenuateError, PathAttenuateError, PathIssueError, QueryCap, QueryPathCap,
 };

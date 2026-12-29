@@ -35,6 +35,9 @@
 #   check     fleet version/capabilities, laptop link, secrets broker,
 #             bridge hello as the enrolling agent (its own groups, #12897)
 #
+# Explicit Drive rehearsal/cutover: HATCH_BACKUP_BACKEND=drive,
+# HATCH_BACKUP_RCLONE_CONFIG=/path/to/private-0600-rclone.conf and
+# HATCH_BACKUP_DRIVE_ROOT=<relative-per-seat-root>. Install rclone beforehand.
 # Secrets are fetched by name and never printed, logged or put in argv.
 # Exit: 0 ok, 1 a phase failed (the message names it), 2 usage.
 set -euo pipefail
@@ -428,16 +431,44 @@ if want token; then
 fi
 
 # ---- restore ----
+BACKUP_BACKEND="${HATCH_BACKUP_BACKEND:-r2}"
 restic_env() { # restic_env REPO PASSWORD_SECRET
-  AWS_ACCESS_KEY_ID=$(secret cloudflare.r2-backups-access-key-id)
-  export AWS_ACCESS_KEY_ID
-  AWS_SECRET_ACCESS_KEY=$(secret cloudflare.r2-backups-secret-access-key)
-  export AWS_SECRET_ACCESS_KEY
   RESTIC_PASSWORD=$(secret "$2")
+  [ -n "$RESTIC_PASSWORD" ] || die "restore: empty Restic password"
   export RESTIC_PASSWORD
-  export RESTIC_REPOSITORY="$R2_BASE/$1"
+  case "$BACKUP_BACKEND" in
+  r2)
+    AWS_ACCESS_KEY_ID=$(secret cloudflare.r2-backups-access-key-id)
+    AWS_SECRET_ACCESS_KEY=$(secret cloudflare.r2-backups-secret-access-key)
+    export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+    export RESTIC_REPOSITORY="$R2_BASE/$1"
+    ;;
+  drive)
+    export RESTIC_REPOSITORY="rclone:hatch-drive:$drive_root/$1"
+    ;;
+  *) die "restore: unknown backup backend" ;;
+  esac
+}
+drive_restore_preflight() {
+  local config="${HATCH_BACKUP_RCLONE_CONFIG:-}"
+  if [[ $config != /* || ! -f $config || ! -O $config || "$(stat -c %a "$config")" != 600 ]] ||
+    [[ ! $drive_root =~ ^[A-Za-z0-9_/-]+$ || $drive_root == /* || $drive_root == */ || $drive_root == *//* ]] ||
+    ! command -v rclone >/dev/null; then
+    die "restore: Drive needs rclone, an owner-only 0600 config, and a per-seat relative Drive folder"
+  fi
+  export RCLONE_CONFIG="$config"
+  restic_env restic-sandbox-config restic.sandbox-config-password
+  restic snapshots --no-lock --json --path "$SANDBOX_HOME/.config" |
+    python3 -c 'import json,sys; sys.exit(not bool(json.load(sys.stdin)))' ||
+    die "restore: selected Drive repo has no readable config snapshot; no fallback"
+  restic_env restic-sandbox-home restic.sandbox-home-password
+  restic snapshots --no-lock --json |
+    python3 -c 'import json,sys; sys.exit(not any(len(s["paths"]) == 1 and s["paths"][0].startswith(sys.argv[1] + "/") and s["paths"][0] != sys.argv[1] + "/.config" for s in json.load(sys.stdin)))' "$SANDBOX_HOME" ||
+    die "restore: selected Drive repo has no readable home snapshot; no fallback"
 }
 if want restore; then
+  drive_root="${HATCH_BACKUP_DRIVE_ROOT:-}"
+  if [ "$BACKUP_BACKEND" = drive ]; then drive_restore_preflight; fi
   if [ "$HOME" = "$SANDBOX_HOME" ]; then ROOT=/; else
     ROOT="$HOME/restore"
     mkdir -p "$ROOT"
@@ -499,7 +530,12 @@ PY
   say "restore: $n home entries (latest snapshot each)"
   while read -r sid path; do
     i=$((i + 1))
-    restic restore "$sid" --no-lock --target "$ROOT" >/dev/null 2>&1 || say "restore: entry $i/$n $path FAILED (continuing)"
+    if ! restic restore "$sid" --no-lock --target "$ROOT" >/dev/null 2>&1; then
+      if [ "$BACKUP_BACKEND" = drive ]; then
+        die "restore: Drive home entry $i/$n failed; incomplete restore"
+      fi
+      say "restore: entry $i/$n $path FAILED (continuing)"
+    fi
   done <"$HOME/.bootstrap-restore-plan"
   rm -f "$HOME/.bootstrap-snapshots.json"
   unset RESTIC_PASSWORD AWS_SECRET_ACCESS_KEY AWS_ACCESS_KEY_ID

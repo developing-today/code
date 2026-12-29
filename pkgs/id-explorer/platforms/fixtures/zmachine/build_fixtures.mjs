@@ -384,6 +384,35 @@ fs.writeFileSync(path.join(here, "unsupported-v6.z6"), unsupportedV6);
 fs.writeFileSync(path.join(here, "truncated.z3"), truncatedZ3);
 fs.writeFileSync(path.join(here, "bad-bounds.z5"), badBoundsZ5);
 
+// ---------- Negative .wasm Fixtures ----------
+// 1. bad-import.wasm: imports env.forbidden () -> ()
+const badImportWasm = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  0x02, 0x11, 0x01,
+  0x03, 0x65, 0x6e, 0x76,
+  0x09, 0x66, 0x6f, 0x72, 0x62, 0x69, 0x64, 0x64, 0x65, 0x6e,
+  0x00, 0x00,
+]);
+fs.writeFileSync(path.join(here, "bad-import.wasm"), badImportWasm);
+
+// 2. oversized-mem.wasm: declares min=65, max=65 pages (> 4 MiB = 64 pages)
+const oversizedMemWasm = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x05, 0x04, 0x01, 0x01, 0x41, 0x41,
+]);
+fs.writeFileSync(path.join(here, "oversized-mem.wasm"), oversizedMemWasm);
+
+// 3. start-section.wasm: contains forbidden start section (id 8)
+const startSectionWasm = new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  0x03, 0x02, 0x01, 0x00,
+  0x08, 0x01, 0x00,
+  0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
+]);
+fs.writeFileSync(path.join(here, "start-section.wasm"), startSectionWasm);
+
 const z3Hash = sha256Hex(beaconZ3);
 const z5Hash = sha256Hex(beaconZ5);
 
@@ -433,4 +462,7 @@ console.log("Generated Z-machine fixtures:", {
   beaconZ3: beaconZ3.length,
   beaconZ5: beaconZ5.length,
   infZ3: infZ3.length,
+  badImportWasm: badImportWasm.length,
+  oversizedMemWasm: oversizedMemWasm.length,
+  startSectionWasm: startSectionWasm.length,
 });

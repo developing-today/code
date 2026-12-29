@@ -13,7 +13,8 @@ import sim.SimSnapshot
 # UTF-8 seat names.
 #
 # Upgraded mechanics:
-# - Seeded terrain maps (init(seed >= 2) or SetMap: open|seeded|archipelago|citadel)
+# - Maximum U64 selects the local replay preset on seed-zero rules.
+# - Other seeds >= 2 enable terrain, also selectable via SetMap.
 #   with Mountains (#), Gold nodes ($, +2 bonus pts), and Relay Towers (^, reach 2).
 # - Deterministic AI Bots (greedy|expander|fortress) filling seats A..H; bots answer
 #   every successful human action (no free-standing bot turn to hand them the board).
@@ -63,6 +64,7 @@ Seat : {
 }
 
 Model : {
+    local_only : Bool,
     grid : RocGrid,
     terrain : RocGrid,
     fortified : List(U64),
@@ -98,9 +100,12 @@ Game := {}.{
 }
 
 init : U64 -> Model
-init = |seed|
+init = |launch_seed| {
+    local_only = launch_seed == 18446744073709551615
+    seed = if local_only { 0 } else { launch_seed }
     if seed <= 1 {
         {
+            local_only: local_only,
             grid: RocGrid.new(grid_w, grid_h, empty),
             terrain: RocGrid.new(grid_w, grid_h, terrain_open),
             fortified: [],
@@ -120,6 +125,7 @@ init = |seed|
         }
     } else {
         {
+            local_only: Bool.False,
             grid: RocGrid.new(grid_w, grid_h, empty),
             terrain: build_terrain("seeded", seed),
             fortified: [],
@@ -138,6 +144,7 @@ init = |seed|
             losses: 0,
         }
     }
+}
 
 build_terrain : Str, U64 -> RocGrid
 build_terrain = |preset, seed| {
@@ -192,7 +199,7 @@ scatter_terrain = |rng, grid, count, kind|
 update : Model, U64, Str -> Model
 update = |model, pid, ev|
     if pid == 0 {
-        presence(model, ev)
+        if model.local_only { model } else { presence(model, ev) }
     } else {
         match RocJson.decode(ev) {
             Ok(cmd) => apply_json_cmd(model, pid, cmd)
@@ -1301,14 +1308,18 @@ state_hash_hex = |model| {
         SimSnapshot.checksum_u64s(List.map(model.seats, |seat| seat.pid)),
         SimSnapshot.checksum_u64s(List.map(model.seats, |seat| seat.x * grid_w + seat.y)),
     ]
-    SimSnapshot.hex_u64(SimSnapshot.checksum_u64s(vals))
+    # Preserve ordinary saves byte for byte. Only local sessions append a flag.
+    checked = if model.local_only { List.append(vals, 1) } else { vals }
+    SimSnapshot.hex_u64(SimSnapshot.checksum_u64s(checked))
 }
 
 graph_proposal_json : Model -> Str
 graph_proposal_json = |model| {
     run_id = "territory-s${model.seed.to_str()}-t${model.turn.to_str()}"
     leader = leader_info(model)
-    if is_match_over(model) {
+    if model.local_only {
+        ""
+    } else if is_match_over(model) {
         match RunGraph.plan_leaderboard_entry({
             app_id: "territory",
             run_id: run_id,
@@ -1358,7 +1369,7 @@ records = |model| {
     over = is_match_over(model)
     winner = if model.winner == "" { winner_name(model) } else { model.winner }
     res_outcome = if over { winner } else { "in_progress" }
-    winner_is_human = over and winner != "draw" and List.any(model.seats, |seat| !seat.is_bot and seat.name == winner)
+    winner_is_human = !model.local_only and over and winner != "draw" and List.any(model.seats, |seat| !seat.is_bot and seat.name == winner)
     milestone = over or (model.turn > 0 and model.turn % 10 == 0)
     summary = "Territory (${model.map_preset}) round ${model.round.to_str()}: ${List.len(model.seats).to_str()} seats, ${free.to_str()} free cells"
     Str.join_with([
@@ -1406,13 +1417,19 @@ seat_record_str = |model, seat|
     ], ",")
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+wants = |model|
+    if model.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+    }
 
 snapshot : Model -> Str
 snapshot = |model| {
     seats_s = "[${Str.join_with(List.map(model.seats, seat_snap_str), ",")}]"
+    header = if model.local_only { "{\"v\":2,\"local_only\":1" } else { "{\"v\":2" }
     Str.join_with([
-        "{\"v\":2",
+        header,
         "\"seed\":${model.seed.to_str()}",
         "\"map_preset\":\"${model.map_preset}\"",
         "\"turn\":${model.turn.to_str()}",
@@ -1602,6 +1619,7 @@ restore = |text|
                             ""
                         }
                     restored = {
+                        local_only: RocJson.get_number_u64_or(doc, "local_only", 0) == 1,
                         grid: board,
                         terrain: terrain,
                         fortified: forts,
@@ -1620,7 +1638,7 @@ restore = |text|
                         losses: clamp(RocJson.get_number_u64_or(doc, "losses", 0), 0, 10000),
                     }
                     check = RocJson.get_string_or(doc, "check", "")
-                    if check != "" and check != state_hash_hex(restored) {
+                    if (restored.local_only and (ver != 2 or check == "")) or (check != "" and check != state_hash_hex(restored)) {
                         init(0)
                     } else {
                         restored
@@ -1920,4 +1938,67 @@ expect {
     )
     legacy = restore("{\"v\":1,\"grid\":\"${legacy_grid}\",\"seats\":[{\"pid\":1,\"name\":\"Alice\",\"x\":0,\"y\":0,\"online\":true}]}")
     RocGrid.count(legacy.grid, 65) == 1 and legacy.round == 1 and legacy.goal == 0
+}
+
+# Oracle: only the reserved launch seed opts out of multiplayer presence.
+expect {
+    online = init(0)
+    offline = init(18446744073709551615)
+    joined = join_ev(1, "Host name")
+    wants(online) == "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+    and wants(init(18446744073709551614)) == wants(online)
+    and !(Str.contains(snapshot(online), "local_only"))
+    and restore(snapshot(online)) == online
+    and List.len(update(online, 0, joined).seats) == 1
+    and offline == { ..online, local_only: Bool.True }
+    and wants(offline) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(offline, 0, joined) == offline
+    and restore(snapshot(offline)) == offline
+}
+
+# Oracle: the recorded six-cell opening claims seat A without host input.
+expect {
+    offline = init(18446744073709551615)
+    moves = [
+        "{\"kind\":\"Claim\",\"x\":3,\"y\":2}",
+        "{\"kind\":\"Claim\",\"x\":4,\"y\":2}",
+        "{\"kind\":\"Claim\",\"x\":4,\"y\":3}",
+        "{\"kind\":\"Claim\",\"x\":4,\"y\":4}",
+        "{\"kind\":\"Claim\",\"x\":5,\"y\":4}",
+        "{\"kind\":\"Claim\",\"x\":6,\"y\":4}",
+    ]
+    played = List.fold(moves, offline, |m, move| update(m, 1, move))
+    loaded = restore(snapshot(played))
+    loaded == played and loaded.turn == 6 and loaded.outcome == "claimed"
+    and RocGrid.count(loaded.grid, 65) == 6 and List.len(loaded.seats) == 1
+    and List.any(loaded.seats, |s| s.pid == 1 and s.name == "p1" and s.x == 6 and s.y == 4)
+    and update(loaded, 0, leave_ev(1)) == loaded
+    and update(loaded, 0, join_ev(1, "Host name")) == loaded
+    and graph_proposal_json(loaded) == "" and wants(loaded) == wants(offline)
+}
+
+# Oracle: a local human victory stays off the public board across rounds.
+expect {
+    offline = init(18446744073709551615)
+    played = update(update(offline, 1, "claim"), 2, "d")
+    won = update(played, 2, "yield")
+    retry = update(won, 1, "reset")
+    next = update(won, 1, "next")
+    won.finished and won.winner == "p1" and graph_proposal_json(won) == ""
+    and Str.contains(records(won), "\"leaderboard_eligible\":false")
+    and retry.outcome == "reset" and retry.seed == 0 and wants(retry) == wants(offline)
+    and next.outcome == "next" and next.round == 2 and wants(next) == wants(offline)
+    and restore(snapshot(next)) == next and restore(snapshot(retry)) == retry
+}
+
+# Oracle: adding or stripping the mode marker invalidates a checked save.
+expect {
+    ordinary = { ..init(0), turn: 1 }
+    preset = { ..ordinary, local_only: Bool.True }
+    normal_check = state_hash_hex(ordinary)
+    local_check = state_hash_hex(preset)
+    normal_check != local_check
+    and restore("{\"v\":2,\"turn\":1,\"local_only\":1,\"check\":\"${normal_check}\"}") == init(0)
+    and restore("{\"v\":2,\"turn\":1,\"check\":\"${local_check}\"}") == init(0)
+    and restore("{\"v\":2,\"turn\":1,\"local_only\":1}") == init(0)
 }

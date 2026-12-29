@@ -77,23 +77,25 @@ keep their old byte-identical form. Score, level, combo and debt are
 capped in play so the fixed widths always hold; help, the bought hint
 itself and the notice line are transient and not snapshotted. Legacy
 102-digit snapshots from before levels and combos still restore as level
+
 1. One that play could not leave (a non-digit field, a paddle off the
-court, a clear wall without a win, forged flags, score/level/lives beyond
-what the tick count and level could have earned, hint debt beside a
-positive score, or a field that would overflow) restores a new game.
+   court, a clear wall without a win, forged flags, score/level/lives beyond
+   what the tick count and level could have earned, hint debt beside a
+   positive score, or a field that would overflow) restores a new game.
 
 ## Platforms, build, and test
 
-`app.toml` declares `id = "bricks"` (`version = "0.1.0"`, `primary_genre = "arcade"`,
-`genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`,
+`app.toml` declares `id = "bricks"`, `name = "Bricks"` (`version = "0.1.0"`,
+`primary_genre = "arcade"`, `genres = ["arcade", "action"]`,
+`[program] kind = "roc-world"`, `source = "program/"`,
 `[interfaces.web] mode = "adapter"`, `route = "/bricks"`),
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
 (`default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/bricks-web.wasm"`,
-`purity = "impure"`, `permissions = ["time.tick"]`). `game/Game.roc` subscribes to
-`time.tick:100` while active and unpaused (`{}` when paused, won, or out of lives) and
-contains inline `expect` tests (`program/build.sh`, `web/build.sh`, and
-`stdio/build.sh` — delegating to `pkgs/id/scripts/build-midway.sh` — are all
-checked in).
+`purity = "impure"`, `permissions = ["time.tick"]`). `game/Game.roc:574` (`wants`)
+subscribes to `time.tick:100` while active and unpaused (`{}` when paused, won, or
+out of lives) and contains 66 inline `expect` tests (`program/build.sh` and
+`web/build.sh` are standalone Wasm build scripts, while `stdio/build.sh` delegates
+to `pkgs/id/scripts/build-midway.sh`).
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)
@@ -111,3 +113,12 @@ bash stdio/build.sh
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
 workflow's board-games job.
+
+## Host ABI & Platform Contracts
+
+Follows the [`roc-world` Host ABI](../../examples/roc-world/ABI.md), [`roc-web-wasm` Browser ABI](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; `game/Game.roc:83`).
+- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` (import-free `web_*` contract) with `program = Game.program`; built by `web/build.sh` to `web/bricks-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` and `../../../packages/id-midway-kit/package.roc` with `program = Inspect.stdio_resettable(Game.program)`.
+- **ABI Callbacks & Capabilities:** `wants` (`game/Game.roc:574-579`) returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` while active and unpaused (and `"{}"` when paused or over), matching `app.toml` `purity = "impure"` and `permissions = ["time.tick"]`; `layout` (`game/Game.roc:583`) delegates to `view(model)`; `records` (`game/Game.roc:586`), `snapshot` (`game/Game.roc:642`), and `restore` (`game/Game.roc:671`) implement the JSON record and fixed-width snapshot hooks.
