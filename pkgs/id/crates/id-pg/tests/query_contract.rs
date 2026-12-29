@@ -7,7 +7,8 @@ use id_pg::{
 
 #[test]
 fn query_ast_components_roundtrip_via_serde_json() {
-    let method: Method = serde_json::from_str(&serde_json::to_string(&Method::Get).unwrap()).unwrap();
+    let method: Method =
+        serde_json::from_str(&serde_json::to_string(&Method::Get).unwrap()).unwrap();
     assert_eq!(method, Method::Get);
 
     let target = Target::Collection("items".to_owned());

@@ -132,6 +132,30 @@ impl DefaultViewPage {
             _ => None,
         }
     }
+
+    /// Zero-based index of this page within [`Self::ALL`].
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::ExploreGraph => 0,
+            Self::Stream => 1,
+            Self::Discover => 2,
+            Self::Apps => 3,
+            Self::Qotd => 4,
+        }
+    }
+
+    /// Next page in cyclic `'1'`..`'5'` order.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        Self::ALL[(self.index() + 1) % Self::ALL.len()]
+    }
+
+    /// Previous page in cyclic `'1'`..`'5'` order.
+    #[must_use]
+    pub const fn prev(self) -> Self {
+        Self::ALL[(self.index() + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
 }
 
 /// Responsive terminal column breakpoint for the Default View.
@@ -171,6 +195,18 @@ impl TuiBreakpoint {
             Self::Md => "md",
             Self::Sm => "sm",
         }
+    }
+
+    /// Whether all five default workspace regions are simultaneously visible.
+    #[must_use]
+    pub const fn shows_all_regions(self) -> bool {
+        matches!(self, Self::Xl)
+    }
+
+    /// Whether the viewport collapses to one switchable page at a time.
+    #[must_use]
+    pub const fn is_single_page(self) -> bool {
+        matches!(self, Self::Sm)
     }
 }
 
@@ -220,6 +256,23 @@ impl TuiDisplayMode {
                 message: UNKNOWN_DISPLAY_MODE_MSG,
             }),
         }
+    }
+
+    /// Canonical lowercase `ID_DISPLAY` token (`"auto"`, `"alternate"`, `"primary"`, `"text"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Alternate => "alternate",
+            Self::Primary => "primary",
+            Self::Text => "text",
+        }
+    }
+
+    /// Whether this mode enforces escape-free plain text output (`0x1B` forbidden).
+    #[must_use]
+    pub const fn is_escape_free(self) -> bool {
+        matches!(self, Self::Text)
     }
 }
 
@@ -1117,5 +1170,31 @@ mod tests {
         assert_eq!(state.sessions.len(), 2);
         assert_eq!(state.restarts, 0);
         assert_eq!(state.handle_line("quit"), DefaultViewAction::Quit);
+    }
+
+    #[test]
+    fn page_cycling_breakpoint_predicates_and_display_mode_roundtrip() {
+        for (idx, page) in DefaultViewPage::ALL.iter().copied().enumerate() {
+            assert_eq!(page.index(), idx);
+            assert_eq!(page.next().prev(), page);
+            assert_eq!(page.prev().next(), page);
+        }
+        assert_eq!(DefaultViewPage::Qotd.next(), DefaultViewPage::ExploreGraph);
+        assert_eq!(DefaultViewPage::ExploreGraph.prev(), DefaultViewPage::Qotd);
+
+        assert!(TuiBreakpoint::Xl.shows_all_regions());
+        assert!(!TuiBreakpoint::Lg.shows_all_regions());
+        assert!(TuiBreakpoint::Sm.is_single_page());
+        assert!(!TuiBreakpoint::Md.is_single_page());
+
+        for mode in [
+            TuiDisplayMode::Auto,
+            TuiDisplayMode::Alternate,
+            TuiDisplayMode::Primary,
+            TuiDisplayMode::Text,
+        ] {
+            assert_eq!(TuiDisplayMode::parse(mode.as_str()).unwrap(), mode);
+            assert_eq!(mode.is_escape_free(), mode == TuiDisplayMode::Text);
+        }
     }
 }

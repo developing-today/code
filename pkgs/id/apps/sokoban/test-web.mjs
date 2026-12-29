@@ -6,6 +6,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 
+// The snapshot keeps the notice line so a restored world publishes the same
+// records (#32066); a refused command may change only that line.
+const withoutStatus = (text) => {
+  const doc = JSON.parse(text);
+  delete doc.notice;
+  return JSON.stringify(doc);
+};
+
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(
   new URL("./web/sokoban-web.wasm", import.meta.url),
@@ -100,8 +108,8 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n]) {
     const before = game.snapshot();
     game.update(1, bad);
     assert.equal(
-      game.snapshot(),
-      before,
+      withoutStatus(game.snapshot()),
+      withoutStatus(before),
       `illegal command changed state: ${bad}`,
     );
   }
@@ -140,7 +148,7 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n]) {
   assert.equal(done.app_result.outcome, "won");
   const after = game.snapshot();
   game.update(1, path[0]);
-  assert.equal(game.snapshot(), after, "steps after the clear are refused");
+  assert.equal(withoutStatus(game.snapshot()), withoutStatus(after), "steps after the clear are refused");
   cleared += 1;
 }
 console.log(

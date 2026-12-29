@@ -4,9 +4,7 @@
 //! wire serialization (Refs #4406, Refs #20785).
 
 use id_core::custody::CustodyState;
-use id_sync::hosted_graph_sync::{
-    CustodyRecord, HostedGraphSyncCoordinator, TrackedItemKind,
-};
+use id_sync::hosted_graph_sync::{CustodyRecord, HostedGraphSyncCoordinator, TrackedItemKind};
 use proptest::prelude::*;
 
 proptest! {

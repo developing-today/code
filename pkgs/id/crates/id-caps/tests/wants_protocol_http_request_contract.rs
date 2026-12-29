@@ -43,7 +43,10 @@ fn http_request_catalog_manifest_and_constants_match_wants_protocol() {
     assert_eq!(MAX_HTTP_REQUEST_HEADERS, 16);
     assert_eq!(MAX_HTTP_REQUEST_HEADER_VALUE_BYTES, 1024);
     assert_eq!(MAX_HTTP_REQUEST_BODY_BYTES, MAX_ARGS_BYTES / 2);
-    assert_eq!(MAX_HTTP_REQUEST_RESPONSE_BYTES, MAX_HTTP_FETCH_RESPONSE_BYTES);
+    assert_eq!(
+        MAX_HTTP_REQUEST_RESPONSE_BYTES,
+        MAX_HTTP_FETCH_RESPONSE_BYTES
+    );
     assert_eq!(MAX_HTTP_RESPONSE_HEADERS, 32);
     assert_eq!(MAX_HTTP_RESPONSE_HEADER_VALUE_BYTES, 2048);
     assert_eq!(MAX_HOST_HEADER_BINDINGS, 64);
@@ -241,9 +244,7 @@ fn validate_http_request_enforces_exact_error_codes_and_boundaries() {
     }
 
     // Empty body on GET is allowed; non-empty body on GET is refused.
-    assert!(
-        validate_http_request(&json!({"url": "https://api.example.com/", "body": ""})).is_ok()
-    );
+    assert!(validate_http_request(&json!({"url": "https://api.example.com/", "body": ""})).is_ok());
     assert_eq!(
         validate_http_request(&json!({"url": "https://api.example.com/", "body": "x"})),
         Err(CapError::bad_args_with("body_not_allowed"))
@@ -420,7 +421,10 @@ fn filter_response_headers_and_result_value_budgeting() {
         ("Content-Type", &[0xff, 0xfe]),
         ("Link", over.as_bytes()),
         // Subsequent shorter Link must remain dropped because Link overflowed.
-        ("Link", b"<https://api.example.com/next>; rel=\"next\"".as_slice()),
+        (
+            "Link",
+            b"<https://api.example.com/next>; rel=\"next\"".as_slice(),
+        ),
     ]);
 
     assert!(!filtered.contains_key("set-cookie"));

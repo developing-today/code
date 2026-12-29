@@ -4,9 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use id_caps::library_manifest::{
-    BuildMode, LibraryKind, LibraryManifest, PlatformRequirement,
-};
+use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest, PlatformRequirement};
 use id_caps::library_resolution::{
     CheckedSurface, ImportRequest, ImportSource, ManifestRegistry, RegistryEntry,
     ResolutionOutcome, ResolutionRefusal, UrlPinError, resolve_import,
@@ -20,10 +18,12 @@ struct MapRegistry {
 
 impl ManifestRegistry for MapRegistry {
     fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
-        self.entries.get(manifest_hash).map(|(manifest, deps)| RegistryEntry {
-            manifest,
-            dependencies: deps.as_slice(),
-        })
+        self.entries
+            .get(manifest_hash)
+            .map(|(manifest, deps)| RegistryEntry {
+                manifest,
+                dependencies: deps.as_slice(),
+            })
     }
 }
 

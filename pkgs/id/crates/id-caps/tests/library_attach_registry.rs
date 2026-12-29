@@ -15,10 +15,7 @@ fn attach_detach_tick_boundary_and_state_isolation() {
     let mut attach_capable = BTreeMap::new();
     attach_capable.insert("owner".to_owned(), BTreeSet::from(["npc".to_owned()]));
 
-    let mut reg = AttachmentRegistry::new(
-        BTreeSet::from(["time.now".to_owned()]),
-        attach_capable,
-    );
+    let mut reg = AttachmentRegistry::new(BTreeSet::from(["time.now".to_owned()]), attach_capable);
     reg.register_entity(EntityRecord {
         entity_id: "ent-1".to_owned(),
         class: "npc".to_owned(),
@@ -49,8 +46,12 @@ fn attach_detach_tick_boundary_and_state_isolation() {
 
     let snap = reg.begin_tick();
     assert!(snap.is_attached("ent-1", "clock-lib"));
-    reg.put_state("ent-1", "clock-lib", b"hello".to_vec()).unwrap();
-    assert_eq!(reg.get_state("ent-1", "clock-lib"), Some(b"hello".as_slice()));
+    reg.put_state("ent-1", "clock-lib", b"hello".to_vec())
+        .unwrap();
+    assert_eq!(
+        reg.get_state("ent-1", "clock-lib"),
+        Some(b"hello".as_slice())
+    );
 
     reg.detach("owner", "ent-1", "clock-lib").unwrap();
     let snap2 = reg.begin_tick();

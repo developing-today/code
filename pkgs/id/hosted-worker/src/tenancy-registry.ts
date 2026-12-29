@@ -365,12 +365,14 @@ function parseTenantWorkerActivation(raw: unknown, databaseId: string | null): T
 }
 
 function sameTenantWorkerActivation(a: TenantWorkerActivation, b: TenantWorkerActivation): boolean {
-  return a.databaseId === b.databaseId &&
+  return (
+    a.databaseId === b.databaseId &&
     a.scriptName === b.scriptName &&
     a.moduleDigest === b.moduleDigest &&
     a.stateDigest === b.stateDigest &&
     a.migrationId === b.migrationId &&
-    a.activatedAt === b.activatedAt;
+    a.activatedAt === b.activatedAt
+  );
 }
 
 const INSERT_ACCOUNT = `
@@ -452,31 +454,72 @@ export class TenancyRegistry {
     if (!sub || sub.includes("@")) throw new FailClosed(400, "invalid_account_subject", "provider subject is invalid");
     const database = this.requireDatabase();
     let row: AccountRow | null;
-    try { row = await database.prepare(LOOKUP_ACCOUNT).bind(sub).first<AccountRow>(); }
-    catch { throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed"); }
+    try {
+      row = await database.prepare(LOOKUP_ACCOUNT).bind(sub).first<AccountRow>();
+    } catch {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry is unavailable; failing closed",
+      );
+    }
     if (row === null) return null;
-    if (typeof row.account_id !== "string" || !row.account_id || row.sub !== sub ||
-        typeof row.state !== "string" || typeof row.tier !== "string") {
-      throw new FailClosed(503, "invalid_tenancy_registry_record", "central tenancy registry returned an invalid account record; failing closed");
+    if (
+      typeof row.account_id !== "string" ||
+      !row.account_id ||
+      row.sub !== sub ||
+      typeof row.state !== "string" ||
+      typeof row.tier !== "string"
+    ) {
+      throw new FailClosed(
+        503,
+        "invalid_tenancy_registry_record",
+        "central tenancy registry returned an invalid account record; failing closed",
+      );
     }
     return { accountId: row.account_id, sub: row.sub, state: row.state, tier: row.tier };
   }
 
   /** Read binding details by immutable binding id. */
-  async bindingDetails(bindingId: string | null): Promise<(RegistryBinding & { accountId: string; irohId: string }) | null> {
+  async bindingDetails(
+    bindingId: string | null,
+  ): Promise<(RegistryBinding & { accountId: string; irohId: string }) | null> {
     if (bindingId === null) return null;
     const validated = parseBindingId(bindingId);
     const database = this.requireDatabase();
     let row: BindingDetailsRow | null;
-    try { row = await database.prepare(LOOKUP_BINDING_DETAILS).bind(validated).first<BindingDetailsRow>(); }
-    catch { throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed"); }
-    if (row === null) return null;
-    if (row.binding_id !== validated || typeof row.account_id !== "string" || !row.account_id ||
-        typeof row.iroh_id !== "string" || !/^[0-9a-f]{64}$/.test(row.iroh_id) ||
-        typeof row.binding_status !== "string" || typeof row.account_state !== "string") {
-      throw new FailClosed(503, "invalid_tenancy_registry_record", "central tenancy registry returned an invalid binding record; failing closed");
+    try {
+      row = await database.prepare(LOOKUP_BINDING_DETAILS).bind(validated).first<BindingDetailsRow>();
+    } catch {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry is unavailable; failing closed",
+      );
     }
-    return { bindingId: row.binding_id, bindingStatus: row.binding_status, accountState: row.account_state, accountId: row.account_id, irohId: row.iroh_id };
+    if (row === null) return null;
+    if (
+      row.binding_id !== validated ||
+      typeof row.account_id !== "string" ||
+      !row.account_id ||
+      typeof row.iroh_id !== "string" ||
+      !/^[0-9a-f]{64}$/.test(row.iroh_id) ||
+      typeof row.binding_status !== "string" ||
+      typeof row.account_state !== "string"
+    ) {
+      throw new FailClosed(
+        503,
+        "invalid_tenancy_registry_record",
+        "central tenancy registry returned an invalid binding record; failing closed",
+      );
+    }
+    return {
+      bindingId: row.binding_id,
+      bindingStatus: row.binding_status,
+      accountState: row.account_state,
+      accountId: row.account_id,
+      irohId: row.iroh_id,
+    };
   }
 
   /** Create the central account on first verified sign-in, or return the
@@ -647,9 +690,7 @@ export class TenancyRegistry {
       throw new FailClosed(403, "rebind_record_unverified", "rebind record signatures do not verify; nothing changed");
     }
     const database = this.requireDatabase();
-    const update = database
-      .prepare(APPLY_REBIND)
-      .bind(record.newIrohId, bindingId, record.oldIrohId, record.newIrohId);
+    const update = database.prepare(APPLY_REBIND).bind(record.newIrohId, bindingId, record.oldIrohId, record.newIrohId);
     if (!update.run) {
       throw new FailClosed(
         503,
@@ -783,8 +824,7 @@ export class TenancyRegistry {
         );
       }
     }
-    const irohId =
-      typeof row.iroh_id === "string" && /^[0-9a-f]{64}$/.test(row.iroh_id) ? row.iroh_id : undefined;
+    const irohId = typeof row.iroh_id === "string" && /^[0-9a-f]{64}$/.test(row.iroh_id) ? row.iroh_id : undefined;
     return {
       bindingId: row.binding_id,
       ...(irohId !== undefined ? { irohId } : {}),
@@ -805,9 +845,7 @@ export class TenancyRegistry {
     const id = parseBindingId(tenantId);
     const checked = validateTenantWorkerActivation(activation);
     const database = this.requireDatabase();
-    const update = database
-      .prepare(SET_TENANT_WORKER_ACTIVATION)
-      .bind(JSON.stringify(checked), id, checked.databaseId);
+    const update = database.prepare(SET_TENANT_WORKER_ACTIVATION).bind(JSON.stringify(checked), id, checked.databaseId);
     if (!update.run) {
       throw new FailClosed(
         503,
@@ -958,5 +996,120 @@ export class TenancyRegistry {
     if (row.bindingStatus !== "active") return "binding_not_active";
     if (row.accountState !== "active") return "account_not_active";
     return null;
+  }
+}
+
+export const DEFAULT_TENANCY_CACHE_TTL_MS = 30_000;
+export const DEFAULT_TENANCY_CACHE_MAX_ENTRIES = 1024;
+
+export interface TenancyCacheStats {
+  hits: number;
+  misses: number;
+  evictions: number;
+  size: number;
+}
+
+interface TenancyCacheEntry {
+  value: RegistryBinding;
+  expiresAt: number;
+}
+
+/**
+ * Opt-in bounded LRU+TTL read-through cache for `TenancyRegistry.binding()` on
+ * hot front-door paths. Preserves fail-closed semantics: invalid IDs still throw
+ * `FailClosed`, and `null` results or database errors are never cached.
+ */
+export class CachedTenancyRegistry {
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+  private readonly now: () => number;
+  private readonly entries = new Map<string, TenancyCacheEntry>();
+  private hits = 0;
+  private misses = 0;
+  private evictions = 0;
+
+  constructor(
+    private readonly inner: Pick<TenancyRegistry, "binding">,
+    opts: { ttlMs?: number; maxEntries?: number; now?: () => number } = {},
+  ) {
+    const ttlMs = opts.ttlMs ?? DEFAULT_TENANCY_CACHE_TTL_MS;
+    const maxEntries = opts.maxEntries ?? DEFAULT_TENANCY_CACHE_MAX_ENTRIES;
+    if (!Number.isSafeInteger(ttlMs) || ttlMs < 1) {
+      throw new RangeError(`ttlMs must be a positive safe integer (got ${String(ttlMs)})`);
+    }
+    if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
+      throw new RangeError(`maxEntries must be a positive safe integer (got ${String(maxEntries)})`);
+    }
+    this.ttlMs = ttlMs;
+    this.maxEntries = maxEntries;
+    this.now = opts.now ?? Date.now;
+  }
+
+  async binding(bindingId: string | null): Promise<RegistryBinding | null> {
+    if (bindingId === null) return null;
+    const validated = parseBindingId(bindingId);
+    const now = this.now();
+    const cached = this.entries.get(validated);
+    if (cached !== undefined) {
+      if (cached.expiresAt > now) {
+        // Refresh LRU recency on hit.
+        this.entries.delete(validated);
+        this.entries.set(validated, cached);
+        this.hits += 1;
+        return cached.value;
+      }
+      this.entries.delete(validated);
+    }
+    this.misses += 1;
+    const resolved = await this.inner.binding(validated);
+    if (resolved !== null) {
+      this.entries.delete(validated);
+      while (this.entries.size >= this.maxEntries) {
+        const oldestKey = this.entries.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.entries.delete(oldestKey);
+        this.evictions += 1;
+      }
+      this.entries.set(validated, { value: resolved, expiresAt: this.now() + this.ttlMs });
+    }
+    return resolved;
+  }
+
+  invalidate(bindingId: string): boolean {
+    return this.entries.delete(bindingId);
+  }
+
+  pruneExpired(nowMs: number = this.now()): number {
+    let pruned = 0;
+    for (const [key, entry] of this.entries) {
+      if (entry.expiresAt <= nowMs) {
+        this.entries.delete(key);
+        pruned += 1;
+      }
+    }
+    return pruned;
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+
+  size(): number {
+    return this.entries.size;
+  }
+
+  getStats(): TenancyCacheStats {
+    return {
+      hits: this.hits,
+      misses: this.misses,
+      evictions: this.evictions,
+      size: this.entries.size,
+    };
+  }
+
+  resetStats(): void {
+    this.hits = 0;
+    this.misses = 0;
+    this.evictions = 0;
   }
 }

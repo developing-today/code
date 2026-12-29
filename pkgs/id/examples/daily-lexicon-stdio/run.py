@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """Select the UTC day for the existing native Daily Lexicon binary."""
+# Drives the native x64musl `daily-lexicon` binary built on the 3-callback
+# stdio ABI (`roc_init`, `roc_update`, `roc_view`) in `../roc-stdio/platform.roc`
+# (distinct from the 16-export wasm32 `plaza_*` ABI in `../roc-world/ABI.md`
+# and the 14-export wasm32 `web_*` ABI in `../roc-web-wasm/ABI.md`).
 import argparse
 from pathlib import Path
 import subprocess

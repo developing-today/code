@@ -4,6 +4,7 @@ import axiom.Arena
 import axiom.Motion
 import axiom.WordBoard
 import replay.Overlay
+import json.JsonText
 
 ## Axiom Blocks: pure Baba Is You-style rule-mutation puzzle wrapping
 ## `id-axiom-rules` and `id-replay-overlay`. Players move controlled objects
@@ -492,7 +493,7 @@ load_room_state = |m, room_num, notice_override| {
     clamped = if room_num < 1 { 1 } else if room_num > total_rooms { total_rooms } else { room_num }
     def = room_def(clamped)
     rules = scan_safe(def.bounds, def.tiles)
-    notice = if notice_override == "" { def.hint } else { notice_override }
+    notice = if notice_override == "" { "Room ${clamped.to_str()}: ${def.name}. Hint costs 10 pts." } else { notice_override }
     {
         ..m,
         room: clamped,
@@ -528,7 +529,7 @@ init = |seed| {
         cleared_rooms: [],
         par_rooms: [],
         phase: "playing",
-        notice: def.hint,
+        notice: "Room 1: ${def.name}. Hint costs 10 pts.",
         inspect: "",
         undo_stack: [],
         timeline: Overlay.empty_with_cap(max_replay_attempts),
@@ -633,10 +634,10 @@ split_words = |text|
 
 parse_move_dir : Str -> Try(Motion.Direction, {})
 parse_move_dir = |cmd| match cmd {
-    "w" | "up" | "north" | "n" => Ok(Motion.Direction.North)
-    "s" | "down" | "south" => Ok(Motion.Direction.South)
-    "a" | "left" | "west" => Ok(Motion.Direction.West)
-    "d" | "right" | "east" | "e" => Ok(Motion.Direction.East)
+    "w" | "up" | "north" | "n" | "^" => Ok(Motion.Direction.North)
+    "s" | "down" | "south" | "v" => Ok(Motion.Direction.South)
+    "a" | "left" | "west" | "<" => Ok(Motion.Direction.West)
+    "d" | "right" | "east" | "e" | ">" => Ok(Motion.Direction.East)
     _ => Err({})
 }
 
@@ -960,6 +961,7 @@ update = |m, _actor, raw| {
         ["undo"] => apply_undo(m)
         ["retry"] => apply_retry(m)
         ["next"] => apply_next(m)
+        ["hint"] | ["h"] => apply_hint(m)
         ["rules"] => { ..m, inspect: "rules" }
         ["trace"] => { ..m, inspect: "trace" }
         ["graph"] => { ..m, inspect: "graph" }
@@ -984,8 +986,41 @@ update = |m, _actor, raw| {
 
 ## ---- graph & scoring --------------------------------------------------------
 
+hint_count : Model -> U64
+hint_count = |m|
+    if m.history == "" {
+        0
+    } else {
+        List.count_if(Str.split_on(m.history, ";"), |tok| tok == "hint")
+    }
+
 score : Model -> U64
-score = |m| List.len(m.cleared_rooms) * 100 + List.len(m.par_rooms) * 50
+score = |m| {
+    base = List.len(m.cleared_rooms) * 100 + List.len(m.par_rooms) * 50
+    penalty = hint_count(m) * 10
+    if penalty >= base { 0 } else { base - penalty }
+}
+
+grade : Model -> Str
+grade = |m| {
+    pts = score(m)
+    if pts >= 1200 { "S" }
+    else if pts >= 1000 { "A" }
+    else if pts >= 800 { "B" }
+    else if pts >= 600 { "C" }
+    else { "D" }
+}
+
+apply_hint : Model -> Model
+apply_hint = |m| {
+    def = room_def(m.room)
+    {
+        ..m,
+        inspect: "",
+        notice: "Hint (-10 pts): ${def.hint}",
+        history: append_history(m.history, "hint"),
+    }
+}
 
 graph_triples : Model -> List(Str)
 graph_triples = |m| {
@@ -1066,7 +1101,7 @@ board_view = |m, stacked| {
         else if m.phase == "cleared" { "CLEARED" }
         else { "PLAYING" }
     header = "AXIOM BLOCKS  Room ${m.room.to_str()}/${total_rooms.to_str()}: ${def.name}  [${status}]"
-    stats = "Moves: ${m.moves.to_str()}  Par: ${def.par.to_str()}  Cleared: ${List.len(m.cleared_rooms).to_str()}/${total_rooms.to_str()}  Score: ${score(m).to_str()}"
+    stats = "Moves: ${m.moves.to_str()}  Par: ${def.par.to_str()} (${if m.moves <= def.par { "on pace" } else { "over par" }})  Cleared: ${List.len(m.cleared_rooms).to_str()}/${total_rooms.to_str()}  Score: ${score(m).to_str()}"
     ys = List.map_with_index(List.repeat(0, m.bounds.rows), |_, y| y)
     boards =
         if stacked {
@@ -1084,8 +1119,21 @@ board_view = |m, stacked| {
     active = unique_rule_texts(m.rules)
     rules_line = if List.is_empty(active) { "(none)" } else { Str.join_with(active, " | ") }
     hud = "RULES: ${rules_line}\nYOU: ${you_glyphs_text(m.rules)}   Rule breaks: ${m.rule_breaks.to_str()}   Attempts: ${List.len(m.timeline.attempts).to_str()}"
-    controls = "WASD/arrows move | shift <x> <y> <dir> | undo | retry | next | room <1-8> | rules | trace | graph | help | legend"
-    "${header}\n${stats}\n\n${boards}\n\n${hud}\n${m.notice}\n${controls}"
+    controls = "[^][<][v][>] move | shift <x> <y> <dir> | [Hint] [Undo] [Retry] [Next] room <1-8> | [Rules] [Help] [Legend]"
+    goal =
+        if m.phase == "all_cleared" {
+            "Grade: ${grade(m)} — all ${total_rooms.to_str()} rooms cleared! Reset to run it back for a better grade."
+        } else if m.phase == "cleared" {
+            "Room cleared! Press [Next] for the next room."
+        } else if m.moves > def.par {
+            "Goal: get a YOU object onto a WIN object. DANGER: over par ${def.par.to_str()} — undo or retry to protect the par bonus."
+        } else if m.moves == def.par {
+            "Goal: get a YOU object onto a WIN object. At par — clear now for the par bonus."
+        } else {
+            "Goal: get a YOU object onto a WIN object in par ${def.par.to_str()} moves."
+        }
+    buttons = "[Up] [Down] [Left] [Right] [Hint] [Undo] [Retry] [Next]"
+    "${header}\n${stats}\n${goal}\n\n${boards}\n\n${hud}\n${m.notice}\n${buttons}\n${controls}"
 }
 
 rules_view : Model -> Str
@@ -1148,6 +1196,7 @@ help_view =
         "  retry                       Restart current room (logs failed attempt)",
         "  room <1-8>                  Jump to room 1..8",
         "  next                        Advance to the next room",
+        "  hint / h                    Show the room hint (-10 points each)",
         "  reset                       Reset run back to Room 1",
         "  rules                       List scanned rule occurrences with origin/axis",
         "  trace                       Show multi-attempt replay overlay summary",
@@ -1197,31 +1246,9 @@ layout = |m, width, _height|
     }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 ## ---- JSON records export ----------------------------------------------------
-
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
 
 records : Model -> Str
 records = |m| {
@@ -1229,12 +1256,12 @@ records = |m| {
     pts = score(m).to_str()
     cleared_n = List.len(m.cleared_rooms).to_str()
     summary = "Axiom Blocks ${m.phase}, room ${m.room.to_str()}/${total_rooms.to_str()}, ${cleared_n}/${total_rooms.to_str()} cleared, ${pts} points"
-    app_result = "{\"app_id\":\"axiom-blocks\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":${json_quote(m.phase)},\"summary\":${json_quote(summary)}}"
-    graph_json = Str.join_with(List.map(graph_triples(m), json_quote), ",")
+    app_result = "{\"app_id\":\"axiom-blocks\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"
+    graph_json = Str.join_with(List.map(graph_triples(m), JsonText.quote), ",")
     cleared_json = Str.join_with(List.map(m.cleared_rooms, |r| r.to_str()), ",")
-    rules_json = Str.join_with(List.map(unique_rule_texts(m.rules), json_quote), ",")
+    rules_json = Str.join_with(List.map(unique_rule_texts(m.rules), JsonText.quote), ",")
     replay_json = Overlay.encode_json(m.timeline)
-    "{\"app_id\":\"axiom-blocks\",\"seed\":${m.seed.to_str()},\"room\":${m.room.to_str()},\"room_name\":${json_quote(def.name)},\"phase\":${json_quote(m.phase)},\"moves\":${m.moves.to_str()},\"total_moves\":${m.total_moves.to_str()},\"par\":${def.par.to_str()},\"score\":${pts},\"cleared_rooms\":[${cleared_json}],\"active_rules\":[${rules_json}],\"rule_breaks\":${m.rule_breaks.to_str()},\"graph_records\":[${graph_json}],\"replay_trace\":${replay_json},\"app_result\":${app_result}}"
+    "{\"app_id\":\"axiom-blocks\",\"seed\":${m.seed.to_str()},\"room\":${m.room.to_str()},\"room_name\":${JsonText.quote(def.name)},\"phase\":${JsonText.quote(m.phase)},\"moves\":${m.moves.to_str()},\"total_moves\":${m.total_moves.to_str()},\"par\":${def.par.to_str()},\"score\":${pts},\"cleared_rooms\":[${cleared_json}],\"active_rules\":[${rules_json}],\"rule_breaks\":${m.rule_breaks.to_str()},\"graph_records\":[${graph_json}],\"replay_trace\":${replay_json},\"app_result\":${app_result}}"
 }
 
 ## ---- canonical snapshot / restore (AB1:<seed>:<view>:<hist>) ----------------
@@ -1274,6 +1301,7 @@ replay_token = |m, tok| match tok {
     "u" => Ok(apply_undo(m))
     "rt" => Ok(apply_retry(m))
     "nx" => Ok(apply_next(m))
+    "hint" => Ok(apply_hint(m))
     _ => {
         parts = Str.split_on(tok, ":")
         match parts {
@@ -1647,7 +1675,7 @@ expect {
 # 28. wants emits valid JSON.
 expect {
     w = wants(init(0))
-    is_valid_json(w) and Str.contains(w, "\"subscribe\":[]")
+    is_valid_json(w) and (w == "{}")
 }
 
 # 29. Snapshot and restore round-trip exactly for mid-game, cleared, and inspect states.
@@ -1728,4 +1756,32 @@ expect {
     rx = update(s, 1, "room abc")
     r0.room == 1 and r9.room == 1 and rx.room == 1 and
         Str.contains(r0.notice, "1 to 8")
+}
+
+# 35. Hint costs 10 points, survives snapshot replay, buttons/goal declared.
+expect {
+    hinted = update(init(0), 1, "hint")
+    cleared = run_cmds(hinted, room1_sol)
+    restored = restore(snapshot(cleared))
+    Str.contains(hinted.notice, "Hint (-10 pts)") and
+        cleared.phase == "cleared" and score(cleared) == 140 and
+        same_model(restored, cleared) and
+        Str.contains(view(init(0)), "[Hint]") and
+        Str.contains(view(init(0)), "Goal: get a YOU object onto a WIN object")
+}
+
+# Lane RE: arrow-glyph buttons + par pace.
+expect {
+    m0 = init(1)
+    update(m0, 1, ">").history == update(m0, 1, "d").history and
+        Str.contains(view(m0), "[^][<][v][>]") and Str.contains(view(m0), "on pace")
+}
+
+# Room load does not leak the paid hint for free.
+expect {
+    m0 = init(0)
+    room2 = update(m0, 1, "room 2")
+    room2.room == 2 and !(Str.contains(m0.notice, room_def(1).hint)) and
+        !(Str.contains(room2.notice, room_def(2).hint)) and
+        Str.contains(update(m0, 1, "hint").notice, room_def(1).hint)
 }

@@ -151,23 +151,33 @@ Selection := {}.{
         }
     }
 
-    ## Return Bool.True when the normalized selection covers zero rows.
+    ## Empty selection constant for callers initializing or clearing selection state.
+    clear : [Empty, Selected(Range)]
+    clear = Empty
+
+    ## Whether no rows are selected within a list of `total` items.
     is_empty : U64, [Empty, Selected(Range)] -> Bool
-    is_empty = |total, current| match Selection.resize(total, current) {
-        Empty => Bool.True
-        Selected(_) => Bool.False
+    is_empty = |total, current| Selection.count(total, current) == 0
+
+    ## Whether exactly one row is selected within a list of `total` items.
+    is_single : U64, [Empty, Selected(Range)] -> Bool
+    is_single = |total, current| Selection.count(total, current) == 1
+
+    ## Current clamped cursor row index, if a selection is active.
+    cursor : U64, [Empty, Selected(Range)] -> [None, At(U64)]
+    cursor = |total, current| match Selection.resize(total, current) {
+        Empty => None
+        Selected(span) => At(span.cursor)
     }
 
-    ## Collapse a normalized selection down to its cursor row.
-    collapse_to_cursor : U64, [Empty, Selected(Range)] -> [Empty, Selected(Range)]
-    collapse_to_cursor = |total, current| Selection.collapse(total, current, ToCursor)
-
-    ## Collapse a normalized selection down to its anchor row.
-    collapse_to_anchor : U64, [Empty, Selected(Range)] -> [Empty, Selected(Range)]
-    collapse_to_anchor = |total, current| Selection.collapse(total, current, ToAnchor)
+    ## Current clamped anchor row index, if a selection is active.
+    anchor : U64, [Empty, Selected(Range)] -> [None, At(U64)]
+    anchor = |total, current| match Selection.resize(total, current) {
+        Empty => None
+        Selected(span) => At(span.anchor)
+    }
 }
 
-remove_endpoint : U64, U64, U64, U64 -> U64
 remove_endpoint = |endpoint, other, removed, remaining| {
     if endpoint > removed {
         endpoint - 1
@@ -180,7 +190,6 @@ remove_endpoint = |endpoint, other, removed, remaining| {
     }
 }
 
-remove_range_endpoint : U64, U64, U64, U64, U64 -> U64
 remove_range_endpoint = |endpoint, other, start, past, remaining| {
     if endpoint < start {
         endpoint
@@ -193,19 +202,28 @@ remove_range_endpoint = |endpoint, other, start, past, remaining| {
     }
 }
 
-expect Selection.select_all(0) == Empty
-expect Selection.is_empty(5, Empty) == Bool.True
-expect Selection.is_empty(0, Selected({ anchor: 0, cursor: 2 })) == Bool.True
-expect Selection.is_empty(5, Selection.select_all(5)) == Bool.False
-expect Selection.count(5, Selection.select_all(5)) == 5
-expect Selection.count(5, Selected({ anchor: 4, cursor: 2 })) == 3
-expect Selection.contains(5, Selected({ anchor: 4, cursor: 2 }), 3) == Bool.True
-expect Selection.contains(5, Selected({ anchor: 4, cursor: 2 }), 1) == Bool.False
+expect Selection.is_empty(5, Selection.clear)
+expect !Selection.is_single(5, Selection.clear)
+expect Selection.cursor(5, Selection.clear) == None
+expect Selection.anchor(5, Selection.clear) == None
+
 expect {
-    collapsed = Selection.collapse_to_cursor(5, Selected({ anchor: 1, cursor: 4 }))
-    Selection.count(5, collapsed) == 1 and Selection.contains(5, collapsed, 4) == Bool.True
+    one = Selection.pick(5, Selection.clear, 2, Bool.False)
+    extended = Selection.pick(5, one, 4, Bool.True)
+    collapsed = Selection.collapse(5, extended, ToEnd)
+    Selection.is_single(5, one) and
+    Selection.count(5, extended) == 3 and
+    !Selection.is_single(5, extended) and
+    Selection.anchor(5, extended) == At(2) and
+    Selection.cursor(5, extended) == At(4) and
+    Selection.is_single(5, collapsed) and
+    Selection.cursor(5, collapsed) == At(4)
 }
+
 expect {
-    collapsed = Selection.collapse_to_anchor(5, Selected({ anchor: 1, cursor: 4 }))
-    Selection.count(5, collapsed) == 1 and Selection.contains(5, collapsed, 1) == Bool.True
+    all = Selection.select_all(4)
+    after = Selection.after_remove(4, all, 1)
+    Selection.count(4, all) == 4 and
+    Selection.count(3, after) == 3 and
+    Selection.is_empty(0, Selection.resize(0, all))
 }

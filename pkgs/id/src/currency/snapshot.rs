@@ -35,6 +35,11 @@
 //! not part of this body; an anchored currency has no graph-native
 //! snapshot ([`SnapshotError::Anchored`]). Cadence (per batch, on demand)
 //! is the caller's choice.
+//!
+//! **ABI boundary (Run 83 drift audit).** Pure Rust canonical-CBOR snapshot
+//! module; defines no `extern "C"` exports, host shims, or Roc platform
+//! bindings and introduces no drift against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, or `pkgs/id/examples/roc-stdio/platform.roc`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

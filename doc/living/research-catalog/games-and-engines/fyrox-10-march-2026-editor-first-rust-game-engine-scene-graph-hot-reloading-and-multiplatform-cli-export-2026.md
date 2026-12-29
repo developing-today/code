@@ -15,6 +15,7 @@
 **Fyrox** (started in 2019, previously `rg3d`) reached **`1.0.0` in March 2026** after seven years of iterative `0.x` development (`0.34`, `0.36`, etc.) and roughly `150` contributors ([Fyrox 1.0 Coverage, Apr 2026](https://daily.dev/posts/fyrox-hits-1-0-after-seven-years-rust-lands-in-android-quick-share-887dgovwj); [Fyrox vs ggez 2026](https://faun.dev/toolbox/fyrox-vs-ggez/)).
 
 While **Bevy** represents Rust's code-first ECS paradigm, Fyrox intentionally targets the **editor-first, Godot/Unity-style** workflow in pure Rust:
+
 - **Built-In Visual Scene Editor (`FyroxEd`)**: Ships out of the box with a Unity/Godot-style visual editor, scene hierarchy inspector, asset browser, and prefab workflow—no external third-party editor required ([Fyrox 1.0 Coverage](https://daily.dev/posts/fyrox-hits-1-0-after-seven-years-rust-lands-in-android-quick-share-887dgovwj)).
 - **Node-Based Scene Graph (Not Pure ECS)**: Uses a Godot-like typed scene graph with scripts attached to scene nodes, backed by generational arena handles (`Handle<Node>`) rather than archetype ECS tables.
 - **Built-In Subsystems**: Includes a PBR 3D/2D renderer, full animation system with a **blending state machine** (enhanced for `1.0`), built-in UI framework (`fyrox-ui`), audio, and serialization.
@@ -22,12 +23,12 @@ While **Bevy** represents Rust's code-first ECS paradigm, Fyrox intentionally ta
 
 ## 2. Design Trade-Offs & Failure Modes
 
-| Dimension | Fyrox (`1.0.0`) | Bevy (`0.18`–`0.20`) | Godot (`4.5`–`4.7`) |
-| :--- | :--- | :--- | :--- |
-| **Core Paradigm** | Editor-first node scene graph (Rust) | Code-first archetype ECS (Rust) | Editor-first node scene graph (C++/GDScript) |
-| **Visual Editor** | Built-in (`FyroxEd`) | Experimental / third-party | Mature, industry-proven |
-| **Hot Reloading** | Dynamic plugin `.so`/`.dll` reload | `Subsecond` binary hot-patch / dynamic linking | Native GDScript live reload |
-| **Ecosystem & Bus Factor** | ~150 contributors, heavily led by 1 core author | Large funded/community ecosystem | Massive global ecosystem & asset store |
+| Dimension                  | Fyrox (`1.0.0`)                                 | Bevy (`0.18`–`0.20`)                           | Godot (`4.5`–`4.7`)                          |
+| :------------------------- | :---------------------------------------------- | :--------------------------------------------- | :------------------------------------------- |
+| **Core Paradigm**          | Editor-first node scene graph (Rust)            | Code-first archetype ECS (Rust)                | Editor-first node scene graph (C++/GDScript) |
+| **Visual Editor**          | Built-in (`FyroxEd`)                            | Experimental / third-party                     | Mature, industry-proven                      |
+| **Hot Reloading**          | Dynamic plugin `.so`/`.dll` reload              | `Subsecond` binary hot-patch / dynamic linking | Native GDScript live reload                  |
+| **Ecosystem & Bus Factor** | ~150 contributors, heavily led by 1 core author | Large funded/community ecosystem               | Massive global ecosystem & asset store       |
 
 - **Failure Modes & Risks**:
   1. **Bus Factor & Ecosystem Depth**: Even at `1.0.0`, independent 2026 reviews note that a single lead developer writes the overwhelming majority of Fyrox's core code ([Fyrox vs ggez 2026](https://faun.dev/toolbox/fyrox-vs-ggez/)). Third-party plugin/asset ecosystems are much smaller than Bevy's or Godot's.

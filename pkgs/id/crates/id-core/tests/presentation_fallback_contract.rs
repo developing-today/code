@@ -1,14 +1,7 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::presentation_asset::{AssetId, AssetRef};
-use id_core::presentation_fallback::{
-    FallbackCandidate, FallbackError, FallbackPlan, RenderedArt,
-};
+use id_core::presentation_fallback::{FallbackCandidate, FallbackError, FallbackPlan, RenderedArt};
 use id_core::presentation_policy::Rung;
 use std::collections::BTreeSet;
 
@@ -29,7 +22,7 @@ fn fallback_plan_resolves_richest_allowed_rung_and_tracks_dropped_tags() {
     let source_tags: BTreeSet<String> = ["animated".to_owned(), "solid".to_owned()]
         .into_iter()
         .collect();
-    let glyph_tags: BTreeSet<String> = ["solid".to_owned()].into_iter().collect();
+    let glyph_tags: BTreeSet<String> = std::iter::once("solid".to_owned()).collect();
 
     let rich_ref = AssetRef {
         id: AssetId::new("banner").expect("asset id"),
@@ -52,7 +45,7 @@ fn fallback_plan_resolves_richest_allowed_rung_and_tracks_dropped_tags() {
         .expect("resolve rich");
     assert_eq!(rich_res.rung, Rung::Rich);
     assert_eq!(rich_res.art, RenderedArt::Asset(rich_ref));
-    assert!(rich_res.dropped_tags.is_empty());
+    assert_eq!(rich_res.dropped_tags, [] as [std::string::String; 0]);
 
     let glyph_res = plan
         .resolve(Rung::Static, &source_tags, &[])

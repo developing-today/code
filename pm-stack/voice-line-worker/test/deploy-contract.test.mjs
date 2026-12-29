@@ -12,6 +12,7 @@ import {
   versionMatchesProvenance,
   uploadRunMatchesProvenance,
   validatePromotionInputs,
+  environmentLookupError,
 } from "../src/deploy-contract.mjs";
 
 test("parses cf JSON after progress output", () => {
@@ -103,4 +104,13 @@ test("parses version and deployment list output shapes", () => {
   assert.deepEqual(parseVersionItems('{"result":{"items":[{"id":"v1"}]}}'), [{ id: "v1" }]);
   assert.deepEqual(parseDeploymentItems('{"result":[{"id":"d1"}]}'), [{ id: "d1" }]);
   assert.throws(() => parseVersionItems("{}"), /unexpected versions output/);
+});
+
+test("environment lookup errors name missing vs refused vs unavailable", () => {
+  assert.match(environmentLookupError("voice-line-worker-upload", 404),
+    /"voice-line-worker-upload" does not exist \(HTTP 404\).*repo admin must create it.*never creates it implicitly/);
+  assert.match(environmentLookupError("voice-line-worker-production", 403),
+    /lookup was refused \(HTTP 403\).*lacks access/);
+  assert.match(environmentLookupError("voice-line-worker-upload", 500),
+    /protection is unavailable \(HTTP 500\)/);
 });

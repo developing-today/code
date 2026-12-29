@@ -36,9 +36,7 @@ mod b09_anti_entropy;
 use std::collections::BTreeSet;
 
 use b06_rejection_events::{ObservedGate, Visibility, verify_chain};
-use b07_conflict_report::{
-    ConflictStore, ObjectId, RetentionPolicy, VersionHeader,
-};
+use b07_conflict_report::{ConflictStore, ObjectId, RetentionPolicy, VersionHeader};
 use b08_sync_scope::SyncScopeConfig;
 use b09_anti_entropy::{Replica, reconcile};
 use b32_ingest_gate::{

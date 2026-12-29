@@ -42,7 +42,9 @@ fn set_delegation_and_delegate_with_mode_change_and_revoke() {
         Some(Delegation::KeepPrior)
     );
 
-    let revoked = log.revoke(alice, created.group, grant.event).expect("revoke");
+    let revoked = log
+        .revoke(alice, created.group, grant.event)
+        .expect("revoke");
     assert_eq!(revoked.outcome, Outcome::Applied);
 }
 
@@ -81,5 +83,8 @@ fn delegate_rolls_back_mode_change_atomically_when_grant_is_refused() {
     let grant = delegated.grant.expect("refused grant reported");
     assert!(matches!(grant.outcome, Outcome::Refused(_)));
     assert_eq!(log.events().len(), events_before);
-    assert_eq!(log.view(created.group).expect("view").policy.delegation, None);
+    assert_eq!(
+        log.view(created.group).expect("view").policy.delegation,
+        None
+    );
 }

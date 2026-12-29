@@ -36,3 +36,9 @@ Recording _what_ bytes were gathered is only half the contract; consumers also n
 - **S3:** in-toto — _Attestation Framework_: <https://github.com/in-toto/attestation>
 - **S4:** Bazel Documentation — _Hermeticity_: <https://bazel.build/basics/hermeticity>
 - **S5:** Open Container Initiative — _OCI Image Manifest Specification_: <https://github.com/opencontainers/image-spec/blob/main/manifest.md>
+  Recording _what_ bytes were gathered is only half the contract; consumers also need to audit _which_ gatherer fetched them, _from where_, and _when_:
+- **S1:** Nix Reference Manual — _Advanced Attributes (Fixed-Output Derivations)_: <https://nixos.org/manual/nix/stable/language/advanced-attributes.html>
+- **S2:** SLSA Specification — _Provenance v1.0_: <https://slsa.dev/spec/v1.0/provenance>
+- **S3:** in-toto — _Attestation Framework_: <https://github.com/in-toto/attestation>
+- **S4:** Bazel Documentation — _Hermeticity_: <https://bazel.build/basics/hermeticity>
+- **S5:** Open Container Initiative — _OCI Image Manifest Specification_: <https://github.com/opencontainers/image-spec/blob/main/manifest.md>

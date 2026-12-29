@@ -13,13 +13,13 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use id_wire::validate_room_id;
 pub use id_wire::{
     ESP32_MAX_FRAME_RAM_STRIP_BYTES, EXT_INTEREST_SCOPE, EXT_QOS_TIER, EXT_SYNC_STATE,
     EXT_WIRE_PROFILE, THIN_MAX_DISPLAY_STRIP_BYTES, THIN_MAX_FRAME_BYTES, THIN_MAX_LABEL_BYTES,
     THIN_MAX_PRESENCE_ITEMS, THIN_MAX_RESUME_TOKEN_BYTES, THIN_MAX_ROOM_ID_BYTES, ThinFrame,
     ThinMessage, ThinQos, ThinSyncState,
 };
-use id_wire::validate_room_id;
 
 /// Errors returned by the `thin` codec and single-room client state machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -494,7 +494,9 @@ mod tests {
             Err(ThinError::DisplayBudgetExceeded)
         );
 
-        let (corr, confirm) = client.build_confirm_act([1; 32], "door", "open", 1020).unwrap();
+        let (corr, confirm) = client
+            .build_confirm_act([1; 32], "door", "open", 1020)
+            .unwrap();
         assert!(corr >= 2);
         assert!(confirm.len() <= THIN_MAX_FRAME_BYTES);
 
@@ -690,11 +692,20 @@ mod tests {
 
         // 3. Width-overflow varints for u8/u16/u32 fields rejected.
         let mut c8 = Cursor::new(&[0x80, 0x02]); // 256
-        assert_eq!(c8.take_varint(8), Err(ThinWireError::Invalid("varint exceeds field width")));
+        assert_eq!(
+            c8.take_varint(8),
+            Err(ThinWireError::Invalid("varint exceeds field width"))
+        );
         let mut c16 = Cursor::new(&[0x80, 0x80, 0x04]); // 65536
-        assert_eq!(c16.take_varint(16), Err(ThinWireError::Invalid("varint exceeds field width")));
+        assert_eq!(
+            c16.take_varint(16),
+            Err(ThinWireError::Invalid("varint exceeds field width"))
+        );
         let mut c32 = Cursor::new(&[0x80, 0x80, 0x80, 0x80, 0x10]); // 1 << 32
-        assert_eq!(c32.take_varint(32), Err(ThinWireError::Invalid("varint exceeds field width")));
+        assert_eq!(
+            c32.take_varint(32),
+            Err(ThinWireError::Invalid("varint exceeds field width"))
+        );
 
         // 4. Non-canonical varint inside frame (stream_id = 1 encoded as 0x81 0x00).
         let valid = encode_thin_frame(&ThinFrame {
@@ -744,14 +755,23 @@ mod tests {
         push_varint(u64::from(EXT_INTEREST_SCOPE), &mut dup_tlv);
         push_bytes(&[0, 5, b'l', b'o', b'b', b'b', b'y'], &mut dup_tlv);
         push_bytes(&[1, 5, b'l', b'o', b'b', b'b', b'y'], &mut dup_tlv);
-        assert!(matches!(decode_thin_frame(&dup_tlv), Err(ThinError::Invalid(_))));
+        assert!(matches!(
+            decode_thin_frame(&dup_tlv),
+            Err(ThinError::Invalid(_))
+        ));
 
         // 7. InterestScope room mismatch TLV rejected.
         let mut mismatch = valid.clone();
         let needle = b"lobby";
-        let pos = mismatch.windows(needle.len()).position(|w| w == needle).unwrap();
+        let pos = mismatch
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .unwrap();
         mismatch[pos..pos + needle.len()].copy_from_slice(b"other");
-        assert!(matches!(decode_thin_frame(&mismatch), Err(ThinError::Invalid(_))));
+        assert!(matches!(
+            decode_thin_frame(&mismatch),
+            Err(ThinError::Invalid(_))
+        ));
 
         // 8. Zero-dimension and empty DisplayStrip rejected.
         for (w, h, bytes) in [(0, 0, vec![]), (0, 2, vec![])] {
@@ -778,7 +798,10 @@ mod tests {
         }
 
         // 9. BiDi, ZWSP, BOM, and ASCII control chars rejected in room_id/form_id/action_id.
-        for ch in ['\x07', '\u{061c}', '\u{200b}', '\u{200e}', '\u{200f}', '\u{202e}', '\u{2066}', '\u{2069}', '\u{feff}'] {
+        for ch in [
+            '\x07', '\u{061c}', '\u{200b}', '\u{200e}', '\u{200f}', '\u{202e}', '\u{2066}',
+            '\u{2069}', '\u{feff}',
+        ] {
             let bad = format!("a{ch}b");
             assert!(validate_room_id(&bad).is_err(), "room_id allowed {ch:?}");
             assert!(validate_label(&bad).is_err(), "label allowed {ch:?}");
@@ -828,7 +851,10 @@ mod tests {
             },
         })
         .unwrap();
-        assert_eq!(client.apply_frame(&delta_full), Err(ThinError::PresenceFull));
+        assert_eq!(
+            client.apply_frame(&delta_full),
+            Err(ThinError::PresenceFull)
+        );
         assert!(client.presence().contains("u00"));
         assert!(!client.presence().contains("n01"));
         assert!(!client.presence().contains("n02"));
@@ -852,7 +878,10 @@ mod tests {
             },
         })
         .unwrap();
-        assert_eq!(client.apply_frame(&snap_reg), Err(ThinError::SequenceRegression));
+        assert_eq!(
+            client.apply_frame(&snap_reg),
+            Err(ThinError::SequenceRegression)
+        );
 
         // sync_state mismatch on JournalHead and PresenceDelta rejected.
         let bad_head_sync = encode_thin_frame(&ThinFrame {
@@ -871,7 +900,10 @@ mod tests {
             },
         })
         .unwrap();
-        assert!(matches!(client.apply_frame(&bad_head_sync), Err(ThinError::Invalid(_))));
+        assert!(matches!(
+            client.apply_frame(&bad_head_sync),
+            Err(ThinError::Invalid(_))
+        ));
         let bad_delta_sync = encode_thin_frame(&ThinFrame {
             sender: [2; 32],
             recipient: None,
@@ -890,7 +922,10 @@ mod tests {
             },
         })
         .unwrap();
-        assert!(matches!(client.apply_frame(&bad_delta_sync), Err(ThinError::Invalid(_))));
+        assert!(matches!(
+            client.apply_frame(&bad_delta_sync),
+            Err(ThinError::Invalid(_))
+        ));
 
         // 11. next_correlation_seq saturates cleanly without overflow panic.
         client.next_correlation_seq = u64::MAX;

@@ -1119,7 +1119,7 @@ impl Clone for Arg {
     }
 }
 
-pub(crate) const SCHEMA: [&str; 49] = [
+pub(crate) const SCHEMA: [&str; 50] = [
     "CREATE TABLE IF NOT EXISTS tasks (\
         id INTEGER PRIMARY KEY AUTOINCREMENT, \
         queue TEXT NOT NULL, manual_only INTEGER NOT NULL DEFAULT 0, title TEXT, body TEXT, \
@@ -1143,7 +1143,8 @@ pub(crate) const SCHEMA: [&str; 49] = [
         resolution_reason TEXT, resolution_ref TEXT, resolved_by TEXT, resolved_at TEXT)",
     // NOT unique: the PG data itself carries duplicate (queue, dedupe_key)
     // pairs from before dedupe was enforced, and the backup load must
-    // accept them as-is; enqueue dedupe is a read-then-insert check.
+    // accept them as-is. Enqueue admission serializes its read and insert
+    // with BEGIN IMMEDIATE (#35326), preserving those historical rows.
     "CREATE INDEX IF NOT EXISTS tasks_queue_dedupe \
         ON tasks(queue, dedupe_key) WHERE dedupe_key IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS tasks_claim_scan \
@@ -1204,6 +1205,18 @@ pub(crate) const SCHEMA: [&str; 49] = [
     "CREATE INDEX IF NOT EXISTS events_task ON events(task_id, id)",
     "CREATE INDEX IF NOT EXISTS events_kind_ts ON events(kind, created_at)",
     "CREATE INDEX IF NOT EXISTS events_created ON events(created_at)",
+    // #26841 item 3: durable claim-contention counters. The pick
+    // path adds its claims and race losses here once per claim
+    // call (never one event per lost race); coordinator_sweep
+    // drains the delta since reported_* into one claim_contention
+    // event per sweep interval with activity.
+    "CREATE TABLE IF NOT EXISTS claim_contention_counters (\
+        id INTEGER PRIMARY KEY CHECK (id = 1), \
+        claims INTEGER NOT NULL DEFAULT 0, \
+        losses INTEGER NOT NULL DEFAULT 0, \
+        reported_claims INTEGER NOT NULL DEFAULT 0, \
+        reported_losses INTEGER NOT NULL DEFAULT 0, \
+        reported_at TEXT, updated_at TEXT)",
     "CREATE TABLE IF NOT EXISTS task_history (\
         id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER UNIQUE, \
         task_id INTEGER NOT NULL, kind TEXT NOT NULL, \

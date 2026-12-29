@@ -15,13 +15,13 @@ RFC 8872 provides the canonical engineering trade-off analysis guiding when to m
 
 ## 2. Trade-Off Matrix
 
-| Dimension | Single RTP Session (SSRC Mux / BUNDLE) | Multiple RTP Sessions (Separate Ports) |
-| --- | --- | --- |
-| **NAT / Firewall / ICE Overhead** | Minimal: 1 ICE candidate pair, 1 DTLS handshake, 1 NAT pinhole | High: N candidate pairs, N handshakes, higher setup latency and failure surface |
-| **Congestion Control Coupling** | Naturally shares one transport path and unified feedback loop (TWCC) | Flows may hit different ECMP paths and require coupled cross-session CC |
-| **Network QoS / Flow-Based Marking** | Requires per-packet DSCP marking (subject to reordering risks if DSCP differs on one 5-tuple) | Easy per-5-tuple QoS (e.g., audio on EF, video on AF41) without intra-flow reordering |
-| **Multicast / Selective Subscription** | All receivers on the session receive all streams (unless filtered by an SFU/mixer) | Receivers can join only desired multicast groups (e.g., audio-only without video) |
-| **RTCP Bandwidth & Reporting** | Shared RTCP reporting group; large participant counts need RTCP reporting-group optimization (RFC 8861) | Independent RTCP intervals per media type (e.g., different clock rates / reporting cadences) |
+| Dimension                              | Single RTP Session (SSRC Mux / BUNDLE)                                                                  | Multiple RTP Sessions (Separate Ports)                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| **NAT / Firewall / ICE Overhead**      | Minimal: 1 ICE candidate pair, 1 DTLS handshake, 1 NAT pinhole                                          | High: N candidate pairs, N handshakes, higher setup latency and failure surface              |
+| **Congestion Control Coupling**        | Naturally shares one transport path and unified feedback loop (TWCC)                                    | Flows may hit different ECMP paths and require coupled cross-session CC                      |
+| **Network QoS / Flow-Based Marking**   | Requires per-packet DSCP marking (subject to reordering risks if DSCP differs on one 5-tuple)           | Easy per-5-tuple QoS (e.g., audio on EF, video on AF41) without intra-flow reordering        |
+| **Multicast / Selective Subscription** | All receivers on the session receive all streams (unless filtered by an SFU/mixer)                      | Receivers can join only desired multicast groups (e.g., audio-only without video)            |
+| **RTCP Bandwidth & Reporting**         | Shared RTCP reporting group; large participant counts need RTCP reporting-group optimization (RFC 8861) | Independent RTCP intervals per media type (e.g., different clock rates / reporting cadences) |
 
 ## 3. Core Guidelines from RFC 8872
 

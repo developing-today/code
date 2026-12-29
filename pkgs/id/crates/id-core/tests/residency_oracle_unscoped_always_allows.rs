@@ -1,10 +1,10 @@
-//! Residency oracle: Scope::Unscoped always allows.
+//! Residency oracle: `Scope::Unscoped` always allows.
 //!
 //! Refs #10192
 
 use id_core::residency::{
-    Decision, DenyReason, Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy,
-    ResourceId, Scope, evaluate,
+    Decision, DenyReason, Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy, ResourceId,
+    Scope, evaluate,
 };
 
 struct FixedVerifier {

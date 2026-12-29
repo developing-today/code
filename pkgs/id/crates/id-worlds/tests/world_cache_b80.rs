@@ -32,7 +32,11 @@ fn cache_store_lookup_scoping_and_invalidation() {
 
     let bytes = b"\0asm\x01\0\0\0 cached-module";
     let h = artifact_hash(bytes);
-    assert!(cache.record_determinism_proof("comp-v1", "plat-v1", &h, &h).unwrap());
+    assert!(
+        cache
+            .record_determinism_proof("comp-v1", "plat-v1", &h, &h)
+            .unwrap()
+    );
     assert!(cache.has_determinism_proof("comp-v1", "plat-v1"));
 
     let outcome = cache

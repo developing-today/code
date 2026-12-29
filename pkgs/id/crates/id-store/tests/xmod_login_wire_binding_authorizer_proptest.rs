@@ -6,9 +6,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
-use id_core::login_binding::{
-    AuthAccount, BindingStatement, CustodyProfile, SignedBinding,
-};
+use id_core::login_binding::{AuthAccount, BindingStatement, CustodyProfile, SignedBinding};
 use id_store::login_authorizer::{
     LoginAuthorizer, LoginRequest, LoginResponse, LoginRoute, MAX_LOGIN_SESSIONS,
     MAX_PENDING_LOGINS, MAX_PENDING_OIDC_LOGINS,

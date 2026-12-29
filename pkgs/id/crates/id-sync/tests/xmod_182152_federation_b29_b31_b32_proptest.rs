@@ -34,9 +34,7 @@ mod b31;
 
 use std::collections::BTreeSet;
 
-use b29::{
-    CommitmentBody, Contradiction, ContradictionCase, ContradictionCounter, RecipientSet,
-};
+use b29::{CommitmentBody, Contradiction, ContradictionCase, ContradictionCounter, RecipientSet};
 use b31::{Decision, DenyReason, Direction, GateEvidence, Operation, PeerClass, PeerPolicy};
 use b32_ingest_gate::{
     FreshnessWindow, IngestGate, IngressPath, RejectReason, SignerAuthorization, sign_envelope,

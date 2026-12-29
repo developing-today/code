@@ -9,9 +9,15 @@ use id_sync::serving_limits::{
 fn serving_limits_defaults_effective_and_validation() {
     assert_eq!(RATE_WINDOW_MS, 60_000);
     let defaults = ShareServingLimits::v1_defaults();
-    assert_eq!(defaults.max_objects_per_fetch, DEFAULT_MAX_OBJECTS_PER_FETCH);
+    assert_eq!(
+        defaults.max_objects_per_fetch,
+        DEFAULT_MAX_OBJECTS_PER_FETCH
+    );
     assert_eq!(defaults.max_bytes_per_fetch, DEFAULT_MAX_BYTES_PER_FETCH);
-    assert_eq!(defaults.max_requests_per_minute, DEFAULT_MAX_REQUESTS_PER_MINUTE);
+    assert_eq!(
+        defaults.max_requests_per_minute,
+        DEFAULT_MAX_REQUESTS_PER_MINUTE
+    );
     assert!(defaults.validate().is_ok());
 
     let ceiling = ShareServingLimits {
@@ -33,7 +39,10 @@ fn serving_limits_defaults_effective_and_validation() {
         max_objects_per_fetch: 0,
         ..ceiling
     };
-    assert_eq!(zero_obj.validate(), Err(LimitsError::Zero("max_objects_per_fetch")));
+    assert_eq!(
+        zero_obj.validate(),
+        Err(LimitsError::Zero("max_objects_per_fetch"))
+    );
 
     let zero_agg = OwnerAggregateLimits {
         max_objects_per_window: 0,
@@ -41,7 +50,10 @@ fn serving_limits_defaults_effective_and_validation() {
         window_ms: 1_000,
         max_concurrent_fetches: 1,
     };
-    assert_eq!(zero_agg.validate(), Err(LimitsError::Zero("max_objects_per_window")));
+    assert_eq!(
+        zero_agg.validate(),
+        Err(LimitsError::Zero("max_objects_per_window"))
+    );
 }
 
 #[test]

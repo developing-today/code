@@ -2,9 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use id_caps::library_manifest::{
-    BuildMode, LibraryKind, LibraryManifest, PlatformRequirement,
-};
+use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest, PlatformRequirement};
 use id_caps::library_resolution::{
     ImportRequest, ImportSource, ManifestRegistry, RegistryEntry, ResolutionOutcome,
     ResolutionRefusal, resolve_import,
@@ -16,10 +14,12 @@ struct MapRegistry {
 
 impl ManifestRegistry for MapRegistry {
     fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
-        self.entries.get(manifest_hash).map(|(m, deps)| RegistryEntry {
-            manifest: m,
-            dependencies: deps.as_slice(),
-        })
+        self.entries
+            .get(manifest_hash)
+            .map(|(m, deps)| RegistryEntry {
+                manifest: m,
+                dependencies: deps.as_slice(),
+            })
     }
 }
 
@@ -54,7 +54,10 @@ fn resolves_transitive_dependency_closure_and_requirements() {
     let mut entries = BTreeMap::new();
     entries.insert(
         "h-root".to_owned(),
-        (manifest("root", "h-root", Vec::new()), vec!["h-leaf".to_owned()]),
+        (
+            manifest("root", "h-root", Vec::new()),
+            vec!["h-leaf".to_owned()],
+        ),
     );
     entries.insert(
         "h-leaf".to_owned(),

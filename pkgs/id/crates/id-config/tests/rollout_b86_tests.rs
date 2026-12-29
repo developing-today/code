@@ -48,7 +48,9 @@ fn stage_commit_and_abort_staged_manage_active_revision() {
     ));
 
     rollout.abort_staged();
-    rollout.stage(&doc_rev(1), &adapters).expect("restage rev 1");
+    rollout
+        .stage(&doc_rev(1), &adapters)
+        .expect("restage rev 1");
     let committed = rollout.commit().expect("commit rev 1");
     assert_eq!(committed.revision(), 1);
     assert_eq!(committed.config_id(), "cfg-rollout-b86");

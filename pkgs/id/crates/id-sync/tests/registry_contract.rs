@@ -33,7 +33,8 @@ fn registry_include_publish_and_delist_roundtrip() {
     let world_id = world_key.verifying_key().to_bytes();
 
     let mut reg = Registry::new(reg_key.clone(), "curated policy").unwrap();
-    reg.include(listed_announcement(&world_key, 1), 1_500).unwrap();
+    reg.include(listed_announcement(&world_key, 1), 1_500)
+        .unwrap();
     let published = reg.publish(2_000).unwrap();
     assert!(published.verify().is_ok());
     assert!(published.verify_from(&reg.registry_key()).is_ok());

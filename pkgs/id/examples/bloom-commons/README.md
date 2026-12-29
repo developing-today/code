@@ -6,17 +6,19 @@ batch applies that table in order to one authoritative SQLite plot. The
 host owns the UTC day, request limits and persistence.
 
 The tile number is the flower value plus nine if today’s nectar has been
-collected. Zero means soil. Species 1 through 4 grow into flowers 5 through
-8. Tools 1 through 4 sow matching seeds, 5 waters a seed, and 6 collects
+collected. Zero means soil. Species 1 through 4 grow into flowers 5 through 8. Tools 1 through 4 sow matching seeds, 5 waters a seed, and 6 collects
 available nectar. Water and harvest never replace an existing flower.
 At midnight UTC a plot’s harvest mask clears on its next read or write.
 The nectar total persists.
 
 The program binds [roc-web-wasm ABI v1](../roc-web-wasm/ABI.md)
-(`../roc-web-wasm/platform.roc`, exporting the 14 `web_*` symbols plus
-`memory`) and accepts individual tool numbers as text commands. Its records
-contain the versioned transition table in row-major order, with six entries
-per tile. Its snapshot is the decimal tile value.
+(`../roc-web-wasm/platform.roc`, 8-callback `program` exporting the 14 `web_*`
+symbols plus `memory`) and accepts individual tool numbers as text commands.
+Its `records` contain the versioned transition table in row-major order, with
+six entries per tile; `wants` returns `"{}"` (declaring no host capabilities
+under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)); and
+`snapshot`/`restore` encode the canonical decimal tile value `0..17` (falling
+back to `init(0)` on invalid or leading-zero inputs such as `"19"` or `"07"`).
 
 `build.sh` sources `../roc-toolchain.sh` (enforcing `../../nix/roc-version`),
 ensures `../roc-web-wasm/targets/wasm32/host.wasm` is built via
@@ -43,3 +45,14 @@ guests to fill every plot with 64 requests in flight, then schedules all
 run must preserve every seed and grant one harvest. The measured latencies
 include the harness and its connection pool. They do not predict network
 latency or production concurrency.
+
+## Related CI Schedules & Registry
+
+Nightly Roc WebAssembly game checks and `pkgs/id` flake validation run via
+[`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml)
+(`17 7 * * *` daily 07:17 UTC + `workflow_dispatch`, 5–180 min per-job timeout; `#14939`) and
+[`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+(`41 8 * * *` daily 08:41 UTC + `workflow_dispatch`, 5–60 min per-job timeout).
+The canonical inventory of repository and fleet schedules is maintained in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+(`#17379`).

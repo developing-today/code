@@ -19,11 +19,23 @@ fn memory_record_store_isolates_records_by_did_and_supports_delete() {
     };
 
     store.put_record("did:plc:alice", &rec).unwrap();
-    assert!(store.get_record("did:plc:alice", "app.bsky.feed.post", "3k1").unwrap().is_some());
-    assert!(store.get_record("did:plc:bob", "app.bsky.feed.post", "3k1").unwrap().is_none());
+    assert!(
+        store
+            .get_record("did:plc:alice", "app.bsky.feed.post", "3k1")
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        store
+            .get_record("did:plc:bob", "app.bsky.feed.post", "3k1")
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(store.list_records("did:plc:alice").unwrap().len(), 1);
 
-    store.delete_record("did:plc:alice", "app.bsky.feed.post", "3k1").unwrap();
+    store
+        .delete_record("did:plc:alice", "app.bsky.feed.post", "3k1")
+        .unwrap();
     assert!(store.list_records("did:plc:alice").unwrap().is_empty());
 }
 

@@ -22,18 +22,8 @@ fn arb_pause() -> impl Strategy<Value = ReceivePause> {
 
 fn arb_charge() -> impl Strategy<Value = (u64, u64)> {
     (
-        prop_oneof![
-            Just(0_u64),
-            Just(1_u64),
-            1_u64..=64,
-            Just(u64::MAX),
-        ],
-        prop_oneof![
-            Just(0_u64),
-            Just(1_u64),
-            1_u64..=4096,
-            Just(u64::MAX),
-        ],
+        prop_oneof![Just(0_u64), Just(1_u64), 1_u64..=64, Just(u64::MAX),],
+        prop_oneof![Just(0_u64), Just(1_u64), 1_u64..=4096, Just(u64::MAX),],
     )
 }
 

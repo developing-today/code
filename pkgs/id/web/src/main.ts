@@ -4,13 +4,14 @@
  */
 
 import "@starfederation/datastar";
+import { installGraphEditor } from "./collab-graph-mount";
 import { bindFileBatch } from "./file-batch";
-import { bindFileListKeyboard, bindFileSearch, fileListUrl, hydratePager } from "./file-browser";
+import { bindFileRows, bindFileSearch, fileListUrl, hydratePager } from "./file-browser";
 import { initHome } from "./home";
 import "./world";
 import { AutoSaveManager, isStaleSaveConflict, type SaveResult } from "./auto-save";
 import { bindServerOpener } from "./server-opener";
-import { DraftStore, restoreOfflineDraftState } from "./draft-store";
+import { DraftStore, restoreOfflineDraftState, showDraftQuotaNotice } from "./draft-store";
 import { buildCollabWsUrl, type CollabConnection, initCollab } from "./collab";
 import { type EditorInstance, getEditorState } from "./editor";
 import { updateHeaderSubtitle } from "./header-subtitle";
@@ -44,6 +45,8 @@ import { isSaveShortcut } from "./save-shortcut";
 import { registerShellServiceWorker } from "./sw-policy";
 import { checkAssetsAfterReconnect, loadedAssetManifest, swapStylesheet } from "./asset-reload";
 import { cycleTheme, getTheme, initTheme, setTheme, syncThemeButtons, type Theme } from "./theme";
+import { initMarkColor, isValidMarkColor, setMarkColor, syncMarkColorButtons, syncMarkImages } from "./mark-color";
+import { fetchWorldGet, fetchWorldRequest } from "./world-http";
 
 /**
  * The offline-draft store (#16808), opened lazily on first use.
@@ -55,7 +58,9 @@ let draftStorePromise: Promise<DraftStore | null> | null = null;
 
 function getDraftStore(): Promise<DraftStore | null> {
   if (draftStorePromise === null) {
-    draftStorePromise = DraftStore.open().catch((err: unknown) => {
+    draftStorePromise = DraftStore.open({
+      onQuotaEviction: (names, latestSaved) => showDraftQuotaNotice(document, names.length, latestSaved),
+    }).catch((err: unknown) => {
       console.warn("[id] Draft store unavailable:", err);
       return null;
     });
@@ -286,43 +291,6 @@ function enableReadyFileCreate(): void {
   if (submit && typeof window.idApp?.createFile === "function") submit.disabled = false;
 }
 
-/**
- * Initialize file filter: search input and show-auto checkbox.
- * Filters .file-item elements based on data-name and data-kind attributes.
- */
-function initFileFilter(): void {
-  const showAutoCheckbox = document.getElementById("show-auto") as HTMLInputElement | null;
-
-  if (!showAutoCheckbox) return;
-
-  const applyFilter = (): void => {
-    const showAuto = showAutoCheckbox?.checked || false;
-    const items = document.querySelectorAll(".file-item[data-kind]");
-
-    items.forEach((el) => {
-      const item = el as HTMLElement;
-      const kind = item.getAttribute("data-kind") || "";
-
-      // Hide auto/archive unless checkbox is checked
-      if ((kind === "auto" || kind === "archive") && !showAuto) {
-        item.style.display = "none";
-        return;
-      }
-
-      item.style.display = "";
-    });
-  };
-
-  // Guard against duplicate listeners (element persists across SPA navigation)
-  if (!showAutoCheckbox.dataset.filterInit) {
-    showAutoCheckbox.addEventListener("change", applyFilter);
-    showAutoCheckbox.dataset.filterInit = "1";
-  }
-
-  // Apply filter immediately (auto files hidden by default)
-  applyFilter();
-}
-
 // Track cleanup function for scroll handler
 let scrollCleanup: (() => void) | null = null;
 
@@ -335,6 +303,7 @@ let peersRefreshInterval: ReturnType<typeof setInterval> | null = null;
 let tagsWsHasConnected = false;
 
 let fileBatch: ReturnType<typeof bindFileBatch>;
+let fileRows: ReturnType<typeof bindFileRows>;
 let clearFileSearch: (() => void) | undefined;
 
 // Navigation + partial swaps live in navigation.ts, with supersession
@@ -396,6 +365,8 @@ function onMainSwapped(): void {
   const app = (window as unknown as Record<string, IdApp>).idApp;
   if (!app) return;
   syncThemeButtons();
+  syncMarkImages();
+  syncMarkColorButtons();
   enableReadyFileCreate();
 
   // Refresh identity token if it's been more than 24 hours since last refresh.
@@ -435,6 +406,8 @@ function onMainSwapped(): void {
 
   // Dispose work even when navigating directly to the editor.
   fileBatch = undefined;
+  fileRows?.dispose();
+  fileRows = undefined;
   clearFileSearch?.();
   initPeersAutoRefresh();
 
@@ -453,16 +426,15 @@ function onMainSwapped(): void {
     updateBackLink(app.navHistory, app.currentPath);
     // Update header subtitle (show last filename if we have history)
     updateHeaderSubtitle(app.lastFilename, app.lastFilePath, app.navHistory.length > 0);
-    // Re-initialize file filter after swap to file list
-    initFileFilter();
+    // Bind visibility and keyboard navigation before reading bulk selections.
+    fileRows = bindFileRows();
     // Re-initialize bulk select checkboxes
     app.initBulkSelect();
     // Re-initialize search debounce (new DOM elements)
     clearFileSearch = bindFileSearch((url) => void fetchPartial(url, "#file-list-content"));
-    // Keyboard/ARIA model for the file list (#26257)
-    bindFileListKeyboard();
     // Populate display name input on settings page
     initSettingsIdentity();
+    initShellRepl();
   }
   initHome();
 }
@@ -475,10 +447,8 @@ function onPartialSwapped(targetSelector: string): void {
   if (targetSelector !== "#file-list-content") return;
   hydratePager();
   // Re-apply show-auto before reconciling visible selections.
-  initFileFilter();
+  fileRows?.refresh();
   fileBatch?.refresh();
-  // Keyboard/ARIA model for the swapped-in list (#26257).
-  bindFileListKeyboard();
 }
 
 /**
@@ -524,6 +494,26 @@ function refreshSettingsClientId(): void {
       clientIdEl.append(" (temporary, browser storage unavailable)");
     }
   }
+}
+
+/**
+ * Mount the shell-contract REPL panel (#26246) when the page carries a
+ * #shell-repl host. The panel module and the contract document load
+ * lazily so pages without the host pay nothing for them. No-op elsewhere.
+ */
+function initShellRepl(): void {
+  const host = document.getElementById("shell-repl");
+  if (!host) return;
+  void (async () => {
+    const [{ bindReplPanel }, { parseShellContract }, contractJson] = await Promise.all([
+      import("./repl-panel"),
+      import("./shell-contract"),
+      import("../../contract/shell-contract.v1.json"),
+    ]);
+    bindReplPanel(host, parseShellContract(contractJson.default));
+  })().catch((err: unknown) => {
+    console.warn("[id] Shell REPL unavailable:", err);
+  });
 }
 
 /**
@@ -604,11 +594,24 @@ function initSettingsIdentity(): void {
  * Initialize the application.
  */
 async function init(): Promise<void> {
+  // Dedicated shell. Markup only selects an empty surface. Admission is
+  // explicit and private. Skip file identity, autosave, tags and SW setup.
+  const graph = document.querySelector<HTMLElement>("body > main[data-id-graph-editor]");
+  if (graph) {
+    initTheme();
+    initMarkColor();
+    installGraphEditor(graph);
+    return;
+  }
+
   // Expose cycleTheme globally for onclick handlers
   window.cycleTheme = cycleTheme;
 
   // Initialize theme system
   initTheme();
+
+  // Initialize mark color (the ID mark colorway preference)
+  initMarkColor();
 
   // Offline app shell (#13918): the service worker keeps this build's
   // assets and visited pages readable with no network. Best-effort and
@@ -669,7 +672,7 @@ async function init(): Promise<void> {
         if (isReconnect) {
           void checkAssetsAfterReconnect({
             fetchManifest: async () => {
-              const res = await fetch("/assets/manifest.json", { cache: "no-store" });
+              const res = await fetchWorldGet(fetch, "/assets/manifest.json", { cache: "no-store" });
               if (!res.ok) throw new Error(`manifest HTTP ${res.status}`);
               return (await res.json()) as unknown;
             },
@@ -773,7 +776,7 @@ async function init(): Promise<void> {
       const isCurrent = beginEditorTagLoad(filename);
       if (!isCurrent) return;
       try {
-        const response = await fetch(`/api/tags?subject=${encodeURIComponent(filename)}`);
+        const response = await fetchWorldGet(fetch, `/api/tags?subject=${encodeURIComponent(filename)}`);
         if (!isCurrent()) return;
         if (!response.ok) {
           console.error(`[id] Failed to load file tags for ${filename}: HTTP ${response.status}`);
@@ -905,7 +908,7 @@ async function init(): Promise<void> {
         const body: Record<string, string> = { subject: filename, key };
         if (value) body.value = value;
 
-        const response = await fetch("/api/tags", {
+        const response = await fetchWorldRequest(fetch, "/api/tags", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
@@ -932,7 +935,7 @@ async function init(): Promise<void> {
         const body: Record<string, string | null> = { subject, key };
         if (value !== null) body.value = value;
 
-        const response = await fetch("/api/tags", {
+        const response = await fetchWorldRequest(fetch, "/api/tags", {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
@@ -1161,13 +1164,14 @@ async function init(): Promise<void> {
           saveBtn.textContent = "saving\u2026";
         }
 
-        const response = await fetch("/api/save", {
+        const response = await fetchWorldRequest(fetch, "/api/save", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             doc_id: hash,
             name: filename,
             doc: state.doc,
+            ...(Number.isInteger(state.version) && state.version >= 0 ? { collab_version: state.version } : {}),
           }),
         });
 
@@ -1187,9 +1191,7 @@ async function init(): Promise<void> {
           // Offline drafts (#14774 slice 4): keep the edited doc in the
           // local store so a failed save no longer loses it.
           this.persistDraft(filename, hash, state.doc);
-          return isStaleSaveConflict(response.status, errorText)
-            ? { ok: false, staleBase: true }
-            : { ok: false };
+          return isStaleSaveConflict(response.status, errorText) ? { ok: false, staleBase: true } : { ok: false };
         }
 
         const result: unknown = await response.json();
@@ -1288,7 +1290,7 @@ async function init(): Promise<void> {
         // transient, so retry on the server's stated delay (the same
         // contract the editor's save path follows) instead of
         // stranding the draft until the next open (#14774).
-        let response = await fetch("/api/save", {
+        let response = await fetchWorldRequest(fetch, "/api/save", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ doc_id: draft.baseHash, name: filename, doc: draft.doc }),
@@ -1300,7 +1302,7 @@ async function init(): Promise<void> {
           const match = errorText.match(/(\d+)s/);
           const serverDelaySec = match ? Number.parseInt(match[1], 10) : 5;
           await new Promise((resolve) => setTimeout(resolve, serverDelaySec * 1000 + 500));
-          response = await fetch("/api/save", {
+          response = await fetchWorldRequest(fetch, "/api/save", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ doc_id: draft.baseHash, name: filename, doc: draft.doc }),
@@ -1352,7 +1354,7 @@ async function init(): Promise<void> {
       if (!name) return;
 
       try {
-        const response = await fetch("/api/new", {
+        const response = await fetchWorldRequest(fetch, "/api/new", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name }),
@@ -1404,7 +1406,7 @@ async function init(): Promise<void> {
       const state = getEditorState(this.collab.editor.view);
 
       try {
-        const response = await fetch("/api/download", {
+        const response = await fetchWorldRequest(fetch, "/api/download", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1497,7 +1499,7 @@ async function init(): Promise<void> {
         }
         this.renameSaveLocked = Boolean(editorView);
 
-        const response = await fetch("/api/rename", {
+        const response = await fetchWorldRequest(fetch, "/api/rename", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1566,7 +1568,7 @@ async function init(): Promise<void> {
           copyBtn.textContent = "copying...";
         }
 
-        const response = await fetch("/api/copy", {
+        const response = await fetchWorldRequest(fetch, "/api/copy", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1664,6 +1666,15 @@ async function init(): Promise<void> {
       const theme = themeBtn.getAttribute("data-theme");
       if (theme === "sneak" || theme === "arch" || theme === "mech") {
         setTheme(theme);
+      }
+    }
+
+    // Handle mark color buttons on the settings page
+    const markBtn = target.closest("[data-mark-color]");
+    if (markBtn?.classList.contains("mark-btn")) {
+      const color = markBtn.getAttribute("data-mark-color");
+      if (color && isValidMarkColor(color)) {
+        setMarkColor(color);
       }
     }
 
@@ -1800,8 +1811,8 @@ async function init(): Promise<void> {
     scrollCleanup = initScrollShowHeader(".inline-header", ".inline-footer");
   }
 
-  // Initialize file filter on main page (if file list is present)
-  initFileFilter();
+  // Direct entry needs the same keyboard model as SPA navigation.
+  fileRows = bindFileRows();
   // Initialize bulk select checkboxes on main page
   app.initBulkSelect();
   // Initialize search debounce for file search input
@@ -1810,6 +1821,7 @@ async function init(): Promise<void> {
   initPeersAutoRefresh();
   // Populate display name on settings page (if direct navigation)
   initSettingsIdentity();
+  initShellRepl();
   initHome();
 
   // Check if we're on an editor page (direct navigation)

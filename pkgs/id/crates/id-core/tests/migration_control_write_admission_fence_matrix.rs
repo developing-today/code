@@ -1,3 +1,9 @@
+//! ABI.md drift-audit note (2026-12-27, Refs #20792, Refs #20785):
+//! Pure safe Rust integration test covering `MigrationRecord::admit_write`
+//! epoch/phase fencing (`WriteSide`, `WriteDecision`, `WriteDeny`) with zero
+//! `unsafe`, FFI exports, or Roc host ABI shims. Verified zero drift against
+//! `pkgs/id/examples/roc-world/ABI.md` and `pkgs/id/examples/roc-web-wasm/ABI.md`.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::migration_control::{
@@ -26,15 +32,27 @@ fn admit_write_enforces_epoch_and_phase_fencing_across_lifecycle() {
     );
     assert_eq!(
         rec.admit_write(WriteSide::Source, 1),
-        WriteDecision::Denied(WriteDeny::StaleEpoch { presented: 1, current: 0 })
+        WriteDecision::Denied(WriteDeny::StaleEpoch {
+            presented: 1,
+            current: 0
+        })
     );
 
     // Freezing (epoch 1): old epoch 0 is StaleEpoch; current epoch 1 is Frozen on both sides.
-    rec.apply(Transition::RequestFreeze, &TransitionId("t0".to_owned()), 0, 1, 10)
-        .unwrap();
+    rec.apply(
+        Transition::RequestFreeze,
+        &TransitionId("t0".to_owned()),
+        0,
+        1,
+        10,
+    )
+    .unwrap();
     assert_eq!(
         rec.admit_write(WriteSide::Source, 0),
-        WriteDecision::Denied(WriteDeny::StaleEpoch { presented: 0, current: 1 })
+        WriteDecision::Denied(WriteDeny::StaleEpoch {
+            presented: 0,
+            current: 1
+        })
     );
     assert_eq!(
         rec.admit_write(WriteSide::Source, 1),
@@ -46,8 +64,14 @@ fn admit_write_enforces_epoch_and_phase_fencing_across_lifecycle() {
     );
 
     // Frozen -> Maintenance: both sides denied Maintenance.
-    rec.apply(Transition::AcknowledgeFreeze, &TransitionId("t1".to_owned()), 1, 1, 20)
-        .unwrap();
+    rec.apply(
+        Transition::AcknowledgeFreeze,
+        &TransitionId("t1".to_owned()),
+        1,
+        1,
+        20,
+    )
+    .unwrap();
     assert_eq!(
         rec.admit_write(WriteSide::Source, 1),
         WriteDecision::Denied(WriteDeny::Frozen)
@@ -56,8 +80,14 @@ fn admit_write_enforces_epoch_and_phase_fencing_across_lifecycle() {
         rec.admit_write(WriteSide::Target, 1),
         WriteDecision::Denied(WriteDeny::NotServing)
     );
-    rec.apply(Transition::EnterMaintenance, &TransitionId("t2".to_owned()), 2, 1, 30)
-        .unwrap();
+    rec.apply(
+        Transition::EnterMaintenance,
+        &TransitionId("t2".to_owned()),
+        2,
+        1,
+        30,
+    )
+    .unwrap();
     assert_eq!(
         rec.admit_write(WriteSide::Source, 1),
         WriteDecision::Denied(WriteDeny::Maintenance)
@@ -68,18 +98,45 @@ fn admit_write_enforces_epoch_and_phase_fencing_across_lifecycle() {
     );
 
     // ExitMaintenance -> Exporting -> Activating -> Switched (epoch 2).
-    rec.apply(Transition::ExitMaintenance, &TransitionId("t3".to_owned()), 3, 1, 40)
-        .unwrap();
-    rec.apply(Transition::BeginExport, &TransitionId("t4".to_owned()), 4, 1, 50)
-        .unwrap();
-    rec.apply(Transition::CompleteExport, &TransitionId("t5".to_owned()), 5, 1, 60)
-        .unwrap();
-    rec.apply(Transition::CompleteSwitch, &TransitionId("t6".to_owned()), 6, 1, 70)
-        .unwrap();
+    rec.apply(
+        Transition::ExitMaintenance,
+        &TransitionId("t3".to_owned()),
+        3,
+        1,
+        40,
+    )
+    .unwrap();
+    rec.apply(
+        Transition::BeginExport,
+        &TransitionId("t4".to_owned()),
+        4,
+        1,
+        50,
+    )
+    .unwrap();
+    rec.apply(
+        Transition::CompleteExport,
+        &TransitionId("t5".to_owned()),
+        5,
+        1,
+        60,
+    )
+    .unwrap();
+    rec.apply(
+        Transition::CompleteSwitch,
+        &TransitionId("t6".to_owned()),
+        6,
+        1,
+        70,
+    )
+    .unwrap();
 
     assert_eq!(
         rec.admit_write(WriteSide::Target, 1),
-        WriteDecision::Denied(WriteDeny::StaleEpoch { presented: 1, current: 2 })
+        WriteDecision::Denied(WriteDeny::StaleEpoch {
+            presented: 1,
+            current: 2
+        })
     );
     assert!(rec.admit_write(WriteSide::Target, 2).is_allowed());
     assert_eq!(

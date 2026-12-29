@@ -55,5 +55,10 @@ fn custom_tier_maps_and_parses_retention_days() {
     let lookup = resolved.tiers.lookup("ephemeral_30");
     assert!(lookup.allows_placement_dependent_operation());
     assert_eq!(lookup.policy().retention_days(), Some(30));
-    assert!(resolved.tiers.lookup("default").allows_placement_dependent_operation());
+    assert!(
+        resolved
+            .tiers
+            .lookup("default")
+            .allows_placement_dependent_operation()
+    );
 }

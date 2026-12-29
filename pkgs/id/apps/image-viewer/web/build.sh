@@ -19,3 +19,5 @@ mv image-viewer-web.wasm.opt image-viewer-web.wasm
 mv image-viewer-web.wasm.s image-viewer-web.wasm
 "$WASM_TOOLS" validate image-viewer-web.wasm
 echo "Built image-viewer-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget image-viewer image-viewer-web.wasm

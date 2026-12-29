@@ -28,13 +28,13 @@
 
 ## 4. Design Trade-Offs & Failure Modes
 
-| Dimension | Strength | Trade-Off / Failure Mode |
-| :--- | :--- | :--- |
-| **Unified CRDT + E2EE + RBAC** | Eliminates the "CRDT without auth/encryption" gap; sync relays stay zero-knowledge | Tighter coupling to Jazz's `cojson` wire format than standalone CRDTs (Automerge/Loro/Yjs); migrating data out requires exporting through a decrypted `LocalNode` |
-| **Multi-Platform Rust Crypto** | Fast BLAKE3 + authenticated encryption via `cojson-core-wasm`, `napi-rs`, and `cojson-core-rn` | Maintaining three crypto bindings (Wasm + Node N-API + React Native) increases packaging/build complexity |
-| **Replay-Verified Group Logs** | Prevents spoofed writes even over untrusted relays | Very long permission histories or high-churn groups increase initial verification cost; concurrent admin revocations require careful causal tie-breaking |
-| **Clock-Drift & Large API Surface** | Pragmatic LWW/causal ordering + rich primitives (`CoMap`/`CoList`/`CoVector`/etc.) | Code reviews (Nov 2025) noted experimental clock-drift handling with first-sample bias and a large, still-maturing docs/API surface |
-| **WebSocket Star-Topology Sync** | Trivial deployment on Cloudflare Durable Objects or `jazz-run` | Not a pure serverless P2P/QUIC mesh (unlike Iroh/Willow); relies on WebSocket sync peers/relays for NAT traversal |
+| Dimension                           | Strength                                                                                       | Trade-Off / Failure Mode                                                                                                                                          |
+| :---------------------------------- | :--------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Unified CRDT + E2EE + RBAC**      | Eliminates the "CRDT without auth/encryption" gap; sync relays stay zero-knowledge             | Tighter coupling to Jazz's `cojson` wire format than standalone CRDTs (Automerge/Loro/Yjs); migrating data out requires exporting through a decrypted `LocalNode` |
+| **Multi-Platform Rust Crypto**      | Fast BLAKE3 + authenticated encryption via `cojson-core-wasm`, `napi-rs`, and `cojson-core-rn` | Maintaining three crypto bindings (Wasm + Node N-API + React Native) increases packaging/build complexity                                                         |
+| **Replay-Verified Group Logs**      | Prevents spoofed writes even over untrusted relays                                             | Very long permission histories or high-churn groups increase initial verification cost; concurrent admin revocations require careful causal tie-breaking          |
+| **Clock-Drift & Large API Surface** | Pragmatic LWW/causal ordering + rich primitives (`CoMap`/`CoList`/`CoVector`/etc.)             | Code reviews (Nov 2025) noted experimental clock-drift handling with first-sample bias and a large, still-maturing docs/API surface                               |
+| **WebSocket Star-Topology Sync**    | Trivial deployment on Cloudflare Durable Objects or `jazz-run`                                 | Not a pure serverless P2P/QUIC mesh (unlike Iroh/Willow); relies on WebSocket sync peers/relays for NAT traversal                                                 |
 
 ## 5. Benchmarks, Standards & Verification Separation
 

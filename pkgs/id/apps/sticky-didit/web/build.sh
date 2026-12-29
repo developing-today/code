@@ -13,3 +13,5 @@ wasm-tools strip sticky-didit-web.wasm -o sticky-didit-web.wasm.s
 mv sticky-didit-web.wasm.s sticky-didit-web.wasm
 wasm-tools validate sticky-didit-web.wasm
 echo "Built sticky-didit-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget sticky-didit sticky-didit-web.wasm

@@ -38,6 +38,12 @@ fn transport_route_join_and_store_and_forward_policies() {
         min_join_carrier: CarrierKind::Ssh,
         allow_read_only_below_min: true,
     };
-    assert_eq!(join.authorize_join(CarrierKind::IrohQuic).unwrap(), JoinAccess::Full);
-    assert_eq!(join.authorize_join(CarrierKind::Gopher).unwrap(), JoinAccess::ReadOnly);
+    assert_eq!(
+        join.authorize_join(CarrierKind::IrohQuic).unwrap(),
+        JoinAccess::Full
+    );
+    assert_eq!(
+        join.authorize_join(CarrierKind::Gopher).unwrap(),
+        JoinAccess::ReadOnly
+    );
 }

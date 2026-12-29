@@ -4,8 +4,7 @@ use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
 use id_worlds::program_bundle::{
-    CapabilityReleaseInputs, ProgramSpec, export_with_capability_release,
-    release_manifest_identity,
+    CapabilityReleaseInputs, ProgramSpec, export_with_capability_release, release_manifest_identity,
 };
 use id_worlds::release_preflight::verify_active_release;
 use id_worlds::world::{ModuleProvenance, TrustBasis, TrustDecision};

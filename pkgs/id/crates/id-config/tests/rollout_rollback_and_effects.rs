@@ -42,12 +42,18 @@ fn record_effect_guards_and_rollback_effect_partitioning() {
         rollout.record_effect(sample.clone()),
         Err(RolloutError::NoActiveRevision)
     ));
-    assert!(matches!(rollout.rollback(), Err(RolloutError::NoPreviousRevision)));
+    assert!(matches!(
+        rollout.rollback(),
+        Err(RolloutError::NoPreviousRevision)
+    ));
 
     let adapters = set();
     rollout.stage(&doc(1), &adapters).unwrap();
     rollout.commit().unwrap();
-    assert!(matches!(rollout.rollback(), Err(RolloutError::NoPreviousRevision)));
+    assert!(matches!(
+        rollout.rollback(),
+        Err(RolloutError::NoPreviousRevision)
+    ));
 
     // Empty effect id rejected.
     assert!(matches!(
@@ -61,12 +67,14 @@ fn record_effect_guards_and_rollback_effect_partitioning() {
     ));
 
     // Effect recorded on rev 1 must not appear when rolling back rev 2 -> rev 1.
-    rollout.record_effect(ExternalEffect {
-        effect_id: "rev1-eff".to_owned(),
-        description: "rev1 only".to_owned(),
-        reversible: false,
-        compensating_operation: Some("rev1-comp".to_owned()),
-    }).unwrap();
+    rollout
+        .record_effect(ExternalEffect {
+            effect_id: "rev1-eff".to_owned(),
+            description: "rev1 only".to_owned(),
+            reversible: false,
+            compensating_operation: Some("rev1-comp".to_owned()),
+        })
+        .unwrap();
 
     rollout.stage(&doc(2), &adapters).unwrap();
     rollout.commit().unwrap();
@@ -75,18 +83,22 @@ fn record_effect_guards_and_rollback_effect_partitioning() {
         rollout.record_effect(sample),
         Err(RolloutError::DuplicateEffect(ref id)) if id == "eff-1"
     ));
-    rollout.record_effect(ExternalEffect {
-        effect_id: "eff-2".to_owned(),
-        description: "irrev without comp".to_owned(),
-        reversible: false,
-        compensating_operation: None,
-    }).unwrap();
-    rollout.record_effect(ExternalEffect {
-        effect_id: "eff-3".to_owned(),
-        description: "cache warm".to_owned(),
-        reversible: true,
-        compensating_operation: None,
-    }).unwrap();
+    rollout
+        .record_effect(ExternalEffect {
+            effect_id: "eff-2".to_owned(),
+            description: "irrev without comp".to_owned(),
+            reversible: false,
+            compensating_operation: None,
+        })
+        .unwrap();
+    rollout
+        .record_effect(ExternalEffect {
+            effect_id: "eff-3".to_owned(),
+            description: "cache warm".to_owned(),
+            reversible: true,
+            compensating_operation: None,
+        })
+        .unwrap();
 
     let outcome = rollout.rollback().unwrap();
     assert_eq!(outcome.restored.revision(), 1);

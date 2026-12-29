@@ -158,6 +158,27 @@ impl PgType {
         }
     }
 
+    /// Returns `true` when this column type is a Postgres array.
+    #[must_use]
+    pub const fn is_array(&self) -> bool {
+        matches!(self, Self::Array { .. })
+    }
+
+    /// Returns `true` when this column type is `json` or `jsonb`.
+    #[must_use]
+    pub const fn is_json(&self) -> bool {
+        matches!(self, Self::Json { .. } | Self::Jsonb { .. })
+    }
+
+    /// Returns `true` when this is a `json`/`jsonb` column with an owner-declared shape.
+    #[must_use]
+    pub const fn has_json_shape(&self) -> bool {
+        matches!(
+            self,
+            Self::Json { shape: Some(_) } | Self::Jsonb { shape: Some(_) }
+        )
+    }
+
     fn validate(&self, column: &str) -> Result<(), String> {
         match self {
             Self::Enum { labels } => {
@@ -224,6 +245,12 @@ pub struct FieldShape {
 }
 
 impl JsonShape {
+    /// Returns `true` when this JSON shape accepts `null` values.
+    #[must_use]
+    pub const fn is_nullable(&self) -> bool {
+        matches!(self, Self::Nullable { .. })
+    }
+
     fn validate(&self, column: &str) -> Result<(), String> {
         match self {
             Self::Boolean | Self::Integer | Self::Float64 | Self::String => Ok(()),
@@ -281,6 +308,14 @@ pub enum MappedValue {
     Record(Vec<(String, Self)>),
 }
 
+impl MappedValue {
+    /// Returns `true` when this mapped value is SQL `NULL`.
+    #[must_use]
+    pub const fn is_null(&self) -> bool {
+        matches!(self, Self::Null)
+    }
+}
+
 /// One decoded row: the columns the page carried, in source order.
 ///
 /// A column the query did not project is absent, which is not the same
@@ -297,6 +332,18 @@ impl TypedRow {
         self.columns
             .iter()
             .find_map(|(name, value)| (name == column).then_some(value))
+    }
+
+    /// Number of projected columns carried by this decoded row.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.columns.len()
+    }
+
+    /// Returns `true` when this decoded row carries no columns.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.columns.is_empty()
     }
 }
 
@@ -347,6 +394,12 @@ impl TypedDecoder {
     /// The declared type of `column`.
     pub fn declared_type(&self, column: &str) -> Option<&PgType> {
         self.types.get(column)
+    }
+
+    /// Number of declared columns configured in this typed decoder.
+    #[must_use]
+    pub fn column_count(&self) -> usize {
+        self.types.len()
     }
 
     /// Map one JSON value under `column`'s declared type.
@@ -834,5 +887,66 @@ mod tests {
         );
         assert_eq!(parse_uuid("a0eebc999c0b4ef8bb6d6bb9bd380a11"), None);
         assert_eq!(parse_uuid("g0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"), None);
+    }
+
+    #[test]
+    fn mapping_type_row_and_decoder_observability_helpers() -> Result<(), String> {
+        let arr = PgType::Array {
+            element: Box::new(PgType::Int8),
+        };
+        assert!(arr.is_array());
+        assert!(!arr.is_json());
+        assert!(!arr.has_json_shape());
+
+        let opaque_json = PgType::Jsonb { shape: None };
+        assert!(opaque_json.is_json());
+        assert!(!opaque_json.has_json_shape());
+
+        let nullable_shape = JsonShape::Nullable {
+            inner: Box::new(JsonShape::String),
+        };
+        assert!(nullable_shape.is_nullable());
+        assert!(!JsonShape::Integer.is_nullable());
+
+        let shaped_json = PgType::Json {
+            shape: Some(nullable_shape),
+        };
+        assert!(shaped_json.is_json());
+        assert!(shaped_json.has_json_shape());
+
+        assert!(MappedValue::Null.is_null());
+        assert!(!MappedValue::Boolean(true).is_null());
+
+        let empty_row = TypedRow {
+            columns: Vec::new(),
+        };
+        assert!(empty_row.is_empty());
+        assert_eq!(empty_row.len(), 0);
+
+        let row = TypedRow {
+            columns: vec![
+                ("id".to_owned(), MappedValue::Integer(1)),
+                ("note".to_owned(), MappedValue::Null),
+            ],
+        };
+        assert!(!row.is_empty());
+        assert_eq!(row.len(), 2);
+
+        let allowlist = CollectionAllowlist {
+            schema: "public".to_owned(),
+            relation: "items".to_owned(),
+            columns: vec![crate::allowlist::ColumnDecl {
+                name: "id".to_owned(),
+                filterable: true,
+                orderable: true,
+            }],
+            unique_key: vec!["id".to_owned()],
+            max_limit: None,
+        };
+        let mut types = BTreeMap::new();
+        types.insert("id".to_owned(), PgType::Int8);
+        let decoder = TypedDecoder::new(&allowlist, types)?;
+        assert_eq!(decoder.column_count(), 1);
+        Ok(())
     }
 }

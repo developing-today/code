@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Offline sidecar validator for `specializations.toml`; invokes no Wasm32
+# guest ABI exports (`../../roc-world/ABI.md`, `../../roc-web-wasm/ABI.md`)
+# or native stdio callbacks (`../../roc-stdio/platform.roc`).
 """Validate the notes-wall sidecar specializations.toml and render its pre-flight card.
 
 The declaration format is the *designed* Track D section 2.3 format (IDEA-0447);

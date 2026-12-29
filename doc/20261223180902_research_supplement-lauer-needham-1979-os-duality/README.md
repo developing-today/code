@@ -7,7 +7,7 @@
 
 ## 1. Core Thesis
 
-Hugh C. Lauer and Roger M. Needham's 1979 paper, *On the Duality of Operating System Structures*, established a foundational equivalence theorem in systems architecture: the two dominant concurrency models for structuring operating systems -- **message-oriented systems** and **procedure-oriented (monitor/thread) systems** -- are **formal duals** of one another.
+Hugh C. Lauer and Roger M. Needham's 1979 paper, _On the Duality of Operating System Structures_, established a foundational equivalence theorem in systems architecture: the two dominant concurrency models for structuring operating systems -- **message-oriented systems** and **procedure-oriented (monitor/thread) systems** -- are **formal duals** of one another.
 
 Specifically, any program or operating system constructed cleanly in one model can be mechanically mapped into an equivalent program in the other model with identical logic, identical synchronization semantics, and -- given equally well-engineered underlying primitives -- identical runtime performance.
 
@@ -29,16 +29,16 @@ Specifically, any program or operating system constructed cleanly in one model c
 
 Lauer and Needham construct a direct, element-by-element isomorphism between the two models:
 
-| Message-Oriented Primitive | Procedure-Oriented Dual |
-| :--- | :--- |
-| Processes + message channels | Monitors + exported entry procedures |
-| `SendMessage` + `AwaitReply` | Synchronous procedure call (`PROC` call) |
-| `SendMessage` (no wait) | `FORK` a new lightweight process |
-| `AwaitReply` (deferred) | `JOIN` a forked process |
-| `WaitForMessage` (selective receive / event loop) | Monitor lock entry + condition variable `WAIT` |
-| `SendReply` | Procedure `RETURN` + condition `SIGNAL` |
-| Process main dispatch loop | Monitor lock-acquisition and entry-point dispatch |
-| Static process state | Monitor module data |
+| Message-Oriented Primitive                        | Procedure-Oriented Dual                           |
+| :------------------------------------------------ | :------------------------------------------------ |
+| Processes + message channels                      | Monitors + exported entry procedures              |
+| `SendMessage` + `AwaitReply`                      | Synchronous procedure call (`PROC` call)          |
+| `SendMessage` (no wait)                           | `FORK` a new lightweight process                  |
+| `AwaitReply` (deferred)                           | `JOIN` a forked process                           |
+| `WaitForMessage` (selective receive / event loop) | Monitor lock entry + condition variable `WAIT`    |
+| `SendReply`                                       | Procedure `RETURN` + condition `SIGNAL`           |
+| Process main dispatch loop                        | Monitor lock-acquisition and entry-point dispatch |
+| Static process state                              | Monitor module data                               |
 
 ## 4. Performance Equivalence and Architectural Consequences
 

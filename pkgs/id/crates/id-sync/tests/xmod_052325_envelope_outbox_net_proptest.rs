@@ -4,7 +4,7 @@
 use ed25519_dalek::SigningKey;
 use id_sync::envelope::{Envelope, EnvelopeKind};
 use id_sync::envelope_net::Reply;
-use id_sync::envelope_outbox::{Finish, Outcome, Outbox, Payload, check_target};
+use id_sync::envelope_outbox::{Finish, Outbox, Outcome, Payload, check_target};
 use proptest::prelude::*;
 
 fn hex_lower(bytes: &[u8]) -> String {

@@ -22,11 +22,18 @@ jobs:
           python-version: "3.13"
       - name: unit tests
         run: |
-          set -e
-          for t in infra/fleet-queue-backup/tests/test_*.py; do
+          set -euo pipefail
+          shopt -s nullglob
+          tests=(infra/fleet-queue-backup/tests/test_*.py)
+          if [ "${#tests[@]}" -eq 0 ]; then
+            echo "::error::No test files matched infra/fleet-queue-backup/tests/test_*.py — the suite was not run."
+            exit 1
+          fi
+          for t in "${tests[@]}"; do
             echo "== $t"
             python3 -I "$t"
           done
+          echo "Ran ${#tests[@]} Python test file(s)."
       - name: systemd entry-point tests (#17723)
         run: |
           fail=0

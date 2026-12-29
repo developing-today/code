@@ -2,6 +2,8 @@
 //!
 //! Refs #10192
 
+#![expect(clippy::expect_used)]
+
 use std::fmt::Write as _;
 
 use ed25519_dalek::SigningKey;
@@ -40,7 +42,7 @@ fn make_envelope(origin_seed: u8, group: &str, sequence: u64) -> ChainedEnvelope
 }
 
 #[test]
-fn blob_content_envelope_forwards_and_verifies() {
+fn blob_content_envelope_forwards_and_verifies() -> Result<(), &'static str> {
     let mut frontier = AllowlistFrontier::new();
     frontier.allow("group-blob", &key_id(2));
     let mut gate = RelayGate::new(&key(9), frontier);
@@ -62,8 +64,10 @@ fn blob_content_envelope_forwards_and_verifies() {
 
     let msg = RelayedMessage::new(env);
     let GateDecision::Forward(out) = gate.decide(&msg, 3_010) else {
-        panic!("blob message must forward");
+        return Err("blob message must forward");
     };
     assert_eq!(out.hops.len(), 1);
     out.verify_envelope().expect("envelope verifies");
+
+    Ok(())
 }

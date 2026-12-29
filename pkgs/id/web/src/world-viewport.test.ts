@@ -35,6 +35,24 @@ describe("world pane viewport measurement", () => {
     expect(cells.width).toBe(29);
   });
 
+  it("fits 390px, 768px and desktop widths without horizontal overflow (#26295)", () => {
+    // Oracle: the rendered grid is cells * 0.6em wide and must fit inside
+    // the pane content box (clientWidth minus p-4 padding) at each width,
+    // so no horizontal scrollbar appears and every cell stays tappable.
+    for (const [clientWidth, columns] of [
+      [390, 40],
+      [768, 83],
+      [1440, 160],
+    ] as const) {
+      const cells = viewportCellsForPane(pane({ clientWidth }));
+      expect(cells.width).toBe(columns);
+      const renderedPx = cells.width * 14.625 * 0.6;
+      expect(renderedPx).toBeLessThanOrEqual(clientWidth - 32);
+      // One more column would overflow: the fit is maximal, not padded.
+      expect(renderedPx + 14.625 * 0.6).toBeGreaterThan(clientWidth - 32);
+    }
+  });
+
   it("reports the desktop pane at 32 columns and 4 rows", () => {
     const cells = viewportCellsForPane(pane({}));
     expect(cells).toEqual({ width: 32, height: 4 });

@@ -142,6 +142,7 @@ pub struct SearchQuery {
 
 /// Request body for POST /api/tags (set a tag).
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SetTagRequest {
     pub subject: String,
     pub key: String,
@@ -154,6 +155,7 @@ pub struct SetTagRequest {
 
 /// Request body for DELETE /api/tags.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DelTagRequest {
     pub subject: String,
     pub key: String,
@@ -752,5 +754,14 @@ mod tests {
             recv_tag_broadcast(&mut receiver).await,
             TagBroadcastRead::Event(TagEvent::DelAll { subject, .. }) if subject == "second.md"
         ));
+    }
+
+    #[test]
+    fn tag_mutation_requests_reject_unknown_fields() {
+        let bad_set = r#"{"subject":"doc.md","key":"status","value":"ok","admin_override":true}"#;
+        assert!(serde_json::from_str::<SetTagRequest>(bad_set).is_err());
+
+        let bad_del = r#"{"subject":"doc.md","key":"status","all":false,"extra":1}"#;
+        assert!(serde_json::from_str::<DelTagRequest>(bad_del).is_err());
     }
 }

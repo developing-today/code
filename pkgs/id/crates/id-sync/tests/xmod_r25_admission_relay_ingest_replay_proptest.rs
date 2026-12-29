@@ -4,9 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use id_sync::admission::{
-    BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN,
-};
+use id_sync::admission::{BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN};
 use id_sync::federation::slices::b02_key_revocation::RevocationRegistry;
 use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, RelayIngestMetrics};
 use id_sync::replay::{ALPN as REPLAY_ALPN, check_id};

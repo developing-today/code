@@ -3,7 +3,7 @@
 const maxItems = 48;
 const retained = 8;
 const store = "notebooks";
-const localHint = "On this device · Anyone using this browser profile can open these notebooks.";
+const localHint = "Cached in this browser · Sign in to sync notebooks to Cloudflare.";
 class ShelfError extends Error {}
 class Conflict extends ShelfError {}
 
@@ -118,7 +118,7 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved,sc
   title.placeholder="Untitled notebook";
   title.setAttribute("aria-label","Notebook name");
   title.autocomplete="off";
-  const message=element("span","Name your notebook to keep versions on this device.","nb-storage");
+  const message=element("span","Name your notebook to keep cached versions and sync when signed in.","nb-storage");
   message.setAttribute("role","status");
   const list=element("details");
   const summary=element("summary","Notebooks");
@@ -134,7 +134,7 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved,sc
   const controls=element("div",undefined,"row");
   controls.append(title,save,copy);
   const hint=document.body.hasAttribute("data-private-saves")
-    ? "Files stay on this device and use your Launchpad backup settings." : localHint;
+    ? "Notebooks cache locally and sync automatically to Cloudflare." : localHint;
   list.append(summary,element("p",hint+" Up to eight versions per notebook."),search,results);
   root.append(controls,message,list);
 
@@ -158,7 +158,7 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved,sc
     search.value="";
     list.open=false;
     if (catalogError) fail(catalogError);
-    else message.textContent="Name your notebook to keep versions on this device.";
+    else message.textContent="Name your notebook to keep cached versions and sync when signed in.";
     status();
   }
   async function persist(automatic=false,fork=false) {
@@ -182,7 +182,7 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved,sc
       if (token===change) {
         editing=false;
         saved();
-        message.textContent="Saved on this device · Automatic saving on";
+        message.textContent="Cached locally · Automatic sync on";
       } else queued=true;
       refresh();
     } catch(e) {
@@ -225,7 +225,7 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved,sc
         saved();
       }
       message.textContent=index ? "Earlier version opened as a copy. Choose Save notebook to keep it." :
-        "Opened on this device · Automatic saving on";
+        "Opened from local cache · Automatic sync on";
       status();
       list.open=false;
     } catch(e) { fail(e); refresh(); }

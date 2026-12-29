@@ -5,8 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use id_core::graph::query::GraphReadPolicy;
 use id_core::graph::live_sub::{CausalWatermark, VisKey};
+use id_core::graph::query::GraphReadPolicy;
 use id_core::signed_envelope::LogicalGraphId;
 use serde_json::Value;
 use thiserror::Error;
@@ -269,18 +269,16 @@ pub fn parse_app_graph_records(
                 expected,
             });
         }
-        let value: Value = serde_json::from_str(object_raw).map_err(|source| {
-            AppGraphSyncError::InvalidJson {
+        let value: Value =
+            serde_json::from_str(object_raw).map_err(|source| AppGraphSyncError::InvalidJson {
                 line: line_no,
                 source,
-            }
-        })?;
-        let object_json = serde_json::to_string(&value).map_err(|source| {
-            AppGraphSyncError::InvalidJson {
+            })?;
+        let object_json =
+            serde_json::to_string(&value).map_err(|source| AppGraphSyncError::InvalidJson {
                 line: line_no,
                 source,
-            }
-        })?;
+            })?;
         parsed.push(ParsedTriple {
             subject: subject.to_owned(),
             predicate: predicate.to_owned(),
@@ -336,14 +334,11 @@ pub fn reconcile_app_snapshots(
             }
         }
         for (key, object_json) in snap_scalars {
-            scalars
-                .entry(key)
-                .or_default()
-                .push(ScalarCandidate {
-                    logical_clock: snap.logical_clock,
-                    object_json,
-                    replica_id: snap.replica_id.as_str(),
-                });
+            scalars.entry(key).or_default().push(ScalarCandidate {
+                logical_clock: snap.logical_clock,
+                object_json,
+                replica_id: snap.replica_id.as_str(),
+            });
         }
     }
 
@@ -455,7 +450,11 @@ pub fn apply_reconciled_to_index_and_bridge(
     for row in previous_indexed {
         if row.graph == graph {
             prev_by_tuple.insert(
-                (row.subject.clone(), row.predicate.clone(), row.object.clone()),
+                (
+                    row.subject.clone(),
+                    row.predicate.clone(),
+                    row.object.clone(),
+                ),
                 row,
             );
         }
@@ -472,11 +471,7 @@ pub fn apply_reconciled_to_index_and_bridge(
         };
         if !desired.contains(&key_triple) {
             withdrawn.push((*prev_row).clone());
-            retractions.push(RetractionEntry::assertion(
-                graph,
-                prev_row.key,
-                retract_rec,
-            ));
+            retractions.push(RetractionEntry::assertion(graph, prev_row.key, retract_rec));
         }
     }
 
@@ -612,6 +607,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::expect_used, clippy::unwrap_used)]
     fn parses_all_four_flagship_exports_and_rejects_bad_inputs() {
         let fixtures = [
             (
@@ -636,9 +632,11 @@ mod tests {
             let parsed = parse_app_graph_records(app, raw).expect("valid fixture");
             assert_eq!(parsed.len(), 2);
         }
-        assert!(parse_app_graph_records(FlagshipApp::Checklist, "GRAPH_EXPORT empty")
-            .unwrap()
-            .is_empty());
+        assert!(
+            parse_app_graph_records(FlagshipApp::Checklist, "GRAPH_EXPORT empty")
+                .unwrap()
+                .is_empty()
+        );
 
         assert!(matches!(
             parse_app_graph_records(
@@ -666,16 +664,13 @@ mod tests {
     fn triple_strategy(app: FlagshipApp) -> impl Strategy<Value = ParsedTriple> {
         let prefix = app.prefix().to_owned();
         let preds = vec!["text", "done", "title", "links_to", "depends_on", "tagged"];
-        (
-            0u8..3,
-            proptest::sample::select(preds),
-            0u8..4,
-        )
-            .prop_map(move |(subj_id, pred, val_id)| ParsedTriple {
+        (0u8..3, proptest::sample::select(preds), 0u8..4).prop_map(
+            move |(subj_id, pred, val_id)| ParsedTriple {
                 subject: format!("{prefix}item:{subj_id}"),
                 predicate: pred.to_owned(),
                 object_json: format!("\"v{val_id}\""),
-            })
+            },
+        )
     }
 
     proptest! {
@@ -708,6 +703,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
     fn live_sub_bridge_receives_delta_and_join_query_spans_flagship_graphs() {
         let path = temp_index();
         let index = GraphIndex::open(&path).expect("open temp index");
@@ -743,7 +739,10 @@ mod tests {
 
         // Drain empty initial snapshot.
         let initial = bridge.poll(sub_id).expect("poll initial");
-        assert!(matches!(initial, SubEvent::SnapshotPage { complete: true, .. }));
+        assert!(matches!(
+            initial,
+            SubEvent::SnapshotPage { complete: true, .. }
+        ));
 
         // Reconcile two conflicting checklist snapshots and apply delta.
         let local = ReplicaSnapshot {
@@ -766,7 +765,12 @@ mod tests {
         };
         let reconciled = reconcile_app_snapshots(FlagshipApp::Checklist, &local, &remote);
         assert_eq!(reconciled.conflicts.len(), 1);
-        assert!(reconciled.triples.iter().any(|t| t.predicate == CONFLICT_PREDICATE));
+        assert!(
+            reconciled
+                .triples
+                .iter()
+                .any(|t| t.predicate == CONFLICT_PREDICATE)
+        );
 
         let report = apply_reconciled_to_index_and_bridge(
             &index,
@@ -785,7 +789,12 @@ mod tests {
         match event {
             SubEvent::Delta { batch, .. } => {
                 assert_eq!(batch.ops.len(), 2);
-                assert!(batch.ops.iter().all(|op| matches!(op, DeltaOp::Insert { .. })));
+                assert!(
+                    batch
+                        .ops
+                        .iter()
+                        .all(|op| matches!(op, DeltaOp::Insert { .. }))
+                );
             }
             SubEvent::SnapshotPage { rows, .. } => {
                 assert!(!rows.is_empty());
@@ -812,10 +821,26 @@ mod tests {
             .unwrap(),
             conflicts: Vec::new(),
         };
-        apply_reconciled_to_index_and_bridge(&index, &mut bridge, [8u8; 32], obsidian_gid, 1, &[], &obs)
-            .expect("apply obsidian");
-        apply_reconciled_to_index_and_bridge(&index, &mut bridge, [9u8; 32], bookmarks_gid, 1, &[], &bm)
-            .expect("apply bookmarks");
+        apply_reconciled_to_index_and_bridge(
+            &index,
+            &mut bridge,
+            [8u8; 32],
+            obsidian_gid,
+            1,
+            &[],
+            &obs,
+        )
+        .expect("apply obsidian");
+        apply_reconciled_to_index_and_bridge(
+            &index,
+            &mut bridge,
+            [9u8; 32],
+            bookmarks_gid,
+            1,
+            &[],
+            &bm,
+        )
+        .expect("apply bookmarks");
 
         let join = query_cross_app_links(
             &index,

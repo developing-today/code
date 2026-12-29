@@ -98,6 +98,6 @@ fn transport_verified_rejects_tampered_payload_bytes() {
         )
         .unwrap_err();
     assert_eq!(err.stage(), "gate");
-    assert_eq!(err.class(), "malformed");
+    assert_eq!(err.class(), "payload");
     assert!(matches!(err, LifecycleRejection::Gate(_)));
 }

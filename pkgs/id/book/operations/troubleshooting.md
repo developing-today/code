@@ -52,7 +52,7 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Symptom.** `id group join <INVITE>` parses the invitation ticket and then fails, every time, with the message that group join is unavailable: invitation parsing works, but admission and network acceptance are not implemented yet, and no group membership was recorded. The process exits `1`.
 
-**Cause.** The handler is a stub by design at this revision. The top-level help summary for `group` lists "join" among its verbs, which is the misleading side (disagreement CLI-9); the subcommand's own help states "Unavailable" as its first line, and the handler matches it. A malformed ticket fails earlier, with the invitation parse error, which is a different failure from the stub message.
+**Cause.** The handler is a stub by design at this revision. The top-level help summary for `group` in `crates/id-cli/src/cli/mod.rs` no longer lists `join` among its verbs (resolving former disagreement CLI-9); the subcommand's own help states "Unavailable" as its first line, and the handler matches it. A malformed ticket fails earlier, with the invitation parse error, which is a different failure from the stub message.
 
 **Fix.** None in the CLI today. Do not retry, do not regenerate the ticket as a remedy for the stub message, and do not script membership on top of `group join`. Groups are created and managed with the other verbs in [Groups, documents, claims and keys](../reference/cli-groups-identity.md); admission by invitation is recorded there as unimplemented.
 
@@ -86,14 +86,14 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Cause.** The file given to `--server-config <FILE>` is loaded at startup and a malformed file fails fast, before the node serves anything. An empty file is valid; every table in the format is optional. The `[budgets]` table implements nine top-level rate/burst keys (`app_inbound_bytes_per_second`, `app_inbound_bytes_per_hour`, `app_outbound_bytes_per_second`, `app_outbound_bytes_per_hour`, `per_peer_bytes_per_hour`, `per_peer_burst_bytes_per_minute`, `per_world_bytes_per_hour`, `per_world_burst_bytes_per_minute`, and `per_ip_bytes_per_hour`) plus `[[budgets.counterparty]]` entries; the module doc comment in `crates/id-cli/src/server_config/mod.rs` now documents all nine scalar keys (resolving the earlier three-of-five under-listing in disagreement WEB-14).
 
-**Fix.** Correct the TOML at the position the parse error names, and check any budget behaviour against the key list in [Configuration and environment](../reference/configuration.md) rather than the module doc comment. A missing `world-state` feature is a different startup error with a different fix: `--server-config` names the feature, not the file.
+**Fix.** Correct the TOML at the position the parse error names, and check any budget behaviour against the key list in [Configuration and environment](../reference/configuration.md) (which now matches the nine scalar keys documented in `crates/id-cli/src/server_config/mod.rs`). A missing `world-state` feature is a different startup error with a different fix: `--server-config` names the feature, not the file.
 
 ## Quick checks before filing anything
 
-| Check                                       | What it settles                                                                               |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `id --version` prints two lines             | The binary is a current-source build, and the second line names the defaults source in force. |
-| `id walk --help` exists                     | The binary is not one of the old store builds (CLI-4).                                        |
+| Check                                       | What it settles                                                                                                          |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `id --version` prints two lines             | The binary is a current-source build, and the second line names the defaults source in force.                            |
+| `id walk --help` exists                     | The binary is not one of the old store builds (CLI-4).                                                                   |
 | The data directory holds `.iroh-serve.lock` | A serve owns that directory now, or a stale lock outlived its process (automatic Unix reclaim / manual fallback, above). |
-| `id world journal check <DIR>` exits `0`    | That world's journal is valid and readable by this binary.                                    |
-| Exit code is `2`                            | The command line itself was rejected; fix the flags before investigating the node.            |
+| `id world journal check <DIR>` exits `0`    | That world's journal is valid and readable by this binary.                                                               |
+| Exit code is `2`                            | The command line itself was rejected; fix the flags before investigating the node.                                       |

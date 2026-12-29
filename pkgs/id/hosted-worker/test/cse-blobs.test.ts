@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { UserDO, HDR_BINDING, HDR_CSE, HDR_JURISDICTION, HDR_ROUTED, blobObjectKey } from "../src/user-do.ts";
 import worker from "../src/worker.ts";
+import { HDR_BLOB_HOLDER } from "../src/blob-holder-do.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -308,4 +309,13 @@ test("front door strips a client-supplied internal CSE header", async () => {
     false,
     "a client cannot turn on CSE scoping by naming the internal header",
   );
+});
+
+test("front door strips a client-supplied blob holder header (#29536)", async () => {
+  const env = makeFrontEnv(fakeBucket());
+  const res = await worker.fetch(
+    front("/v1/blob-holders/sync", { method: "POST", headers: { [HDR_BLOB_HOLDER]: "1" } }),
+    env as never,
+  );
+  assert.equal(res.status, 404, "the holder sync route is unreachable through the front door");
 });

@@ -60,8 +60,9 @@ impl MiniCast {
         let sessions = keys
             .into_iter()
             .map(|(key, (verifying, state))| {
-                let session = Session::init(verifying, state, reg.clone(), &scheme_policy(SCHEME_V1))
-                    .expect("session init");
+                let session =
+                    Session::init(verifying, state, reg.clone(), &scheme_policy(SCHEME_V1))
+                        .expect("session init");
                 (key, session)
             })
             .collect();
@@ -100,13 +101,24 @@ fn recover_rotates_epoch_and_produces_removal_and_readd_envelopes() {
         .sessions
         .get_mut(&a)
         .expect("a")
-        .recover(&view_of(&[a]), &devices, &view_of(&[a, c]), &devices, b, c, &cast.rng)
+        .recover(
+            &view_of(&[a]),
+            &devices,
+            &view_of(&[a, c]),
+            &devices,
+            b,
+            c,
+            &cast.rng,
+        )
         .expect("recover");
 
     assert!(!recovery.removal.is_empty());
     assert!(recovery.readd.len() >= 2);
     assert_ne!(recovery.epoch_before, recovery.epoch_after);
-    assert_eq!(cast.sessions[&a].members().expect("m"), BTreeSet::from([a, c]));
+    assert_eq!(
+        cast.sessions[&a].members().expect("m"),
+        BTreeSet::from([a, c])
+    );
 
     let post = cast
         .sessions

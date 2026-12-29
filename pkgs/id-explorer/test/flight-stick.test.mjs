@@ -30,3 +30,22 @@ test("Pacifism vertical controls compensate for the quarter-turn",()=>{
     assert.deepEqual(steerVector(x,y,true),steerVector(-y,x));
   }
 });
+
+import {rockPoint} from "../player/club/retro.mjs";
+
+test("field aiming inverts both portrait rotation and letterboxing, excluding score bar and margins",()=>{
+  for (const portrait of [true,false]) {
+    for (const [width,height] of [[360,660],[932,400],[1140,740]]) {
+      const rect={left:56,top:72,width,height};
+      const w=portrait?260:480,h=portrait?500:288;
+      const k=Math.min(width/w,height/h);
+      const aim=(x,y)=>rockPoint(rect,rect.left+width/2+(x-w/2)*k,rect.top+height/2+(y-h/2)*k,portrait);
+      assert.equal(aim(w/2,9),undefined);
+      assert.equal(aim(-4,h/2),undefined);
+      for (const [u,v] of [[.1,.24],[.75,.9],[.5,.5]]) {
+        const p=portrait?aim(10+240*v,30+460*(1-u)):aim(10+460*u,36+240*v);
+        assert.ok(Math.abs(p.u-u)<1e-6 && Math.abs(p.v-v)<1e-6);
+      }
+    }
+  }
+});

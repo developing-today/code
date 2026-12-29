@@ -492,6 +492,7 @@ impl FeedLedger {
 
     /// Decodes a presented cursor, checks its MAC, scope binding and
     /// freshness against this ledger.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn validate(
         &self,
         server_key: &[u8; 32],
@@ -604,8 +605,12 @@ mod tests {
     #[test]
     fn future_cursor_above_high_water_reports_expired() {
         let mut ledger = FeedLedger::new("srv-1".into(), "t-1".into(), query_fp(), 1, 0);
-        ledger.append("auth-a".into(), 1, 1, "obj-1".into()).unwrap();
-        ledger.append("auth-a".into(), 1, 2, "obj-2".into()).unwrap();
+        ledger
+            .append("auth-a".into(), 1, 1, "obj-1".into())
+            .unwrap();
+        ledger
+            .append("auth-a".into(), 1, 2, "obj-2".into())
+            .unwrap();
         let cutoff = vec![FrontierPin {
             authority: "auth-a".into(),
             epoch: 1,
@@ -625,7 +630,9 @@ mod tests {
     #[test]
     fn tampered_mac_reports_mismatch() {
         let mut ledger = FeedLedger::new("srv-1".into(), "t-1".into(), query_fp(), 1, 0);
-        ledger.append("auth-a".into(), 1, 1, "obj-1".into()).unwrap();
+        ledger
+            .append("auth-a".into(), 1, 1, "obj-1".into())
+            .unwrap();
         let cutoff = vec![FrontierPin {
             authority: "auth-a".into(),
             epoch: 1,
@@ -666,7 +673,9 @@ mod tests {
     #[test]
     fn mismatched_last_entry_id_for_seq_reports_mismatch() {
         let mut ledger = FeedLedger::new("srv-1".into(), "t-1".into(), query_fp(), 1, 0);
-        ledger.append("auth-a".into(), 1, 1, "obj-1".into()).unwrap();
+        ledger
+            .append("auth-a".into(), 1, 1, "obj-1".into())
+            .unwrap();
         let cursor = ledger.mint(
             &key(),
             &[FrontierPin {
@@ -674,7 +683,7 @@ mod tests {
                 epoch: 1,
                 sequence: 1,
             }],
-            (1, "feed-entry-99999999".to_string()),
+            (1, "feed-entry-99999999".to_owned()),
             10_000,
         );
         assert_eq!(

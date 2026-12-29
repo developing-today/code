@@ -10,18 +10,19 @@
 
 ## 2. Schema and Column Semantics
 
-| Column | Type | References | Description |
-| --- | --- | --- | --- |
-| `oid` | `oid` | -- | Row identifier |
-| `polname` | `name` | -- | Policy name (unique per `polrelid`) |
-| `polrelid` | `oid` | `pg_class.oid` | Table to which the policy applies |
-| `polcmd` | `char` | -- | Command scope: `'r'` (`SELECT`), `'a'` (`INSERT`), `'w'` (`UPDATE`), `'d'` (`DELETE`), or `'*'` (`ALL`) |
-| `polpermissive` | `bool` | -- | `true` for `PERMISSIVE` (OR-combined); `false` for `RESTRICTIVE` (AND-combined) |
-| `polroles` | `oid[]` | `pg_authid.oid` | Array of role OIDs to which the policy applies (`{0}` represents `PUBLIC`) |
-| `polqual` | `pg_node_tree` | -- | Parsed `USING` expression tree filtering visible/existing rows |
-| `polwithcheck` | `pg_node_tree` | -- | Parsed `WITH CHECK` expression tree validating newly inserted/updated rows |
+| Column          | Type           | References      | Description                                                                                             |
+| --------------- | -------------- | --------------- | ------------------------------------------------------------------------------------------------------- |
+| `oid`           | `oid`          | --              | Row identifier                                                                                          |
+| `polname`       | `name`         | --              | Policy name (unique per `polrelid`)                                                                     |
+| `polrelid`      | `oid`          | `pg_class.oid`  | Table to which the policy applies                                                                       |
+| `polcmd`        | `char`         | --              | Command scope: `'r'` (`SELECT`), `'a'` (`INSERT`), `'w'` (`UPDATE`), `'d'` (`DELETE`), or `'*'` (`ALL`) |
+| `polpermissive` | `bool`         | --              | `true` for `PERMISSIVE` (OR-combined); `false` for `RESTRICTIVE` (AND-combined)                         |
+| `polroles`      | `oid[]`        | `pg_authid.oid` | Array of role OIDs to which the policy applies (`{0}` represents `PUBLIC`)                              |
+| `polqual`       | `pg_node_tree` | --              | Parsed `USING` expression tree filtering visible/existing rows                                          |
+| `polwithcheck`  | `pg_node_tree` | --              | Parsed `WITH CHECK` expression tree validating newly inserted/updated rows                              |
 
 Unique index invariants:
+
 - `pg_policy_oid_index` on `(oid)`
 - `pg_policy_polrelid_polname_index` on `(polrelid, polname)`
 

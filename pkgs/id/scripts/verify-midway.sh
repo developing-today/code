@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Usage: bash verify-midway.sh (no arguments), in starter-tools.nix.
 set -euo pipefail
-if (($#)); then echo "Unexpected argument: $1" >&2; exit 2; fi
+if (($#)); then
+  echo "Unexpected argument: $1" >&2
+  exit 2
+fi
 # Resolve symlinks before anchoring (#23921): dirname of the
 # invocation path is the symlink's tree, not this script's tree, so a
 # symlinked invocation would run/certify the wrong tree.
@@ -21,6 +24,6 @@ while read -r app; do
   for host in web program stdio; do
     bash "apps/$app/$host/build.sh"
   done
-done <<< "$games"
+done <<<"$games"
 node examples/roc-web-wasm/test/midway.mjs
 node examples/roc-web-wasm/test/loomdeep.mjs

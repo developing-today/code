@@ -34,7 +34,10 @@ fn device_info_provider_manifest_and_version_constant_match_contract() {
     assert_eq!(DEVICE_MANIFEST_VERSION, 1);
 
     let entry = PROVIDER_REGISTRY.get("device.info");
-    assert!(entry.is_some(), "device.info must be registered in PROVIDER_REGISTRY");
+    assert!(
+        entry.is_some(),
+        "device.info must be registered in PROVIDER_REGISTRY"
+    );
     if let Some(manifest) = entry {
         assert_eq!(manifest.kind, ProviderKind::Request);
         assert_eq!(manifest.default_ceiling, DefaultCeiling::Included);
@@ -51,14 +54,20 @@ fn device_manifest_to_json_and_from_json_round_trip_wire_shape() {
 
     if let Some(obj) = wire.as_object() {
         assert_eq!(obj.len(), 6);
-        assert_eq!(obj.get("manifest"), Some(&json!({ "v": DEVICE_MANIFEST_VERSION })));
+        assert_eq!(
+            obj.get("manifest"),
+            Some(&json!({ "v": DEVICE_MANIFEST_VERSION }))
+        );
         assert_eq!(obj.get("display"), Some(&manifest.display));
         assert_eq!(obj.get("input"), Some(&manifest.input));
         assert_eq!(obj.get("sensors"), Some(&manifest.sensors));
         assert_eq!(obj.get("audio"), Some(&manifest.audio));
         assert_eq!(obj.get("network"), Some(&manifest.network));
     } else {
-        assert!(wire.is_object(), "DeviceManifest::to_json must return a JSON object");
+        assert!(
+            wire.is_object(),
+            "DeviceManifest::to_json must return a JSON object"
+        );
     }
 
     assert_eq!(DeviceManifest::from_json(&wire), Ok(manifest.clone()));
@@ -74,7 +83,10 @@ fn device_manifest_to_json_and_from_json_round_trip_wire_shape() {
         if let Some(val) = envelope.get("value") {
             assert_eq!(DeviceManifest::from_json(val), Ok(manifest));
         } else {
-            assert!(envelope.get("value").is_some(), "result envelope must carry value");
+            assert!(
+                envelope.get("value").is_some(),
+                "result envelope must carry value"
+            );
         }
     }
 }
@@ -92,7 +104,9 @@ fn device_manifest_from_json_rejects_bad_version_and_invalid_sections() {
     ] {
         assert_eq!(
             DeviceManifest::from_json(&bad_ver),
-            Err(CapError::bad_args_with("device manifest carries no version"))
+            Err(CapError::bad_args_with(
+                "device manifest carries no version"
+            ))
         );
     }
 
@@ -104,7 +118,9 @@ fn device_manifest_from_json_rejects_bad_version_and_invalid_sections() {
         }
         assert_eq!(
             DeviceManifest::from_json(&mutated),
-            Err(CapError::bad_args_with("unsupported device manifest version"))
+            Err(CapError::bad_args_with(
+                "unsupported device manifest version"
+            ))
         );
     }
 
@@ -121,7 +137,13 @@ fn device_manifest_from_json_rejects_bad_version_and_invalid_sections() {
             )))
         );
 
-        for non_obj in [json!(null), json!([]), json!("text"), json!(42), json!(true)] {
+        for non_obj in [
+            json!(null),
+            json!([]),
+            json!("text"),
+            json!(42),
+            json!(true),
+        ] {
             let mut wrong_type = base.clone();
             if let Some(obj) = wrong_type.as_object_mut() {
                 obj.insert(String::from(section_name), non_obj);
@@ -138,24 +160,42 @@ fn device_manifest_from_json_rejects_bad_version_and_invalid_sections() {
 
 #[test]
 fn device_manifest_requested_version_defaults_accepts_v1_and_refuses_others() {
-    assert_eq!(DeviceManifest::requested_version(&json!(null)), Ok(DEVICE_MANIFEST_VERSION));
-    assert_eq!(DeviceManifest::requested_version(&json!({})), Ok(DEVICE_MANIFEST_VERSION));
+    assert_eq!(
+        DeviceManifest::requested_version(&json!(null)),
+        Ok(DEVICE_MANIFEST_VERSION)
+    );
+    assert_eq!(
+        DeviceManifest::requested_version(&json!({})),
+        Ok(DEVICE_MANIFEST_VERSION)
+    );
     assert_eq!(
         DeviceManifest::requested_version(&json!({ "v": DEVICE_MANIFEST_VERSION })),
         Ok(DEVICE_MANIFEST_VERSION)
     );
 
-    for non_u64 in [json!(null), json!(-1), json!("1"), json!(true), json!([]), json!({}), json!(1.5)] {
+    for non_u64 in [
+        json!(null),
+        json!(-1),
+        json!("1"),
+        json!(true),
+        json!([]),
+        json!({}),
+        json!(1.5),
+    ] {
         assert_eq!(
             DeviceManifest::requested_version(&json!({ "v": non_u64 })),
-            Err(CapError::bad_args_with("device.info v is not an unsigned integer"))
+            Err(CapError::bad_args_with(
+                "device.info v is not an unsigned integer"
+            ))
         );
     }
 
     for unsupported in [0u64, 2, 7, u64::MAX] {
         assert_eq!(
             DeviceManifest::requested_version(&json!({ "v": unsupported })),
-            Err(CapError::bad_args_with("unsupported device manifest version"))
+            Err(CapError::bad_args_with(
+                "unsupported device manifest version"
+            ))
         );
     }
 }

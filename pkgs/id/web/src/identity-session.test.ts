@@ -197,4 +197,52 @@ describe("session expiry warning window", () => {
     expect(isTemporaryIdentity()).toBe(false);
     expect(getStoredIdentity()).toBeNull();
   });
+
+  it("retries /api/identity/me once on timeout and preserves stored identity", async () => {
+    vi.useFakeTimers();
+    try {
+      const { ensureIdentity, saveIdentity } = await import("./identity-session");
+      saveIdentity("t1", "c1", "Lee");
+      const fetchMock = vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const pending = ensureIdentity();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await pending).toEqual({ token: "t1", clientId: "c1", name: "Lee" });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never retries POST /api/identity/register or /api/identity/name on timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      const { ensureIdentity, saveIdentity, getStoredIdentity, updateDisplayName } = await import("./identity-session");
+      const fetchMock = vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const regPending = ensureIdentity();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await regPending).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      saveIdentity("t1", "c1", "Lee");
+      const namePending = updateDisplayName("t1", "Kim");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await namePending).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(getStoredIdentity()?.name).toBe("Lee");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

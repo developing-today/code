@@ -21,12 +21,8 @@ use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b06_rejection_events::{
     GENESIS, ObservedGate, reason_class, verify_chain,
 };
-use id_sync::federation::slices::b07_conflict_report::{
-    VersionHeader, conflict_key,
-};
-use id_sync::federation::slices::b09_anti_entropy::{
-    Inventory, diverged_objects, divergence,
-};
+use id_sync::federation::slices::b07_conflict_report::{VersionHeader, conflict_key};
+use id_sync::federation::slices::b09_anti_entropy::{Inventory, diverged_objects, divergence};
 use id_sync::federation::slices::b32_ingest_gate::{
     FreshnessWindow, IngressPath, SignerAuthorization, sign_envelope,
 };

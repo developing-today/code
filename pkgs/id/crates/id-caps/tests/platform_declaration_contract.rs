@@ -46,6 +46,8 @@ fn platform_declaration_refuses_non_forward_epoch_and_bad_format() {
     bad_fmt.format_version = PLATFORM_FORMAT_VERSION + 1;
     assert_eq!(
         validate_platform_declaration(&bad_fmt, None),
-        Err(PlatformRefusal::UnsupportedFormat(PLATFORM_FORMAT_VERSION + 1))
+        Err(PlatformRefusal::UnsupportedFormat(
+            PLATFORM_FORMAT_VERSION + 1
+        ))
     );
 }

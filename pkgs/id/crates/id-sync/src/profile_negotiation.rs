@@ -20,9 +20,7 @@ use crate::wire_frame::{
     ErrorCode, FLAG_FRAGMENTED, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES, SCHEMA_MAJOR,
 };
 
-pub use id_wire::{
-    EXT_INTEREST_SCOPE, EXT_QOS_TIER, EXT_SYNC_STATE, EXT_WIRE_PROFILE,
-};
+pub use id_wire::{EXT_INTEREST_SCOPE, EXT_QOS_TIER, EXT_SYNC_STATE, EXT_WIRE_PROFILE};
 /// TLV key reserved for [`crate::server_profile::ChunkHeader`] (`S3.19`).
 pub const EXT_CHUNK_META: u16 = 0x0024;
 
@@ -411,17 +409,23 @@ impl FrameMetadata {
         let profile_bytes = profile_tlv.ok_or(NegotiationError::MissingProfileMetadata)?;
         let profile = parse_single_byte(profile_bytes, EXT_WIRE_PROFILE)
             .and_then(WireProfile::from_wire)
-            .ok_or_else(|| NegotiationError::InvalidMetadata("invalid WireProfile TLV".to_owned()))?;
+            .ok_or_else(|| {
+                NegotiationError::InvalidMetadata("invalid WireProfile TLV".to_owned())
+            })?;
 
         let qos_bytes = qos_tlv.ok_or_else(|| {
-            NegotiationError::InvalidMetadata("missing QosTier TLV alongside WireProfile".to_owned())
+            NegotiationError::InvalidMetadata(
+                "missing QosTier TLV alongside WireProfile".to_owned(),
+            )
         })?;
         let qos = parse_single_byte(qos_bytes, EXT_QOS_TIER)
             .and_then(QosTier::from_wire)
             .ok_or_else(|| NegotiationError::InvalidMetadata("invalid QosTier TLV".to_owned()))?;
 
         let sync_bytes = sync_tlv.ok_or_else(|| {
-            NegotiationError::InvalidMetadata("missing SyncState TLV alongside WireProfile".to_owned())
+            NegotiationError::InvalidMetadata(
+                "missing SyncState TLV alongside WireProfile".to_owned(),
+            )
         })?;
         let sync_state = parse_single_byte(sync_bytes, EXT_SYNC_STATE)
             .and_then(SyncState::from_wire)
@@ -482,8 +486,7 @@ impl NegotiationConfig {
             offered_profiles: vec![profile],
             required_min_profile: profile,
             capabilities: profile.capabilities_mask(),
-            max_frame_bytes: u32::try_from(profile.limits().max_frame_bytes)
-                .unwrap_or(u32::MAX),
+            max_frame_bytes: u32::try_from(profile.limits().max_frame_bytes).unwrap_or(u32::MAX),
             min_frame_bytes: 256,
         }
     }
@@ -627,8 +630,8 @@ impl NegotiationMessage {
         recipient: Option<[u8; 32]>,
         timestamp_ms: u64,
     ) -> Result<FrameV1, NegotiationError> {
-        let payload =
-            postcard::to_allocvec(self).map_err(|err| NegotiationError::Malformed(err.to_string()))?;
+        let payload = postcard::to_allocvec(self)
+            .map_err(|err| NegotiationError::Malformed(err.to_string()))?;
         if payload.len() > MAX_NEGOTIATION_PAYLOAD_BYTES {
             return Err(NegotiationError::OversizedNegotiation(payload.len()));
         }
@@ -677,8 +680,8 @@ impl NegotiationMessage {
         if !rest.is_empty() {
             return Err(NegotiationError::TrailingBytes(rest.len()));
         }
-        let reencoded =
-            postcard::to_allocvec(&msg).map_err(|err| NegotiationError::Malformed(err.to_string()))?;
+        let reencoded = postcard::to_allocvec(&msg)
+            .map_err(|err| NegotiationError::Malformed(err.to_string()))?;
         if reencoded != frame.payload {
             return Err(NegotiationError::NonCanonical);
         }
@@ -989,7 +992,8 @@ impl NegotiatedSession {
                 limits.max_tlv_bytes
             )));
         }
-        let meta = FrameMetadata::from_frame(frame)?.ok_or(NegotiationError::MissingProfileMetadata)?;
+        let meta =
+            FrameMetadata::from_frame(frame)?.ok_or(NegotiationError::MissingProfileMetadata)?;
         if meta.profile != self.profile {
             return Err(NegotiationError::ProfileMismatch {
                 expected: self.profile,
@@ -1184,7 +1188,12 @@ impl ProfileSession {
                     max_frame_bytes: session.max_frame_bytes,
                     nonce: session.nonce,
                 })
-                .to_frame(session.schema_minor, sender, recipient, timestamp_ms)?;
+                .to_frame(
+                    session.schema_minor,
+                    sender,
+                    recipient,
+                    timestamp_ms,
+                )?;
                 self.state = SessionState::Active(session.clone());
                 Ok((session, accept))
             }
@@ -1357,12 +1366,14 @@ impl ProfileSession {
                 {
                     return Err(NegotiationError::DowngradeRefused(format!(
                         "accepted minor {} outside [{}, {}]",
-                        accept.schema_minor,
-                        self.config.min_schema_minor,
-                        self.config.schema_minor
+                        accept.schema_minor, self.config.min_schema_minor, self.config.schema_minor
                     )));
                 }
-                if !self.config.offered_profiles.contains(&accept.selected_profile) {
+                if !self
+                    .config
+                    .offered_profiles
+                    .contains(&accept.selected_profile)
+                {
                     return Err(NegotiationError::NoCommonProfile);
                 }
                 if accept.selected_profile < self.config.required_min_profile {

@@ -12,7 +12,10 @@
 //! `heads` prints `head author=<HEX> next_seq=<N> head=<ID|->` per
 //! author. `push` and `pull` print one line, `<push|pull> events=<N>
 //! calls=<N> accepted=<N> duplicate=<N> waiting=<N> forks=<N>
-//! refused=<N>`, then `refused <reason>: <message>` per refusal. `--json`
+//! refused=<N>`, then `refused <reason>: <message>` per refusal. `pull`
+//! then prints `pull-path log committed=<N>` when it resumed from its
+//! consumer group's log offset (#29679), or `pull-path per-author
+//! reason=<WHY>` when it fell back to per-author positions. `--json`
 //! prints one object instead. Any refusal makes the command fail after
 //! printing, so a script never mistakes a partial transfer for a
 //! complete one.
@@ -30,8 +33,13 @@ use crate::commands::writer_set::open_store;
 use crate::{KEY_FILE, load_or_create_keypair};
 use id_events::local_events::DIR_NAME;
 use id_sync::admission::BridgeBatchAdmission;
+use id_sync::bridge::BridgeLimits;
 use id_sync::bridge::Head;
-use id_sync::bridge_http::{BridgeHttpClient, ReqwestHttp, TransferReport, pull_all, push_all};
+use id_sync::bridge_export::{PagedExport, export_page_limit, export_paged};
+use id_sync::bridge_http::{
+    BridgeHttpClient, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_REQUEST_TIMEOUT, HostedPullPath,
+    LogFallback, ReqwestHttp, TransferReport, pull_all, pull_hosted, push_all,
+};
 use id_sync::federation::slices::b02_key_revocation::RevocationRegistry;
 use id_sync::hosted_graph_sync::{HostedGraphSyncCoordinator, SyncDirection};
 
@@ -65,6 +73,31 @@ fn heads_json(heads: &[Head]) -> serde_json::Value {
             .map(|head| json!({ "author": head.author, "next_seq": head.next_seq, "head": head.head }))
             .collect::<Vec<_>>()
     )
+}
+
+/// The largest blob `id hosted export` reads: above the hosted
+/// worker's largest request body, so every stored blob fits.
+const MAX_EXPORT_BLOB_BYTES: usize = 128 * 1024 * 1024;
+
+/// Writes a paged export under `out`: `objects.json` (the objects in
+/// the `ExportObject` wire shape, sorted by hash) and one file per
+/// cited blob under `blobs/`, named by its SHA-256.
+fn write_export(out: &Path, export: &PagedExport) -> Result<()> {
+    let objects_path = out.join("objects.json");
+    if objects_path.exists() {
+        bail!("{} already holds an export", out.display());
+    }
+    let blobs_dir = out.join("blobs");
+    std::fs::create_dir_all(&blobs_dir)
+        .with_context(|| format!("create {}", blobs_dir.display()))?;
+    for blob in &export.blobs {
+        let path = blobs_dir.join(&blob.hash);
+        std::fs::write(&path, &blob.bytes).with_context(|| format!("write {}", path.display()))?;
+    }
+    let objects = serde_json::to_vec(&export.objects).context("serialize the exported objects")?;
+    std::fs::write(&objects_path, objects)
+        .with_context(|| format!("write {}", objects_path.display()))?;
+    Ok(())
 }
 
 fn print_heads(heads: &[Head], json: bool) {
@@ -117,6 +150,58 @@ fn finish_transfer(action: &str, report: &TransferReport, json: bool) -> Result<
     }
     if !report.refused.is_empty() {
         bail!("{action}: {} event(s) were refused", report.refused.len());
+    }
+    Ok(())
+}
+
+/// Which path a pull took, for its output line.
+enum PullPath {
+    /// The consumer group's log offset, and the commit it reached.
+    Log(u64),
+    /// Per-author positions, and why.
+    PerAuthor(&'static str),
+}
+
+/// The ID key's first 16 hex characters: a stable, non-secret name
+/// for this node's consumer group and lease member.
+fn node_name(key: &SigningKey) -> String {
+    let public = key.verifying_key().to_bytes();
+    public[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `finish_transfer` for a pull, naming the path it took.
+fn finish_pull(report: &TransferReport, path: &PullPath, json: bool) -> Result<()> {
+    if json {
+        let (name, committed, reason) = match path {
+            PullPath::Log(committed) => ("log", Some(*committed), None),
+            PullPath::PerAuthor(reason) => ("per_author", None, Some(*reason)),
+        };
+        println!(
+            "{}",
+            json!({
+                "action": "pull",
+                "path": name,
+                "log_committed": committed,
+                "fallback": reason,
+                "events": report.events,
+                "calls": report.calls,
+                "accepted": report.accepted,
+                "duplicate": report.duplicate,
+                "waiting": report.waiting,
+                "forks": report.forks,
+                "refused": report.refused,
+                "heads": heads_json(&report.heads),
+            })
+        );
+        if !report.refused.is_empty() {
+            bail!("pull: {} event(s) were refused", report.refused.len());
+        }
+        return Ok(());
+    }
+    finish_transfer("pull", report, false)?;
+    match path {
+        PullPath::Log(committed) => println!("pull-path log committed={committed}"),
+        PullPath::PerAuthor(reason) => println!("pull-path per-author reason={reason}"),
     }
     Ok(())
 }
@@ -219,9 +304,43 @@ pub async fn cmd_hosted(
         other => {
             let key_path = key_file.unwrap_or_else(|| PathBuf::from(KEY_FILE));
             let key = load_id_key(&key_path).await?;
+            let node = node_name(&key);
             let client = BridgeHttpClient::new(binding.clone(), key, url.clone());
             let mut http = ReqwestHttp::new()?;
             match other {
+                HostedCommand::Export { out, .. } => {
+                    let mut blob_http =
+                        ReqwestHttp::with_bounds(DEFAULT_REQUEST_TIMEOUT, MAX_EXPORT_BLOB_BYTES)?;
+                    let limit =
+                        export_page_limit(&BridgeLimits::default(), DEFAULT_MAX_RESPONSE_BYTES);
+                    let export = export_paged(&client, &mut http, &mut blob_http, limit)
+                        .await
+                        .with_context(|| format!("export binding {binding} at {url}"))?;
+                    write_export(&out, &export)?;
+                    if json {
+                        println!(
+                            "{}",
+                            json!({
+                                "objects": export.objects.len(),
+                                "blobs": export.blobs.len(),
+                                "watermark": export.watermark,
+                                "pages": export.pages,
+                                "restarts": export.restarts,
+                                "out": out.display().to_string(),
+                            })
+                        );
+                    } else {
+                        println!(
+                            "export objects={} blobs={} watermark={} pages={} out={}",
+                            export.objects.len(),
+                            export.blobs.len(),
+                            export.watermark,
+                            export.pages,
+                            out.display()
+                        );
+                    }
+                    Ok(())
+                }
                 HostedCommand::Heads { .. } => {
                     let heads = client
                         .heads(&mut http)
@@ -237,7 +356,11 @@ pub async fn cmd_hosted(
                         .with_context(|| format!("push to binding {binding} at {url}"))?;
                     finish_transfer("push", &report, json)
                 }
-                HostedCommand::Pull { .. } => {
+                HostedCommand::Pull {
+                    log_group,
+                    per_author,
+                    ..
+                } => {
                     let admission_dir = event_store
                         .clone()
                         .unwrap_or_else(|| PathBuf::from(DIR_NAME));
@@ -248,10 +371,30 @@ pub async fn cmd_hosted(
                     ));
                     let client = client.with_admission(admission);
                     let mut store = open_store(event_store)?;
-                    let report = pull_all(&client, &mut http, &mut store, now_ms())
-                        .await
-                        .with_context(|| format!("pull from binding {binding} at {url}"))?;
-                    finish_transfer("pull", &report, json)
+                    if per_author {
+                        let report = pull_all(&client, &mut http, &mut store, now_ms())
+                            .await
+                            .with_context(|| format!("pull from binding {binding} at {url}"))?;
+                        return finish_pull(&report, &PullPath::PerAuthor("requested"), json);
+                    }
+                    let group = log_group.unwrap_or_else(|| format!("peer:{node}"));
+                    let member = format!("node-{node}");
+                    let pulled =
+                        pull_hosted(&client, &mut http, &mut store, &group, &member, now_ms())
+                            .await
+                            .with_context(|| format!("pull from binding {binding} at {url}"))?;
+                    let path = match &pulled.path {
+                        HostedPullPath::Log { committed } => PullPath::Log(*committed),
+                        HostedPullPath::PerAuthor { reason, .. } => {
+                            PullPath::PerAuthor(match reason {
+                                LogFallback::UnknownGroup => "new_group",
+                                LogFallback::NotReady => "log_not_ready",
+                                LogFallback::Busy { .. } => "group_busy",
+                                LogFallback::NoLogRoutes => "no_log_routes",
+                            })
+                        }
+                    };
+                    finish_pull(&pulled.report, &path, json)
                 }
                 HostedCommand::Sync { direction, .. } => {
                     let sync_direction = parse_sync_direction(&direction)?;

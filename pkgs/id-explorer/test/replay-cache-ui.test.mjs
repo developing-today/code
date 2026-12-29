@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -64,6 +64,7 @@ function createMockIndexedDB() {
                   return r;
                 };
                 return {
+                  getAllKeys: () => exec(() => [...store.data.keys()]),
                   getAll: () => exec(() => [...store.data.values()].map((v) => structuredClone(v))),
                   get: (k) => exec(() => (store.data.has(k) ? structuredClone(store.data.get(k)) : undefined)),
                   put: (val, explicitKey) => exec(() => {
@@ -233,6 +234,7 @@ test("Oracle: Clear Cache warns on unsynced data, verifies 0 B readback, and nev
   await runStore.putRun({ runId: "unsynced-1", appId: "rally", synced: false, startedAt: 1, updatedAt: 1, frames: [{ seq: 1 }] });
 
   // Populate id-activity-v1 and id-player-progress (unsent: true)
+  const body = "@body/tic-tac-toe/" + crypto.randomUUID();
   const actDb = await new Promise((resolve) => {
     const r = idb.open("id-activity-v1", 1);
     r.onupgradeneeded = () => r.result.createObjectStore("bodies");
@@ -240,7 +242,7 @@ test("Oracle: Clear Cache warns on unsynced data, verifies 0 B readback, and nev
   });
   await new Promise((resolve) => {
     const tx = actDb.transaction("bodies", "readwrite");
-    tx.objectStore("bodies").put("cached-activity-body", "tic-tac-toe");
+    tx.objectStore("bodies").put("cached-activity-body", body);
     tx.oncomplete = resolve;
   });
 
@@ -260,7 +262,7 @@ test("Oracle: Clear Cache warns on unsynced data, verifies 0 B readback, and nev
     "id-notebooks/v1/my-note": "keep-notebook",
     "id-midway/v2/switchback/0.1.0/A": '{"state":"keep-slot-A"}',
     "id.profile.v1/x": '{"name":"Player 1"}',
-    "id-activity/v1/tic-tac-toe": '{"data":"temp-draft"}',
+    "id-activity/v1/tic-tac-toe": body,
   });
 
   const before = await measureLocalCache({ idb, storage, runStore });
@@ -301,6 +303,89 @@ test("Oracle: Clear Cache warns on unsynced data, verifies 0 B readback, and nev
   assert.equal(dumped["id-midway/v2/switchback/0.1.0/A"], '{"state":"keep-slot-A"}');
   assert.equal(dumped["id.profile.v1/x"], '{"name":"Player 1"}');
   assert.equal(dumped["id-activity/v1/tic-tac-toe"], undefined);
+  assert.equal(idb.databases.get("id-activity-v1").stores.get("bodies").data.size, 0);
+});
+
+test("Oracle: profile cache cleanup counts only its checkpoints and removes only its exact recovery slots", async () => {
+  const owner = "u-" + "a".repeat(64), other = "u-" + "b".repeat(64);
+  const idb = createMockIndexedDB();
+  let current = owner;
+  const runStore = createLocalRunStore({ idb, ownerId: () => current });
+  const token = scope => "@body/vault/" + scope + "/" + crypto.randomUUID();
+  const mine = token(owner), theirs = token(other), orphan = token(owner);
+  const prefix = "id-activity/v1/";
+  const retained = {
+    [prefix + "vault/" + other]: theirs,
+    [prefix + "vault/" + other + ".deal-7"]: "another deal",
+    [prefix + "vault/" + owner + "-suffix"]: "unknown",
+    [prefix + "vault/" + owner + ".deal-8/extra"]: "unknown",
+    [prefix + "vault/unverified"]: "unverified",
+    [prefix + "vault/" + "c".repeat(64)]: "directed",
+    [prefix + "vault"]: "device",
+  };
+  const storage = createMockStorage({
+    ...retained,
+    [prefix + "vault/" + owner]: mine,
+    [prefix + "game/" + owner + ".deal-7"]: "fixed deal",
+    [prefix + "rally/" + owner]: theirs,
+  });
+  const bodies = new Map([[mine, "my snapshot"], [theirs, "private".repeat(1000)],
+    [orphan, "unpublished"], ["vault", "legacy"]]);
+  const progress = new Map([
+    [[owner, "game", "1"], { unsent: true }], [[owner, "game", "2"], { unsent: false }],
+    [[other, "game", "1"], { unsent: true, payload: "private" }],
+    [["device", "vault", "1"], { unsent: true }], [["guest", "game", "1"], { unsent: true, claimed: other }],
+    [["unverified", "game", "1"], { unsent: true }], ["ambiguous", { unsent: true }],
+  ]);
+  for (const [name, store, data] of [["id-activity-v1", "bodies", bodies], ["id-player-progress", "working", progress]])
+    idb.databases.set(name, { version: 1, stores: new Map([[store, { data }]]) });
+  const originalProgress = structuredClone(progress);
+  const request = { idb, storage, runStore };
+  const measure = await measureLocalCache(request);
+  assert.equal(measure.activityCount, 4);
+  assert.ok(measure.activityBytes < 1000);
+  assert.equal(measure.unsentProgressCount, 1);
+  assert.equal(measure.unsentProgressBytes, JSON.stringify({ unsent: true }).length);
+  const pending = measureLocalCache(request);
+  current = other;
+  await assert.rejects(pending, /Profile changed/);
+  current = owner;
+  await assert.rejects(clearLocalCache({ ...request, confirmFn: () => { current = other; return true; } }), /Profile changed/);
+  current = owner;
+  const hooks = [];
+  await assert.rejects(clearLocalCache({ ...request, onBeforeClearCache: () => { current = other; },
+    onAfterClearCache: row => hooks.push(row.activityCleared) }), /Profile changed/);
+  assert.deepEqual(hooks, [false]);
+  assert.equal(storage.getItem(prefix + "vault/" + owner), mine);
+  assert.equal(bodies.size, 4);
+  current = owner;
+  const result = await clearLocalCache({ ...request, confirmFn: () => true });
+  assert.equal(result.verified, true);
+  assert.equal(result.after.activityCount, 0);
+  assert.equal(result.after.unsentProgressCount, 1);
+  assert.deepEqual(storage.dump(), retained);
+  assert.deepEqual([...bodies.keys()], [theirs, orphan, "vault"]);
+  assert.deepEqual(progress, originalProgress);
+
+  const local = await measureLocalCache({ idb, storage });
+  assert.equal(local.activityCount, 1);
+  assert.equal(local.unsentProgressCount, 1);
+  const originalDevice = createLocalRunStore({ idb, ownerId: () => owner, activityScope: "local" });
+  const device = await measureLocalCache({ idb, storage, runStore: originalDevice });
+  assert.equal(device.activityCount, 1);
+  assert.equal(device.unsentProgressBytes, measure.unsentProgressBytes);
+  const guest = createLocalRunStore({ idb, guestProgress: true });
+  assert.equal((await measureLocalCache({ idb, storage, runStore: guest })).unsentProgressCount, 0);
+  const unknown = createLocalRunStore({ idb, activityScope: "unverified" });
+  const inactive = await clearLocalCache({ idb, storage, runStore: unknown,
+    onBeforeClearCache: () => assert.fail("unverified recovery slot must not be reset") });
+  assert.equal(inactive.before.activityCount, 0);
+  assert.equal(inactive.before.unsentProgressCount, 0);
+  await clearLocalCache({ idb, storage });
+  assert.equal(storage.getItem(prefix + "vault"), null);
+  assert.equal(storage.getItem(prefix + "vault/" + other), theirs);
+  assert.deepEqual([...bodies.keys()], [theirs, orphan, "vault"]);
+  assert.deepEqual(progress, originalProgress);
 });
 
 test("Oracle: Replay Viewer panel verifies real WASM runs, detects tamper divergence, mounts before Platform details, and obeys narrow CSS rules", async () => {
@@ -386,6 +471,11 @@ test("Oracle: staged player.mjs bundles cleanly via esbuild with MIDWAY_EDITION 
   try {
     cpSync("player", join(stage, "player"), { recursive: true });
     cpSync("community", join(stage, "community"), { recursive: true });
+    cpSync("graph", join(stage, "graph"), { recursive: true });
+    mkdirSync(join(stage, "platforms"), { recursive: true });
+    for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs", "first-load-notice.mjs"]) {
+      cpSync(join("platforms", file), join(stage, "platforms", file));
+    }
     for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
       cpSync(join("../id/examples/roc-web-wasm/web", file), join(stage, "player", file));
     }
@@ -856,6 +946,102 @@ test("Oracle: Iteration 5 replay-viewer regressions (openBundle, loadBtn, export
   panel.exitReplay();
 });
 
+test("a standalone run page hides private server verification unless it can sync", () => {
+  for (const [sync, hidden] of [[false, true], [true, false]]) {
+    const doc = createStrictMockDocument();
+    const standaloneRoot = doc.createElement("main");
+    doc.body.append(standaloneRoot);
+    mountReplayPanel({
+      doc,
+      standaloneRoot,
+      appId: "synth-wasm",
+      hosted: true,
+      canSync: () => sync,
+      deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+      runStore: createLocalRunStore({ idb: null }),
+    });
+    assert.equal(doc.getElementById("replay-server-verify").hidden, hidden);
+  }
+  const doc = createStrictMockDocument();
+  const controlsRoot = doc.createElement("div");
+  doc.body.append(controlsRoot);
+  mountReplayPanel({ doc, controlsRoot, surface: doc.createElement("div"), bannerParent: doc.body,
+    appId: "synth-wasm", hosted: true, canSync: () => false, getActiveBundle: () => null,
+    deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi }, runStore: createLocalRunStore({ idb: null }) });
+  // Inside the player the button stays, so a signed-out player learns why it is unavailable.
+  assert.equal(doc.getElementById("replay-server-verify").hidden, false);
+});
+
+test("an open still checking its run cannot reopen replay after exit or a newer open", async () => {
+  const doc = createStrictMockDocument();
+  const controlsRoot = doc.createElement("div");
+  const surface = doc.createElement("div");
+  doc.body.append(surface, controlsRoot);
+  const wasmBytes = buildSyntheticRocWasmBytes();
+  const sha = await runtimeApi.computeWasmSha256(wasmBytes);
+  const record = async (seed) => {
+    const guest = await runtimeApi.WebWasmApp.instantiate(wasmBytes, seed);
+    const session = new liveSessionApi.RunSession({ appId: "synth-wasm", buildSha256: sha, seed, guest, checkpointStride: 1 });
+    session.start();
+    session.input("go");
+    session.end();
+    return session.exportBundle();
+  };
+  const [first, second] = [await record(41n), await record(42n)];
+  // Hold the structural check for the first bundle until the test releases it.
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const deps = {
+    ...runtimeApi,
+    ...rendererApi,
+    ...liveSessionApi,
+    verifyRunTranscript: async (bundle, options) => {
+      if (bundle === first) await held;
+      return liveSessionApi.verifyRunTranscript(bundle, options);
+    },
+  };
+  const panel = mountReplayPanel({
+    doc,
+    controlsRoot,
+    surface,
+    bannerParent: doc.body,
+    appId: "synth-wasm",
+    deps,
+    runStore: createLocalRunStore({ idb: null }),
+    getActiveBundle: () => null,
+    getCreateGuest: () => (seed) => runtimeApi.WebWasmApp.instantiate(wasmBytes, seed),
+    getExpectedBuildSha256: () => sha,
+  });
+  const statusEl = doc.getElementById("replay-verify-status");
+  const idle = statusEl.textContent;
+
+  // Exit while the open waits: releasing it afterwards changes nothing.
+  const pending = panel.openBundle(first);
+  panel.exitReplay();
+  release();
+  assert.deepEqual(await pending, { ok: false, status: "superseded" });
+  assert.equal(panel.isReplaying(), false);
+  assert.equal(statusEl.textContent, idle);
+
+  // A newer open wins over an older one that finishes later.
+  let releaseAgain;
+  const heldAgain = new Promise((resolve) => { releaseAgain = resolve; });
+  deps.verifyRunTranscript = async (bundle, options) => {
+    if (bundle === first) await heldAgain;
+    return liveSessionApi.verifyRunTranscript(bundle, options);
+  };
+  const older = panel.openBundle(first);
+  await panel.openBundle(second);
+  assert.equal(panel.isReplaying(), true);
+  const shown = statusEl.textContent;
+  releaseAgain();
+  assert.deepEqual(await older, { ok: false, status: "superseded" });
+  assert.equal(statusEl.textContent, shown);
+  assert.equal(panel.isReplaying(), true);
+  panel.exitReplay();
+  assert.equal(panel.isReplaying(), false);
+});
+
 test("Oracle: Iteration 6 replay-viewer regressions (R5-CHAL2-STANDALONE-VERIFYSTATE, R5-CHAL2-EXIT-STALE-ACTIVEBUNDLE, R5-CHAL2-UNHANDLED-RENDER, notebook player contracts)", async () => {
   const doc = createStrictMockDocument();
   const controlsRoot = doc.createElement("div");
@@ -1068,4 +1254,68 @@ test("signed-out device owner oracle • listRuns omits mine=1 when canSync is f
   assert.match(storeCss, /#player\[open\]\s*\{[\s\S]*?display:\s*flex;[\s\S]*?flex-direction:\s*column;[\s\S]*?height:\s*min\(94dvh,\s*920px\);/);
   const playerCss = readFileSync(new URL("../player/player.css", import.meta.url), "utf8");
   assert.match(playerCss, /@media \(max-height: 700px\) and \(min-width: 600px\)[\s\S]*?max-width:\s*min\(100%,\s*62dvh\);/);
+});
+
+test("Oracle: one sync switch defaults on for games, protects private-only preferences across reload and excludes Pool", () => {
+  for (const [appId, legacy, eligible] of [["asteroids", false, true], ["asteroids", true, false], ["pool", false, false]]) {
+    const values = new Map();
+    const storage = { getItem: k => values.get(k), setItem: (k, v) => values.set(k, v) };
+    if (legacy) values.set("id.runs.consent.v1", JSON.stringify({ privateArchive: true, publicGraph: false }));
+    function panel() {
+      const doc = createStrictMockDocument();
+      const controlsRoot = doc.createElement("div");
+      doc.body.append(controlsRoot);
+      const view = mountReplayPanel({ doc, controlsRoot, surface: doc.createElement("div"), bannerParent: doc.body,
+        appId, hosted: true, defaultPrivate: true, storage, deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+        runStore: createLocalRunStore({ idb: null }) });
+      assert.ok(!doc.getElementById("replay-consent-public"));
+      return { view, box: doc.getElementById("replay-consent-private") };
+    }
+    const first = panel();
+    assert.equal(first.box.checked, true);
+    assert.deepEqual(first.view.getConsent(), { privateArchive: true, publicGraph: eligible });
+    first.box.checked = false;
+    first.box.onchange();
+    const next = panel();
+    assert.equal(next.box.checked, false);
+    next.box.checked = true;
+    next.box.onchange();
+    assert.deepEqual(next.view.getConsent(), { privateArchive: true, publicGraph: eligible });
+  }
+});
+
+test("Replay cache keeps unacknowledged checks ahead of settled runs and never evicts another owner", async () => {
+  const owner = "u-" + "a".repeat(64);
+  const other = "u-" + "b".repeat(64);
+  const row = (playerId, runId, at, extra) => ({ runId, updatedAt: at, appId: "bricks", synced: true,
+    header: { runId, participants: [{ seat: 1, playerId }] }, ...extra });
+  for (const idb of [null, createMockIndexedDB()]) {
+    let current = owner;
+    const store = createLocalRunStore({ idb, maxRuns: 2, ownerId: () => current });
+    await store.putRun(row(owner, "retry", 1, { verificationStatus: "rank_pending", verifyAfter: 12345 }));
+    await store.putRun(row(owner, "complete", 2, { verified: true }));
+    const write = await store.putRun(row(owner, "newer", 3, { verified: true }));
+    assert.deepEqual(write.evictedRunIds, ["complete"]);
+    assert.equal((await store.stats()).unsyncedCount, 1);
+    const read = store.getRun("retry");
+    current = other;
+    if (idb) assert.equal(await read, null);
+    assert.equal(await store.getRun("retry"), null);
+    assert.equal((await store.listRuns()).length, 0);
+    assert.equal((await store.stats()).count, 0);
+    assert.equal((await store.putRun(row(owner, "retry", 4))).stored, false);
+    assert.equal(await store.deleteRun("retry"), false);
+    await store.clearRuns();
+    if (idb) {
+      const second = createLocalRunStore({ idb, maxRuns: 2, ownerId: () => other });
+      assert.equal((await second.putRun(row(other, "newer", 4))).stored, false);
+      assert.equal((await second.putRun(row(other, "other", 5))).reason, "cache_full");
+      assert.equal((await second.stats()).count, 0);
+      assert.equal((await measureLocalCache({ idb })).runsCount, 0);
+      await clearLocalCache({ idb, includeActivity: false });
+    }
+    current = owner;
+    assert.equal((await store.listRuns()).length, 2);
+    assert.equal((await store.getRun("retry")).verificationStatus, "rank_pending");
+  }
 });

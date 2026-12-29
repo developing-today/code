@@ -7,6 +7,9 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21453`, `#21542`, `#12596`) and `pkgs/id/crates/id-worlds/src/` (`sandbox.rs:153-167`, `world_cache.rs:64-260`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+
+> **Status update (`2026-12-27`, commit `cbb038a860`)**: Core Packet W1-A (`IDEA-0616`, `IDEA-0627`) Wasmtime determinism and runtime-profile scaffolding has landed on `main` in `pkgs/id/crates/id-worlds/src/sandbox.rs` (`RuntimeProfile`, `StrictPins`, `Sandbox`, `compile`, `compile_with_profile`, `runtime_profile`, `instantiate`, `WorldInstance`, `HibernationRefusalReason`, `HibernationRefusal`, `AbiRefusal`, `GuestProfileRefusal`). Remaining `world_bench` overhead/speedup benchmarks (`IDEA-0625`) and Packets W1-B (`IDEA-0617`, `IDEA-0624`), W1-C (`IDEA-0553`, `IDEA-0276`), and W1-D (`IDEA-0265`, `IDEA-0269`, `IDEA-0278`, `IDEA-0279`) remain open.
+
 ## 1. Entry Accounting Table (11 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                                                                   |

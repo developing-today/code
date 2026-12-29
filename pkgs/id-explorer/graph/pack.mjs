@@ -54,7 +54,8 @@ function canonical(obj) {
     fields(obj, ["format", "hash", "kind", "label", "size", "sources"]);
     const { format, hash, kind, label: name, size, sources } = obj;
     checkId(hash);
-    requireValid(Number.isInteger(size) && size >= 0 && size <= (1 << 30), "Invalid content size");
+    // Up to Number.MAX_SAFE_INTEGER, as in collection.py and portable_graph.rs.
+    requireValid(Number.isSafeInteger(size) && size >= 0, "Invalid content size");
     requireValid(["bytes", "text", "json", "record"].includes(format), "Unknown format");
     label(name);
     requireValid(Array.isArray(sources) && sources.length <= 64, "Invalid sources");
@@ -208,4 +209,30 @@ export function unpack(bytes) {
   }
   requireValid(offset === bytes.length, "Trailing data");
   return { objects, blobs };
+}
+
+// Membership only. Boot is a use of id.bundle/v1, never a graph-pack
+// variant. Distinct descriptors may legitimately use identical content.
+export function bootMembers(events, listed = []) {
+  requireValid(Array.isArray(events) && events.length <= 256 &&
+    Array.isArray(listed) && listed.length <= MAX_OBJECTS, "Invalid boot references");
+  const refs = new Map();
+  for (const { ref, binding, bytes, error } of events) {
+    requireValid(error === undefined, "A refused graph read cannot supply a boot dependency");
+    // A page pins the immutable result snapshot, never just its first slice.
+    const snapshot = binding?.schema === "id.graph.page/v1" ? binding.snapshot : undefined;
+    const id = snapshot ?? (binding ? binding.object : ref);
+    checkId(id);
+    const content = snapshot ?? (binding ? binding.content : digest(bytes));
+    checkId(content);
+    requireValid(!refs.has(id) || refs.get(id).content === content, "Conflicting boot observations");
+    refs.set(id, { ref: id, content, observed: true, listed: false });
+  }
+  for (const ref of listed) {
+    checkId(ref);
+    const row = refs.get(ref) ?? { ref, observed: false };
+    refs.set(ref, { ...row, listed: true });
+  }
+  requireValid(refs.size <= MAX_OBJECTS, "Too many boot references");
+  return [...refs.values()].sort((a, b) => codepointOrder(a.ref, b.ref));
 }

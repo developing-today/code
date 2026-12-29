@@ -16,13 +16,13 @@ PostgreSQL separates `pg_ts_template` from `pg_ts_dict` deliberately as a **priv
 
 ## 2. Catalog Schema
 
-| Column | Type | Reference / Meaning |
-| :--- | :--- | :--- |
-| `oid` | `oid` | Row identifier |
-| `tmplname` | `name` | Text search template name (unique within `tmplnamespace`) |
-| `tmplnamespace` | `oid` | Namespace (`pg_namespace.oid`) containing the template |
-| `tmplinit` | `regproc` | Optional initialization function (`pg_proc.oid`), or `0` if none |
-| `tmpllexize` | `regproc` | Required lexeme-normalization function (`pg_proc.oid`) |
+| Column          | Type      | Reference / Meaning                                              |
+| :-------------- | :-------- | :--------------------------------------------------------------- |
+| `oid`           | `oid`     | Row identifier                                                   |
+| `tmplname`      | `name`    | Text search template name (unique within `tmplnamespace`)        |
+| `tmplnamespace` | `oid`     | Namespace (`pg_namespace.oid`) containing the template           |
+| `tmplinit`      | `regproc` | Optional initialization function (`pg_proc.oid`), or `0` if none |
+| `tmpllexize`    | `regproc` | Required lexeme-normalization function (`pg_proc.oid`)           |
 
 ## 3. Callback Contract
 

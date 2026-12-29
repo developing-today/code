@@ -91,9 +91,17 @@ fn render_compatibility_distinguishes_not_offered_sides_including_none_fallback(
 
     let rendered = render_compatibility(&report);
     assert!(rendered.starts_with("Capability compatibility blocked.\n"));
-    assert!(rendered.contains("Capability \"cap.declared\": declared by the app, not offered by the platform."));
-    assert!(rendered.contains("Capability \"cap.scanned\": reached by the scan, not offered by the platform."));
-    assert!(rendered.contains("Capability \"cap.unspecified\": needed by the app, not offered by the platform."));
+    assert!(rendered.contains(
+        "Capability \"cap.declared\": declared by the app, not offered by the platform."
+    ));
+    assert!(
+        rendered.contains(
+            "Capability \"cap.scanned\": reached by the scan, not offered by the platform."
+        )
+    );
+    assert!(rendered.contains(
+        "Capability \"cap.unspecified\": needed by the app, not offered by the platform."
+    ));
     assert!(rendered.contains("Scan could not certify the app manifest."));
     assert!(!rendered.contains("ignored.subject"));
 }
@@ -172,14 +180,14 @@ fn render_refusal_formats_unsupported_specializations_and_indented_missing_caps(
     let mut missing = BTreeSet::new();
     missing.insert("gpu.compute".to_owned());
     missing.insert("audio.capture".to_owned());
-    refusal.unsupported_specializations.push(
-        UnsupportedSpecializationRefusal {
+    refusal
+        .unsupported_specializations
+        .push(UnsupportedSpecializationRefusal {
             id: "vr-mode".to_owned(),
             divergence: DivergenceSeverity::RulesDivergent,
             reason: "requires stereo\nrendering".to_owned(),
             missing_capabilities: missing,
-        },
-    );
+        });
 
     let rendered = render_refusal(&refusal);
     assert_eq!(

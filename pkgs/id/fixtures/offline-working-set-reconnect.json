@@ -1,10 +1,6 @@
 {
   "request": {
-    "ids": [
-      "original",
-      "replacement",
-      "private"
-    ],
+    "ids": ["original", "replacement", "private"],
     "maxObjects": 1,
     "maxBytes": 6
   },

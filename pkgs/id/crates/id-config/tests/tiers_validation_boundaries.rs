@@ -24,7 +24,13 @@ fn tier_id_boundaries_and_invalid_characters() {
     assert!(doc.validate().is_ok());
 
     let too_long = "a".repeat(MAX_TIER_ID_LEN + 1);
-    for bad in [String::new(), too_long, "tier.one".to_owned(), "tier/one".to_owned(), "tier one".to_owned()] {
+    for bad in [
+        String::new(),
+        too_long,
+        "tier.one".to_owned(),
+        "tier/one".to_owned(),
+        "tier one".to_owned(),
+    ] {
         let mut doc = base_doc();
         doc.tiers.insert(bad.clone(), TierPolicy::default());
         assert!(
@@ -46,7 +52,10 @@ fn invalid_retention_and_object_store_placement_without_binding_reject() {
             },
         );
         assert!(
-            matches!(doc.validate(), Err(ConfigError::InvalidTierRetention { .. })),
+            matches!(
+                doc.validate(),
+                Err(ConfigError::InvalidTierRetention { .. })
+            ),
             "expected InvalidTierRetention for {bad_ret:?}"
         );
     }

@@ -1,5 +1,8 @@
 //! Receiver-local readings for synthetic peers. These readings do not
 //! feed back into the global delivery schedule or loss windows.
+//!
+//! Pure native Rust clock-offset simulation module; invokes no Wasm guest ABI
+//! exports (see `../roc-world/ABI.md` for Plaza Wasm32 guest ABI v1).
 
 use std::collections::BTreeMap;
 
@@ -117,9 +120,15 @@ mod tests {
         for tick in 0..u64::try_from(MAX_OFFSET_CHANGES - 2).unwrap() {
             clocks.schedule_offset(2, tick, -1).unwrap();
         }
-        assert_eq!(clocks.schedule_offset(3, 5, 3), Err(ClockError::TooManyChanges));
+        assert_eq!(
+            clocks.schedule_offset(3, 5, 3),
+            Err(ClockError::TooManyChanges)
+        );
         assert!(!clocks.cancel_offset(1, 6));
-        assert_eq!(clocks.schedule_offset(3, 5, 3), Err(ClockError::TooManyChanges));
+        assert_eq!(
+            clocks.schedule_offset(3, 5, 3),
+            Err(ClockError::TooManyChanges)
+        );
 
         let mut plan = Plan::new(0, 0, 0).unwrap();
         let direction = Direction { from: 2, to: 1 };
@@ -134,8 +143,20 @@ mod tests {
         assert_eq!(clocks.local_tick(2, 5), Ok(4));
         assert_eq!(clocks.local_tick(3, 5), Ok(8));
         let readings = clocks.project(&trace).unwrap();
-        assert_eq!(readings[0], ReceiverReading { event: trace[0], local_tick: 9 });
-        assert_eq!(readings[1], ReceiverReading { event: trace[1], local_tick: 28 });
+        assert_eq!(
+            readings[0],
+            ReceiverReading {
+                event: trace[0],
+                local_tick: 9
+            }
+        );
+        assert_eq!(
+            readings[1],
+            ReceiverReading {
+                event: trace[1],
+                local_tick: 28
+            }
+        );
     }
 
     #[test]

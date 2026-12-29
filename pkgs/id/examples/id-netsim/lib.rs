@@ -3,14 +3,17 @@
 //! seeded jitter and explicit duplicate delivery. Clock offsets project local
 //! receiver readings; the journal model simulates atomic append recovery.
 //! Neither model opens sockets, touches disk nor runs a real ID peer.
+//!
+//! Pure native Rust network-simulation library; invokes no Wasm guest ABI
+//! exports (see `../roc-world/ABI.md` for Plaza Wasm32 guest ABI v1).
 
 pub mod clock;
 pub mod journal;
 
 #[cfg(test)]
-mod ticket_compaction;
-#[cfg(test)]
 mod placement_trial;
+#[cfg(test)]
+mod ticket_compaction;
 
 const MAX_EVENTS: usize = 4096;
 const MAX_PARTITIONS: usize = 128;
@@ -127,9 +130,9 @@ impl Plan {
     /// or duplicate outages keep applying. Arrival times and send order are
     /// unchanged; subsequent trace evaluation uses the edited fault plan.
     pub fn remove_partition(&mut self, direction: Direction, start: u64, end: u64) -> bool {
-        if let Some(index) = self.partitions.iter().position(|partition|
+        if let Some(index) = self.partitions.iter().position(|partition| {
             partition.direction == direction && partition.start == start && partition.end == end
-        ) {
+        }) {
             self.partitions.remove(index);
             true
         } else {
@@ -281,11 +284,34 @@ impl Plan {
     /// Inspect an inclusive arrival window without cloning or consuming the plan.
     /// Copies only matching events; final order and outcomes match `trace_between`.
     pub fn observe_between(&self, first: u64, last: u64) -> Result<Vec<Observation>, PlanError> {
+        self.observe_matching(first, last, |_| true)
+    }
+
+    /// Inspect one direction within an inclusive arrival window.
+    /// Global insertion sequence numbers and arrival-time outcomes are preserved.
+    pub fn observe_direction_between(
+        &self,
+        direction: Direction,
+        first: u64,
+        last: u64,
+    ) -> Result<Vec<Observation>, PlanError> {
+        self.observe_matching(first, last, |event| event.direction == direction)
+    }
+
+    fn observe_matching(
+        &self,
+        first: u64,
+        last: u64,
+        matches: impl Fn(&Observation) -> bool,
+    ) -> Result<Vec<Observation>, PlanError> {
         if first > last {
             return Err(PlanError::InvalidTraceWindow);
         }
-        let mut events: Vec<_> = self.pending.iter().copied()
-            .filter(|event| first <= event.arrival && event.arrival <= last)
+        let mut events: Vec<_> = self
+            .pending
+            .iter()
+            .copied()
+            .filter(|event| first <= event.arrival && event.arrival <= last && matches(event))
             .collect();
         resolve_trace(&mut events, &self.partitions);
         Ok(events)
@@ -300,13 +326,34 @@ impl Plan {
 
 fn resolve_trace(events: &mut [Observation], partitions: &[Partition]) {
     events.sort_unstable_by_key(|event| (event.arrival, event.sequence));
+    if events.is_empty() || partitions.is_empty() {
+        return;
+    }
+
+    // Index only this observation. Keep the raw plan's exact outages
+    // so deleting one overlapping or duplicate span still works.
+    let mut sorted = partitions.to_vec();
+    sorted.sort_unstable_by_key(|span| (span.direction.from, span.direction.to, span.start));
+    let mut spans: Vec<Partition> = Vec::with_capacity(sorted.len());
+    for span in sorted {
+        if let Some(tail) = spans
+            .last_mut()
+            .filter(|tail| tail.direction == span.direction && span.start <= tail.end)
+        {
+            tail.end = tail.end.max(span.end);
+        } else {
+            spans.push(span);
+        }
+    }
     for event in events {
-        if partitions.iter().any(|window| {
-            window.direction == event.direction
-                && window.start <= event.arrival
-                && event.arrival < window.end
-        }) {
-            event.outcome = Outcome::Partitioned;
+        let key = (event.direction.from, event.direction.to, event.arrival);
+        let first_later = spans
+            .partition_point(|span| (span.direction.from, span.direction.to, span.start) <= key);
+        if first_later > 0 {
+            let span = &spans[first_later - 1];
+            if span.direction == event.direction && event.arrival < span.end {
+                event.outcome = Outcome::Partitioned;
+            }
         }
     }
 }
@@ -317,6 +364,45 @@ mod tests {
 
     const A_TO_B: Direction = Direction { from: 1, to: 2 };
     const B_TO_A: Direction = Direction { from: 2, to: 1 };
+
+    #[test]
+    fn indexed_outages_match_a_linear_scan_at_half_open_boundaries() {
+        let mut plan = Plan::new(23, 0, 0).unwrap();
+        let other = Direction { from: 1, to: 3 };
+        for (direction, start, end) in [
+            (A_TO_B, 9, 14),
+            (B_TO_A, 6, 8),
+            (A_TO_B, 3, 7),
+            (A_TO_B, 7, 9),
+            (A_TO_B, 3, 7),
+            (A_TO_B, 4, 5),
+            (A_TO_B, 16, 17),
+            (other, 0, 1),
+            (other, u64::MAX - 2, u64::MAX),
+        ] {
+            plan.partition(direction, start, end).unwrap();
+        }
+        for tick in (0..20).rev().chain((u64::MAX - 3)..=u64::MAX) {
+            for direction in [A_TO_B, B_TO_A, other] {
+                plan.send(tick, direction, tick).unwrap();
+            }
+        }
+        assert!(plan.remove_partition(A_TO_B, 3, 7));
+
+        let mut reference = plan.pending.clone();
+        reference.sort_unstable_by_key(|event| (event.arrival, event.sequence));
+        for event in &mut reference {
+            if plan.partitions.iter().any(|span| {
+                span.direction == event.direction
+                    && span.start <= event.arrival
+                    && event.arrival < span.end
+            }) {
+                event.outcome = Outcome::Partitioned;
+            }
+        }
+        assert_eq!(plan.observe_between(0, u64::MAX).unwrap(), reference);
+        assert_eq!(plan.trace(), reference);
+    }
 
     #[test]
     fn remaining_event_slots_tracks_capacity_without_mutating_forks() {
@@ -385,16 +471,56 @@ mod tests {
 
         let selected = live.observe_between(5, 6).unwrap();
         assert_eq!(
-            selected.iter().map(|row| (row.arrival, row.sequence, row.outcome)).collect::<Vec<_>>(),
-            [(5, 1, Outcome::Partitioned), (5, 3, Outcome::Partitioned), (6, 2, Outcome::Delivered)]
+            selected
+                .iter()
+                .map(|row| (row.arrival, row.sequence, row.outcome))
+                .collect::<Vec<_>>(),
+            [
+                (5, 1, Outcome::Partitioned),
+                (5, 3, Outcome::Partitioned),
+                (6, 2, Outcome::Delivered)
+            ]
         );
         assert_eq!(selected, reference.fork().trace_between(5, 6).unwrap());
-        assert_eq!(live.observe_between(6, 5), Err(PlanError::InvalidTraceWindow));
+        assert_eq!(
+            live.observe_between(6, 5),
+            Err(PlanError::InvalidTraceWindow)
+        );
         assert!(live.observe_between(100, u64::MAX).unwrap().is_empty());
 
         live.send(8, B_TO_A, 12).unwrap();
         reference.send(8, B_TO_A, 12).unwrap();
         assert_eq!(live.trace(), reference.trace());
+    }
+
+    #[test]
+    fn directed_window_preserves_sequence_and_arrival_outcomes() {
+        let mut plan = Plan::new(13, 0, 0).unwrap();
+        plan.partition(A_TO_B, 5, 6).unwrap();
+        plan.send(5, B_TO_A, 9).unwrap();
+        plan.send_with_duplicate(5, A_TO_B, 10, 1).unwrap();
+        plan.send(7, A_TO_B, 11).unwrap();
+        let reference = plan.fork().trace();
+        let slots = plan.remaining_event_slots();
+
+        let selected = plan.observe_direction_between(A_TO_B, 5, 6).unwrap();
+        assert_eq!(
+            selected
+                .iter()
+                .map(|event| (event.sequence, event.outcome))
+                .collect::<Vec<_>>(),
+            [(1, Outcome::Partitioned), (2, Outcome::Delivered)]
+        );
+        assert_eq!(
+            plan.observe_direction_between(B_TO_A, 5, 5).unwrap(),
+            vec![reference[0]]
+        );
+        assert_eq!(
+            plan.observe_direction_between(A_TO_B, 6, 5),
+            Err(PlanError::InvalidTraceWindow)
+        );
+        assert_eq!(plan.remaining_event_slots(), slots);
+        assert_eq!(plan.trace(), reference);
     }
 
     #[test]
@@ -452,7 +578,8 @@ mod tests {
                 let at = (message * 17) % 38;
                 let direction = if message % 3 == 0 { B_TO_A } else { A_TO_B };
                 if message % 4 == 0 {
-                    plan.send_with_duplicate(at, direction, message, message % 5).unwrap();
+                    plan.send_with_duplicate(at, direction, message, message % 5)
+                        .unwrap();
                 } else {
                     plan.send(at, direction, message).unwrap();
                 }
@@ -745,7 +872,10 @@ mod tests {
                 .unwrap();
         }
         let extra = Direction { from: 600, to: 999 };
-        assert_eq!(plan.set_link_timing(extra, 2, 0), Err(PlanError::TooManyLinkTimings));
+        assert_eq!(
+            plan.set_link_timing(extra, 2, 0),
+            Err(PlanError::TooManyLinkTimings)
+        );
         plan.send(0, forward, 1).unwrap();
         assert!(plan.clear_link_timing(forward));
         assert!(!plan.clear_link_timing(forward));
@@ -754,7 +884,10 @@ mod tests {
         plan.send(0, reverse, 3).unwrap();
         plan.send(0, extra, 4).unwrap();
         assert_eq!(
-            plan.trace().iter().map(|event| (event.message_id, event.arrival)).collect::<Vec<_>>(),
+            plan.trace()
+                .iter()
+                .map(|event| (event.message_id, event.arrival))
+                .collect::<Vec<_>>(),
             [(2, 1), (4, 2), (3, 4), (1, 9)]
         );
     }
@@ -777,23 +910,41 @@ mod tests {
 
         let mut edited = baseline.fork();
         assert!(!edited.remove_partition(A_TO_B, 4, 9));
-        assert_eq!(edited.partition(unrelated, 30, 31), Err(PlanError::TooManyPartitions));
+        assert_eq!(
+            edited.partition(unrelated, 30, 31),
+            Err(PlanError::TooManyPartitions)
+        );
         assert!(edited.remove_partition(A_TO_B, 4, 10));
-        assert_eq!(edited.observe_between(5, 5).unwrap()[0].outcome, Outcome::Partitioned);
+        assert_eq!(
+            edited.observe_between(5, 5).unwrap()[0].outcome,
+            Outcome::Partitioned
+        );
         edited.partition(unrelated, 30, 31).unwrap();
-        assert_eq!(edited.partition(unrelated, 31, 32), Err(PlanError::TooManyPartitions));
+        assert_eq!(
+            edited.partition(unrelated, 31, 32),
+            Err(PlanError::TooManyPartitions)
+        );
         assert!(edited.remove_partition(A_TO_B, 4, 10));
         assert!(!edited.remove_partition(A_TO_B, 4, 10));
 
         let original = baseline.trace();
         let result = edited.trace();
-        let schedule = |trace: &[Observation]| trace.iter()
-            .map(|event| (event.arrival, event.sequence, event.message_id)).collect::<Vec<_>>();
+        let schedule = |trace: &[Observation]| {
+            trace
+                .iter()
+                .map(|event| (event.arrival, event.sequence, event.message_id))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(schedule(&result), schedule(&original));
         assert_eq!(original[0].outcome, Outcome::Partitioned);
         assert_eq!(
             result.iter().map(|event| event.outcome).collect::<Vec<_>>(),
-            [Outcome::Delivered, Outcome::Partitioned, Outcome::Partitioned, Outcome::Delivered]
+            [
+                Outcome::Delivered,
+                Outcome::Partitioned,
+                Outcome::Partitioned,
+                Outcome::Delivered
+            ]
         );
     }
 

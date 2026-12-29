@@ -16,22 +16,28 @@ Deployment standard: `doc/2026-10-31T23-00-00Z_design_cloudflare_worker_deployme
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PUT /pkarr/<z32>`               | Publish a signed pkarr relay payload (`signature ‖ timestamp_micros_be ‖ dns_packet`, ≤ 1072 bytes). The signature is verified against the key in the path; the packet must be a well-formed DNS message ≤ 1000 bytes. Newest timestamp wins; a valid but stale packet still gets `204` (iroh clients accept only 2xx). |
 | `GET /pkarr/<z32>`               | Fetch the current payload verbatim (`application/x-pkarr-signed-packet`), or `404`.                                                                                                                                                                                                                                     |
-| `POST /dns-query`                | DNS-over-HTTPS (RFC 8484) for `_iroh.<z32>.<ORIGIN>` TXT lookups. Out-of-zone names get `REFUSED`; in-zone non-pkarr names and unpublished keys get NODATA.                                                                                                                                                             |
+| `POST /dns-query`                | DNS-over-HTTPS (RFC 8484) for `_iroh.<z32>.<ORIGIN>` TXT lookups (answers carry `DNS_TTL` seconds, default `30`). Out-of-zone names get `REFUSED`; in-zone non-pkarr names and unpublished keys get NODATA.                                                                                                             |
 | `GET /dns-query?dns=<base64url>` | The RFC 8484 GET form of the same endpoint.                                                                                                                                                                                                                                                                             |
 | `GET /`                          | Plain-text statement of scope.                                                                                                                                                                                                                                                                                          |
-| `GET /version`                   | Unauthenticated `{ok, service, version}` deployed commit stamp (`#15793`, verified by `pkarr-worker-auto-release.yml` and polled by `pm-console-edge`).                                                                                                                                                                 |
+| `GET /version`                   | Unauthenticated `{ok, service, version}` deployed commit stamp read from the `VERSION` var (falls back to `"unknown"` when unset or blank; `#15793`, verified by `pkarr-worker-auto-release.yml` and polled by `pm-console-edge`).                                                                                      |
 | `GET /healthz`                   | `ok`.                                                                                                                                                                                                                                                                                                                   |
 
 It is a lookup service only: not a DHT node, not a general DNS server,
-not a traffic relay. Storage is one SQLite-backed Durable Object per
-public key (named by the key's z-base-32 form), which gives strongly
+not a traffic relay. Storage is one SQLite-backed Durable Object (`PkarrStore`, bound as
+`PKARR_STORE`, migration `v1`) per public key (named by the key's z-base-32 form), which gives strongly
 consistent newest-wins semantics per key. Records expire after
 `RETENTION_SECONDS` (default 7 days) without a refresh, via the object's
 alarm. Configured values must be positive whole base-10 seconds (digits
 only); missing, malformed, non-positive, or unsupported values fall back
-to seven days. Per-IP rate limits guard all three routes. Clients verify
+to seven days. Per-IP rate-limit bindings guard all three routes (`PUT_LIMITER`: 60/60s,
+`GET_LIMITER`: 300/60s, `DOH_LIMITER`: 300/60s). Clients verify
 signatures themselves; the Worker also verifies before storing, but it
-is trusted for availability, not integrity.
+is trusted for availability, not integrity. Error responses (`src/index.ts`):
+wrong methods on known routes return `405` (`method not allowed`), unknown
+or nested `/pkarr/<a/b>` paths return `404`, malformed keys/signatures/DNS
+messages or missing/invalid `dns` parameters return `400`, oversized bodies
+return `413`, rate-limited callers receive `429`, and Durable Object write
+failures on `PUT` return `503` (`storage failure`).
 
 ## Layout
 
@@ -40,6 +46,13 @@ is trusted for availability, not integrity.
   parsing, DoH response building.
 - `src/index.ts` — the Worker fetch handler and the `PkarrStore`
   Durable Object.
+- `src/retention.ts` — `RETENTION_SECONDS` validation (positive whole
+  base-10 seconds with 7-day fallback and `MAX_ALARM_TIMESTAMP` bound,
+  covered by `test/worker.retention.test.ts`).
+- `gha-publish.mjs` — GitHub Actions release/publish helper used by
+  `.github/workflows/pkarr-worker-auto-release.yml` and
+  `.github/workflows/pkarr-worker-deploy.yml` (tested by
+  `gha-publish.test.mjs`).
 - `wrangler.jsonc` — config for local dev and the test suite.
 - `cloudflare.config.ts` — the same Worker in cf's config format; this
   is the deployment source of truth. Keep the two in step.
@@ -161,7 +174,7 @@ need the same env `deploy.sh` sets up).
 - **Nightly tests (`.github/workflows/pkarr-worker-tests.yml`):** runs the
   vitest suite (`@cloudflare/vitest-plugin`) daily at `07:17 UTC`
   (`17 7 * * *`) and on `workflow_dispatch` (`#17379`; tracked in
-  `doc/fleet-schedule-registry.md` Surface 6).
+  `doc/fleet-schedule-registry.md` Surface 4).
 - **Release workflows:** `.github/workflows/pkarr-worker-auto-release.yml`
   runs tests and promotes on `main` pushes touching `pkgs/pkarr-worker/**`
   (plus `workflow_dispatch`); `.github/workflows/pkarr-worker-deploy.yml`

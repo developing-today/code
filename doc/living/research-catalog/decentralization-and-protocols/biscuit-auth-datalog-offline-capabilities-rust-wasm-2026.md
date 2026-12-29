@@ -30,13 +30,13 @@ Eclipse Biscuit (Apache 2.0, Eclipse Foundation Incubating) is a cryptographic a
 
 ## 4. Design Trade-Offs & Failure Modes
 
-| Dimension | Strength | Trade-Off / Failure Mode |
-| :--- | :--- | :--- |
-| **Offline Attenuation** | Holders can mint narrower sub-tokens (e.g., read-only, 5-min TTL, single path) with zero round-trips to an auth server | Revocation is **not** built into the token; immediate revocation requires short TTLs or an out-of-band revocation-ID check (cache/Bloom filter) at verifiers |
-| **Datalog Policy Language** | Far more expressive than flat OAuth scopes or JWT claims; deterministic termination | Steeper learning curve than JSON/YAML; poorly written rules or missing iteration caps can cause CPU spikes under adversarial tokens |
-| **Pure Token Format** | Zero coupling to DIDs, OIDC, or HTTP transport; tiny verifier footprint | Defines **no** key discovery/rotation protocol, **no** identity resolution, and **no** W3C DID/VC mapping (must be layered by the application) |
-| **Post-Quantum & Audit Posture** | Clean Ed25519 construction avoids JOSE/JWT `alg: none` footguns | Eclipse project documentation notes Biscuit is still seeking a formal third-party cryptographic audit; currently Ed25519-only (no native `ML-DSA` yet unlike UCAN `Varsig`) |
-| **Token Size** | Compact for 1–3 blocks | Long multi-hop delegation chains grow linearly in size and Ed25519 verification cost per block |
+| Dimension                        | Strength                                                                                                               | Trade-Off / Failure Mode                                                                                                                                                    |
+| :------------------------------- | :--------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Offline Attenuation**          | Holders can mint narrower sub-tokens (e.g., read-only, 5-min TTL, single path) with zero round-trips to an auth server | Revocation is **not** built into the token; immediate revocation requires short TTLs or an out-of-band revocation-ID check (cache/Bloom filter) at verifiers                |
+| **Datalog Policy Language**      | Far more expressive than flat OAuth scopes or JWT claims; deterministic termination                                    | Steeper learning curve than JSON/YAML; poorly written rules or missing iteration caps can cause CPU spikes under adversarial tokens                                         |
+| **Pure Token Format**            | Zero coupling to DIDs, OIDC, or HTTP transport; tiny verifier footprint                                                | Defines **no** key discovery/rotation protocol, **no** identity resolution, and **no** W3C DID/VC mapping (must be layered by the application)                              |
+| **Post-Quantum & Audit Posture** | Clean Ed25519 construction avoids JOSE/JWT `alg: none` footguns                                                        | Eclipse project documentation notes Biscuit is still seeking a formal third-party cryptographic audit; currently Ed25519-only (no native `ML-DSA` yet unlike UCAN `Varsig`) |
+| **Token Size**                   | Compact for 1–3 blocks                                                                                                 | Long multi-hop delegation chains grow linearly in size and Ed25519 verification cost per block                                                                              |
 
 ## 5. Benchmarks, Standards & Verification Separation
 

@@ -31,7 +31,7 @@ pub(crate) const MODULE_UPLOAD_MIN_BYTES_PER_SEC: usize = 16 * 1024;
 #[cfg(feature = "sandbox-exec")]
 pub(crate) fn module_upload_deadline(total_bytes: usize) -> Duration {
     let secs = total_bytes.div_ceil(MODULE_UPLOAD_MIN_BYTES_PER_SEC);
-    MODULE_UPLOAD_IDLE + Duration::from_secs(u64::try_from(secs).unwrap_or(u64::MAX))
+    MODULE_UPLOAD_IDLE.saturating_add(Duration::from_secs(u64::try_from(secs).unwrap_or(u64::MAX)))
 }
 
 /// Wait for the next upload frame: at most [`MODULE_UPLOAD_IDLE`], and
@@ -403,7 +403,7 @@ async fn send_module_bytes<I: SessionIo>(
             service.frame_meter(),
             io,
             &ServerFrame::ModuleChunk {
-                offset: index * MAX_WORLD_MODULE_CHUNK_BYTES,
+                offset: index.saturating_mul(MAX_WORLD_MODULE_CHUNK_BYTES),
                 data_hex: encode_hex(chunk),
             },
         )
@@ -422,4 +422,48 @@ async fn send_module_bytes<I: SessionIo>(
         return Err("connection closed");
     }
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actor_denied_wire_code_is_stable() {
+        assert_eq!(ACTOR_DENIED, "actor_denied");
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    mod sandbox_exec_props {
+        use super::*;
+        use proptest::prelude::*;
+
+        #[test]
+        fn module_upload_deadline_saturates_at_usize_max() {
+            let deadline = module_upload_deadline(usize::MAX);
+            assert!(deadline >= MODULE_UPLOAD_IDLE);
+        }
+
+        proptest! {
+            #[test]
+            fn module_upload_deadline_is_monotonic_and_lower_bounded(
+                a in any::<usize>(),
+                b in any::<usize>(),
+            ) {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                let d_lo = module_upload_deadline(lo);
+                let d_hi = module_upload_deadline(hi);
+                prop_assert!(d_lo >= MODULE_UPLOAD_IDLE);
+                prop_assert!(d_hi >= d_lo);
+            }
+
+            #[test]
+            fn module_upload_deadline_matches_div_ceil_for_bounded_sizes(
+                total_bytes in 0usize..=(64 * 1024 * 1024),
+            ) {
+                let expected_secs = total_bytes.div_ceil(MODULE_UPLOAD_MIN_BYTES_PER_SEC) as u64;
+                let expected = MODULE_UPLOAD_IDLE.saturating_add(Duration::from_secs(expected_secs));
+                prop_assert_eq!(module_upload_deadline(total_bytes), expected);
+            }
+        }
+    }
 }

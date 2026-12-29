@@ -8,6 +8,7 @@
  * and the cache keying can never drift between surfaces.
  */
 import { queryKey } from "./key";
+import { hotEmbedding, noteEmbeddingOutcome } from "./embed_hot_list";
 import { extractCorpusWatermark, observeCorpusWatermark } from "./watermark";
 import {
   CONTROL_LEASE_MS,
@@ -115,9 +116,28 @@ export async function executeSearch(
     /** The policy epoch this request's authorization ran at
      * (#20619, #9083 authority). Threaded only with `tenant`. */
     authorizedEpoch?: number;
+    /** The Launchpad user the answer is scoped to (#30921):
+     * the signed-in user's graph identity, stated by the
+     * gate-token holder (the Launchpad door). When present the
+     * request runs under the Launchpad classification policy:
+     * the service is asked for the widest pool bound
+     * (secret-bearing) and the scope predicate decides at the
+     * service's output boundary; the user is cache-key material
+     * at both key layers, and the service's echoed scope is
+     * verified before anything is served or cached. */
+    launchpadUser?: string;
   },
 ): Promise<SearchOutcome> {
-  const ceiling = opts?.ceiling ?? CEILING;
+  const launchpadUser = opts?.launchpadUser;
+  // A scoped request's ceiling is the pool bound, not the
+  // admission rule: the scope predicate admits the user's own
+  // private data, so the pool must not be pre-narrowed below it.
+  // The service clamps the bound to this client's cap and the
+  // reported effective ceiling is verified in service.ts — a
+  // service whose cap is still the surface pin answers below the
+  // bound and the request fails loudly (502), never silently
+  // narrowed.
+  const ceiling: Ceiling = launchpadUser !== undefined ? "secret-bearing" : (opts?.ceiling ?? CEILING);
   const context = opts?.context ?? CONTEXT;
   const corpora = opts?.corpora;
   // Tenant/epoch threading (#20619): both halves must resolve to
@@ -143,8 +163,13 @@ export async function executeSearch(
     context,
     corpora: corpora ?? [],
     ...(authorization === null ? {} : { tenant: authorization.tenant, policyEpoch: authorization.authorizedEpoch }),
+    ...(launchpadUser === undefined ? {} : { launchpadUser }),
   });
-  if (env.hotCache && !opts?.noCache) {
+  // The hot tier is not a Launchpad surface: its data-class
+  // semantics are not the scope's classes, so a scoped request
+  // never serves from it (fail closed), even though the key
+  // would already separate scoped entries.
+  if (env.hotCache && !opts?.noCache && launchpadUser === undefined) {
     const hot = env.hotCache;
     const outcome = await tryServeFromHotCache({
       store: hot.reader,
@@ -161,6 +186,10 @@ export async function executeSearch(
     }
   }
   const stub = env.QUERY_CACHE.get(env.QUERY_CACHE.idFromName(key));
+  // Hot list (#34352): a hot query's embedding rides with the
+  // request; the DO stores it and skips the service embed call.
+  // A miss here changes nothing — the DO takes its normal path.
+  const hot = await hotEmbedding(query);
   const resp = await stub.fetch("https://do/query", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -170,11 +199,13 @@ export async function executeSearch(
       ceiling,
       context,
       ...(corpora === undefined ? {} : { corpora }),
+      ...(launchpadUser === undefined ? {} : { launchpad_user: launchpadUser }),
       ...(opts?.noCache || unauthorizedForCache ? { no_cache: true } : {}),
       ...(opts?.realtime ? { realtime: true } : {}),
       ...(authorization !== null
         ? { tenant: authorization.tenant, authorized_epoch: authorization.authorizedEpoch }
         : {}),
+      ...(hot === undefined ? {} : { embedding: hot }),
     }),
   });
   const payload = await doJsonObject(resp);
@@ -182,6 +213,20 @@ export async function executeSearch(
   if (!resp.ok) return { status: resp.status, payload };
   const { outcome, ...rest } = payload;
   if (outcome !== "hit" && outcome !== "miss") return { status: 502, payload: malformedDoPayload("query") };
+  // The DO's fill provenance feeds the hot list's admission
+  // counter (#34352), and the internal field is stripped before
+  // the answer leaves: `embed_source` is Worker bookkeeping, not
+  // part of the response envelope. The vector that crossed the
+  // threshold travels in the outcome's `fill_embedding` (also
+  // internal, also stripped). Bookkeeping never fails a search.
+  const meta = (rest as { meta?: Record<string, unknown> }).meta;
+  if (meta && typeof meta === "object" && "embed_source" in meta) {
+    const { embed_source, ...publicMeta } = meta as { embed_source?: unknown } & Record<string, unknown>;
+    (rest as { meta?: unknown }).meta = publicMeta;
+    const fillVector = (payload as { fill_embedding?: unknown }).fill_embedding;
+    delete (rest as { fill_embedding?: unknown }).fill_embedding;
+    await noteEmbeddingOutcome(query, embed_source, fillVector).catch(() => {});
+  }
   const answer = { cache: outcome, key, query, ...rest };
   // A4 (#18630): the service reports versions.corpus_watermark on
   // each answer; the Worker keeps the highest value seen in its

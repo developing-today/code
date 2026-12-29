@@ -92,6 +92,7 @@ const CAPABILITY_CLASS_BY_NAME: Readonly<Record<string, string>> = {
   "speech.transcribe": "device.microphone",
   "speech.capture": "device.microphone.capture",
   "speech.synthesize": "device.speaker",
+  AudioOut: "device.speaker",
   Key: "device.keyboard",
   Screen: "device.screen",
   RocJson: "cap.none",
@@ -126,75 +127,40 @@ const CAPABILITY_CLASS_BY_NAME: Readonly<Record<string, string>> = {
   "clipboard.write": "device.clipboard.write",
   "fs.sandbox.read": "fs.sandbox",
   "fs.sandbox.write": "fs.sandbox",
+  "display.framebuffer": "device.screen",
+  "input.gamepad": "device.keyboard",
+  "input.keypad": "device.keyboard",
+  "input.pointer": "device.keyboard",
+  "input.keyboard": "device.keyboard",
+  "audio.tone": "device.speaker",
+  "audio.beep": "device.speaker",
+  "storage.disk": "world.storage",
+  "program.cartridge": "cap.none",
+  "timer.delay": "cap.none",
+  "timer.sound": "cap.none",
+  "netplay.rollback": "net.out",
+  // Keep the exact signed bound aligned with id-caps world_caps/catalog.rs.
+  "display.text-stream": "device.screen",
+  "display.tile-text": "device.screen",
+  "input.controller": "device.keyboard",
+  "input.keyboard-text": "device.keyboard",
+  "program.bundle": "cap.none",
+  "program.gba": "cap.none",
+  "program.rom": "cap.none",
+  "program.story": "cap.none",
+  "program.world": "cap.none",
+  "step.frame": "cap.none",
+  "step.instruction": "cap.none",
+  "step.turn": "cap.none",
+  "storage.memory-card": "world.storage",
+  "storage.snapshot": "world.storage",
+  "storage.sram": "world.storage",
   "client.file.read": "fs.read.selected",
   "client.notify": "device.notify",
 };
-const DEFAULT_PLATFORM_BOUND = [
-  "Key",
-  "LayoutPure",
-  "Line",
-  "Pdf",
-  "Qr",
-  "RocCap",
-  "RocGrid",
-  "RocJson",
-  "RocText",
-  "Screen",
-  "Term",
-  "Ui",
-  "blob.delete",
-  "blob.get",
-  "blob.put",
-  "chat.history",
-  "chat.say",
-  "client.file.read",
-  "client.notify",
-  "clipboard.read",
-  "clipboard.write",
-  "device.info",
-  "embed.slot",
-  "exec.python",
-  "form.cancel",
-  "form.present",
-  "form.result",
-  "fs.sandbox.read",
-  "fs.sandbox.write",
-  "http.fetch",
-  "http.request",
-  "ipc.call",
-  "ipc.subscribe",
-  "kv.delete",
-  "kv.get",
-  "kv.set",
-  "layout.inspect.background",
-  "layout.inspect.page",
-  "layout.inspect.pages",
-  "layout.integrate",
-  "layout.self",
-  "loc.position",
-  "loc.watch",
-  "net.close",
-  "net.connect",
-  "net.send",
-  "notify",
-  "players",
-  "players.list",
-  "portal.send",
-  "random.u64",
-  "records.read",
-  "schedule.at",
-  "schedule.cancel",
-  "speech.capture",
-  "speech.synthesize",
-  "speech.transcribe",
-  "stream.post",
-  "time.now",
-  "time.tick",
-  "world.info",
-  "ws.close",
-  "ws.connect",
-  "ws.send",
-];
+// The release binds the complete provider catalog, including entries excluded
+// by default ceilings. Keep this independent of any list supplied by the guest.
+const DEFAULT_PLATFORM_BOUND = Object.keys(CAPABILITY_CLASS_BY_NAME).sort();
 const SENSOR_CAPS = new Set(["speech.transcribe", "speech.capture", "layout.inspect.background"]);
 const KNOWN_CAPABILITY_CLASSES = new Set([...Object.values(CAPABILITY_CLASS_BY_NAME), "unknown"]);
 
@@ -408,28 +374,91 @@ export class WorldRequestTimeoutError extends Error {
   }
 }
 
+function normalizeTimeoutMs(timeoutMs: number | undefined): number {
+  return typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? timeoutMs
+    : WORLD_REQUEST_TIMEOUT_MS;
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) return signal.reason;
+  if (typeof DOMException === "function") {
+    return new DOMException("The operation was aborted.", "AbortError");
+  }
+  const error = new Error("The operation was aborted.");
+  error.name = "AbortError";
+  return error;
+}
+
 /**
- * One bounded GET with a single retry. Both current-release requests are
- * idempotent GETs, so a transport failure (including a timeout abort)
- * earns exactly one retry; an HTTP response — success or error status —
- * is returned as-is and never retried.
+ * One bounded HTTP request with zero retries. Safe for non-idempotent
+ * mutations (POST/DELETE) such as invites, grants, saves, and auth so a
+ * slow response never triggers a duplicate side effect. Respects any
+ * caller-provided `init.signal` without listener leaks and never masks a
+ * caller-initiated abort as `WorldRequestTimeoutError`.
  */
-async function fetchWorldGet(
+export async function fetchWorldRequest(
   fetcher: typeof fetch,
   url: string,
-  init: RequestInit,
-  timeoutMs: number,
+  init: RequestInit = {},
+  timeoutMs: number = WORLD_REQUEST_TIMEOUT_MS,
 ): Promise<Response> {
+  const effectiveTimeoutMs = normalizeTimeoutMs(timeoutMs);
+  const callerSignal = init.signal ?? undefined;
+  if (callerSignal?.aborted) {
+    throw abortReason(callerSignal);
+  }
+  const controller = new AbortController();
+  let timedOut = false;
+  let onCallerAbort: (() => void) | undefined;
+  if (callerSignal) {
+    onCallerAbort = () => {
+      clearTimeout(timer);
+      controller.abort(callerSignal.reason);
+    };
+    callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new WorldRequestTimeoutError(url, effectiveTimeoutMs));
+  }, effectiveTimeoutMs);
+  try {
+    return await fetcher(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (timedOut) {
+      throw new WorldRequestTimeoutError(url, effectiveTimeoutMs);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    if (callerSignal && onCallerAbort) {
+      callerSignal.removeEventListener("abort", onCallerAbort);
+    }
+  }
+}
+
+/**
+ * One bounded idempotent GET with a single retry. A transport failure
+ * (including a timeout abort) earns exactly one retry; an HTTP response —
+ * success or error status — is returned as-is and never retried, and a
+ * caller-initiated abort is propagated immediately with zero retries.
+ */
+export async function fetchWorldGet(
+  fetcher: typeof fetch,
+  url: string,
+  init: RequestInit = {},
+  timeoutMs: number = WORLD_REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  const callerSignal = init.signal ?? undefined;
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await fetcher(url, { ...init, signal: controller.signal });
+      return await fetchWorldRequest(fetcher, url, init, timeoutMs);
     } catch (error) {
-      lastError = controller.signal.aborted ? new WorldRequestTimeoutError(url, timeoutMs) : error;
-    } finally {
-      clearTimeout(timer);
+      if (callerSignal?.aborted) {
+        throw error;
+      }
+      lastError = error;
     }
   }
   throw lastError;
@@ -443,15 +472,16 @@ export async function resolveCurrentWorldRelease(
   options: { timeoutMs?: number } = {},
 ): Promise<VerifiedWorldRelease> {
   if (!capability.trim()) throw new Error("Release unavailable: a join capability is required");
-  const rawTimeout = options.timeoutMs;
-  const timeoutMs =
-    typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout > 0
-      ? rawTimeout
-      : WORLD_REQUEST_TIMEOUT_MS;
+  const timeoutMs = normalizeTimeoutMs(options.timeoutMs);
   const query = new URLSearchParams();
   if (world) query.set("world", world);
   const headers = { authorization: `Bearer ${capability}` };
-  const proofResponse = await fetchWorldGet(fetcher, `/api/world/current-release?${query}`, { headers, cache: "no-store" }, timeoutMs);
+  const proofResponse = await fetchWorldGet(
+    fetcher,
+    `/api/world/current-release?${query}`,
+    { headers, cache: "no-store" },
+    timeoutMs,
+  );
   if (!proofResponse.ok) throw new Error(`Release unavailable: proof request returned ${proofResponse.status}`);
   let proof: unknown;
   try {
@@ -473,10 +503,15 @@ export async function resolveCurrentWorldRelease(
   }
   const moduleQuery = new URLSearchParams({ module_hash: proof.active_module_hash });
   if (world) moduleQuery.set("world", world);
-  const moduleResponse = await fetchWorldGet(fetcher, `/api/world/current-release/module?${moduleQuery}`, {
-    headers,
-    cache: "no-store",
-  }, timeoutMs);
+  const moduleResponse = await fetchWorldGet(
+    fetcher,
+    `/api/world/current-release/module?${moduleQuery}`,
+    {
+      headers,
+      cache: "no-store",
+    },
+    timeoutMs,
+  );
   if (!moduleResponse.ok) throw new Error(`Release unavailable: module request returned ${moduleResponse.status}`);
   return verifyCurrentReleasePayload(proof, new Uint8Array(await moduleResponse.arrayBuffer()));
 }

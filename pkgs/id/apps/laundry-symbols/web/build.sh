@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv laundry-symbols-web.wasm.opt laundry-symbols-web.wasm
 $WASM_TOOLS strip laundry-symbols-web.wasm -o laundry-symbols-web.wasm.stripped
 mv laundry-symbols-web.wasm.stripped laundry-symbols-web.wasm
 $WASM_TOOLS validate laundry-symbols-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget laundry-symbols laundry-symbols-web.wasm

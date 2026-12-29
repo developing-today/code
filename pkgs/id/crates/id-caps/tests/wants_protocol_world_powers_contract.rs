@@ -84,7 +84,10 @@ fn legacy_world_scopes_imply_only_documented_admin_powers() {
     let mod_expected = WorldPowers::REVOKE
         .union(WorldPowers::BOOT)
         .union(WorldPowers::MUTE);
-    assert_eq!(WorldPowers::implied_by(WorldScopes::MODERATOR), mod_expected);
+    assert_eq!(
+        WorldPowers::implied_by(WorldScopes::MODERATOR),
+        mod_expected
+    );
     assert!(!mod_expected.contains(WorldPowers::TAG));
     assert!(!mod_expected.contains(WorldPowers::EDIT_LOCKS));
     assert!(!mod_expected.contains(WorldPowers::SEE_LOCKS));

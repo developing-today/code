@@ -314,8 +314,9 @@ email (`OWNER_EMAIL`), and the lifetimes — code and pending approval
 
 **Tests.** The Worker has its own suite, independent of the Go module:
 `npm test` (vitest) and `npm run typecheck` in `pkgs/mcpx/worker/`. The
-`mcpx-worker-tests.yml` workflow runs them on pushes and pull requests
-that touch the directory.
+`mcpx-worker-tests.yml` workflow runs them on pushes to `main` touching
+`pkgs/mcpx/worker/**` or `.github/workflows/mcpx-worker-tests.yml` (no
+`pull_request` trigger; see `.github/ci-policy.md`).
 
 Main pushes under `pkgs/mcpx/worker/` use
 `mcpx-auto-release.yml`. The workflow typechecks and tests the Worker,
@@ -419,7 +420,7 @@ Each ruling below cites the evidence it rests on; M1 needed no ruling
 - **M5 — the door route lives in `config.json`, not
   `wrangler.toml`. Ruling: recorded in the source table.** The
   `mcpx.security.cab` route exists only in
-  `pkgs/mcpx/worker/config.json:1` (whose `routes` array names the
+  `pkgs/mcpx/worker/worker-config.json:1` (whose `routes` array names the
   door); `wrangler.toml` defines no route — grep for `route` in that
   file is empty. The chapter's source table describes
   `config.json` as "the `cf` tool's view of the same deployment" and

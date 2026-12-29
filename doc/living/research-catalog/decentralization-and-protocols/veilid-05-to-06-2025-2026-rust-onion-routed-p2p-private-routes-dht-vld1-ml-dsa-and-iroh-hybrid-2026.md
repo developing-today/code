@@ -28,12 +28,12 @@
 
 ## 3. Design Trade-Offs & Failure Modes
 
-| Dimension | Veilid (`0.5.x`–`0.6.0`) | Iroh (`1.0`–`1.4`) |
-| :--- | :--- | :--- |
-| **Peer IP Privacy** | Built-in Safety + Private onion routes hide both sender & receiver IPs | Direct QUIC hole-punching reveals peer IPs to each other |
-| **Max Message / Bulk Transfer** | `32 KiB` per `AppCall` / `AppMessage`; bulk transfers require app-level chunking or tunneling | Native QUIC streams + BLAKE3/Bao verified `iroh-blobs` |
-| **API Stability** | Pre-1.0 (`0.5.x`–`0.6.0`); breaking API and dependency pins (e.g. `hickory-resolver 0.25.2`) | Wire- and API-stable `1.0` line (June 2026) |
-| **Audit & Ecosystem** | MPL-2.0; site lists no completed independent third-party security audit as of late 2026 | Funded team (`n0`); growing modular protocol ecosystem |
+| Dimension                       | Veilid (`0.5.x`–`0.6.0`)                                                                      | Iroh (`1.0`–`1.4`)                                       |
+| :------------------------------ | :-------------------------------------------------------------------------------------------- | :------------------------------------------------------- |
+| **Peer IP Privacy**             | Built-in Safety + Private onion routes hide both sender & receiver IPs                        | Direct QUIC hole-punching reveals peer IPs to each other |
+| **Max Message / Bulk Transfer** | `32 KiB` per `AppCall` / `AppMessage`; bulk transfers require app-level chunking or tunneling | Native QUIC streams + BLAKE3/Bao verified `iroh-blobs`   |
+| **API Stability**               | Pre-1.0 (`0.5.x`–`0.6.0`); breaking API and dependency pins (e.g. `hickory-resolver 0.25.2`)  | Wire- and API-stable `1.0` line (June 2026)              |
+| **Audit & Ecosystem**           | MPL-2.0; site lists no completed independent third-party security audit as of late 2026       | Funded team (`n0`); growing modular protocol ecosystem   |
 
 - **Failure Modes**:
   1. **Transient Local Readiness & Route Churn**: Production adopters (`save-rust`) had to harden CI smoke tests against transient Veilid local-readiness errors during group/repo initialization and periodically refresh published `RouteId`s on the DHT when routes expire ([OpenArchive/save-rust Releases](https://github.com/OpenArchive/save-rust/releases); [OpenArchive/save-dweb-backend](https://github.com/OpenArchive/save-dweb-backend)).

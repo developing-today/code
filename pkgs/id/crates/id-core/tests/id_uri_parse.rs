@@ -490,13 +490,20 @@ proptest! {
 fn file_locators_are_not_id_addresses() {
     use id_core::id_uri_v2::{IdUriV2, IdUriV2Error};
 
-    for uri in ["file:///notes/checklist.txt", "file://localhost/notes/checklist.txt"] {
+    for uri in [
+        "file:///notes/checklist.txt",
+        "file://localhost/notes/checklist.txt",
+    ] {
         assert_eq!(
             parse(uri).unwrap_err(),
             UriParseError::InvalidSchemeOrMissingAuthority,
             "{uri}"
         );
-        assert_eq!(IdUriV2::parse(uri).unwrap_err(), IdUriV2Error::InvalidScheme, "{uri}");
+        assert_eq!(
+            IdUriV2::parse(uri).unwrap_err(),
+            IdUriV2Error::InvalidScheme,
+            "{uri}"
+        );
     }
 }
 
@@ -510,7 +517,7 @@ fn shared_ndef_id_uri_fixtures_match_strict_parser() {
         u64::try_from(id_core::id_uri::MAX_ID_URI_LEN).ok()
     );
     let cases = fixture["cases"].as_array().unwrap();
-    assert!(!cases.is_empty());
+    assert_ne!(cases.as_slice(), [] as [serde_json::Value; 0]);
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let uri = case["uri"].as_str().unwrap();

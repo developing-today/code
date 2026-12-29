@@ -347,7 +347,7 @@ fn push_int(buf: &mut Vec<u8>, v: i64) {
     match v.cmp(&0) {
         Ordering::Equal => buf.push(ZERO),
         Ordering::Greater => {
-            // Safety: v > 0 so cast to u64 is lossless
+            // v > 0 in this arm, so the cast to u64 is lossless.
             #[allow(clippy::cast_sign_loss)]
             let u = v as u64;
             let n = byte_len(u);

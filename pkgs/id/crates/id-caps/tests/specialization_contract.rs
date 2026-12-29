@@ -33,7 +33,10 @@ fn sample_manifest(divergence: DivergenceSeverity) -> SpecializationManifest {
 fn specialization_preflight_tracks_missing_capabilities_and_interstitials() {
     let manifest = sample_manifest(DivergenceSeverity::CosmeticOnly);
     assert_eq!(manifest.digest_hex().len(), 64);
-    assert_eq!(EquivalenceMode::IdenticalRules.wire_name(), "identical-rules");
+    assert_eq!(
+        EquivalenceMode::IdenticalRules.wire_name(),
+        "identical-rules"
+    );
     assert!(!DivergenceSeverity::CosmeticOnly.requires_blocking_interstitial());
     assert!(DivergenceSeverity::RulesDivergent.requires_blocking_interstitial());
 

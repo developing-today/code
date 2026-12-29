@@ -25,13 +25,13 @@ Key configuration parameters:
 
 `vcenterreceiver` emits OpenTelemetry metrics grouped by vSphere resource entity:
 
-| Resource Entity | Representative Metrics | Key Resource Attributes |
-| :--- | :--- | :--- |
-| **Cluster** | `vcenter.cluster.cpu.effective`, `vcenter.cluster.memory.effective`, `vcenter.cluster.host.count`, `vcenter.cluster.vm.count` | `vcenter.cluster.name`, `vcenter.datacenter.name` |
-| **ESXi Host** | `vcenter.host.cpu.utilization`, `vcenter.host.memory.usage`, `vcenter.host.disk.latency.avg`, `vcenter.host.network.throughput` | `vcenter.host.name`, `vcenter.cluster.name` |
+| Resource Entity     | Representative Metrics                                                                                                                             | Key Resource Attributes                                   |
+| :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------- |
+| **Cluster**         | `vcenter.cluster.cpu.effective`, `vcenter.cluster.memory.effective`, `vcenter.cluster.host.count`, `vcenter.cluster.vm.count`                      | `vcenter.cluster.name`, `vcenter.datacenter.name`         |
+| **ESXi Host**       | `vcenter.host.cpu.utilization`, `vcenter.host.memory.usage`, `vcenter.host.disk.latency.avg`, `vcenter.host.network.throughput`                    | `vcenter.host.name`, `vcenter.cluster.name`               |
 | **Virtual Machine** | `vcenter.vm.cpu.utilization`, `vcenter.vm.cpu.readiness`, `vcenter.vm.memory.ballooned`, `vcenter.vm.memory.swapped`, `vcenter.vm.disk.throughput` | `vcenter.vm.name`, `vcenter.vm.id`, `vcenter.vm.template` |
-| **Datastore** | `vcenter.datastore.disk.usage`, `vcenter.datastore.disk.utilization`, `vcenter.datastore.disk.read.latency` | `vcenter.datastore.name`, `vcenter.datastore.type` |
-| **Resource Pool** | `vcenter.resource_pool.cpu.usage`, `vcenter.resource_pool.memory.usage` | `vcenter.resource_pool.name` |
+| **Datastore**       | `vcenter.datastore.disk.usage`, `vcenter.datastore.disk.utilization`, `vcenter.datastore.disk.read.latency`                                        | `vcenter.datastore.name`, `vcenter.datastore.type`        |
+| **Resource Pool**   | `vcenter.resource_pool.cpu.usage`, `vcenter.resource_pool.memory.usage`                                                                            | `vcenter.resource_pool.name`                              |
 
 ## 4. Operational Best Practices
 

@@ -1,10 +1,10 @@
-//! Residency oracle: missing required plane returns PlaneUnknown.
+//! Residency oracle: missing required plane returns `PlaneUnknown`.
 //!
 //! Refs #10192
 
 use id_core::residency::{
-    Decision, DenyReason, Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy,
-    ResourceId, Scope, evaluate,
+    Decision, DenyReason, Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy, ResourceId,
+    Scope, evaluate,
 };
 
 struct FixedVerifier {

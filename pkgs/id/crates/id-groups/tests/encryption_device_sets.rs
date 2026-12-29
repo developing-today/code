@@ -19,7 +19,10 @@ fn device_sets_defaults_to_member_key_and_expands_overrides() {
     sets.insert(alice, BTreeSet::from([alice_d1, alice_d2]));
     sets.insert(bob, BTreeSet::new());
 
-    assert_eq!(sets.devices_of(&alice), BTreeSet::from([alice_d1, alice_d2]));
+    assert_eq!(
+        sets.devices_of(&alice),
+        BTreeSet::from([alice_d1, alice_d2])
+    );
     assert!(sets.devices_of(&bob).is_empty());
     assert_eq!(sets.devices_of(&carol), BTreeSet::from([carol]));
 
@@ -36,5 +39,8 @@ fn device_sets_defaults_to_member_key_and_expands_overrides() {
         present: BTreeSet::new(),
         dissolved_by: None,
     };
-    assert_eq!(sets.expand(&view), BTreeSet::from([alice_d1, alice_d2, carol]));
+    assert_eq!(
+        sets.expand(&view),
+        BTreeSet::from([alice_d1, alice_d2, carol])
+    );
 }

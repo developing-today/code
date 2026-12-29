@@ -1,6 +1,6 @@
 // Local route planning only. The ordinary movement controller remains the sole
 // writer of feet positions, so a tap has the same speed and collisions as a pad.
-import {gap,avatarRadiusPx} from './play.mjs'
+import {gap,avatarRadiusPx,canSitFrom} from './play.mjs'
 import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W} from './tube.mjs'
 
 const cell=16, margin=384, reach=23040, onlineReach=230400, last=2147483647
@@ -31,9 +31,10 @@ const doors=[
   ['back','arcade',-72,1310],
   ['arcade','atrium',-764,1840],
   ['atrium','hall',928,2260],
+  ['reception','atrium',280,2640],
   ['reception','hall',928,3280],
   ['bar','hall',928,3792],
-  ['den','north',2430,1300],
+  ['den','north',1956,1300],
   ['north','hall',1540,2240],
   ['south','hall',2010,3792],
   ['south','bar',928,4350],
@@ -45,7 +46,7 @@ function zone(p){
     if(p.y<2640)return 'atrium'
     return p.y<3792?'reception':'bar'
   }
-  if(p.y<1300&&p.x>1900)return 'den'
+  if(p.y<1300&&p.x>=840)return 'den'
   if(p.y<2240)return 'north'
   return p.y<3792?'hall':'south'
 }
@@ -120,11 +121,21 @@ function scene(api,tube,p,q){
 
 // Bounds mirror play.mjs. The room envelope has a real opening at x=0.
 // Shutters reserve the entire closed area, including the two threshold sides.
+function isBackroomInterior(p){
+  return p.x>-72&&p.x<840&&p.y>=220&&p.y<1840
+}
+function isHiddenBackroom(api,p,q){
+  if(!(p.y>=220&&!isBackroomInterior(p)&&isBackroomInterior(q)))return false
+  // Allow stepping directly through the open breakroom service doorway from Arcade.
+  if(api?.read?.('breakroom',false)===false&&p.x>=-240&&p.x<=-72&&Math.abs(p.y-1310)<=90&&q.x>-72&&q.x<=20&&Math.abs(q.y-1310)<=90)
+    return false
+  return true
+}
 function available(api,p){
   if(p.y<220)return p.x>=-WAREHOUSE_HALF_W+20&&p.x<=WAREHOUSE_W*last&&p.y>=-WAREHOUSE_H*last&&(p.y<=195||Math.abs(p.x)<=49)
   if(p.x< -1440||p.x>3052||p.y>5316)return false
   if(p.x<=-60&&p.y<=1852&&api.read('arcade',false))return false
-  if(p.x>=1888&&p.y<=1312&&api.read('den',false))return false
+  if(p.x>=828&&p.y<=1312&&api.read('den',false))return false
   return true
 }
 
@@ -155,6 +166,7 @@ function clear(a,b,solids,pad){
 function usable(p,o,objects){
   if(o.kind==='iris'||o.kind==='tube')return distance(p,o)<=24
   if(gap(p,o)>42)return false
+  if(o.kind==='chair'&&!canSitFrom(p,o))return false
   // Do not open a machine behind another one or use a fixture through a wall.
   return !objects.some(other=>other!==o&&other.solid&&crosses(p,o,other,0))
 }
@@ -294,9 +306,11 @@ export function clickWalk(api,tube,interact){
     if(length>onlineReach||!available(api,p))return fail()
     if(extended&&!api.online?.())return fail()
     const tap={x:pos.x,y:pos.y}
-    const target=hit(tap,tap.y<220?tube.objects(tap.x,tap.y):api.objects)
+    const outsideBackroom=p.y>=220&&!isBackroomInterior(p)
+    const tapList=tap.y<220?tube.objects(tap.x,tap.y):(outsideBackroom?api.objects.filter(o=>!o.backroomOnly):api.objects)
+    const target=hit(tap,tapList)
     const dest=target?{x:target.x,y:target.y}:tap
-    if(!available(api,dest))return fail()
+    if(isHiddenBackroom(api,p,dest)||!available(api,dest))return fail()
     const d=distance(p,dest),local=d<=1152
     const r={target,game:target?.game?.id,seed:target?.game?.seed,launch:target?.game?.launch,
       tap,dest,extended,elapsed:0,retried:false}

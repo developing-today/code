@@ -452,9 +452,7 @@ mod tests {
                 .is_err()
         );
 
-        let too_long: Vec<String> = (10u8..10u8 + (HOP_CEILING as u8) + 1)
-            .map(peer)
-            .collect();
+        let too_long: Vec<String> = (10u8..10u8 + (HOP_CEILING as u8) + 1).map(peer).collect();
         let over_ceiling = super::super::Plan {
             issued: 5,
             expires: 15,

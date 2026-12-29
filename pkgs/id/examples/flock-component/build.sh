@@ -4,12 +4,15 @@
 # with adapter.zig (verifies `web_abi_version() == 1` and bridges `roc` memory)
 # and flight.wat into a Wasm Component exporting wit/world.wit (`id:flock`).
 set -euo pipefail
-if (( $# )); then echo 'usage: bash build.sh' >&2; exit 2; fi
+if (($#)); then
+  echo 'usage: bash build.sh' >&2
+  exit 2
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 mkdir -p target/flight
 zig build-exe adapter.zig -target wasm32-freestanding -O ReleaseSafe \
-    -fno-entry --export-memory --export=alloc --export=run \
-    -femit-bin=target/flight/adapter.wasm
+  -fno-entry --export-memory --export=alloc --export=run \
+  -femit-bin=target/flight/adapter.wasm
 wasm-tools parse flight.wat -o target/flight/shell.wasm
 
 # The template starts with two empty core module sections, each a section id,

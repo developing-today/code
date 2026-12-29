@@ -19,3 +19,5 @@ mv poll-web.wasm.opt poll-web.wasm
 mv poll-web.wasm.s poll-web.wasm
 "$WASM_TOOLS" validate poll-web.wasm
 echo "Built poll-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget poll poll-web.wasm

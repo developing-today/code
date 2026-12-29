@@ -1,7 +1,7 @@
 # Lampson & Redell (1980): Experience with Processes and Monitors in Mesa
 
 - Story: `developing-today/code#21513` (Track A, cells `A787-A789`; parent `#18437`, epic `#20785`)
-- Primary Source: Butler W. Lampson and David D. Redell, "Experience with Processes and Monitors in Mesa," *Communications of the ACM*, Vol. 23, No. 2, February 1980, pp. 105-117 (`https://dl.acm.org/doi/10.1145/358818.358824`)
+- Primary Source: Butler W. Lampson and David D. Redell, "Experience with Processes and Monitors in Mesa," _Communications of the ACM_, Vol. 23, No. 2, February 1980, pp. 105-117 (`https://dl.acm.org/doi/10.1145/358818.358824`)
 
 ## 1. Why Mesa Monitors Won Modern Concurrency
 
@@ -20,12 +20,12 @@ This single trade-off drastically simplifies runtime implementation, tolerates s
 
 ## 2. Key Practical Extensions Introduced in Mesa
 
-| Extension | Purpose |
-| --- | --- |
-| **`BROADCAST`** | Wakes *all* threads waiting on a condition variable when multiple waiters may now be able to proceed (e.g., variable-sized memory allocator freeing a large block) |
-| **Timed `WAIT` (Timeouts)** | Prevents indefinite hangs waiting for unreliable hardware or network peers by waking a waiter after a bounded interval |
-| **Abort / Exception Unwinding** | Ensures exiting a monitor via an exception still releases the monitor lock and restores invariants |
-| **Naked `NOTIFY`** | Allows low-level interrupt handlers (which cannot block to acquire a monitor lock) to wake a handler thread waiting on a condition variable, paired with a wakeup-waiting flag to avoid lost wakeups |
+| Extension                       | Purpose                                                                                                                                                                                              |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`BROADCAST`**                 | Wakes _all_ threads waiting on a condition variable when multiple waiters may now be able to proceed (e.g., variable-sized memory allocator freeing a large block)                                   |
+| **Timed `WAIT` (Timeouts)**     | Prevents indefinite hangs waiting for unreliable hardware or network peers by waking a waiter after a bounded interval                                                                               |
+| **Abort / Exception Unwinding** | Ensures exiting a monitor via an exception still releases the monitor lock and restores invariants                                                                                                   |
+| **Naked `NOTIFY`**              | Allows low-level interrupt handlers (which cannot block to acquire a monitor lock) to wake a handler thread waiting on a condition variable, paired with a wakeup-waiting flag to avoid lost wakeups |
 
 ## 3. Classic Traps Documented by Lampson & Redell
 

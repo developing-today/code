@@ -31,13 +31,13 @@ Ebitengine (formerly Ebiten, Apache 2.0) is a minimalist, code-first 2D game eng
 
 ## 4. Design Trade-Offs & Failure Modes
 
-| Dimension | Strength | Trade-Off / Failure Mode |
-| :--- | :--- | :--- |
-| **Pure Go (`purego`) Desktop** | Zero C toolchain needed; effortless cross-compilation from Linux/Nix | Still relies on OS dynamic libraries at runtime; mobile (Android/iOS) and consoles (Switch/PS5/Xbox) still require Cgo |
-| **Go GC & Runtime** | Fast iteration, memory safety, goroutines, single binary | Garbage-collector pauses require pooling/zero-alloc discipline in tight 60–120 FPS arcade loops; Wasm binaries include the Go runtime (~2–10+ MB uncompressed) |
-| **2D-Only, No Visual Editor** | Tiny API surface, zero editor bloat, clean Git diffs | Requires external level/asset tools (Tiled, LDtk, Aseprite); 3D is unsupported beyond manual triangle/shader tricks |
-| **Automatic Atlas & Pixel Reads** | High sprite throughput without manual batching | `ReadPixels` / `At` calls force GPU-CPU sync stalls and can block if mishandled (upstream explicitly documented blocking pixel-read pitfalls in late 2026) |
-| **`exp/vmhost` Virtualization** | First-class headless testing, replay verification, and AI-agent harnesses | Experimental API surface (`exp/`); requires opt-in build tags and host-side orchestration |
+| Dimension                         | Strength                                                                  | Trade-Off / Failure Mode                                                                                                                                       |
+| :-------------------------------- | :------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Pure Go (`purego`) Desktop**    | Zero C toolchain needed; effortless cross-compilation from Linux/Nix      | Still relies on OS dynamic libraries at runtime; mobile (Android/iOS) and consoles (Switch/PS5/Xbox) still require Cgo                                         |
+| **Go GC & Runtime**               | Fast iteration, memory safety, goroutines, single binary                  | Garbage-collector pauses require pooling/zero-alloc discipline in tight 60–120 FPS arcade loops; Wasm binaries include the Go runtime (~2–10+ MB uncompressed) |
+| **2D-Only, No Visual Editor**     | Tiny API surface, zero editor bloat, clean Git diffs                      | Requires external level/asset tools (Tiled, LDtk, Aseprite); 3D is unsupported beyond manual triangle/shader tricks                                            |
+| **Automatic Atlas & Pixel Reads** | High sprite throughput without manual batching                            | `ReadPixels` / `At` calls force GPU-CPU sync stalls and can block if mishandled (upstream explicitly documented blocking pixel-read pitfalls in late 2026)     |
+| **`exp/vmhost` Virtualization**   | First-class headless testing, replay verification, and AI-agent harnesses | Experimental API surface (`exp/`); requires opt-in build tags and host-side orchestration                                                                      |
 
 ## 5. Benchmarks, Standards & Verification Separation
 

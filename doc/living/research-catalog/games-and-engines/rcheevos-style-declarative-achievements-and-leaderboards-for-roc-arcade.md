@@ -13,11 +13,14 @@ related_items:
 # Designing `rcheevos`-Style Declarative Achievements & Hardcore Leaderboards for `ROC Arcade`
 
 ## Starter Summary
+
 Applies [`RetroAchievements` / `rcheevos`'s contiguous-array trigger evaluator, Hardcore/Softcore rules, offline queue, and `_hosted` custom-server APIs](retroachievements-and-rcheevos-2025-2026-declarative-memory-triggers-array-vm-hardcore-mode-and-custom-hosts-2026.md) to `ROC Arcade` (#28437).
 
 ## Key Questions for `r2` Promotion
+
 1. **Named Telemetry vs. Raw Offsets**: Let `ROC Arcade` cartridges export named integer/enum telemetry counters so declarative achievement rules survive cartridge rebuilds.
 2. **Offline-First Sync**: Queue Hardcore/Softcore unlocks locally via `id` / `Fleet` when offline and reconcile on reconnect.
 
 ## Primary Citations
+
 - [GitHub — `RetroAchievements/rcheevos`](https://github.com/RetroAchievements/rcheevos)

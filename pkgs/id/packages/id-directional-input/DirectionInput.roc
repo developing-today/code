@@ -36,6 +36,19 @@ DirectionInput := {}.{
     }
 
     ## True when a direction is currently held by any input source.
+    ## Release every input source at once, for example on focus loss or pause.
+    cancel_all : State -> State
+    cancel_all = |_| { keyboard: clear, pad: clear, touch: clear }
+
+    ## Read the held flags for one specific input source.
+    source_held : State, Source -> Held
+    source_held = |state, source| match source {
+        Source.Keyboard => state.keyboard
+        Source.Pad => state.pad
+        Source.Touch => state.touch
+    }
+
+    ## True when a direction is currently held by any input source.
     is_held : State, Direction -> Bool
     is_held = |state, direction| match direction {
         Direction.North => state.keyboard.north or state.pad.north or state.touch.north
@@ -80,7 +93,7 @@ bit = |value| if value { 1 } else { 0 }
 
 expect {
     s0 = DirectionInput.start({})
-    DirectionInput.is_neutral(s0) and not DirectionInput.any_held(s0)
+    DirectionInput.is_neutral(s0) and !DirectionInput.any_held(s0)
 }
 
 expect {
@@ -92,7 +105,7 @@ expect {
     and a.y == 1
     and DirectionInput.is_held(s2, DirectionInput.Direction.East)
     and DirectionInput.is_held(s2, DirectionInput.Direction.South)
-    and not DirectionInput.is_neutral(s2)
+    and !DirectionInput.is_neutral(s2)
 }
 
 expect {
@@ -110,7 +123,7 @@ expect {
     s3 = DirectionInput.cancel(s2, DirectionInput.Source.Touch)
     s4 = DirectionInput.clear_all(s3)
     DirectionInput.is_held(s3, DirectionInput.Direction.North)
-    and not DirectionInput.is_held(s3, DirectionInput.Direction.East)
-    and not DirectionInput.any_held(s4)
+    and !DirectionInput.is_held(s3, DirectionInput.Direction.East)
+    and !DirectionInput.any_held(s4)
     and DirectionInput.is_neutral(s4)
 }

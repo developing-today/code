@@ -13,6 +13,7 @@ Weekly := {}.{
         excluded : List(Recurrence.Date),
     }.{}
     Preview := { dates : List(Recurrence.Date), truncated : Bool }.{}
+    Next := [On(Recurrence.Date), None].{}
     Failure := [InvalidDate, ReversedWindow, InvalidInterval, InvalidLimit, InvalidEnding,
         NoWeekdays, StartNotSelected, TooManyExclusions].{}
 
@@ -57,6 +58,23 @@ Weekly := {}.{
                 }
                 _ => Err(Failure.InvalidDate)
             }
+        }
+    }
+
+    ## True when date is a non-excluded occurrence of rule.
+    occurs_on : Rule, Recurrence.Date -> Try(Bool, Failure)
+    occurs_on = |rule, date| match preview(rule, date, date, 1) {
+        Err(failure) => Err(failure)
+        Ok(result) => Ok(!List.is_empty(result.dates))
+    }
+
+    ## First non-excluded occurrence in [from, through], or Next.None.
+    next_on_or_after : Rule, Recurrence.Date, Recurrence.Date -> Try(Next, Failure)
+    next_on_or_after = |rule, from, through| match preview(rule, from, through, 1) {
+        Err(failure) => Err(failure)
+        Ok(result) => match List.first(result.dates) {
+            Ok(date) => Ok(Next.On(date))
+            Err(_) => Ok(Next.None)
         }
     }
 }

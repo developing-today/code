@@ -19,3 +19,5 @@ mv liars-dice-web.wasm.opt liars-dice-web.wasm
 mv liars-dice-web.wasm.s liars-dice-web.wasm
 "$WASM_TOOLS" validate liars-dice-web.wasm
 echo "Built liars-dice-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget liars-dice liars-dice-web.wasm

@@ -37,11 +37,10 @@ fn audit_default_registry_with_purity_ceiling_reports_purity_findings() {
             name: "speech.synthesize"
         }
     )));
-    assert!(
-        !relaxed
-            .purity_findings()
-            .any(|f| matches!(f, CeilingAuditFinding::DefaultCeilingBreaksPureBaseline { .. }))
-    );
+    assert!(!relaxed.purity_findings().any(|f| matches!(
+        f,
+        CeilingAuditFinding::DefaultCeilingBreaksPureBaseline { .. }
+    )));
 }
 
 #[test]

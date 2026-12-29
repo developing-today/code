@@ -42,17 +42,22 @@ writing it is genuinely expensive, and say so in the PR body.
 `basic: mcpx fix carries a test (#1969)` (workflow
 `.github/workflows/mcpx-fix-test-guard.yml`, script
 `.github/scripts/check-mcpx-fix-test.sh`, contract tests in
-`.github/scripts/check-mcpx-fix-test.test.sh`) runs on pull requests
-touching `pkgs/mcpx/**`. A PR counts as a fix when its title starts with
-`fix` (`fix:`, `fix(mcpx):`, …) or its body has a `Fixes`/`Closes`/
-`Resolves` link to an issue labelled `bug`/`kind/bug`. A fix PR passes
-when it changes a `*_test.go` or `*.test.ts` file under `pkgs/mcpx/`, or
-when its body contains `No test: <reason>` with a non-empty reason — the
-reason is printed in the check output and the job summary, so the skip
-is attested, not silent. The check proves presence only: whether the
-test actually fails without the fix stays a review item. Non-fix PRs
-and PRs that touch no mcpx file are unaffected (the workflow's path
-filter means no check fires for them at all).
+`.github/scripts/check-mcpx-fix-test.test.sh`) is currently triggered
+only on a nightly schedule (`17 7 * * *`, 07:17 UTC) and
+`workflow_dispatch` (no `pull_request` trigger or path filter under the
+nightly main CI policy in `.github/ci-policy.md`; see
+`doc/fleet-schedule-registry.md` Surface 4). Under those triggers, the
+workflow runs the guard's contract test suite nightly, while the
+PR-inspection step (`if: github.event_name == 'pull_request'`) is
+inactive until a `pull_request` trigger is restored. When invoked on a
+PR, a PR counts as a fix when its title starts with `fix` (`fix:`,
+`fix(mcpx):`, …) or its body has a `Fixes`/`Closes`/`Resolves` link to
+an issue labelled `bug`/`kind/bug`, and passes when it changes a
+`*_test.go` or `*.test.ts` file under `pkgs/mcpx/` or carries
+`No test: <reason>` with a non-empty reason — the reason is printed in
+the check output and the job summary, so the skip is attested, not
+silent. The check proves presence only: whether the test actually fails
+without the fix stays a review item.
 
 ## Guards, not instances
 

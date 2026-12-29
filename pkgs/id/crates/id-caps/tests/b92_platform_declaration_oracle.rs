@@ -3,8 +3,8 @@
 use ed25519_dalek::SigningKey;
 use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::{
-    gemini_platform_declaration, roc_world_platform_declaration, validate_platform_declaration,
-    PlatformRefusal, SignedPlatformDeclaration,
+    PlatformRefusal, SignedPlatformDeclaration, gemini_platform_declaration,
+    roc_world_platform_declaration, validate_platform_declaration,
 };
 
 #[test]
@@ -26,7 +26,8 @@ fn validation_refuses_unknown_capability_and_unsupported_format() {
     let key = SigningKey::from_bytes(&[13u8; 32]);
     let id = ProviderIdentity::from_verifying_key(&key.verifying_key());
     let mut decl = gemini_platform_declaration(id, 1, 1_000);
-    decl.offered_capabilities.push("bogus.nonexistent.cap".to_owned());
+    decl.offered_capabilities
+        .push("bogus.nonexistent.cap".to_owned());
     assert!(matches!(
         validate_platform_declaration(&decl, None).unwrap_err(),
         PlatformRefusal::UnknownCapability(_)

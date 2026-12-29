@@ -641,7 +641,7 @@ expect match Auction.calc_fee_split(1000.U64, 500.U64) {
 }
 
 expect match Auction.calc_fee_split(1000.U64, 10001.U64) {
-    Err(InvalidFeeConfig) => Bool.True
+    Err(InvalidFeeBps) => Bool.True
     _ => Bool.False
 }
 

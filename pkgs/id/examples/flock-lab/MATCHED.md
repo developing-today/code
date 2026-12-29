@@ -31,14 +31,14 @@ Use one CPU for serial execution. With two or four CPUs all paths share a Rayon 
 
 [AMD EPYC 9V45, Rust 1.99.1](https://github.com/dezren39/fleet/actions/runs/48914933903). Each cell gives the median million bird updates/s followed by the median p95 tick time in milliseconds, across six independent processes. These are one-million-bird runs of 48 ticks. See the raw data for the 10,000 and 100,000 bird runs of 120 ticks.
 
-| Start | CPUs | Bevy ECS | hecs | Packed |
-| --- | ---: | ---: | ---: | ---: |
-| Uniform | 1 | 33.38 / 34.00 | 35.61 / 31.42 | 35.68 / 33.93 |
-| Uniform | 2 | 42.19 / 28.72 | 42.93 / 27.26 | 44.35 / 25.50 |
-| Uniform | 4 | 76.89 / 15.55 | 79.99 / 14.10 | 82.47 / 13.06 |
-| Cluster | 1 | 86.93 / 12.21 | 91.83 / 11.49 | 96.64 / 11.02 |
-| Cluster | 2 | 103.06 / 10.80 | 106.09 / 9.88 | 105.76 / 10.09 |
-| Cluster | 4 | 172.45 / 7.34 | 179.93 / 6.16 | 183.63 / 6.05 |
+| Start   | CPUs |       Bevy ECS |          hecs |         Packed |
+| ------- | ---: | -------------: | ------------: | -------------: |
+| Uniform |    1 |  33.38 / 34.00 | 35.61 / 31.42 |  35.68 / 33.93 |
+| Uniform |    2 |  42.19 / 28.72 | 42.93 / 27.26 |  44.35 / 25.50 |
+| Uniform |    4 |  76.89 / 15.55 | 79.99 / 14.10 |  82.47 / 13.06 |
+| Cluster |    1 |  86.93 / 12.21 | 91.83 / 11.49 |  96.64 / 11.02 |
+| Cluster |    2 | 103.06 / 10.80 | 106.09 / 9.88 | 105.76 / 10.09 |
+| Cluster |    4 |  172.45 / 7.34 | 179.93 / 6.16 |  183.63 / 6.05 |
 
 **Recommendation.** Keep all three layouts. On the uniform four-CPU case, observed ranges in millions of updates/s were 72.9–80.6, 76.9–82.1 and 80.5–85.7 respectively. All three overlap. Each store consistently gained from four CPUs on this workload. The cluster leaves many empty cells that the field pass skips and repeatedly accesses a smaller part of the grid. Treat this as a locality experiment. It cannot predict collision or structural-churn performance. The earlier Xeon measurements used different hardware and code paths.
 

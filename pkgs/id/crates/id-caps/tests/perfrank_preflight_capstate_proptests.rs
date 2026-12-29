@@ -1,3 +1,9 @@
+//! ABI.md drift-audit note (2026-12-27, Refs #20792, Refs #20785):
+//! Pure safe Rust `proptest` suite covering `performance_rank`, `preflight`,
+//! and `cap_state` (`CapStateEvent`) with zero `unsafe`, FFI exports, or Roc
+//! host ABI shims. Verified zero drift against `pkgs/id/examples/roc-world/ABI.md`
+//! and `pkgs/id/examples/roc-web-wasm/ABI.md`.
+//!
 //! Property-based tests for `performance_rank`, `preflight`, and `cap_state`.
 //!
 //! Covers performance classification monotonicity and trust-tier shield policy,
@@ -10,9 +16,7 @@ use id_caps::cap_expr::{
     CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext,
     evaluate_requirements,
 };
-use id_caps::cap_state::{
-    CAP_STATE_KIND, CAP_STATE_VERSION, CapStateError, CapStateEvent,
-};
+use id_caps::cap_state::{CAP_STATE_KIND, CAP_STATE_VERSION, CapStateError, CapStateEvent};
 use id_caps::performance_rank::{
     PerformanceMeasurement, PerformanceRank, PetnameTrust, ShieldAction, classify, shield_action,
     shield_decision,

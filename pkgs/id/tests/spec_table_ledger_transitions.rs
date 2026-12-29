@@ -133,7 +133,10 @@ impl PrepareHook for ToggleVetoHook {
     }
 }
 
-fn run_lifecycle_transition_table(ledger: Arc<dyn OperationLedger>, reopen: impl Fn() -> Arc<dyn OperationLedger>) {
+fn run_lifecycle_transition_table(
+    ledger: Arc<dyn OperationLedger>,
+    reopen: impl Fn() -> Arc<dyn OperationLedger>,
+) {
     let op_id = OperationId::new("op-transition-1").unwrap();
     let env_a = envelope(b"payload-a".to_vec());
     let env_b = envelope(b"payload-b".to_vec());
@@ -182,7 +185,12 @@ fn run_lifecycle_transition_table(ledger: Arc<dyn OperationLedger>, reopen: impl
     assert_eq!(e1.state, OpState::Rejected);
     assert_eq!(e1.prepare_cursor, 1);
     assert_eq!(e1.annotations.len(), 1);
-    assert_eq!(e1.envelope_id, env_a.id(id_core::id_shape::HashProfile::RawBlake3_256).unwrap());
+    assert_eq!(
+        e1.envelope_id,
+        env_a
+            .id(id_core::id_shape::HashProfile::RawBlake3_256)
+            .unwrap()
+    );
 
     // Transition 2: Rejected + different envelope -> Replay refusal (state stays Rejected)
     let rebind_rejected = make_pipeline(reopen())
@@ -202,7 +210,11 @@ fn run_lifecycle_transition_table(ledger: Arc<dyn OperationLedger>, reopen: impl
         .unwrap_err();
     assert_eq!(commit_err.stage(), "commit");
     assert_eq!(commit_err.class(), "commit_failed");
-    assert_eq!(hook1_calls.load(Ordering::SeqCst), 2, "reset from Rejected re-runs hook 1");
+    assert_eq!(
+        hook1_calls.load(Ordering::SeqCst),
+        2,
+        "reset from Rejected re-runs hook 1"
+    );
     assert_eq!(hook2_calls.load(Ordering::SeqCst), 2);
     let e3 = reopen().entry(&op_id).unwrap();
     assert_eq!(e3.state, OpState::Admitted);
@@ -225,8 +237,16 @@ fn run_lifecycle_transition_table(ledger: Arc<dyn OperationLedger>, reopen: impl
             Ok(())
         })
         .unwrap();
-    assert_eq!(hook1_calls.load(Ordering::SeqCst), 2, "resumed Admitted skips hook 1");
-    assert_eq!(hook2_calls.load(Ordering::SeqCst), 2, "resumed Admitted skips hook 2");
+    assert_eq!(
+        hook1_calls.load(Ordering::SeqCst),
+        2,
+        "resumed Admitted skips hook 1"
+    );
+    assert_eq!(
+        hook2_calls.load(Ordering::SeqCst),
+        2,
+        "resumed Admitted skips hook 2"
+    );
     let committed_receipt = match outcome {
         PipelineOutcome::Committed {
             receipt,
@@ -267,7 +287,10 @@ fn run_lifecycle_transition_table(ledger: Arc<dyn OperationLedger>, reopen: impl
     let rebind_committed = make_pipeline(reopen())
         .run(op_id, &env_b, &ctx, |_| Ok(()))
         .unwrap_err();
-    assert!(matches!(rebind_committed, LifecycleRejection::Replay { .. }));
+    assert!(matches!(
+        rebind_committed,
+        LifecycleRejection::Replay { .. }
+    ));
     assert_eq!(rebind_committed.stage(), "replay");
     assert_eq!(rebind_committed.class(), "replay");
 }
@@ -292,9 +315,18 @@ fn spec_table_file_ledger_fail_closed_corruption_cases() {
     let corrupt_lines: &[(&str, &[u8])] = &[
         ("wrong_magic_header", b"adm-ledger-v2 op=61\n"),
         ("truncated_after_op", b"adm-ledger-v1 op=6162\n"),
-        ("odd_length_hex_op", b"adm-ledger-v1 op=abc state=admitted\n"),
-        ("unknown_state_token", b"adm-ledger-v1 op=61 state=pending cursor=0\n"),
-        ("non_numeric_cursor", b"adm-ledger-v1 op=61 state=admitted cursor=xyz\n"),
+        (
+            "odd_length_hex_op",
+            b"adm-ledger-v1 op=abc state=admitted\n",
+        ),
+        (
+            "unknown_state_token",
+            b"adm-ledger-v1 op=61 state=pending cursor=0\n",
+        ),
+        (
+            "non_numeric_cursor",
+            b"adm-ledger-v1 op=61 state=admitted cursor=xyz\n",
+        ),
         ("invalid_utf8_bytes", &[0xff, 0xfe, 0x0a]),
     ];
 

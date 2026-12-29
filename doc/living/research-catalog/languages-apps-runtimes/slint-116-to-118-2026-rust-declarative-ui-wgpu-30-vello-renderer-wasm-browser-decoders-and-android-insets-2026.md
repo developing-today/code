@@ -15,6 +15,7 @@
 **Slint** is a compiled declarative UI toolkit written in Rust with first-class Rust, C++, Python, and JS bindings, compiling `.slint` markup at build time into zero-WebView native UI across Desktop, Mobile (Android/iOS), WebAssembly, LinuxKMS, and `no_std` microcontrollers ([Slint 1.16 Release Blog, Apr 2026](https://slint.dev/blog/slint-1.16-released); [Slint 1.18 CHANGELOG, Sep 2026](https://gitlab.futo.org/fcast/slint/-/blob/fcast/1.18/CHANGELOG.md)).
 
 Key verified additions across **`1.16`** (April 16, 2026) through **`1.18`** (September 2026):
+
 - **GPU & Next-Gen Renderers (`WGPU 30` + `Vello`)**:
   - `1.16` shipped `FemtoVGWGPURenderer` (allowing Slint UIs to embed directly inside existing WGPU apps such as **Bevy** games) and `LinuxKMS` WGPU rendering (Skia & FemtoVG without X11/Wayland) ([Slint 1.16 Release Blog](https://slint.dev/blog/slint-1.16-released)).
   - `1.18` upgraded `FemtoVG WGPU` to **`WGPU 30`** with **WebAssembly WebGPU + WebGL fallback**, and introduced an experimental **`Vello` GPU 2D renderer** (`renderer-vello`, selectable via `SLINT_BACKEND=winit-vello` or `linuxkms-vello`) ([Slint 1.18 CHANGELOG](https://gitlab.futo.org/fcast/slint/-/blob/fcast/1.18/CHANGELOG.md)).
@@ -27,7 +28,7 @@ Key verified additions across **`1.16`** (April 16, 2026) through **`1.18`** (Se
 - **Strengths**: True native zero-WebView rendering from `no_std` MCUs (`ESP32` / `LinuxKMS`) up to Desktop, Android, iOS, and WebGPU Wasm; direct WGPU embedding inside Bevy/custom GPU hosts; compile-time type-checked `.slint` bindings.
 - **Failure Modes & Constraints**:
   1. **Licensing Model**: Slint uses a dual GPLv3 / Royalty-Free Desktop-Mobile-Web / Commercial Embedded license—closed-source embedded/MCU products require a commercial license, whereas open-source GPLv3 or qualifying desktop/mobile/web apps are free.
-  2. **Rich Text Limitations**: `StyledText` + `@markdown(...)` (`1.16`) is explicitly a *first step* toward rich text—not a replacement for ProseMirror/web DOM editing in `id`.
+  2. **Rich Text Limitations**: `StyledText` + `@markdown(...)` (`1.16`) is explicitly a _first step_ toward rich text—not a replacement for ProseMirror/web DOM editing in `id`.
   3. **Custom DSL Learning Curve**: Maintaining `.slint` files plus Rust bridge callbacks is cleaner than HTML/CSS hacks for dashboards/kiosks, but less familiar to web-first contributors than JSX/RSX.
 
 ## 3. Evidence Discipline (Verified vs. Claims vs. Speculation)

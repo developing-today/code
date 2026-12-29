@@ -48,6 +48,8 @@
 - [The data crates](library/data-crates.md)
 - [Current packaged app roster](reference/app-roster.md)
 - [Packaged app execution witnesses](reference/app-witnesses.md)
+- [Shared Roc helpers](reference/roc-shared-helpers.md)
+- [Roc app conventions](reference/roc-app-conventions.md)
 - [Guest apps and shells as consumers](library/guests-and-shells.md)
 
 - [Tutorial: store, share and fetch a file between two nodes](tutorials/share-a-file.md)

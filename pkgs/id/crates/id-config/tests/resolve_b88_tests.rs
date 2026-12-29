@@ -75,11 +75,17 @@ fn resolve_rejects_empty_scope_name_and_empty_authority() {
         behavior: Behavior::default(),
         ceilings: CeilingOverride::default(),
     });
-    assert!(matches!(resolve(&empty_scope), Err(ResolveError::EmptyScope)));
+    assert!(matches!(
+        resolve(&empty_scope),
+        Err(ResolveError::EmptyScope)
+    ));
 
     let mut empty_auth = base_input();
     empty_auth.authority_sync_scopes.clear();
-    assert!(matches!(resolve(&empty_auth), Err(ResolveError::EmptyAuthority)));
+    assert!(matches!(
+        resolve(&empty_auth),
+        Err(ResolveError::EmptyAuthority)
+    ));
 }
 
 #[test]

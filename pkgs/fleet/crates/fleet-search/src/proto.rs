@@ -307,6 +307,13 @@ pub struct SearchRequest {
     /// = the service's default (`fleet-internal`) (#18936).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
+    /// The Launchpad per-user scope (#30921), mirroring
+    /// atlas-proto's request field: the signed-in user's graph
+    /// identity. Only a client whose service config grants the
+    /// Launchpad surface may state one; any other client stating
+    /// one is refused, never silently unscoped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launchpad_user: Option<String>,
 }
 
 impl Default for SearchRequest {
@@ -336,6 +343,7 @@ impl Default for SearchRequest {
             vector_backend: VectorBackend::default(),
             page_limit: None,
             context: None,
+            launchpad_user: None,
         }
     }
 }
@@ -361,6 +369,10 @@ pub struct JobCreated {
     pub effective_ceiling: Sensitivity,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effective_corpora: Vec<String>,
+    /// The Launchpad user the job runs scoped to (#30921);
+    /// absent = unscoped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_launchpad_user: Option<String>,
     #[serde(default)]
     pub queue_depth: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -406,6 +418,10 @@ pub struct JobStatusResponse {
     pub effective_ceiling: Sensitivity,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effective_corpora: Vec<String>,
+    /// The Launchpad user the job runs scoped to (#30921);
+    /// absent = unscoped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_launchpad_user: Option<String>,
     #[serde(default)]
     pub pool: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -425,6 +441,10 @@ pub struct SearchPage {
     pub effective_ceiling: Sensitivity,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effective_corpora: Vec<String>,
+    /// The Launchpad user this page was computed scoped to
+    /// (#30921); absent = unscoped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_launchpad_user: Option<String>,
     pub envelope: Json,
     pub results: Vec<Json>,
     pub next_cursor: Option<String>,

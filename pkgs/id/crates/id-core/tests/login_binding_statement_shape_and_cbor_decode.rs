@@ -33,7 +33,7 @@ fn gen1_statement(account: AuthAccount, signing_key: &SigningKey) -> BindingStat
 fn binding_statement_rejects_invalid_generation_and_prev_shapes() {
     let sk = key(2);
     let account = AuthAccount::opaque("acct-shape").unwrap();
-    let valid = gen1_statement(account.clone(), &sk);
+    let valid = gen1_statement(account, &sk);
     let bytes = valid.canonical_bytes().unwrap();
     assert_eq!(BindingStatement::decode(&bytes).unwrap(), valid);
     assert_eq!(valid.hash().unwrap(), valid.hash().unwrap());

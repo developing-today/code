@@ -1,3 +1,5 @@
+//! Host-side Rust integration tests for `id_import_atproto::apply` (`MemoryRecordStore`).
+//! Operates above the Wasm32 guest ABI (`pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_import_atproto::apply::{MemoryRecordStore, RecordStore, StoredRecord, value_to_json};
@@ -46,8 +48,12 @@ fn memory_store_put_get_list_and_delete() {
 #[test]
 fn memory_store_isolates_records_by_did() {
     let mut store = MemoryRecordStore::new();
-    store.put_record("did:plc:one", &make_record("r1", "a")).unwrap();
-    store.put_record("did:plc:two", &make_record("r1", "b")).unwrap();
+    store
+        .put_record("did:plc:one", &make_record("r1", "a"))
+        .unwrap();
+    store
+        .put_record("did:plc:two", &make_record("r1", "b"))
+        .unwrap();
 
     assert_eq!(store.list_records("did:plc:one").unwrap().len(), 1);
     assert_eq!(store.list_records("did:plc:two").unwrap().len(), 1);

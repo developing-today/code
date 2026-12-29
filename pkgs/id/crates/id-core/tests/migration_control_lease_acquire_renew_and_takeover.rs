@@ -37,7 +37,13 @@ fn lease_excludes_rivals_while_live_and_fences_stale_tokens_on_takeover() {
 
     // Old token 1 is now fenced
     assert_eq!(
-        rec.apply(Transition::RequestFreeze, &TransitionId(String::from("f1")), 1, tok1, 4_100),
+        rec.apply(
+            Transition::RequestFreeze,
+            &TransitionId(String::from("f1")),
+            1,
+            tok1,
+            4_100
+        ),
         Err(MigrationError::StaleFencingToken)
     );
 
@@ -49,7 +55,13 @@ fn lease_excludes_rivals_while_live_and_fences_stale_tokens_on_takeover() {
 
     // Token 2 is now fenced
     assert_eq!(
-        rec.apply(Transition::RequestFreeze, &TransitionId(String::from("f2")), 2, 2, 9_100),
+        rec.apply(
+            Transition::RequestFreeze,
+            &TransitionId(String::from("f2")),
+            2,
+            2,
+            9_100
+        ),
         Err(MigrationError::StaleFencingToken)
     );
 }

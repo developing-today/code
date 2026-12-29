@@ -24,6 +24,7 @@ The second command for the probe includes both scenarios. Use it after the priva
 | Private room           | Owner updates access, generates a link, and hosts the second visitor. The bearer secret disappears from the visible URL and stays out of socket URLs and Web Storage. Check delivery of a private chat, expulsion on revocation, rejection of the old link and absence of private chat on hotel return. |
 
 The browser contexts are disposed along with the isolated authority and its temporary data. The test checks only the listed surfaces. It does not inspect disk forensics, every browser cache or persisted account revocation in a real authentication service.
+
 ## Script contract (`signed-smoke.mjs`)
 
 - **CLI & environment**: Accepts either zero arguments or the single `--rooms` flag (`process.argv.length === (rooms ? 3 : 2)`); any other argument throws `Error('Usage: node super/signed-smoke.mjs [--rooms]')`. Honors `process.env.CHROME_BIN` to select Chromium.

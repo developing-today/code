@@ -43,7 +43,9 @@ fn note_access_restrictive_merge_picks_minimum_role() {
 #[test]
 fn check_note_op_enforces_kind_and_parent_rules() {
     let doc = DocumentRef::for_bytes("text/plain", b"v1").unwrap();
-    let create = NoteOp::Create { content: doc.clone() };
+    let create = NoteOp::Create {
+        content: doc.clone(),
+    };
     assert!(create.content().is_some());
     assert!(check_note_op(CREATE_KIND, &create).is_ok());
     assert!(matches!(

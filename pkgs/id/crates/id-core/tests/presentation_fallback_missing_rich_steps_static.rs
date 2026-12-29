@@ -29,12 +29,20 @@ fn full_plan() -> FallbackPlan {
     FallbackPlan {
         rich: Some(asset_candidate(
             "hero@1",
-            &["sys.color.blue", "world.appearance.cape", "sys.effect.sparkle"],
+            &[
+                "sys.color.blue",
+                "world.appearance.cape",
+                "sys.effect.sparkle",
+            ],
             &["fx/sparkle@1"],
         )),
         static_substitute: Some(asset_candidate(
             "hero-static@1",
-            &["sys.color.blue", "world.appearance.cape", "sys.effect.sparkle"],
+            &[
+                "sys.color.blue",
+                "world.appearance.cape",
+                "sys.effect.sparkle",
+            ],
             &[],
         )),
         tileset: Some(asset_candidate(
@@ -61,5 +69,8 @@ fn missing_rich_steps_down_to_static_substitute() {
 
     let resolved = plan.resolve(Rung::Rich, &tags, &[]).expect("step down");
     assert_eq!(resolved.rung, Rung::Static);
-    assert_eq!(resolved.art, RenderedArt::Asset(parse_asset("hero-static@1")));
+    assert_eq!(
+        resolved.art,
+        RenderedArt::Asset(parse_asset("hero-static@1"))
+    );
 }

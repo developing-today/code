@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
 use id_sync::artifact::SignedArtifact;
-use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outcome, Outbox};
+use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outbox, Outcome};
 use id_sync::federation::slices::b31_peer_classes::{
     Decision, DenyReason, Direction, GateEvidence, Operation, PeerClass, PeerPolicy, decide,
 };

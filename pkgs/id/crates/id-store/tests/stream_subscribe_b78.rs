@@ -1,4 +1,10 @@
 //! Integration contract tests for `id_store::stream_subscribe` (Batch 78, Refs #10192).
+//!
+//! ABI drift audit (2026-12-26): pure Rust integration contract tests for
+//! `id_store::stream_subscribe` with no FFI exports or Roc platform ABI
+//! surface (verified against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
@@ -18,10 +24,8 @@ fn stream_cursor_genesis_and_canonical_roundtrip() {
     let genesis_bytes = genesis.canonical_bytes().unwrap();
     assert_eq!(StreamCursor::decode(&genesis_bytes).unwrap(), genesis);
 
-    let rid = ChunkRecordId::from_content_id(ContentId::new(
-        HashProfile::RawBlake3_256,
-        [0x77u8; 32],
-    ));
+    let rid =
+        ChunkRecordId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [0x77u8; 32]));
     let cursor = StreamCursor::new(5, Some(rid)).unwrap();
     assert_eq!(cursor.sequence(), 5);
     assert_eq!(cursor.record_id(), Some(rid));

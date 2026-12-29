@@ -10,7 +10,7 @@ A 5 by 4 by 2.6 m room is 52 m³. With standard insulation and a 20 °C differen
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/btu-sizing"`
 - **WASM bundle:** `web/btu-sizing-web.wasm`
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface / input:** `default_surface = "semantic"`, `line_mode = true`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []`
 - **Runtime `wants` (`core/App.roc`):** emits `{}`.
@@ -38,6 +38,7 @@ All figures are whole numbers of centimetres, hundredths of a square metre and B
 
 ## Records, Snapshots & Verification
 
+- **Manifest (`app.toml`):** `id = "btu-sizing"` (`name = "Room BTU & Heater Sizing"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/btu-sizing"`), 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/btu-sizing-web.wasm"`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`).
 - **`records`:** exported via `Panel.records(panel(model))`.
 - **Snapshot (`btu <length> <width> <height> <insulation> <delta> <windows>`):** plain-text 7-field string using `-` for length/width/height when no room has been entered yet. `restore` replays the fields through `insulation`, `delta`, `windows`, and (if non-`-`) `room`, and requires canonical round-trip equality (`snapshot(s4) == text`), falling back to `init(0)` on malformed input.
 - **Tests:** `core/App.roc` includes 30 `expect` tests covering sizing calculations, bounds, equipment step-up, and snapshot round-trips.
@@ -49,3 +50,13 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/btu-sizing/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/btu-sizing/stdio/build.sh
 node pkgs/id/apps/btu-sizing/test-web.mjs
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`App.program`, defined at `core/App.roc:8-18` via `Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })`) targeting the Wasm32 8-callback Plaza guest ABI v1 (`plaza_*`, `plaza_abi_version() -> 1`) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`App.program`, `route = "/btu-sizing"`, `mode = "adapter"`, bundle `web/btu-sizing-web.wasm`) targeting the 8-callback Web Wasm ABI v1 (`web_*`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`App.stdio_program`, defined at `core/App.roc:20-29`) targeting the native `x64musl` 3-callback stdio host (`roc_init`, `roc_update`, `roc_view`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md) and [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
+- **Manifest & capability parity ([`app.toml`](app.toml) vs [`core/App.roc`](core/App.roc))**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
+  - `purity = "pure"`, `permissions = []`.
+  - `wants` (`core/App.roc:63-64`) returns `"{}"` unconditionally (`wants = |_model| "{}"`) under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.

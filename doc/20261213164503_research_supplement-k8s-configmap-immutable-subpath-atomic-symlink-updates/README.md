@@ -41,3 +41,8 @@ This supplement synthesizes Kubernetes `v1` `ConfigMap` volume-projection update
 - [ConfigMaps -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/configuration/configmap/)
 - [Updating Configuration via a ConfigMap -- Kubernetes Documentation](https://kubernetes.io/docs/tutorials/configuration/updating-configuration-via-a-configmap/)
 - [`ConfigMap` v1 API Reference -- Kubernetes Documentation](https://kubernetes.io/docs/reference/kubernetes-api/core/config-map-v1/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Live config reload silently never triggers inside container | Mounting a `ConfigMap` file with `volumeMounts[].subPath` | Mount the entire `ConfigMap` directory (without `subPath`) when expecting live kubelet updates, or trigger a pod rollout |
+  | API-server watch pressure and accidental live config drift | Leaving thousands of static `ConfigMap`s mutable across large clusters | Set `immutable: true` and roll out versioned `ConfigMap` names (e.g., content-hashed names via Kustomize/Helm) |
+  | Stale configuration in running pods after `ConfigMap` edit | Consuming `ConfigMap` values via `env` / `envFrom` without restarting pods | Use content-hashed `ConfigMap` names in Pod specs so every config change triggers a controlled Deployment rolling update |

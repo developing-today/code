@@ -19,9 +19,7 @@ use id_sync::federation::slices::b23_routing_state::{
     LinkStatus, Refusal as RouteRefusal, RouteObservation, RoutingMode, RoutingPolicy,
     RoutingState, changes,
 };
-use id_sync::federation::slices::b24_topology_probe::{
-    ProbeConfig, ProbeError, Prober, respond,
-};
+use id_sync::federation::slices::b24_topology_probe::{ProbeConfig, ProbeError, Prober, respond};
 use id_sync::federation::slices::b32_ingest_gate::{
     FreshnessWindow, IngestGate, IngressPath, SignerAuthorization, sign_envelope,
 };

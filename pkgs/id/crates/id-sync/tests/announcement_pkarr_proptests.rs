@@ -22,7 +22,13 @@ fn distinct_seed(mut seed: [u8; 32], bump: u8) -> [u8; 32] {
     seed
 }
 
-fn make_fields(world_sk: &SigningKey, node_id: [u8; 32], issued_at: u64, expires_at: u64, seq: u64) -> Announcement {
+fn make_fields(
+    world_sk: &SigningKey,
+    node_id: [u8; 32],
+    issued_at: u64,
+    expires_at: u64,
+    seq: u64,
+) -> Announcement {
     Announcement {
         world_id: world_sk.verifying_key().to_bytes(),
         name: String::from("harbor"),

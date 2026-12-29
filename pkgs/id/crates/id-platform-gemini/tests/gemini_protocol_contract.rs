@@ -21,7 +21,8 @@ fn gemini_wire_bytes_registry_and_render_helpers() {
         status: 20,
         meta: "text/gemini".to_owned(),
         body: "# Hello
-".to_owned(),
+"
+        .to_owned(),
     };
     let wire = resp.to_wire_bytes();
     assert!(wire.starts_with(b"20 text/gemini\r\n"));
@@ -34,9 +35,12 @@ fn gemini_wire_bytes_registry_and_render_helpers() {
 
     let gem = render_view_as_gemtext("demo", "plain view");
     assert!(gem.contains("plain view"));
-    let html = gemtext_to_compat_html("demo", "# Title
+    let html = gemtext_to_compat_html(
+        "demo",
+        "# Title
 => /next Next
-");
+",
+    );
     assert!(html.contains("Title"));
 
     let tls = generate_self_signed_tls(vec!["localhost".to_owned()]).unwrap();

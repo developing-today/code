@@ -57,7 +57,10 @@ fn permit_and_shader_flags_gate_independently() {
         }
     );
 
-    policy.shaders.formats.push(ShaderFormat::ShadertoyGlslFragmentV1);
+    policy
+        .shaders
+        .formats
+        .push(ShaderFormat::ShadertoyGlslFragmentV1);
     assert_eq!(policy.admit(&sr), Admission::Rich);
 }
 

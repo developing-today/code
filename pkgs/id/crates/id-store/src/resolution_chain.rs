@@ -273,6 +273,7 @@ mod tests {
     use super::{QuorumPolicy, UpstreamCandidates, resolve_priority, resolve_quorum};
     use crate::name_candidates::{ComparisonProfile, NameCandidate, NameCandidateStore, NamePath};
 
+    #[expect(clippy::unwrap_used)]
     fn candidate(name: &str, target: &[u8], source: &str, seed: u8) -> NameCandidate {
         let signer = SigningKey::from_bytes(&[seed; 32]);
         NameCandidate::sign(
@@ -293,6 +294,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::unwrap_used)]
     fn priority_skips_misses_and_returns_all_collisions_from_first_match() {
         let query = NamePath::new(["chess"], ComparisonProfile::Exact).unwrap();
         let mut first = NameCandidateStore::default();
@@ -354,6 +356,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::unwrap_used)]
     fn priority_returns_none_when_every_upstream_misses() {
         let query = NamePath::new(["chess"], ComparisonProfile::Exact).unwrap();
         let store = NameCandidateStore::default();
@@ -372,6 +375,7 @@ mod tests {
         assert!(result.is_none());
     }
 
+    #[expect(clippy::unwrap_used)]
     fn store_with(entries: &[(&str, &[u8], &str, u8)]) -> NameCandidateStore {
         let mut store = NameCandidateStore::default();
         for (name, target, source, seed) in entries {
@@ -383,6 +387,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::unwrap_used)]
     fn quorum_reached_when_k_distinct_upstreams_agree() {
         // Oracle: target-a is asserted by two distinct upstreams (friends,
         // guild) and target-b by one (public); with k = 2 exactly the
@@ -431,6 +436,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::unwrap_used)]
     fn quorum_not_reached_when_upstreams_disagree() {
         // Oracle: each target is asserted by exactly one upstream, so no
         // group reaches k = 2 and the result is None.
@@ -462,6 +468,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::unwrap_used)]
     fn quorum_counts_distinct_upstreams_not_candidates() {
         // Oracle: one upstream asserting a target twice is one agreement,
         // so k = 2 is not reached even though two candidates match and a
@@ -501,6 +508,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::unwrap_used)]
     fn quorum_rejects_zero_and_oversized_requirements() {
         // Oracle: k = 0 is not a policy, and a k larger than the configured
         // chain can never be met, so both are contract errors, not misses.
@@ -523,6 +531,7 @@ mod tests {
 
     proptest::proptest! {
         #[test]
+        #[expect(clippy::unwrap_used)]
         fn quorum_matches_the_distinct_upstream_count_model(
             hits in proptest::collection::vec(proptest::bool::ANY, 1..6),
             required in 1usize..4,
@@ -598,6 +607,7 @@ mod tests {
 
     proptest::proptest! {
         #[test]
+        #[expect(clippy::unwrap_used)]
         fn selection_matches_the_first_nonempty_upstream_model(hits in proptest::collection::vec(proptest::bool::ANY, 0..8)) {
             // Oracle: a straightforward model scan over the configured hit/miss
             // sequence returns exactly its first true index, or no result.

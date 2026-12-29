@@ -1,10 +1,10 @@
-//! Residency oracle: unlisted plane fails closed with OutOfPolicy.
+//! Residency oracle: unlisted plane fails closed with `OutOfPolicy`.
 //!
 //! Refs #10192
 
 use id_core::residency::{
-    Decision, DenyReason, Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy,
-    ResourceId, Scope, evaluate,
+    Decision, DenyReason, Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy, ResourceId,
+    Scope, evaluate,
 };
 
 struct FixedVerifier {

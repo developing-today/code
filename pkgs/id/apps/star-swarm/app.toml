@@ -1,0 +1,23 @@
+[app]
+id = "star-swarm"
+name = "Star Swarm"
+version = "0.1.0"
+description = "Galaga-inspired formation shooter with swooping Drones, Wasps, and Flagship Commanders, tractor-beam ship capture and Dual-Fighter rescue, non-lethal Challenge bonus stages, a multi-phase Swarm Queen boss, power-ups, EMP bombs, combo multipliers, sprite definitions, and adaptive MML chiptune music."
+primary_genre = "arcade"
+genres = ["arcade", "shooter"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/star-swarm"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh", "roc-stdio"]
+default_surface = "screen"
+line_mode = false
+wasm_bundle = "web/star-swarm-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

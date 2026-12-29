@@ -158,6 +158,27 @@ impl GcPlan {
             .map(|entry| entry.object)
             .collect()
     }
+
+    /// Number of objects this plan marks as collectable, without allocating.
+    #[must_use]
+    pub fn collectable_count(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| entry.action == PlanAction::Collect)
+            .count()
+    }
+
+    /// Number of objects this plan keeps, without allocating.
+    #[must_use]
+    pub fn kept_count(&self) -> usize {
+        self.entries.len().saturating_sub(self.collectable_count())
+    }
+
+    /// Whether the plan contains no tracked object entries.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
 }
 
 /// A deletion-generation tombstone on an unreferenced object.
@@ -271,6 +292,29 @@ impl ReferenceIndex {
     /// Number of objects known to the index.
     pub fn object_count(&self) -> usize {
         self.objects.len()
+    }
+
+    /// Whether no objects are tracked by the index.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
+
+    /// Number of objects currently holding a deletion-generation tombstone.
+    #[must_use]
+    pub fn tombstoned_count(&self) -> usize {
+        self.objects
+            .values()
+            .filter(|state| state.tombstone.is_some())
+            .count()
+    }
+
+    /// Saturating total size in bytes across all objects known to the index.
+    #[must_use]
+    pub fn total_bytes(&self) -> u64 {
+        self.objects
+            .values()
+            .fold(0u64, |acc, state| acc.saturating_add(state.size_bytes))
     }
 
     /// Whether the object is known to the index.
@@ -1766,5 +1810,39 @@ mod tests {
         assert_eq!(report.objects_collected, 4);
         assert_eq!(report.payloads_deleted, 4);
         assert_eq!(report.bytes_collected, 128);
+    }
+
+    #[test]
+    fn reference_index_and_gc_plan_observability_helpers() {
+        let mut index = ReferenceIndex::new();
+        assert!(index.is_empty());
+        assert_eq!(index.tombstoned_count(), 0);
+        assert_eq!(index.total_bytes(), 0);
+
+        let policy = RetentionPolicy::new(0, 10);
+        let empty_plan = index.plan(&policy, 0);
+        assert!(empty_plan.is_empty());
+        assert_eq!(empty_plan.collectable_count(), 0);
+        assert_eq!(empty_plan.kept_count(), 0);
+
+        let obj_a = [1u8; 32];
+        let obj_b = [2u8; 32];
+        let ref_a = [10u8; 32];
+        let ref_b = [20u8; 32];
+        index.add_reference(obj_a, ref_a, 256, 1);
+        index.add_reference(obj_b, ref_b, 512, 1);
+        assert!(!index.is_empty());
+        assert_eq!(index.total_bytes(), 768);
+        assert_eq!(index.tombstoned_count(), 0);
+
+        assert!(index.remove_reference(&obj_a, &ref_a));
+        index.tombstone(&obj_a, 10).unwrap();
+        assert_eq!(index.tombstoned_count(), 1);
+
+        let plan = index.plan(&policy, 25);
+        assert!(!plan.is_empty());
+        assert_eq!(plan.collectable_count(), 1);
+        assert_eq!(plan.kept_count(), 1);
+        assert_eq!(plan.collectable(), vec![obj_a]);
     }
 }

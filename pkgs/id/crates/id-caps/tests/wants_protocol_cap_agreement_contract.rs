@@ -38,7 +38,11 @@ fn make_agreement(caps: &[&str], seq: u64) -> Option<SessionCapabilityAgreement>
         "sha256:release-v1",
         "web",
         &outcome,
-        vec!["spec-z".to_owned(), "spec-a".to_owned(), "spec-z".to_owned()],
+        vec![
+            "spec-z".to_owned(),
+            "spec-a".to_owned(),
+            "spec-z".to_owned(),
+        ],
         Some([0x33; 32]),
         seq,
     )
@@ -50,7 +54,15 @@ fn session_agreement_construction_integrity_and_peer_confirmation() {
     let outcome = outcome_with_caps(&["time.now", "chat.say"]);
 
     assert_eq!(
-        SessionCapabilityAgreement::from_outcome("  ", "sha256:r", "web", &outcome, vec![], None, 1),
+        SessionCapabilityAgreement::from_outcome(
+            "  ",
+            "sha256:r",
+            "web",
+            &outcome,
+            vec![],
+            None,
+            1
+        ),
         Err(SessionAgreementError::EmptyField { field: "world_id" })
     );
     assert_eq!(
@@ -301,7 +313,10 @@ fn remediate_shortfall_covers_actors_actions_and_alternative_branch_flags() {
     assert_eq!(rems.len(), 4);
 
     assert_eq!(rems[0].actor, RemediationActor::HostOperator);
-    assert_eq!(rems[0].action, RemediationActionKind::RequestHostCeilingAllowance);
+    assert_eq!(
+        rems[0].action,
+        RemediationActionKind::RequestHostCeilingAllowance
+    );
     assert!(!rems[0].alternative_branch);
 
     assert_eq!(rems[1].actor, RemediationActor::ClientShell);
@@ -313,7 +328,10 @@ fn remediate_shortfall_covers_actors_actions_and_alternative_branch_flags() {
     assert!(rems[2].alternative_branch);
 
     assert_eq!(rems[3].actor, RemediationActor::AppAuthor);
-    assert_eq!(rems[3].action, RemediationActionKind::FixUnknownOrInvalidManifest);
+    assert_eq!(
+        rems[3].action,
+        RemediationActionKind::FixUnknownOrInvalidManifest
+    );
     assert!(!rems[3].alternative_branch);
 }
 
@@ -337,7 +355,10 @@ fn evaluate_approval_policy_silent_narrowing_widening_and_integrity_fail_closed(
     // Equivalent auto-approves under default policy.
     let eq_dec = evaluate_approval_policy(&base, &base, None, None, None, &default_policy);
     assert!(eq_dec.is_auto_approved());
-    assert!(matches!(eq_dec, ApprovalDecision::AutoApproveEquivalent { .. }));
+    assert!(matches!(
+        eq_dec,
+        ApprovalDecision::AutoApproveEquivalent { .. }
+    ));
 
     // Strict narrowing auto-approves with must_rebaseline = true.
     let narrow_dec = evaluate_approval_policy(&base, &narrower, None, None, None, &default_policy);

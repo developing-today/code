@@ -5,6 +5,7 @@ import {
   parseIdentityNameResponse,
   parseIdentityRegisterResponse,
 } from "./identity-refresh";
+import { fetchWorldGet, fetchWorldRequest } from "./world-http";
 
 const IDENTITY_TOKEN_KEY = "id_identity_token";
 const IDENTITY_NAME_KEY = "id_identity_name";
@@ -188,7 +189,7 @@ export async function ensureIdentity(): Promise<IdentityState | null> {
   if (stored) {
     // Validate token with server
     try {
-      const resp = await fetch(`/api/identity/me?token=${encodeURIComponent(stored.token)}`);
+      const resp = await fetchWorldGet(fetch, `/api/identity/me?token=${encodeURIComponent(stored.token)}`);
       if (resp.ok) {
         const rawBody: unknown = await resp.json();
         const data = parseIdentityMeResponse(rawBody);
@@ -226,7 +227,7 @@ export async function ensureIdentity(): Promise<IdentityState | null> {
 
   // Register new identity
   try {
-    const resp = await fetch("/api/identity/register", {
+    const resp = await fetchWorldRequest(fetch, "/api/identity/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: null }),
@@ -266,7 +267,7 @@ export async function refreshSession(): Promise<IdentityState | null> {
  */
 export async function updateDisplayName(token: string, name: string | null): Promise<{ name: string | null } | null> {
   try {
-    const resp = await fetch("/api/identity/name", {
+    const resp = await fetchWorldRequest(fetch, "/api/identity/name", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token, name: name || null }),

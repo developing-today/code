@@ -114,7 +114,10 @@ fn role_presets_and_wire_names_match_protocol_table() {
         ("guest", WorldScopes::GUEST),
         ("delegator", WorldScopes::GUEST.union(WorldScopes::DELEGATE)),
         ("builder", WorldScopes::GUEST.union(WorldScopes::BUILDER)),
-        ("moderator", WorldScopes::GUEST.union(WorldScopes::MODERATOR)),
+        (
+            "moderator",
+            WorldScopes::GUEST.union(WorldScopes::MODERATOR),
+        ),
     ];
     for (name, expected) in expected_roles {
         assert_eq!(WorldScopes::from_role(name), Some(expected));
@@ -179,7 +182,10 @@ fn implication_reads_chat_and_attenuation_enforce_protocol_rules() {
     // CHAT on delegator allows delegating HISTORY even though HISTORY bit is not directly set.
     let observer = WorldScopes::JOIN.union(WorldScopes::HISTORY);
     assert_eq!(delegator.attenuate(observer), Some(observer));
-    assert_eq!(delegator.attenuate(WorldScopes::JOIN), Some(WorldScopes::JOIN));
+    assert_eq!(
+        delegator.attenuate(WorldScopes::JOIN),
+        Some(WorldScopes::JOIN)
+    );
     // Missing JOIN is refused even when subset.
     assert_eq!(delegator.attenuate(WorldScopes::EMPTY), None);
     assert_eq!(delegator.attenuate(WorldScopes::CHAT), None);
@@ -244,12 +250,18 @@ fn allows_effect_matches_provider_registry_required_scopes() {
         }
     }
 
-    assert!(saw_chat, "catalog must contain at least one Chat-scoped provider");
+    assert!(
+        saw_chat,
+        "catalog must contain at least one Chat-scoped provider"
+    );
     assert!(
         saw_chat_read,
         "catalog must contain at least one ChatRead-scoped provider"
     );
-    assert!(saw_join, "catalog must contain at least one Join-scoped provider");
+    assert!(
+        saw_join,
+        "catalog must contain at least one Join-scoped provider"
+    );
 
     // Unknown providers fall back to RequiredScope::Join.
     assert!(spectator.allows_effect("unknown.future.provider"));

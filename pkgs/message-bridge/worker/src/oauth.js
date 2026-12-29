@@ -162,6 +162,50 @@ const CORS = {
 const oauthError = (error, description, status = 400) =>
   jsonRes({ error, error_description: description }, status, CORS);
 
+/** Collects at most MAX_BODY bytes; null means the body exceeded the limit. */
+async function boundedBodyText(request) {
+  const lengthHeader = request.headers.get("content-length");
+  if (lengthHeader !== null && /^\d+$/.test(lengthHeader.trim()) && Number(lengthHeader) > MAX_BODY) {
+    try {
+      await request.body?.cancel();
+    } catch {
+      // A body that is already unavailable is still rejected by its declared size.
+    }
+    return null;
+  }
+
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > MAX_BODY) {
+        try {
+          await reader.cancel();
+        } catch {
+          // Reject the oversized body even if its source refuses cancellation.
+        }
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return dec.decode(bytes);
+}
+
 function redirectTo(redirectUri, params) {
   const u = new URL(redirectUri);
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null) u.searchParams.set(k, v);
@@ -207,8 +251,8 @@ function validRedirect(uri) {
 async function register(request, env, store) {
   let data;
   try {
-    const text = await request.text();
-    if (text.length > MAX_BODY) return oauthError("invalid_client_metadata", "request too large");
+    const text = await boundedBodyText(request);
+    if (text === null) return oauthError("invalid_client_metadata", "request too large");
     data = JSON.parse(text);
   } catch {
     return oauthError("invalid_client_metadata", "body must be JSON");
@@ -395,8 +439,8 @@ function sameOriginPost(request, url) {
 async function authorizePost(request, env, url, store) {
   // Same-origin form posts only (the owner cookie is SameSite=Lax too).
   if (!sameOriginPost(request, url)) return errorPage("This form can only be sent from its own page.", 403);
-  const text = await request.text();
-  if (text.length > MAX_BODY) return errorPage("Request too large.", 413);
+  const text = await boundedBodyText(request);
+  if (text === null) return errorPage("Request too large.", 413);
   const form = new URLSearchParams(text);
   const req = await unseal(env, form.get("req"), "req");
   if (!req) return errorPage("This approval page expired. Start the connection again from Claude.");
@@ -468,8 +512,8 @@ async function issueTokens(env, clientId, channel, fam, jti, exp) {
 }
 
 async function token(request, env, store) {
-  const text = await request.text();
-  if (text.length > MAX_BODY) return oauthError("invalid_request", "request too large");
+  const text = await boundedBodyText(request);
+  if (text === null) return oauthError("invalid_request", "request too large");
   const type = request.headers.get("content-type") ?? "";
   let form;
   if (type.includes("application/json")) {

@@ -158,8 +158,7 @@ fn resyncs_on_cross_input_divergence_and_tombstone_regression() {
     let held_tomb = make_frontier((10, 2), (20, 1), 4);
     let floor_tomb = make_frontier((8, 3), (20, 1), 4);
     let current_tomb = make_frontier((12, 4), (20, 1), 4);
-    let tomb_token =
-        FreshnessToken::issue(view_a(), held_tomb, ISSUED_AT, &server_key()).unwrap();
+    let tomb_token = FreshnessToken::issue(view_a(), held_tomb, ISSUED_AT, &server_key()).unwrap();
     assert_eq!(
         check_freshness(
             Some(&tomb_token),
@@ -257,7 +256,10 @@ fn decode_rejects_missing_fields_wrong_lengths_and_truncated_cbor() {
 
     // Wrong-length view_id (31 bytes instead of 32) must be rejected as Malformed.
     let bad_view_id_map = Value::Map(vec![
-        (Value::Text("view_id".to_owned()), Value::Bytes(vec![0u8; 31])),
+        (
+            Value::Text("view_id".to_owned()),
+            Value::Bytes(vec![0u8; 31]),
+        ),
         (Value::Text("frontier".to_owned()), Value::Map(Vec::new())),
         (Value::Text("issued_at".to_owned()), Value::UInt(ISSUED_AT)),
         (

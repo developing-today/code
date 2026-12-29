@@ -19,17 +19,17 @@ fn cell(ch: &str) -> ScreenCell {
 
 #[test]
 fn text_surface_and_screen_surface_diff_apply_round_trip() {
-    let text = TextSurface::new(vec!["line 1".to_owned(), "line 2".to_owned()]).unwrap();
+    let text = TextSurface::new(&["line 1".to_owned(), "line 2".to_owned()]).unwrap();
     assert_eq!(usize::from(text.width), DEFAULT_TEXT_WIDTH);
     assert_eq!(text.render_text(), "line 1\nline 2");
 
-    let narrow = TextSurface::with_width(20, vec!["short".to_owned()]).unwrap();
+    let narrow = TextSurface::with_width(20, &["short".to_owned()]).unwrap();
     assert_eq!(narrow.width, 20);
 
-    let prev = ScreenSurface::from_cells(2, 2, vec![cell("a"), cell("b"), cell("c"), cell("d")])
-        .unwrap();
-    let next = ScreenSurface::from_cells(2, 2, vec![cell("a"), cell("X"), cell("c"), cell("Y")])
-        .unwrap();
+    let prev =
+        ScreenSurface::from_cells(2, 2, vec![cell("a"), cell("b"), cell("c"), cell("d")]).unwrap();
+    let next =
+        ScreenSurface::from_cells(2, 2, vec![cell("a"), cell("X"), cell("c"), cell("Y")]).unwrap();
     let patch = ScreenPatch::diff(&prev, &next).unwrap();
     let applied = patch.apply(&prev).unwrap();
     assert_eq!(applied, next);

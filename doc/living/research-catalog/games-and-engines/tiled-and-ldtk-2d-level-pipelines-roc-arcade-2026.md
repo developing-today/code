@@ -16,14 +16,14 @@
 
 ## 2. Architecture & Data Format Comparison
 
-| Dimension | Tiled (`1.12.2`, May 2026) | LDtk (`1.5.x`) |
-| :--- | :--- | :--- |
-| **Primary Data Formats** | `.tmx` (XML), `.tmj` (JSON), `.tsx`/`.tsj` (tilesets), `.world`, Lua/tBIN/tIDE/GameMaker exports | Single `.ldtk` JSON or split `.ldtkl` per-level JSON + optional simplified PNG/CSV export |
-| **Map Geometries** | Orthogonal, Isometric, Staggered, Hexagonal, and **Oblique** (`1.12.0` `#2917`) | Orthogonal grid-based (optimized for platformers, metroidvanias, top-down RPGs/arcade) |
-| **Auto-Tiling** | Wang/Terrain Brush + Automapping rule maps | Built-in **IntGrid + Auto-Layer** rules (auto-sized `1x1` to `9x9`, Biome Enums, Perlin/Modulo rules) |
-| **Entity & Property Typing** | Custom Property Types (classes, enums, and **list-valued properties** in `1.12.0`), capsule/polygon/point objects | Strongly typed **Entities**, **Fields**, **Enums**, and **EntityRefs** directly reflected in JSON |
-| **Extensibility** | Built-in **JavaScript scripting API** (custom exporters, tools, world/session/property-type APIs) | Custom post-save shell commands + official JSON schema for codegen |
-| **License & Tech Stack** | GPLv2+ (editor), BSD-style/MIT ecosystem loaders; native C++/Qt binary (22–45 MB) | MIT license; Haxe/JS/Electron desktop app |
+| Dimension                    | Tiled (`1.12.2`, May 2026)                                                                                        | LDtk (`1.5.x`)                                                                                        |
+| :--------------------------- | :---------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------- |
+| **Primary Data Formats**     | `.tmx` (XML), `.tmj` (JSON), `.tsx`/`.tsj` (tilesets), `.world`, Lua/tBIN/tIDE/GameMaker exports                  | Single `.ldtk` JSON or split `.ldtkl` per-level JSON + optional simplified PNG/CSV export             |
+| **Map Geometries**           | Orthogonal, Isometric, Staggered, Hexagonal, and **Oblique** (`1.12.0` `#2917`)                                   | Orthogonal grid-based (optimized for platformers, metroidvanias, top-down RPGs/arcade)                |
+| **Auto-Tiling**              | Wang/Terrain Brush + Automapping rule maps                                                                        | Built-in **IntGrid + Auto-Layer** rules (auto-sized `1x1` to `9x9`, Biome Enums, Perlin/Modulo rules) |
+| **Entity & Property Typing** | Custom Property Types (classes, enums, and **list-valued properties** in `1.12.0`), capsule/polygon/point objects | Strongly typed **Entities**, **Fields**, **Enums**, and **EntityRefs** directly reflected in JSON     |
+| **Extensibility**            | Built-in **JavaScript scripting API** (custom exporters, tools, world/session/property-type APIs)                 | Custom post-save shell commands + official JSON schema for codegen                                    |
+| **License & Tech Stack**     | GPLv2+ (editor), BSD-style/MIT ecosystem loaders; native C++/Qt binary (22–45 MB)                                 | MIT license; Haxe/JS/Electron desktop app                                                             |
 
 ## 3. History & 2025–2026 Evolution
 

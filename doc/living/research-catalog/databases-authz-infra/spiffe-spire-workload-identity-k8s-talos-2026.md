@@ -45,13 +45,13 @@ SPIFFE (Secure Production Identity Framework For Everyone) is the CNCF Graduated
 
 ## 4. Design Trade-Offs & Failure Modes
 
-| Dimension | Strength | Trade-Off / Failure Mode |
-| :--- | :--- | :--- |
-| **Short-Lived Auto-Rotated SVIDs** | Eliminates static API keys/long-lived certs; limits blast radius to minutes/hours | Control-plane outage longer than SVID TTL halts new mTLS handshakes; requires HA `spire-server` + Postgres + CA rotation alerts (`v1.17.0` `ca` alert `#7509`) |
-| **Default `ec-p384` (`v1.17.0`)** | Stronger cryptographic margin out of the box | Legacy downstream verifiers hardcoded to `ES256`/`P-256` may reject newly rotated keys unless `ca_key_type`/`jwt_key_type` is pinned to `ec-p256` |
-| **Post-Quantum `ML-DSA`** | Forward-looking CNSA 2.0 / NIST FIPS 204 readiness | Larger signatures/certs and limited TLS/library verifier support across third-party DBs and proxies; opt-in only for now |
-| **Strict Attestation (`v1.16.0+`)** | Closes `mountinfo` spoofing (`#7288`) and agent-ID confusion (`#7314`) | Upgrading clusters with custom `agent_path_template` or rootless Podman requires explicit config updates before rollout |
-| **Kubernetes Integration** | Native `ClusterTrustBundle`, CSI driver, and Cilium/Envoy SDS hooks | Adds operational surface (DaemonSet + StatefulSet + DB + federation bundle refresh monitoring) compared to simple cert-manager static secrets |
+| Dimension                           | Strength                                                                          | Trade-Off / Failure Mode                                                                                                                                       |
+| :---------------------------------- | :-------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Short-Lived Auto-Rotated SVIDs**  | Eliminates static API keys/long-lived certs; limits blast radius to minutes/hours | Control-plane outage longer than SVID TTL halts new mTLS handshakes; requires HA `spire-server` + Postgres + CA rotation alerts (`v1.17.0` `ca` alert `#7509`) |
+| **Default `ec-p384` (`v1.17.0`)**   | Stronger cryptographic margin out of the box                                      | Legacy downstream verifiers hardcoded to `ES256`/`P-256` may reject newly rotated keys unless `ca_key_type`/`jwt_key_type` is pinned to `ec-p256`              |
+| **Post-Quantum `ML-DSA`**           | Forward-looking CNSA 2.0 / NIST FIPS 204 readiness                                | Larger signatures/certs and limited TLS/library verifier support across third-party DBs and proxies; opt-in only for now                                       |
+| **Strict Attestation (`v1.16.0+`)** | Closes `mountinfo` spoofing (`#7288`) and agent-ID confusion (`#7314`)            | Upgrading clusters with custom `agent_path_template` or rootless Podman requires explicit config updates before rollout                                        |
+| **Kubernetes Integration**          | Native `ClusterTrustBundle`, CSI driver, and Cilium/Envoy SDS hooks               | Adds operational surface (DaemonSet + StatefulSet + DB + federation bundle refresh monitoring) compared to simple cert-manager static secrets                  |
 
 ## 5. Benchmarks, Standards & Verification Separation
 

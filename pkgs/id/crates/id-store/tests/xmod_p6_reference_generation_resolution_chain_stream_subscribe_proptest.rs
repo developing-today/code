@@ -5,7 +5,8 @@
 
 use proptest::prelude::*;
 
-use id_core::id_shape::{ChunkRecordId, ContentId as ShapeContentId, HashProfile, NamespaceId};
+use id_core::id_shape::{ContentId as ShapeContentId, HashProfile};
+use id_core::stream_record::{ChunkRecordId, NamespaceId};
 use id_store::name_candidates::NameCandidateError;
 use id_store::reference_generation::{
     CanonicalId, GenerationAuthority, GenerationError, GenerationPhase,
@@ -34,28 +35,29 @@ proptest! {
         prop_assert!(auth.deletion_enabled());
 
         let key_g1 = auth.register(canonical).unwrap();
-        prop_assert_eq!(key_g1.generation, 1);
+        // Registration issues generation 0; resurrection allocates the next.
+        prop_assert_eq!(key_g1.generation, 0);
         prop_assert!(key_g1.render().starts_with("gen/"));
-        prop_assert!(key_g1.render().ends_with("/1"));
+        prop_assert!(key_g1.render().ends_with("/0"));
         prop_assert_eq!(auth.canonical(&content_id), Some(canonical));
-        prop_assert_eq!(auth.current_generation(&canonical), Some(1));
-        prop_assert_eq!(auth.phase(&key_g1), Some(GenerationPhase::Live));
+        prop_assert_eq!(auth.current_generation(&canonical), Ok(0));
+        prop_assert_eq!(auth.phase(&canonical, key_g1.generation), Ok(Some(GenerationPhase::Live)));
         prop_assert!(auth.is_retrievable(&canonical));
 
         // Fencing tombstones generation 1 and stops retrievability.
         let fence = auth.fence_tombstone(&canonical, fence_tick).unwrap();
-        prop_assert_eq!(fence.generation, 1);
+        prop_assert_eq!(fence.generation, 0);
         prop_assert_eq!(fence.key, key_g1);
-        prop_assert_eq!(auth.phase(&key_g1), Some(GenerationPhase::Tombstoned));
+        prop_assert_eq!(auth.phase(&canonical, key_g1.generation), Ok(Some(GenerationPhase::Tombstoned)));
         prop_assert!(!auth.is_retrievable(&canonical));
 
         // Resurrection allocates generation 2 without reusing key_g1.
         let key_g2 = auth.begin_resurrection(&canonical).unwrap();
-        prop_assert_eq!(key_g2.generation, 2);
+        prop_assert_eq!(key_g2.generation, 1);
         prop_assert_ne!(key_g2, key_g1);
-        prop_assert_eq!(auth.phase(&key_g2), Some(GenerationPhase::Allocated));
+        prop_assert_eq!(auth.phase(&canonical, key_g2.generation), Ok(Some(GenerationPhase::Allocated)));
         auth.commit_resurrection(&canonical).unwrap();
-        prop_assert_eq!(auth.phase(&key_g2), Some(GenerationPhase::Live));
+        prop_assert_eq!(auth.phase(&canonical, key_g2.generation), Ok(Some(GenerationPhase::Live)));
         prop_assert!(auth.is_retrievable(&canonical));
 
         // Re-registering an already-registered canonical ID fails cleanly.
@@ -115,10 +117,7 @@ proptest! {
         prop_assert_eq!(StreamCursor::decode(&encoded).unwrap(), cursor);
 
         // SubscriberContext rejects empty tenant scope and preserves valid scope.
-        let ns_id = NamespaceId::from_content_id(ShapeContentId::new(
-            HashProfile::RawBlake3_256,
-            ns_digest,
-        ));
+        let ns_id = NamespaceId::new(ns_digest);
         prop_assert!(SubscriberContext::new(Vec::new(), ns_id).is_err());
         let ctx = SubscriberContext::new(tenant_scope.clone(), ns_id).unwrap();
         prop_assert_eq!(ctx.tenant_scope(), tenant_scope.as_slice());

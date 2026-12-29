@@ -1,0 +1,3 @@
+NOTLK12;OSGame;
+___luacode___
+function _draw() end

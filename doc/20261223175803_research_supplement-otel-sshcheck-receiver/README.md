@@ -32,12 +32,12 @@ Key configuration parameters exposed by `sshcheckreceiver`:
 
 `sshcheckreceiver` emits gauge metrics via the OpenTelemetry scraper framework:
 
-| Metric | Type | Unit | Description |
-| :--- | :--- | :--- | :--- |
-| `sshcheck.duration` | Gauge (double) | `ms` | Elapsed time to complete the SSH (and optional SFTP) check |
-| `sshcheck.status` | Gauge (int64) | `1` | Binary check outcome (`1` for success, `0` for failure) |
+| Metric                   | Type           | Unit | Description                                                            |
+| :----------------------- | :------------- | :--- | :--------------------------------------------------------------------- |
+| `sshcheck.duration`      | Gauge (double) | `ms` | Elapsed time to complete the SSH (and optional SFTP) check             |
+| `sshcheck.status`        | Gauge (int64)  | `1`  | Binary check outcome (`1` for success, `0` for failure)                |
 | `sshcheck.sftp_duration` | Gauge (double) | `ms` | Optional SFTP subsystem handshake latency when `check_sftp` is enabled |
-| `sshcheck.sftp_status` | Gauge (int64) | `1` | Binary SFTP check outcome (`1` for success, `0` for failure) |
+| `sshcheck.sftp_status`   | Gauge (int64)  | `1`  | Binary SFTP check outcome (`1` for success, `0` for failure)           |
 
 Key resource and metric attributes:
 

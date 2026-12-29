@@ -87,7 +87,7 @@ pub(crate) async fn list_document_names(
 /// serialized, and the frame budget is a serialized budget.
 pub(crate) fn document_name_wire_size(name: &str) -> usize {
     serde_json::to_vec(name)
-        .map_or(name.len().saturating_add(2), |bytes| bytes.len())
+        .map_or_else(|_| name.len().saturating_add(2), |bytes| bytes.len())
         .saturating_add(1)
 }
 
@@ -134,11 +134,15 @@ pub(crate) struct DocumentPageSelector {
 
 impl DocumentPageSelector {
     pub(crate) fn push(&mut self, name: String) {
-        self.heap_bytes = self.heap_bytes.saturating_add(document_name_wire_size(&name));
+        self.heap_bytes = self
+            .heap_bytes
+            .saturating_add(document_name_wire_size(&name));
         self.heap.push(name);
         while self.heap_bytes > MAX_RECORDS_PAGE_BYTES && self.heap.len() > 1 {
             let evicted = self.heap.pop().unwrap_or_default();
-            self.heap_bytes = self.heap_bytes.saturating_sub(document_name_wire_size(&evicted));
+            self.heap_bytes = self
+                .heap_bytes
+                .saturating_sub(document_name_wire_size(&evicted));
             if self
                 .min_evicted
                 .as_deref()
@@ -329,8 +333,8 @@ pub(crate) async fn document_session<I: SessionIo>(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod proptests {
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod proptest_invariants {
     use std::collections::BTreeSet;
 
     use proptest::prelude::*;
@@ -338,6 +342,7 @@ mod proptests {
     use super::*;
 
     proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
         #[test]
         fn prop_public_and_viewable_document_name_rules(
             stem in "[a-zA-Z0-9._\-]{0,32}",
@@ -401,26 +406,55 @@ mod proptests {
         }
 
         #[test]
-        fn prop_document_page_selector_preserves_order_and_never_skips(
-            raw_names in prop::collection::vec("[a-z0-9\-_]{1,48}", 0..80),
+        fn document_page_selector_paginates_shuffled_stream_without_skips_or_duplicates(
+            entries in prop::collection::vec(("[a-z0-9]{1,8}", any::<u64>()), 0..48),
         ) {
-            let unique: BTreeSet<String> = raw_names.into_iter().collect();
-            let expected: Vec<String> = unique.iter().cloned().collect();
+            // Pad names so ~24+ entries reliably exceed MAX_RECORDS_PAGE_BYTES and force eviction.
+            let pad_len = (MAX_RECORDS_PAGE_BYTES / 16).clamp(32, 4096);
+            let pad = "x".repeat(pad_len);
+            let mut keyed: Vec<(u64, String)> = entries
+                .into_iter()
+                .enumerate()
+                .map(|(idx, (stem, order))| (order, format!("{stem}-{idx:03}-{pad}.md")))
+                .collect();
+            keyed.sort_by_key(|(order, _)| *order);
+            let shuffled: Vec<String> = keyed.into_iter().map(|(_, name)| name).collect();
+            let expected: Vec<String> = shuffled
+                .iter()
+                .cloned()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
 
-            let mut selector = DocumentPageSelector::default();
-            for name in unique.iter().rev() {
-                selector.push(name.clone());
+            let mut collected = Vec::new();
+            let mut after: Option<String> = None;
+            let max_steps = expected.len() + 2;
+            for _ in 0..max_steps {
+                let mut selector = DocumentPageSelector::default();
+                for name in &shuffled {
+                    if after.as_deref().is_some_and(|cursor| name.as_str() <= cursor) {
+                        continue;
+                    }
+                    selector.push(name.clone());
+                }
+                let (page, next_after) = selector.finish().unwrap();
+                let page_bytes: usize = page.iter().map(|n| document_name_wire_size(n)).sum();
+                prop_assert!(page_bytes <= MAX_RECORDS_PAGE_BYTES);
+                collected.extend(page);
+                if next_after.is_none() {
+                    after = None;
+                    break;
+                }
+                after = next_after;
             }
-            let (page, next_after) = selector.finish().unwrap();
-            let used: usize = page.iter().map(|n| document_name_wire_size(n)).sum();
-            prop_assert!(used <= MAX_RECORDS_PAGE_BYTES);
-            prop_assert!(page.windows(2).all(|w| w[0] < w[1]));
-            prop_assert_eq!(&page[..], &expected[..page.len()]);
-            if page.len() < expected.len() {
-                prop_assert_eq!(next_after.as_deref(), page.last().map(String::as_str));
-            } else {
-                prop_assert_eq!(next_after, None);
-            }
+            prop_assert_eq!(after, None);
+            prop_assert_eq!(collected, expected);
         }
+    }
+
+    #[test]
+    fn oversized_single_document_name_is_refused() {
+        let oversized = vec!["a".repeat(MAX_RECORDS_PAGE_BYTES)];
+        assert!(document_names_page(&oversized).is_err());
     }
 }

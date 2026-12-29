@@ -62,6 +62,9 @@ fn removability_policy_blocks_detach_for_pinned_origins() {
 #[test]
 fn detaching_unattached_target_returns_not_attached() {
     let mut reg = McpAttachRegistry::new(RemovabilityPolicy::default());
-    assert_eq!(reg.detach("world.alpha"), Err(McpDetachRefusal::NotAttached));
+    assert_eq!(
+        reg.detach("world.alpha"),
+        Err(McpDetachRefusal::NotAttached)
+    );
     assert!(!AttachOrigin::Config.as_str().is_empty());
 }

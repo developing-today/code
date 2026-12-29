@@ -33,12 +33,12 @@
 
 ## 4. Design Trade-Offs & Failure Modes
 
-| Dimension | Strength | Trade-Off / Failure Mode |
-| :--- | :--- | :--- |
-| **Sans-I/O `quinn-proto`** | Deterministic simulated-I/O testing; clean embedding into custom runtimes | Protocol-level parser bugs (like `CVE-2026-31812` `.unwrap()` or `CVE-2026-145176` `clamp` panic) crash the entire host process if panics abort or hit an unisolated reactor |
-| **UDP GSO/GRO & ECN** | High throughput on modern Linux kernels with low syscall overhead | Firewalls/middleboxes or older container/Android kernels can drop ECN-marked or GSO-batched UDP packets, requiring runtime fallback detection |
-| **Pure Rust + `aws-lc-rs`/`ring`** | Memory safety, zero OpenSSL C dependency | `aws-lc-rs` adds C/CMake/NASM build complexity in cross-compilation/Nix compared to `ring` or pure-Rust crypto; `rustls` strictness rejects non-compliant certs |
-| **Multipath & NAT Traversal** | Clean RFC 9000 connection migration | Native multipath QUIC (`#224`) and P2P hole-punching are not turnkey in stock `quinn`; P2P apps generally layer `iroh` or `libp2p-quic` atop it |
+| Dimension                          | Strength                                                                  | Trade-Off / Failure Mode                                                                                                                                                     |
+| :--------------------------------- | :------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Sans-I/O `quinn-proto`**         | Deterministic simulated-I/O testing; clean embedding into custom runtimes | Protocol-level parser bugs (like `CVE-2026-31812` `.unwrap()` or `CVE-2026-145176` `clamp` panic) crash the entire host process if panics abort or hit an unisolated reactor |
+| **UDP GSO/GRO & ECN**              | High throughput on modern Linux kernels with low syscall overhead         | Firewalls/middleboxes or older container/Android kernels can drop ECN-marked or GSO-batched UDP packets, requiring runtime fallback detection                                |
+| **Pure Rust + `aws-lc-rs`/`ring`** | Memory safety, zero OpenSSL C dependency                                  | `aws-lc-rs` adds C/CMake/NASM build complexity in cross-compilation/Nix compared to `ring` or pure-Rust crypto; `rustls` strictness rejects non-compliant certs              |
+| **Multipath & NAT Traversal**      | Clean RFC 9000 connection migration                                       | Native multipath QUIC (`#224`) and P2P hole-punching are not turnkey in stock `quinn`; P2P apps generally layer `iroh` or `libp2p-quic` atop it                              |
 
 ## 5. Benchmarks, Standards & Verification Separation
 

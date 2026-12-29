@@ -98,7 +98,10 @@ fn client_file_read_and_client_notify_manifests_match_contract() {
     assert_eq!(CLIENT_FILE_READ_MANIFEST.name, "client.file.read");
     assert_eq!(CLIENT_FILE_READ_MANIFEST.version, 1);
     assert_eq!(CLIENT_FILE_READ_MANIFEST.kind, ProviderKind::Request);
-    assert_eq!(CLIENT_FILE_READ_MANIFEST.required_scope, RequiredScope::Join);
+    assert_eq!(
+        CLIENT_FILE_READ_MANIFEST.required_scope,
+        RequiredScope::Join
+    );
     assert_eq!(
         CLIENT_FILE_READ_MANIFEST.default_ceiling,
         DefaultCeiling::Excluded
@@ -213,7 +216,10 @@ fn client_providers_integrate_with_grants_ceilings_parse_wants_and_scopes() {
         ]
     }"#;
     let parsed = parse_wants(wants_doc);
-    assert!(parsed.is_ok(), "valid client provider wants must parse: {parsed:?}");
+    assert!(
+        parsed.is_ok(),
+        "valid client provider wants must parse: {parsed:?}"
+    );
     if let Ok(wants) = parsed {
         assert_eq!(wants.requests.len(), 3);
         assert_eq!(wants.requests[0].cap, CLIENT_FILE_READ_NAME);
