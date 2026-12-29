@@ -86,7 +86,7 @@ proptest! {
         let mut with_trailing = encoded.clone();
         with_trailing.extend_from_slice(&trailing);
         let trailing_err = FrameV1::decode(&with_trailing);
-        prop_assert_eq!(trailing_err, Err(FrameError::Trailing(trailing.len())));
+        prop_assert_eq!(&trailing_err, &Err(FrameError::Trailing(trailing.len())));
         if let Err(err) = trailing_err {
             prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
         }
@@ -109,7 +109,7 @@ proptest! {
             Err(err) => return Err(TestCaseError::fail(format!("encode bad major failed: {err}"))),
         };
         let major_res = FrameV1::decode(&wrong_bytes);
-        prop_assert_eq!(major_res, Err(FrameError::UnsupportedMajor(bad_major)));
+        prop_assert_eq!(&major_res, &Err(FrameError::UnsupportedMajor(bad_major)));
         if let Err(err) = major_res {
             prop_assert_eq!(err.code(), ErrorCode::UnsupportedVersion);
         }
@@ -118,7 +118,7 @@ proptest! {
         let mut reserved = frame;
         reserved.extensions.push((0, reserved_payload));
         let ext_res = reserved.encode();
-        prop_assert_eq!(ext_res, Err(FrameError::ReservedExtension));
+        prop_assert_eq!(&ext_res, &Err(FrameError::ReservedExtension));
         if let Err(err) = ext_res {
             prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
         }
@@ -147,7 +147,7 @@ proptest! {
             }
             None => {
                 let res = decoded.endpoint_kind();
-                prop_assert_eq!(res, Err(FrameError::UnknownKind(raw_kind)));
+                prop_assert_eq!(&res, &Err(FrameError::UnknownKind(raw_kind)));
                 if let Err(err) = res {
                     prop_assert_eq!(err.code(), ErrorCode::UnknownType);
                 }

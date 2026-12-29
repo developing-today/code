@@ -57,7 +57,7 @@ proptest! {
 
         // Historical event signed at t0 by gen 1 STILL verifies with identical attribution.
         let attr1_after = lineage.verify_at(&vk1, &msg1, &sig1, t0).unwrap();
-        prop_assert_eq!(attr1_after, attr1_before);
+        prop_assert_eq!(&attr1_after, &attr1_before);
 
         // Gen 2 signs at t1 + overlap and verifies as generation 2.
         let t_after_overlap = t1 + overlap;

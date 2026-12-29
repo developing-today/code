@@ -20,7 +20,7 @@ use id_sync::bridge_export::{
 use id_sync::bridge_http::{
     BridgeHttp, BridgeHttpClient, DEFAULT_MAX_RESPONSE_BYTES, HttpRequest, HttpResponse,
 };
-use id_sync::hex::hex_encode;
+use id_core::hex::hex_encode;
 use proptest::prelude::*;
 use sha2::{Digest, Sha256};
 
@@ -381,7 +381,7 @@ proptest! {
             prop_assert_eq!(export.watermark, u64::try_from(4 + shifts).unwrap());
         } else {
             let err = result.unwrap_err();
-            prop_assert!(format!("{err:#}").contains("kept changing"));
+            prop_assert!(format!("{err:#}").contains("kept changing"), "expected the asserted condition to hold");
         }
     }
 

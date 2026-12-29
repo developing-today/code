@@ -41,7 +41,7 @@ proptest! {
 
         // Rotating before enrollment fails with NotEnrolled.
         let not_enrolled = lineage.rotate(k1, t0, overlap1);
-        prop_assert_eq!(not_enrolled, Err(LifecycleError::NotEnrolled));
+        prop_assert_eq!(&not_enrolled, &Err(LifecycleError::NotEnrolled));
         if let Err(err) = not_enrolled {
             prop_assert!(!err.to_string().is_empty());
         }

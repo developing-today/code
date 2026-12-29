@@ -49,10 +49,11 @@ fn arb_observation() -> impl Strategy<Value = RouteObservation> {
 }
 
 fn arb_topology() -> impl Strategy<Value = PartialTopology> {
-    let link_strat = (arb_peer_id(), arb_peer_id());
+    // Strategies are not Clone in this proptest version; build the pair twice.
+    let link_strat = || (arb_peer_id(), arb_peer_id());
     (
-        prop::collection::btree_set(link_strat.clone(), 0..=8),
-        prop::collection::btree_set(link_strat, 0..=8),
+        prop::collection::btree_set(link_strat(), 0..=8),
+        prop::collection::btree_set(link_strat(), 0..=8),
         prop::collection::btree_set(arb_peer_id(), 0..=6),
         prop::collection::btree_set(arb_peer_id(), 0..=6),
         prop::collection::btree_set(arb_peer_id(), 0..=6),
@@ -170,7 +171,7 @@ proptest! {
         bad_exp.expires_at = observed_at;
         let env_bad_exp = sign_envelope(&key, observer, scope, &bad_exp.encode(), [1u8; 32], observed_at);
         prop_assert_eq!(
-            state.ingest(IngressPath::Direct, &env_bad_exp, observed_at),
+            state.ingest(IngressPath::Local, &env_bad_exp, observed_at),
             Err(Refusal::BadExpiry),
         );
 
@@ -179,7 +180,7 @@ proptest! {
         long_ttl.expires_at = observed_at + max_ttl + 1;
         let env_long = sign_envelope(&key, observer, scope, &long_ttl.encode(), [2u8; 32], observed_at);
         prop_assert_eq!(
-            state.ingest(IngressPath::Direct, &env_long, observed_at),
+            state.ingest(IngressPath::Local, &env_long, observed_at),
             Err(Refusal::TtlTooLong),
         );
 
@@ -188,20 +189,20 @@ proptest! {
         wrong_obs.observer = "peer-z".to_owned();
         let env_wrong = sign_envelope(&key, observer, scope, &wrong_obs.encode(), [3u8; 32], observed_at);
         prop_assert_eq!(
-            state.ingest(IngressPath::Direct, &env_wrong, observed_at),
+            state.ingest(IngressPath::Local, &env_wrong, observed_at),
             Err(Refusal::ObserverMismatch),
         );
 
         // TimeMismatch: observed_at != envelope.issued_at.
         let env_time = sign_envelope(&key, observer, scope, &valid_obs.encode(), [4u8; 32], observed_at + 1);
         prop_assert_eq!(
-            state.ingest(IngressPath::Direct, &env_time, observed_at + 1),
+            state.ingest(IngressPath::Local, &env_time, observed_at + 1),
             Err(Refusal::TimeMismatch),
         );
 
         // Valid ingest succeeds.
         let env_ok = sign_envelope(&key, observer, scope, &valid_obs.encode(), [5u8; 32], observed_at);
-        prop_assert_eq!(state.ingest(IngressPath::Direct, &env_ok, observed_at), Ok(()));
+        prop_assert_eq!(state.ingest(IngressPath::Local, &env_ok, observed_at), Ok(()));
         prop_assert_eq!(state.held_observation_count(), 1);
 
         // Same observed_at with conflicting links -> Conflict.
@@ -212,7 +213,7 @@ proptest! {
         let env_conflict =
             sign_envelope(&key, observer, scope, &conflict_obs.encode(), [6u8; 32], observed_at);
         prop_assert_eq!(
-            state.ingest(IngressPath::Direct, &env_conflict, observed_at),
+            state.ingest(IngressPath::Local, &env_conflict, observed_at),
             Err(Refusal::Conflict),
         );
 
@@ -227,12 +228,12 @@ proptest! {
         };
         let env_newer =
             sign_envelope(&key, observer, scope, &newer_obs.encode(), [7u8; 32], newer_time);
-        prop_assert_eq!(state.ingest(IngressPath::Direct, &env_newer, newer_time), Ok(()));
+        prop_assert_eq!(state.ingest(IngressPath::Local, &env_newer, newer_time), Ok(()));
 
         // Older observation is rejected as Superseded.
         let env_older = sign_envelope(&key, observer, scope, &valid_obs.encode(), [8u8; 32], observed_at);
         prop_assert_eq!(
-            state.ingest(IngressPath::Direct, &env_older, newer_time),
+            state.ingest(IngressPath::Local, &env_older, newer_time),
             Err(Refusal::Superseded),
         );
     }
@@ -265,7 +266,7 @@ proptest! {
             links: BTreeMap::from([("peer-x".to_owned(), LinkStatus::Reachable)]),
         };
         let env = sign_envelope(&key, observer, scope, &obs.encode(), [9u8; 32], observed_at);
-        state.ingest(IngressPath::Gossip, &env, observed_at).unwrap();
+        state.ingest(IngressPath::Remote, &env, observed_at).unwrap();
 
         // While fresh and before revalidate_after: observer is not due, missing peer is due.
         let due_early = state.validation_due(observed_at + revalidate_after - 1);

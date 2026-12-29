@@ -178,7 +178,7 @@ proptest! {
             issued_at: now,
         };
         let err = guard.admit(malformed, now).unwrap_err();
-        prop_assert_eq!(err, ReplayError::MalformedEnvelope { event_id: [0_u8; 32] });
+        prop_assert_eq!(&err, &ReplayError::MalformedEnvelope { event_id: [0_u8; 32] });
         prop_assert_eq!(err.as_str(), "malformed_envelope");
         prop_assert!(!err.is_capacity_or_clock_fault());
         prop_assert_eq!(guard.highest_now(), None);
@@ -194,13 +194,10 @@ proptest! {
 
         // Regressed clock fails closed without mutating highest_now or ledger.
         let regressed = guard.admit(valid, now - back_step).unwrap_err();
-        prop_assert_eq!(
-            regressed,
-            ReplayError::ClockRegressed {
+        prop_assert_eq!(&regressed, &ReplayError::ClockRegressed {
                 highest_now: now,
                 now: now - back_step,
-            }
-        );
+            });
         prop_assert_eq!(regressed.as_str(), "clock_regressed");
         prop_assert!(regressed.is_capacity_or_clock_fault());
         prop_assert_eq!(guard.highest_now(), Some(now));
@@ -243,7 +240,7 @@ proptest! {
             issued_at: now,
         };
         let sat = guard.admit(overflow_evt, now).unwrap_err();
-        prop_assert_eq!(sat, ReplayError::LedgerSaturated { capacity });
+        prop_assert_eq!(&sat, &ReplayError::LedgerSaturated { capacity });
         prop_assert_eq!(sat.as_str(), "ledger_saturated");
         prop_assert!(sat.is_capacity_or_clock_fault());
         prop_assert_eq!(guard.ledger_len(), capacity);
@@ -318,7 +315,7 @@ proptest! {
         for (err, label, is_fault) in cases {
             prop_assert_eq!(err.as_str(), label);
             prop_assert_eq!(err.is_capacity_or_clock_fault(), is_fault);
-            prop_assert!(!format!("{err}").is_empty());
+            prop_assert!(!format!("{err}").is_empty(), "expected the asserted condition to hold");
         }
     }
 }

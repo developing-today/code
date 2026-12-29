@@ -112,7 +112,7 @@ proptest! {
 
         let dns = dns_packet(&world_key, &body).unwrap();
         let signable = bep44_signable(timestamp_us, &dns);
-        prop_assert!(signable.starts_with(format!("3:seqi{timestamp_us}e1:v{}:", dns.len()).as_bytes()));
+        prop_assert!(signable.starts_with(format!("3:seqi{timestamp_us}e1:v{}:", dns.len()).as_bytes()), "expected the asserted condition to hold");
 
         let item = PkarrItem::sign_packet(&key, timestamp_us, dns).unwrap();
         item.verify(&world_key).unwrap();

@@ -44,7 +44,8 @@ proptest! {
         let record = verify_record(&bytes, &ProfileDispatch::default()).unwrap();
 
         prop_assert_eq!(record.profile(), RecordProfile::LegacyArtifactJson);
-        prop_assert_eq!(record.digest(), blake3::hash(&bytes).as_bytes());
+        let expected_digest = blake3::hash(&bytes);
+        prop_assert_eq!(record.digest(), expected_digest.as_bytes());
         prop_assert_eq!(record.original(), bytes.as_slice());
     }
 
@@ -81,7 +82,7 @@ proptest! {
         prop_assert_eq!(rec_a.original(), bytes_a.as_slice());
 
         // Derivation failure propagates unchanged.
-        let err: Result<_, &'static str> = rec_a.derive("audit/fail/v1", |_, _| Err("boom"));
+        let err: Result<_, &'static str> = rec_a.derive("audit/fail/v1", |_, _| -> Result<(), &'static str> { Err("boom") });
         prop_assert_eq!(err, Err("boom"));
     }
 

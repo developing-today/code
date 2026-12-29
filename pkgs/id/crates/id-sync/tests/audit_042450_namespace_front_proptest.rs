@@ -121,7 +121,7 @@ proptest! {
         match &within.answer {
             Answer::Offline(off) => {
                 prop_assert_eq!(off.value, val);
-                prop_assert!(matches!(off.staleness, Staleness::WithinLease { .. }));
+                prop_assert!(matches!(off.staleness, Staleness::WithinLease { .. }), "expected Staleness::WithinLease");
             }
             other => prop_assert!(false, "expected Answer::Offline(WithinLease), got {other:?}"),
         }
@@ -133,7 +133,7 @@ proptest! {
         match &stale.answer {
             Answer::Offline(off) => {
                 prop_assert_eq!(off.value, val);
-                prop_assert!(matches!(off.staleness, Staleness::Stale { .. }));
+                prop_assert!(matches!(off.staleness, Staleness::Stale { .. }), "expected Staleness::Stale");
             }
             other => prop_assert!(false, "expected Answer::Offline(Stale), got {other:?}"),
         }

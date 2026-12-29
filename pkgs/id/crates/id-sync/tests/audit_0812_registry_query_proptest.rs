@@ -105,9 +105,9 @@ proptest! {
         prop_assert_eq!(row.attribution[0].0, key_a);
         prop_assert_eq!(row.attribution[1].0, key_c);
         prop_assert_eq!(row.attribution[2].0, key_b);
-        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_a));
-        prop_assert!(matches!(row.attribution[1].1, Standing::Delisted { .. }));
-        prop_assert!(matches!(row.attribution[2].1, Standing::Listed { seq, .. } if seq == seq_b));
+        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_a), "expected Standing::Listed");
+        prop_assert!(matches!(row.attribution[1].1, Standing::Delisted { .. }), "expected Standing::Delisted");
+        prop_assert!(matches!(row.attribution[2].1, Standing::Listed { seq, .. } if seq == seq_b), "expected Standing::Listed");
         prop_assert_eq!(row.listed_by(), vec![key_a, key_b]);
 
         let freshness = row.freshness(now);
@@ -140,7 +140,7 @@ proptest! {
         let lists = vec![list_live, list_silent];
         let rows = attributed_search(&lists, "beacon", Some(Occupancy::NearFull), issued_at);
         prop_assert_eq!(rows.len(), 1);
-        prop_assert_eq!(rows[0].attribution[1].1, Standing::Silent);
+        prop_assert_eq!(&rows[0].attribution[1].1, &Standing::Silent);
         prop_assert_eq!(rows[0].listed_by(), vec![reg_live.registry_key()]);
 
         let wrong_occ = attributed_search(&lists, "beacon", Some(Occupancy::Full), issued_at);

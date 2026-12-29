@@ -123,20 +123,17 @@ proptest! {
         let mut coord = RequestCoordinator::new(4);
 
         let first = coord.observe(req, resv_orig, expires_at, now);
-        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: resv_orig });
+        prop_assert_eq!(&first, &ShortCircuit::NewWork { reservation: resv_orig });
         prop_assert!(first.requires_execution());
         prop_assert!(!first.is_short_circuited());
 
         for idx in 1..=dup_count {
             let expected_attachments = u32::try_from(idx).unwrap();
             let dup = coord.observe(req, resv_dup, expires_at, now);
-            prop_assert_eq!(
-                dup,
-                ShortCircuit::Attached {
+            prop_assert_eq!(&dup, &ShortCircuit::Attached {
                     reservation: resv_orig,
                     attachments: expected_attachments,
-                }
-            );
+                });
             prop_assert!(!dup.requires_execution());
             prop_assert!(dup.is_short_circuited());
         }

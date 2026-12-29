@@ -160,7 +160,7 @@ proptest! {
         prop_assert_eq!(late_ans.results, vec![99]);
         prop_assert_eq!(late_ans.unanswered_peers, vec!["p0".to_owned(), "p1".to_owned()]);
         prop_assert_eq!(late_ans.provenance[1].status, HopStatus::Timeout);
-        prop_assert_eq!(late_ans.provenance[1].responder_signature, None);
+        prop_assert_eq!(&late_ans.provenance[1].responder_signature, &None);
         prop_assert_eq!(late_ans.provenance[1].generated_at, deadline);
         prop_assert_eq!(late_ans.provenance[2].status, HopStatus::Timeout);
 
@@ -175,7 +175,7 @@ proptest! {
             .unwrap();
         let lim_ans = lim_col.finish_at_limit();
         prop_assert!(lim_ans.is_complete());
-        prop_assert_eq!(lim_ans.results, vec![10, 20]);
+        prop_assert_eq!(&lim_ans.results, &vec![10, 20]);
         prop_assert_eq!(lim_ans.provenance.len(), 2);
         prop_assert_eq!(lim_ans.unanswered_count(), 0);
     }

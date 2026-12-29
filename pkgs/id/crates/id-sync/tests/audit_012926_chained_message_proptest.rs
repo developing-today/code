@@ -84,7 +84,7 @@ proptest! {
             "durable",
             ChainedContent::Inline { bytes: vec![] },
             100,
-        ).is_err());
+        ).is_err(), "expected the asserted condition to hold");
         let long_text = "a".repeat(MAX_TEXT_BYTES + 1);
         prop_assert!(ChainedEnvelope::signed(
             &key,
@@ -94,7 +94,7 @@ proptest! {
             "durable",
             ChainedContent::Inline { bytes: vec![] },
             100,
-        ).is_err());
+        ).is_err(), "expected the asserted condition to hold");
 
         // Non-NFC text (decomposed e + combining acute) must be rejected.
         prop_assert!(ChainedEnvelope::signed(
@@ -105,7 +105,7 @@ proptest! {
             "durable",
             ChainedContent::Inline { bytes: vec![] },
             100,
-        ).is_err());
+        ).is_err(), "expected the asserted condition to hold");
 
         // Inline payload above MAX_INLINE_CONTENT_BYTES must be rejected.
         prop_assert!(ChainedEnvelope::signed(
@@ -118,7 +118,7 @@ proptest! {
                 bytes: vec![0u8; MAX_INLINE_CONTENT_BYTES + extra_inline],
             },
             100,
-        ).is_err());
+        ).is_err(), "expected the asserted condition to hold");
 
         // Duplicate predecessor must be rejected.
         let pred = hex32(dup_byte);
@@ -130,7 +130,7 @@ proptest! {
             "durable",
             ChainedContent::Inline { bytes: vec![] },
             100,
-        ).is_err());
+        ).is_err(), "expected the asserted condition to hold");
 
         // Too many predecessors (> MAX_PREDECESSORS) must be rejected.
         let many_preds: Vec<String> = (0..=MAX_PREDECESSORS)
@@ -144,7 +144,7 @@ proptest! {
             "durable",
             ChainedContent::Inline { bytes: vec![] },
             100,
-        ).is_err());
+        ).is_err(), "expected the asserted condition to hold");
 
         // Tampering signature after signing fails verify().
         let mut valid = ChainedEnvelope::signed(

@@ -83,7 +83,7 @@ proptest! {
 
         // Re-presenting on any ingress path (including Local/Loopback) must be Replay.
         let replay = gate.admit(replay_path, &envelope, issued_at);
-        prop_assert_eq!(replay, Err(RejectReason::Replay));
+        prop_assert_eq!(&replay, &Err(RejectReason::Replay));
         if let Err(err) = replay {
             prop_assert!(err.is_replay());
             prop_assert!(!err.is_freshness_error());
@@ -258,14 +258,14 @@ proptest! {
             prop_assert!(res.is_ok());
             prop_assert_eq!(gate.admitted_count(), 1);
         } else if issued_at > now.saturating_add(max_future_skew) {
-            prop_assert_eq!(res, Err(RejectReason::FutureSkew));
+            prop_assert_eq!(&res, &Err(RejectReason::FutureSkew));
             if let Err(err) = res {
                 prop_assert!(err.is_freshness_error());
                 prop_assert!(!err.is_replay());
             }
             prop_assert_eq!(gate.admitted_count(), 0);
         } else {
-            prop_assert_eq!(res, Err(RejectReason::Stale));
+            prop_assert_eq!(&res, &Err(RejectReason::Stale));
             if let Err(err) = res {
                 prop_assert!(err.is_freshness_error());
                 prop_assert!(!err.is_replay());

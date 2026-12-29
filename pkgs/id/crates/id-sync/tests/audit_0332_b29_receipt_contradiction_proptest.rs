@@ -132,7 +132,7 @@ proptest! {
         );
         let bad_iv_signed = sign_commitment(&bad_iv_body, &bound_key);
         let err_iv = verify_commitment(&registry, &bad_iv_signed, valid_until).unwrap_err();
-        prop_assert_eq!(err_iv, CommitmentError::InvalidInterval);
+        prop_assert_eq!(&err_iv, &CommitmentError::InvalidInterval);
         prop_assert_eq!(err_iv.label(), "invalid_interval");
 
         // Unbound key rejected before signature.
@@ -181,7 +181,7 @@ proptest! {
         let mut bad_sig = good_signed;
         bad_sig.signature[0] ^= 0x01;
         let err_sig = verify_commitment(&registry, &bad_sig, valid_from).unwrap_err();
-        prop_assert_eq!(err_sig, CommitmentError::BadSignature);
+        prop_assert_eq!(&err_sig, &CommitmentError::BadSignature);
         prop_assert_eq!(err_sig.label(), "bad_signature");
     }
 
@@ -308,7 +308,7 @@ proptest! {
         prop_assert!(verdict_div.is_contradiction());
         prop_assert_eq!(verdict_div.label(), "divergent_commitments");
         let finding = finding_div.expect("divergent finding present");
-        prop_assert_eq!(finding.peer, "peer-x");
+        prop_assert_eq!(&finding.peer, &"peer-x");
         prop_assert_eq!(finding.transfer_id, transfer_id);
         prop_assert!(finding.is_live(finding.retention_expires));
         prop_assert!(!finding.is_live(finding.retention_expires.saturating_add(1)));

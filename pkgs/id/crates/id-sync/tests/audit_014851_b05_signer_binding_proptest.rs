@@ -96,24 +96,18 @@ proptest! {
 
         // Unbound key fails with UnboundKey (identity failure) even with a valid signature.
         let unbound = verify_bound_signature(&reg, "bob", &vk_b, &preimage, &valid_sig_b);
-        prop_assert_eq!(
-            unbound,
-            Err(BindingError::UnboundKey {
+        prop_assert_eq!(&unbound, &Err(BindingError::UnboundKey {
                 key_fingerprint: key_fingerprint(&vk_b),
-            })
-        );
+            }));
         prop_assert!(unbound.unwrap_err().is_identity_failure());
 
         // Bound key claiming wrong identity fails with IdentityMismatch even with bogus signature bytes.
         let mismatch = verify_bound_signature(&reg, "bob", &vk_a, &preimage, &bad_sig);
-        prop_assert_eq!(
-            mismatch,
-            Err(BindingError::IdentityMismatch {
+        prop_assert_eq!(&mismatch, &Err(BindingError::IdentityMismatch {
                 claimed: "bob".to_owned(),
                 bound_to: "alice".to_owned(),
                 key_fingerprint: key_fingerprint(&vk_a),
-            })
-        );
+            }));
         prop_assert!(mismatch.unwrap_err().is_identity_failure());
 
         // Bound key claiming correct identity verifies valid signature.
@@ -130,7 +124,7 @@ proptest! {
         let mut flipped = valid_sig_a;
         flipped[0] ^= 0x01;
         let bad = verify_bound_signature(&reg, "alice", &vk_a, &preimage, &flipped);
-        prop_assert_eq!(bad, Err(BindingError::BadSignature));
+        prop_assert_eq!(&bad, &Err(BindingError::BadSignature));
         prop_assert!(!bad.unwrap_err().is_identity_failure());
     }
 

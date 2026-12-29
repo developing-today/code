@@ -151,7 +151,7 @@ proptest! {
             replaced,
         };
         prop_assert_eq!(&receipt, &receipt.clone());
-        prop_assert!(!format!("{receipt:?}").is_empty());
+        prop_assert!(!format!("{receipt:?}").is_empty(), "expected the asserted condition to hold");
 
         let mut diff_hash = receipt.clone();
         diff_hash.hash = Hash::from_bytes(hash_b);

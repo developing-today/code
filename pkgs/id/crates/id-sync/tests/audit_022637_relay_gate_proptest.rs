@@ -4,7 +4,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::chained_message::{ChainedContent, ChainedEnvelope, RelayedMessage};
-use id_sync::hex::hex_encode;
+use id_core::hex::hex_encode;
 use id_sync::relay_gate::{
     AllowlistFrontier, GateDecision, GateRefusal, MembershipFrontier, RelayGate,
 };
@@ -91,7 +91,8 @@ proptest! {
         };
         prop_assert_eq!(forwarded.message_id().unwrap(), orig_id);
         prop_assert_eq!(forwarded.hops.len(), 1);
-        prop_assert_eq!(forwarded.hops[0].relay.as_str(), gate.relay_id().as_str());
+        let relay_id = gate.relay_id();
+        prop_assert_eq!(forwarded.hops[0].relay.as_str(), relay_id.as_str());
         prop_assert_eq!(gate.forwarded(), 1);
 
         // Redelivering the original message without our hop reports Duplicate.
@@ -137,7 +138,7 @@ proptest! {
 
         // 3. Unauthorized origin -> NotAuthorized without polluting dedupe.
         let d_auth = gate.decide(&valid, 2_002);
-        prop_assert!(matches!(d_auth, GateDecision::Refuse(GateRefusal::NotAuthorized { .. })));
+        prop_assert!(matches!(d_auth, GateDecision::Refuse(GateRefusal::NotAuthorized { .. })), "expected GateDecision::Refuse");
         prop_assert_eq!(d_auth.refusal().unwrap().code(), "not_authorized");
         prop_assert_eq!(gate.forwarded(), 0);
 

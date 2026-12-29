@@ -56,14 +56,11 @@ proptest! {
         if let Some(expired_now) = expected_fresh_until.checked_add(1) {
             let mut guard_exp = ReplayGuard::new(window, 4);
             let res = guard_exp.admit(event, expired_now);
-            prop_assert_eq!(
-                res,
-                Err(ReplayError::Expired {
+            prop_assert_eq!(&res, &Err(ReplayError::Expired {
                     issued_at,
                     now: expired_now,
                     max_age,
-                })
-            );
+                }));
             if let Err(err) = res {
                 prop_assert_eq!(err.as_str(), "expired");
                 prop_assert!(!err.is_capacity_or_clock_fault());
@@ -80,14 +77,11 @@ proptest! {
             if let Some(too_early_now) = skew_now.checked_sub(1) {
                 let mut guard_future = ReplayGuard::new(window, 4);
                 let res = guard_future.admit(event, too_early_now);
-                prop_assert_eq!(
-                    res,
-                    Err(ReplayError::NotYetValid {
+                prop_assert_eq!(&res, &Err(ReplayError::NotYetValid {
                         issued_at,
                         now: too_early_now,
                         max_future_skew,
-                    })
-                );
+                    }));
                 if let Err(err) = res {
                     prop_assert_eq!(err.as_str(), "not_yet_valid");
                     prop_assert!(!err.is_capacity_or_clock_fault());
@@ -130,13 +124,10 @@ proptest! {
 
         // Identical re-presentation within freshness window -> Replay.
         let replay = guard.admit(evt_a, later);
-        prop_assert_eq!(
-            replay,
-            Err(ReplayError::Replay {
+        prop_assert_eq!(&replay, &Err(ReplayError::Replay {
                 event_id: id_a,
                 first_seen_at: issued_at,
-            })
-        );
+            }));
         if let Err(err) = replay {
             prop_assert_eq!(err.as_str(), "replay");
             prop_assert!(!err.is_capacity_or_clock_fault());
@@ -152,13 +143,10 @@ proptest! {
             },
             later,
         );
-        prop_assert_eq!(
-            conflict,
-            Err(ReplayError::BindingConflict {
+        prop_assert_eq!(&conflict, &Err(ReplayError::BindingConflict {
                 event_id: id_a,
                 first_seen_at: issued_at,
-            })
-        );
+            }));
         if let Err(err) = conflict {
             prop_assert_eq!(err.as_str(), "binding_conflict");
             prop_assert!(!err.is_capacity_or_clock_fault());
@@ -201,12 +189,9 @@ proptest! {
             issued_at: now,
         };
         let null_res = guard.admit(null_evt, now);
-        prop_assert_eq!(
-            null_res,
-            Err(ReplayError::MalformedEnvelope {
+        prop_assert_eq!(&null_res, &Err(ReplayError::MalformedEnvelope {
                 event_id: [0u8; 32],
-            })
-        );
+            }));
         if let Err(err) = null_res {
             prop_assert_eq!(err.as_str(), "malformed_envelope");
             prop_assert!(!err.is_capacity_or_clock_fault());
@@ -233,13 +218,10 @@ proptest! {
             },
             regressed_now,
         );
-        prop_assert_eq!(
-            reg_res,
-            Err(ReplayError::ClockRegressed {
+        prop_assert_eq!(&reg_res, &Err(ReplayError::ClockRegressed {
                 highest_now: now,
                 now: regressed_now,
-            })
-        );
+            }));
         if let Err(err) = reg_res {
             prop_assert_eq!(err.as_str(), "clock_regressed");
             prop_assert!(err.is_capacity_or_clock_fault());
@@ -290,7 +272,7 @@ proptest! {
             issued_at: base_time,
         };
         let sat = guard.admit(overflow_evt, base_time);
-        prop_assert_eq!(sat, Err(ReplayError::LedgerSaturated { capacity }));
+        prop_assert_eq!(&sat, &Err(ReplayError::LedgerSaturated { capacity }));
         if let Err(err) = sat {
             prop_assert_eq!(err.as_str(), "ledger_saturated");
             prop_assert!(err.is_capacity_or_clock_fault());

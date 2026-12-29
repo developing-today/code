@@ -103,14 +103,14 @@ proptest! {
     ) {
         let def = DhtPolicy::default();
         prop_assert_eq!(def.clone(), DhtPolicy::Off);
-        prop_assert!(!format!("{def:?}").is_empty());
+        prop_assert!(!format!("{def:?}").is_empty(), "expected the asserted condition to hold");
 
         let srv = DhtPolicy::from_server(true);
         prop_assert_eq!(srv.clone(), DhtPolicy::Server);
-        prop_assert!(!format!("{srv:?}").is_empty());
+        prop_assert!(!format!("{srv:?}").is_empty(), "expected the asserted condition to hold");
 
         let ep = DhtPolicy::from_worlds(worlds);
         prop_assert_eq!(ep.clone(), ep);
-        prop_assert!(!format!("{ep:?}").is_empty());
+        prop_assert!(!format!("{ep:?}").is_empty(), "expected the asserted condition to hold");
     }
 }

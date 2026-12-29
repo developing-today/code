@@ -105,14 +105,14 @@ proptest! {
         prop_assert_eq!(sinks.bases(), &[canonical.clone()]);
 
         // Normalized duplicates are rejected.
-        prop_assert!(RelaySinks::new([canonical.clone(), format!("{canonical}/")]).is_err());
+        prop_assert!(RelaySinks::new([canonical.clone(), format!("{canonical}/")]).is_err(), "expected the asserted condition to hold");
 
         // Missing scheme, empty host, query, fragment, and whitespace are rejected.
         prop_assert!(RelaySinks::new([host.clone()]).is_err());
         prop_assert!(RelaySinks::new(["https://"]).is_err());
-        prop_assert!(RelaySinks::new([format!("{canonical}?x=1")]).is_err());
-        prop_assert!(RelaySinks::new([format!("{canonical}#frag")]).is_err());
-        prop_assert!(RelaySinks::new([format!("{canonical} bad")]).is_err());
+        prop_assert!(RelaySinks::new([format!("{canonical}?x=1")]).is_err(), "expected the asserted condition to hold");
+        prop_assert!(RelaySinks::new([format!("{canonical}#frag")]).is_err(), "expected the asserted condition to hold");
+        prop_assert!(RelaySinks::new([format!("{canonical} bad")]).is_err(), "expected the asserted condition to hold");
     }
 
     #[test]
@@ -175,8 +175,8 @@ proptest! {
             match code {
                 0 => prop_assert_eq!(outcome, &SinkOutcome::Accepted),
                 1 => prop_assert_eq!(outcome, &SinkOutcome::Stale),
-                2 => prop_assert!(matches!(outcome, SinkOutcome::Refused { status: 503, .. })),
-                _ => prop_assert!(matches!(outcome, SinkOutcome::Unreachable { .. })),
+                2 => prop_assert!(matches!(outcome, SinkOutcome::Refused { status: 503, .. }), "expected SinkOutcome::Refused"),
+                _ => prop_assert!(matches!(outcome, SinkOutcome::Unreachable { .. }), "expected SinkOutcome::Unreachable"),
             }
         }
     }

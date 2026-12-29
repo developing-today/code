@@ -306,7 +306,7 @@ proptest! {
             .unwrap();
         prop_assert_eq!(child_grant.request_id, grant.request_id);
         prop_assert_eq!(child_grant.deadline, deadline);
-        prop_assert_eq!(child_grant.vector, child_vec);
+        prop_assert_eq!(&child_grant.vector, &child_vec);
 
         let rem = alloc.remaining();
         prop_assert!(!rem.contains_key(&Dimension::Hops));
@@ -321,7 +321,7 @@ proptest! {
         let retry = alloc
             .allocate("peer-a", child_vec, deadline - 1)
             .unwrap();
-        prop_assert_eq!(retry, child_grant);
+        prop_assert_eq!(&retry, &child_grant);
         prop_assert_eq!(alloc.children().len(), 1);
 
         // Conflicting retry fails with ChildConflict.

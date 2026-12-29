@@ -242,7 +242,7 @@ proptest! {
         // snap1 and snap2 have identical Listed state for wid, so collapsed to 3 events total.
         prop_assert_eq!(hist[0].events.len(), 3);
         prop_assert!(hist[0].relisted());
-        prop_assert!(matches!(hist[0].current(), Some(HistoryState::Listed { announcement_seq: 2, .. })));
+        prop_assert!(matches!(hist[0].current(), Some(HistoryState::Listed { announcement_seq: 2, .. })), "expected Some");
     }
 
     #[test]

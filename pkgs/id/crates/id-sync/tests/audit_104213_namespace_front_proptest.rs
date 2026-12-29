@@ -52,7 +52,7 @@ proptest! {
         prop_assert_eq!(front.in_flight(), 1);
 
         let done = front.complete(&key, Fetched::Found { value, ttl_ms }, t0);
-        prop_assert_eq!(done.answer, Answer::Found(value));
+        prop_assert_eq!(&done.answer, &Answer::Found(value));
         prop_assert!(is_current(&done.answer));
         prop_assert_eq!(done.waiters, expected_waiters);
         prop_assert_eq!(front.in_flight(), 0);
@@ -87,14 +87,14 @@ proptest! {
             prop_assert!(matches!(
                 front.lookup(&key, due),
                 Lookup::Wait { serve: Some(v), .. } if v == value
-            ));
+            ), "expected due");
             let within = front.complete(&key, Fetched::Unavailable, due);
             prop_assert!(is_current(&within.answer));
             prop_assert!(matches!(
                 within.answer,
                 Answer::Offline(ref off)
                     if off.value == value && matches!(off.staleness, Staleness::WithinLease { .. })
-            ));
+            ), "expected Answer::Offline");
         }
 
         // After expiry, serve is None and Unavailable yields a Stale offline answer.
@@ -106,7 +106,7 @@ proptest! {
             stale.answer,
             Answer::Offline(ref off)
                 if off.value == value && matches!(off.staleness, Staleness::Stale { .. })
-        ));
+        ), "expected Answer::Offline");
     }
 
     #[test]
@@ -125,7 +125,7 @@ proptest! {
 
         let _ = front.lookup(&key, t0);
         let miss = front.complete(&key, Fetched::NotFound { ttl_ms }, t0);
-        prop_assert_eq!(miss.answer, Answer::NotFound);
+        prop_assert_eq!(&miss.answer, &Answer::NotFound);
         prop_assert!(is_current(&miss.answer));
 
         let within_offset = offset_ms % ttl_ms;
@@ -203,7 +203,7 @@ proptest! {
         let key = name_key(&raw_name);
         let _ = front.lookup(&key, now);
         let done = front.complete(&key, Fetched::Unavailable, now);
-        prop_assert_eq!(done.answer, Answer::Unknown);
+        prop_assert_eq!(&done.answer, &Answer::Unknown);
         prop_assert!(!is_current(&done.answer));
         prop_assert_eq!(front.bindings(), 0);
         prop_assert_eq!(front.in_flight(), 0);

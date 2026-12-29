@@ -91,8 +91,8 @@ proptest! {
         prop_assert_eq!(total_last, total_full);
 
         let k = (limit as usize).min(rows_full.len());
-        prop_assert_eq!(&rows_first[..], &rows_full[..k]);
-        prop_assert_eq!(&rows_last[..], &rows_full[rows_full.len() - k..]);
+        prop_assert_eq!(format!("{rows_first:?}"), format!("{:?}", &rows_full[..k]));
+        prop_assert_eq!(format!("{rows_last:?}"), format!("{:?}", &rows_full[rows_full.len() - k..]));
     }
 
     #[test]

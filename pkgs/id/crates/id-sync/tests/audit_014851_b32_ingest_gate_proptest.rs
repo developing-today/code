@@ -76,7 +76,7 @@ proptest! {
 
         // Re-submitting the same event_id on any path (even Local) must fail with Replay.
         let replay = gate.admit(replay_path, &env, now);
-        prop_assert_eq!(replay, Err(RejectReason::Replay));
+        prop_assert_eq!(&replay, &Err(RejectReason::Replay));
         prop_assert!(replay.unwrap_err().is_replay());
         prop_assert_eq!(gate.admitted_count(), 1);
     }
@@ -212,11 +212,11 @@ proptest! {
         let res = gate.admit(path, &env, now);
         if issued_at > now.saturating_add(max_future_skew) {
             prop_assert!(!freshness.is_within(issued_at, now));
-            prop_assert_eq!(res, Err(RejectReason::FutureSkew));
+            prop_assert_eq!(&res, &Err(RejectReason::FutureSkew));
             prop_assert!(res.unwrap_err().is_freshness_error());
         } else if now > issued_at.saturating_add(max_age) {
             prop_assert!(!freshness.is_within(issued_at, now));
-            prop_assert_eq!(res, Err(RejectReason::Stale));
+            prop_assert_eq!(&res, &Err(RejectReason::Stale));
             prop_assert!(res.unwrap_err().is_freshness_error());
         } else {
             prop_assert!(freshness.is_within(issued_at, now));
