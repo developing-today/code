@@ -441,7 +441,7 @@
       "workflow": "cf-container-hello-deploy.yml",
       "address": "https://cf-container-hello.developing-today.workers.dev",
       "next": "A debugging aid: taken down once the lab hub's containers start reliably, or listed with the rest.",
-      "lastDeployedCommit": "3aa6dce73f9ed00dbf4da9003f1a37725460999d"
+      "lastDeployedCommit": "af78af53d5fcce0334b496806768a689a818e67a"
     },
     {
       "name": "bedside-and-away-backend",
