@@ -328,9 +328,6 @@ fn uncomputable_diff_and_ladder_transitivity_hold() {
 // already on main; main's items above are untouched. Provenance:
 // run-2026-12-22-aggregate/compare_cc_r11.json + analyze_cc_r11.json.
 
-use id_caps::cap_diff::{compare, covered_by, maximal_classes, message_set, subsumes, uncomputable_diff};
-
-use id_caps::cap_diff::{compare, covered_by, maximal_classes, message_set, subsumes, uncomputable_diff};
 
 #[test]
 fn uncomputable_diff_and_ladder_transitivity_hold_cc11() {

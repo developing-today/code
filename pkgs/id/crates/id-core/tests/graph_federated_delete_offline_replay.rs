@@ -301,6 +301,6 @@ fn off_mode_refuses_all_foreign_deletes_without_mutating_local_state_cc11() {
     )
     .expect_err("Off mode must refuse foreign delete");
     assert_eq!(err, FederatedDeleteRefusal::FederationOff);
-    assert_eq!(local.state(), DeletionState::Live);
+    assert_eq!(local.state(), &DeletionState::Available);
     assert!(local.evidence().is_empty());
 }

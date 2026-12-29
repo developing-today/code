@@ -339,8 +339,8 @@ fn profile_monotonicity_downgrade_floor_and_role_guards_cc11() {
     // Responder with Rich floor rejects Thin-only initiator.
     let thin_cfg = NegotiationConfig::for_profile(WireProfile::Thin);
     let rich_cfg = NegotiationConfig::for_profile(WireProfile::Rich);
-    let mut initiator = ProfileSession::new(SessionRole::Initiator, thin_cfg, false);
-    let mut responder = ProfileSession::new(SessionRole::Responder, rich_cfg, false);
+    let mut initiator = ProfileSession::new(SessionRole::Initiator, thin_cfg, false).unwrap();
+    let mut responder = ProfileSession::new(SessionRole::Responder, rich_cfg, false).unwrap();
     let hello = initiator.start_hello([1u8; 32], Some([2u8; 32]), 100, [7u8; 16]).unwrap();
     assert!(responder.accept_hello_frame(&hello, [2u8; 32], Some([1u8; 32]), 100).is_err());
     assert!(matches!(responder.state(), SessionState::Rejected(_)));
@@ -350,7 +350,8 @@ fn profile_monotonicity_downgrade_floor_and_role_guards_cc11() {
         SessionRole::Responder,
         NegotiationConfig::server_all_profiles(),
         false,
-    );
+    )
+    .unwrap();
     assert!(matches!(
         bad_responder.start_hello([2u8; 32], None, 100, [9u8; 16]),
         Err(NegotiationError::WrongRole)

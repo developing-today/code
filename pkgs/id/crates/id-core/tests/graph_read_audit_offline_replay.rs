@@ -337,8 +337,8 @@ fn audited_source_deduplicates_lookups_and_records_journal_seq_cc11() {
 
     {
         let audited = AuditedSource::new(&store, GRANT_A, HOLDER_A, "host-1", &mut audit);
-        let resp = resolve(&audited, &req);
-        assert_eq!(resp.journal_seq, 42);
+        let resp = resolve(&req, &audited);
+        assert_eq!(resp.as_of_seq, 42);
         // Distinct pairs: (alice, follows), (bob, name), (carol, name).
         assert_eq!(resp.lookups, 3);
     }

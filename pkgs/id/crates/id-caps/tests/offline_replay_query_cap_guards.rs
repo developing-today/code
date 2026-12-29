@@ -156,9 +156,9 @@ fn attenuation_refuses_later_expiry_and_expiry_boundary_is_closed_cc11() {
     assert!(narrowed.is_expired(900));
     assert!(!narrowed.is_expired(899));
 
-    assert!(serve(&narrowed, &snap, &q, 899).is_ok());
+    assert!(serve(&narrowed, &q, &snap, &Profile::INITIAL, 899).is_ok());
     assert_eq!(
-        serve(&narrowed, &snap, &q, 900).expect_err("cap must expire at exact expires_at"),
+        serve(&narrowed, &q, &snap, &Profile::INITIAL, 900).expect_err("cap must expire at exact expires_at"),
         ServeError::Expired
     );
 }
@@ -171,7 +171,7 @@ fn serve_enforces_query_digest_and_per_graph_frontier_pin_cc11() {
     let cap = QueryCap::issue_for_snapshot(graph(7), &q_primary, &snap_v1, 2_000);
 
     assert_eq!(
-        serve(&cap, &snap_v1, &q_other, 1_500)
+        serve(&cap, &q_other, &snap_v1, &Profile::INITIAL, 1_500)
             .expect_err("replaying a cap with a different query must fail"),
         ServeError::DigestMismatch
     );
@@ -180,7 +180,7 @@ fn serve_enforces_query_digest_and_per_graph_frontier_pin_cc11() {
     let snap_unrelated_change =
         Snapshot::new(vec![assertion(7, 1), assertion(8, 2), assertion(8, 3)]);
     assert!(
-        serve(&cap, &snap_unrelated_change, &q_primary, 1_500).is_ok(),
+        serve(&cap, &q_primary, &snap_unrelated_change, &Profile::INITIAL, 1_500).is_ok(),
         "unrelated logical graph mutation must not invalidate per-graph frontier pin"
     );
 
@@ -188,7 +188,7 @@ fn serve_enforces_query_digest_and_per_graph_frontier_pin_cc11() {
     let snap_pinned_change =
         Snapshot::new(vec![assertion(7, 1), assertion(7, 9), assertion(8, 2)]);
     assert_eq!(
-        serve(&cap, &snap_pinned_change, &q_primary, 1_500)
+        serve(&cap, &q_primary, &snap_pinned_change, &Profile::INITIAL, 1_500)
             .expect_err("mutating the pinned logical graph must fail closed"),
         ServeError::FrontierMismatch
     );

@@ -1174,7 +1174,7 @@ fn register_tenant_validation_monotonic_fence_merge_and_unregister_cc11() -> Res
         demand,
         1_500,
     ) {
-        Err(err @ QuotaCapError::DuplicateTenant { ref tenant_id }) if tenant_id == "zeta" => {
+        Err(ref err @ QuotaCapError::DuplicateTenant { ref tenant_id }) if tenant_id == "zeta" => {
             assert_eq!(err.code(), "duplicate_tenant");
         }
         other => return Err(format!("expected DuplicateTenant(zeta), got {other:?}")),
@@ -1219,7 +1219,7 @@ fn register_tenant_validation_monotonic_fence_merge_and_unregister_cc11() -> Res
             .is_tenant_active("alpha", 1_500)
             .map_err(|err| format!("is_tenant_active failed: {err}"))?);
     match sched.is_tenant_active("ghost", 1_500) {
-        Err(err @ QuotaCapError::UnknownTenant { ref tenant_id }) if tenant_id == "ghost" => {
+        Err(ref err @ QuotaCapError::UnknownTenant { ref tenant_id }) if tenant_id == "ghost" => {
             assert_eq!(err.code(), "unknown_tenant");
         }
         other => return Err(format!("expected UnknownTenant(ghost), got {other:?}")),
