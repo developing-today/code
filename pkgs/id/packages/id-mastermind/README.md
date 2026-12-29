@@ -26,4 +26,20 @@ cd pkgs/id/packages/id-mastermind
 roc test tests/package.roc
 ```
 
-The [consumer suite](tests/package.roc) exposes `Consumer`.
+Or from the repository root:
+
+```sh
+roc test pkgs/id/packages/id-mastermind/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Mastermind]` with zero package dependencies.
+- [tests/package.roc](tests/package.roc) imports this package via the `puzzle` alias (`package [Consumer] { puzzle: "../package.roc" }`).
+- [tests/Consumer.roc](tests/Consumer.roc) covers the exported API with 5 `expect` assertions.
+- Companion consumer app: [mastermind](../../apps/mastermind/README.md).
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

@@ -8,7 +8,7 @@ economic correctness, or rate-source identity.
 
 ## Exports
 
-- `Quote`
+- [`Quote`](Quote.roc) (exported by [`package.roc`](package.roc))
   - Types:
     - `Rate := { source : Str, target : Str, numerator : U64, denominator : U64, source_id : Str, issued : U64, expires : U64 }`
     - `Request := { source : Str, target : Str, source_minor : U64, at_second : U64 }`
@@ -29,9 +29,15 @@ economic correctness, or rate-source identity.
 
 ## Testing
 
+From the repository root:
+
 ```sh
-cd pkgs/id/packages/id-currency-quote
-roc test tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-currency-quote/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-currency-quote/package.roc
 ```
 
-The [consumer suite](tests/package.roc) exposes `Consumer`.
+The [test manifest](tests/package.roc) imports [`package.roc`](package.roc) under the `currency` alias and runs [`tests/Consumer.roc`](tests/Consumer.roc) (10 `expect` assertions), complementing 28 inline `expect` assertions in [`Quote.roc`](Quote.roc) (38 total).
+
+## Scheduled CI & Fleet Registry
+
+Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).

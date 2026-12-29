@@ -17,8 +17,7 @@ import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 const crawlerContainer = defineContainer({
   name: "CrawlerContainerV2",
   image: {
-    reference:
-      "registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/lab-ops-hub-crawlercontainer:v5",
+    reference: "registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/lab-ops-hub-crawlercontainer:v5",
   },
   instanceType: "lite",
   maxInstances: 2,
