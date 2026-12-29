@@ -363,7 +363,7 @@ proptest! {
             local: local_op,
             received: received_op,
         };
-        prop_assert_eq!(collision.clone(), collision);
+        prop_assert_eq!(&collision.clone(), &collision);
         let collision_debug = format!("{collision:?}");
         prop_assert!(!collision_debug.is_empty());
 
@@ -375,8 +375,8 @@ proptest! {
             heads,
             collisions: vec![collision],
         };
-        prop_assert_eq!(single.clone(), single);
-        prop_assert_eq!(divergent.clone(), divergent);
-        prop_assert_ne!(single, divergent);
+        prop_assert_eq!(&single.clone(), &single);
+        prop_assert_eq!(&divergent.clone(), &divergent);
+        prop_assert_ne!(&single, &divergent);
     }
 }

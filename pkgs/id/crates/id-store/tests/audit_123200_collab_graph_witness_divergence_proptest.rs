@@ -4,7 +4,7 @@
 
 use p2panda_core::SigningKey;
 use id_store::collab_graph::witness::NoteWitness;
-use id_store::collab_graph::{Descriptor, DocumentLog};
+use id_store::collab_graph::{Descriptor, DocumentLog, Session};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use tempfile::tempdir;
@@ -61,6 +61,82 @@ fn sample_pm(text: &str) -> Value {
     })
 }
 
+/// Seal one fork branch the way production's own fixture does
+/// (tests/collab_divergence.rs `insert`/`seal`): sign and accept a real
+/// session batch carrying the whole-text replace step, then revise the
+/// witness with `Some(batch.through())`. A witness-only revision has
+/// `through: None`, and `verified_divergence`'s branch walk refuses an
+/// empty span as "missing signed step history"
+/// (src/collab_graph/witness/divergence.rs:216).
+fn seal_branch(
+    log: &DocumentLog,
+    signer: &SigningKey,
+    desc: &Descriptor,
+    doc_id: &str,
+    base_head: &str,
+    base_txt: &str,
+    branch_txt: &str,
+    session_name: &str,
+    salt: u64,
+) -> Result<String, String> {
+    let owner_vk = *signer.verifying_key().as_bytes();
+    let session = Session {
+        doc: doc_id.to_owned(),
+        session: session_name.to_owned(),
+        host: hex::encode(owner_vk),
+        initial_head: base_head.to_owned(),
+        initial_version: 0,
+    };
+    let authority = tagged_graph_id(4, salt);
+    let step = json!({
+        "stepType": "replace",
+        "from": 1,
+        "to": 1 + base_txt.len(),
+        "slice": { "content": [{ "type": "text", "text": branch_txt }] }
+    });
+    let frame = rmp_serde::to_vec(&(1_u8, 0_u64, [step.clone()], 7_u8))
+        .map_err(|err| format!("frame: {err}"))?;
+    let signed = log
+        .sign(&session, signer, &authority, &frame)
+        .map_err(|err| format!("sign {session_name}: {err}"))?;
+    let expected = step.clone();
+    let batch = log
+        .accept(
+            &session,
+            &signed,
+            |b| b.authority == authority,
+            move |steps| {
+                if steps == [expected] {
+                    Ok(())
+                } else {
+                    Err(anyhow::anyhow!("step mismatch"))
+                }
+            },
+        )
+        .map_err(|err| format!("accept {session_name}: {err}"))?;
+    let pm = sample_pm(branch_txt);
+    let witness = NoteWitness::revise(
+        signer,
+        desc,
+        vec![base_head.to_owned()],
+        Some(batch.through()),
+        &pm,
+    )
+    .map_err(|err| format!("revise {session_name}: {err}"))?;
+    let saved = log
+        .save_verified(
+            desc,
+            &[base_head.to_owned()],
+            Some(batch.through()),
+            &pm,
+            &witness,
+            owner_vk,
+            |_, _, _| Ok(()),
+        )
+        .map_err(|err| format!("save {session_name}: {err}"))?;
+    Ok(saved.head)
+}
+
 fn create_fork(
     log: &DocumentLog,
     signer: &SigningKey,
@@ -75,8 +151,6 @@ fn create_fork(
     let owner_vk = *signer.verifying_key().as_bytes();
     let template = make_template(salt, mode_idx, classification)?;
     let base_pm = sample_pm(base_txt);
-    let left_pm = sample_pm(left_txt);
-    let right_pm = sample_pm(right_txt);
 
     let (desc, w_base) = NoteWitness::create(signer, &template, &base_pm, nonce)
         .map_err(|err| format!("create: {err}"))?;
@@ -85,35 +159,14 @@ fn create_fork(
         .save_verified(&desc, &[], None, &base_pm, &w_base, owner_vk, |_, _, _| Ok(()))
         .map_err(|err| format!("save base: {err}"))?;
 
-    let w_left = NoteWitness::revise(signer, &desc, vec![s_base.head.clone()], None, &left_pm)
-        .map_err(|err| format!("revise left: {err}"))?;
-    let s_left = log
-        .save_verified(
-            &desc,
-            std::slice::from_ref(&s_base.head),
-            None,
-            &left_pm,
-            &w_left,
-            owner_vk,
-            |_, _, _| Ok(()),
-        )
-        .map_err(|err| format!("save left: {err}"))?;
+    let left_head = seal_branch(
+        log, signer, &desc, &doc_id, &s_base.head, base_txt, left_txt, "audit-left", salt,
+    )?;
+    let right_head = seal_branch(
+        log, signer, &desc, &doc_id, &s_base.head, base_txt, right_txt, "audit-right", salt,
+    )?;
 
-    let w_right = NoteWitness::revise(signer, &desc, vec![s_base.head.clone()], None, &right_pm)
-        .map_err(|err| format!("revise right: {err}"))?;
-    let s_right = log
-        .save_verified(
-            &desc,
-            std::slice::from_ref(&s_base.head),
-            None,
-            &right_pm,
-            &w_right,
-            owner_vk,
-            |_, _, _| Ok(()),
-        )
-        .map_err(|err| format!("save right: {err}"))?;
-
-    Ok((desc, doc_id, s_base.head, s_left.head, s_right.head))
+    Ok((desc, doc_id, s_base.head, left_head, right_head))
 }
 
 proptest! {

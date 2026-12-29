@@ -6,7 +6,8 @@
 //!   exact `snapshot_digest` matching, lossless `read_snapshot` generation
 //!   tagging, and `verify_snapshot` round-trip fidelity.
 //! - Fail-closed `verify_snapshot` guards: `OfflineMissing`, `DigestMismatch`
-//!   under single-byte tampering, and `ProjectionMismatch` on tampered row counts.
+//!   under single-byte tampering, and `ProjectionMismatch` on a tampered projection digest and
+//!   `RowCountMismatch` on tampered row counts.
 //! - `orphan_scan` partition invariants: strict scope/generation filtering,
 //!   exclusion of any content with a `Fresh` location, `AllDeleted` vs.
 //!   `NoFresh` classification, exact `last_seen` (`max(observed_at)`) and
@@ -213,9 +214,20 @@ proptest! {
         let err_tamper = verify_snapshot(&tampered, &linked).unwrap_err();
         assert!(matches!(err_tamper, SnapshotError::DigestMismatch { .. }));
 
-        // Tampered projection row count -> ProjectionMismatch.
+        // Tampered projection row count -> RowCountMismatch:
+        // verify_snapshot checks the count before the full summary
+        // (vfs_snapshot.rs verify_snapshot, projection.rows check).
+        let mut bad_count = linked.clone();
+        bad_count.projection.rows = bad_count.projection.rows.saturating_add(1);
+        let err_count = verify_snapshot(&exported.bytes, &bad_count).unwrap_err();
+        assert!(matches!(
+            err_count,
+            SnapshotError::RowCountMismatch { .. }
+        ));
+
+        // Tampered projection digest -> ProjectionMismatch.
         let mut bad_proj = linked;
-        bad_proj.projection.rows = bad_proj.projection.rows.saturating_add(1);
+        bad_proj.projection.digest = "sha256:tampered".to_owned();
         let err_proj = verify_snapshot(&exported.bytes, &bad_proj).unwrap_err();
         assert!(matches!(err_proj, SnapshotError::ProjectionMismatch { .. }));
     }
@@ -300,9 +312,11 @@ proptest! {
             assert_eq!(got.last_seen, *exp_last);
             assert_eq!(got.location_rows, *exp_count);
             assert_eq!(got.class, *exp_class);
+            // Production tokens are hyphenated
+            // (vfs_snapshot.rs OrphanClass::token).
             let expected_tok = match exp_class {
-                OrphanClass::AllDeleted => "all_deleted",
-                OrphanClass::NoFresh => "no_fresh",
+                OrphanClass::AllDeleted => "all-deleted",
+                OrphanClass::NoFresh => "no-fresh",
             };
             assert_eq!(got.class.token(), expected_tok);
         }

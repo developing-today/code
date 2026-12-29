@@ -244,8 +244,8 @@ proptest! {
             handover_id,
             active_epoch: epoch,
         };
-        prop_assert_eq!(applied.clone(), applied);
-        prop_assert_ne!(applied, already);
+        prop_assert_eq!(&applied.clone(), &applied);
+        prop_assert_ne!(&applied, &already);
 
         let pinned_err = JournalMaintenanceError::PrefixPinned {
             pin_id: pin_id.clone(),

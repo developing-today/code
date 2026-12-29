@@ -80,6 +80,10 @@ proptest! {
         prop_assume!(key_a != key_b);
         let signer_a = SigningKey::from_bytes(&key_a);
         let signer_b = SigningKey::from_bytes(&key_b);
+        // MergeChange::signer is the dalek key, independently matched to
+        // the namespace owner (src/collab_graph/close/merge.rs:15-17;
+        // production's own test collab_divergence.rs:427 does the same).
+        let signer_b_dalek = ed25519_dalek::SigningKey::from_bytes(&key_b);
         let owner_a = *signer_a.verifying_key().as_bytes();
         let owner_b = *signer_b.verifying_key().as_bytes();
         prop_assume!(owner_a != owner_b);
@@ -100,7 +104,7 @@ proptest! {
             build: &build,
         };
         let change = MergeChange {
-            signer: &signer_b,
+            signer: &signer_b_dalek,
             merged_at,
             expected_head: None,
         };
@@ -128,6 +132,7 @@ proptest! {
         merged_at in 0_u64..10_000_000_000,
     ) {
         let signer = SigningKey::from_bytes(&key_bytes);
+        let signer_dalek = ed25519_dalek::SigningKey::from_bytes(&key_bytes);
         let owner_vk = *signer.verifying_key().as_bytes();
         let dir = tempdir().map_err(|err| TestCaseError::fail(format!("tempdir: {err}")))?;
         let log = DocumentLog::open(dir.path().join("merge_no_receipt.redb"))
@@ -151,7 +156,7 @@ proptest! {
             build: &build,
         };
         let change = MergeChange {
-            signer: &signer,
+            signer: &signer_dalek,
             merged_at,
             expected_head: None,
         };
@@ -178,6 +183,7 @@ proptest! {
         build_bytes in any::<[u8; 32]>(),
     ) {
         let signer = SigningKey::from_bytes(&key_bytes);
+        let signer_dalek = ed25519_dalek::SigningKey::from_bytes(&key_bytes);
         let owner_vk = *signer.verifying_key().as_bytes();
         let dir = tempdir().map_err(|err| TestCaseError::fail(format!("tempdir: {err}")))?;
         let log = DocumentLog::open(dir.path().join("merge_tamper_pm.redb"))
@@ -196,7 +202,7 @@ proptest! {
             build: &build,
         };
         let change = MergeChange {
-            signer: &signer,
+            signer: &signer_dalek,
             merged_at: 1_700_000_000_000,
             expected_head: None,
         };
@@ -220,8 +226,9 @@ proptest! {
         merged_at in any::<u64>(),
     ) {
         let signer = SigningKey::from_bytes(&key_bytes);
+        let signer_dalek = ed25519_dalek::SigningKey::from_bytes(&key_bytes);
         let change = MergeChange {
-            signer: &signer,
+            signer: &signer_dalek,
             merged_at,
             expected_head: None,
         };
@@ -242,6 +249,7 @@ proptest! {
         build_bytes in any::<[u8; 32]>(),
     ) {
         let signer = SigningKey::from_bytes(&key_bytes);
+        let signer_dalek = ed25519_dalek::SigningKey::from_bytes(&key_bytes);
         let owner_vk = *signer.verifying_key().as_bytes();
         let dir = tempdir().map_err(|err| TestCaseError::fail(format!("tempdir: {err}")))?;
         let log = DocumentLog::open(dir.path().join("merge_unknown.redb"))
@@ -259,7 +267,7 @@ proptest! {
             build: &build,
         };
         let change = MergeChange {
-            signer: &signer,
+            signer: &signer_dalek,
             merged_at: 1_700_000_000_000,
             expected_head: None,
         };
