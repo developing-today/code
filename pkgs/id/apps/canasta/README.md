@@ -82,6 +82,10 @@ From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/canasta/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/canasta/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/canasta/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/canasta/stdio/main.roc
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app canasta
 nix develop ./pkgs/id --command bash pkgs/id/apps/canasta/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/canasta/stdio/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/canasta/program/build.sh
@@ -120,7 +124,7 @@ node pkgs/id/apps/canasta/test-web.mjs
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities (`wants`)**: `game/Game.roc:748-749` returns `"{}"` (no live host
   subscriptions or requests), matching `purity = "pure"` and `permissions = []`
-  in `app.toml` under the host capability contract in
+  in [`app.toml`](app.toml) (`app.toml:22-23`) under the host capability contract in
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
   (14 inline `expect` checks in `game/Game.roc`).

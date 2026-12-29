@@ -986,7 +986,19 @@ body:has(#game-dialog[open]) {
 [data-midway] #keys.club-keys {
   grid-template-columns: repeat(var(--key-count, 4), minmax(0, 1fr));
 }
-[data-midway="crank-castle"] #keys button:nth-child(n + 4) {
+[data-midway="crank-castle"] #keys.club-keys {
+  display: flex;
+  flex-wrap: wrap;
+}
+[data-midway="crank-castle"] #keys button {
+  flex: 1 0 auto;
+  padding-inline: 4px;
+}
+[data-midway="crank-castle"] #keys button[data-bind] {
+  flex: 1 1 16%;
+  font-size: 0.875rem;
+}
+[data-midway="crank-castle"] #keys button:nth-child(n + 6):nth-child(-n + 10) {
   border-color: #9665b0;
   color: #e7c5ff;
   background: #352341;

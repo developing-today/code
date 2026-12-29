@@ -435,7 +435,12 @@ function sendCommands(list) {
 const drawClub = game?.family ? clubBoard(id,sendKeys) : null;
 const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true, guided = true;
-const pad = game || commandPad(id);
+const dockyardModes = new Map([["solo", "Solo"], ["launch", "Launch"]]);
+const pad = id === "dockyard-dash" ? {
+  ...game,
+  hint: "Solo races the CPU. Launch starts two-player. A uses WASD and X, B uses IJKL and M.",
+  keys: [...game.keys, ...dockyardModes],
+} : game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta, scorebook, cpuTimer, table, checklistLocalization, playerAudio, rhythmView, gridCanvas, touch;
 let player = 1;
@@ -1301,11 +1306,56 @@ keyPad.addEventListener("touchstart", event => {
   if (event.cancelable && event.target.closest("button[data-held]")) event.preventDefault();
 }, {passive:false});
 
+// Read the active seat's allowance from Roc, including after a restore.
+function syncDominoHint(view) {
+  const button = keyPad.querySelector('[data-key="hint"]');
+  if (!button) return;
+  const seat = /Hints left for ([A-D]): (\d+)/.exec(view);
+  button.disabled = !seat || seat[2] === "0" || !view.includes("[hint]");
+  button.textContent = seat ? `Hint −2 (${seat[2]})` : "Hint −2";
+  button.setAttribute("aria-label", seat
+    ? `Hint, costs 2 points, ${seat[2]} left for ${seat[1]}`
+    : "Hint, costs 2 points, unavailable");
+}
+
 // Window Tax advertises V only while its accepted input path is empty.
 // Use the guest hint so rejected moves and restored games agree with keyboard input.
 function syncWindowTaxLevel(view) {
   const level = keyPad.querySelector('[data-key="v"]');
   if (level) level.disabled = !view.includes("V level before play");
+}
+
+function syncDockyardControls(view) {
+  // Follow the guest after a reset, rematch or restored race.
+  const choosing = view.includes("[solo]");
+  const twoPlayers = view.includes("[b-left]");
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    if (key === "reset") continue;
+    button.hidden = dockyardModes.has(key) ? !choosing
+      : choosing || (!twoPlayers && "ijklm".includes(key));
+  }
+}
+
+const castleActions = {
+  hint:"Hint −50", tick:"Tick", pause:"Pause", resume:"Resume", undo:"Undo",
+  solo:"Solo", classic:"Classic", clockwork:"Clockwork", master:"Master",
+};
+
+// The guest lists available commands on each paint, including spent limits.
+function syncCastleControls(view) {
+  const rows = view.split("\n").filter(line => line.includes("Buttons:")).join("");
+  const solo = view.includes("BLUE: CPU");
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    if (key === "reset") continue;
+    if (key.length === 1) {
+      button.hidden = !rows.includes("[left]") || (solo && "jklmi".includes(key));
+    } else {
+      button.hidden = !rows.includes(`[${key}]`);
+      if (key === "solo") button.textContent = solo ? "Two players" : "Solo";
+    }
+  }
 }
 
 // Re-parse the actions the game declares in its own text on every paint
@@ -1341,6 +1391,18 @@ function canRepeatInput() {
     !playControlsHidden(document.body) && document.body.dataset.state === "ready";
 }
 
+function syncDriftControls() {
+  $("step").hidden = true;
+  const tickButton = $("keys").querySelector('[data-key="tick"]');
+  if (tickButton) tickButton.hidden = !paused || !intervals.length;
+  const hint = $("keys").querySelector('[data-key="hint"]');
+  if (hint) {
+    const used = app.records().hints;
+    hint.textContent = `Hint ${used}/3 used, −25 pts`;
+    hint.disabled = used >= 3 || !intervals.length;
+  }
+}
+
 function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
@@ -1373,6 +1435,7 @@ function controls(kind) {
   const deck = defaultDeck({ adapted, kind, utility: isDedicatedUtility || shouldHideCommandLine(id), text: viewText });
   const deckLabels = new Map((deck?.keys ?? []).map(({key,label,name,group})=>[key,{label,name,group}]));
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : deck ? deck.keys.map(({key})=>key) : kind === "screen" ? screenKeys : [];
+  if (id === "crank-castle") keys.push(...Object.keys(castleActions));
   const needsResetButton = Boolean(game) && !keys.includes("reset") && !keys.includes("restart");
   const allKeys = needsResetButton ? [...keys, "reset"] : keys;
   if (id==="abyss-ledger") {
@@ -1469,7 +1532,7 @@ function controls(kind) {
     const isAddedReset = needsResetButton && i === allKeys.length - 1;
     const b = document.createElement("button");
     b.dataset.key = key;
-    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || deckLabels.get(key)?.label || controlLabels[key] || key);
+    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i]?.[1] || (id === "crank-castle" && castleActions[key]) || touchLabels[id]?.[i] || deckLabels.get(key)?.label || controlLabels[key] || key);
     if (deckLabels.has(key)) {
       b.setAttribute("aria-label", deckLabels.get(key).name);
       b.classList.add("default-deck-key");
@@ -1479,7 +1542,7 @@ function controls(kind) {
     if (id === "connect-four" && !isAddedReset && /^[0-6]$/.test(key)) {
       b.setAttribute("aria-label", "Column " + (Number(key) + 1));
     }
-    if (game?.family && !isAddedReset) b.dataset.bind=key.toUpperCase();
+    if (game?.family && !isAddedReset && !(id === "crown-crossing" && key === "help") && !(id === "crank-castle" && Object.hasOwn(castleActions,key))) b.dataset.bind=key.toUpperCase();
     const shortcut = key === " " ? "Space" : key;
     if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
@@ -1557,6 +1620,7 @@ function controls(kind) {
   }));
   }
   $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
+  if (id === "dockyard-dash") syncDockyardControls(viewText);
   pilot?.mount();
   quakeTerminal?.destroy(); quakeTerminal = undefined;
   document.body.classList.toggle("deck-top", deckPosition(localStorage.getItem(DECK_POSITION_KEY)) === "top");
@@ -1709,6 +1773,8 @@ function controls(kind) {
     $("keys").after(modeBar);
   }
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
+  if (id==="domino-docks") syncDominoHint(app.view());
+  if (id==="drift-salvage") syncDriftControls();
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
   if (id==="pacifism") {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
@@ -2034,7 +2100,9 @@ function input(text,repeating=false,computerSeat) {
     }
     join();
     if (game) {
-      const key = id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
+      const key = id === "dockyard-dash" && dockyardModes.has(text) ? text
+        : id === "crank-castle" && Object.hasOwn(castleActions,text) ? text
+        : id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
         ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
             ? text : id==="cave-copter" && (text==="thrust-on" || text==="thrust-off") ? text : gameKey(text);
@@ -2142,6 +2210,7 @@ function syncClocks() {
   if (id === "loomdeep" && !intervals.length) paused = false;
   const gameOver = (id === "pacifism" || id === "asteroids") && document.body.hasAttribute("data-flight-over");
   $("pause").hidden = $("step").hidden = intervals.length === 0;
+  if (id === "drift-salvage") syncDriftControls();
   $("pause").disabled = gameOver;
   $("step").disabled = gameOver;
   $("pause").textContent = gameOver ? "Game over" : paused ? (awaitingStart?"Start":"Resume") : "Pause";
@@ -2581,6 +2650,9 @@ function paint(preserve = false, steering = false) {
   }
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
+  if (id === "dockyard-dash") syncDockyardControls(view);
+  if (id === "crank-castle") syncCastleControls(view);
+  if (id==="domino-docks") syncDominoHint(view);
   syncDeclaredDeck(view);
   quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());

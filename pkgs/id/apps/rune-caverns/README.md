@@ -116,6 +116,10 @@ passively in `records` JSON rather than requested via `wants`) and contains
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/rune-caverns/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/rune-caverns/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/rune-caverns/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/rune-caverns/stdio/main.roc
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app rune-caverns
 nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/stdio/build.sh
@@ -125,8 +129,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/stdio/build.sh
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`Game.program` at `game/Game.roc:27-37`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  ([capability protocol](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
   (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
@@ -141,6 +146,11 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/stdio/build.sh
 - **Wants & capability parity**: `game/Game.roc:809-810` returns `wants = |_m| "{}"`
   (zero runtime host subscriptions or capability requests per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
-  while `app.toml` declares `purity = "pure"` alongside
-  `permissions = ["graph", "graph.read"]` (`Game.program` at `game/Game.roc:27`,
-  63 inline `expect` checks).
+  while `app.toml:22-23` declares `purity = "pure"` alongside
+  `permissions = ["graph", "graph.read"]` (`Game.program` at `game/Game.roc:27-37`,
+  63 inline `expect` checks; see [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
+
+## Scheduled CI coverage
+
+Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+and checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).

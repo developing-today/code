@@ -505,7 +505,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
             after = { ..model, cap: RocCap.done(model.cap, id) }
             if answered == "time.now" {
                 now = match RocJson.get(event, "value") {
-                    Ok(value) => json_u64_or(value, "now", 0)
+                    Ok(value) => RocJson.get_digits_u64_or(value, "now", 18, 0)
                     Err(_) => 0
                 }
                 if ok and now > 0 {
@@ -684,13 +684,13 @@ timer_from_json = |doc| {
     pomo = RocJson.get_bool_or(doc, "pomo", Bool.False)
     state = RocJson.get_string_or(doc, "state", "")
     phase = RocJson.get_string_or(doc, "phase", "")
-    length = json_u64_or(doc, "length", 0)
+    length = RocJson.get_digits_u64_or(doc, "length", 18, 0)
     settings = {
         ok: Bool.True,
-        work: json_u64_or(doc, "work", 0),
-        short: json_u64_or(doc, "short", 0),
-        long: json_u64_or(doc, "long", 0),
-        every: json_u64_or(doc, "every", 0),
+        work: RocJson.get_digits_u64_or(doc, "work", 18, 0),
+        short: RocJson.get_digits_u64_or(doc, "short", 18, 0),
+        long: RocJson.get_digits_u64_or(doc, "long", 18, 0),
+        every: RocJson.get_digits_u64_or(doc, "every", 18, 0),
     }
     good_name = if pomo { name == pomodoro_name } else { valid_name(name) and name != pomodoro_name }
     good_pomo = !pomo or (List.any(["work", "short", "long"], |p| p == phase) and in_range(settings.work, 1, 240) and in_range(settings.short, 1, 240) and in_range(settings.long, 1, 240) and in_range(settings.every, 1, 12))
@@ -701,7 +701,7 @@ timer_from_json = |doc| {
                 name: name,
                 pomo: pomo,
                 phase: if pomo { phase } else { "" },
-                round: if pomo { RocNum.max_u64(json_u64_or(doc, "round", 1), 1) } else { 0 },
+                round: if pomo { RocNum.max_u64(RocJson.get_digits_u64_or(doc, "round", 18, 1), 1) } else { 0 },
                 work: if pomo { settings.work } else { 0 },
                 short: if pomo { settings.short } else { 0 },
                 long: if pomo { settings.long } else { 0 },
@@ -709,8 +709,8 @@ timer_from_json = |doc| {
                 length: length,
                 state: state,
                 # A completed timer retains its deadline for a lossless snapshot.
-                ends_at: if state == "paused" { 0 } else { json_u64_or(doc, "ends_at", 0) },
-                remaining: if state == "paused" { RocNum.min_u64(json_u64_or(doc, "remaining", 0), length) } else { 0 },
+                ends_at: if state == "paused" { 0 } else { RocJson.get_digits_u64_or(doc, "ends_at", 18, 0) },
+                remaining: if state == "paused" { RocNum.min_u64(RocJson.get_digits_u64_or(doc, "remaining", 18, 0), length) } else { 0 },
             },
         ]
     } else {
@@ -732,7 +732,7 @@ sched_from_json = |doc| {
     req = RocJson.get_string_or(doc, "req", "")
     name = RocJson.get_string_or(doc, "name", "")
     if Str.starts_with(sid, "timer-") and Str.count_utf8_bytes(sid) <= 26 and Str.starts_with(req, "r") and valid_name(name) {
-        [{ sid: sid, req: req, name: name, at: json_u64_or(doc, "at", 0) }]
+        [{ sid: sid, req: req, name: name, at: RocJson.get_digits_u64_or(doc, "at", 18, 0) }]
     } else {
         []
     }
@@ -772,7 +772,7 @@ restore = |raw| match RocJson.decode(raw) {
     Ok(obj) => {
         version = RocJson.get_string_or(obj, "v", "")
         manual = version == "TMR1-manual"
-        ms = json_u64_or(obj, "now_ms", 0)
+        ms = RocJson.get_digits_u64_or(obj, "now_ms", 18, 0)
         if (version != "TMR1" and !manual) or (manual and ms == 0) {
             init(0)
         } else {
@@ -783,16 +783,16 @@ restore = |raw| match RocJson.decode(raw) {
                 timers: timers,
                 # A manual save cannot introduce host work, even if edited.
                 scheduled: if manual { [] } else { scheduled },
-                cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), if manual { [] } else { RocJson.get_array_or(obj, "requests", []) }),
+                cap: RocCap.from_pending(RocJson.get_digits_u64_or(obj, "counter", 18, 0), if manual { [] } else { RocJson.get_array_or(obj, "requests", []) }),
                 manual: manual,
                 has_now: manual or RocJson.get_bool_or(obj, "has_now", Bool.False),
                 now_ms: ms,
-                next_sid: RocNum.max_u64(json_u64_or(obj, "next_sid", 1), 1),
+                next_sid: RocNum.max_u64(RocJson.get_digits_u64_or(obj, "next_sid", 18, 1), 1),
                 awaiting: if manual { [] } else { awaiting },
                 rings: List.take_last(json_strings(obj, "rings"), max_rings),
-                fired: json_u64_or(obj, "fired", 0),
-                refused: json_u64_or(obj, "refused", 0),
-                steps: json_u64_or(obj, "steps", 0),
+                fired: RocJson.get_digits_u64_or(obj, "fired", 18, 0),
+                refused: RocJson.get_digits_u64_or(obj, "refused", 18, 0),
+                steps: RocJson.get_digits_u64_or(obj, "steps", 18, 0),
                 last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY timers")),
             }
         }
@@ -903,15 +903,6 @@ parse_wide_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_wide_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 # --- Tests -----------------------------------------------------------------

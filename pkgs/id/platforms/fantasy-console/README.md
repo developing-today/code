@@ -11,8 +11,11 @@ classified separately from ID/Roc app execution platforms under
 > **Important taxonomy boundary (#32083):** None of the 23 declarations in
 > this directory (backing all 25 registered cartridge systems) is an
 > **ID/Roc app execution platform**. Ordinary ID/Roc catalog apps compile
-> to ~8.4 MiB Plaza ABI v1 WebAssembly and run on actual ID/Roc app
-> platforms (`roc-world`, `roc-web-wasm`, `roc-html`, `roc-stdio`,
+> to ~8.4 MiB [Plaza ABI v1](../../examples/roc-world/ABI.md) WebAssembly and run on actual ID/Roc app
+> platforms ([`roc-world`](../../examples/roc-world/platform.roc) /
+> [`platform-pure.roc`](../../examples/roc-world/platform-pure.roc),
+> [`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md), `roc-html`,
+> [`roc-stdio`](../../examples/roc-stdio/README.md),
 > `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`). Every declaration
 > here carries `kind = "cartridge-machine"` and `roc_app_platform = false`
 > and runs its own supported cartridge, story, or ROM format.
@@ -28,9 +31,9 @@ classified separately from ID/Roc app execution platforms under
    exclusion reasons. Promotion is gated **solely** through
    [#21467](https://github.com/developing-today/code/issues/21467)
    (`id-platform-conformance`:
-   `pkgs/id/crates/id-caps/src/conformance_kit.rs`,
-   `pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs`, and
-   `scripts/platform_conformance_shortfall.py`). No cartridge machine is
+   [`conformance_kit.rs`](../../crates/id-caps/src/conformance_kit.rs),
+   [`platform_conformance_kit.rs`](../../crates/id-caps/tests/platform_conformance_kit.rs), and
+   [`platform_conformance_shortfall.py`](../../../../scripts/platform_conformance_shortfall.py)). No cartridge machine is
    auto-promoted without passing that gate.
 2. **`cartridge-machine` (`roc_app_platform = false`) — Cartridge machine
    profile / fixed-capability VM runtime:** Describes one fixed machine's
@@ -42,8 +45,8 @@ classified separately from ID/Roc app execution platforms under
    compatibility separately from upstream proper names.
 
 _Cross-layer mapping:_ TOML `kind = "roc-app-platform"` corresponds to JS
-`runtimeKind = "id-roc-platform"` in `pkgs/id-explorer/platforms/system-registry.mjs`
-and `pkgs/id-explorer/platforms/vm-abi-v1.md` (`"cartridge-machine"` and
+`runtimeKind = "id-roc-platform"` in [`pkgs/id-explorer/platforms/system-registry.mjs`](../../../id-explorer/platforms/system-registry.mjs)
+and [`pkgs/id-explorer/platforms/vm-abi-v1.md`](../../../id-explorer/platforms/vm-abi-v1.md) (`"cartridge-machine"` and
 `"fixture-subset"` use identical names in both layers).
 
 ## Declaration format

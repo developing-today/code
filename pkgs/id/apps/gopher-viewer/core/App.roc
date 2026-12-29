@@ -1044,7 +1044,7 @@ restore = |raw| {
                         raw_payload: raw_payload,
                         items: [],
                         doc_lines: lines,
-                        history: json_str_list_or(obj, "history"),
+                        history: RocJson.get_strings(obj, "history"),
                         last_query: RocJson.get_string_or(obj, "last_query", ""),
                         degraded_count: 0,
                         steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
@@ -1060,7 +1060,7 @@ restore = |raw| {
                         raw_payload: raw_payload,
                         items: parsed.items,
                         doc_lines: [],
-                        history: json_str_list_or(obj, "history"),
+                        history: RocJson.get_strings(obj, "history"),
                         last_query: RocJson.get_string_or(obj, "last_query", ""),
                         degraded_count: parsed.degraded_count,
                         steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
@@ -1170,18 +1170,6 @@ trim_end_idx = |bytes, end| {
         b = RocText.byte_at(bytes, end - 1)
         if b == 32 or b == 9 or b == 10 or b == 13 { trim_end_idx(bytes, end - 1) } else { end }
     }
-}
-
-json_str_list_or : RocJson, Str -> List(Str)
-json_str_list_or = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => List.fold(items, [], |acc, it| match RocJson.as_string(it) {
-            Ok(s) => List.append(acc, s)
-            Err(_) => acc
-        })
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 ## Bytes as text; a reply that is not UTF-8 shows `?` for each

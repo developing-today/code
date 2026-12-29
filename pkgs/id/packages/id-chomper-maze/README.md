@@ -23,6 +23,8 @@ would put the player in danger can still be legal.
 
 ## Public API (`Maze`)
 
+Exported by [`package.roc`](package.roc) (`package [Maze] {}`) from [`Maze.roc`](Maze.roc):
+
 - **Types**: `Direction` (`North`, `East`, `South`, `West`, `Wait`), `Status`
   (`Playing`, `Won`, `Lost`), `State` (`tiles`, `player`, `ghost`, `spawn`,
   `power`, `points`, `status`), and `Failure` (`BadLayout`, `BadState`,
@@ -43,7 +45,7 @@ Run with the repository-pinned Roc compiler:
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-chomper-maze/tests/package.roc
 ```
 
-The [consumer test manifest](tests/package.roc) exposes `Consumer`.
+The [package manifest](package.roc) has 0 inline `expect` checks, and the [consumer test manifest](tests/package.roc) (`chomper: "../package.roc"`) exposes [`tests/Consumer.roc`](tests/Consumer.roc) (14 `expect`s).
 
 ## Scheduled CI & Fleet Registry
 

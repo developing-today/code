@@ -134,3 +134,4 @@ ramp, a lane bonus, a bumper, the flippers, multiball, whole bot games won
 and lost button-only, the weak-plunge return, tilt and grades, escalation,
 snapshots (current, forged and legacy) and input. `test-web.mjs` runs the
 web build against an independent fixed-point model, renderer and bot.
+- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 27 `expect` checks in `game/Game.roc`

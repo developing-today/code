@@ -331,10 +331,10 @@ git -C /tmp/rehost-drill rev-parse HEAD
 
 The publish is verified in-band: the pack is read back from R2 and
 SHA-256-compared, then refs.json is uploaded last and byte-compared;
-a failed publish leaves the previous generation serving. The
-freshness probe (§12) stamps this copy only when the live
-advertisement's HEAD equals the local mirror HEAD for every fleet
-repo.
+a failed publish leaves the previous generation serving. The hosted
+four-leg freshness probe (§12, `hosted_freshness.py`) checks this copy
+by comparing the live advertisement's HEAD at `git.security.cab` against
+each source repo's GitHub default-branch head within the leg's SLO.
 
 ## 14. Scheduled timers and hosted workflows
 
@@ -352,8 +352,8 @@ All `github-backup` laptop user systemd timers (`infra/github-backup/systemd/*.t
 | `github-backup-reconcile.timer`              | laptop user systemd | `OnCalendar=weekly`, `RandomizedDelaySec=2h`, `Persistent=true`          | Weekly estate plan & clone reconciliation                                                                                       |
 | `github-backup-hosted-publisher.yml`         | GitHub Actions      | `17 4 * * *` (daily 04:17 UTC) + `workflow_dispatch`                     | Hosted mirror/Drive/rehost publish & live clone verification (`#15000`; Drive only for cold bundles)                            |
 | `github-backup-tests.yml`                    | GitHub Actions      | `47 4 * * *` (daily 04:47 UTC) + `workflow_dispatch`                     | Nightly `infra/github-backup` regression tests (`#17379`)                                                                       |
-| `github-backup-hosted-freshness.yml`         | GitHub Actions      | `17 5 * * *` (daily 05:17 UTC) + `workflow_dispatch`                     | Hosted five-leg freshness probe & R2 heartbeat (`#15001`)                                                                       |
-| `github-backup-hosted-watchdog.yml`          | GitHub Actions      | `23 */6 * * *` (every 6h :23 UTC) + `workflow_dispatch`                  | Missed-run watchdog over the hosted freshness R2 heartbeat (`#15001`)                                                           |
+| `github-backup-hosted-freshness.yml`         | GitHub Actions      | `17 5 * * *` (daily 05:17 UTC) + `workflow_dispatch`                     | Hosted four-leg freshness probe & private Drive heartbeat (`#15001`)                                                            |
+| `github-backup-hosted-watchdog.yml`          | GitHub Actions      | `23 */6 * * *` (every 6h :23 UTC) + `workflow_dispatch`                  | Missed-run watchdog over the hosted freshness private Drive heartbeat (temporary read-only `--r2-fallback`, `#15001`)           |
 | `github-backup-archive-developing-today.yml` | GitHub Actions      | `47 5 * * 1` (weekly Mon 05:47 UTC) + `workflow_dispatch`                | Archive caller for owner developing-today (fleet reusable workflow); cron owned by the manager — MANAGED SCHEDULE banners (§15) |
 | `github-backup-manager.yml`                  | GitHub Actions      | `23 7 * * 1` (weekly Mon 07:23 UTC) + `workflow_dispatch`                | Manager weekly check: green-run verdict per enabled owner, posted to the standing tracking issue (§15)                          |
 

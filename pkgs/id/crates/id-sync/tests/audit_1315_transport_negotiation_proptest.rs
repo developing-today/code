@@ -81,11 +81,23 @@ proptest! {
         let mut memory = PeerMemory::new();
         memory.remember_success("peer-a", &chosen, t0);
 
-        // Within [t0, t0 + memory_ttl_ms], fresh_success returns chosen alone.
+        // A fresh remembered choice is preferred only if the current policy
+        // still allows it. A removed transport never overrides that policy.
         let within_offset = dt_within % (policy.memory_ttl_ms.saturating_add(1));
         let t_fresh = t0.saturating_add(within_offset);
-        prop_assert_eq!(memory.fresh_success("peer-a", &policy, t_fresh), Some(chosen.as_str()));
-        prop_assert_eq!(memory.plan("peer-a", &policy, t_fresh), vec![chosen.clone()]);
+        let allowed = policy.order.contains(&chosen);
+        for now in [t_fresh, t0.saturating_add(policy.memory_ttl_ms)] {
+            prop_assert_eq!(
+                memory.fresh_success("peer-a", &policy, now),
+                allowed.then_some(chosen.as_str())
+            );
+            let expected = if allowed {
+                vec![chosen.clone()]
+            } else {
+                dedup_order(&policy.order)
+            };
+            prop_assert_eq!(memory.plan("peer-a", &policy, now), expected);
+        }
 
         // Strictly past t0 + memory_ttl_ms, remembered success expires and falls back to deduped order.
         let t_stale = t0.saturating_add(policy.memory_ttl_ms).saturating_add(1);
@@ -159,7 +171,12 @@ proptest! {
 
         let mut neg = Negotiation::start("peer-d", &policy, &memory, start_time);
         prop_assert_eq!(neg.state(), &NegotiationState::Probing);
-        prop_assert_eq!(neg.plan(), &[remembered.clone()]);
+        let expected_plan = if policy.order.contains(&remembered) {
+            vec![remembered.clone()]
+        } else {
+            dedup_order(&policy.order)
+        };
+        prop_assert_eq!(neg.plan(), expected_plan.as_slice());
 
         let budget_end = start_time.saturating_add(policy.total_budget_ms);
         let mut now = start_time;
@@ -169,6 +186,7 @@ proptest! {
             prop_assert!(probe.deadline <= budget_end);
             prop_assert!(probe.deadline <= now.saturating_add(policy.probe_deadline_ms));
             prop_assert!(neg.probes() <= policy.max_probes);
+            prop_assert!(policy.order.contains(&probe.transport));
             prop_assert!(seen_transports.insert(probe.transport.clone()));
 
             now = now.saturating_add(step_ms);
@@ -177,7 +195,7 @@ proptest! {
 
         prop_assert_eq!(neg.state(), &NegotiationState::Exhausted);
         prop_assert!(neg.probes() <= policy.max_probes);
-        // Remembered transport was forgotten on failure.
+        // An allowed remembered transport failed; a disallowed one is never returned.
         prop_assert_eq!(memory.fresh_success("peer-d", &policy, now), None);
     }
 }

@@ -1164,43 +1164,35 @@
                   touch "$out"
                 '';
 
-              # Playwright E2E tests (requires building the binary + browser binaries)
+              # Playwright E2E tests — reuse prebuilt id-web-unchecked and
+              # signedWorldFixture instead of compiling both from scratch.
               test-e2e = pkgs.stdenv.mkDerivation {
                 name = "id-test-e2e";
                 src = ./.;
-                inherit buildInputs;
                 nativeBuildInputs = [
                   rustToolchain
-                  pkgs.pkg-config
-                  pkgs.cmake
                   pkgs.bun
-                  pkgs.rustPlatform.cargoSetupHook
                   # TODO: Switch back to `bunx playwright test` once Bun supports Playwright's
                   # ESM config loader (.esm.preflight virtual imports). Bun's runtime doesn't handle
                   # the Node.js-specific ESM hooks that Playwright uses for TypeScript config loading.
                   # Tracking: https://github.com/oven-sh/bun/pull/28610
                   pkgs.nodejs
                 ];
-                inherit cargoDeps;
-                inherit (opensslEnv) OPENSSL_DIR;
-                inherit (opensslEnv) OPENSSL_LIB_DIR;
-                inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
-                inherit (opensslEnv) PKG_CONFIG_PATH;
-                dontUseCmakeConfigure = true;
 
                 buildPhase = ''
                   export HOME=$(mktemp -d)
-                  export CARGO_HOME=$HOME/.cargo
 
                   ${stageWebDist}
 
-                  # Build the binary with web feature
-                  cargo build --features web
+                  # Reuse the prebuilt web-enabled binary (matches playwright.config.ts).
+                  mkdir -p target/debug
+                  cp "${self.packages.${system}.id-web-unchecked}/bin/id" target/debug/id
+                  chmod +x target/debug/id
                   # Pure test-only fixture CLI contract, independent of browser availability.
                   rustc --edition 2024 --test crates/id-web/examples/support/signed_world_args.rs -o "$TMPDIR/signed-world-args-tests"
                   "$TMPDIR/signed-world-args-tests"
-                  cargo build --locked -p id-web --example signed_world_e2e
-                  export ID_SIGNED_WORLD_E2E_BIN="$(realpath "''${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/signed_world_e2e")"
+                  # Reuse the prebuilt signed_world_e2e fixture binary.
+                  export ID_SIGNED_WORLD_E2E_BIN="${signedWorldFixture}/bin/signed_world_e2e"
                   test -x "$ID_SIGNED_WORLD_E2E_BIN"
 
                   # Install e2e deps from pre-fetched cache (separate from web deps)
@@ -1440,13 +1432,26 @@
                 signed-world-services-contract =
                   assert (import ./nix/tests/signed-world-services-contract.nix).success;
                   pkgs.runCommand "id-signed-world-services-contract" { } "touch $out";
-                nixos-playwright-e2e = pkgs.testers.runNixOSTest (
+                nixos-playwright-e2e-chromium = pkgs.testers.runNixOSTest (
                   import ./nix/tests/playwright-e2e-test.nix {
                     idPackage = idWebNoCheck;
                     inherit e2eTestRunner signedWorldFixture;
                     playwrightBrowsers = pkgs.playwright-driver.browsers;
+                    browser = "chromium";
                   }
                 );
+                nixos-playwright-e2e-firefox = pkgs.testers.runNixOSTest (
+                  import ./nix/tests/playwright-e2e-test.nix {
+                    idPackage = idWebNoCheck;
+                    inherit e2eTestRunner signedWorldFixture;
+                    playwrightBrowsers = pkgs.playwright-driver.browsers;
+                    browser = "firefox";
+                  }
+                );
+                nixos-playwright-e2e = mkCheckAggregate "id-nixos-playwright-e2e" [
+                  "nixos-playwright-e2e-chromium"
+                  "nixos-playwright-e2e-firefox"
+                ];
                 nixos-integration = pkgs.testers.runNixOSTest (
                   import ./nix/tests/integration-test.nix {
                     idPackage = idWebNoCheck;

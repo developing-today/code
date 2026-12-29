@@ -59,8 +59,16 @@ unit count is refused; an insufficient budget returns zero packs.
 
 ## Manifest and consumer tests
 
-The [package manifest](package.roc) exposes `UnitPrice` and depends only on [`id-foundation`](../id-foundation/README.md). The [test manifest](tests/package.roc) runs the compiled [external consumer](tests/Consumer.roc) (15 `expect` assertions):
+The [package manifest](package.roc) exposes [`UnitPrice`](UnitPrice.roc) and depends only on [`id-foundation`](../id-foundation/README.md). The [test manifest](tests/package.roc) runs the compiled [external consumer](tests/Consumer.roc) (15 `expect` assertions; 0 inline `expect` assertions in [`UnitPrice.roc`](UnitPrice.roc), 15 total):
 
 ```sh
+roc test pkgs/id/packages/id-finance/package.roc
 roc test pkgs/id/packages/id-finance/tests/package.roc
 ```
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)

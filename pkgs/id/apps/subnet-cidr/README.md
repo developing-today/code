@@ -23,11 +23,23 @@ A /31 has two usable addresses and no broadcast, as RFC 3021 allows on point-to-
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/subnet-cidr/app.toml` (`id = "subnet-cidr"`, `name = "Subnet Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`)
-- **Program & web interface:** `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/subnet-cidr"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/subnet-cidr-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (56 `expect` checks via `roc test pkgs/id/apps/subnet-cidr/core/main.roc`)
+- **Manifest:** [`app.toml`](app.toml) (`id = "subnet-cidr"`, `name = "Subnet Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `topics = ["networking", "dev"]`, `tags = ["ipv4", "ipv6", "cidr", "subnets"]`)
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/subnet-cidr"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/subnet-cidr-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`app.toml:24-25`; `core/App.roc:66-67` defines `wants = |_model| "{}"`; 56 inline `expect` checks in `core/App.roc`)
+- **Build & test:** From the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/subnet-cidr/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/subnet-cidr/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/subnet-cidr/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/subnet-cidr/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/subnet-cidr/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/subnet-cidr/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/subnet-cidr/stdio/build.sh
+node pkgs/id/apps/subnet-cidr/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app subnet-cidr
+```
 
 ## Arcade pass (2026-12-24, lane TE)
 
@@ -66,12 +78,15 @@ are additive and omitted at their defaults.
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
-- **Platform bindings**:
-  - `program/main.roc` — binds `App.program` to the `roc-world` platform.
-  - `web/main.roc` — binds `App.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/subnet-cidr-web.wasm"`).
-  - `stdio/main.roc` — binds `App.stdio_program` to the `roc-stdio` platform.
-- **Manifest & capability parity (`app.toml` vs `core/App.roc`)**:
-  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
-  - `purity = "pure"`, `permissions = []`.
-  - `wants` (`core/App.roc:66-67`) returns `"{}"` unconditionally (`wants = |_model| "{}"`, wrapped via `Panel.keep_status`; verified by `expect wants(init(0)) == "{}"` at line 1489), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+- **World (`program/main.roc`):** binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`App.program`, `core/App.roc:23-33`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`):** binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`App.program`, `core/App.roc:23-33`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`wasm_bundle = "web/subnet-cidr-web.wasm"`).
+- **Stdio (`stdio/main.roc`):** binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`App.stdio_program`, `core/App.roc:35-44`) targeting the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol)):** [`core/App.roc`](core/App.roc) (lines 66–67) implements `wants = |_model| "{}"` (wrapped via `Panel.keep_status`; verified by `expect wants(init(0)) == "{}"` at line 1489), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (lines 24–25).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

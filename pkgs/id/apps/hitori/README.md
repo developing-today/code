@@ -145,3 +145,7 @@ Declared in `app.toml`:
   matching `app.toml` (`purity = "pure"`, `permissions = []`; `Game.program` at
   `game/Game.roc:47-57`, `Game.stdio_program` at `game/Game.roc:58-63`, 33 inline
   `expect` checks).
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

@@ -23,6 +23,8 @@ terminal host lives in
 
 ## Public API (`Bastion`)
 
+Exported by [`package.roc`](package.roc) (`package [Bastion] {}`) from [`Bastion.roc`](Bastion.roc):
+
 - **Types**:
   - `Mission` — `[Canal, Relay, Tidegate]`.
   - `Direction` — `[North, East, South, West]`.
@@ -72,7 +74,7 @@ Run with the repository-pinned Roc compiler:
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-bastion-turn/tests/package.roc
 ```
 
-The [consumer test manifest](tests/package.roc) exposes `Consumer`.
+The [package manifest](package.roc) has 0 inline `expect` checks, and the [consumer test manifest](tests/package.roc) (`game: "../package.roc"`) exposes [`tests/Consumer.roc`](tests/Consumer.roc) (17 `expect`s).
 
 ## Scheduled CI & Fleet Registry
 

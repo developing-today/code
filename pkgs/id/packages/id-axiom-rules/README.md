@@ -37,10 +37,12 @@ so breaking a word rule immediately removes its effect. Object movement lives in
 The package test harness lives in [`tests/package.roc`](tests/package.roc)
 (`package [Consumer] { axiom: "../package.roc" }`) with 17 `expect` cases in
 [`tests/Consumer.roc`](tests/Consumer.roc) covering `WordRules.scan`,
-`Arena.enabled`, `Arena.won`, `Motion.step`, and `WordBoard.shift`.
+`Arena.enabled`, `Arena.won`, `Motion.step`, and `WordBoard.shift` (the library
+modules in [`package.roc`](package.roc) carry 0 inline `expect` assertions).
 
 ```sh
-roc test pkgs/id/packages/id-axiom-rules/tests/Consumer.roc
+roc test pkgs/id/packages/id-axiom-rules/package.roc
+roc test pkgs/id/packages/id-axiom-rules/tests/package.roc
 ```
 
 ## Scheduled CI coverage

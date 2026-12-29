@@ -89,6 +89,28 @@ artifact label before asking the compiler for its version. It does not execute
 or validate the Wasm beyond checking its header and digest. Use a private parent
 directory you control for the output bundle.
 
+## Host ABI & Platform Contracts
+
+- **Target Wasm32 platforms:** `scripts/roc_wasm_provenance.py build` compiles
+  `.roc` entrypoints with `--target=wasm32` for guests targeting
+  [`examples/roc-world/platform.roc`](../examples/roc-world/platform.roc) (16
+  `plaza_*` exports + linear `memory`, 8 callbacks, including
+  `plaza_abi_version`, `plaza_compiler_dialect_version`, and
+  `plaza_state_codec_version`; see
+  [`examples/roc-world/ABI.md`](../examples/roc-world/ABI.md)),
+  [`examples/roc-world/platform-pure.roc`](../examples/roc-world/platform-pure.roc)
+  (15 `plaza_*` exports, 7 callbacks, omitting `plaza_wants`), or
+  [`examples/roc-web-wasm/platform.roc`](../examples/roc-web-wasm/platform.roc)
+  (14 `web_*` exports + linear `memory`, 8 callbacks; see
+  [`examples/roc-web-wasm/ABI.md`](../examples/roc-web-wasm/ABI.md)).
+- **Scope boundary:** Distinct from native `x64musl` 3-callback stdio builds
+  ([`examples/roc-stdio/platform.roc`](../examples/roc-stdio/platform.roc),
+  [`examples/roc-stdio/README.md`](../examples/roc-stdio/README.md)); the
+  checker verifies only the core WebAssembly v1 header and SHA-256 digests and
+  does not inspect runtime `wants` capability negotiation
+  ([`WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md),
+  [`ABI.md#capability-protocol`](../examples/roc-world/ABI.md#capability-protocol)).
+
 A receipt records this invocation and checks for drift; it is **not** signed,
 does not authenticate the build host or compiler distribution, and does not
 prove reproducibility or validate Wasm semantics. A later optimizer or stripper

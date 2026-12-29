@@ -111,7 +111,7 @@ or predecessor identity separately and keep enough history to reconstruct it.
 To restore, decode the checkpoint under its budget, then apply each sparse
 envelope in order with `decode_and_apply`. It checks declared base length,
 but cannot tell apart two different bases of equal length. See the tested
-`tests/CheckpointConsumer.roc` for a checkpoint followed by one update
+[`tests/CheckpointConsumer.roc`](tests/CheckpointConsumer.roc) for a checkpoint followed by one update
 and a refused wrong-length base. No application uses this arrangement by default.
 
 `FrameDelta.apply_window(old, edits, offset, length, max_bytes)` rebuilds
@@ -132,19 +132,19 @@ a normalized run list. The counts do not imply a serialized wire size.
 
 ## Exported functions and nominal types
 
-- `Rle`
+- [`Rle`](Rle.roc) (exported via [`package.roc`](package.roc))
   - Types: `Run := { value : U8, count : U64 }`, `Failure := [OverByteBudget, EmptyRun]`, `Summary := { expanded_bytes : U64, input_runs : U64, canonical_runs : U64 }`, `WindowFailure := [Malformed(Failure), Outside]`.
   - Functions: `encode`, `decoded_len` (validates run lengths and returns expanded byte count without allocating), `summarize`, `normalize`, `concat` (concatenates two RLE streams into a canonical run list without expanding bytes), `is_canonical` (validates and checks for no adjacent equal byte values without expanding), `count_value` (counts occurrences of a target byte in `O(runs)`), `all_equal` (true when every byte equals `target` in `O(runs)`), `repeat_byte` (`O(1)` canonical stream of `count` copies of `value` without expanding), `contains_value` (`O(runs)` byte membership check), `first_index_of` (first expanded byte index without allocating), `last_index_of` (last expanded byte index without allocating), `reverse` (validates and reverses an RLE stream into canonical form without expanding bytes), `map_values` (maps byte values and re-normalizes adjacent equal runs), `replace_value` (replaces every occurrence of `from` with `to` and re-normalizes adjacent runs without expanding), `max_run_len` (longest canonical run length, or `0` for empty), `distinct_count` (counts distinct byte values without expanding bytes), `decode`, `decode_window`, `slice_runs`, `byte_at`, `budget`.
-- `Varint`
+- [`Varint`](Varint.roc)
   - Types: `Decoded := { value : U64, consumed : U64 }`, `SignedDecoded := { value : I64, consumed : U64 }`, `Failure := [Truncated, Overflow, NonCanonical]`, `ExactFailure := [Prefix(Failure), TrailingBytes]`.
   - Functions: `max_bytes` (`10`), `encoded_len`, `encoded_signed_len`, `encoded_list_len`, `encoded_signed_list_len`, `encode`, `decode_prefix`, `decode_prefix_at` (zero-copy unsigned prefix decode at a byte `offset`), `encode_signed`, `decode_signed_prefix`, `decode_signed_prefix_at` (zero-copy ZigZag prefix decode at a byte `offset`), `decode_exact`, `decode_signed_exact`, `encode_list`, `decode_list`, `encode_signed_list`, `decode_signed_list`, `encode_bytes_framed` (length-prefixed byte payload), `decode_bytes_framed_at` (zero-copy framed byte decode at `offset`), `decode_bytes_framed`, `encode_str_framed` (length-prefixed UTF-8 string), `decode_str_framed_at` (framed UTF-8 decode at `offset`, `[Frame(Failure), BadUtf8]`), `decode_str_framed`, `count_list` (counts canonical varints in a buffer without allocating), `zigzag_encode` (`I64 -> U64`), `zigzag_decode` (`U64 -> I64`), `encoded_bytes_framed_len` (non-allocating byte length of `encode_bytes_framed`), `encoded_str_framed_len` (non-allocating byte length of `encode_str_framed`), `is_valid_list` (`List(U8) -> Bool`, checks contiguous canonical unsigned varints), `skip_prefix_at` (advances past one canonical varint at `offset`), `decode_bytes_framed_exact` (standalone length-delimited bytes, rejecting trailing bytes), `decode_str_framed_exact` (standalone length-delimited UTF-8 string, rejecting trailing bytes), `is_canonical_exact` (`List(U8) -> Bool`, exactly one canonical unsigned varint with no trailing bytes).
-- `FrameDelta`
+- [`FrameDelta`](FrameDelta.roc)
   - Types: `Edit := { index : U64, byte : U8 }`, `Envelope := { size : U64, edits : List(Edit) }`, `Failure := [LengthMismatch, OverBudget, Malformed]`, `Storage := [Raw, Sparse]`, `Measurement := { raw_bytes : U64, sparse_bytes : U64, changed : U64, smaller : Storage }`, `WindowFailure := [InvalidDelta(Failure), Outside]`.
   - Functions: `between`, `apply`, `reverse_edits`, `encode`, `decode`, `apply_envelope`, `decode_and_apply`, `measure_between`, `encoded_len`, `is_noop`, `changed_count`, `invert`, `compose`, `encode_between`, `apply_window`, `decode_and_apply_window`, `envelope_is_noop` (true when an envelope has no replacements), `envelope_wire_len` (`5 + 3 * len(edits)`), `prefers_sparse` (true when sparse delta encoding is strictly smaller than raw), `bytes_saved` (bytes saved relative to raw storage, `0` when raw is smaller or equal).
-- `ByteHeader`
+- [`ByteHeader`](ByteHeader.roc)
   - Constants: `max_u16` (`65535`), `max_u32` (`4294967295`).
   - Functions: `encode_u16_le`, `encode_u16_be`, `decode_u16_le`, `decode_u16_be`, `encode_u32_le`, `encode_u32_be`, `decode_u32_le`, `decode_u32_be`.
-- `Checksum`
+- [`Checksum`](Checksum.roc)
   - Constants: `fletcher16_mod` (`255`), `adler32_mod` (`65521`).
   - Functions: `fletcher16`, `verify_fletcher16`, `adler32`, `verify_adler32`.
 
@@ -152,11 +152,41 @@ a normalized run list. The counts do not imply a serialized wire size.
 
 `ByteHeader` reads and writes fixed-width unsigned 16-bit and 32-bit values
 in either byte order. `Checksum` computes and verifies Fletcher-16 and Adler-32.
-The [consumer suite](tests/package.roc) exposes seven test modules: `Consumer`
-(truncated headers, mutated payloads, and RLE basics), `VarintConsumer`,
-`DeltaConsumer`, `CheckpointConsumer`, `ByteHeaderRle0629z` (framing and RLE
-windows), `CodecEdge1925z`, and `FrameDeltaVarint0808z` (canonical encodings,
-edit inversion, and malformed inputs).
+The [consumer suite](tests/package.roc) exposes seven test modules:
+[`Consumer`](tests/Consumer.roc) (17 `expect` assertions: truncated headers, mutated payloads, and RLE basics),
+[`VarintConsumer`](tests/VarintConsumer.roc) (20 `expect` assertions),
+[`DeltaConsumer`](tests/DeltaConsumer.roc) (43 `expect` assertions),
+[`CheckpointConsumer`](tests/CheckpointConsumer.roc) (4 `expect` assertions),
+[`ByteHeaderRle0629z`](tests/ByteHeaderRle0629z.roc) (6 `expect` assertions: framing and RLE windows),
+[`CodecEdge1925z`](tests/CodecEdge1925z.roc) (7 `expect` assertions), and
+[`FrameDeltaVarint0808z`](tests/FrameDeltaVarint0808z.roc) (6 `expect` assertions: canonical encodings, edit inversion, and malformed inputs).
+
+## Testing
+
+Run inline module `expect` checks (109 inline across [`Rle.roc`](Rle.roc) [39], [`Varint.roc`](Varint.roc) [35], [`FrameDelta.roc`](FrameDelta.roc) [14], [`ByteHeader.roc`](ByteHeader.roc) [12], and [`Checksum.roc`](Checksum.roc) [9]) and external consumer tests (103 across the 7 modules in [`tests/package.roc`](tests/package.roc); 212 total) from the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-codec/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-codec/tests/package.roc
+```
+
+## Host ABI & Platform Contract
+
+- **Pure platform-neutral Roc library (`package.roc`):** Exports
+  `[Rle, Varint, FrameDelta, ByteHeader, Checksum]` with zero external
+  dependencies, zero host imports, zero `plaza_*` / `web_*` / `roc_*`
+  callbacks, and no `wants` capability declarations.
+- **Compatible guest platforms:** Consumable unchanged by guest programs
+  targeting [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  ([Plaza ABI v1](../../examples/roc-world/ABI.md)),
+  [`../../examples/roc-world/platform-pure.roc`](../../examples/roc-world/platform-pure.roc),
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  ([Web Wasm ABI v1](../../examples/roc-web-wasm/ABI.md)), or
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  ([`roc-stdio`](../../examples/roc-stdio/README.md)), without altering guest
+  `wants` capability negotiation
+  ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 
 ## Scheduled CI & Fleet Registry
 
