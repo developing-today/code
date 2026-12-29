@@ -76,11 +76,15 @@ fn loc_watch_revocation_event_and_interval_parser_match_section3_contract() -> T
     );
     assert_eq!(
         parse_loc_watch_interval_ms("loc.watch:abc"),
-        Err(CapError::bad_args_with("loc.watch interval is not a number"))
+        Err(CapError::bad_args_with(
+            "loc.watch interval is not a number"
+        ))
     );
     assert_eq!(
         parse_loc_watch_interval_ms("loc.watch:4999"),
-        Err(CapError::bad_args_with("loc.watch interval below the floor"))
+        Err(CapError::bad_args_with(
+            "loc.watch interval below the floor"
+        ))
     );
     Ok(())
 }

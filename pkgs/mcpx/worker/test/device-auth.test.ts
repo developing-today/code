@@ -1,6 +1,12 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { type Env } from "../src/index";
-import { base64urlEncode, resolveClientRecord, sha256Hex, type AgentRecord, type EnrollmentAuditRecord } from "../src/oauth";
+import {
+  base64urlEncode,
+  resolveClientRecord,
+  sha256Hex,
+  type AgentRecord,
+  type EnrollmentAuditRecord,
+} from "../src/oauth";
 import { DEVICE_GRANT_TYPE, DEVICE_PICKUP_TTL_S, DEVICE_POLL_INTERVAL_S, type DeviceRecord } from "../src/device-auth";
 import { MemoryKV } from "./memory-kv";
 
@@ -405,7 +411,9 @@ describe("Client ID Metadata Documents (CIMD)", () => {
     expect(await resolveClientRecord(env, "https://10.0.0.1/client.json", fetchMock as typeof fetch)).toBeNull();
 
     // 3xx redirect rejected.
-    expect(await resolveClientRecord(env, "https://redir.example.org/client.json", fetchMock as typeof fetch)).toBeNull();
+    expect(
+      await resolveClientRecord(env, "https://redir.example.org/client.json", fetchMock as typeof fetch),
+    ).toBeNull();
 
     // Mismatched client_id rejected.
     expect(
