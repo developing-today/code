@@ -4,7 +4,7 @@
 // tampered-snapshot rejection.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+import { WebWasmApp, parseTickIntervals } from "../../examples/roc-web-wasm/web/runtime.mjs";
 
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(new URL("./web/snake-arena-web.wasm", import.meta.url));
@@ -19,6 +19,12 @@ assert.equal(rec0.round, 1);
 assert.equal(rec0.ticks, 0);
 assert.ok(app.view().includes("SNAKE ARENA  R1"));
 assert.ok(!app.view().includes("\x1b"), "view must have zero ANSI ESC bytes");
+
+// A host subscription must survive the real integer-only interval parser.
+assert.deepEqual(parseTickIntervals(app.wants()), [400]);
+app.update(0, JSON.stringify({ cap: "time.tick", interval: 400, now: 400 }));
+assert.equal(app.records().ticks, 1);
+app.reset(17);
 
 for (const key of route) app.update(1, key);
 const snap = app.snapshot();

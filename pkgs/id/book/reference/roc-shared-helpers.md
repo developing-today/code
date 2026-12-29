@@ -46,6 +46,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 | Quote a string as a JSON token                            | `JsonText.quote(text)` with `json: "../../../packages/id-json/package.roc"` |
 | A mouse or touch release: button, click, cell             | `Pointer.read(event)`, then `.release`, `.button`, `.is_click`, `.x`, `.y`  |
 | A click event for a test to feed to `update`              | `Pointer.click(button, x, y)`                                               |
+| Pre-v2 viewer projection identity (`Seat`, `Role`, `Spectator`, `PublicArchive`) | `Viewer.is_eq`, `participant_id`, `is_seat`, `has_role`, `is_public`        |
 
 ## Seeds, hashes and games
 
@@ -75,7 +76,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 `HiddenView` returns `Redacted(length)` for a hidden hand and `FaceDown` for a
 hidden card, and conceals everything when the viewer or a mask is out of
 range. It only shapes what is shown: the host must still bind the viewer to
-a seat, and the full model must never be sent.
+a seat, and the full model must never be sent. Likewise, `Viewer` (`examples/roc-world/Viewer.roc`, exposed by `package.roc` and excluded from `platform.roc`'s 9-module ABI v1 surface) mirrors the pre-v2 viewer projection vocabulary in [`ABI.md`](../../examples/roc-world/ABI.md#viewer-projection-contract-pre-v2) without enabling ABI v2 entrypoints or authenticating the caller.
 
 The book's [app development guide](../development/app-development.md) walks
 through the Midway kit.

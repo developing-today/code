@@ -983,3 +983,63 @@ fn verify_chain_full_error_matrix_and_account_quotas_bridge() -> Result<(), Stri
 
     Ok(())
 }
+
+
+// ---- fix-forward r11 content-compare union (published/wants-protocol-drift-20261225-130142-quota-cap-token-contract-v3) ----
+// Assertions unique to this generation, composed onto the generation
+// already on main; main's items above are untouched. Provenance:
+// run-2026-12-22-aggregate/compare_cc_r11.json + analyze_cc_r11.json.
+
+#[test]
+fn constants_signing_and_digest_domain_separation_contract_cc11() -> Result<(), String> {
+    assert_eq!(QUOTA_CAP_VERSION, 1);
+    assert_eq!(QUOTA_CAP_SIGNING_DOMAIN, b"id.quota_cap.v1\0");
+    assert_eq!(QUOTA_CAP_DIGEST_DOMAIN, b"id.quota_cap.digest.v1\0");
+    assert_ne!(QUOTA_CAP_SIGNING_DOMAIN, QUOTA_CAP_DIGEST_DOMAIN);
+    assert_eq!(MAX_QUOTA_CHAIN_DEPTH, 8);
+    assert_eq!(MAX_QUOTA_TOKEN_ID_BYTES, 128);
+    assert_eq!(MAX_QUOTA_SCOPE_BYTES, 256);
+
+    let grantor = key_from_seed(11);
+    let grantor_pk = grantor.verifying_key().to_bytes();
+    let root_issuer = key_from_seed(12);
+    let holder = key_from_seed(13);
+    let holder_pk = holder.verifying_key().to_bytes();
+
+    let lease = mint_lease(&grantor, holder_pk, 30_000, 1, 101)?;
+    let limits = vec6(10_000, 64 * 1024 * 1024, 128 * 1024 * 1024, 1_000, 2_000, 4);
+    let root = QuotaCapToken::issue_root(
+        "tok-domain-0",
+        "org/team-a",
+        limits,
+        &lease,
+        &grantor_pk,
+        30_000,
+        &root_issuer,
+        holder_pk,
+    )
+    .map_err(|err| format!("issue_root failed: {err}"))?;
+
+    let payload_cbor = root
+        .canonical_payload_cbor()
+        .map_err(|err| format!("canonical_payload_cbor failed: {err}"))?;
+    let preimage = root
+        .signing_preimage()
+        .map_err(|err| format!("signing_preimage failed: {err}"))?;
+    assert!(preimage.starts_with(QUOTA_CAP_SIGNING_DOMAIN));
+    assert_eq!(&preimage[QUOTA_CAP_SIGNING_DOMAIN.len()..], payload_cbor.as_slice());
+
+    let encoded = root
+        .encode_canonical_cbor()
+        .map_err(|err| format!("encode_canonical_cbor failed: {err}"))?;
+    let mut expected_hasher = blake3::Hasher::new();
+    expected_hasher.update(QUOTA_CAP_DIGEST_DOMAIN);
+    expected_hasher.update(&encoded);
+    let expected_digest = *expected_hasher.finalize().as_bytes();
+    let actual_digest = root
+        .digest()
+        .map_err(|err| format!("digest failed: {err}"))?;
+    assert_eq!(actual_digest, expected_digest);
+
+    Ok(())
+}

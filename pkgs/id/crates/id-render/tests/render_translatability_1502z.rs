@@ -12,7 +12,10 @@ use id_render::translatability::{
 fn catalogue_audit_and_dimensions_hold_across_all_seven_platforms() {
     assert_eq!(PlatformFamily::COUNT, 7);
     assert_eq!(CATALOGUE.len(), PORTABLE_KIND_COUNT);
-    assert_eq!(TOTAL_CELL_COUNT, PORTABLE_KIND_COUNT * PlatformFamily::COUNT);
+    assert_eq!(
+        TOTAL_CELL_COUNT,
+        PORTABLE_KIND_COUNT * PlatformFamily::COUNT
+    );
     assert_eq!(validate_catalogue(), Ok(()));
 
     for (expected_idx, family) in PlatformFamily::ALL.iter().copied().enumerate() {

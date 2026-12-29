@@ -225,26 +225,26 @@ fn missing_steps_duplicate_operations_and_criss_cross_bases_refuse_review() -> R
     let repeated = f.seal(&a.parents, a.through.clone(), "Cabc")?;
     let ab = f.seal(&[a.head.clone(), b.head.clone()], None, "ABabc")?;
     let ba = f.seal(&[b.head.clone(), a.head.clone()], None, "BAabc")?;
-    let refuse = |left: &Snapshot, right: &Snapshot| {
-        f.log
-            .verified_divergence(
-                &f.doc,
-                [&left.head, &right.head],
-                f.owner,
-                "private",
-                &graph("e"),
-                |_| true,
-            )
-            .unwrap_err()
-            .to_string()
+    let refuse = |left: &Snapshot, right: &Snapshot| -> Result<String> {
+        match f.log.verified_divergence(
+            &f.doc,
+            [&left.head, &right.head],
+            f.owner,
+            "private",
+            &graph("e"),
+            |_| true,
+        ) {
+            Err(error) => Ok(error.to_string()),
+            Ok(_) => anyhow::bail!("expected verified_divergence to refuse review"),
+        }
     };
-    assert!(refuse(&a, &b).contains("missing signed step history"));
-    assert!(refuse(&a, &repeated).contains("repeated branch operation"));
-    assert!(refuse(&ab, &ba).contains("one closest common checkpoint"));
+    assert!(refuse(&a, &b)?.contains("missing signed step history"));
+    assert!(refuse(&a, &repeated)?.contains("repeated branch operation"));
+    assert!(refuse(&ab, &ba)?.contains("one closest common checkpoint"));
     let raw = f
         .log
         .checkpoint(&f.doc, &"b".repeat(64), &a.parents, None, &pm("raw"))?;
-    assert!(refuse(&a, &raw).contains("no verified note witness"));
+    assert!(refuse(&a, &raw)?.contains("no verified note witness"));
     Ok(())
 }
 
@@ -742,19 +742,18 @@ fn third_head_invalidates_a_review_before_admission() -> Result<()> {
         merged_at: 7,
         expected_head: None,
     };
-    let error = f
-        .log
-        .save_verified_merge(
-            &f.d,
-            &parents,
-            &review.pm,
-            &w,
-            &auth,
-            change,
-            |_| true,
-            |_, _| Ok(review.clone()),
-        )
-        .unwrap_err();
+    let Err(error) = f.log.save_verified_merge(
+        &f.d,
+        &parents,
+        &review.pm,
+        &w,
+        &auth,
+        change,
+        |_| true,
+        |_, _| Ok(review.clone()),
+    ) else {
+        anyhow::bail!("expected save_verified_merge to fail");
+    };
     assert!(error.to_string().contains("parent set changed"));
     assert!(f.log.snapshot(&f.doc, &w.head(), "private").is_err());
     assert!(f.log.latest(&f.doc, "private").is_err());
@@ -788,10 +787,12 @@ fn offline_review(local: &Fixture, peer: &Fixture, parents: &[String; 2]) -> Res
     assert_eq!(left[0].0.author, right[0].0.author);
     assert_ne!(left[0].0.operation, right[0].0.operation);
     // Ordinary live delivery must continue to reject the equivocation.
-    let live = local
+    let Err(live) = local
         .log
         .accept(&session, &right[0].1, |_| true, |_| Ok(()))
-        .unwrap_err();
+    else {
+        anyhow::bail!("expected live accept to reject equivocation");
+    };
     assert!(matches!(
         live.downcast_ref::<DocumentConflict>(),
         Some(DocumentConflict { rebase_at: None })

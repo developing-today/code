@@ -725,7 +725,19 @@ layout = |model, _w, _h| {
         Err(_) => []
     }
     drafting = List.len(model.drafts)
-    challenge_card = if model.ch_phase == 0 { [] } else { [Ui.card("Challenge", [Ui.text(ch_hud(model)), Ui.text("[Challenge] [Hint] [Next] [Help]")])] }
+    question = if model.ch_phase == 1 {
+        [
+            Ui.heading(3, "Current question"),
+            Ui.text(Str.join_with(Str.split_on(ch_prompt(model.ch_round), "\n"), " ")),
+        ]
+    } else {
+        []
+    }
+    challenge_card = if model.ch_phase == 0 {
+        []
+    } else {
+        [Ui.card("Challenge", List.concat([Ui.text(ch_hud(model))], List.append(question, Ui.text("[Challenge] [Hint] [Next] [Help]"))))]
+    }
     root = Ui.document([
         Ui.page("Pastebin", List.concat(
             [
@@ -1174,4 +1186,20 @@ expect {
     and !Str.contains(snapshot(init(0)), "challenge")
     and !Str.contains(records(init(0)), "\"challenge\"")
     and Str.contains(view(init(0)), "\"id\":\"challenge\"")
+}
+
+## The question is a view of the active round, not of the last command.
+expect {
+    ask = run(["challenge", "hint", "help", "answer 12"])
+    first = Str.join_with(Str.split_on(ch_prompt(1), "\n"), " ")
+    next = run(["challenge", "answer 16", "next", "hint", "help"])
+    restored = restore(snapshot(next))
+    second = Str.join_with(Str.split_on(ch_prompt(2), "\n"), " ")
+    answered = update(restored, 1, "answer 64")
+    Str.contains(view(ask), first)
+    and Str.contains(view(next), "Current question")
+    and Str.contains(view(restored), second)
+    and snapshot(restored) == snapshot(next)
+    and answered.ch_score > restored.ch_score
+    and !Str.contains(view(answered), "Current question")
 }

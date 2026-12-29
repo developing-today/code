@@ -83,3 +83,5 @@ From `pkgs/id` with the pinned Roc toolchain:
 ```sh
 roc test packages/id-odds/tests/package.roc
 ```
+
+The [consumer suite](tests/package.roc) exposes `Consumer` and `WeightedConsumer`.

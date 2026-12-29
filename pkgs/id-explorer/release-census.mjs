@@ -10,6 +10,7 @@
 // bounded read-only GETs; a 403/429 retries once with the documented browser
 // User-Agent and the report records which path returned the data.
 
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,10 +19,10 @@ import { DEFAULT_ALIASES } from "./src/default-aliases.mjs";
 export const USAGE = `Usage: node release-census.mjs --candidate-sha SHA --roster JSON --bundled-catalog JSON --version-url HTTPS_URL --catalog-url HTTPS_URL
 
 Compare the web-app roster and built catalog with the deployed Launchpad
-revision and catalog. Alias collisions and aliasMappingsClean are always
-reported in the JSON output.
---fail-on-drift exits 3 when revisions, ID sets or aliases differ. Read/parse failures exit 1, invalid
-arguments exit 2.`;
+revision and catalog. The JSON report includes alias collisions, aliasMappingsClean
+and SHA-256 digests of both catalogs before JSON parsing.
+--fail-on-drift exits 3 when revisions, ID sets, aliases or catalog bytes differ.
+Read/parse failures exit 1, invalid arguments exit 2.`;
 
 const REQUIRED = [
   "--candidate-sha",
@@ -178,15 +179,23 @@ export function compareReleaseCensus({ candidateSha, deployedSha, roster, bundle
   };
 }
 
+// The player catalog is a static asset. Hash the original bytes, including
+// whitespace and key order, for comparison with the independent rebuild.
+function sha256(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
 async function fetchJson(url) {
   const request = async (headers = {}) => {
     const response = await fetch(url, {
       method: "GET",
+      cache: "no-store",
       headers: { accept: "application/json", ...headers },
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) return { status: response.status };
-    return { status: response.status, value: await response.json() };
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return { status: response.status, sha256: sha256(bytes), value: JSON.parse(new TextDecoder().decode(bytes)) };
   };
   const initial = await request();
   if (initial.value !== undefined) return { ...initial, access: "default" };
@@ -213,8 +222,8 @@ export async function readLaunchpadVersion(read = fetchJson) {
   return requireVersion(await read("https://id-launchpad.developing-today.workers.dev/version"));
 }
 
-function readArray(file, label) {
-  const value = JSON.parse(fs.readFileSync(file, "utf8"));
+function readArray(bytes, label) {
+  const value = JSON.parse(bytes.toString("utf8"));
   if (!Array.isArray(value)) throw new TypeError(`${label} must contain a JSON array`);
   return value;
 }
@@ -222,8 +231,10 @@ function readArray(file, label) {
 export async function runCensus(options, { fetchJsonImpl = fetchJson, cwd = process.cwd() } = {}) {
   const rosterPath = path.resolve(cwd, options.rosterPath);
   const bundledCatalogPath = path.resolve(cwd, options.bundledCatalogPath);
-  const roster = readArray(rosterPath, "roster");
-  const bundled = readArray(bundledCatalogPath, "bundled catalog");
+  const roster = readArray(fs.readFileSync(rosterPath), "roster");
+  const bytes = fs.readFileSync(bundledCatalogPath);
+  const bundledCatalogSha256 = sha256(bytes);
+  const bundled = readArray(bytes, "bundled catalog");
   const [versionResponse, catalogResponse] = await Promise.all([
     fetchJsonImpl(options.versionUrl),
     fetchJsonImpl(options.catalogUrl),
@@ -238,6 +249,9 @@ export async function runCensus(options, { fetchJsonImpl = fetchJson, cwd = proc
   });
   return {
     ...report,
+    bundledCatalogSha256,
+    deployedCatalogSha256: catalogResponse.sha256 ?? null,
+    catalogBytesMatch: bundledCatalogSha256 === catalogResponse.sha256,
     source: { rosterPath, bundledCatalogPath },
     retrieval: {
       version: versionResponse.access,
@@ -254,7 +268,7 @@ async function main(argv) {
   }
   const report = await runCensus(parsed);
   console.log(JSON.stringify(report, null, 2));
-  const drift = report.staleRelease || !report.idSetsClean ||
+  const drift = report.staleRelease || !report.catalogBytesMatch || !report.idSetsClean ||
     report.sourceMissingFromBundle.length || report.bundleExtra.length ||
     report.deployedMissingFromBundle.length || report.deployedExtra.length ||
     !report.aliasMappingsClean;

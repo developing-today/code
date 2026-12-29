@@ -40,7 +40,16 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
   is missing). Also serves `GET /version` (`#15793`, unauthenticated
   `{ok, service, version}` from `VERSION`) and the freshness-tagged
   `/api/v1/*` JSON query API (`worker/src/api.js`, `#32234`). Read-only
-  by construction: `git-receive-pack` returns `403`.
+  by construction: `git-receive-pack` and `?service=git-receive-pack`
+  return `403`. Plain-text landing summaries are also served at `/`
+  (published repo list) and `/<owner>/<repo>` (`HEAD`, `head_ref`,
+  eligible ref count, `generated_at`, and clone command, or `404` when
+  absent). Non-GET `/version` or `/<owner>/<repo>/info/refs` and
+  non-POST `/<owner>/<repo>/git-upload-pack` return `405`; unsafe path
+  characters, missing or non-`git-upload-pack` `?service=` parameters,
+  and empty or malformed `git-upload-pack` bodies return `400`; missing
+  R2 pack objects return `500`; and all non-API responses carry
+  `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 - **Schedule**: `github-backup-rehost.timer`, daily 03:20 + 30m
   randomized delay (`Persistent=true`) on the laptop (after the 00:00
   fetch, 02:15 mirror sync, and 02:30 Drive bundles via

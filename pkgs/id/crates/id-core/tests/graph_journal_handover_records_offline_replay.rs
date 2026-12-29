@@ -5,6 +5,8 @@
 //! witness sets, canonical CBOR closed-schema unknown-key rejection, policy-digest
 //! binding, and deterministic content-addressed IDs (`Refs #6487`).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;

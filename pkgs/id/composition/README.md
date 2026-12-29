@@ -56,11 +56,11 @@ Predecessor record: `doc/2026-11-09T04-43-05Z_design_id5788_build_variants.md`
 
 ## Validation
 
-`python3 -I validate.py` passes against the current tree: all 9 non-default
-root Cargo features are accounted for (6 shipped catalogued — `world-state`
+`python3 -I validate.py` passes against the current tree: all 10 non-default
+root Cargo features are accounted for (7 shipped catalogued — `world-state`
 with compatibility alias `world`, `sandbox-exec` with compatibility alias
-`sandbox`, `ssh→ssh-serve`, `web`, `dht`, and `currency-registry-postgres` —
-plus `currency-poc-tb` declared unrepresentable); every shipped forwarding
+`sandbox`, `ssh→ssh-serve`, `web`, `dht`, `currency-registry-postgres`, and
+`postgres-profile` — plus `currency-poc-tb` declared unrepresentable); every shipped forwarding
 exists in its seam crate today (`id-web/sandbox` test-only gate removed in
 S2); `requires` acyclic; groups consistent; all 7 profiles resolve with at
 most one selected member per group; the golden vector's feature set equals

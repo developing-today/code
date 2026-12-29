@@ -35,7 +35,10 @@ export const PSX_PAGE_BYTES = 65_536;
 export const PSX_CYCLES_PER_FRAME = 564_480;
 export const PSX_DEFAULT_MAX_FUEL = 250_000;
 export const PSX_MAX_FUEL_PER_FRAME = 2_000_000;
-export const PSX_CORE_WASM_URL = new URL("../fixtures/psx/core/psx_core.wasm", import.meta.url);
+export const PSX_CORE_WASM_URL =
+  typeof import.meta.url === "string"
+    ? new URL("../fixtures/psx/core/psx_core.wasm", import.meta.url)
+    : null;
 
 const BUDGET_MS = 1000 / 60;
 
@@ -311,26 +314,23 @@ function snapshotPlainValueOnce(val, depth, activeStack, state) {
   return { ok: true, value: out };
 }
 
+const NativeBuffer = typeof Buffer !== "undefined" ? Buffer : null;
+const NativeBufferFrom = NativeBuffer ? NativeBuffer.from.bind(NativeBuffer) : null;
+const NativeBufferToString = NativeBuffer ? NativeBuffer.prototype.toString : null;
+
 function bytesToBase64(bytes) {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  let out = "";
-  let i = 0;
-  for (; i + 2 < bytes.length; i += 3) {
-    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
-    out +=
-      alphabet[(n >>> 18) & 63] +
-      alphabet[(n >>> 12) & 63] +
-      alphabet[(n >>> 6) & 63] +
-      alphabet[n & 63];
+  if (NativeBufferFrom && NativeBufferToString) {
+    return NativeBufferToString.call(
+      NativeBufferFrom(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      "base64",
+    );
   }
-  if (i < bytes.length) {
-    const a = bytes[i];
-    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
-    const n = (a << 16) | (b << 8);
-    out += alphabet[(n >>> 18) & 63] + alphabet[(n >>> 12) & 63];
-    out += i + 1 < bytes.length ? alphabet[(n >>> 6) & 63] + "=" : "==";
+  const CHUNK = 0x8000;
+  const chunks = [];
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, Math.min(bytes.length, i + CHUNK))));
   }
-  return out;
+  return btoa(chunks.join(""));
 }
 
 const B64_LUT = (() => {
@@ -664,13 +664,18 @@ export function validatePsxRom(
   };
 }
 
-function instantiatePsxCore(coreBytes, maxMemoryBytes) {
-  const check = validatePsxCoreWasm(coreBytes, { maxMemoryBytes });
-  if (!check.ok) return check;
+function instantiatePsxCore(coreSource, maxMemoryBytes) {
+  const isPrecomp = coreSource instanceof WebAssembly.Module;
+  let coreDigest = null;
+  if (!isPrecomp) {
+    const check = validatePsxCoreWasm(coreSource, { maxMemoryBytes });
+    if (!check.ok) return check;
+    coreDigest = check.digest;
+  }
 
   let mod;
   try {
-    mod = new WebAssembly.Module(coreBytes);
+    mod = isPrecomp ? coreSource : new WebAssembly.Module(coreSource);
   } catch (err) {
     return {
       ok: false,
@@ -782,32 +787,33 @@ function instantiatePsxCore(coreBytes, maxMemoryBytes) {
     return { ok: false, code: "abi_bounds_error", reason: "PSX core state buffer bounds invalid" };
   }
 
-  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest: check.digest };
+  return { ok: true, instance, exports: ex, memory: ex.memory, coreDigest };
 }
 
-const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes"]);
+const ALLOWED_ADAPTER_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes", "coreWasmModule"]);
 
 export function createPsxAdapter(arg = PSX_SYSTEM_DESCRIPTOR) {
   if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
     throw new Error(
-      "Invalid createPsxAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes }"
+      "Invalid createPsxAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes, coreWasmModule }"
     );
   }
   let rawDescriptor = PSX_SYSTEM_DESCRIPTOR;
   let hasProvidedCoreBytes = false;
   let providedCoreBytes;
-  if ("coreWasmBytes" in arg || "systemDescriptor" in arg) {
+  if ("coreWasmModule" in arg || "coreWasmBytes" in arg || "systemDescriptor" in arg) {
     for (const key of Object.keys(arg)) {
       if (!ALLOWED_ADAPTER_OPTION_KEYS.has(key)) {
         throw new Error(
-          `Unknown createPsxAdapter option '${key}' (allowed: systemDescriptor, coreWasmBytes)`
+          `Unknown createPsxAdapter option '${key}' (allowed: systemDescriptor, coreWasmBytes, coreWasmModule)`
         );
       }
     }
     if (arg.systemDescriptor !== undefined) rawDescriptor = arg.systemDescriptor;
-    if (arg.coreWasmBytes !== undefined) {
+    const rawCore = arg.coreWasmModule !== undefined ? arg.coreWasmModule : arg.coreWasmBytes;
+    if (rawCore !== undefined) {
       hasProvidedCoreBytes = true;
-      providedCoreBytes = arg.coreWasmBytes;
+      providedCoreBytes = rawCore;
     }
   } else if ("systemId" in arg) {
     rawDescriptor = arg;
@@ -828,16 +834,23 @@ export function createPsxAdapter(arg = PSX_SYSTEM_DESCRIPTOR) {
 
   let defaultCoreBytes = null;
   if (hasProvidedCoreBytes) {
-    const rawCore = toBytes(providedCoreBytes);
-    if (!rawCore) {
-      throw new Error("Invalid PSX core WASM (invalid_input): coreWasmBytes must be Uint8Array or ArrayBuffer");
+    if (providedCoreBytes instanceof WebAssembly.Module) {
+      if (WebAssembly.Module.imports(providedCoreBytes).length !== 0) {
+        throw new Error("Invalid PSX core WASM (imports_forbidden): module must have 0 imports");
+      }
+      defaultCoreBytes = providedCoreBytes;
+    } else {
+      const rawCore = toBytes(providedCoreBytes);
+      if (!rawCore) {
+        throw new Error("Invalid PSX core WASM (invalid_input): coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module");
+      }
+      const cloned = new Uint8Array(rawCore);
+      const check = validatePsxCoreWasm(cloned, { maxMemoryBytes: descriptor.limits.maxMemoryBytes });
+      if (!check.ok) {
+        throw new Error(`Invalid PSX core WASM (${check.code}): ${check.reason}`);
+      }
+      defaultCoreBytes = cloned;
     }
-    const cloned = new Uint8Array(rawCore);
-    const check = validatePsxCoreWasm(cloned, { maxMemoryBytes: descriptor.limits.maxMemoryBytes });
-    if (!check.ok) {
-      throw new Error(`Invalid PSX core WASM (${check.code}): ${check.reason}`);
-    }
-    defaultCoreBytes = cloned;
   }
 
   const rgbaOut = new Uint8Array(PSX_FB_BYTES);
@@ -910,23 +923,33 @@ export function createPsxAdapter(arg = PSX_SYSTEM_DESCRIPTOR) {
         return val;
       }
 
-      const metaCore = meta && typeof meta === "object" && meta.coreWasmBytes !== undefined
-        ? meta.coreWasmBytes
-        : undefined;
+      const metaCore =
+        meta && typeof meta === "object"
+          ? meta.coreWasmModule !== undefined
+            ? meta.coreWasmModule
+            : meta.coreWasmBytes
+          : undefined;
       let coreCopy;
       if (metaCore !== undefined) {
-        const mc = toBytes(metaCore);
-        if (!mc) {
-          return { ok: false, code: "invalid_input", reason: "meta.coreWasmBytes must be Uint8Array or ArrayBuffer" };
+        if (metaCore instanceof WebAssembly.Module) {
+          coreCopy = metaCore;
+        } else {
+          const mc = toBytes(metaCore);
+          if (!mc) {
+            return { ok: false, code: "invalid_input", reason: "meta.coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
+          }
+          coreCopy = new Uint8Array(mc);
         }
-        coreCopy = new Uint8Array(mc);
       } else if (defaultCoreBytes) {
-        coreCopy = new Uint8Array(defaultCoreBytes);
+        coreCopy =
+          defaultCoreBytes instanceof WebAssembly.Module
+            ? defaultCoreBytes
+            : new Uint8Array(defaultCoreBytes);
       } else {
         return {
           ok: false,
           code: "missing_core_wasm",
-          reason: "PSX adapter requires explicit coreWasmBytes (pass via createAdapter({ coreWasmBytes }) or load(rom, { coreWasmBytes }))",
+          reason: "PSX adapter requires explicit coreWasmBytes or coreWasmModule (pass via createAdapter({ coreWasmModule }) or load(rom, { coreWasmModule }))",
         };
       }
 
@@ -1364,6 +1387,7 @@ export function createAdapter(options) {
   }
   for (const key of Object.keys(options)) {
     if (
+      key !== "coreWasmModule" &&
       key !== "coreWasmBytes" &&
       key !== "systemDescriptor" &&
       key !== "descriptor" &&
@@ -1374,7 +1398,9 @@ export function createAdapter(options) {
     }
   }
   const psxOpts = { systemDescriptor: descriptor };
-  if (options.coreWasmBytes !== undefined) {
+  if (options.coreWasmModule !== undefined) {
+    psxOpts.coreWasmModule = options.coreWasmModule;
+  } else if (options.coreWasmBytes !== undefined) {
     psxOpts.coreWasmBytes = options.coreWasmBytes;
   }
   return createPsxAdapter(psxOpts);

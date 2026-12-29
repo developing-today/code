@@ -72,24 +72,24 @@ Declared in `app.toml` (`id = "ohms-led-divider"`, `version = "0.1.0"`, `primary
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop` (`core/App.roc` contains 72 `expect` tests):
+From the repository root (`core/App.roc` contains 72 `expect` tests):
 
 ```sh
-roc test apps/ohms-led-divider/core/main.roc
-bash apps/ohms-led-divider/program/build.sh
-bash apps/ohms-led-divider/web/build.sh
-bash apps/ohms-led-divider/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/ohms-led-divider/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/ohms-led-divider/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ohms-led-divider/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ohms-led-divider/stdio/build.sh
 ```
 
 The `program/`, `web/` and `stdio/` adapters each wrap `core/App.roc` and produce `program/ohms-led-divider.wasm`, `web/ohms-led-divider-web.wasm` and `stdio/ohms-led-divider-stdio`.
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza guest ABI v1: `plaza_*`, `plaza_abi_version() -> 1`, compiled to `program/ohms-led-divider.wasm`), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser Web Wasm ABI v1: `web_*`), and [roc-stdio/README.md](../../examples/roc-stdio/README.md) (stdio host adapter).
-- **Capabilities (`wants`) protocol**: [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) — `wants` in [core/App.roc](core/App.roc) (`core/App.roc:127-128`, `wants = |_model| "{}"`) returns `"{}"` unconditionally, matching `purity = "pure"` and `permissions = []` in [app.toml](app.toml).
+- **Canonical ABI specs**: [roc-world/ABI.md#capability-protocol](../../examples/roc-world/ABI.md#capability-protocol) (Wasm32 8-callback Plaza guest ABI v1: `plaza_*`, `plaza_abi_version() -> 1`, compiled to `program/ohms-led-divider.wasm`), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser Web Wasm ABI v1: `web_*`), and [roc-stdio/README.md](../../examples/roc-stdio/README.md) (stdio host adapter driven by [stdio_host.zig](../../examples/roc-stdio/host/src/stdio_host.zig)).
+- **Capabilities (`wants`) protocol**: [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) — `wants` in [core/App.roc](core/App.roc) (`core/App.roc:127-128`, `wants = |_model| "{}"`) returns `"{}"` unconditionally, matching `purity = "pure"` and `permissions = []` in [app.toml](app.toml) (`app.toml:22-23`).
 - **Platform bindings**:
-  - [program/main.roc](program/main.roc) — binds `App.program` to [roc-world/platform.roc](../../examples/roc-world/platform.roc).
-  - [web/main.roc](web/main.roc) — binds `App.program` to [roc-web-wasm/platform.roc](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/ohms-led-divider-web.wasm"`).
-  - [stdio/main.roc](stdio/main.roc) — binds `App.stdio_program` to [roc-stdio/platform.roc](../../examples/roc-stdio/platform.roc).
+  - [program/main.roc](program/main.roc) — binds `App.program` (`core/App.roc:65-75`) to [roc-world/platform.roc](../../examples/roc-world/platform.roc).
+  - [web/main.roc](web/main.roc) — binds `App.program` (`core/App.roc:65-75`) to [roc-web-wasm/platform.roc](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/ohms-led-divider-web.wasm"`).
+  - [stdio/main.roc](stdio/main.roc) — binds `App.stdio_program` (`core/App.roc:77-86`) to [roc-stdio/platform.roc](../../examples/roc-stdio/platform.roc).
 - **Manifest parity ([app.toml](app.toml))**:
-  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`app.toml:22-23`).

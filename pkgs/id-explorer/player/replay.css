@@ -304,3 +304,25 @@ main[data-run-viewer] {
   padding-inline-start: 1.4rem;
   overflow-wrap: anywhere;
 }
+.replay-vm-canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  border-radius: 6px;
+  border: 1px solid var(--border, #314054);
+  background: #0a101d;
+}
+.replay-vm-text {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}
+.replay-vm-hud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 0.85rem;
+}
