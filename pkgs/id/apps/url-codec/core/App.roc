@@ -1751,7 +1751,7 @@ parse_game : RocJson, U64, List(Str), Str, Bool -> ChallengeState
 parse_game = |doc, model_seed, ch_result, ch_message, ch_ok| match RocJson.get(doc, "challenge") {
     Err(_) => default_game
     Ok(ch) => {
-        on = RocJson.get_bool(ch, "on") ?? Bool.False
+        on = RocJson.get_bool_or(ch, "on", Bool.False)
         if !on {
             default_game
         } else {
@@ -1766,14 +1766,14 @@ parse_game = |doc, model_seed, ch_result, ch_message, ch_ok| match RocJson.get(d
             banked = clamp_i64(json_i64(ch, "banked") ?? 0, 0, goal - 1)
             score_clamped = clamp_i64(json_i64(ch, "score") ?? 0, min_score, max_progress)
             vault_raw = clamp_i64(json_i64(ch, "vault") ?? 0, 0, 930)
-            last_raw = RocJson.get_string(ch, "last_answer") ?? ""
+            last_raw = RocJson.get_string_or(ch, "last_answer", "")
             last_answer = if Str.count_utf8_bytes(last_raw) <= max_command_bytes { last_raw } else { "" }
-            prev_last_raw = RocJson.get_string(ch, "prev_last") ?? ""
+            prev_last_raw = RocJson.get_string_or(ch, "prev_last", "")
             prev_last = if Str.count_utf8_bytes(prev_last_raw) <= max_command_bytes { prev_last_raw } else { "" }
-            hinted = RocJson.get_bool(ch, "hinted") ?? Bool.False
-            resolved_raw = RocJson.get_bool(ch, "resolved") ?? Bool.False
-            over_raw = RocJson.get_bool(ch, "over") ?? Bool.False
-            won_raw = RocJson.get_bool(ch, "won") ?? Bool.False
+            hinted = RocJson.get_bool_or(ch, "hinted", Bool.False)
+            resolved_raw = RocJson.get_bool_or(ch, "resolved", Bool.False)
+            over_raw = RocJson.get_bool_or(ch, "over", Bool.False)
+            won_raw = RocJson.get_bool_or(ch, "won", Bool.False)
             last_correct = last_answer != "" and is_correct_answer(round_at_seed(seed, level, round_no), last_answer)
             ## After the final bank the progress sits in the vault instead.
             final_banked = level >= 2 and vault_raw >= 700 and score_clamped == 0 and banked == 0
@@ -1800,14 +1800,14 @@ parse_game = |doc, model_seed, ch_result, ch_message, ch_ok| match RocJson.get(d
             } else {
                 streak_clamped
             }
-            undo_used = RocJson.get_bool(ch, "undo_used") ?? Bool.False
+            undo_used = RocJson.get_bool_or(ch, "undo_used", Bool.False)
             prev_score = clamp_i64(json_i64(ch, "prev_score") ?? 0, min_score, max_progress)
             prev_attempts = clamp_u64(json_u64(ch, "prev_attempts") ?? 0, 0, 3)
             prev_streak = clamp_u64(json_u64(ch, "prev_streak") ?? 0, 0, 5)
-            prev_hinted = RocJson.get_bool(ch, "prev_hinted") ?? Bool.False
+            prev_hinted = RocJson.get_bool_or(ch, "prev_hinted", Bool.False)
             shape_wrong = prev_attempts + 1 == attempts and prev_score == score and prev_hinted == hinted and prev_streak == streak
             shape_hint = prev_attempts == attempts and hinted and !prev_hinted and prev_score == score + hint_cost(level) and prev_streak == streak and prev_last == last_answer
-            can_undo = (RocJson.get_bool(ch, "can_undo") ?? Bool.False) and !undo_used and !resolved and !over and (shape_wrong or shape_hint)
+            can_undo = (RocJson.get_bool_or(ch, "can_undo", Bool.False)) and !undo_used and !resolved and !over and (shape_wrong or shape_hint)
             game = {
                 on: Bool.True,
                 round: round_no,
@@ -1845,20 +1845,20 @@ restore_json = |text| {
     match RocJson.decode_bounded(text, 65536) {
         Err(_) => init(0)
         Ok(doc) => {
-            schema_ok = RocJson.get_string(doc, "schema") == Ok("id.workspace/v1")
-            app_ok = RocJson.get_string(doc, "app_id") == Ok(app_id)
+            schema_ok = RocJson.get_string_or(doc, "schema", "") == "id.workspace/v1"
+            app_ok = RocJson.get_string_or(doc, "app_id", "") == app_id
             if !schema_ok or !app_ok {
                 init(0)
             } else {
-                cmd = RocJson.get_string(doc, "command") ?? ""
-                active_url = RocJson.get_string(doc, "active_url") ?? ""
-                pinned = RocJson.get_bool(doc, "pinned") ?? Bool.False
+                cmd = RocJson.get_string_or(doc, "command", "")
+                active_url = RocJson.get_string_or(doc, "active_url", "")
+                pinned = RocJson.get_bool_or(doc, "pinned", Bool.False)
                 ws_rev = json_u64(doc, "ws_rev") ?? 0
-                raw_presets = RocJson.get_array(doc, "presets") ?? []
-                raw_history = RocJson.get_array(doc, "history") ?? []
+                raw_presets = RocJson.get_array_or(doc, "presets", [])
+                raw_history = RocJson.get_array_or(doc, "history", [])
                 presets = List.fold(List.take_first(raw_presets, max_presets), [], |acc, item| {
-                    pname = RocJson.get_string(item, "name") ?? ""
-                    pcmd = RocJson.get_string(item, "command") ?? ""
+                    pname = RocJson.get_string_or(item, "name", "")
+                    pcmd = RocJson.get_string_or(item, "command", "")
                     if is_valid_name(pname) and pcmd != "" and Str.count_utf8_bytes(pcmd) <= max_command_bytes and !List.any(acc, |p| p.name == pname) {
                         List.append(acc, { name: pname, command: pcmd })
                     } else {
@@ -1891,8 +1891,8 @@ restore_json = |text| {
                     })
                     Err(_) => base.result
                 }
-                ch_message = RocJson.get_string(doc, "ch_message") ?? base.message
-                ch_ok = RocJson.get_bool(doc, "ch_ok") ?? base.ok
+                ch_message = RocJson.get_string_or(doc, "ch_message", base.message)
+                ch_ok = RocJson.get_bool_or(doc, "ch_ok", base.ok)
                 parsed_game = parse_game(doc, model_seed, ch_result, ch_message, ch_ok)
                 restored = { ..base, active_url: checked_url, presets, pinned, ws_rev, ws_history, game: parsed_game, seed: model_seed }
                 if parsed_game.on {
