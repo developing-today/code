@@ -26,7 +26,7 @@ async function sandbox(t) {
       import { primaryMaintenancePath } from "./src/namespace-maintenance.mjs";
       import { Catalog } from "./src/catalog.mjs";
       import { graphResponse } from "./src/graph.mjs";
-      import { backfillPrimaryNamespaces, backfillLegacyPrimary } from "./src/namespace-backfill.mjs";
+      import { backfillPrimaryNamespaces, backfillLegacyPrimary, inventoryPrimaryNamespaces } from "./src/namespace-backfill.mjs";
 
       const account = ${account.toString()};
       export class FixtureCatalog extends PublicLaunchpad {
@@ -72,7 +72,7 @@ async function sandbox(t) {
             const home = sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
             const records = sql("SELECT actor,id,claim_id,claim,genesis FROM primary_namespaces ORDER BY actor")
               .map(({ genesis, ...row }) => ({ ...row, genesis: new TextDecoder().decode(genesis) }));
-            return Response.json({ home, records });
+            return Response.json({ home, records, inventory: await inventoryPrimaryNamespaces(accounts) });
           }
           return new Response(null, { status: 404 });
         }
@@ -183,6 +183,9 @@ test("workerd resumes dormant account enrollment and migrates legacy D1 historie
   await verifySnapshot(first, [actor]);
   assert.equal((await runtime.dispatchFetch(origin + "/private-page")).status, 404);
   await command("seed");
+  const retained = { complete: true, homeAvailable: true, scanned: 13, eligibleRows: 9,
+    uniqueAccounts: 7, verified: 1, missing: 6, invalid: 0, unverified: 0 };
+  assert.deepEqual((await command("snapshot")).inventory, retained);
   const name = account(1) + "/art";
   assert.equal((await runtime.dispatchFetch(origin + "/try/graph/api?name=" + name)).status, 404);
   let db = await runtime.getD1Database("GRAPH");
@@ -195,6 +198,7 @@ test("workerd resumes dormant account enrollment and migrates legacy D1 historie
   assert.deepEqual(await command("private-page"), { scanned: 1, done: false });
   const checkpoint = await command("snapshot");
   await verifySnapshot(checkpoint, [actor, account(1)]);
+  assert.deepEqual(checkpoint.inventory, { ...retained, verified: 2, missing: 5 });
   runtime = await restart();
   db = await runtime.getD1Database("GRAPH");
   assert.deepEqual(await command("snapshot"), checkpoint);
@@ -212,6 +216,7 @@ test("workerd resumes dormant account enrollment and migrates legacy D1 historie
   const enrolled = await command("snapshot");
   const eligible = [actor, ...[1, 2, 3, 4, 5, 6].map(account)];
   await verifySnapshot(enrolled, eligible);
+  assert.deepEqual(enrolled.inventory, { ...retained, verified: 7, missing: 0 });
   assert.equal(enrolled.home, first.home);
   assert.deepEqual(enrolled.records.find(r => r.actor === actor), first.records[0]);
   const primary = enrolled.records.find(r => r.actor === account(1));
@@ -244,6 +249,8 @@ test("workerd resumes dormant account enrollment and migrates legacy D1 historie
   assert.deepEqual(await command("public-page"), { done: true });
   const final = await command("snapshot");
   await verifySnapshot(final, [...eligible, account(13)]);
+  // A projected legacy owner without retained sign-in evidence is outside this inventory.
+  assert.deepEqual(final.inventory, enrolled.inventory);
   assert.equal(final.home, first.home);
   assert.deepEqual(final.records.filter(r => r.actor !== account(13)), enrolled.records);
   assert.deepEqual(await command("public-page"), { done: true });
@@ -273,7 +280,7 @@ test("workerd resumes dormant account enrollment and migrates legacy D1 historie
   assert.equal((await db.prepare("SELECT count(*) AS n FROM graph_names WHERE namespace GLOB 'u-*'").first()).n, 0);
   assert.equal((await read({ name: results[1].id + "/art" })).target, targets[1]);
   t.diagnostic(JSON.stringify({ scanned, verifiedAccounts: final.records.length, projected: results.length,
-    preservedHistory: page.items.length + more.items.length, restarts: 2 }));
+    retainedInventory: final.inventory, preservedHistory: page.items.length + more.items.length, restarts: 2 }));
 });
 
 test("scheduled registry work is catalog-only, bounded, restartable and stops touching D1", async t => {
