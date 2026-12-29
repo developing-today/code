@@ -161,24 +161,39 @@ proptest! {
 
         let mut reg_a = Registry::new(SigningKey::from_bytes(&reg_a_seed), "policy-a")
             .map_err(|err| TestCaseError::fail(format!("registry a init failed: {err}")))?;
-        reg_a
-            .include(ann.clone(), base_time + 1)
-            .map_err(|err| TestCaseError::fail(format!("registry a include failed: {err}")))?;
+        // Production refuses unlisted announcements at include time
+        // (registry.rs:360-364: "an unlisted announcement is never submitted
+        // to a registry"; production's own inclusion_rules test asserts
+        // include(unlisted).is_err()). Listed: include must succeed.
+        // Unlisted: assert that refusal directly; the registry stays empty.
+        let include_a = reg_a.include(ann.clone(), base_time + 1);
+        if listed {
+            include_a
+                .map_err(|err| TestCaseError::fail(format!("registry a include failed: {err}")))?;
+        } else {
+            let err_a = include_a.expect_err("unlisted include must be refused");
+            prop_assert!(err_a.to_string().contains("unlisted"));
+        }
         let snap_a = reg_a
             .publish(base_time + 2)
             .map_err(|err| TestCaseError::fail(format!("registry a publish failed: {err}")))?;
 
         let mut reg_b = Registry::new(SigningKey::from_bytes(&reg_b_seed), "policy-b")
             .map_err(|err| TestCaseError::fail(format!("registry b init failed: {err}")))?;
-        reg_b
-            .include(ann, base_time + 1)
-            .map_err(|err| TestCaseError::fail(format!("registry b include failed: {err}")))?;
+        let include_b = reg_b.include(ann, base_time + 1);
+        if listed {
+            include_b
+                .map_err(|err| TestCaseError::fail(format!("registry b include failed: {err}")))?;
+        } else {
+            let err_b = include_b.expect_err("unlisted include must be refused");
+            prop_assert!(err_b.to_string().contains("unlisted"));
+        }
         let snap_b1 = reg_b
             .publish(base_time + 2)
             .map_err(|err| TestCaseError::fail(format!("registry b publish 1 failed: {err}")))?;
 
         let mut lists = vec![snap_a, snap_b1];
-        if delist_in_b {
+        if delist_in_b && listed {
             reg_b
                 .delist(world_id, "audit delist", base_time + 3)
                 .map_err(|err| TestCaseError::fail(format!("registry b delist failed: {err}")))?;

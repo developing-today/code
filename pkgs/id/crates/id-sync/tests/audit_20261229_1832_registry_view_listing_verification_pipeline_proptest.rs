@@ -188,7 +188,7 @@ proptest! {
 
         let direct = verify_listing(&unlisted, None, ListingSource::Direct, now)
             .expect("direct unlisted allowed");
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct.facts, &ListingFacts::Unbound);
         prop_assert!(direct.operator().is_none());
 
         // Past expiry fails closed even on Direct source.

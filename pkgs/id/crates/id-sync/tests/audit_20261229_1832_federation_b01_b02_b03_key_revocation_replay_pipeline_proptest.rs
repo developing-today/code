@@ -61,7 +61,7 @@ proptest! {
 
         let after_overlap = rot_at + overlap + 1;
         let expired = lineage.verify_at(&pk1, &payload, &sig1, after_overlap);
-        prop_assert!(matches!(expired, Err(LifecycleError::KeyNotValidAtTime { generation: 1, .. })));
+        prop_assert!(matches!(expired, Err(LifecycleError::KeyNotValidAtTime { generation: 1, .. })), "expected KeyNotValidAtTime generation 1");
         prop_assert_eq!(lineage.active_generations_at(after_overlap), vec![2]);
 
         // B02: Admit a record signed by gen-1, retroactively revoke gen-1, then re-attest with gen-2.
@@ -149,7 +149,7 @@ proptest! {
             },
             now,
         );
-        prop_assert!(matches!(malformed, Err(ReplayError::MalformedEnvelope { .. })));
+        prop_assert!(matches!(malformed, Err(ReplayError::MalformedEnvelope { .. })), "expected MalformedEnvelope");
 
         // First admission succeeds.
         let ev1 = PresentedEvent {
@@ -164,7 +164,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev1, now + 1),
             Err(ReplayError::Replay { .. })
-        ));
+        ), "expected Replay");
 
         // Reusing id1 with a different payload digest is refused with BindingConflict.
         let conflicting = PresentedEvent {
@@ -175,7 +175,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(conflicting, now + 1),
             Err(ReplayError::BindingConflict { .. })
-        ));
+        ), "expected BindingConflict");
 
         // Clock regression fails closed.
         let ev2 = PresentedEvent {
@@ -186,7 +186,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev2, now),
             Err(ReplayError::ClockRegressed { .. })
-        ));
+        ), "expected ClockRegressed");
 
         // Second distinct event saturates capacity=2; third is refused with LedgerSaturated.
         prop_assert!(guard.admit(ev2, now + 2).is_ok());
@@ -199,6 +199,6 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev3, now + 2),
             Err(ReplayError::LedgerSaturated { capacity: 2 })
-        ));
+        ), "expected LedgerSaturated capacity 2");
     }
 }

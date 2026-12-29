@@ -125,7 +125,7 @@ proptest! {
         prop_assert!(matches!(
             serving.begin_owner_fetch("owner-c"),
             Err(ServingRefusal::OwnerConcurrencyExceeded { .. })
-        ));
+        ), "expected OwnerConcurrencyExceeded refusal");
         serving.end_owner_fetch("owner-c");
         prop_assert!(serving.begin_owner_fetch("owner-c").is_ok());
         for _ in 0..max_concurrent {

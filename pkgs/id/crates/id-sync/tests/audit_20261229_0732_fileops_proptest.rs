@@ -36,50 +36,62 @@ proptest! {
         path in arb_safe_path(),
         drive in "[a-zA-Z]",
     ) {
+        // format! results are hoisted: format_args cannot capture variables
+        // when the format string is expanded from the prop_assert! macro.
+        let leading_space = format!(" {path}");
+        let trailing_space = format!("{path} ");
+        let rooted_slash = format!("/{path}");
+        let rooted_backslash = format!("\\{path}");
+        let drive_prefixed = format!("{drive}:{path}");
+        let trailing_slash = format!("{path}/");
+        let double_slash = format!("{path}//{path}");
+        let dot_component = format!("{path}/./x");
+        let parent_component = format!("{path}/../x");
+        let control_char = format!("{path}\0x");
         // Leading/trailing whitespace
         prop_assert!(matches!(
-            FileOps::validate_name(&format!(" {path}")),
+            FileOps::validate_name(&leading_space),
             Err(FileOpError::InvalidName(_))
         ));
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("{path} ")),
+            FileOps::validate_name(&trailing_space),
             Err(FileOpError::InvalidName(_))
         ));
         // Rooted paths
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("/{path}")),
+            FileOps::validate_name(&rooted_slash),
             Err(FileOpError::InvalidName(_))
         ));
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("\\{path}")),
+            FileOps::validate_name(&rooted_backslash),
             Err(FileOpError::InvalidName(_))
         ));
         // Windows drive prefix
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("{drive}:{path}")),
+            FileOps::validate_name(&drive_prefixed),
             Err(FileOpError::InvalidName(_))
         ));
         // Trailing slash / empty component
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("{path}/")),
+            FileOps::validate_name(&trailing_slash),
             Err(FileOpError::InvalidName(_))
         ));
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("{path}//{path}")),
+            FileOps::validate_name(&double_slash),
             Err(FileOpError::InvalidName(_))
         ));
         // Dot and parent traversal components
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("{path}/./x")),
+            FileOps::validate_name(&dot_component),
             Err(FileOpError::InvalidName(_))
         ));
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("{path}/../x")),
+            FileOps::validate_name(&parent_component),
             Err(FileOpError::InvalidName(_))
         ));
         // Control characters
         prop_assert!(matches!(
-            FileOps::validate_name(&format!("{path}\0x")),
+            FileOps::validate_name(&control_char),
             Err(FileOpError::InvalidName(_))
         ));
     }
@@ -126,12 +138,10 @@ proptest! {
         let err = FileOpError::BlobMissing(Hash::from_bytes(hash_bytes));
         prop_assert!(is_blob_missing_message(&err.to_string()));
 
-        prop_assert!(is_blob_missing_message(&format!(
-            "{prefix}is not present in the store{suffix}"
-        )));
-        prop_assert!(is_blob_missing_message(&format!(
-            "{prefix}blob not found{suffix}"
-        )));
+        let missing_phrase = format!("{prefix}is not present in the store{suffix}");
+        prop_assert!(is_blob_missing_message(&missing_phrase));
+        let not_found_phrase = format!("{prefix}blob not found{suffix}");
+        prop_assert!(is_blob_missing_message(&not_found_phrase));
 
         let unrelated = format!("{prefix}permission denied{suffix}");
         prop_assert!(!is_blob_missing_message(&unrelated));

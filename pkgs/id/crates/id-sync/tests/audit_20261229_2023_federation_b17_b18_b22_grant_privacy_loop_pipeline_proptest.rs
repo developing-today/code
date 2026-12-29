@@ -13,7 +13,7 @@ use id_sync::federation::slices::b18_query_privacy::{
     Decision, Disclose, Field, Gate, GateError, PrivacyPolicy, Query, ReleaseError, ScopePolicy,
     release,
 };
-use id_sync::federation::slices::b20_request_identity::QueryBinding;
+use id_sync::federation::slices::b20_request_identity::{QueryBinding, RequestId};
 use id_sync::federation::slices::b22_loop_inform::{
     Arrival, LoopInformer, NoticeKind, verify_notice,
 };
@@ -68,7 +68,7 @@ proptest! {
         prop_assert_eq!(policy.len(), 2);
 
         let query = Query {
-            request_id: req_id,
+            request_id: RequestId(req_id),
             origin: origin_pk,
             scope: b"federated-scope".to_vec(),
             terms: terms.clone(),
@@ -149,7 +149,7 @@ proptest! {
         let second = informer.arrive(&origin_query, &[], true, now + 2);
         prop_assert!(!second.should_run());
         if let Some(notice) = second.notice() {
-            prop_assert_eq!(notice.kind, NoticeKind::Duplicate);
+            prop_assert_eq!(notice.kind, NoticeKind::DuplicateCompleted { outcome: outcome_id });
             prop_assert!(!notice.kind.is_loop());
             prop_assert!(verify_notice(&origin_query, notice).is_ok());
         } else {

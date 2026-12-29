@@ -104,8 +104,15 @@ proptest! {
             .cloned()
             .collect();
 
-        prop_assert_eq!(rows_first, expected_first);
-        prop_assert_eq!(rows_last, expected_last);
+        // FindMatch has no PartialEq derive (protocol.rs:642-643); compare
+        // the exact field projection (hash, name, kind, is_hash_match).
+        let project = |rows: &[id_sync::protocol::FindMatch]| {
+            rows.iter()
+                .map(|r| (r.hash, r.name.clone(), r.kind, r.is_hash_match))
+                .collect::<Vec<_>>()
+        };
+        prop_assert_eq!(project(&rows_first), project(&expected_first));
+        prop_assert_eq!(project(&rows_last), project(&expected_last));
     }
 
     #[test]

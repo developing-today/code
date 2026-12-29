@@ -48,7 +48,7 @@ proptest! {
         prop_assert!(!local_ans.is_partial());
         prop_assert!(local_ans.provenance.is_empty());
         prop_assert!(local_ans.unanswered_peers.is_empty());
-        prop_assert_eq!(local_ans.results, local_vals.clone());
+        prop_assert_eq!(&local_ans.results, &local_vals);
 
         // JSON serialization omits fan-out fields for v1 local-only answers.
         let json_val = serde_json::to_value(&local_ans).expect("serialize local answer");
@@ -101,7 +101,7 @@ proptest! {
         prop_assert_eq!(collector.pending_count(), 0);
         let ans = collector.finish();
         prop_assert!(!ans.is_local_only());
-        prop_assert_eq!(ans.unanswered_peers, expected_unanswered);
+        prop_assert_eq!(&ans.unanswered_peers, &expected_unanswered);
         prop_assert_eq!(ans.unanswered_count(), ans.unanswered_peers.len());
         if ans.unanswered_peers.is_empty() {
             prop_assert_eq!(ans.completeness, Some(Completeness::Complete));
@@ -161,7 +161,7 @@ proptest! {
         prop_assert_eq!(ans.results, vec![1]);
         prop_assert_eq!(ans.unanswered_peers, vec!["p1".to_owned()]);
         prop_assert_eq!(ans.provenance[1].status, HopStatus::Timeout);
-        prop_assert_eq!(ans.provenance[1].responder_signature, None);
+        prop_assert_eq!(ans.provenance[1].responder_signature.clone(), None);
 
         // finish_at_limit drops unasked pending remotes and marks the answer Complete.
         let mut limit_collector: FanoutCollector<u64> =

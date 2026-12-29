@@ -113,7 +113,7 @@ proptest! {
             .to_frame(base_frame(delegate_key.verifying_key().to_bytes(), 1, BASE_NOW_MS), Some(&route))
             .expect("to_frame succeeds");
         let (opened_env, opened_route) = open_frame(&frame_bytes).expect("open_frame succeeds");
-        prop_assert_eq!(opened_env, signed);
+        prop_assert_eq!(&opened_env, &signed);
         prop_assert_eq!(opened_route, Some(route));
 
         // Passing None when reply_route_hash is committed must fail closed.

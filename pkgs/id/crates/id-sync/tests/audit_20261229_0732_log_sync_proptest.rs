@@ -81,8 +81,8 @@ proptest! {
         );
 
         let resumed = Initiator::from_history(direct.clone());
-        prop_assert_eq!(resumed, initiator);
         prop_assert_eq!(resumed.history(), &direct);
+        prop_assert_eq!(resumed, initiator);
     }
 }
 

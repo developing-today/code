@@ -140,9 +140,9 @@ proptest! {
         let (verdict, finding) = evaluate_receipts(&verified_commit, &[verified_member, verified_outsider]);
         prop_assert_eq!(verdict, Verdict::Contradiction(ContradictionCase::NonMemberAdmission));
         let finding = finding.expect("positive finding");
-        prop_assert_eq!(finding.peer, "committer-node");
         prop_assert!(finding.is_live(NOW + 100));
         prop_assert!(!finding.is_live(NOW + 3_601));
+        prop_assert_eq!(finding.peer, "committer-node");
     }
 
     #[test]

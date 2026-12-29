@@ -313,9 +313,9 @@ proptest! {
             600,
         );
         let state = facts_state(&signed.announcement, None);
-        prop_assert_eq!(state, FactsState::Absent);
         prop_assert!(!state.is_verified());
         prop_assert_eq!(state.disclosure(), FACTS_ABSENT_DISCLOSURE);
+        prop_assert_eq!(state, FactsState::Absent);
 
         // Visibility publishing predicates.
         prop_assert!(!pkarr_publishable(None));

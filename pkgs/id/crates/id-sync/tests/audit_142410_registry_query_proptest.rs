@@ -20,7 +20,7 @@ const BASE_NOW: u64 = 1_763_500_000;
 
 fn arb_occupancy() -> impl Strategy<Value = Occupancy> {
     prop_oneof![
-        Just(Occupancy::Empty),
+        Just(Occupancy::NearFull),
         Just(Occupancy::HasRoom),
         Just(Occupancy::Full),
     ]
@@ -107,7 +107,7 @@ proptest! {
             11,
             "beta",
             1,
-            Occupancy::Empty,
+            Occupancy::NearFull,
             BASE_NOW.saturating_sub(10),
             BASE_NOW.saturating_sub(10).saturating_add(life2),
         )?;
@@ -202,12 +202,12 @@ proptest! {
 
         let keys: Vec<[u8; 32]> = row.attribution.iter().map(|(k, _)| *k).collect();
         prop_assert_eq!(keys, vec![key_a, key_b, key_delist, key_silent]);
-        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_a));
-        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_b));
+        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_a), "expected Listed standing for registry a");
+        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_b), "expected Listed standing for registry b");
         prop_assert!(matches!(
             &row.attribution[2].1,
             Standing::Delisted { reason, .. } if reason == "policy"
-        ));
+        ), "expected Delisted standing with policy reason");
         prop_assert_eq!(&row.attribution[3].1, &Standing::Silent);
     }
 

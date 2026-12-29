@@ -130,9 +130,11 @@ proptest! {
 
         let got_facts = resolved_facts.expect("facts record present");
         prop_assert_eq!(got_facts.facts.epoch, epoch);
+        // facts_state now takes 2 args (discovery_join.rs:146) and Verified
+        // is a tuple variant carrying the verified record (discovery_join.rs:110).
         prop_assert_eq!(
-            facts_state(&signed_ann.announcement, Some(&got_facts), now),
-            FactsState::Verified
+            &facts_state(&signed_ann.announcement, Some(&got_facts)),
+            &FactsState::Verified(got_facts.clone())
         );
 
         // Resolving past expiry must fail closed.

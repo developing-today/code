@@ -115,7 +115,7 @@ proptest! {
         .expect("sign friend request");
         prop_assert!(env.verify().is_ok());
 
-        let mut art_log = ArtifactLog::open(&dir.path().join("art.jsonl")).expect("open art");
+        let art_log = ArtifactLog::open(&dir.path().join("art.jsonl")).expect("open art");
         let art = art_log
             .sign(
                 &sender_key,
@@ -132,8 +132,15 @@ proptest! {
         let art_key = Payload::Artifact(art.clone()).key(&recipient_id);
 
         outbox.enqueue(&recipient_id, env.clone()).expect("enqueue env");
-        // Enqueuing the exact same envelope again deduplicates on key.
-        outbox.enqueue(&recipient_id, env).expect("dedup env");
+        // Production now fails closed on a duplicate key: enqueue's doc
+        // states it "Fails if ... the envelope is already queued"
+        // (envelope_outbox.rs:223-225) via the ensure! at
+        // envelope_outbox.rs:282 ("{key} is already queued"). The duplicate
+        // is refused and the queue is unchanged (still 1 envelope entry).
+        let dup_env = outbox.enqueue(&recipient_id, env);
+        prop_assert!(dup_env.is_err(), "duplicate enqueue must be refused: {dup_env:?}");
+        let dup_text = format!("{:?}", dup_env.unwrap_err());
+        prop_assert!(dup_text.contains("already queued"));
         outbox.enqueue_artifact(&recipient_id, art).expect("enqueue art");
         prop_assert_eq!(outbox.pending_count(), 2);
         prop_assert_eq!(outbox.finished_count(), 0);

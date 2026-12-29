@@ -269,31 +269,31 @@ proptest! {
 
         // Truncated frame -> Truncated -> ErrorCode::TruncatedFrame.
         let truncated_err = FrameV1::decode(&encoded[..encoded.len() - 1]).unwrap_err();
-        prop_assert_eq!(truncated_err, FrameError::Truncated);
         prop_assert_eq!(truncated_err.code(), ErrorCode::TruncatedFrame);
+        prop_assert_eq!(truncated_err, FrameError::Truncated);
 
         // Trailing bytes -> Trailing(n) -> ErrorCode::TruncatedFrame.
         let mut with_trailing = encoded.clone();
         with_trailing.extend_from_slice(&extra_bytes);
         let trailing_err = FrameV1::decode(&with_trailing).unwrap_err();
-        prop_assert_eq!(trailing_err, FrameError::Trailing(extra_bytes.len()));
         prop_assert_eq!(trailing_err.code(), ErrorCode::TruncatedFrame);
+        prop_assert_eq!(trailing_err, FrameError::Trailing(extra_bytes.len()));
 
         // Unsupported major -> UnsupportedMajor -> ErrorCode::UnsupportedVersion.
         let mut wrong_major = valid.clone();
         wrong_major.major = bad_major;
         let wrong_major_bytes = wrong_major.encode().expect("encode wrong major");
         let major_err = FrameV1::decode(&wrong_major_bytes).unwrap_err();
-        prop_assert_eq!(major_err, FrameError::UnsupportedMajor(bad_major));
         prop_assert_eq!(major_err.code(), ErrorCode::UnsupportedVersion);
+        prop_assert_eq!(major_err, FrameError::UnsupportedMajor(bad_major));
 
         // Unassigned kind decodes for relay forwarding, but endpoint_kind rejects with UnknownType.
         let mut unknown_kind = valid.clone();
         unknown_kind.kind = bad_kind;
         let decoded_unknown = FrameV1::decode(&unknown_kind.encode().expect("enc")).expect("relay decode");
         let kind_err = decoded_unknown.endpoint_kind().unwrap_err();
-        prop_assert_eq!(kind_err, FrameError::UnknownKind(bad_kind));
         prop_assert_eq!(kind_err.code(), ErrorCode::UnknownType);
+        prop_assert_eq!(kind_err, FrameError::UnknownKind(bad_kind));
 
         // Reserved extension 0x0000 is rejected at encode time.
         let mut reserved_ext = valid;

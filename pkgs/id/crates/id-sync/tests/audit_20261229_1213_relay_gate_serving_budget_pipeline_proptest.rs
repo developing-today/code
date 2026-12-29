@@ -87,7 +87,7 @@ proptest! {
         prop_assert!(matches!(
             third.refusal(),
             Some(GateRefusal::NotAuthorized { .. })
-        ));
+        ), "expected NotAuthorized refusal");
     }
 
     #[test]

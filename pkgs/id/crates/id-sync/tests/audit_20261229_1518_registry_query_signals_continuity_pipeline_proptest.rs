@@ -195,7 +195,7 @@ proptest! {
         let histories = verified.history(&world_id);
         prop_assert_eq!(histories.len(), 1);
         prop_assert!(histories[0].relisted());
-        prop_assert!(matches!(histories[0].current(), Some(HistoryState::Listed { .. })));
+        prop_assert!(matches!(histories[0].current(), Some(HistoryState::Listed { .. })), "expected Listed current history state");
 
         let continuity = verified.continuity(&world_id);
         prop_assert!(continuity.latest().is_some());
