@@ -513,7 +513,9 @@ async function walletPlayer(t, { display, read = false, later = false, duration 
       return fail === "storage" ? null : item.id;
     },
   } };
-  const app = await publisherApp(t, f, { currency, harness() {
+  let admitted;
+  const app = await publisherApp(t, f, { currency, harness(reader, identity) {
+    admitted = identity;
     return { wallet, runtime: { ...f.runtime, grants: new Set([balanceKey, spendKey]),
       escalation: { pause: () => () => {}, ...(display ? { display } :
         { prompt(model) { asks.push(model); return [{ action: "once" }]; } }), retain: item => item.id } } };
@@ -522,7 +524,7 @@ async function walletPlayer(t, { display, read = false, later = false, duration 
   t.after(player.disconnect);
   const step = { op: "touch", participant: 1, text: "shop" };
   const run = overrides => player.run({ actions: [step, step, { op: "effects" }, { op: "records" }], ...overrides });
-  return { ...f, bytes, run, prompts, signed, asks, records, balance: async () => (await f.ledger.account(f.user.id)).available };
+  return { ...f, bytes, run, prompts, signed, asks, records, admitted, balance: async () => (await f.ledger.account(f.user.id)).available };
 }
 
 test("#32570 one-run approvals pay through the private Worker without another permission prompt", async t => {
@@ -589,9 +591,13 @@ for (const cap of ["3", "2"]) {
     const surface = { ownerDocument: { defaultView: win, body: { contains: el => el === surface } },
       style: { opacity: "1" }, inert: false, isConnected: true };
     let attached, shown, reply;
-    const display = { kind: "android", surface, attach(ticket, lifetime) {
+    const control = new MessageChannel();
+    const display = { kind: "android", surface, admissionPort: control.port1 };
+    t.after(() => control.port2.close());
+    control.port2.onmessage = ({ data }) => {
+      if (data === "cancel") return;
+      const ticket = JSON.parse(data);
       attached = ticket;
-      assert.ok(!lifetime.aborted);
       const { port1, port2 } = new MessageChannel();
       t.after(() => port2.close());
       port2.onmessage = event => {
@@ -601,14 +607,15 @@ for (const cap of ["3", "2"]) {
         // classes Gradle just built. Only the WebView and touch are simulated.
         reply = compiled ? JSON.parse(execFileSync("java", ["-cp", compiled,
           "today.developing.id.launchpad.ReaderWire"], { timeout: 5000, encoding: "utf8",
-          input: JSON.stringify({ ticket, page: win.location.href, marker: "id.permissions/v1/" + ticket.nonce,
+          input: JSON.stringify({ ticket: data, page: win.location.href, marker: "id.permissions/v1/" + ticket.nonce,
+            app: f.admitted.app, publisher: f.admitted.publisher, build: f.admitted.buildSha256,
             wasm: Buffer.from(f.bytes).toString("base64"), wire: event.data, cap }) })) :
           { id: shown.id, choices: [{ action: "once", maxUses: 1, expires: shown.requests[0].expires,
             caps: { per_tx: cap, total: cap } }] };
         port2.postMessage(JSON.stringify(reply));
       };
       win.receiver({ data: "id.permissions/v1/" + ticket.nonce, ports: [port1], source: null, isTrusted: true });
-    } };
+    };
     win.addEventListener = (name, listener, options) => {
       if (name === "message") win.receiver = listener;
       else EventTarget.prototype.addEventListener.call(win, name, listener, options);
@@ -618,6 +625,7 @@ for (const cap of ["3", "2"]) {
     const result = await f.run();
     assert.equal(result.ok, cap === "3", result.reason);
     assert.equal(attached.slug, "arcade");
+    assert.deepEqual(attached, { ...f.admitted, slug: "arcade", nonce: attached.nonce });
     assert.equal(shown.app, attached.app);
     assert.equal(shown.publisher, attached.publisher);
     assert.equal(shown.buildSha256, attached.buildSha256);

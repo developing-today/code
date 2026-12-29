@@ -57,9 +57,13 @@ Declared in [`app.toml`](app.toml) and implemented in [`core/App.roc`](core/App.
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/core/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app holdem
 ```
 
 ## Host ABI & Platform Contracts

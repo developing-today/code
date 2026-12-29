@@ -19,7 +19,7 @@ references and percent escapes are unchanged. Links are not fetched or validated
 Alias `package.roc` as `feed` in a consumer manifest, then use
 `import feed.App` and `App.parse_feed(xml)`.
 
-Run the public-package consumer with the pinned Roc compiler:
+Run the [public-package consumer suite](tests/package.roc) (exposing `Consumer`) with the pinned Roc compiler:
 
 ```sh
 cd pkgs/id && roc test packages/id-feed-reader/tests/package.roc

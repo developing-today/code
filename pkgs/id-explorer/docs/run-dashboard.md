@@ -8,7 +8,7 @@ Keep the region outside any guest surface.
 Create separate [meters](../player/run-metering.mjs) for one authorized
 principal, immutable release, budget source and demonstration script.
 Derive each variant from the trusted admission and settings using
-`demoMeterScope`. Keep cold, warm and unknown cache states separate. Pass
+`demoMeterScope`. Keep cold, warm, partial and unknown cache states separate. Pass
 only the corresponding aggregate `report` handles to the dashboard.
 
 ```js
@@ -35,6 +35,75 @@ tags. Abort the access signal when authorization changes or the principal
 signs out, then discard the meters. Call `clear()` to unmount. Replacing
 a dashboard retires its old controls and cleanup handle. A scope mismatch
 or a failed report clears the comparison and displays a generic failure.
+
+## Signed boot and demo measurements
+
+For a [signed pack](release-sizes.md#signed-boot-and-demo-session), create
+one `releaseSessionMeter` from `src/release-session.mjs` per authenticated
+principal, authorized demo descriptor, immutable release and budget.
+Use the same meter across independent opens of that release. Keep the
+meter and the access signal in the trusted host.
+
+```js
+const sessionMeter = releaseSessionMeter({
+  record,
+  budget,
+  demo,
+  signal: access.signal,
+  allowed,
+  document,
+  publish,
+  publishFrames,
+});
+const { appId, buildSha256 } = demoMeterScope(record);
+const clear = showRunDashboard(region, {
+  appId,
+  buildSha256,
+  source: budget.source,
+  signal: access.signal,
+  windowMs: 900_000,
+  variants: [sessionMeter],
+});
+await showSourceListing(listing, query, {
+  ...host,
+  sessionMeter,
+  observeReleaseSession() {
+    clear.refresh();
+  },
+});
+```
+
+Use the admitted record, independently selected demo ID, existing
+`bootReader` and the same budget as the host. If the host pins settings,
+supply the same `settingsHash`. The synchronous `allowed(action, tags)`
+must approve each `write` or `aggregate`. On withdrawal, abort the access
+signal to discard samples, stop frame callbacks and remove the view.
+The optional publishing callbacks receive `(tags, sample, signal)` or
+`(tags, intervals, signal)`. Use the [private collector](run-meter-store.md)
+in the matching authorized partition with the listing and write grants.
+The collector assigns its own clock. Browser telemetry is never authority
+for a resource charge, grant or host decision.
+
+An opening contributes its first verified demo once. The three worker
+receipts correspond to the original run, saved-state reload and replay.
+Only the original run carries the boot requests, bytes and cache counts.
+The dashboard separates partial hits from cold and warm openings.
+**Signed boot** includes inventory lookup and verification. **Pack checks**
+covers extraction and verification of fetched members. **Verification**
+covers worker verification. These intervals can overlap. A fully cached
+opening reports zero transferred bytes and no fetch duration.
+
+Pass the trusted page's `document` to observe consecutive visible frame
+callbacks during the selected demo attempt. Hidden and idle gaps are
+excluded. Attempts may produce intervals even if verification subsequently
+fails. They cannot produce successful run receipts. FPS describes browser
+frame cadence during the operation. First interactive remains missing for
+an offline demo that never enabled input.
+
+The Fleet proof in `test/boot-listing-browser.mjs` exercises cold, warm
+and partial inventories with the staged Checklist and Brotli decoder.
+It compares actual response lengths, local measurements, the rendered
+dashboard and a separately reopened SQLite meter for each cache class.
 
 ## Reading the tables
 

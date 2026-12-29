@@ -42,6 +42,12 @@ export class AccountAdministration {
   #policies = new Map();
   #runs;
 
+  // The private review host must use this exact account service, including
+  // its linked identities, namespace authority and session revocations.
+  static serves(service, accounts) {
+    return service instanceof AccountAdministration && service.#accounts === accounts;
+  }
+
   // Only expose the binding to a connected release, never the admin writer.
   get executionPolicy() {
     check(this.#runs);
