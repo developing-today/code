@@ -54,4 +54,25 @@ Each frame rendered by [`main.roc`](main.roc) prints
 
 - Refusals: `REFUSED edge of map`, `REFUSED wall`, `REFUSED flooded next turn`, `REFUSED no open valve here`, or `Mission ended. Restart or choose another map.`
 - Progress and completion: `MOVED`, `WAITED`, `SEALED valve`, `EVACUATED both valves sealed`, or `OUT OF TIME`
-- Inspection and history: `ORDERS none` / `ORDERS <csv>`, `HINT try <order>` / `HINT already evacuated` / `HINT no route within remaining turns` / `HINT unavailable`, `CHECKPOINT restored`, `UNDONE`, `Nothing to undo.`, and `BYE bastion-turn`
+- Inspection, history, and errors: `ORDERS none` / `ORDERS <csv>`, `HINT try <order>` / `HINT already evacuated` / `HINT no route within remaining turns` / `HINT unavailable`, `CHECKPOINT restored`, `UNDONE`, `Nothing to undo.`, `Invalid checkpoint. Current rescue unchanged.`, `Undo unavailable. Current rescue unchanged.`, `Unknown order. Type help.`, and `BYE bastion-turn`
+
+## Host ABI & Platform Contract
+
+- Targets the native `x64musl` 3-callback stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
+  `roc_update`, `roc_view`), driven by
+  [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
+  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+- Distinct from the 8-callback Wasm host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1):
+  `roc-stdio` omits `layout`, `records`, `wants` (see
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), `snapshot`,
+  and `restore`.
+
+## Scheduled CI & Fleet Registry
+
+Recurring CI checks for `pkgs/id` examples are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`60` min).

@@ -1173,3 +1173,41 @@ test("Oracle: Iteration 6 schema regressions (R5-CHAL2-VERIFY-RAW, R5-LOW-1 inpu
   }
 });
 
+
+test("super/sdk v1 round trip keeps rally inputs that carry actorType and aiMode", async () => {
+  // Oracle: the same rally run recorded by the SDK. Its frame states feed the
+  // id.run -> super/sdk conversion, and the converted run must re-simulate.
+  const settings = { hz: 60, mode: "practice" };
+  const session = new RunSession({ appId: "rally", buildSha256: "rally-1", modeRoot: "super", seed: 77n, settings, guest: rallyGame, clock: () => 100 });
+  session.start();
+  session.input({ direction: 1 }, { actorType: "ai", aiMode: "easy" });
+  session.tick({ interval: 16, mode: "play", now: 116 });
+  session.input({ target: 300 }, { actorType: "ai" });
+  session.end();
+  const sdkRun = createRun(rallyGame, { id: "rally-actor", clock: () => 100, seed: 77, settings });
+  sdkRun.input({ direction: 1 });
+  sdkRun.tick();
+  sdkRun.input({ target: 300 });
+  sdkRun.end();
+  const states = sdkRun.export().frames.map((f) => f.state);
+  const sdk = toSuperSdkV1(session.exportBundle(), (f) => states[f.seq - 1]);
+  assert.deepEqual(sdk.frames.filter((f) => f.type === "input").map((f) => f.data), [{ direction: 1 }, { target: 300 }]);
+  const back = fromSuperSdkV1(sdk);
+  assert.deepEqual(back.frames.filter((f) => f.kind === "input").map((f) => f.payload), [{ direction: 1 }, { target: 300 }]);
+  const verified = await verifyRunTranscript(back, { createGuest: () => rallyGame });
+  assert.equal(verified.status, "verified", verified.error);
+  // Raw values unwrap to what the game received, and every payload comes back
+  // as recorded apart from the actor notes on wrapped values.
+  const raw = new RunSession({ appId: "raw", seed: 1n, clock: () => 100 });
+  raw.start();
+  raw.input("left", { actorType: "ai" });
+  raw.input(7);
+  raw.input({ __idRunRaw: "own", n: 1 });
+  raw.end();
+  const recorded = raw.exportBundle();
+  const rawSdk = toSuperSdkV1(recorded);
+  assert.deepEqual(rawSdk.frames.filter((f) => f.type === "input").map((f) => f.data),
+    [{ text: "left", actorType: "ai" }, 7, { __idRunRaw: "own", n: 1 }]);
+  assert.deepEqual(fromSuperSdkV1(rawSdk).frames.filter((f) => f.kind === "input").map((f) => f.payload),
+    recorded.frames.filter((f) => f.kind === "input").map((f) => f.payload));
+});

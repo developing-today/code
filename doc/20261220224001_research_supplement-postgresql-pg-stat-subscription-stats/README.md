@@ -12,14 +12,14 @@
 
 ## 2. Key Columns and Conflict Counters
 
-| Column | Semantics |
-| --- | --- |
-| `subid` | OID of the logical replication subscription (`pg_subscription.oid`). |
-| `subname` | Name of the subscription. |
-| `apply_error_count` | Cumulative number of errors encountered while applying replicated transactions. |
-| `sync_error_count` | Cumulative number of errors encountered during initial table synchronization workers. |
-| `update_deleted` | Added in PostgreSQL 19: count of rows where an incoming replicated `UPDATE` was ignored because the target row was concurrently deleted (requires `retain_dead_tuples` enabled on the subscriber). |
-| `stats_reset` | Timestamp at which the subscription's cumulative error/conflict counters were last reset. |
+| Column              | Semantics                                                                                                                                                                                          |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `subid`             | OID of the logical replication subscription (`pg_subscription.oid`).                                                                                                                               |
+| `subname`           | Name of the subscription.                                                                                                                                                                          |
+| `apply_error_count` | Cumulative number of errors encountered while applying replicated transactions.                                                                                                                    |
+| `sync_error_count`  | Cumulative number of errors encountered during initial table synchronization workers.                                                                                                              |
+| `update_deleted`    | Added in PostgreSQL 19: count of rows where an incoming replicated `UPDATE` was ignored because the target row was concurrently deleted (requires `retain_dead_tuples` enabled on the subscriber). |
+| `stats_reset`       | Timestamp at which the subscription's cumulative error/conflict counters were last reset.                                                                                                          |
 
 ## 3. Operational Remediation Workflow
 

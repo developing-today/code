@@ -21,7 +21,10 @@ fn delegation_attenuation_and_cascading_revocation() {
         id: GrantId("root-1".to_owned()),
         issuer: "owner".to_owned(),
         subject: Subject::Identity("alice".to_owned()),
-        scopes: BTreeSet::from([Scope::Object("doc-1".to_owned()), Scope::Object("doc-2".to_owned())]),
+        scopes: BTreeSet::from([
+            Scope::Object("doc-1".to_owned()),
+            Scope::Object("doc-2".to_owned()),
+        ]),
         operations: BTreeSet::from([Operation::Read, Operation::Subscribe]),
         duration: Duration::ExpiresAt(2_000),
         delegation: Delegation {
@@ -42,7 +45,8 @@ fn delegation_attenuation_and_cascading_revocation() {
         delegation: Delegation::default(),
         parent: Some(GrantId("root-1".to_owned())),
     };
-    set.insert_delegated(child, &requester("alice"), 1_000).unwrap();
+    set.insert_delegated(child, &requester("alice"), 1_000)
+        .unwrap();
 
     let bob = requester("bob");
     let req = AccessRequest {
@@ -52,7 +56,10 @@ fn delegation_attenuation_and_cascading_revocation() {
         operation: Operation::Read,
         now: 1_200,
     };
-    assert_eq!(set.authorize(&req), Decision::Allow(GrantId("child-1".to_owned())));
+    assert_eq!(
+        set.authorize(&req),
+        Decision::Allow(GrantId("child-1".to_owned()))
+    );
 
     // Revoking root cascades immediately to child.
     assert!(set.revoke(&GrantId("root-1".to_owned())));
@@ -83,7 +90,10 @@ fn snapshot_once_allows_single_read_until_consumed() {
         operation: Operation::Read,
         now: 500,
     };
-    assert_eq!(set.authorize(&req), Decision::Allow(GrantId("snap-1".to_owned())));
+    assert_eq!(
+        set.authorize(&req),
+        Decision::Allow(GrantId("snap-1".to_owned()))
+    );
     assert!(set.consume_snapshot(&GrantId("snap-1".to_owned())));
     assert_eq!(set.authorize(&req), Decision::Deny);
 }
@@ -100,7 +110,10 @@ fn public_grant_refuses_write_and_delegation_at_validation() {
         delegation: Delegation::default(),
         parent: None,
     };
-    assert!(matches!(bad_write.validate(), Err(GrantError::PublicOperation(_))));
+    assert!(matches!(
+        bad_write.validate(),
+        Err(GrantError::PublicOperation(_))
+    ));
 
     let bad_del = Grant {
         id: GrantId("pub-d".to_owned()),
@@ -115,5 +128,8 @@ fn public_grant_refuses_write_and_delegation_at_validation() {
         },
         parent: None,
     };
-    assert!(matches!(bad_del.validate(), Err(GrantError::PublicDelegation)));
+    assert!(matches!(
+        bad_del.validate(),
+        Err(GrantError::PublicDelegation)
+    ));
 }

@@ -23,12 +23,14 @@ Released on **April 14, 2026** (244 contributors across 8 months, tracked on Cod
 ## 2. Architecture, Breaking Changes & Trade-offs
 
 ### Major 0.16 Breaking Changes (Verified Upstream)
+
 - **Filesystem & Networking Under `std.Io`**: `std.fs.File` became `std.Io.File`; I/O methods now accept `io` explicitly (e.g., `file.close(io)`), and ~50 convenience wrappers were removed. A new **"juicy main"** signature (`pub fn main(init: std.process.Init) !void`) hands small programs a pre-initialized arena, GPA, and `io`.
 - **`@cImport` Deprecated -> `b.addTranslateC()`**: C header translation moved out of ad-hoc inline `@cImport` into the declarative build graph (`b.addTranslateC()`), backed by a separate `translate-c` package.
 - **`@Type` Replaced by 8 Focused Builtins**: `@Int`, `@Struct`, `@Enum`, `@Fn`, and siblings replace the monolithic `@Type` builtin for readable comptime type construction.
 - **Matthew Lugg's Type Resolution Redesign (Mar 10, 2026)**: Fixed vague dependency-loop compiler errors with exact field/alignment traces, made alignment-qualified pointers (`*u8` vs. `*align(5) u8`) distinct yet coercible types, and made pointers to comptime-only types (`*comptime_int`) runtime types.
 
 ### Trade-offs
+
 - **Pre-1.0 Churn Tax**: Following `0.15.1`'s "Writergate" (Aug 2025) and `0.16.0`'s `std.Io` + `@cImport` overhaul, Zig explicitly declines to set a `1.0` date (requiring zero disabled tests on Tier 1 targets). Production teams must pin exact Zig versions in Nix flakes and budget for migration passes.
 - **`Io.Evented` Maturity**: While `Io.Threaded` is feature-complete (even running `io.async` eagerly in single-threaded builds), `Io.Evented` (M:N userspace fibers over `io_uring`/kqueue/GCD) remains experimental in `0.16.0`.
 

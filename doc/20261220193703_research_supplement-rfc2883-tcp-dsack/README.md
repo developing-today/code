@@ -22,7 +22,7 @@ RFC 2883 extends the TCP Selective Acknowledgement (SACK) option defined in RFC 
 
 ## 3. Sender Inference and Congestion-Window Undo
 
-Accurate duplicate reporting lets a TCP sender diagnose *why* duplicate packets arrived and distinguish four operational causes (RFC 2883 Section 5):
+Accurate duplicate reporting lets a TCP sender diagnose _why_ duplicate packets arrived and distinguish four operational causes (RFC 2883 Section 5):
 
 1. **Network packet replication**: Duplicate arrival when the sender never retransmitted that sequence range.
 2. **False Fast Retransmit due to packet reordering**: Reordering beyond the 3-duplicate-ACK threshold triggered an unnecessary Fast Retransmit.

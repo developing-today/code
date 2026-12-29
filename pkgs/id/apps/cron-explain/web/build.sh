@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv cron-explain-web.wasm.opt cron-explain-web.wasm
 $WASM_TOOLS strip cron-explain-web.wasm -o cron-explain-web.wasm.stripped
 mv cron-explain-web.wasm.stripped cron-explain-web.wasm
 $WASM_TOOLS validate cron-explain-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget cron-explain cron-explain-web.wasm

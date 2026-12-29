@@ -2,7 +2,7 @@
 
 - **Issue Tracking**: Refs #21513, Refs #18437, Refs #20785
 - **Track / Slot**: Track C (`C697-C699`)
-- **Primary Standard**: IETF RFC 7352 (September 2014), *Sieve Email Filtering: Detecting Duplicate Deliveries*
+- **Primary Standard**: IETF RFC 7352 (September 2014), _Sieve Email Filtering: Detecting Duplicate Deliveries_
 - **Related Standards**: RFC 5228 (Sieve Base), RFC 5322 (Internet Message Format -- `Message-ID`), RFC 5229 (Sieve Variables)
 - **Producer Mode**: Docs-only research supplement (`compiled_by_producer: false`)
 
@@ -24,13 +24,13 @@ Usage: duplicate [":handle" <handle: string>]
 
 ### 2.1 Tagged Arguments
 
-| Argument | Default | Normative Semantics (RFC 7352 Section 3) |
-| :--- | :--- | :--- |
-| `:header <header-name>` | `"Message-ID"` | Extracts the unique ID from the first occurrence of the named header field (unfolded, leading/trailing whitespace stripped). Mutually exclusive with `:uniqueid`. |
-| `:uniqueid <value>` | (none) | Supplies an explicit string value (often constructed via `variables` extension) as the deduplication key. Mutually exclusive with `:header`. |
-| `:handle <handle>` | `""` (empty) | Namespaces the tracking database so independent tests in the same or different scripts do not collide on the same `Message-ID`. |
-| `:seconds <timeout>` | Site default (typically 7 days = 604800s) | Expiration duration in seconds for the recorded entry. Implementations MAY enforce a site maximum cap. |
-| `:last` | Off (measure from first sighting) | Resets the expiration timer on every subsequent duplicate match (sliding window) rather than measuring strictly from initial delivery. |
+| Argument                | Default                                   | Normative Semantics (RFC 7352 Section 3)                                                                                                                          |
+| :---------------------- | :---------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `:header <header-name>` | `"Message-ID"`                            | Extracts the unique ID from the first occurrence of the named header field (unfolded, leading/trailing whitespace stripped). Mutually exclusive with `:uniqueid`. |
+| `:uniqueid <value>`     | (none)                                    | Supplies an explicit string value (often constructed via `variables` extension) as the deduplication key. Mutually exclusive with `:header`.                      |
+| `:handle <handle>`      | `""` (empty)                              | Namespaces the tracking database so independent tests in the same or different scripts do not collide on the same `Message-ID`.                                   |
+| `:seconds <timeout>`    | Site default (typically 7 days = 604800s) | Expiration duration in seconds for the recorded entry. Implementations MAY enforce a site maximum cap.                                                            |
+| `:last`                 | Off (measure from first sighting)         | Resets the expiration timer on every subsequent duplicate match (sliding window) rather than measuring strictly from initial delivery.                            |
 
 ## 3. Evaluation Semantics and Edge Cases
 

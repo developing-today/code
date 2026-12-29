@@ -25,31 +25,33 @@ Ink & Switch's **Keyhive** (renamed from Beehive in February 2025) and its auth-
 Per Ink & Switch's [Keyhive Dev Notebook](https://www.inkandswitch.com/keyhive/notebook/) and [project overview](https://www.inkandswitch.com/project/keyhive/):
 
 ### Target Scale & Explicit Non-Goals
+
 - **Scale targets**: Tens of thousands of documents, millions of readers, thousands of writers, and hundreds of admins/superusers, supporting both server-assisted sync and serverless P2P operation under extended offline partitions.
 - **Explicit non-goals**: Interactive protocols (broken by offline partitions), reliance on a central authority, predefined rigid role sets, cryptographic agility (deliberately fixed primitives), and FIPS compliance.
 
 ### Component Breakdown
+
 1. **`keyhive_core` & `keyhive_wasm`**: Rust core library (with Wasm + TypeScript bindings) implementing Ed25519 identity/signing, capability delegation/revocation over a causal DAG, and **BeeKEM** group key agreement for forward secrecy (FS) and post-compromise security (PCS).
 2. **Subduction (successor to `beelay-core`)**: Separate auth-enabled sync protocol over end-to-end encrypted data ([Keyhive GitHub](https://github.com/inkandswitch/keyhive)).
 3. **Three-Phase Sync Order**:
-   - *Phase 1*: Synchronize the **Keyhive membership/delegation graph** so each peer determines which documents the counterparty is authorized to access.
-   - *Phase 2*: Synchronize the **document collection manifest** to identify which authorized documents are out of sync.
-   - *Phase 3*: Synchronize **individual encrypted documents** (e.g., Automerge changes) using the derived BeeKEM group keys.
+   - _Phase 1_: Synchronize the **Keyhive membership/delegation graph** so each peer determines which documents the counterparty is authorized to access.
+   - _Phase 2_: Synchronize the **document collection manifest** to identify which authorized documents are out of sync.
+   - _Phase 3_: Synchronize **individual encrypted documents** (e.g., Automerge changes) using the derived BeeKEM group keys.
 
 ## 3. Keyhive (BeeKEM) vs. IETF MLS (RFC 9420) vs. Server-Side ReBAC (SpiceDB)
 
-| Dimension | Keyhive + BeeKEM + Subduction | IETF MLS (RFC 9420) | Server-Side ReBAC (SpiceDB) |
-|---|---|---|---|
-| **Ordering Requirement** | Causal DAG (no central sequencer) | Strictly linear epochs (Delivery Service) | Central Raft/SQL datastore |
-| **Offline Partitions** | First-class; concurrent adds/revocations merge | Epoch forks require external resolution | Read-only cached / fails closed |
-| **Confidentiality (E2EE)** | Untrusted sync relays cannot read plaintext | Untrusted Delivery Service cannot read plaintext | Server sees plaintext unless paired with app E2EE |
-| **Maturity (Dec 2026)** | Pre-alpha, unaudited preview | Standardized RFC 9420, multiple audited libs | Production GA |
-| **Wasm / Browser Ready** | First-class (`keyhive_wasm` + TS bindings) | Possible (`openmls` Wasm), heavier state | Server gRPC / edge projection |
+| Dimension                  | Keyhive + BeeKEM + Subduction                  | IETF MLS (RFC 9420)                              | Server-Side ReBAC (SpiceDB)                       |
+| -------------------------- | ---------------------------------------------- | ------------------------------------------------ | ------------------------------------------------- |
+| **Ordering Requirement**   | Causal DAG (no central sequencer)              | Strictly linear epochs (Delivery Service)        | Central Raft/SQL datastore                        |
+| **Offline Partitions**     | First-class; concurrent adds/revocations merge | Epoch forks require external resolution          | Read-only cached / fails closed                   |
+| **Confidentiality (E2EE)** | Untrusted sync relays cannot read plaintext    | Untrusted Delivery Service cannot read plaintext | Server sees plaintext unless paired with app E2EE |
+| **Maturity (Dec 2026)**    | Pre-alpha, unaudited preview                   | Standardized RFC 9420, multiple audited libs     | Production GA                                     |
+| **Wasm / Browser Ready**   | First-class (`keyhive_wasm` + TS bindings)     | Possible (`openmls` Wasm), heavier state         | Server gRPC / edge projection                     |
 
 ## 4. Failure Modes & Security Boundaries
 
 1. **Replay & Clock-Skew Attacks**: Keyhive authenticates messages with Ed25519 signatures and includes timestamps, rejecting messages older than a validity window (latency + clock-skew grace period, e.g., ~5 minutes) to mitigate replay attacks ([Keyhive Dev Notebook](https://www.inkandswitch.com/keyhive/notebook/)). Devices with severely drifted system clocks will fail sync handshakes until NTP/clock correction.
-2. **Concurrent Revocation Semantics**: In any partition-tolerant system, if Admin A revokes User C while User C is offline and simultaneously writes edits—or if Admin A and Admin B concurrently revoke each other—the system cannot prevent already-possessed keys from decrypting historical ciphertexts; BeeKEM rotates keys for *future* edits (PCS) while deterministic conflict rules resolve concurrent admin revocations.
+2. **Concurrent Revocation Semantics**: In any partition-tolerant system, if Admin A revokes User C while User C is offline and simultaneously writes edits—or if Admin A and Admin B concurrently revoke each other—the system cannot prevent already-possessed keys from decrypting historical ciphertexts; BeeKEM rotates keys for _future_ edits (PCS) while deterministic conflict rules resolve concurrent admin revocations.
 3. **Pre-Alpha Audit Warning**: The upstream repository explicitly warns **"DO NOT use this release in production applications"** because APIs are unstable and no formal cryptographic security audit has been completed ([Keyhive GitHub](https://github.com/inkandswitch/keyhive)).
 
 ## 5. Cross-Platform, Wasm & Android Implications

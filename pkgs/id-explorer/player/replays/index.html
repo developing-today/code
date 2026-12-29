@@ -2,15 +2,23 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
     <title>Public replays · ID</title>
+    <link rel="icon" type="image/svg+xml" href="/try/store/icon.svg" />
     <link rel="stylesheet" href="../replay.css" />
     <link rel="stylesheet" href="./library.css" />
     <script type="module" src="./library.mjs"></script>
   </head>
   <body>
-    <main>
-      <a href="/try/store/">Launchpad</a>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <main id="main-content" tabindex="-1">
+      <header class="replay-nav">
+        <a href="/try/super/">← Super</a>
+        <a href="/try/store/">Launchpad</a>
+      </header>
       <h1>Public replays</h1>
       <p>
         Open a receipt to check a recorded score, or choose a run to replay the
@@ -55,7 +63,7 @@
           ><input id="compare-runtime" type="checkbox" /> Compare using this
           player’s runtime instead of the archived runtime</label
         >
-        <p><button id="open-peer">Open locally</button></p>
+        <p><button type="button" id="open-peer">Open locally</button></p>
         <p id="peer-notice" role="status"></p>
       </details>
       <details id="routes">

@@ -9,6 +9,7 @@
 In Rust, every initialized value is associated with a lexical **drop scope**. When control exits a drop scope -- whether by normal fall-through, early exit (`return`, `break`, `continue`, `?`), or stack unwinding during a panic -- Rust deterministically runs the destructor of every still-initialized value owned by that scope.
 
 A value's destructor executes in two phases:
+
 1. If the type implements `Drop`, `Drop::drop(&mut self)` is invoked.
 2. Recursively, the destructors of all owned fields or elements are invoked in their defined drop order.
 

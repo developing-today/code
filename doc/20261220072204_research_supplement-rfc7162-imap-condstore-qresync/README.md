@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b448` / Track C (`C595-C597`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: A. Melnikov, D. Cridland, *IMAP Extensions: Quick Flag Changes Resynchronization (CONDSTORE) and Quick Mailbox Resynchronization (QRESYNC)*, RFC 7162 (Standards Track, May 2014), `https://www.rfc-editor.org/info/rfc7162/`
+- **Primary Source**: A. Melnikov, D. Cridland, _IMAP Extensions: Quick Flag Changes Resynchronization (CONDSTORE) and Quick Mailbox Resynchronization (QRESYNC)_, RFC 7162 (Standards Track, May 2014), `https://www.rfc-editor.org/info/rfc7162/`
 
 ## 1. Purpose and Mod-Sequence Foundation
 

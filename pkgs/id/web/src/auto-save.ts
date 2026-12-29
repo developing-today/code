@@ -16,8 +16,7 @@ export function isStaleSaveConflict(status: number, body: string): boolean {
   if (status !== 409) return false;
   try {
     const value: unknown = JSON.parse(body);
-    return typeof value === "object" && value !== null &&
-      "reason" in value && value.reason === "stale_save_conflict";
+    return typeof value === "object" && value !== null && "reason" in value && value.reason === "stale_save_conflict";
   } catch {
     return false;
   }

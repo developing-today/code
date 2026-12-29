@@ -3,12 +3,13 @@
 - **Batch / Track / Cells**: `21513-b441` / Track A / `A586-A588`
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - N. Wirth, "Program Development by Stepwise Refinement", *Communications of the ACM*, Vol. 14, No. 4, April 1971, pp. 221-227 (`https://doi.org/10.1145/362575.362577`)
+  - N. Wirth, "Program Development by Stepwise Refinement", _Communications of the ACM_, Vol. 14, No. 4, April 1971, pp. 221-227 (`https://doi.org/10.1145/362575.362577`)
   - DBLP bibliographic record: `https://dblp.org/rec/journals/cacm/Wirth71`
 
 ## 1. Core Methodology: Coupled Decomposition of Control and Data
 
 Wirth (1971) frames programming as a sequence of explicit design decisions rather than a monolithic act of coding. Starting from an abstract problem specification, the programmer iteratively decomposes both:
+
 1. **Instructions (Tasks)**: Breaking high-level operations into smaller sub-tasks expressed in a natural, problem-oriented notation until they map directly to target-language statements.
 2. **Data Representations**: Refining abstract mathematical objects (sets, boards, sequences) into concrete machine representations (arrays, bitmasks, indices) in lockstep with the operations performed on them.
 

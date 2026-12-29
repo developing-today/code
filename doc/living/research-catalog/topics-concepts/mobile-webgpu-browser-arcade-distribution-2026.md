@@ -16,6 +16,7 @@
 ## 1. Executive Summary & 2025–2026 Inflection Point
 
 For a decade, browser-based indie and arcade games were constrained by WebGL 2 CPU overhead and a desktop-only reach ceiling. Two 2025–2026 milestones closed that loop:
+
 - **Android Chrome** shipped stable **WebGPU** in mid-2025.
 - **iOS Safari 18.2** shipped **WebGPU** in early 2026, expanding browser WebGPU reach to **3+ billion mobile and desktop devices** without Apple App Store (30% fee) or Google Play gatekeeping.
 
@@ -23,14 +24,14 @@ Combined with short-video social discovery (YouTube Shorts, TikTok, Discord, X),
 
 ## 2. 2026 WebGPU Game Engine Matrix
 
-| Engine / Runtime | WebGPU Status (2026) | License | Primary Trade-off for Web Arcade |
-| :--- | :--- | :--- | :--- |
-| **Bevy 0.17+** (Rust) | First-class WebGPU via `wgpu` + Wasm | MIT / Apache-2.0 | Clean ECS + deterministic Rust; quarterly breaking API releases (`0.x`). |
-| **Godot 4.6+** | Stable WebGPU support + single-threaded WebGL 2 default | MIT | Small open-source footprint; newer WebGPU renderer still smoothing multi-pass post-processing/particle edge cases. |
-| **Babylon.js & PlayCanvas** | Mature, longest-running native WebGPU backends | Apache-2.0 / MIT | Fastest cold-start and smallest JS/TS bundle size; requires JS/TS game code rather than Rust/Roc. |
-| **Construct 3 & GameMaker** | Shipping WebGPU renderers (2026) | Commercial / Proprietary | Underrated for rapid 2D puzzle/arcade shipping, but closed-source tooling. |
-| **Unity 6.x / 7 LTS** | WebGPU default (with WebGL 2 fallback) | Proprietary | Polished web tooling, but larger runtime downloads and commercial licensing overhead. |
-| **Unreal Engine 5.5–5.7** | **No official Epic WebGPU backend** (community ports only) | Proprietary | Unsuitable for browser arcade distribution in 2026. |
+| Engine / Runtime            | WebGPU Status (2026)                                       | License                  | Primary Trade-off for Web Arcade                                                                                   |
+| :-------------------------- | :--------------------------------------------------------- | :----------------------- | :----------------------------------------------------------------------------------------------------------------- |
+| **Bevy 0.17+** (Rust)       | First-class WebGPU via `wgpu` + Wasm                       | MIT / Apache-2.0         | Clean ECS + deterministic Rust; quarterly breaking API releases (`0.x`).                                           |
+| **Godot 4.6+**              | Stable WebGPU support + single-threaded WebGL 2 default    | MIT                      | Small open-source footprint; newer WebGPU renderer still smoothing multi-pass post-processing/particle edge cases. |
+| **Babylon.js & PlayCanvas** | Mature, longest-running native WebGPU backends             | Apache-2.0 / MIT         | Fastest cold-start and smallest JS/TS bundle size; requires JS/TS game code rather than Rust/Roc.                  |
+| **Construct 3 & GameMaker** | Shipping WebGPU renderers (2026)                           | Commercial / Proprietary | Underrated for rapid 2D puzzle/arcade shipping, but closed-source tooling.                                         |
+| **Unity 6.x / 7 LTS**       | WebGPU default (with WebGL 2 fallback)                     | Proprietary              | Polished web tooling, but larger runtime downloads and commercial licensing overhead.                              |
+| **Unreal Engine 5.5–5.7**   | **No official Epic WebGPU backend** (community ports only) | Proprietary              | Unsuitable for browser arcade distribution in 2026.                                                                |
 
 ## 3. Hard Constraints, Failure Modes & Asset Discipline
 

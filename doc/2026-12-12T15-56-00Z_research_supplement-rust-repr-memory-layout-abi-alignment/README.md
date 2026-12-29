@@ -17,14 +17,14 @@ FFI, kernel/hardware interfaces, and zero-copy deserialization.
 
 ## 2. Standard `#[repr(...)]` Attributes & Guarantees (`D88`)
 
-| Attribute | Layout & ABI Guarantee | Primary Use Case |
-| --- | --- | --- |
-| **`#[repr(Rust)]`** (default) | No field-order guarantee; compiler may reorder fields and apply niche optimization (`Option<NonNull<T>>`) | Normal Rust types that never cross FFI or raw byte casts |
-| **`#[repr(C)]`** | Fields laid out in declaration order matching the target platform's C ABI padding and alignment | C FFI structs/unions and tagged enums (`#[repr(C)]` or `#[repr(C, u8)]` for predictable tag + payload union) |
-| **`#[repr(transparent)]`** | Single non-zero-sized field (plus any number of 1-aligned ZSTs like `PhantomData`) has **identical** layout and function-call ABI to that inner field | Zero-cost newtypes passed across `extern "C"` FFI boundaries |
-| **`#[repr(u8)]` / `#[repr(i32)]` / ...** | Fixes enum discriminant integer type and size | FFI status codes, wire discriminants, and compact tag layouts |
-| **`#[repr(align(N))]`** | Raises minimum alignment to power-of-two `N` (combinable with `#[repr(C, align(8))]`) | Cache-line padding (`align(64)` / `align(128)`) to prevent false sharing, or SIMD/DMA alignment |
-| **`#[repr(packed(N))]`** | Lowers alignment to at most `N` (default `1`), removing inter-field padding | Matching unaligned binary/network headers (with strict unaligned-access rules below) |
+| Attribute                                | Layout & ABI Guarantee                                                                                                                                | Primary Use Case                                                                                             |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **`#[repr(Rust)]`** (default)            | No field-order guarantee; compiler may reorder fields and apply niche optimization (`Option<NonNull<T>>`)                                             | Normal Rust types that never cross FFI or raw byte casts                                                     |
+| **`#[repr(C)]`**                         | Fields laid out in declaration order matching the target platform's C ABI padding and alignment                                                       | C FFI structs/unions and tagged enums (`#[repr(C)]` or `#[repr(C, u8)]` for predictable tag + payload union) |
+| **`#[repr(transparent)]`**               | Single non-zero-sized field (plus any number of 1-aligned ZSTs like `PhantomData`) has **identical** layout and function-call ABI to that inner field | Zero-cost newtypes passed across `extern "C"` FFI boundaries                                                 |
+| **`#[repr(u8)]` / `#[repr(i32)]` / ...** | Fixes enum discriminant integer type and size                                                                                                         | FFI status codes, wire discriminants, and compact tag layouts                                                |
+| **`#[repr(align(N))]`**                  | Raises minimum alignment to power-of-two `N` (combinable with `#[repr(C, align(8))]`)                                                                 | Cache-line padding (`align(64)` / `align(128)`) to prevent false sharing, or SIMD/DMA alignment              |
+| **`#[repr(packed(N))]`**                 | Lowers alignment to at most `N` (default `1`), removing inter-field padding                                                                           | Matching unaligned binary/network headers (with strict unaligned-access rules below)                         |
 
 ## 3. `#[repr(packed)]` Unaligned-Reference Hazard (`D89`)
 

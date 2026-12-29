@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { matchesGlob } from "node:path";
 import { tmpdir } from "node:os";
@@ -24,6 +25,52 @@ test("oracle: only pending push builds coalesce, active builds and explicit rele
   assert.ok(top.includes("group: id-launchpad-build-${{ github.event_name == 'push' && 'main' || github.run_id }}"));
   assert.match(top, /\nconcurrency:\n  group: [^\n]+\n  cancel-in-progress: false\n/);
   assert.doesNotMatch(top, /\n  queue: max/);
+});
+
+test("oracle: a stalled shard checkout cannot consume the browser compiler budget", () => {
+  const shards = workflow.split("\n  browser-modules:\n")[1].split("\n  apps:\n")[0];
+  assert.match(shards, /\n    timeout-minutes: 120\n/);
+  const checkout = shards.split("\n      - uses: actions\/checkout@")[1].split("\n      - ")[0];
+  assert.match(checkout, /^[0-9a-f]{40}[^\n]*\n        timeout-minutes: 5(?:\n|$)/);
+  assert.doesNotMatch(checkout, /continue-on-error/);
+  const compile = shards.split("\n      - name: Compile browser modules\n")[1].split("\n      - ")[0];
+  assert.doesNotMatch(compile, /timeout-minutes/);
+});
+
+test("oracle: the release candidate measures payments alone and gates on every Node test exactly once", t => {
+  const candidate = workflow.split("\n  candidate:\n")[1].split("\n  image:\n")[0];
+  const step = candidate.split("      - name: Check source before compiling the catalog\n")[1]
+    .split("\n        run: |\n")[1].split("\n      - name: ")[0];
+  const dir = mkdtempSync(tmpdir() + "/release-tests-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const payment = "test/payment-fuzz.test.mjs";
+  const others = ["test/alpha.test.mjs", "test/payment-fuzz-extra.test.mjs", "test/with spaces.test.mjs",
+    "super/payment-fuzz.test.mjs", "../id/peer-explorer/view.test.ts"];
+  const cwd = dir + "/explorer";
+  for (const file of [payment, ...others, "test/helper.mjs"]) {
+    const path = cwd + "/" + file;
+    mkdirSync(path.slice(0, path.lastIndexOf("/")), { recursive: true });
+    writeFileSync(path, "");
+  }
+  // Record argument boundaries without running the repository's build or tests.
+  const shell = [
+    'python3() { :; }',
+    'bash() { :; }',
+    'node() {',
+    '  if [[ $1 == --check ]]; then return 0; fi',
+    '  printf "%s\\n" "$@" "END"',
+    '  [[ $3 != "$FAIL" ]]',
+    '}',
+    step,
+  ].join("\n");
+  const flags = ["--experimental-transform-types", "--test"];
+  for (const fail of ["", payment, others[0]]) {
+    const result = spawnSync("bash", ["-c", shell], {
+      cwd, encoding: "utf8", env: { PATH: process.env.PATH, LC_ALL: "C", FAIL: fail },
+    });
+    assert.equal(result.status, fail ? 1 : 0, result.stderr);
+    assert.deepEqual(result.stdout.trimEnd().split("\n"), [...flags, payment, "END", ...flags, ...others, "END"]);
+  }
 });
 
 test("oracle: build output, ancestry check, publish and census stay in the same order", () => {
@@ -305,30 +352,114 @@ test("census reads candidate files and joins them to bounded read-only endpoint 
     assert.equal(report.serviceIds[0], "catalog-api");
     assert.equal(report.deployedWebCount, 1);
     assert.equal(report.retrieval.catalog, "browser-user-agent-fallback");
+    // A parsed-only adapter cannot attest which bytes it read.
+    assert.equal(report.deployedCatalogSha256, null);
+    assert.equal(report.catalogBytesMatch, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("oracle: the release command checks exact catalog bytes even when revision and app IDs agree", t => {
+  const dir = mkdtempSync(tmpdir() + "/launchpad-bytes-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const sha = "a".repeat(40);
+  const slot = { id: "core-graph", title: "Graph 🖼", sourceCommit: sha, wasmSha256: "b".repeat(64) };
+  const bundle = JSON.stringify([slot]);
+  const digest = text => createHash("sha256").update(text).digest("hex");
+  writeFileSync(dir + "/roster.json", JSON.stringify([{ id: slot.id, platforms: ["Web"] }]));
+  writeFileSync(dir + "/bundle.json", bundle);
+  // Exercise the actual fetch reader, fallback and exit status, never a live Worker.
+  writeFileSync(dir + "/fetch.mjs", `
+    globalThis.fetch = async (url, options) => {
+      if (options.method !== "GET" || options.cache !== "no-store") throw Error("expected a fresh read");
+      if (url === "https://launchpad.example/version") return Response.json({ version: process.env.REVISION });
+      if (url !== "https://launchpad.example/catalog.json") throw Error("unexpected URL");
+      if (!options.headers["user-agent"]) return new Response(null, { status: 429 });
+      return new Response(process.env.CATALOG);
+    };
+  `);
+  for (const [catalog, enforce, exit] of [
+    [bundle, true, 0],
+    [JSON.stringify([{ ...slot, wasmSha256: "c".repeat(64) }]), true, 3],
+    [JSON.stringify([{ ...slot, sourceCommit: "d".repeat(40) }]), true, 3],
+    [bundle + "\n", true, 3],
+    [bundle + "\n", false, 0],
+  ]) {
+    const result = spawnSync(process.execPath, [
+      "--import", dir + "/fetch.mjs", "release-census.mjs", "--candidate-sha", sha,
+      "--roster", dir + "/roster.json", "--bundled-catalog", dir + "/bundle.json",
+      "--version-url", "https://launchpad.example/version", "--catalog-url", "https://launchpad.example/catalog.json",
+      ...(enforce ? ["--fail-on-drift"] : []),
+    ], { cwd: new URL("..", import.meta.url), encoding: "utf8", env: { REVISION: sha, CATALOG: catalog } });
+    assert.equal(result.status, exit, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.bundledCatalogSha256, digest(bundle));
+    assert.equal(report.deployedCatalogSha256, digest(catalog));
+    assert.equal(report.catalogBytesMatch, bundle === catalog);
+    assert.equal(report.retrieval.catalog, "browser-user-agent-fallback");
   }
 });
 
 test("oracle: compiler pins and shared web inputs trigger the release before any shard runs", () => {
   const paths = workflow.split("\n    paths:\n")[1].split("\npermissions:")[0];
   const patterns = [...paths.matchAll(/^      - "([^"]+)"/gm)].map(m => m[1]);
+  // The last matching pattern wins for each path. A single included file
+  // in a mixed push must still enqueue the full release.
+  const included = source => patterns.reduce((selected, pattern) => {
+    const exclude = pattern.startsWith("!");
+    const glob = exclude ? pattern.slice(1) : pattern;
+    return matchesGlob(source, glob) ? !exclude : selected;
+  }, false);
   for (const source of [
     "pkgs/id/packages/id-chomper-maze/package.roc",
     "pkgs/id/packages/id-replay-overlay/package.roc",
     "pkgs/id/packages/id-roguelike/package.roc",
     "pkgs/id/examples/bloom-commons/build.sh",
     "pkgs/id/examples/roc-toolchain.sh",
+    "pkgs/id/examples/wasm-size-budget.sh",
+    "pkgs/id/examples/wasm-size-budgets.txt",
     "pkgs/id/scripts/build-midway.sh",
     "pkgs/id/scripts/roc_kit_build.py",
     "pkgs/id/nix/roc-version",
     "pkgs/id/nix/roc.nix",
     "pkgs/id/flake.lock",
     "pkgs/id/android/launchpad/release-plan.sh",
-  ]) assert.ok(patterns.some(pattern => matchesGlob(source, pattern)), source);
+    "pkgs/id/android/launchpad/test_verify_offline.py",
+    "pkgs/id/packages/id-color/Contrast.roc",
+    "pkgs/id/apps/asteroids/game/Game.roc",
+    "pkgs/id/apps/asteroids/app.toml",
+    "pkgs/id/apps/asteroids/web/build.sh",
+    "pkgs/id/examples/roc-web-wasm/test/playthroughs.mjs",
+    "pkgs/id/scripts/test_roc_kit_web.mjs",
+    "pkgs/id-explorer/test/catalog-runtime.mjs",
+    "pkgs/id-explorer/test/browser_shards_test.py",
+    "pkgs/id-explorer/test/unit-price-browser.mjs",
+    "pkgs/id-explorer/services/notes/README.md",
+    "pkgs/id-explorer/community/guide.md",
+    "pkgs/id-explorer/player/player.mjs",
+    "pkgs/id-explorer/super/wardrobe.mjs",
+    "pkgs/id-explorer/src/public.ts",
+    ".github/workflows/id-explorer-deploy.yml",
+  ]) assert.ok(included(source), source);
+
+  const nonShipping = [
+    "pkgs/id/apps/light-trails/README.md",
+    "pkgs/id/packages/id-color/README.md",
+    "pkgs/id-explorer/README.md",
+    "pkgs/id-explorer/docs/score-adapters.md",
+    "pkgs/id-explorer/player/club/peers.md",
+    "pkgs/id-explorer/super/rally.md",
+    "pkgs/id-explorer/test/super-e2e/README.md",
+    "pkgs/id-explorer/player/run-trail.test.mjs",
+    "pkgs/id-explorer/super/rally.test.mjs",
+    "pkgs/id-explorer/test/progress.test.mjs",
+    "pkgs/id-explorer/test/super-e2e/tier1/m4_arcade_backroom.test.mjs",
+  ];
+  for (const path of nonShipping) assert.equal(included(path), false, path);
+  assert.ok([...nonShipping, "pkgs/id-explorer/super/rally.mjs"].some(included));
 
   const candidate = workflow.split("\n  candidate:\n")[1].split("\n  image:\n")[0];
-  assert.match(candidate, /node --experimental-transform-types --test test\/\*\.test\.mjs/);
   assert.match(candidate, /python3 test\/browser_shards_test\.py/);
   for (const job of ["image","browser-modules"])
     assert.ok(workflow.includes("\n  "+job+":\n    needs: candidate\n"),job);

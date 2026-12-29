@@ -8,7 +8,7 @@
 
 This supplement documents the schema and encoding-resolution semantics of the PostgreSQL `pg_conversion` system catalog, grounded in:
 
-- PostgreSQL Documentation, *System Catalog `pg_conversion`*: `https://www.postgresql.org/docs/current/catalog-pg-conversion.html`.
+- PostgreSQL Documentation, _System Catalog `pg_conversion`_: `https://www.postgresql.org/docs/current/catalog-pg-conversion.html`.
 
 ## Catalog Purpose
 
@@ -17,16 +17,16 @@ This supplement documents the schema and encoding-resolution semantics of the Po
 
 ## Schema (`pg_conversion` Columns)
 
-| Column | Type | Semantics |
-| --- | --- | --- |
-| `oid` | `oid` | Row identifier. |
-| `conname` | `name` | Conversion name (unique within its containing namespace). |
-| `connamespace` | `oid` (references `pg_namespace.oid`) | OID of the schema namespace containing this conversion. |
-| `conowner` | `oid` (references `pg_authid.oid`) | Role OID of the conversion owner. |
-| `conforencoding` | `int4` | Numeric source encoding ID (translatable to a name via `pg_encoding_to_char()`). |
-| `contoencoding` | `int4` | Numeric destination encoding ID (translatable via `pg_encoding_to_char()`). |
-| `conproc` | `regproc` (references `pg_proc.oid`) | Conversion function invoked to translate bytes between encodings. |
-| `condefault` | `bool` | `true` if this conversion is the default conversion for its source/destination encoding pair in its schema. |
+| Column           | Type                                  | Semantics                                                                                                   |
+| ---------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `oid`            | `oid`                                 | Row identifier.                                                                                             |
+| `conname`        | `name`                                | Conversion name (unique within its containing namespace).                                                   |
+| `connamespace`   | `oid` (references `pg_namespace.oid`) | OID of the schema namespace containing this conversion.                                                     |
+| `conowner`       | `oid` (references `pg_authid.oid`)    | Role OID of the conversion owner.                                                                           |
+| `conforencoding` | `int4`                                | Numeric source encoding ID (translatable to a name via `pg_encoding_to_char()`).                            |
+| `contoencoding`  | `int4`                                | Numeric destination encoding ID (translatable via `pg_encoding_to_char()`).                                 |
+| `conproc`        | `regproc` (references `pg_proc.oid`)  | Conversion function invoked to translate bytes between encodings.                                           |
+| `condefault`     | `bool`                                | `true` if this conversion is the default conversion for its source/destination encoding pair in its schema. |
 
 ## Practical Introspection Notes
 

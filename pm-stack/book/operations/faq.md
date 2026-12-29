@@ -4,7 +4,7 @@ Questions a new operator asks, answered from the surveys. Each answer names its 
 
 ## Is the notify relay live?
 
-The Worker is deployed and its routes are routed, but the full relay path is not live end-to-end (D5, resolved as to deployment and routing). The `pm-notify` Worker is recorded in `pm-stack/platform/workers.json` as in service, deployed by hand on 2026-11-26 (#14950) at `https://pm-notify.developing-today.workers.dev`. Its event-mirror route and its edge answer-intake routes are routed in its code — the source header lists them in the closed route list. What remains is the laptop side: with no `PM_AGG_NOTIFY_RELAY_URL` configured, the aggregator posts no heartbeats, and phone answers go to the laptop aggregator. See [Tutorial: trace a push notification from event to answer](../tutorials/trace-a-push.md).
+The Worker is deployed and its routes are routed, but the full relay path is not live end-to-end (D5, resolved as to deployment and routing). The `pm-notify` Worker is recorded in `pm-stack/platform/workers.json` as in service, deployed through GitHub Actions (`pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26) at `https://pm-notify.developing-today.workers.dev`. Its event-mirror route and its edge answer-intake routes are routed in its code — the source header lists them in the closed route list. What remains is the laptop side: with no `PM_AGG_NOTIFY_RELAY_URL` configured, the aggregator posts no heartbeats, and phone answers go to the laptop aggregator. See [Tutorial: trace a push notification from event to answer](../tutorials/trace-a-push.md).
 
 ## Is Kaneo our fork?
 
@@ -20,7 +20,7 @@ The console does, and the aggregator service does not (D4). The aggregator's cen
 
 ## How many Cloudflare Workers are there?
 
-Twenty-four in the platform registry, 22 in the programme census's estate scope (D6). `pm-stack/platform/workers.json` lists 24, and its test holds the list to the repository's wrangler files. The platform README now states the same registry figure (its earlier "eighteen" was stale, corrected 2026-11-30). The census ledger counts 22 across its wider estate scope. Cite the count with its source.
+Thirty-four in the live platform registry, 22 in the dated programme census's estate scope (D6). `pm-stack/platform/workers.json` lists 34 Workers (32 in service — 28 deployed through GitHub Actions, 4 deployed by hand — and 2 not deployed), and `pm-stack/platform/workers.test.ts` holds the list to the repository's wrangler files. Earlier prose figures (18 on 2026-11-23, 24 on 2026-11-30) lagged subsequent Worker additions. The census ledger counts 22 across its dated estate scope. Cite the count with its source.
 
 ## Does the PM stack call an LLM, or use embeddings?
 

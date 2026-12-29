@@ -72,50 +72,50 @@ describe("download menu disclosure", () => {
     expect(document.activeElement).toBe(document.getElementById("download-btn"));
   });
 
-describe("download menu actions (#26281)", () => {
-  const hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  describe("download menu actions (#26281)", () => {
+    const hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-  it("offers saved, current and ProseMirror-JSON as three distinct actions", () => {
-    const actions = downloadMenuActions({ savedHash: hash, isProseMirror: true });
-    expect(actions.map((a) => a.id)).toEqual(["saved", "current", "json"]);
-    // Each action names a different source: the saved action is the blob
-    // href with no API format, the buffer actions are API formats with
-    // no href, so no action can serve another action's bytes.
-    expect(actions[0]).toMatchObject({ format: null, href: `/blob/${hash}`, savedHash: hash });
-    expect(actions[1]).toMatchObject({ format: "raw", href: null });
-    expect(actions[2]).toMatchObject({ format: "json", href: null });
+    it("offers saved, current and ProseMirror-JSON as three distinct actions", () => {
+      const actions = downloadMenuActions({ savedHash: hash, isProseMirror: true });
+      expect(actions.map((a) => a.id)).toEqual(["saved", "current", "json"]);
+      // Each action names a different source: the saved action is the blob
+      // href with no API format, the buffer actions are API formats with
+      // no href, so no action can serve another action's bytes.
+      expect(actions[0]).toMatchObject({ format: null, href: `/blob/${hash}`, savedHash: hash });
+      expect(actions[1]).toMatchObject({ format: "raw", href: null });
+      expect(actions[2]).toMatchObject({ format: "json", href: null });
+    });
+
+    it("includes the saved hash in the saved-copy entry's label", () => {
+      const [saved] = downloadMenuActions({ savedHash: hash, isProseMirror: true });
+      expect(saved?.label).toContain(hash);
+    });
+
+    it("omits the saved action when the document has never been saved", () => {
+      for (const savedHash of [null, undefined, "", "  "]) {
+        const actions = downloadMenuActions({ savedHash, isProseMirror: true });
+        expect(actions.map((a) => a.id)).toEqual(["current", "json"]);
+      }
+    });
+
+    it("omits the JSON action for plain-text documents", () => {
+      for (const isProseMirror of [false, undefined]) {
+        const actions = downloadMenuActions({ savedHash: hash, isProseMirror });
+        expect(actions.map((a) => a.id)).toEqual(["saved", "current"]);
+      }
+    });
+
+    it("always offers the current buffer, even with no hash and no ProseMirror form", () => {
+      expect(downloadMenuActions({}).map((a) => a.id)).toEqual(["current"]);
+      expect(downloadMenuActions().map((a) => a.id)).toEqual(["current"]);
+    });
   });
 
-  it("includes the saved hash in the saved-copy entry's label", () => {
-    const [saved] = downloadMenuActions({ savedHash: hash, isProseMirror: true });
-    expect(saved?.label).toContain(hash);
+  describe("download menu disclosure (continued)", () => {
+    it("does nothing when the page has no download menu", () => {
+      document.body.innerHTML = "";
+      expect(() => toggleDownloadMenu()).not.toThrow();
+      expect(closeDownloadMenu(document, { restoreFocus: true })).toBe(false);
+    });
   });
-
-  it("omits the saved action when the document has never been saved", () => {
-    for (const savedHash of [null, undefined, "", "  "]) {
-      const actions = downloadMenuActions({ savedHash, isProseMirror: true });
-      expect(actions.map((a) => a.id)).toEqual(["current", "json"]);
-    }
-  });
-
-  it("omits the JSON action for plain-text documents", () => {
-    for (const isProseMirror of [false, undefined]) {
-      const actions = downloadMenuActions({ savedHash: hash, isProseMirror });
-      expect(actions.map((a) => a.id)).toEqual(["saved", "current"]);
-    }
-  });
-
-  it("always offers the current buffer, even with no hash and no ProseMirror form", () => {
-    expect(downloadMenuActions({}).map((a) => a.id)).toEqual(["current"]);
-    expect(downloadMenuActions().map((a) => a.id)).toEqual(["current"]);
-  });
-});
-
-describe("download menu disclosure (continued)", () => {
-  it("does nothing when the page has no download menu", () => {
-    document.body.innerHTML = "";
-    expect(() => toggleDownloadMenu()).not.toThrow();
-    expect(closeDownloadMenu(document, { restoreFocus: true })).toBe(false);
-  });
-});
 });

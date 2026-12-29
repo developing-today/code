@@ -11,18 +11,19 @@
 
 `pg_stat_user_functions` reports cumulative per-function execution counts and elapsed timings for tracked user-defined functions in the current database. Unlike `pg_stat_statements` (which aggregates per top-level SQL statement), `pg_stat_user_functions` attributes execution time across nested function call chains.
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `funcid` | `oid` | OID of the function (joins to `pg_proc.oid`; disambiguates overloaded functions sharing a name). |
-| `schemaname` | `name` | Name of the schema containing the function. |
-| `funcname` | `name` | Name of the function. |
-| `calls` | `bigint` | Number of times this function has been called. |
-| `total_time` | `double precision` | Total time spent in this function and all other functions called by it (milliseconds). |
-| `self_time` | `double precision` | Total time spent in this function itself, excluding nested tracked function calls (milliseconds). |
+| Column       | Type               | Meaning                                                                                           |
+| ------------ | ------------------ | ------------------------------------------------------------------------------------------------- |
+| `funcid`     | `oid`              | OID of the function (joins to `pg_proc.oid`; disambiguates overloaded functions sharing a name).  |
+| `schemaname` | `name`             | Name of the schema containing the function.                                                       |
+| `funcname`   | `name`             | Name of the function.                                                                             |
+| `calls`      | `bigint`           | Number of times this function has been called.                                                    |
+| `total_time` | `double precision` | Total time spent in this function and all other functions called by it (milliseconds).            |
+| `self_time`  | `double precision` | Total time spent in this function itself, excluding nested tracked function calls (milliseconds). |
 
 ## 2. Controlling Collection with `track_functions`
 
 By default, `pg_stat_user_functions` is empty because `track_functions` defaults to `none`. Superusers (or roles granted `SET` privilege on the parameter) can configure `track_functions` to:
+
 - `none` (default): function call tracking disabled.
 - `pl`: tracks procedural-language functions only (e.g., PL/pgSQL).
 - `all`: tracks procedural-language, SQL, and C-language functions.

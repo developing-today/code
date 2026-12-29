@@ -27,7 +27,13 @@ fn portal_message_requires_mutual_grants_and_respects_size_limit() {
 
     receiver.grant("world-a");
     assert_eq!(
-        check_portal_message(&sender, &receiver, "world-a", "world-b", MAX_PORTAL_MESSAGE_BYTES),
+        check_portal_message(
+            &sender,
+            &receiver,
+            "world-a",
+            "world-b",
+            MAX_PORTAL_MESSAGE_BYTES
+        ),
         Ok(())
     );
     assert_eq!(

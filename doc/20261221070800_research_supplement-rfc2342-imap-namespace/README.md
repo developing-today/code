@@ -3,7 +3,7 @@
 - **Track / Slice**: Track C (`C637-C639`)
 - **Batch**: `21513-b480` (`code-producer-seat`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: M. Gahrns and C. Newman, *IMAP4 Namespace*, IETF RFC 2342, Standards Track (Proposed Standard), May 1998, `https://www.rfc-editor.org/subjects/imap/` (ABNF updated in RFC 4466 `https://www.rfc-editor.org/info/rfc4466/`; integrated into IMAP4rev2 RFC 9051 Section 5.1.2 `https://www.rfc-editor.org/info/rfc9051/`)
+- **Primary Source**: M. Gahrns and C. Newman, _IMAP4 Namespace_, IETF RFC 2342, Standards Track (Proposed Standard), May 1998, `https://www.rfc-editor.org/subjects/imap/` (ABNF updated in RFC 4466 `https://www.rfc-editor.org/info/rfc4466/`; integrated into IMAP4rev2 RFC 9051 Section 5.1.2 `https://www.rfc-editor.org/info/rfc9051/`)
 
 ## 1. Purpose: Automatic Mailbox Prefix Discovery
 
@@ -13,11 +13,11 @@ IMAP4rev1 servers vary widely in how they organize mailbox hierarchies (for exam
 
 The untagged `NAMESPACE` response returns three ordered namespace slots (each either a parenthesized list of `(prefix delimiter)` descriptors or `NIL` when unavailable):
 
-| Response Position | Namespace Category | Semantics |
-| --- | --- | --- |
-| 1st | **Personal Namespace(s)** | Mailboxes within the personal scope of the authenticated user on the connection; typically accessible only to that user. |
-| 2nd | **Other Users' Namespace(s)** | Mailboxes belonging to other individual users to which the authenticated user may have delegated access (typically at most one per user on a server). |
-| 3rd | **Shared Namespace(s)** | Mailboxes intended to be shared among users that do not reside inside any single user's Personal Namespace (multiple shared namespaces may be advertised). |
+| Response Position | Namespace Category            | Semantics                                                                                                                                                  |
+| ----------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1st               | **Personal Namespace(s)**     | Mailboxes within the personal scope of the authenticated user on the connection; typically accessible only to that user.                                   |
+| 2nd               | **Other Users' Namespace(s)** | Mailboxes belonging to other individual users to which the authenticated user may have delegated access (typically at most one per user on a server).      |
+| 3rd               | **Shared Namespace(s)**       | Mailboxes intended to be shared among users that do not reside inside any single user's Personal Namespace (multiple shared namespaces may be advertised). |
 
 ## 3. Grammar Modernization and IMAP4rev2 Integration
 

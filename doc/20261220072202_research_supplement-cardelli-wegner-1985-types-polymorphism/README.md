@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b448` / Track A (`A595-A597`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Luca Cardelli and Peter Wegner, "On Understanding Types, Data Abstraction, and Polymorphism," *ACM Computing Surveys*, Vol. 17, No. 4, pp. 471-522, December 1985 (`https://lucacardelli.name/Papers/OnUnderstanding.A4.pdf`; bibliographic reference: `https://lucacardelli.name/indexBioScientific.html`)
+- **Primary Source**: Luca Cardelli and Peter Wegner, "On Understanding Types, Data Abstraction, and Polymorphism," _ACM Computing Surveys_, Vol. 17, No. 4, pp. 471-522, December 1985 (`https://lucacardelli.name/Papers/OnUnderstanding.A4.pdf`; bibliographic reference: `https://lucacardelli.name/indexBioScientific.html`)
 
 ## 1. Taxonomy of Polymorphism
 
@@ -18,7 +18,7 @@ Cardelli and Wegner's 1985 survey established the canonical classification of po
 ## 2. Quantified Types, Data Abstraction, and Bounded Quantification
 
 - **Existential Types for Data Abstraction**: Abstract data types (ADTs) and modules are modeled via existential quantification (`exists alpha. T`), hiding the concrete representation type while exposing a typed interface of operations.
-- **Bounded Quantification (`Fun` / System F_<:)**: Combines parametric polymorphism with inclusion polymorphism by constraining type variables with upper bounds (`forall alpha <: Bound. T`), enabling type-safe generic operations over record/object subtypes without losing precision on return types.
+- **Bounded Quantification (`Fun` / System F\_<:)**: Combines parametric polymorphism with inclusion polymorphism by constraining type variables with upper bounds (`forall alpha <: Bound. T`), enabling type-safe generic operations over record/object subtypes without losing precision on return types.
 - **Type Soundness and Security**: Formalizing type systems with subtyping establishes static type soundness ("well-typed programs do not go wrong"), a foundational guarantee for both reliability and modern memory/language security.
 
 ## 3. Specification and Language-Design Relevance

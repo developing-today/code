@@ -1,4 +1,13 @@
 //! Property-based tests for `session_synth::synth`, `world_facts`, and `roc_cap_req`.
+//!
+//! ABI boundary note (Refs #20792, #20785): Host-side Rust property tests
+//! exercising `roc_world_platform_declaration` (schema/ABI version 1),
+//! `SignedWorldFacts`, `narrow_client_offers`, and `roc_cap_req`
+//! (`generate_cap_req`, `generate_cap_result`,
+//! `compose_capability_declarations`). Exposes no `extern "C"` FFI symbols
+//! or Wasm32 guest ABI shims; aligns with
+//! `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-world/platform.roc`.
 
 use std::collections::BTreeMap;
 
@@ -20,7 +29,10 @@ use proptest::prelude::*;
 fn offer_set_with_kv(max_keys: u64, max_item_bytes: u64) -> CapOfferSet {
     let mut params = BTreeMap::new();
     params.insert("max_keys".to_owned(), ParamVal::Int(max_keys as i64));
-    params.insert("max_item_bytes".to_owned(), ParamVal::Int(max_item_bytes as i64));
+    params.insert(
+        "max_item_bytes".to_owned(),
+        ParamVal::Int(max_item_bytes as i64),
+    );
     let mut caps = BTreeMap::new();
     caps.insert("kv.get".to_owned(), params);
     CapOfferSet { caps }

@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b450` / Track H (`H595-H597`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *PostgreSQL Documentation -- `pg_shadow`*, `https://www.postgresql.org/docs/current/view-pg-shadow.html`
+- **Primary Source**: _PostgreSQL Documentation -- `pg_shadow`_, `https://www.postgresql.org/docs/current/view-pg-shadow.html`
 
 ## 1. Purpose and Access Boundary
 
@@ -13,17 +13,17 @@ The `pg_shadow` system view exposes properties of all roles in `pg_authid` that 
 
 ## 2. Column Schema
 
-| Column | Type | Description |
-| :--- | :--- | :--- |
-| `usename` | `name` | User name (references `pg_authid.rolname`) |
-| `usesysid` | `oid` | Role OID (references `pg_authid.oid`) |
-| `usecreatedb` | `bool` | User can create databases |
-| `usesuper` | `bool` | User is a superuser |
-| `userepl` | `bool` | User can initiate streaming replication and manage backup mode |
-| `usebypassrls` | `bool` | User bypasses every row-level security (RLS) policy |
-| `passwd` | `text` | Encrypted password (`NULL` if none; see `pg_authid` for format) |
-| `valuntil` | `timestamptz` | Password expiration timestamp (applies only to password auth) |
-| `useconfig` | `text[]` | Session defaults for run-time configuration variables |
+| Column         | Type          | Description                                                     |
+| :------------- | :------------ | :-------------------------------------------------------------- |
+| `usename`      | `name`        | User name (references `pg_authid.rolname`)                      |
+| `usesysid`     | `oid`         | Role OID (references `pg_authid.oid`)                           |
+| `usecreatedb`  | `bool`        | User can create databases                                       |
+| `usesuper`     | `bool`        | User is a superuser                                             |
+| `userepl`      | `bool`        | User can initiate streaming replication and manage backup mode  |
+| `usebypassrls` | `bool`        | User bypasses every row-level security (RLS) policy             |
+| `passwd`       | `text`        | Encrypted password (`NULL` if none; see `pg_authid` for format) |
+| `valuntil`     | `timestamptz` | Password expiration timestamp (applies only to password auth)   |
+| `useconfig`    | `text[]`      | Session defaults for run-time configuration variables           |
 
 ## 3. Security and Auditing Relevance
 

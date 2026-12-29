@@ -46,7 +46,15 @@ fn gallery_publish_search_and_unpublish() {
 
     let page = gallery.author_page(&manifest.author).unwrap();
     assert_eq!(page.records.len(), 1);
-    assert_eq!(gallery.list(&ListQuery { author: None, name: None }).len(), 1);
+    assert_eq!(
+        gallery
+            .list(&ListQuery {
+                author: None,
+                name: None
+            })
+            .len(),
+        1
+    );
 
     let sig = sign_unpublish(&manifest.content_hash, &author);
     gallery.unpublish(&manifest.content_hash, &sig).unwrap();

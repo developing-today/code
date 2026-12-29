@@ -25,18 +25,20 @@
 ## 2. Architecture & Design Trade-offs
 
 ### Independent Stream Recovery & Connection Migration
+
 In HTTP/2 over TCP, a single dropped packet stalls every multiplexed stream in the kernel receive buffer. QUIC frames each stream independently over UDP: packet loss affects only the stream(s) whose frames were in that packet. Connection IDs (CIDs) decouple transport identity from the 4-tuple `(src_ip, src_port, dst_ip, dst_port)`, allowing a mobile client switching from Wi-Fi to LTE/5G to migrate seamlessly without re-handshaking TLS.
 
 ### Edge-Only Termination vs. End-to-End QUIC
-A widely overlooked operational reality (verified in Cloudflare's December 2026 Speed docs and real-world QUIC analyses): **most CDN "HTTP/3" deployments terminate QUIC at the edge and speak HTTP/2 over TCP to the origin**. Cloudflare explicitly notes that *"HTTP/3 connection to the origin is not yet supported"* and that enabling zone HTTP/3 does not automatically cover R2 custom domains without separate configuration. True end-to-end QUIC requires running an HTTP/3-capable origin (`quic-go`, `quinn`/`h3`, `quiche`, Caddy, Nginx) or Cloudflare Tunnel (`cloudflared` QUIC mode).
+
+A widely overlooked operational reality (verified in Cloudflare's December 2026 Speed docs and real-world QUIC analyses): **most CDN "HTTP/3" deployments terminate QUIC at the edge and speak HTTP/2 over TCP to the origin**. Cloudflare explicitly notes that _"HTTP/3 connection to the origin is not yet supported"_ and that enabling zone HTTP/3 does not automatically cover R2 custom domains without separate configuration. True end-to-end QUIC requires running an HTTP/3-capable origin (`quic-go`, `quinn`/`h3`, `quiche`, Caddy, Nginx) or Cloudflare Tunnel (`cloudflared` QUIC mode).
 
 ### Production Runtime Comparison (Late 2026)
 
-| Runtime | Language | Standards Coverage | Notable Strengths & Limits |
-| :--- | :--- | :--- | :--- |
-| **`quic-go`** (`quic-go.net`) | Pure Go | RFC 9000, 9114, 9204, 9218, 9221, 9297, 9298 (`masque-go`), 9484 (`connect-ip-go`), `webtransport-go`, `qlog`, Multipath | Works in Go's **FIPS 140-3** mode; continuously fuzzed on OSS-Fuzz and tested in QUIC Interop Runner. |
-| **`quinn` / `h3`** | Pure Rust | RFC 9000–9002, 9221, sans-IO `quinn-proto`, `h3`/`h3-webtransport` | Powers **Iroh**; clean async Tokio integration and sans-IO core for deterministic simulation/PBT. |
-| **Cloudflare `quiche`** | Rust (C FFI) | RFC 9000–9002, 9114, 9204, 9218, 9221, MASQUE, Multipath | Battle-tested at Cloudflare edge scale; requires BoringSSL C FFI (heavier cross-compile than pure-Rust `quinn` + `rustls`). |
+| Runtime                       | Language     | Standards Coverage                                                                                                       | Notable Strengths & Limits                                                                                                  |
+| :---------------------------- | :----------- | :----------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------- |
+| **`quic-go`** (`quic-go.net`) | Pure Go      | RFC 9000, 9114, 9204, 9218, 9221, 9297, 9298 (`masque-go`), 9484 (`connect-ip-go`), `webtransport-go`, `qlog`, Multipath | Works in Go's **FIPS 140-3** mode; continuously fuzzed on OSS-Fuzz and tested in QUIC Interop Runner.                       |
+| **`quinn` / `h3`**            | Pure Rust    | RFC 9000–9002, 9221, sans-IO `quinn-proto`, `h3`/`h3-webtransport`                                                       | Powers **Iroh**; clean async Tokio integration and sans-IO core for deterministic simulation/PBT.                           |
+| **Cloudflare `quiche`**       | Rust (C FFI) | RFC 9000–9002, 9114, 9204, 9218, 9221, MASQUE, Multipath                                                                 | Battle-tested at Cloudflare edge scale; requires BoringSSL C FFI (heavier cross-compile than pure-Rust `quinn` + `rustls`). |
 
 ## 3. Failure Modes & Security Considerations
 

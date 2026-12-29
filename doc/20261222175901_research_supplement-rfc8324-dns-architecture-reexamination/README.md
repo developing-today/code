@@ -4,7 +4,7 @@
 - **Track / Items**: Track E (`E724-E726`)
 - **Batch**: `21513-b546` (`offset-producer-seat`)
 - **Primary Source**:
-  - J. Klensin (February 2018), *DNS Privacy, Authorization, Special Uses, Encoding, Characters, Matching, and Root Structure: Time for Another Look?*, IETF RFC 8324 (Informational, Independent Stream): https://www.rfc-editor.org/info/rfc8324/
+  - J. Klensin (February 2018), _DNS Privacy, Authorization, Special Uses, Encoding, Characters, Matching, and Root Structure: Time for Another Look?_, IETF RFC 8324 (Informational, Independent Stream): https://www.rfc-editor.org/info/rfc8324/
 
 ## 1. Scope and Architectural Framing (E724)
 
@@ -32,6 +32,7 @@ A core contribution of `RFC 8324` is decomposing DNS name-matching complexity in
 - **Newer Application Protocols and Evolution (Section 3.13)**: Modern applications increasingly overload DNS with service metadata, policy assertions, and discovery hints, expanding resolver attack surface and coupling application evolution to slow-moving DNS middleboxes.
 
 ## 4. Engineering Takeaways for Naming and Protocol Specifications
+
 - **Separate Human Identifiers from Machine Lookup Keys**: Avoid overloading raw DNS labels with user-facing display or fuzzy-matching semantics; perform canonicalization and policy checks in an explicit upper layer.
 - **Treat Special-Use Names Explicitly**: Specifications that carve out non-global or local-only suffixes must document resolver boundary behavior to prevent leakage toward the public root.
 - **Account for Cache vs. Authorization Tension**: Any protocol relying on DNS for authorization or capability discovery must explicitly specify caching lifetime, DNSSEC/transport integrity, and failure-mode semantics.

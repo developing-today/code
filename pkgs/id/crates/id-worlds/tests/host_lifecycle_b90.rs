@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_worlds::host::{
-    HOST_FILE_NAME, HOST_FILE_VERSION, HostFile, LifecycleState, WakeMode,
-};
+use id_worlds::host::{HOST_FILE_NAME, HOST_FILE_VERSION, HostFile, LifecycleState, WakeMode};
 
 #[test]
 fn host_constants_and_lifecycle_states_match_contract() {

@@ -19,19 +19,21 @@ The unstable `rustc` flag **`-Z always-encode-mir=val`** (boolean, default: `no`
 Under default settings (`-Z always-encode-mir=no`), `rustc` minimizes crate metadata size and compilation overhead by encoding optimized MIR into crate metadata selectively (for example, generic functions, `#[inline]` / `#[inline(always)]` functions, `const fn` items, and trait default methods that downstream crates must monomorphize or evaluate). Non-generic, non-inlined concrete functions are compiled directly to object code in their defining crate without exporting their MIR bodies.
 
 When `-Z always-encode-mir=yes` is enabled:
+
 - Every function body in the crate has its MIR encoded into crate metadata alongside type signatures and symbol tables.
 - Downstream compiler passes, custom `rustc_driver` static analyzers, and MIR interpreters (such as Miri workflows executing across dependency boundaries) can inspect or interpret concrete function bodies from precompiled dependency `.rlib` artifacts without re-parsing upstream source code.
 
 ## 3. Build Overhead and Operational Trade-Offs (I726)
 
-| Dimension | Default (`always-encode-mir=no`) | Forced (`always-encode-mir=yes`) |
-| --- | --- | --- |
+| Dimension                    | Default (`always-encode-mir=no`)                   | Forced (`always-encode-mir=yes`)                         |
+| ---------------------------- | -------------------------------------------------- | -------------------------------------------------------- |
 | `.rlib` / `.rmeta` Footprint | Compact; only cross-crate instantiable MIR emitted | Significantly larger due to full-crate MIR serialization |
-| Compilation Speed | Faster metadata encoding and disk I/O | Extra serialization and deserialization cost per crate |
-| Cross-Crate MIR Availability | Partial (generics, `#[inline]`, `const`) | Complete across all functions in the crate |
-| Stability Guarantee | Standard `rustc` behavior | Nightly-only internal flag; no tracking issue |
+| Compilation Speed            | Faster metadata encoding and disk I/O              | Extra serialization and deserialization cost per crate   |
+| Cross-Crate MIR Availability | Partial (generics, `#[inline]`, `const`)           | Complete across all functions in the crate               |
+| Stability Guarantee          | Standard `rustc` behavior                          | Nightly-only internal flag; no tracking issue            |
 
 ## 4. Engineering Takeaways for Compiler Tooling Specs
+
 - **Scope Strictly to Analysis/Verification Profiles**: Never enable `-Z always-encode-mir=yes` in default release or CI build profiles; confine it to dedicated MIR-interpreter, formal-verification, or `rustc_driver` analysis jobs.
 - **Expect Artifact Growth**: Size build caches and artifact retention limits accordingly when compiling workspace dependency graphs with full MIR encoding enabled.
 - **Pin Toolchain Versions**: Because the flag has no stabilization tracking issue, toolchains invoking `-Z always-encode-mir` should pin an explicit nightly date and gate flag usage behind a feature-detection check.

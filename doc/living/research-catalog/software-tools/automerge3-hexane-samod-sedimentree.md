@@ -25,27 +25,30 @@ Automerge is a local-first JSON/rich-text CRDT engine maintained by Ink & Switch
 ## 2. Architecture & Design Trade-offs
 
 ### Runtime Columnar Storage (Automerge 3 / Hexane)
+
 - **Hash-Graph History**: Every change is content-addressed and causally linked in a DAG, giving Automerge built-in auditability, branching, and Byzantine eventual consistency properties (highlighted in Martin Kleppmann's SRDS 2026 keynote in Rome, September 2026).
 - **Compressed In-Memory Columns**: Instead of materializing one heap object per character insertion, Automerge 3 / Hexane keeps RLE/delta-encoded operation columns in memory and indexes rich-text marks separately. In September 2026 (`#1571`), reading marks via the mark index rather than scanning text sped up `get_marks` at the end of a 100k-character run from **9.05 ms to 1.6 µs** (verified upstream benchmark).
 - **API Ergonomics**: Automerge 3.0 removed the legacy `Automerge.Text` class; native JS strings are collaborative by default, while non-collaborative atomic strings use `ImmutableString` (renamed from `RawString`).
 
 ### Sync Topologies: `automerge-repo` 2.x / `samod` vs. `automerge-repo` 3.0 / Subduction
+
 - **V2 Bloom-Filter Sync (`automerge-repo` 2.x & `samod`)**: Peers exchange Bloom filters of known change hashes over WebSocket/BroadcastChannel/TCP. Fast for small-to-medium teams on trusted relays, and now interoperable across JS (`@automerge/automerge-repo`), Rust (`samod` v0.15–0.16), Python (`automerge-py` 0.2.0.dev), and Go (Probo's pure-Go V2 wire-compatible implementation, November 2026).
 - **V3 Stratified Sync (`automerge-repo` 3.0 + Subduction + Keyhive)**: Replaces cleartext Bloom-filter relays with **Sedimentree** (hash-depth stratified fragments) so untrusted relays can diff and store opaque ciphertexts without reading document plaintext. Subduction v0.17.x / `@automerge/subduction` v0.23.0 restricts subscription propagation to **upstream** connections (`#298`), preventing hub-and-spoke sync servers from fanning every subscription out to all leaf clients, and provides `subduction_hyper` (with an `axum` extractor) for embedding into existing Rust HTTP servers.
 
 ### Trade-offs
+
 - **Full History vs. Ephemeral State**: Retaining the full causal DAG enables offline time-travel, author masking, and Byzantine verification, but still grows monotonically unless compacted via checkpointing or shallow snapshots.
 - **Pre-1.0 Ecosystem Churn**: While `automerge` 3.5 core is production-tested, `automerge-repo` 3.0-alpha, `samod` 0.16, `subduction` 0.17, and `keyhive` 0.6 explicitly warn that APIs and wire codecs (Keyhive is migrating off `bincode`/`serde` to a canonical custom codec) are still evolving.
 
 ## 3. Benchmarks & Verified Claims vs. Speculation
 
-| Metric / Claim | Reported Value | Classification | Source |
-| :--- | :--- | :--- | :--- |
-| Memory footprint pasting *Moby Dick* (Automerge 2 vs 3.0) | **700 MB -> 1.3 MB** (~538x reduction) | Verified upstream benchmark | [Automerge 3.0 Release](https://automerge.org/blog/automerge-3/) |
-| Heavy-history document load time (pathological case) | **>17 hours (timeout) -> 9 seconds** | Verified upstream report | [Automerge 3.0 Release](https://automerge.org/blog/automerge-3/) |
-| `get_marks` at end of 100k-char run (`#1571` mark index) | **9.05 ms -> 1.6 µs** (~5,656x speedup) | Verified upstream PR benchmark | [This Month in Automerge: Sep '26](https://automerge.org/blog/2026-september/) |
-| Production Rust backend migration from Node `automerge-repo` to `samod` | 100% Rust backend in CatColab v0.5 | Verified third-party deployment | [Topos Institute CatColab v0.5](https://topos.institute/blog/2026-03-23-catcolab-0-5-sandpiper/) |
-| Keyhive + Subduction production readiness | Experimental / alpha; canonical codec still finalizing | Verified upstream caveat | [This Month in Automerge: Nov '26](https://automerge.org/blog/2026-november/) |
+| Metric / Claim                                                          | Reported Value                                         | Classification                  | Source                                                                                           |
+| :---------------------------------------------------------------------- | :----------------------------------------------------- | :------------------------------ | :----------------------------------------------------------------------------------------------- |
+| Memory footprint pasting _Moby Dick_ (Automerge 2 vs 3.0)               | **700 MB -> 1.3 MB** (~538x reduction)                 | Verified upstream benchmark     | [Automerge 3.0 Release](https://automerge.org/blog/automerge-3/)                                 |
+| Heavy-history document load time (pathological case)                    | **>17 hours (timeout) -> 9 seconds**                   | Verified upstream report        | [Automerge 3.0 Release](https://automerge.org/blog/automerge-3/)                                 |
+| `get_marks` at end of 100k-char run (`#1571` mark index)                | **9.05 ms -> 1.6 µs** (~5,656x speedup)                | Verified upstream PR benchmark  | [This Month in Automerge: Sep '26](https://automerge.org/blog/2026-september/)                   |
+| Production Rust backend migration from Node `automerge-repo` to `samod` | 100% Rust backend in CatColab v0.5                     | Verified third-party deployment | [Topos Institute CatColab v0.5](https://topos.institute/blog/2026-03-23-catcolab-0-5-sandpiper/) |
+| Keyhive + Subduction production readiness                               | Experimental / alpha; canonical codec still finalizing | Verified upstream caveat        | [This Month in Automerge: Nov '26](https://automerge.org/blog/2026-november/)                    |
 
 ## 4. Failure Modes & Security Considerations
 

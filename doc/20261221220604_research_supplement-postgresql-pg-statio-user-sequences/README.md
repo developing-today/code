@@ -11,13 +11,13 @@
 
 ## 2. Schema and Column Semantics
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `relid` | `oid` | OID of the sequence relation (`pg_class.oid`). |
-| `schemaname` | `name` | Name of the schema containing the sequence. |
-| `relname` | `name` | Name of the sequence. |
-| `blks_read` | `bigint` | Number of disk blocks read for this sequence (shared buffer misses fetched from OS page cache or storage). |
-| `blks_hit` | `bigint` | Number of buffer hits in PostgreSQL's shared buffers for this sequence. |
+| Column       | Type     | Meaning                                                                                                    |
+| ------------ | -------- | ---------------------------------------------------------------------------------------------------------- |
+| `relid`      | `oid`    | OID of the sequence relation (`pg_class.oid`).                                                             |
+| `schemaname` | `name`   | Name of the schema containing the sequence.                                                                |
+| `relname`    | `name`   | Name of the sequence.                                                                                      |
+| `blks_read`  | `bigint` | Number of disk blocks read for this sequence (shared buffer misses fetched from OS page cache or storage). |
+| `blks_hit`   | `bigint` | Number of buffer hits in PostgreSQL's shared buffers for this sequence.                                    |
 
 Every PostgreSQL sequence is stored on disk as a single-page (8 KiB) relation. Each `nextval()` call that crosses the backend's local sequence cache must read or pin that single page in shared buffers, incrementing either `blks_hit` (if already resident in `shared_buffers`) or `blks_read` (if evicted and reloaded from OS cache/disk).
 

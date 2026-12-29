@@ -15,25 +15,27 @@
 
 **BLAKE3** achieves multi-GB/s throughput on large files by hashing 4–16 independent 1,024-byte chunks simultaneously inside a single CPU's SIMD lanes (`NEON` width = 4, `AVX2` width = 8, `AVX-512` width = 16). However, when a content-addressed store, CRDT log, or patch verifier hashes **millions of independent small blobs (<=1 KiB each)** one by one using `blake3::hash()`, **BLAKE3's internal intra-file SIMD parallelism goes completely unused**—every call executes only 1 lane!
 
-In October 2025, the Iroh engineering team published a deep dive demonstrating how to repurpose BLAKE3's internal `Platform::hash_many` SIMD primitive across *independent* small blobs, unlocking **2.34x single-thread speedup on Apple Silicon NEON** and **~8.5x multi-core speedup with Rayon** (verified upstream benchmark).
+In October 2025, the Iroh engineering team published a deep dive demonstrating how to repurpose BLAKE3's internal `Platform::hash_many` SIMD primitive across _independent_ small blobs, unlocking **2.34x single-thread speedup on Apple Silicon NEON** and **~8.5x multi-core speedup with Rayon** (verified upstream benchmark).
 
 ## 2. Architecture & Low-Level Mechanics
 
 ### Repurposing `Platform::hash_many` Across Independent Blobs
+
 To hash `MAX_SIMD_DEGREE` independent 1,024-byte blobs in parallel without altering BLAKE3's cryptographic specification:
+
 1. **Disable Counter Increment (`IncrementCounter::No`, counter = `0`)**: Normally `hash_many` increments the chunk counter (`0, 1, 2, ...`) for sequential chunks of one file. Setting `IncrementCounter::No` with counter `0` ensures every SIMD lane computes chunk `0` of its own independent blob.
 2. **Set Root & Boundary Flags**: A 1,024-byte BLAKE3 chunk is compressed in 64-byte blocks. Passing `flag_start = CHUNK_START`, `flag_end = CHUNK_END`, and adding the **`ROOT`** flag on the final block causes each lane to emit the exact cryptographic **root hash** (identical bit-for-bit to `blake3::hash()`) rather than an intermediate chaining value.
 3. **Strict Alignment Constraints**: The caller must supply exactly `platform::MAX_SIMD_DEGREE` slices (e.g., 4 on NEON, 16 on AVX-512) whose lengths are multiples of the 64-byte block size; trailing/variable-length remainders fall back to scalar `blake3::hash()`.
 
 ### Verified Upstream Benchmarks (1,048,576 x 1 KiB Blobs = 1 GiB, Oct 2025)
 
-| Configuration (Apple Silicon 10-Core NEON) | Elapsed Time | Throughput | Speedup |
-| :--- | :--- | :--- | :--- |
-| Standard `blake3::hash()` loop (1 thread) | **1,282.1 ms** | ~0.82 GiB/s | 1.00x (baseline) |
-| SIMD `hash_many` across blobs (1 thread, NEON width 4) | **547.3 ms** | ~1.96 GiB/s | **2.34x** |
-| SIMD `hash_many` + Rayon (10 cores) | **151.5 ms** | **~7.09 GiB/s** | **~8.46x** (vs. single-thread baseline) |
+| Configuration (Apple Silicon 10-Core NEON)             | Elapsed Time   | Throughput      | Speedup                                 |
+| :----------------------------------------------------- | :------------- | :-------------- | :-------------------------------------- |
+| Standard `blake3::hash()` loop (1 thread)              | **1,282.1 ms** | ~0.82 GiB/s     | 1.00x (baseline)                        |
+| SIMD `hash_many` across blobs (1 thread, NEON width 4) | **547.3 ms**   | ~1.96 GiB/s     | **2.34x**                               |
+| SIMD `hash_many` + Rayon (10 cores)                    | **151.5 ms**   | **~7.09 GiB/s** | **~8.46x** (vs. single-thread baseline) |
 
-*Note*: Wider x86_64 `AVX-512` (SIMD degree 16, e.g., AMD Threadripper / Zen 4–5) yields substantially higher single-thread scaling than 4-wide NEON (inference from SIMD width; benchmark directly on target hardware).
+_Note_: Wider x86_64 `AVX-512` (SIMD degree 16, e.g., AMD Threadripper / Zen 4–5) yields substantially higher single-thread scaling than 4-wide NEON (inference from SIMD width; benchmark directly on target hardware).
 
 ## 3. Design Trade-offs & Failure Modes
 

@@ -39,10 +39,7 @@ fn vk(seed: u8) -> VerifyingKey {
 }
 
 fn default_peers() -> BTreeMap<String, VerifyingKey> {
-    BTreeMap::from([
-        ("bob".to_owned(), vk(2)),
-        ("carol".to_owned(), vk(3)),
-    ])
+    BTreeMap::from([("bob".to_owned(), vk(2)), ("carol".to_owned(), vk(3))])
 }
 
 fn default_config(interval: u64, jitter: u64, timeout: u64, ttl: u64) -> ProbeConfig {

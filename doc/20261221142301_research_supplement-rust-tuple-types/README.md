@@ -17,7 +17,7 @@ In Rust, a tuple type is a heterogeneous, fixed-arity structural product type wr
 ## 2. Field Access, Destructuring & Unsized Tail
 
 - **Positional field names**: Tuple fields are accessed by zero-based decimal integer literals (`t.0`, `t.1`, ...) or pattern destructuring (`let (a, b) = t;`).
-- **Dynamically sized tail**: As a compound type, only the *last* element of a tuple may be dynamically sized (`?Sized`), making the entire tuple `?Sized` (for example, `(u32, [u8])`).
+- **Dynamically sized tail**: As a compound type, only the _last_ element of a tuple may be dynamically sized (`?Sized`), making the entire tuple `?Sized` (for example, `(u32, [u8])`).
 - **Memory layout**: Tuples use the unspecified `#[repr(Rust)]` layout by default; the compiler may reorder fields and insert padding for alignment. Code must never assume C-order field offsets for Rust tuples across FFI boundaries.
 
 ## 3. Standard Library Trait Implementations & Arity Limits

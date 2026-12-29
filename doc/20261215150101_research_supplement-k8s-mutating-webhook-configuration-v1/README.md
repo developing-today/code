@@ -25,12 +25,12 @@ Because mutating admission plugins run sequentially and a later plugin can modif
 
 ## 3. `failurePolicy`, `sideEffects`, and Timeouts (`F279`)
 
-| Field | Allowed Values (`v1`) | Default & Operational Effect |
-| --- | --- | --- |
-| `failurePolicy` | `Fail`, `Ignore` | Defaults to `Fail`; unrecognized errors or timeouts reject the API request under `Fail` and allow continuation under `Ignore`. |
-| `sideEffects` | `None`, `NoneOnDryRun` | Required in `v1`; `NoneOnDryRun` requires the webhook to suppress side effects whenever `dryRun: true` is set on the request. |
-| `timeoutSeconds` | `1`..`30` | Defaults to `10` seconds; keep short on critical paths to avoid stalling control-plane writes. |
-| `admissionReviewVersions` | e.g., `["v1", "v1beta1"]` | Must include at least one version known to the API server; otherwise calls fail under `failurePolicy`. |
+| Field                     | Allowed Values (`v1`)     | Default & Operational Effect                                                                                                   |
+| ------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `failurePolicy`           | `Fail`, `Ignore`          | Defaults to `Fail`; unrecognized errors or timeouts reject the API request under `Fail` and allow continuation under `Ignore`. |
+| `sideEffects`             | `None`, `NoneOnDryRun`    | Required in `v1`; `NoneOnDryRun` requires the webhook to suppress side effects whenever `dryRun: true` is set on the request.  |
+| `timeoutSeconds`          | `1`..`30`                 | Defaults to `10` seconds; keep short on critical paths to avoid stalling control-plane writes.                                 |
+| `admissionReviewVersions` | e.g., `["v1", "v1beta1"]` | Must include at least one version known to the API server; otherwise calls fail under `failurePolicy`.                         |
 
 ## 4. Operational Audit Checklist
 

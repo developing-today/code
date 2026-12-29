@@ -148,6 +148,9 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n]) {
     "same seed must produce the same deal",
   );
   assert.equal(initial.won, false);
+  assert.equal(initial.grade, "-");
+  assert.match(game.view(), /GOAL: draw ONE closed loop/);
+  assert.match(game.view(), /Buttons: \[hint\] \[check\] \[reset\]/);
   assert.ok(!("solution" in initial), "the records never hold the solution");
   const n = initial.size;
   assert.ok([5, 7, 10].includes(n));
@@ -166,9 +169,10 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n]) {
     click("primary", 1, 1),
     click("primary", 2 * n + 1, 0),
   ]) {
-    const before = game.snapshot();
+    const before = game.records();
     game.update(1, bad);
-    assert.equal(game.snapshot(), before, `illegal move changed state: ${bad}`);
+    assert.deepEqual(game.records(), before, `illegal move changed state: ${bad}`);
+    assert.match(game.view(), /nothing changed/, `illegal move was silent: ${bad}`);
   }
 
   const clues = initial.clues.flatMap((row) =>
@@ -199,12 +203,40 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n, 7n, 8n]) {
     `seed ${seed}: drawing the solved loop should win`,
   );
   assert.equal(done.app_result.outcome, "won");
-  const after = game.snapshot();
+  assert.equal(done.grade, "S", "a hint-free solve grades S");
+  assert.match(game.view(), /Buttons: \[undo\] \[next\] \[reset\]/);
+  const after = game.records();
   const first = g.spot(loop[0]);
   game.update(1, click("primary", first.x, first.y));
-  assert.equal(game.snapshot(), after, "moves after the win are rejected");
+  assert.deepEqual(game.records(), after, "moves after the win are rejected");
   played += 1;
 }
+{
+  const game = await WebWasmApp.instantiate(bytes, 0n);
+  const budget = game.records().moves_left;
+  for (let i = 0; i < budget; i++)
+    game.update(1, i % 2 === 0 ? "line h 1 1" : "clear h 1 1");
+  const lost = game.records();
+  assert.equal(lost.lost, true, "spending the move budget loses");
+  assert.equal(lost.grade, "F");
+  assert.equal(lost.app_result.outcome, "lost");
+  assert.match(game.view(), /Buttons: \[next\] \[reset\]/);
+  game.update(1, "next");
+  assert.equal(game.records().lost, false, "next skips the lost puzzle");
+  assert.equal(game.records().size, lost.size, "the skip keeps the grid size");
+
+  const hinted = await WebWasmApp.instantiate(bytes, 0n);
+  hinted.update(1, "hint");
+  hinted.update(1, "hint");
+  hinted.update(1, "hint");
+  assert.equal(hinted.records().hints_left, 0);
+  hinted.update(1, "reset");
+  assert.equal(
+    hinted.records().hints_left,
+    0,
+    "reset must not refund hints already spent",
+  );
+}
 console.log(
-  `Slitherlink web WASM solved and won ${played} seeded deals from clues alone`,
+  `Slitherlink web WASM solved and won ${played} seeded deals from clues alone, and lost one on budget`,
 );

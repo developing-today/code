@@ -2,9 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use id_worlds::input_framing::{
-    InputAssembler, Limits, ReplyDisposition, ReplyFilter,
-};
+use id_worlds::input_framing::{InputAssembler, Limits, ReplyDisposition, ReplyFilter};
 
 struct ConsumeCsiR;
 

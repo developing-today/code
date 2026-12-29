@@ -3,7 +3,7 @@
 - **Track / Slice**: Track E (`E637-E639`)
 - **Batch**: `21513-b480` (`code-producer-seat`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: W. Mekking and D. Mahoney, *Moving DNSSEC Lookaside Validation (DLV) to Historic Status*, IETF RFC 8749, Standards Track, March 2020, `https://www.rfc-editor.org/info/rfc8749/` (updates RFC 6698 and RFC 6840 `https://www.rfc-editor.org/info/rfc6840/`)
+- **Primary Source**: W. Mekking and D. Mahoney, _Moving DNSSEC Lookaside Validation (DLV) to Historic Status_, IETF RFC 8749, Standards Track, March 2020, `https://www.rfc-editor.org/info/rfc8749/` (updates RFC 6698 and RFC 6840 `https://www.rfc-editor.org/info/rfc6840/`)
 
 ## 1. Context and Retirement Scope
 

@@ -16,10 +16,10 @@ ambiguous canonicalization.
 
 ## 2. `Signature-Input` and `Signature` Structured Fields (`C91`)
 
-| HTTP Header | Structured Field Type | Role in RFC 9421 |
-| --- | --- | --- |
-| **`Signature-Input`** | Dictionary of Inner Lists | Declares one or more labeled signatures (e.g., `sig1=(...)`), the ordered list of covered component identifiers, and signature parameters (`created`, `expires`, `keyid`, `alg`, `nonce`, `tag`) |
-| **`Signature`** | Dictionary of Byte Sequences | Carries the raw binary signature bytes keyed by the exact same label (`sig1=:...:`), enabling multiple independent signers to attach coexisting signatures to one message |
+| HTTP Header           | Structured Field Type        | Role in RFC 9421                                                                                                                                                                                 |
+| --------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`Signature-Input`** | Dictionary of Inner Lists    | Declares one or more labeled signatures (e.g., `sig1=(...)`), the ordered list of covered component identifiers, and signature parameters (`created`, `expires`, `keyid`, `alg`, `nonce`, `tag`) |
+| **`Signature`**       | Dictionary of Byte Sequences | Carries the raw binary signature bytes keyed by the exact same label (`sig1=:...:`), enabling multiple independent signers to attach coexisting signatures to one message                        |
 
 - **Multiple Signers & Verifiers**: Because both headers are Structured Field
   Dictionaries keyed by label, an intermediary can append a second signature
@@ -32,7 +32,7 @@ ambiguous canonicalization.
   components including `@method`, `@target-uri`, `@authority`, `@scheme`,
   `@request-target`, `@path`, `@query`, `@query-param`, and `@status`.
 - **Deterministic Signature Base**: Both signer and verifier construct an
-  identical multi-line ASCII *signature base* string:
+  identical multi-line ASCII _signature base_ string:
   1. One line per covered component identifier in the exact order listed in
      `Signature-Input`: `"<component-id>": <canonical-value>`.
   2. A final mandatory `"@signature-params": <inner-list-with-params>` line

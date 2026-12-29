@@ -4,7 +4,7 @@
 - **Batch**: `21513-b484` (`code-producer-seat`)
 - **Base Commit**: `8526ff8eaa0512d7a334aac0209e6070480c1c89`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Unstable Book, *`allow-features`* ([doc.rust-lang.org/beta/unstable-book/compiler-flags/allow-features.html](https://doc.rust-lang.org/beta/unstable-book/compiler-flags/allow-features.html)); The Cargo Book, *Unstable Features (`-Z allow-features`)* ([doc.rust-lang.org/cargo/reference/unstable.html](https://doc.rust-lang.org/cargo/reference/unstable.html))
+- **Primary Source**: The Rust Unstable Book, _`allow-features`_ ([doc.rust-lang.org/beta/unstable-book/compiler-flags/allow-features.html](https://doc.rust-lang.org/beta/unstable-book/compiler-flags/allow-features.html)); The Cargo Book, _Unstable Features (`-Z allow-features`)_ ([doc.rust-lang.org/cargo/reference/unstable.html](https://doc.rust-lang.org/cargo/reference/unstable.html))
 
 ## 1. Purpose and Stability Status
 
@@ -14,11 +14,11 @@ When a project must run a nightly toolchain (for example, to use a single target
 
 ## 2. Syntax and Enforcement Semantics
 
-| Invocation | Behavior |
-| --- | --- |
-| `rustc -Z allow-features=feat_a,feat_b` | Comma-separated allowlist (e.g., `-Z allow-features=ffi_pure,f16`). Any listed feature is permitted; any `#![feature(...)]` not in the list fails compilation with **`error[E0725]: the feature ... is not in the list of allowed features`**. |
-| `rustc -Z allow-features=` (or `cargo -Zallow-features=`) | Empty allowlist: **disallows all unstable features** on a nightly toolchain, effectively enforcing stable-only language/library surfaces while still permitting nightly tooling workflows. |
-| `cargo -Zallow-features=feat_a,feat_b` | Restricts both `cargo-features = [...]` entries in `Cargo.toml` and propagates the allowlist downward to invoked Rust tools (`rustc`, `rustdoc`). |
+| Invocation                                                | Behavior                                                                                                                                                                                                                                       |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rustc -Z allow-features=feat_a,feat_b`                   | Comma-separated allowlist (e.g., `-Z allow-features=ffi_pure,f16`). Any listed feature is permitted; any `#![feature(...)]` not in the list fails compilation with **`error[E0725]: the feature ... is not in the list of allowed features`**. |
+| `rustc -Z allow-features=` (or `cargo -Zallow-features=`) | Empty allowlist: **disallows all unstable features** on a nightly toolchain, effectively enforcing stable-only language/library surfaces while still permitting nightly tooling workflows.                                                     |
+| `cargo -Zallow-features=feat_a,feat_b`                    | Restricts both `cargo-features = [...]` entries in `Cargo.toml` and propagates the allowlist downward to invoked Rust tools (`rustc`, `rustdoc`).                                                                                              |
 
 ## 3. Interaction with `RUSTC_BOOTSTRAP` and `.cargo/config.toml`
 

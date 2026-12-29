@@ -10,10 +10,7 @@ const TENANT = "a".repeat(32);
 const DB_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const MODULE = "export class UserDO {} export default { fetch() { return new Response('unready', {status:503}); } };";
 
-function makeUploader(
-  fetchFn: (input: string, init?: RequestInit) => Promise<Response>,
-  timeoutMs?: number,
-) {
+function makeUploader(fetchFn: (input: string, init?: RequestInit) => Promise<Response>, timeoutMs?: number) {
   return new CloudflareTenantWorkerUploader({
     accountId: ACCOUNT,
     apiToken: TOKEN,
@@ -26,9 +23,7 @@ function makeUploader(
 }
 
 test("moduleDigest is memoized across repeated uploads and tracked in stats", async () => {
-  const uploader = makeUploader(async (url) =>
-    Response.json({ success: true, result: { id: url.split("/").at(-1) } }),
-  );
+  const uploader = makeUploader(async (url) => Response.json({ success: true, result: { id: url.split("/").at(-1) } }));
   const intent = { tenantId: TENANT, databaseId: DB_ID, jurisdiction: "us" as const };
 
   const r1 = await uploader.upload(intent);

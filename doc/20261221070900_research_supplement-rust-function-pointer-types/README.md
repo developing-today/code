@@ -3,7 +3,7 @@
 - **Track / Slice**: Track D (`D637-D639`)
 - **Batch**: `21513-b480` (`code-producer-seat`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *Function pointer types -- The Rust Reference*, `https://doc.rust-lang.org/reference/types/function-pointer.html` (cross-referenced with *Function item types* `https://doc.rust-lang.org/reference/types/function-item.html`, *External blocks* `https://doc.rust-lang.org/reference/items/external-blocks.html`, and *Functions* `https://doc.rust-lang.org/reference/items/functions.html`)
+- **Primary Source**: _Function pointer types -- The Rust Reference_, `https://doc.rust-lang.org/reference/types/function-pointer.html` (cross-referenced with _Function item types_ `https://doc.rust-lang.org/reference/types/function-item.html`, _External blocks_ `https://doc.rust-lang.org/reference/items/external-blocks.html`, and _Functions_ `https://doc.rust-lang.org/reference/items/functions.html`)
 
 ## 1. Function Pointer vs. Function Item Types
 
@@ -19,10 +19,10 @@
 
 ## 3. Trait Implementations and Callability Rules
 
-| Property | Function Item / Safe Rust `fn` Pointer | `unsafe` / Non-`"Rust"` ABI / `#[target_feature]` |
-| --- | --- | --- |
-| `Copy`, `Clone`, `Send`, `Sync` | Implemented | Implemented |
-| `Fn`, `FnMut`, `FnOnce` | Implemented for safe `"Rust"` ABI functions without `target_feature` | **Not** implemented if the function has an `unsafe` qualifier, a `#[target_feature]` attribute, or an ABI other than `"Rust"`. |
+| Property                        | Function Item / Safe Rust `fn` Pointer                               | `unsafe` / Non-`"Rust"` ABI / `#[target_feature]`                                                                              |
+| ------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `Copy`, `Clone`, `Send`, `Sync` | Implemented                                                          | Implemented                                                                                                                    |
+| `Fn`, `FnMut`, `FnOnce`         | Implemented for safe `"Rust"` ABI functions without `target_feature` | **Not** implemented if the function has an `unsafe` qualifier, a `#[target_feature]` attribute, or an ABI other than `"Rust"`. |
 
 ## 4. Specification-Generation Relevance
 

@@ -4,17 +4,17 @@
 - **Batch**: `21513-b487` (`offset-producer-seat`)
 - **Base Commit**: `9b5080e80b27f93a350d08a10837bb9afd6c20c5`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Slice types* (`[type.slice]`, [doc.rust-lang.org/reference/types/slice.html](https://doc.rust-lang.org/reference/types/slice.html))
+- **Primary Source**: The Rust Reference, _Slice types_ (`[type.slice]`, [doc.rust-lang.org/reference/types/slice.html](https://doc.rust-lang.org/reference/types/slice.html))
 
 ## 1. Syntax and Dynamically Sized Semantics
 
 Written as **`[T]`** (`SliceType -> [ Type ]`), a **slice** is a **dynamically sized type (DST)** representing a contiguous view into a sequence of elements of type `T`. Because its length is known only at runtime, `[T]` does not implement `Sized` and is almost always manipulated through a pointer or smart-pointer wrapper carrying both the data pointer and the runtime element count:
 
-| Pointer Wrapper | Ownership and Borrowing Semantics |
-| --- | --- |
-| **`&[T]`** ("shared slice") | Immutably borrows a contiguous sequence of `T` without owning the backing allocation. |
+| Pointer Wrapper                  | Ownership and Borrowing Semantics                                                                         |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **`&[T]`** ("shared slice")      | Immutably borrows a contiguous sequence of `T` without owning the backing allocation.                     |
 | **`&mut [T]`** ("mutable slice") | Exclusively, mutably borrows a contiguous sequence of `T` in place without owning the backing allocation. |
-| **`Box<[T]>`** ("boxed slice") | Owns a fixed-length heap-allocated slice (no spare capacity field, unlike `Vec<T>`). |
+| **`Box<[T]>`** ("boxed slice")   | Owns a fixed-length heap-allocated slice (no spare capacity field, unlike `Vec<T>`).                      |
 
 Arrays (`[T; N]`) and boxed arrays (`Box<[T; N]>`) coerce naturally to slices (`&[T]`, `&mut [T]`, `Box<[T]>`), letting APIs accept contiguous data regardless of whether it lives on the stack, in a `Vec<T>`, or in a `Box<[T]>`.
 

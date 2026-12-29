@@ -26,7 +26,7 @@ Per the official [`RetroAchievements/rcheevos`](https://github.com/RetroAchievem
 
 1. **Game Identification (`rhash` / `rc_hash.h`)**: Computes deterministic, console-specific 32-character MD5 hashes over ROMs, disc images, or archives using `rc_hash_initialize_iterator` / `rc_hash_generate`, supporting custom file/CD reader callbacks for ZIP and CHD containers and conditional build exclusions (`RC_HASH_NO_DISC`, `RC_HASH_NO_ROM`, `RC_HASH_NO_ZIP`, `RC_HASH_NO_ENCRYPTED`).
 2. **Trigger & Condition Engine (`rc_runtime` / `rc_trigger`)**: Parses declarative achievement/leaderboard definitions into flat arrays of conditions and `memref` records (refactored from linked lists in recent releases to improve cache locality and share `AddAddress`/`AddSource` pointer chains across triggers).
-   - **Condition types**: Current memory (`Mem`), previous-frame value (`Delta`), last *different* value (`Prior`), hit-count accumulators, pointer chasing (`AddAddress`), arithmetic combinators (`AddSource`/`SubSource`), `PauseIf`, `ResetIf`, and `AndNext`/`OrNext` chains.
+   - **Condition types**: Current memory (`Mem`), previous-frame value (`Delta`), last _different_ value (`Prior`), hit-count accumulators, pointer chasing (`AddAddress`), arithmetic combinators (`AddSource`/`SubSource`), `PauseIf`, `ResetIf`, and `AndNext`/`OrNext` chains.
 3. **High-Level Session Client (`rc_client_t`)**: Manages login tokens, game hashing/loading, frame ticking, subset completion (`RC_CLIENT_EVENT_SUBSET_COMPLETED`), rich presence pings (suspended when paused), and retry/backdating of unlocks via host-supplied HTTP and UI callbacks.
 4. **Protocol URL Builder (`rapi`)**: Pure URL/payload serializer (`rc_api_user.h`, `rc_api_runtime.h`, `rc_api_common.h`) that performs **zero network I/O itself**, letting hosts plug in native HTTP, `libcurl`, or browser `fetch`.
 
@@ -38,12 +38,12 @@ RetroAchievements splits unlocks into **Softcore (Casual)** and **Hardcore** tie
 - **Client Approval Gate**: RetroAchievements servers require explicit client approval (`User-Agent` / version allowlist) before Hardcore unlocks or leaderboard submissions count; unapproved clients receive a zero-point `Warning: Unknown Emulator` achievement and are downgraded to Casual.
 - **Trust Boundary Comparison**:
 
-| Property | RetroAchievements Hardcore (`rcheevos`) | `developing-today/code` (`id-run-v1` + `id-leaderboard-v1`) |
-|---|---|---|
-| **Verification Locus** | Client-side trust + allowlisted emulator binary | Server/validator deterministic re-execution of input log |
-| **ROM/Game Modification** | Zero ROM modification (external RAM peek) | Explicit host-game ABI + deterministic state hash |
-| **Offline Resilience** | Durable pending-unlock queue (syncs on reconnect; leaderboards require live connection) | Fully offline input-log recording; async server verification on upload |
-| **Anti-Cheat Ceiling** | Vulnerable to patched clients / memory editors; mitigated by manual moderation | Cryptographically & deterministically verifiable against canonical game Wasm |
+| Property                  | RetroAchievements Hardcore (`rcheevos`)                                                 | `developing-today/code` (`id-run-v1` + `id-leaderboard-v1`)                  |
+| ------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| **Verification Locus**    | Client-side trust + allowlisted emulator binary                                         | Server/validator deterministic re-execution of input log                     |
+| **ROM/Game Modification** | Zero ROM modification (external RAM peek)                                               | Explicit host-game ABI + deterministic state hash                            |
+| **Offline Resilience**    | Durable pending-unlock queue (syncs on reconnect; leaderboards require live connection) | Fully offline input-log recording; async server verification on upload       |
+| **Anti-Cheat Ceiling**    | Vulnerable to patched clients / memory editors; mitigated by manual moderation          | Cryptographically & deterministically verifiable against canonical game Wasm |
 
 ## 4. Failure Modes & Integration Gotchas
 

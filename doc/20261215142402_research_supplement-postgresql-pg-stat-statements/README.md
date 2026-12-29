@@ -13,13 +13,13 @@
 
 ## 2. Core Configuration GUCs and Eviction Visibility (`H275`)
 
-| GUC Parameter | Default | Scope & Operational Effect |
-| --- | --- | --- |
-| `pg_stat_statements.max` | `5000` | Server-start only; maximum distinct statements tracked before least-executed entries are evicted. |
-| `pg_stat_statements.track` | `top` | Superuser-adjustable; `top` (client-issued only), `all` (includes nested function statements), or `none`. |
-| `pg_stat_statements.track_utility` | `on` | Superuser-adjustable; controls tracking of non-DML commands (commands other than `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`). |
-| `pg_stat_statements.track_planning` | `off` | Enables planning-time counters (`min_plan_time`, `max_plan_time`, `mean_plan_time`); adds overhead when enabled. |
-| `pg_stat_statements.save` | `on` | `postgresql.conf` only; persists collected statistics across clean server restarts. |
+| GUC Parameter                       | Default | Scope & Operational Effect                                                                                                         |
+| ----------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `pg_stat_statements.max`            | `5000`  | Server-start only; maximum distinct statements tracked before least-executed entries are evicted.                                  |
+| `pg_stat_statements.track`          | `top`   | Superuser-adjustable; `top` (client-issued only), `all` (includes nested function statements), or `none`.                          |
+| `pg_stat_statements.track_utility`  | `on`    | Superuser-adjustable; controls tracking of non-DML commands (commands other than `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`). |
+| `pg_stat_statements.track_planning` | `off`   | Enables planning-time counters (`min_plan_time`, `max_plan_time`, `mean_plan_time`); adds overhead when enabled.                   |
+| `pg_stat_statements.save`           | `on`    | `postgresql.conf` only; persists collected statistics across clean server restarts.                                                |
 
 - The single-row `pg_stat_statements_info` view exposes module-level health, including how many times entries were evicted when distinct statements exceeded `pg_stat_statements.max`.
 

@@ -2,9 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::preflight::{
-    DeclaredSide, DisagreementKind, OfferedSide, ScannedSide, preflight,
-};
+use id_caps::preflight::{DeclaredSide, DisagreementKind, OfferedSide, ScannedSide, preflight};
 
 #[test]
 fn matching_certified_sides_pass_preflight_cleanly() {

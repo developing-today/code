@@ -48,7 +48,10 @@ fn history_tracks_delist_and_relist_transitions() {
     let history = signals.history(&wid);
     assert_eq!(history.len(), 1);
     assert!(history[0].relisted());
-    assert!(matches!(history[0].current(), Some(HistoryState::Listed { .. })));
+    assert!(matches!(
+        history[0].current(),
+        Some(HistoryState::Listed { .. })
+    ));
 }
 
 #[test]

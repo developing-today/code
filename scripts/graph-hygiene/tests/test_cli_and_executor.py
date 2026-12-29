@@ -554,9 +554,16 @@ class TestCLIAndExecutor(unittest.TestCase):
 
         # Oracle: even a pre-approved legacy close rejects the entire batch before I/O.
         from graph_hygiene.safety import SafetyStopError
+
         with self.assertRaises(SafetyStopError):
-            run_plan(command="legacy", snapshot=snap, actions=actions,
-                     apply=True, client=client, now_utc=now)
+            run_plan(
+                command="legacy",
+                snapshot=snap,
+                actions=actions,
+                apply=True,
+                client=client,
+                now_utc=now,
+            )
         self.assertEqual(recorded_mutations, [])
         actions.pop()
         rec = run_plan(

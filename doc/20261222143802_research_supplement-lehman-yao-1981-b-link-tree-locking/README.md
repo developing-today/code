@@ -3,7 +3,7 @@
 - **Batch**: `21513-b540` (`offset-producer-seat`)
 - **Track / Cells**: Track A (`A718-A720`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Philip L. Lehman and S. Bing Yao, *Efficient Locking for Concurrent Operations on B-Trees*, ACM Transactions on Database Systems (TODS), Vol. 6, No. 4, December 1981, pp. 650-670, DOI `10.1145/319628.319663` (<https://www.semanticscholar.org/paper/Efficient-locking-for-concurrent-operations-on-Lehman-Yao/47fa40daa68278183e95cc7a7aca6762d20bd9de>)
+- **Primary Source**: Philip L. Lehman and S. Bing Yao, _Efficient Locking for Concurrent Operations on B-Trees_, ACM Transactions on Database Systems (TODS), Vol. 6, No. 4, December 1981, pp. 650-670, DOI `10.1145/319628.319663` (<https://www.semanticscholar.org/paper/Efficient-locking-for-concurrent-operations-on-Lehman-Yao/47fa40daa68278183e95cc7a7aca6762d20bd9de>)
 
 ## 1. Core Contribution
 
@@ -17,6 +17,7 @@ Each node `N` in a B-link tree stores two extra fields beyond a standard B-tree 
 2. **High key (`high_key`)**: An upper bound on all keys currently stored in `N`'s subtree.
 
 These two fields allow a node split to happen in two decoupled atomic disk/page writes without blocking concurrent readers:
+
 - **Half-split (safe intermediate state)**: Allocate new right sibling `N'`, copy the upper half of keys and `N`'s old `link` into `N'`, write `N'`, then update `N` in place with the lower half of keys, its new `high_key`, and `N.link = N'`. At this point the parent does not yet point to `N'`, yet every key in `N'` remains reachable by following `N.link`.
 - **Parent insertion**: Acquire a lock on the parent (climbing left-to-right if the parent itself split), insert `(N.high_key, N')`, and release locks.
 
@@ -33,4 +34,4 @@ These two fields allow a node split to happen in two decoupled atomic disk/page 
 
 ## 5. Primary References
 
-- P. L. Lehman, S. B. Yao, *Efficient Locking for Concurrent Operations on B-Trees*, ACM TODS 6(4), Dec 1981, pp. 650-670, DOI `10.1145/319628.319663`: <https://www.semanticscholar.org/paper/Efficient-locking-for-concurrent-operations-on-Lehman-Yao/47fa40daa68278183e95cc7a7aca6762d20bd9de>
+- P. L. Lehman, S. B. Yao, _Efficient Locking for Concurrent Operations on B-Trees_, ACM TODS 6(4), Dec 1981, pp. 650-670, DOI `10.1145/319628.319663`: <https://www.semanticscholar.org/paper/Efficient-locking-for-concurrent-operations-on-Lehman-Yao/47fa40daa68278183e95cc7a7aca6762d20bd9de>

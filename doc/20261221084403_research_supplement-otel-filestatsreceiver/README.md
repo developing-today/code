@@ -4,7 +4,7 @@
 - **Batch**: `21513-b483` (`offset-producer-seat`)
 - **Base Commit**: `402ea62c4c2bc38c68dc1f11df9ec82a1bdf89ec`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *File Stats Receiver* ([receiver/filestatsreceiver/README.md](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/filestatsreceiver/README.md)); Go package reference ([pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/receiver/filestatsreceiver](https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/receiver/filestatsreceiver))
+- **Primary Source**: OpenTelemetry Collector Contrib, _File Stats Receiver_ ([receiver/filestatsreceiver/README.md](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/filestatsreceiver/README.md)); Go package reference ([pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/receiver/filestatsreceiver](https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/receiver/filestatsreceiver))
 
 ## 1. Component Overview and Naming Transition
 
@@ -15,11 +15,11 @@ The **File Stats receiver** (`receiver/filestatsreceiver`) is a scraper-based Op
 
 ## 2. Configuration Surface
 
-| Parameter | Required | Default | Description |
-| --- | --- | --- | --- |
-| `include` | Yes | *(none)* | Glob path pattern selecting the files to watch and scrape (e.g., `/tmp/files/*`). |
-| `collection_interval` | No | `1m` | Interval at which the scraper evaluates the glob and emits metrics. |
-| `initial_delay` | No | `1s` | Delay after receiver startup before the first scrape executes. |
+| Parameter             | Required | Default  | Description                                                                       |
+| --------------------- | -------- | -------- | --------------------------------------------------------------------------------- |
+| `include`             | Yes      | _(none)_ | Glob path pattern selecting the files to watch and scrape (e.g., `/tmp/files/*`). |
+| `collection_interval` | No       | `1m`     | Interval at which the scraper evaluates the glob and emits metrics.               |
+| `initial_delay`       | No       | `1s`     | Delay after receiver startup before the first scrape executes.                    |
 
 Minimal Collector pipeline configuration:
 

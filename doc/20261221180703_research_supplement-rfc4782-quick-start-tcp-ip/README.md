@@ -1,7 +1,7 @@
 # Research Supplement: RFC 4782 -- Quick-Start for TCP and IP
 
 - **Batch**: `21513-b502` (`code-producer-seat`, Track B `B667-B669`)
-- **Primary Source**: S. Floyd, M. Allman, A. Jain, P. Sarolahti, *Quick-Start for TCP and IP*, IETF RFC 4782, Experimental, January 2007 ([RFC Editor](https://www.rfc-editor.org/info/rfc4782/)).
+- **Primary Source**: S. Floyd, M. Allman, A. Jain, P. Sarolahti, _Quick-Start for TCP and IP_, IETF RFC 4782, Experimental, January 2007 ([RFC Editor](https://www.rfc-editor.org/info/rfc4782/)).
 - **Related Standards**: RFC 3390 / RFC 6928 (TCP Initial Window), RFC 3697 (IPv6 Flow Label Specification), RFC 2119 (Requirement Levels).
 
 ## 1. Problem Statement: Slow-Start Latency on High-BDP Paths
@@ -36,4 +36,4 @@ A sender attaches an 8-byte Quick-Start IP option (IPv4 option or IPv6 Hop-by-Ho
 
 ## 4. References
 
-1. S. Floyd, M. Allman, A. Jain, P. Sarolahti, *RFC 4782: Quick-Start for TCP and IP*, January 2007: https://www.rfc-editor.org/info/rfc4782/
+1. S. Floyd, M. Allman, A. Jain, P. Sarolahti, _RFC 4782: Quick-Start for TCP and IP_, January 2007: https://www.rfc-editor.org/info/rfc4782/

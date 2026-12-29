@@ -14,12 +14,12 @@ The `pg_rules` system view exposes user-defined query rewrite rules stored in `p
 
 ## 2. Column Reference
 
-| Column | Type | Catalog Reference | Semantics |
-| --- | --- | --- | --- |
+| Column       | Type   | Catalog Reference      | Semantics                                       |
+| ------------ | ------ | ---------------------- | ----------------------------------------------- |
 | `schemaname` | `name` | `pg_namespace.nspname` | Name of the schema containing the target table. |
-| `tablename` | `name` | `pg_class.relname` | Name of the table the rule applies to. |
-| `rulename` | `name` | `pg_rewrite.rulename` | Name of the rewrite rule. |
-| `definition` | `text` | -- | Reconstructed `CREATE RULE` command text. |
+| `tablename`  | `name` | `pg_class.relname`     | Name of the table the rule applies to.          |
+| `rulename`   | `name` | `pg_rewrite.rulename`  | Name of the rewrite rule.                       |
+| `definition` | `text` | --                     | Reconstructed `CREATE RULE` command text.       |
 
 ## 3. Operational and Migration Audit Patterns
 

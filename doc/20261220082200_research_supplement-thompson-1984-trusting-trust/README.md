@@ -4,7 +4,7 @@
 - **Track / Cells**: Track A (`A577-A579`)
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Ken Thompson, "Reflections on Trusting Trust," *Communications of the ACM* (ACM Turing Award Lecture), Vol. 27, No. 8, August 1984, pp. 761-763, DOI `10.1145/358198.358210` (https://dl.acm.org/doi/10.1145/358198.358210)
+  - Ken Thompson, "Reflections on Trusting Trust," _Communications of the ACM_ (ACM Turing Award Lecture), Vol. 27, No. 8, August 1984, pp. 761-763, DOI `10.1145/358198.358210` (https://dl.acm.org/doi/10.1145/358198.358210)
   - Public archival PDF: https://www.cs.cmu.edu/~rdriley/487/papers/Thompson_1984_ReflectionsonTrustingTrust.pdf
 
 ## 1. Core Thesis
@@ -20,7 +20,7 @@ Thompson builds the attack incrementally across three stages:
 3. **Stage III -- Self-Perpetuating Compiler Trojan**: Applying Stage I and Stage II together, a compiler is modified to recognize two patterns:
    - Compiling the UNIX `login` command -> inject a backdoor accepting a master password.
    - Compiling the C compiler itself -> inject both the `login` Trojan and the self-reproducing compiler-Trojan logic.
-   After installing the compiled binary and deleting the malicious code from the compiler source, rebuilding the compiler from completely clean source still produces a compromised binary.
+     After installing the compiled binary and deleting the malicious code from the compiler source, rebuilding the compiler from completely clean source still produces a compromised binary.
 
 ## 3. Lasting Systems Security Implications
 

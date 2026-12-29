@@ -3,7 +3,7 @@
 - **Batch**: `21513-b475` (`offset-producer-seat`, Track B: `B631-B633`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - R. Stewart, M. Tuxen, and K. Nielsen, *Stream Control Transmission Protocol*, IETF RFC 9260, Proposed Standard, June 2022 (obsoletes RFC 4960, RFC 6096, RFC 7053): https://www.rfc-editor.org/rfc/rfc9260.html
+  - R. Stewart, M. Tuxen, and K. Nielsen, _Stream Control Transmission Protocol_, IETF RFC 9260, Proposed Standard, June 2022 (obsoletes RFC 4960, RFC 6096, RFC 7053): https://www.rfc-editor.org/rfc/rfc9260.html
   - RFC Editor info page: https://www.rfc-editor.org/info/rfc9260/
   - DOI: https://doi.org/10.17487/RFC9260
 

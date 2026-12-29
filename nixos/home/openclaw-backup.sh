@@ -3,8 +3,11 @@
 # pattern from code#1516 / nix#976).
 #
 # A dated tar.zst with a sha256 manifest in ~/backups/openclaw/<date>/,
-# verified against its own manifest, then copied to Cloudflare R2
-# (supabase-backups bucket, openclaw/<date>/) and Google Drive
+# verified against its own manifest, then copied to the dedicated
+# backup Drive (0x111dev; "R2 Migration (2026-12-21)/supabase-backups/
+# openclaw/<date>/" — this leg targeted the R2 supabase-backups bucket
+# until the R2 → Drive migration, phase 2; the phase-1 copy moved the
+# historical dated dirs there) and Google Drive
 # (Cloud/cold-store/db-backups/openclaw/<date>/), each copy sha256-
 # verified against the local archive. 30-day retention everywhere;
 # pruning only ever removes this job's own dated dirs and never the
@@ -20,12 +23,10 @@
 # the gateway is running. Also included: the last-24h (or since-last-
 # success) journal of the openclaw-gateway user service.
 #
-# Credentials come from Bitwarden Secrets Manager at runtime, referenced
-# by key name only and never logged (the pm-dashboard-backup pattern):
-# cloudflare.r2-backups-access-key-id, cloudflare.r2-backups-secret-
-# access-key, cloudflare.r2-endpoint. The Drive leg uses the laptop's
-# existing rclone "drive" remote. Declared as a systemd user
-# service+timer in dezren39/nix (modules/laptop-backups.nix).
+# No credentials of its own: both offsite legs ride rclone remotes
+# from the laptop's rclone.conf — "backupdrive" (the dedicated backup
+# Drive) and the pre-existing "drive" remote. Declared as a systemd
+# user service+timer in nixos/home/laptop-backups.nix.
 
 # Fail a pipeline when ANY of its commands fail, not just the last one:
 # without pipefail, the staging pipeline below reported the extraction
@@ -40,8 +41,7 @@ ROOT="$HOME/backups/openclaw"
 OUTDIR="$ROOT/$DATE"
 ARCHIVE="$OUTDIR/openclaw-$DATE.tar.zst"
 MARKER="$ROOT/.last-run-epoch"
-R2_BUCKET="supabase-backups"
-R2_PREFIX="openclaw"
+OFFSITE_DIR="R2 Migration (2026-12-21)/supabase-backups/openclaw"
 DRIVE_DIR="Cloud/cold-store/db-backups/openclaw"
 
 log() { echo "openclaw-backup: $*"; }
@@ -102,27 +102,8 @@ for s in json.load(sys.stdin):
     if s.get("key") == k:
         print(s.get("value", "")); break' "$1" || true
 }
-R2_ACCESS_KEY_ID="$(bws_get cloudflare.r2-backups-access-key-id)"
-R2_SECRET_ACCESS_KEY="$(bws_get cloudflare.r2-backups-secret-access-key)"
-R2_ENDPOINT="$(bws_get cloudflare.r2-endpoint)"
-[ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ] ||
-  fail "R2 credentials incomplete in Bitwarden"
-case "$R2_ENDPOINT" in
-http://* | https://*) ;;
-*) R2_ENDPOINT="https://$R2_ENDPOINT" ;;
-esac
-R2_ENDPOINT="${R2_ENDPOINT%/}"
-export RCLONE_CONFIG_R2BAK_TYPE="s3"
-export RCLONE_CONFIG_R2BAK_PROVIDER="Cloudflare"
-export RCLONE_CONFIG_R2BAK_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
-export RCLONE_CONFIG_R2BAK_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
-export RCLONE_CONFIG_R2BAK_ENDPOINT="$R2_ENDPOINT"
-export RCLONE_CONFIG_R2BAK_REGION="auto"
-# The r2-backups token cannot HeadBucket (403), so rclone must skip its
-# bucket check — otherwise it falls back to CreateBucket and fails with
-# AccessDenied before any upload (found 2026-10-28; pm-dashboard-backup
-# has the same latent bug).
-export RCLONE_CONFIG_R2BAK_NO_CHECK_BUCKET="true"
+# (The BWS fetch above stays: other legs read the same list. The
+# offsite legs need no fetched credentials — see the header.)
 
 # === leg 1: the local archive ==============================================
 STAGE="$(mktemp -d)"
@@ -275,10 +256,10 @@ prune_remote() { # $1 rclone dir holding <date> subdirs, $2 label
   done
 }
 
-R2_DEST="r2bak:$R2_BUCKET/$R2_PREFIX/$DATE/openclaw-$DATE.tar.zst"
-rclone copyto "$ARCHIVE" "$R2_DEST" || fail "R2 upload failed"
-verify_remote "$R2_DEST" "R2"
-prune_remote "r2bak:$R2_BUCKET/$R2_PREFIX" "R2"
+OFFSITE_DEST="backupdrive:$OFFSITE_DIR/$DATE/openclaw-$DATE.tar.zst"
+rclone copyto "$ARCHIVE" "$OFFSITE_DEST" || fail "backup Drive upload failed"
+verify_remote "$OFFSITE_DEST" "backup Drive"
+prune_remote "backupdrive:$OFFSITE_DIR" "backup Drive"
 
 DRIVE_DEST="drive:$DRIVE_DIR/$DATE/openclaw-$DATE.tar.zst"
 rclone copyto "$ARCHIVE" "$DRIVE_DEST" || fail "Drive upload failed"
@@ -288,4 +269,4 @@ prune_remote "drive:$DRIVE_DIR" "Drive"
 # --- journal cursor: advance ONLY now that all three legs succeeded ---
 echo "$NOW_EPOCH" >"$MARKER"
 
-log "OK openclaw $DATE backed up to local + R2 + Drive (sha256 $ARC_SHA)"
+log "OK openclaw $DATE backed up to local + backup Drive + Drive (sha256 $ARC_SHA)"

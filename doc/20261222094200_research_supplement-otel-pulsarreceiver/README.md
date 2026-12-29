@@ -10,16 +10,16 @@
 
 ## 2. Core Configuration Parameters
 
-| Field | Default | Description |
-| --- | --- | --- |
-| `endpoint` | `pulsar://localhost:6650` | Pulsar broker service URL (`pulsar://` or `pulsar+ssl://`). |
-| `topic` | Signal-dependent (`otlp_spans`, `otlp_metrics`, `otlp_logs`) | Pulsar topic (or persistent/non-persistent FQN such as `persistent://public/default/otlp_spans`). |
-| `consumer_name` | `otel-collector` | Logical consumer identifier visible in Pulsar broker topic stats. |
-| `subscription` | `otel-collector` | Pulsar subscription name; multiple collector replicas sharing a `Shared` subscription load-balance partitions. |
-| `encoding` | `otlp_proto` | Payload unmarshaler (`otlp_proto`, `otlp_json`, `jaeger_proto`, `jaeger_json`, `raw` / `text` for logs). |
-| `auth` | (none) | Authentication block supporting `tls`, `token`, `athenz`, or `oauth2` client credentials. |
-| `tls_allow_insecure_connection` | `false` | Permits skipping TLS certificate verification (development only). |
-| `tls_trust_certs_file_path` | `""` | Path to CA trust bundle for `pulsar+ssl://` brokers. |
+| Field                           | Default                                                      | Description                                                                                                    |
+| ------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `endpoint`                      | `pulsar://localhost:6650`                                    | Pulsar broker service URL (`pulsar://` or `pulsar+ssl://`).                                                    |
+| `topic`                         | Signal-dependent (`otlp_spans`, `otlp_metrics`, `otlp_logs`) | Pulsar topic (or persistent/non-persistent FQN such as `persistent://public/default/otlp_spans`).              |
+| `consumer_name`                 | `otel-collector`                                             | Logical consumer identifier visible in Pulsar broker topic stats.                                              |
+| `subscription`                  | `otel-collector`                                             | Pulsar subscription name; multiple collector replicas sharing a `Shared` subscription load-balance partitions. |
+| `encoding`                      | `otlp_proto`                                                 | Payload unmarshaler (`otlp_proto`, `otlp_json`, `jaeger_proto`, `jaeger_json`, `raw` / `text` for logs).       |
+| `auth`                          | (none)                                                       | Authentication block supporting `tls`, `token`, `athenz`, or `oauth2` client credentials.                      |
+| `tls_allow_insecure_connection` | `false`                                                      | Permits skipping TLS certificate verification (development only).                                              |
+| `tls_trust_certs_file_path`     | `""`                                                         | Path to CA trust bundle for `pulsar+ssl://` brokers.                                                           |
 
 ### Example Collector Configuration
 

@@ -2,9 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::preflight::{
-    preflight, DeclaredSide, DisagreementKind, OfferedSide, ScannedSide,
-};
+use id_caps::preflight::{DeclaredSide, DisagreementKind, OfferedSide, ScannedSide, preflight};
 
 #[test]
 fn preflight_passes_when_declared_scanned_and_offered_align() {
@@ -41,12 +39,16 @@ fn preflight_blocks_when_scanned_exceeds_declared_or_not_offered() {
     };
     let report = preflight(&declared, &scanned, &offered);
     assert!(!report.passes());
-    assert!(report
-        .blocking()
-        .any(|d| d.kind == DisagreementKind::ScannedExceedsDeclared));
-    assert!(report
-        .blocking()
-        .any(|d| d.kind == DisagreementKind::NotOffered));
+    assert!(
+        report
+            .blocking()
+            .any(|d| d.kind == DisagreementKind::ScannedExceedsDeclared)
+    );
+    assert!(
+        report
+            .blocking()
+            .any(|d| d.kind == DisagreementKind::NotOffered)
+    );
 }
 
 #[test]
@@ -65,8 +67,10 @@ fn over_declaration_is_non_blocking_warning_only() {
     };
     let report = preflight(&declared, &scanned, &offered);
     assert!(report.passes());
-    assert!(report
-        .disagreements
-        .iter()
-        .any(|d| d.kind == DisagreementKind::DeclaredNotScanned));
+    assert!(
+        report
+            .disagreements
+            .iter()
+            .any(|d| d.kind == DisagreementKind::DeclaredNotScanned)
+    );
 }

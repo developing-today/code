@@ -8,7 +8,7 @@ economic correctness, or rate-source identity.
 
 ## Exports
 
-- `Quote`
+- [`Quote`](Quote.roc) (exported by [`package.roc`](package.roc))
   - Types:
     - `Rate := { source : Str, target : Str, numerator : U64, denominator : U64, source_id : Str, issued : U64, expires : U64 }`
     - `Request := { source : Str, target : Str, source_minor : U64, at_second : U64 }`
@@ -17,11 +17,27 @@ economic correctness, or rate-source identity.
   - Functions:
     - `estimate : Rate, Request -> Try(Estimate, Failure)`
     - `compare_captures : Rate, Rate, Request -> Try([LeftLower, Same, LeftHigher], [LeftRefused(Failure), RightRefused(Failure)])`
-    - `highest_capture` (bounded comparison across a list of captured `Rate` entries)
+    - `highest_capture : List(Rate), Request, U64 -> Try({ index : U64, estimate : Estimate }, [NoCaptures, TooManyCaptures, RefusedAt({ index : U64, reason : Failure })])` — picks the highest exact estimate from a bounded list (capped at `limit` and `128`, keeping the first on ties; refuses the whole list if any entry fails).
+    - `lowest_capture : List(Rate), Request, U64 -> Try({ index : U64, estimate : Estimate }, [NoCaptures, TooManyCaptures, RefusedAt({ index : U64, reason : Failure })])` — picks the lowest exact estimate under the same bounded validation and tie-breaking rules.
+    - `invert_rate : Rate -> Try(Rate, Failure)` — validates `rate` and swaps `source`/`target` and `numerator`/`denominator` while preserving `source_id` and lifetime.
+    - `is_exact : Estimate -> Bool` — `Bool.True` when `estimate.remainder == 0`.
+    - `is_valid_code : Str -> Bool` — `Bool.True` when the label is a 3-letter uppercase ASCII currency code.
+    - `is_valid_source_id : Str -> Bool` — `Bool.True` when the rate source identifier is non-blank and at most 128 UTF-8 bytes.
+    - `is_active_at : Rate, U64 -> Bool` — `Bool.True` when `rate` has a valid lifetime `[issued, expires)` containing `at_second`.
+    - `remaining_seconds : Rate, U64 -> U64` — seconds remaining before `rate.expires` when active at `at_second`, or `0` otherwise.
+    - `is_same_pair : Rate, Request -> Bool` — `Bool.True` when `rate` and `request` share the same directed `source -> target` pair.
 
 ## Testing
 
+From the repository root:
+
 ```sh
-cd pkgs/id/packages/id-currency-quote
-roc test tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-currency-quote/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-currency-quote/package.roc
 ```
+
+The [test manifest](tests/package.roc) imports [`package.roc`](package.roc) under the `currency` alias and runs [`tests/Consumer.roc`](tests/Consumer.roc) (10 `expect` assertions), complementing 28 inline `expect` assertions in [`Quote.roc`](Quote.roc) (38 total).
+
+## Scheduled CI & Fleet Registry
+
+Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).

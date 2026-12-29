@@ -3,7 +3,7 @@
 - **Track / Slice**: Track F (`F637-F639`)
 - **Batch**: `21513-b481` (`offset-producer-seat`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes SIG Instrumentation, *KEP-3077: Contextual Logging*, `https://github.com/kubernetes/enhancements/blob/master/keps/sig-instrumentation/3077-contextual-logging/README.md` (tracking issue: `https://github.com/kubernetes/enhancements/issues/3077`)
+- **Primary Source**: Kubernetes SIG Instrumentation, _KEP-3077: Contextual Logging_, `https://github.com/kubernetes/enhancements/blob/master/keps/sig-instrumentation/3077-contextual-logging/README.md` (tracking issue: `https://github.com/kubernetes/enhancements/issues/3077`)
 
 ## 1. Core Design: Replacing the Global Logger
 

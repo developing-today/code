@@ -10,6 +10,7 @@
 The OpenTelemetry `dockerstatsreceiver` (configured under `receivers: docker_stats:`, alpha metrics stability) queries the local Docker daemon container stats API on a configurable cadence (`collection_interval`, default `10s`) to emit CPU, memory, network, and block I/O metrics for running containers.
 
 Key configuration options:
+
 - `endpoint`: Defaults to `unix:///var/run/docker.sock` on Linux and `npipe:////./pipe/docker_engine` on Windows.
 - `api_version`: Automatically negotiates the highest mutually supported Docker daemon API version when omitted; when pinned, must be specified as a quoted string (e.g., `"1.44"` rather than float `1.44`).
 - `excluded_images`: Supports literal names, globs (`*[]{}?`), and slash-delimited regexes (`/regex/`), plus `!`-prefixed negations (such as `!/regex/` or `!my*container`) to exclude everything except matching containers.

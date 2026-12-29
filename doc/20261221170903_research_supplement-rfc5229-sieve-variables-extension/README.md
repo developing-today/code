@@ -1,7 +1,7 @@
 # Research Supplement: RFC 5229 -- Sieve Email Filtering: Variables Extension
 
 - **Batch**: `21513-b500` (`code-producer-seat`, Track C `C664-C666`)
-- **Primary Source**: K. Homme, *Sieve Email Filtering: Variables Extension*, IETF RFC 5229, Standards Track, January 2008, updates RFC 5228, updated by RFC 5173 ([RFC Editor](https://www.rfc-editor.org/info/rfc5229/)).
+- **Primary Source**: K. Homme, _Sieve Email Filtering: Variables Extension_, IETF RFC 5229, Standards Track, January 2008, updates RFC 5228, updated by RFC 5173 ([RFC Editor](https://www.rfc-editor.org/info/rfc5229/)).
 - **Related Standards**: RFC 5228 (Sieve Base Specification), RFC 5173 (Sieve Body Extension), RFC 5233 (Sieve Subaddress Extension).
 
 ## 1. Capability Identifier and Scope (Section 2)
@@ -61,5 +61,5 @@ if header :matches "List-Id" "*<*.*" {
 
 ## 5. References
 
-1. K. Homme, *RFC 5229: Sieve Email Filtering: Variables Extension*, January 2008: https://www.rfc-editor.org/info/rfc5229/
-2. P. Guenther, T. Showalter (Eds.), *RFC 5228: Sieve: An Email Filtering Language*, January 2008: https://www.rfc-editor.org/info/rfc5228/
+1. K. Homme, _RFC 5229: Sieve Email Filtering: Variables Extension_, January 2008: https://www.rfc-editor.org/info/rfc5229/
+2. P. Guenther, T. Showalter (Eds.), _RFC 5228: Sieve: An Email Filtering Language_, January 2008: https://www.rfc-editor.org/info/rfc5228/

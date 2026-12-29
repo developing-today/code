@@ -15,10 +15,12 @@ In production local-first applications, two long-horizon problems dominate total
 ## 2. Tombstone Compaction & Garbage Collection Trade-Offs
 
 ### 2.1 Why CRDTs Keep Tombstones
+
 Sequence CRDTs (RGA, YATA/Yjs, Fugue, Automerge) anchor every insertion relative to a neighbor operation ID. If a deleted item's ID were immediately erased while an offline peer still holds an unmerged insertion referencing that ID, merging later would either lose causal order or diverge.
 
 ### 2.2 Library Approaches: Yjs vs. Automerge vs. Loro
-- **Yjs (`gc: true` default)**: Aggressively garbage-collects deleted item *contents* into compact `GC` structs (retaining only ID ranges/lengths needed for structural resolution) and supports snapshot-based pruning ([Yjs README](https://github.com/yjs/yjs/blob/main/README.md), [Yjs vs. Automerge vs. Liveblocks](https://kanopylabs.com/blog/yjs-vs-automerge-vs-liveblocks)). Turning `gc` off bloats long-lived documents; Yjs maintainers instead recommend keeping `gc: true` and storing periodic encoded snapshots in separate DB entries for version history ([Yjs Forum — Yjs vs. Loro](https://discuss.yjs.dev/t/yjs-vs-loro-new-crdt-lib/2567)).
+
+- **Yjs (`gc: true` default)**: Aggressively garbage-collects deleted item _contents_ into compact `GC` structs (retaining only ID ranges/lengths needed for structural resolution) and supports snapshot-based pruning ([Yjs README](https://github.com/yjs/yjs/blob/main/README.md), [Yjs vs. Automerge vs. Liveblocks](https://kanopylabs.com/blog/yjs-vs-automerge-vs-liveblocks)). Turning `gc` off bloats long-lived documents; Yjs maintainers instead recommend keeping `gc: true` and storing periodic encoded snapshots in separate DB entries for version history ([Yjs Forum — Yjs vs. Loro](https://discuss.yjs.dev/t/yjs-vs-loro-new-crdt-lib/2567)).
 - **Automerge & Loro**: Retain full causal edit history by default (compressed column-wise in Automerge 2/3 and Eg-walker/Loro) to support native **time travel**, diffing, and branching/merging ([Yjs Forum — Yjs vs. Loro](https://discuss.yjs.dev/t/yjs-vs-loro-new-crdt-lib/2567), [Yjs vs. Automerge vs. Liveblocks](https://kanopylabs.com/blog/yjs-vs-automerge-vs-liveblocks)). For multi-year documents where full history becomes prohibitive, applications periodically perform a **document epoch cutover** (minting a fresh compacted CRDT document from the current materialized state and archiving the old history blob).
 
 ## 3. Decentralized Schema Evolution & Cambria Lenses
@@ -26,6 +28,7 @@ Sequence CRDTs (RGA, YATA/Yjs, Fugue, Automerge) anchor every insertion relative
 Unlike centralized SQL databases where `ALTER TABLE` runs atomically once, local-first apps must simultaneously preserve **backward compatibility** (new code reading old documents) and **forward compatibility** (old code tolerating documents written by newer releases) ([Offline Protocol — Local-First Schema Migrations](https://www.offlineprotocol.com/learning/local-first/how-do-schema-migrations-work-in-local-first-apps), [Ink & Switch — Project Cambria](https://www.inkandswitch.com/cambria/)).
 
 ### 3.1 Five Production-Safe Rules
+
 1. **Add, never rename or repurpose**: Adding an optional field with a sensible default is safe in both directions; copy-and-delete renames (e.g., `authors` → `contributors`) cause silent data loss when an offline old client keeps writing to the old field ([Offline Protocol](https://www.offlineprotocol.com/learning/local-first/how-do-schema-migrations-work-in-local-first-apps)).
 2. **Preserve unknown fields**: Older clients must round-trip unrecognized map keys untouched instead of stripping them on save.
 3. **Centralize defensive reads**: Normalize missing/legacy fields in a single codec/adapter boundary rather than scattering "shotgun parsing" checks across UI code ([Ink & Switch — Project Cambria](https://www.inkandswitch.com/cambria/)).
@@ -36,7 +39,7 @@ Unlike centralized SQL databases where `ALTER TABLE` runs atomically once, local
 
 1. **Non-invertible cardinality changes**: Translating a 1-to-many field back to a 1-to-1 field (e.g., multiple issue assignees viewed by an old single-assignee client) is inherently ambiguous when the old client deletes the sole visible assignee — Cambria explicitly flags non-bijective edits as a fundamental limit of bidirectional lenses ([Offline Protocol](https://www.offlineprotocol.com/learning/local-first/how-do-schema-migrations-work-in-local-first-apps), [Project Cambria](https://www.inkandswitch.com/cambria/)).
 2. **Compacting while an offline peer is still active**: Hard-pruning causal history without either (a) a causal stability watermark across all known replicas or (b) an explicit new document ID/epoch causes divergent state or sync rejection when a months-offline device reconnects.
-3. **Testing only N-1 → N upgrades**: In local-first apps, devices skip multiple releases; CI must test mixed-version concurrent edits across *every* still-supported schema version ([Offline Protocol](https://www.offlineprotocol.com/learning/local-first/how-do-schema-migrations-work-in-local-first-apps)).
+3. **Testing only N-1 → N upgrades**: In local-first apps, devices skip multiple releases; CI must test mixed-version concurrent edits across _every_ still-supported schema version ([Offline Protocol](https://www.offlineprotocol.com/learning/local-first/how-do-schema-migrations-work-in-local-first-apps)).
 
 ## 5. Cross-Platform, Wasm & Android Implications
 

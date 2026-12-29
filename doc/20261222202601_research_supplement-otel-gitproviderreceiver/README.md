@@ -8,7 +8,7 @@
 
 This supplement documents the purpose, signal model, and scraper architecture of the OpenTelemetry Collector Contrib Git Provider Receiver (`gitproviderreceiver`), grounded in:
 
-1. OpenTelemetry Collector Contrib Issue #22028 (*New component: Git Provider Receiver*): `https://github.com/open-telemetry/opentelemetry-collector-contrib/issues/22028`.
+1. OpenTelemetry Collector Contrib Issue #22028 (_New component: Git Provider Receiver_): `https://github.com/open-telemetry/opentelemetry-collector-contrib/issues/22028`.
 2. OpenTelemetry Collector Contrib Go package index: `https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib`.
 3. OpenTelemetry Collector Contrib v0.83.0 release notes introducing the `gitproviderreceiver` component skeleton and GitHub scraper: `https://newreleases.io/project/github/open-telemetry/opentelemetry-collector-contrib/release/v0.83.0`.
 

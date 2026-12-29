@@ -12,13 +12,13 @@
 
 ## 2. Configuration Surface
 
-| Setting | Requirement / Default | Behavior |
-| --- | --- | --- |
-| `endpoint` | Required (default `0.0.0.0:2003`) | Network address and port the receiver binds to. |
-| `transport` | Required (default `tcp`) | Must be `tcp` or `udp`. |
-| `tcp_idle_timeout` | Optional (default `30s`) | Maximum idle wait for new data on a TCP connection (ignored when `transport` is `udp`). |
-| `parser.type` | Optional (default `plaintext`) | Selects `plaintext` or `regex` metric-name parser. |
-| `parser.config` | Optional | Parser-specific rules (for `regex`: named capture groups, `name_prefix`, `name_separator`, static `labels`, and metric `type` such as `cumulative`). |
+| Setting            | Requirement / Default             | Behavior                                                                                                                                             |
+| ------------------ | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `endpoint`         | Required (default `0.0.0.0:2003`) | Network address and port the receiver binds to.                                                                                                      |
+| `transport`        | Required (default `tcp`)          | Must be `tcp` or `udp`.                                                                                                                              |
+| `tcp_idle_timeout` | Optional (default `30s`)          | Maximum idle wait for new data on a TCP connection (ignored when `transport` is `udp`).                                                              |
+| `parser.type`      | Optional (default `plaintext`)    | Selects `plaintext` or `regex` metric-name parser.                                                                                                   |
+| `parser.config`    | Optional                          | Parser-specific rules (for `regex`: named capture groups, `name_prefix`, `name_separator`, static `labels`, and metric `type` such as `cumulative`). |
 
 ## 3. Verification & Design Takeaways for Spec-Gen
 

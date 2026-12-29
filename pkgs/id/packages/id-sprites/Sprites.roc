@@ -305,14 +305,6 @@ Sprites := {}.{
         "[${Str.join_with(items, ",")}]"
     }
 
-    ## Number of animation frames defined on a sprite asset.
-    frame_count : Asset -> U64
-    frame_count = |asset| List.len(asset.frames)
-
-    ## Total indexed pixels per frame (width * height).
-    pixel_count : Asset -> U64
-    pixel_count = |asset| asset.width * asset.height
-
     ## Whether a frame contains at least one transparent (0) pixel.
     has_transparency : Frame -> Bool
     has_transparency = |frame| List.any(frame.pixels, |color| color == 0)

@@ -13,9 +13,9 @@ RFC 7888 specifies two IMAP4 extensions -- **`LITERAL+`** and **`LITERAL-`** -- 
 
 ## 2. Normative Semantics (`LITERAL+` vs `LITERAL-`)
 
-| Capability | Permitted Non-Synchronizing Literal Size | Primary Trade-Off |
-| --- | --- | --- |
-| `LITERAL+` | Unbounded in all IMAP commands | Eliminates round trips for large uploads (e.g., `APPEND`), but increases server DoS exposure when rejecting oversized literals. |
+| Capability | Permitted Non-Synchronizing Literal Size        | Primary Trade-Off                                                                                                                               |
+| ---------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LITERAL+` | Unbounded in all IMAP commands                  | Eliminates round trips for large uploads (e.g., `APPEND`), but increases server DoS exposure when rejecting oversized literals.                 |
 | `LITERAL-` | Strictly `<= 4096` bytes (`4096` bytes or less) | Eliminates round trips for small literals (search strings, credentials, mailbox names) while forcing synchronizing literals for large payloads. |
 
 ### Rejection Handling for Non-Synchronizing Literals

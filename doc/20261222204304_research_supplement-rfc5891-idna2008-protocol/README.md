@@ -12,6 +12,7 @@
 RFC 5891 (Standards Track, August 2010, J. Klensin) defines the core operational protocol of IDNA2008, updating and replacing RFC 3490 (IDNA2003) in combination with the Bidi specification (RFC 5893). Companion documents provide terminology (RFC 5890), Unicode code-point property tables (RFC 5892), and right-to-left script rules (RFC 5893).
 
 IDNA applies to all domain names in protocol domain-name slots unless explicitly excluded:
+
 - Legacy protocols that are not IDN-aware MUST carry IDNs in **A-label** form (ASCII strings prefixed with `xn--`).
 - Domain names transmitted in DNS queries and responses MUST be A-labels.
 - **U-labels** (Unicode form) MUST be compared as-is without case folding or intermediate mapping; comparison alone does not establish validity.
@@ -19,6 +20,7 @@ IDNA applies to all domain names in protocol domain-name slots unless explicitly
 ## 2. Registration Protocol (Section 4)
 
 Registries managing zone files MUST accept only the exact label requested for registration, free of local mappings. Registries MAY accept input as:
+
 1. An `(A-label, U-label)` pair (most preferred, as it enables verification of user intent).
 2. An A-label only (recommended over U-label only to avoid ambiguity).
 3. A U-label only.
@@ -26,6 +28,7 @@ Registries managing zone files MUST accept only the exact label requested for re
 ### Validation Rules Before Zone Insertion
 
 Before inserting the resulting A-label into a DNS zone (Section 4.5), candidate labels must pass strict validation (Section 4.2):
+
 - **A-label Integrity**: Strings starting with `xn--` (or supplied in an A-label-reserved context) that are not valid A-labels MUST NOT be placed in IDNA-enabled DNS zones.
 - **Unicode Normalization**: U-labels must be in Normalization Form C (NFC); character order is evaluated in on-the-wire order rather than visual display order.
 - **Hyphen Restrictions (Section 4.2.3.1)**: A U-label MUST NOT contain `--` in the third and fourth character positions and MUST NOT begin or end with `-`.
@@ -35,6 +38,7 @@ Before inserting the resulting A-label into a DNS zone (Section 4.5), candidate 
 ## 3. Domain Name Lookup Protocol (Section 5)
 
 Client-side lookup intentionally differs from registry registration and follows a defined pipeline:
+
 1. **Label String Input & Conversion to Unicode** (Sections 5.1--5.2).
 2. **A-label Input Handling** (Section 5.3): If a label begins with `xn--` (case-insensitively), the lookup client lowercases the A-label and MAY convert it to a U-label for validation.
 3. **Validation and Character List Testing** (Section 5.4).

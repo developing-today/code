@@ -19,13 +19,13 @@ RFC 2971 (T. Showalter, October 2000, Proposed Standard) defines the IMAP4 **`ID
 
 RFC 2971 enforces explicit hard limits on `ID` payloads to prevent unbounded metadata amplification:
 
-| Rule | Limit / Requirement |
-| --- | --- |
-| Maximum field-value pairs | `<= 30` pairs per `ID` command or response |
-| Maximum field name length | `<= 30` octets (case-insensitive IMAP4 string) |
-| Maximum value length | `<= 1024` octets (IMAP4 string or `NIL`) |
-| Duplicate field names | Prohibited (`MUST NOT` send the same field name more than once) |
-| Truthfulness vs. privacy | `MUST NOT` send false information; `MAY` omit fields or send `NIL` to preserve privacy |
+| Rule                      | Limit / Requirement                                                                    |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| Maximum field-value pairs | `<= 30` pairs per `ID` command or response                                             |
+| Maximum field name length | `<= 30` octets (case-insensitive IMAP4 string)                                         |
+| Maximum value length      | `<= 1024` octets (IMAP4 string or `NIL`)                                               |
+| Duplicate field names     | Prohibited (`MUST NOT` send the same field name more than once)                        |
+| Truthfulness vs. privacy  | `MUST NOT` send false information; `MAY` omit fields or send `NIL` to preserve privacy |
 
 ## 3. Privacy and Security Considerations
 

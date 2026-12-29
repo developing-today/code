@@ -12,17 +12,17 @@ While `pg_stats_ext` reports multivariate statistics (such as `n_distinct`, func
 
 ## 2. Schema and Column Groups
 
-| Column(s) | Type | Semantics |
-| --- | --- | --- |
-| `schemaname`, `tablename`, `tableid` | `name`, `name`, `oid` | Schema, name, and OID of the table owning the statistics object. |
-| `statistics_schemaname`, `statistics_name`, `statistics_id`, `statistics_owner` | `name`, `name`, `oid`, `name` | Identity and owner of the extended statistics object in `pg_statistic_ext`. |
-| `expr` | `text` | Deparsed expression included in the extended statistics object. |
-| `inherited` | `bool` | `true` when statistics include child/partition hierarchy rows. |
-| `null_frac`, `avg_width`, `n_distinct` | `float4`, `int4`, `float4` | Null fraction, average byte width, and distinctness estimate (`> 0` count; `< 0` negative ratio `-distinct/rows`; `-1` unique). |
-| `most_common_vals`, `most_common_freqs` | `anyarray`, `float4[]` | Most common expression values and their row frequencies. |
-| `histogram_bounds`, `correlation` | `anyarray`, `float4` | Equi-depth histogram bounds (excluding MCVs) and physical-vs-logical ordering correlation (`-1` to `+1`, requires `<` operator). |
-| `most_common_elems`, `most_common_elem_freqs`, `elem_count_histogram` | `anyarray`, `float4[]`, `float4[]` | Array/container element frequency and distinct-element-count distributions (`NULL` for scalar types). |
-| `range_length_histogram`, `range_empty_frac`, `range_bounds_histogram` | `anyarray`, `float4`, `anyarray` | Range-type length distribution (via `subtype_diff`), empty-range fraction, and bound histograms (`NULL` for non-range types). |
+| Column(s)                                                                       | Type                               | Semantics                                                                                                                        |
+| ------------------------------------------------------------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaname`, `tablename`, `tableid`                                            | `name`, `name`, `oid`              | Schema, name, and OID of the table owning the statistics object.                                                                 |
+| `statistics_schemaname`, `statistics_name`, `statistics_id`, `statistics_owner` | `name`, `name`, `oid`, `name`      | Identity and owner of the extended statistics object in `pg_statistic_ext`.                                                      |
+| `expr`                                                                          | `text`                             | Deparsed expression included in the extended statistics object.                                                                  |
+| `inherited`                                                                     | `bool`                             | `true` when statistics include child/partition hierarchy rows.                                                                   |
+| `null_frac`, `avg_width`, `n_distinct`                                          | `float4`, `int4`, `float4`         | Null fraction, average byte width, and distinctness estimate (`> 0` count; `< 0` negative ratio `-distinct/rows`; `-1` unique).  |
+| `most_common_vals`, `most_common_freqs`                                         | `anyarray`, `float4[]`             | Most common expression values and their row frequencies.                                                                         |
+| `histogram_bounds`, `correlation`                                               | `anyarray`, `float4`               | Equi-depth histogram bounds (excluding MCVs) and physical-vs-logical ordering correlation (`-1` to `+1`, requires `<` operator). |
+| `most_common_elems`, `most_common_elem_freqs`, `elem_count_histogram`           | `anyarray`, `float4[]`, `float4[]` | Array/container element frequency and distinct-element-count distributions (`NULL` for scalar types).                            |
+| `range_length_histogram`, `range_empty_frac`, `range_bounds_histogram`          | `anyarray`, `float4`, `anyarray`   | Range-type length distribution (via `subtype_diff`), empty-range fraction, and bound histograms (`NULL` for non-range types).    |
 
 ## 3. Sizing and Security Hardening (`CVE-2024-4317`)
 

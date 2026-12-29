@@ -3,7 +3,7 @@
 - Batch: `21513-b556` (Track A, items `A739-A741`)
 - Tracking: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - Primary Sources:
-  - David P. Reed, "Implementing Atomic Actions on Decentralized Data", *ACM Transactions on Computer Systems (TOCS)*, Vol. 1, No. 1, pp. 3-23, February 1983 (earlier summary in SOSP '79): `https://dblp.org/rec/journals/tocs/Reed83`
+  - David P. Reed, "Implementing Atomic Actions on Decentralized Data", _ACM Transactions on Computer Systems (TOCS)_, Vol. 1, No. 1, pp. 3-23, February 1983 (earlier summary in SOSP '79): `https://dblp.org/rec/journals/tocs/Reed83`
   - ACM TOCS Volume 1, Number 1 Index: `https://www.sigmod.org/publications/dblp/db/journals/tocs/tocs1.html`
 
 ## 1. Historical Significance and Core Thesis

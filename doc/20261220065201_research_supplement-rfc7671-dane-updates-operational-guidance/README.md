@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b447` / Track E (`E592-E594`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: V. Dukhovni, W. Hardaker, *The DNS-Based Authentication of Named Entities (DANE) Protocol: Updates and Operational Guidance*, RFC 7671 (Proposed Standard, October 2015), `https://www.rfc-editor.org/info/rfc7671/`
+- **Primary Source**: V. Dukhovni, W. Hardaker, _The DNS-Based Authentication of Named Entities (DANE) Protocol: Updates and Operational Guidance_, RFC 7671 (Proposed Standard, October 2015), `https://www.rfc-editor.org/info/rfc7671/`
 
 ## 1. Scope and Relationship to RFC 6698
 

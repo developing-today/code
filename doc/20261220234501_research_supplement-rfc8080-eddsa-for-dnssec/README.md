@@ -2,7 +2,7 @@
 
 - **Batch / Track / Cells**: `21513-b465` / Track E (DNS, DNSSEC & DANE) / `E616-E618`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: O. Sury and R. Edmonds, *Edwards-Curve Digital Security Algorithm (EdDSA) for DNSSEC*, RFC 8080, Proposed Standard (CURDLE WG), February 2017.
+- **Primary Source**: O. Sury and R. Edmonds, _Edwards-Curve Digital Security Algorithm (EdDSA) for DNSSEC_, RFC 8080, Proposed Standard (CURDLE WG), February 2017.
   - RFC Editor: <https://www.rfc-editor.org/info/rfc8080/>
   - DOI: <https://doi.org/10.17487/RFC8080>
   - Implementation reference: <https://doc.powerdns.com/authoritative/dnssec/profile.html>
@@ -13,10 +13,10 @@ RFC 8080 specifies how to encode Edwards-Curve Digital Signature Algorithm (EdDS
 
 IANA DNSSEC algorithm numbers registered by RFC 8080:
 
-| Algorithm Number | Mnemonic | Curve / Primitive | Public Key Size | Signature Size |
-| --- | --- | --- | --- | --- |
-| `15` | `ED25519` | Ed25519 (RFC 8032, PureEdDSA) | 32 octets | 64 octets |
-| `16` | `ED448` | Ed448 (RFC 8032, PureEdDSA) | 57 octets | 114 octets |
+| Algorithm Number | Mnemonic  | Curve / Primitive             | Public Key Size | Signature Size |
+| ---------------- | --------- | ----------------------------- | --------------- | -------------- |
+| `15`             | `ED25519` | Ed25519 (RFC 8032, PureEdDSA) | 32 octets       | 64 octets      |
+| `16`             | `ED448`   | Ed448 (RFC 8032, PureEdDSA)   | 57 octets       | 114 octets     |
 
 ## 2. Resource Record Wire Encodings
 

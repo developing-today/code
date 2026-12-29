@@ -6,20 +6,20 @@ revision: 3
 
 # Software, Tools & Libraries
 
-| Entry                                                  | Status            | Summary                                                                     | Tracking                     |
-| ------------------------------------------------------ | ----------------- | --------------------------------------------------------------------------- | ---------------------------- |
-| [`roc.md`](roc.md)                                     | `Active Baseline` | Pure functional language targeting native, Wasm, and platform hosts         | `#18437`, `#28315`           |
-| [`iroh.md`](iroh.md)                                   | `Active Baseline` | QUIC-based P2P networking, relays, and content-addressed blobs              | `#13926`, `#28444`           |
-| [`cloudflare-workerd.md`](cloudflare-workerd.md)       | `Active Baseline` | Edge JavaScript/Wasm runtime with Durable Objects, D1, R2, and Queues       | `#27686`, `#28444`           |
-| [`turso-libsql.md`](turso-libsql.md)                   | `Active Baseline` | Distributed SQLite fork with embedded replicas and HTTP/Hrana protocol      | `#8805`, `#5468`             |
-| [`prosemirror.md`](prosemirror.md)                     | `Active Baseline` | Structured rich-text editor toolkit with operational-transform collab steps | `#28273`, `#28444`           |
-| [`mcpx.md`](mcpx.md)                                   | `Active Baseline` | MCP multiplexer with Code Mode execution and session leasing                | `#8993`, `#12459`            |
-| [`agent-fs.md`](agent-fs.md)                           | `Starter Draft`   | Shared filesystem abstraction for coordinating AI agents                    | `#28663`, `#28659`           |
-| [`llm-wiki.md`](llm-wiki.md)                           | `Starter Draft`   | LLM-maintained interlinked markdown knowledge base                          | `#28663`, `#28659`           |
-| [`openfeature-otel.md`](openfeature-otel.md)           | `Starter Draft`   | Vendor-neutral feature-flag SDK paired with OpenTelemetry observability     | `#25896`                     |
-| [`mml-webaudio-chiptune.md`](mml-webaudio-chiptune.md) | `Starter Draft`   | Text-native Music Macro Language & WebAudio chiptune synthesis              | `#28667`, `#28322`, `#28659` |
-| [`accesskit-aria-canvas.md`](accesskit-aria-canvas.md) | `Starter Draft`   | Cross-platform accessibility trees & ARIA shadow DOM for canvas UIs         | `#28667`, `#27725`, `#28659` |
-| [`wfp-dynamic-dispatch-isolation.md`](wfp-dynamic-dispatch-isolation.md) | `Starter Draft` | Workers for Platforms dynamic dispatch namespaces & outbound isolation | `#29321`, `#28660`, `#28659` |
+| Entry                                                                    | Status            | Summary                                                                     | Tracking                     |
+| ------------------------------------------------------------------------ | ----------------- | --------------------------------------------------------------------------- | ---------------------------- |
+| [`roc.md`](roc.md)                                                       | `Active Baseline` | Pure functional language targeting native, Wasm, and platform hosts         | `#18437`, `#28315`           |
+| [`iroh.md`](iroh.md)                                                     | `Active Baseline` | QUIC-based P2P networking, relays, and content-addressed blobs              | `#13926`, `#28444`           |
+| [`cloudflare-workerd.md`](cloudflare-workerd.md)                         | `Active Baseline` | Edge JavaScript/Wasm runtime with Durable Objects, D1, R2, and Queues       | `#27686`, `#28444`           |
+| [`turso-libsql.md`](turso-libsql.md)                                     | `Active Baseline` | Distributed SQLite fork with embedded replicas and HTTP/Hrana protocol      | `#8805`, `#5468`             |
+| [`prosemirror.md`](prosemirror.md)                                       | `Active Baseline` | Structured rich-text editor toolkit with operational-transform collab steps | `#28273`, `#28444`           |
+| [`mcpx.md`](mcpx.md)                                                     | `Active Baseline` | MCP multiplexer with Code Mode execution and session leasing                | `#8993`, `#12459`            |
+| [`agent-fs.md`](agent-fs.md)                                             | `Starter Draft`   | Shared filesystem abstraction for coordinating AI agents                    | `#28663`, `#28659`           |
+| [`llm-wiki.md`](llm-wiki.md)                                             | `Starter Draft`   | LLM-maintained interlinked markdown knowledge base                          | `#28663`, `#28659`           |
+| [`openfeature-otel.md`](openfeature-otel.md)                             | `Starter Draft`   | Vendor-neutral feature-flag SDK paired with OpenTelemetry observability     | `#25896`                     |
+| [`mml-webaudio-chiptune.md`](mml-webaudio-chiptune.md)                   | `Starter Draft`   | Text-native Music Macro Language & WebAudio chiptune synthesis              | `#28667`, `#28322`, `#28659` |
+| [`accesskit-aria-canvas.md`](accesskit-aria-canvas.md)                   | `Starter Draft`   | Cross-platform accessibility trees & ARIA shadow DOM for canvas UIs         | `#28667`, `#27725`, `#28659` |
+| [`wfp-dynamic-dispatch-isolation.md`](wfp-dynamic-dispatch-isolation.md) | `Starter Draft`   | Workers for Platforms dynamic dispatch namespaces & outbound isolation      | `#29321`, `#28660`, `#28659` |
 
 ## Change log
 

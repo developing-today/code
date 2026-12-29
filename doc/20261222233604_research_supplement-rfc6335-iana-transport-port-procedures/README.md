@@ -15,11 +15,11 @@ RFC 6335 (part of BCP 165) defines the IANA procedures governing the unified **S
 
 RFC 6335 divides the 16-bit transport port space into three ranges with distinct IANA allocation policies:
 
-| Range | Port Numbers | Assignment Policy |
-| --- | --- | --- |
-| **System Ports** (formerly Well-Known) | `0` - `1023` | IETF Review or IESG Approval |
-| **User Ports** (formerly Registered) | `1024` - `49151` | IETF Review, IESG Approval, or Expert Review |
-| **Dynamic and/or Private Ports** | `49152` - `65535` | Not assigned by IANA (available for ephemeral/private use) |
+| Range                                  | Port Numbers      | Assignment Policy                                          |
+| -------------------------------------- | ----------------- | ---------------------------------------------------------- |
+| **System Ports** (formerly Well-Known) | `0` - `1023`      | IETF Review or IESG Approval                               |
+| **User Ports** (formerly Registered)   | `1024` - `49151`  | IETF Review, IESG Approval, or Expert Review               |
+| **Dynamic and/or Private Ports**       | `49152` - `65535` | Not assigned by IANA (available for ephemeral/private use) |
 
 Service-name-only registrations (without requesting a dedicated port number, e.g., for DNS-SD/SRV discovery) follow a lightweight **First Come First Served** (`RFC 5226`) policy, while still requiring the applicant to declare the underlying transport protocol(s).
 

@@ -49,6 +49,26 @@ use crate::chain::{self, ChainExt, Event};
 /// The chain event kind every signed world move carries.
 pub const MOVE_KIND: &str = "world.move";
 
+/// Ensure a signed move carries no extraneous chain-control extensions beyond
+/// `kind` and `group`, matching [`sign_move`].
+fn verify_clean_move_extensions(ext: &ChainExt) -> Result<()> {
+    ensure!(
+        ext.after.is_empty()
+            && ext.tag.is_none()
+            && ext.document.is_none()
+            && ext.removes.is_none()
+            && ext.note.is_none()
+            && ext.link.is_none()
+            && ext.checkpoint.is_none()
+            && ext.rotation.is_none()
+            && ext.chat.is_none()
+            && ext.anchor.is_none()
+            && ext.thread.is_none(),
+        "signed move carries unexpected chain extension fields"
+    );
+    Ok(())
+}
+
 /// The chain group naming the world a move belongs to: the BLAKE3 digest
 /// of the world id, so a move event names its world inside its signed
 /// extension and cannot be replayed as a move in another world.
@@ -194,6 +214,7 @@ impl MoveChain {
             event.header.extensions.group == Some(world_group(world_id)),
             "signed move names another world"
         );
+        verify_clean_move_extensions(&event.header.extensions)?;
         ensure!(
             event.header.verifying_key.as_bytes() == author,
             "signed move author is not the participant's bound key"
@@ -246,6 +267,7 @@ impl MoveChain {
             event.header.extensions.group == Some(world_group(world_id)),
             "signed move names another world"
         );
+        verify_clean_move_extensions(&event.header.extensions)?;
         ensure!(
             event.header.verifying_key.as_bytes() == author,
             "signed move author is not the participant's bound key"
@@ -260,12 +282,19 @@ impl MoveChain {
             event.header.backlink == self.frontier,
             "signed move backlink does not name the author's current frontier"
         );
+        ensure!(
+            event.header.payload_hash.is_some(),
+            "journaled signed move must commit to a payload"
+        );
         Ok(event)
     }
 
     /// Advance the chain past an accepted move.
+    ///
+    /// Uses saturating addition so an event at `u32::MAX` cannot panic in
+    /// debug builds or wrap back to sequence `0` in release builds.
     pub fn accept(&mut self, event: &Event) {
-        self.next_seq = event.header.seq_num + 1;
+        self.next_seq = event.header.seq_num.saturating_add(1);
         self.frontier = Some(event.id);
     }
 
@@ -409,5 +438,239 @@ mod tests {
         assert!(sign_move(&key(), "ttt", 1, None, b"cell-0").is_err());
         let first = sign_move(&key(), "ttt", 0, None, b"cell-0").unwrap();
         assert!(sign_move(&key(), "ttt", 0, Some(first.id), b"cell-1").is_err());
+    }
+
+    #[test]
+    fn verify_and_verify_journaled_reject_extraneous_chain_extensions() {
+        let key = key();
+        let author = *key.verifying_key().as_bytes();
+        let chain = MoveChain::new();
+
+        let with_after = chain::sign(
+            &key,
+            0,
+            None,
+            Some(b"cell-0"),
+            ChainExt {
+                kind: MOVE_KIND.to_owned(),
+                group: Some(world_group("ttt")),
+                after: vec![Hash::digest(b"unrelated")],
+                tag: None,
+                document: None,
+                removes: None,
+                note: None,
+                link: None,
+                checkpoint: None,
+                rotation: None,
+                chat: None,
+                anchor: None,
+                thread: None,
+            },
+        )
+        .unwrap();
+        assert!(
+            chain
+                .verify(&with_after.bytes, "ttt", b"cell-0", &author)
+                .is_err()
+        );
+        assert!(
+            chain
+                .verify_journaled(&with_after.bytes, "ttt", &author)
+                .is_err()
+        );
+
+        let with_removes = chain::sign(
+            &key,
+            0,
+            None,
+            Some(b"cell-0"),
+            ChainExt {
+                kind: MOVE_KIND.to_owned(),
+                group: Some(world_group("ttt")),
+                after: Vec::new(),
+                tag: None,
+                document: None,
+                removes: Some(Hash::digest(b"target")),
+                note: None,
+                link: None,
+                checkpoint: None,
+                rotation: None,
+                chat: None,
+                anchor: None,
+                thread: None,
+            },
+        );
+        // Current id-store contract: `chain::sign` itself validates the
+        // extension (ext.validate at sign time rejects `removes` on a
+        // non-removal kind), so the extraneous field may already be
+        // refused at signing; if it signs, both verifies must refuse it.
+        if let Ok(with_removes) = with_removes {
+            assert!(
+                chain
+                    .verify(&with_removes.bytes, "ttt", b"cell-0", &author)
+                    .is_err()
+            );
+            assert!(
+                chain
+                    .verify_journaled(&with_removes.bytes, "ttt", &author)
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn verify_journaled_rejects_payloadless_move() {
+        let key = key();
+        let author = *key.verifying_key().as_bytes();
+        let payloadless = chain::sign(
+            &key,
+            0,
+            None,
+            None,
+            ChainExt {
+                kind: MOVE_KIND.to_owned(),
+                group: Some(world_group("ttt")),
+                after: Vec::new(),
+                tag: None,
+                document: None,
+                removes: None,
+                note: None,
+                link: None,
+                checkpoint: None,
+                rotation: None,
+                chat: None,
+                anchor: None,
+                thread: None,
+            },
+        )
+        .unwrap();
+        assert!(
+            MoveChain::new()
+                .verify_journaled(&payloadless.bytes, "ttt", &author)
+                .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn world_group_is_deterministic_and_separates_distinct_worlds(
+            a in "[a-z0-9_-]{1,24}",
+            b in "[a-z0-9_-]{1,24}",
+        ) {
+            prop_assert_eq!(world_group(&a), world_group(&a));
+            if a != b {
+                prop_assert_ne!(world_group(&a), world_group(&b));
+            }
+        }
+
+        #[test]
+        fn verify_and_accept_rejects_wrong_world_author_or_tampered_input_without_advancing(
+            seed_a in any::<[u8; 32]>(),
+            seed_b in any::<[u8; 32]>(),
+            world_a in "[a-z0-9_-]{1,12}",
+            world_b in "[a-z0-9_-]{1,12}",
+            input in proptest::collection::vec(any::<u8>(), 1..32),
+            tampered in proptest::collection::vec(any::<u8>(), 1..32),
+        ) {
+            let key_a = SigningKey::from_bytes(&seed_a);
+            let author_a = *key_a.verifying_key().as_bytes();
+            let key_b = SigningKey::from_bytes(&seed_b);
+            let author_b = *key_b.verifying_key().as_bytes();
+
+            let event = sign_move(&key_a, &world_a, 0, None, &input)
+                .expect("in-domain move signs");
+            let mut chain = MoveChain::new();
+
+            if world_a != world_b {
+                prop_assert!(chain.verify_and_accept(&event.bytes, &world_b, &input, &author_a).is_err());
+                prop_assert_eq!(chain.next_seq(), 0);
+                prop_assert_eq!(chain.frontier(), None);
+            }
+            if author_a != author_b {
+                prop_assert!(chain.verify_and_accept(&event.bytes, &world_a, &input, &author_b).is_err());
+                prop_assert_eq!(chain.next_seq(), 0);
+                prop_assert_eq!(chain.frontier(), None);
+            }
+            if input != tampered {
+                prop_assert!(chain.verify_and_accept(&event.bytes, &world_a, &tampered, &author_a).is_err());
+                prop_assert_eq!(chain.next_seq(), 0);
+                prop_assert_eq!(chain.frontier(), None);
+            }
+
+            let accepted = chain
+                .verify_and_accept(&event.bytes, &world_a, &input, &author_a)
+                .expect("matching move verifies and advances");
+            prop_assert_eq!(accepted.id, event.id);
+            prop_assert_eq!(chain.next_seq(), 1);
+            prop_assert_eq!(chain.frontier(), Some(event.id));
+        }
+
+        #[test]
+        fn verify_and_verify_journaled_reject_mismatched_sequence_or_backlink(
+            seed in any::<[u8; 32]>(),
+            world_id in "[a-z0-9_-]{1,12}",
+            first_input in proptest::collection::vec(any::<u8>(), 1..24),
+            second_input in proptest::collection::vec(any::<u8>(), 1..24),
+        ) {
+            let key = SigningKey::from_bytes(&seed);
+            let author = *key.verifying_key().as_bytes();
+
+            let ev0 = sign_move(&key, &world_id, 0, None, &first_input)
+                .expect("first move signs");
+            let ev1 = sign_move(&key, &world_id, 1, Some(ev0.id), &second_input)
+                .expect("second move signs");
+
+            let mut chain = MoveChain::new();
+            // Sequence 1 cannot be accepted at sequence 0.
+            prop_assert!(chain.verify(&ev1.bytes, &world_id, &second_input, &author).is_err());
+            prop_assert!(chain.verify_journaled(&ev1.bytes, &world_id, &author).is_err());
+            prop_assert_eq!(chain.next_seq(), 0);
+            prop_assert_eq!(chain.frontier(), None);
+
+            chain
+                .verify_and_accept(&ev0.bytes, &world_id, &first_input, &author)
+                .expect("first move accepted");
+
+            // Replaying sequence 0 fails at sequence 1 without mutating the chain.
+            prop_assert!(chain.verify(&ev0.bytes, &world_id, &first_input, &author).is_err());
+            prop_assert!(chain.verify_journaled(&ev0.bytes, &world_id, &author).is_err());
+            prop_assert_eq!(chain.next_seq(), 1);
+            prop_assert_eq!(chain.frontier(), Some(ev0.id));
+
+            // Sequence 1 with a mismatched backlink fails both live and journaled verification.
+            let forged_backlink = Hash::digest(b"forged-backlink");
+            if forged_backlink != ev0.id {
+                let bad_link = sign_move(&key, &world_id, 1, Some(forged_backlink), &second_input)
+                    .expect("forged-backlink move signs");
+                prop_assert!(chain.verify(&bad_link.bytes, &world_id, &second_input, &author).is_err());
+                prop_assert!(chain.verify_journaled(&bad_link.bytes, &world_id, &author).is_err());
+                prop_assert_eq!(chain.next_seq(), 1);
+                prop_assert_eq!(chain.frontier(), Some(ev0.id));
+            }
+        }
+
+        #[test]
+        fn accept_saturates_at_u32_max_without_panicking_or_wrapping(
+            seed in any::<[u8; 32]>(),
+            world_id in "[a-z0-9_-]{1,12}",
+            input in proptest::collection::vec(any::<u8>(), 1..24),
+        ) {
+            let key = SigningKey::from_bytes(&seed);
+            let mut event = sign_move(&key, &world_id, 0, None, &input)
+                .expect("in-domain move signs");
+            event.header.seq_num = u32::MAX;
+            let mut chain = MoveChain::new();
+            chain.accept(&event);
+            prop_assert_eq!(chain.next_seq(), u32::MAX);
+            prop_assert_eq!(chain.frontier(), Some(event.id));
+        }
     }
 }

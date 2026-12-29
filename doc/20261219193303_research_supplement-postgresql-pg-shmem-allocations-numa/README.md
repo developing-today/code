@@ -13,11 +13,11 @@ The `pg_shmem_allocations_numa` system view reports how allocations in PostgreSQ
 
 ## View Schema
 
-| Column | Type | Description |
-| --- | --- | --- |
-| `name` | `text` | Name of the shared memory allocation |
-| `numa_node` | `int4` | Identifier of the NUMA node |
-| `size` | `int8` | Size of the allocation on that NUMA memory node, in bytes |
+| Column      | Type   | Description                                               |
+| ----------- | ------ | --------------------------------------------------------- |
+| `name`      | `text` | Name of the shared memory allocation                      |
+| `numa_node` | `int4` | Identifier of the NUMA node                               |
+| `size`      | `int8` | Size of the allocation on that NUMA memory node, in bytes |
 
 ## Scope, Limitations, and Operational Warning
 

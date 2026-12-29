@@ -12,12 +12,12 @@
 
 ## 2. Schema Columns
 
-| Column | Type | Semantics |
-| --- | --- | --- |
-| `name` | `text` | Full time zone name recognized by `SET TIME ZONE`. |
-| `abbrev` | `text` | Currently active time zone abbreviation at `CURRENT_TIMESTAMP`. |
-| `utc_offset` | `interval` | Offset from UTC (positive values denote east of Greenwich). |
-| `is_dst` | `bool` | `true` if daylight saving time is currently observed at `CURRENT_TIMESTAMP`. |
+| Column       | Type       | Semantics                                                                    |
+| ------------ | ---------- | ---------------------------------------------------------------------------- |
+| `name`       | `text`     | Full time zone name recognized by `SET TIME ZONE`.                           |
+| `abbrev`     | `text`     | Currently active time zone abbreviation at `CURRENT_TIMESTAMP`.              |
+| `utc_offset` | `interval` | Offset from UTC (positive values denote east of Greenwich).                  |
+| `is_dst`     | `bool`     | `true` if daylight saving time is currently observed at `CURRENT_TIMESTAMP`. |
 
 ## 3. Operational Considerations
 

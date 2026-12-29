@@ -32,6 +32,7 @@ receivers:
 ## 3. Host Mounts and RBAC Requirements (EKS DaemonSet)
 
 To read node and container cgroup/network/filesystem metrics accurately, the Collector pod requires:
+
 - **Read-only host mounts**: `/rootfs` (`/`), `/var/run/docker.sock` or containerd socket (where applicable), `/var/lib/docker`, `/sys`, and `/dev/disk`.
 - **Kubernetes RBAC**: `get`, `list`, and `watch` on `pods`, `nodes`, `nodes/proxy`, `nodes/stats`, `endpoints`, and `services` (plus `deployments`/`replicasets` for owner-reference resolution).
 - **IMDS access**: Reachability to EC2 Instance Metadata Service (IMDSv2) for `InstanceId`, `InstanceType`, `ClusterName`, and `AutoScalingGroupName` enrichment.

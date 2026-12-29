@@ -26,7 +26,11 @@ fn allocator_reserve_specific_rejects_out_of_range_and_duplicates() {
     assert!(matches!(err, AllocError::OutOfRange { .. }));
 
     let target = CURRENCY_RANGE_START + 10;
-    alloc.reserve_specific(LedgerKind::Currency, target, "ok").unwrap();
-    let dup = alloc.reserve_specific(LedgerKind::Currency, target, "dup").unwrap_err();
+    alloc
+        .reserve_specific(LedgerKind::Currency, target, "ok")
+        .unwrap();
+    let dup = alloc
+        .reserve_specific(LedgerKind::Currency, target, "dup")
+        .unwrap_err();
     assert!(matches!(dup, AllocError::Store(_)));
 }

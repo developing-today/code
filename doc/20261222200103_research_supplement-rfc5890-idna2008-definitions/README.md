@@ -8,7 +8,7 @@
 
 This supplement summarizes the core terminology, label taxonomy, and document structure of IDNA2008 defined in:
 
-- IETF RFC 5890, *Internationalized Domain Names for Applications (IDNA): Definitions and Document Framework* (August 2010, Standards Track; obsoletes RFC 3490 in conjunction with RFC 5891 and RFC 5893): `https://www.rfc-editor.org/info/rfc5890/`.
+- IETF RFC 5890, _Internationalized Domain Names for Applications (IDNA): Definitions and Document Framework_ (August 2010, Standards Track; obsoletes RFC 3490 in conjunction with RFC 5891 and RFC 5893): `https://www.rfc-editor.org/info/rfc5890/`.
 
 ## IDNA2008 Document Suite
 

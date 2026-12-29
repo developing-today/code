@@ -16,10 +16,16 @@ fn recovery_constants_and_slot_invariants() {
     assert_eq!(all.len(), RECOVERY_SLOT_COUNT);
     for (i, slot) in all.iter().enumerate() {
         assert_eq!(usize::from(slot.index()), i);
-        assert_eq!(RecoverySlot::new(i as u8).unwrap(), *slot);
+        assert_eq!(RecoverySlot::new(u8::try_from(i).unwrap()).unwrap(), *slot);
         assert_eq!(slot.label(), format!("Code {} of 10", i + 1));
     }
 
-    assert_eq!(RecoverySlot::new(10), Err(RecoveryCodeError::SlotOutOfRange(10)));
-    assert_eq!(RecoverySlot::new(255), Err(RecoveryCodeError::SlotOutOfRange(255)));
+    assert_eq!(
+        RecoverySlot::new(10),
+        Err(RecoveryCodeError::SlotOutOfRange(10))
+    );
+    assert_eq!(
+        RecoverySlot::new(255),
+        Err(RecoveryCodeError::SlotOutOfRange(255))
+    );
 }

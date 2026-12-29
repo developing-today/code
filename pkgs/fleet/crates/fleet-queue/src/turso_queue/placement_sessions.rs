@@ -63,9 +63,7 @@ fn session_row(rec: &Value) -> Result<Vec<Arg>, String> {
         .get("handle")
         .and_then(|h| h.as_str())
         .filter(|h| {
-            h.starts_with("fp_")
-                && h.len() > 3
-                && !h.bytes().any(|b| b <= 0x20 || b == 0x7f)
+            h.starts_with("fp_") && h.len() > 3 && !h.bytes().any(|b| b <= 0x20 || b == 0x7f)
         })
         .ok_or_else(|| "record.handle must be an fp_ session handle".to_string())?;
     let created_at = rec
@@ -440,7 +438,10 @@ mod tests {
 
     #[test]
     fn placement_put_sql_guards_against_stale_updated_at_rollback() {
-        assert!(PLACEMENT_PUT_SQL.contains("WHERE excluded.updated_at >= placement_sessions.updated_at"));
+        assert!(
+            PLACEMENT_PUT_SQL
+                .contains("WHERE excluded.updated_at >= placement_sessions.updated_at")
+        );
     }
 
     #[test]

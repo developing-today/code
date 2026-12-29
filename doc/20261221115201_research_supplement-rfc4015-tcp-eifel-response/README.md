@@ -2,8 +2,8 @@
 
 - **Track / Cells**: Track B (`B649-B651`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: R. Ludwig and A. Gurtov, *The Eifel Response Algorithm for TCP*, RFC 4015 (Standards Track, TSVWG), February 2005, <https://www.rfc-editor.org/info/rfc4015/> (DOI: `10.17487/RFC4015`)
-- **Related Standards**: RFC 3522 (*The Eifel Detection Algorithm for TCP*), RFC 3708 (*Using TCP Duplicate Selective Acknowledgement (DSACKs) and Stream Control Transmission Protocol (SCTP) Duplicate Transmission Sequence Numbers (TSNs) to Detect Spurious Retransmissions*), RFC 2581 (*TCP Congestion Control*), RFC 2861 (*TCP Congestion Window Validation*), RFC 2988 (*Computing TCP's Retransmission Timer*)
+- **Primary Source**: R. Ludwig and A. Gurtov, _The Eifel Response Algorithm for TCP_, RFC 4015 (Standards Track, TSVWG), February 2005, <https://www.rfc-editor.org/info/rfc4015/> (DOI: `10.17487/RFC4015`)
+- **Related Standards**: RFC 3522 (_The Eifel Detection Algorithm for TCP_), RFC 3708 (_Using TCP Duplicate Selective Acknowledgement (DSACKs) and Stream Control Transmission Protocol (SCTP) Duplicate Transmission Sequence Numbers (TSNs) to Detect Spurious Retransmissions_), RFC 2581 (_TCP Congestion Control_), RFC 2861 (_TCP Congestion Window Validation_), RFC 2988 (_Computing TCP's Retransmission Timer_)
 
 ## 1. Executive Summary
 

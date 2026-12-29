@@ -4,7 +4,7 @@
 - **Batch**: `21513-b484` (`code-producer-seat`)
 - **Base Commit**: `8526ff8eaa0512d7a334aac0209e6070480c1c89`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: A. Gulbrandsen, C. King, and A. Melnikov, *The IMAP NOTIFY Extension*, IETF RFC 5465, Standards Track, February 2009, DOI `10.17487/RFC5465` ([RFC Editor](https://www.rfc-editor.org/info/rfc5465/))
+- **Primary Source**: A. Gulbrandsen, C. King, and A. Melnikov, _The IMAP NOTIFY Extension_, IETF RFC 5465, Standards Track, February 2009, DOI `10.17487/RFC5465` ([RFC Editor](https://www.rfc-editor.org/info/rfc5465/))
 
 ## 1. Motivation: Beyond Single-Mailbox `IDLE`
 
@@ -16,14 +16,14 @@ RFC 5465 introduces the **`NOTIFY`** command, allowing a client to declare on a 
 
 `NOTIFY` groups target mailboxes using explicit specifiers:
 
-| Specifier | Scope & Semantics |
-| --- | --- |
-| `SELECTED` | Immediate notifications for the currently selected mailbox for all requested `<message-event>`s. Only applies when in the selected state. |
+| Specifier          | Scope & Semantics                                                                                                                                                                                                                        |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SELECTED`         | Immediate notifications for the currently selected mailbox for all requested `<message-event>`s. Only applies when in the selected state.                                                                                                |
 | `SELECTED-DELAYED` | Same selected-mailbox scope, but allows the server to defer returning certain `<message-event>`s (such as expunges/sequence changes) until the client issues a safe command, preventing unsolicited sequence-number shifts mid-pipeline. |
-| `personal` | All selectable mailboxes in the user's personal namespace(s) (per RFC 2342). |
-| `inboxes` | All mailboxes to which new mail is delivered (if a server cannot compute this set easily, it **MUST** treat `inboxes` as equivalent to `personal`). |
-| `subscribed` | All mailboxes currently subscribed to by the user; the server **MUST** reevaluate the set when subscriptions change. |
-| `subtree` | One or more named mailboxes plus all selectable subordinate mailboxes beneath them. |
+| `personal`         | All selectable mailboxes in the user's personal namespace(s) (per RFC 2342).                                                                                                                                                             |
+| `inboxes`          | All mailboxes to which new mail is delivered (if a server cannot compute this set easily, it **MUST** treat `inboxes` as equivalent to `personal`).                                                                                      |
+| `subscribed`       | All mailboxes currently subscribed to by the user; the server **MUST** reevaluate the set when subscriptions change.                                                                                                                     |
+| `subtree`          | One or more named mailboxes plus all selectable subordinate mailboxes beneath them.                                                                                                                                                      |
 
 ## 3. Event Coupling, Response Ordering, and Access Control
 

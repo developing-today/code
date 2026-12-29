@@ -371,7 +371,10 @@ mod tests {
 
     fn temp_index() -> PathBuf {
         let id = NEXT_PATH.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!("id-live-sub-bridge-{}-{id}.redb", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "id-live-sub-bridge-{}-{id}.redb",
+            std::process::id()
+        ))
     }
 
     fn triple(rec: u8, idx: u32, graph: [u8; 32], s: &[u8], p: &[u8], o: &[u8]) -> IndexedTriple {
@@ -387,7 +390,11 @@ mod tests {
         }
     }
 
-    fn drain_live_view(bridge: &mut GraphLiveSubBridge, sub_id: u64, state: &mut BTreeSet<TripleTerms>) {
+    fn drain_live_view(
+        bridge: &mut GraphLiveSubBridge,
+        sub_id: u64,
+        state: &mut BTreeSet<TripleTerms>,
+    ) {
         loop {
             match bridge.poll(sub_id).unwrap() {
                 SubEvent::SnapshotPage {
@@ -428,7 +435,9 @@ mod tests {
                 SubEvent::Stalled { .. } => {
                     bridge.grant_credits(sub_id, 8).unwrap();
                 }
-                SubEvent::Heartbeat { .. } | SubEvent::Resumed { .. } | SubEvent::Terminated { .. } => break,
+                SubEvent::Heartbeat { .. }
+                | SubEvent::Resumed { .. }
+                | SubEvent::Terminated { .. } => break,
             }
         }
     }

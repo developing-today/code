@@ -56,9 +56,15 @@ fn ledger_charge_exhaustion_and_replenishment() {
 fn store_enforces_single_checkout_and_persists_spend_on_close() {
     let mut store = QuotaLedgerStore::new();
     let key = [2_u8; 32];
-    let mut handle = store.open(key, "world-1", "scout", quota_class(), 100).unwrap();
+    let mut handle = store
+        .open(key, "world-1", "scout", quota_class(), 100)
+        .unwrap();
     assert!(store.is_checked_out(&key, "world-1"));
-    assert!(store.open(key, "world-1", "scout", quota_class(), 100).is_err());
+    assert!(
+        store
+            .open(key, "world-1", "scout", quota_class(), 100)
+            .is_err()
+    );
 
     let charge = Quota {
         frames: 2,

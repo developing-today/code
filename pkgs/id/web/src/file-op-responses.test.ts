@@ -177,9 +177,7 @@ describe("mapFileOpError", () => {
   it("pins the generic classes the batch UI already shows", () => {
     expect(mapFileOpError(400, "new").message).toBe("Check the submitted details.");
     expect(mapFileOpError(404, "save").message).toBe("File no longer available.");
-    expect(mapFileOpError(409, "rename").message).toBe(
-      "A different file already uses this name at the destination.",
-    );
+    expect(mapFileOpError(409, "rename").message).toBe("A different file already uses this name at the destination.");
     expect(mapFileOpError(429, "copy")).toEqual({
       kind: "rate-limited",
       message: "Rate limited. Try again later.",

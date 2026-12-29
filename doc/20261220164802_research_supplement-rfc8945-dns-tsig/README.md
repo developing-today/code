@@ -39,11 +39,11 @@ Verification fails if the receiver's current time lies outside `[Time Signed - F
 
 RFC 8945 defines specific TSIG error values carried in the TSIG RR `Error` field (extended RCODEs):
 
-| Code | Mnemonic | Meaning |
-| --- | --- | --- |
-| `16` | `BADSIG` | TSIG signature verification failed |
-| `17` | `BADKEY` | Key name or algorithm is unrecognized |
-| `18` | `BADTIME` | Signature timestamp is outside the allowed fudge window |
+| Code | Mnemonic   | Meaning                                                 |
+| ---- | ---------- | ------------------------------------------------------- |
+| `16` | `BADSIG`   | TSIG signature verification failed                      |
+| `17` | `BADKEY`   | Key name or algorithm is unrecognized                   |
+| `18` | `BADTIME`  | Signature timestamp is outside the allowed fudge window |
 | `22` | `BADTRUNC` | MAC truncation length violates policy or minimum bounds |
 
 In queries, the `Error` field MUST be sent as zero and ignored on receipt.

@@ -4,7 +4,7 @@
 - **Cells**: `A589-A591` (Track A -- Foundational Computer Science & Systems Literature)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Barbara Liskov and Jeannette M. Wing, "A Behavioral Notion of Subtyping," *ACM Transactions on Programming Languages and Systems (TOPLAS)*, Vol. 16, No. 6, pp. 1811-1841, November 1994 ([DOI: `10.1145/197320.197383`](https://doi.org/10.1145/197320.197383))
+  - Barbara Liskov and Jeannette M. Wing, "A Behavioral Notion of Subtyping," _ACM Transactions on Programming Languages and Systems (TOPLAS)_, Vol. 16, No. 6, pp. 1811-1841, November 1994 ([DOI: `10.1145/197320.197383`](https://doi.org/10.1145/197320.197383))
   - [DBLP Bibliography: Barbara Liskov](https://dblp.org/pid/l/BarbaraLiskov)
 
 ## 1. Core Thesis (The Liskov Substitution Principle)
@@ -22,7 +22,7 @@ To establish that $S$ is a behavioral subtype of $T$ via an abstraction function
    - Postconditions may only be strengthened (subtype postcondition implies supertype postcondition under the abstraction mapping $A$).
 3. **Properties Rule (Invariants & History Constraints)**:
    - **State Invariants**: Every subtype state invariant must imply the supertype's state invariant.
-   - **History Constraints**: Any reflexive, transitive predicate over consecutive states (e.g., monotonicity or immutability guarantees) satisfied by $T$ must also be preserved by all methods of $S$, including *extension methods* added by $S$ that do not exist on $T$.
+   - **History Constraints**: Any reflexive, transitive predicate over consecutive states (e.g., monotonicity or immutability guarantees) satisfied by $T$ must also be preserved by all methods of $S$, including _extension methods_ added by $S$ that do not exist on $T$.
 
 ## 3. Why Mutable Aliasing Matters
 

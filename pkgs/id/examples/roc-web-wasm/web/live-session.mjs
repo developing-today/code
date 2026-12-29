@@ -537,25 +537,27 @@ function normalizeParticipants(list, strict = false) {
 
 function normalizeHeader(opts, { strict = false } = {}) {
   checkRun(isPlainObj(opts), "Run header must be an object");
-  if (opts.consent?.replicate !== undefined) {
-    checkRun(typeof opts.consent.replicate === "boolean", "Invalid consent.replicate");
+  if (opts.consent !== undefined) {
+    checkRun(isPlainObj(opts.consent), "Header consent must be a plain object");
+    if (opts.consent.privateArchive !== undefined) {
+      checkRun(typeof opts.consent.privateArchive === "boolean", "Invalid consent.privateArchive");
+    }
+    if (opts.consent.publicGraph !== undefined) {
+      checkRun(typeof opts.consent.publicGraph === "boolean", "Invalid consent.publicGraph");
+    }
+    if (opts.consent.replicate !== undefined) {
+      checkRun(typeof opts.consent.replicate === "boolean", "Invalid consent.replicate");
+    }
   }
   if (strict) {
     checkRun(opts.runId != null && opts.startedAt != null, "Missing run identity or start time");
     checkRun(opts.format === RUN_FORMAT, "Expected id.run/v1 header");
     checkRun(Object.getOwnPropertyNames(opts).every((k) => HEADER_ALLOWED_KEYS.has(k)), "Unexpected run header field");
     if (opts.consent !== undefined) {
-      checkRun(isPlainObj(opts.consent), "Header consent must be a plain object");
       checkRun(
         Object.getOwnPropertyNames(opts.consent).every((k) => CONSENT_ALLOWED_KEYS.has(k)),
         "Unexpected header consent field",
       );
-      if (opts.consent.privateArchive !== undefined) {
-        checkRun(typeof opts.consent.privateArchive === "boolean", "Invalid consent.privateArchive");
-      }
-      if (opts.consent.publicGraph !== undefined) {
-        checkRun(typeof opts.consent.publicGraph === "boolean", "Invalid consent.publicGraph");
-      }
     }
     if (opts.offline !== undefined) checkRun(typeof opts.offline === "boolean", "Invalid header offline flag");
   }
@@ -574,6 +576,23 @@ function normalizeHeader(opts, { strict = false } = {}) {
   }
   const startedAt = opts.startedAt ?? Date.now();
   checkRun(Number.isSafeInteger(startedAt) && startedAt >= 0, "Invalid startedAt timestamp");
+  const poolExcluded = (() => {
+    const raw = String(opts.appId ?? "").normalize("NFKC").toLowerCase().replace(/[\s_./\\:\-+]+/g, "-").replace(/^-+|-+$/g, "");
+    const flat = raw.replace(/-/g, "");
+    const ids = [
+      "pool",
+      "super-backroom-pool",
+      "backroom-pool",
+      "super-pool",
+      "pool-table",
+      "backroom-pool-table",
+      "super-pool-table",
+      "super-backroom-pool-table",
+    ];
+    return ids.includes(raw) || ids.some((id) => id.replace(/-/g, "") === flat);
+  })();
+  const privateArchive = opts.consent?.privateArchive !== false;
+  const publicGraph = privateArchive && !poolExcluded && opts.consent?.publicGraph !== false;
   const header = {
     format: RUN_FORMAT,
     runId,
@@ -591,8 +610,8 @@ function normalizeHeader(opts, { strict = false } = {}) {
     participants: normalizeParticipants(opts.participants, strict),
     offline: Boolean(opts.offline),
     consent: {
-      privateArchive: Boolean(opts.consent?.privateArchive),
-      publicGraph: Boolean(opts.consent?.publicGraph),
+      privateArchive,
+      publicGraph,
       ...(opts.consent?.replicate !== undefined ? { replicate: opts.consent.replicate } : {}),
     },
   };
@@ -963,7 +982,8 @@ export class RunSession {
     checkRun(this._lifecycle === "awaiting_start", "Run already started");
     const ts = nowMs ?? this._header.startedAt;
     checkRun(Number.isSafeInteger(ts) && ts >= 0, "Invalid start timestamp");
-    const changeStart = nowMs !== undefined && !this._explicitStartedAt;
+    // A null nowMs means "use the clock", exactly like an omitted one.
+    const changeStart = nowMs != null && !this._explicitStartedAt;
     if (!changeStart) checkRun(ts === this._header.startedAt, "Start frame nowMs must match header.startedAt");
     const nextHeaderBytes = changeStart
       ? utf8.encode(canonicalRunJson({ ...this._header, startedAt: ts })).length : this._headerBytes;
@@ -1035,7 +1055,7 @@ export class RunSession {
     const clonedData = canonicalClone(data);
     const rawNow = nowMs ?? this._clock();
     checkRun(Number.isSafeInteger(rawNow) && rawNow >= 0, "Invalid clock timestamp");
-    if (nowMs !== undefined) {
+    if (nowMs != null) {
       checkRun(rawNow >= this._lastAtMs, "Non-monotonic clock timestamp");
     }
     const actorTypeStr = actorType ? String(actorType) : undefined;
@@ -1160,6 +1180,8 @@ export class RunSession {
       };
       handles.push({
         request: canonicalClone(request),
+        // False once a restart, an ending or a reply has retired this call.
+        waiting: () => this._pending.get(request.id) === request && this._lifecycle !== "ended",
         resolve: value => settle("resolve", value),
         reject: error => settle("reject", error),
         cancel: () => settle("cancel"),
@@ -1966,6 +1988,15 @@ export function fromSuperSdkV1(sdkRecord, extra = {}) {
   return { format: RUN_FORMAT, header, frames };
 }
 
+// A super/sdk frame carries the value the game received. The id.run/v1
+// __idRunRaw wrapper, with its actorType and aiMode notes, is unwrapped, so
+// fromSuperSdkV1 rebuilds the same game input rather than wrapping it twice.
+function sdkInputData(payload) {
+  const p = canonicalClone(payload ?? {});
+  if (!isPlainObj(p) || !Object.hasOwn(p, "__idRunRaw")) return p;
+  return p.__idRunRaw === "string" ? p.text : p.value;
+}
+
 export function toSuperSdkV1(bundle, stateResolver) {
   checkRun(bundle?.header?.format === RUN_FORMAT && Array.isArray(bundle.frames), "Expected id.run/v1 bundle");
   const { header } = bundle;
@@ -2000,7 +2031,7 @@ export function toSuperSdkV1(bundle, stateResolver) {
       settings = canonicalClone(f.payload?.settings ?? settings);
       data = settings;
     } else if (f.kind === "input") {
-      input = canonicalClone(f.payload ?? {});
+      input = sdkInputData(f.payload);
       data = input;
     } else if (f.kind === "pause") {
       mode = "paused";
@@ -2123,6 +2154,9 @@ export function validateRawInputPayload(payload) {
   if (tag === "value" || tag === "object") {
     checkRun(keys.every((k) => RAW_VALUE_ALLOWED_KEYS.has(k)) && Object.hasOwn(payload, "value"), "Invalid __idRunRaw input wrapper");
     if (tag === "object") checkRun(isPlainObj(payload.value), "Invalid __idRunRaw object value");
+    // The standalone check holds the value to the same plain-JSON rule as the
+    // wire codecs, so a bigint, function or symbol fails here too.
+    canonicalRunJson(payload.value);
   } else if (tag === "string") {
     checkRun(keys.every((k) => RAW_STRING_ALLOWED_KEYS.has(k)) && typeof payload.text === "string", "Invalid __idRunRaw string wrapper");
   } else {

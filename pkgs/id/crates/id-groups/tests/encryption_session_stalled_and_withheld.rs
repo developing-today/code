@@ -60,8 +60,9 @@ impl MiniCast {
         let sessions = keys
             .into_iter()
             .map(|(key, (verifying, state))| {
-                let session = Session::init(verifying, state, reg.clone(), &scheme_policy(SCHEME_V1))
-                    .expect("session init");
+                let session =
+                    Session::init(verifying, state, reg.clone(), &scheme_policy(SCHEME_V1))
+                        .expect("session init");
                 (key, session)
             })
             .collect();
@@ -98,7 +99,12 @@ fn held_constants_and_duplicate_withheld_idempotency() {
         .send(b"held-once", &cast.rng)
         .expect("send");
 
-    let upd = cast.sessions.get_mut(&a).expect("a").update(&cast.rng).expect("update");
+    let upd = cast
+        .sessions
+        .get_mut(&a)
+        .expect("a")
+        .update(&cast.rng)
+        .expect("update");
     let bob = cast.sessions.get_mut(&b).expect("b");
     bob.process(&upd[0]).expect("out of order update");
     assert_eq!(

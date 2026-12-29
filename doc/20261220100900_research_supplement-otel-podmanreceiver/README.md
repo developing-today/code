@@ -12,6 +12,7 @@ The OpenTelemetry `podmanreceiver` (configured under `receivers: podman_stats:`)
 ## 2. Configuration, Rootless Sockets, and SSH Transport
 
 Key configuration fields:
+
 - `endpoint` (default `unix:///run/podman/podman.sock`): Address of the Podman service API.
   - **Rootful Podman**: Uses the system socket `unix:///run/podman/podman.sock` (requires elevated permissions).
   - **Rootless Podman** (default Podman mode): Must point to the user runtime socket `unix:///run/user/<UID>/podman/podman.sock` (or `unix://$XDG_RUNTIME_DIR/podman/podman.sock`).
@@ -25,6 +26,7 @@ Key configuration fields:
 ## 3. Emitted Metrics and Build Tags
 
 Core emitted metrics:
+
 - CPU: `container.cpu.usage` (and per-mode CPU metrics)
 - Memory: `container.memory.usage.limit`, `container.memory.usage.total`, `container.memory.percent`
 - Network: `container.network.io.usage.tx_bytes`, `container.network.io.usage.rx_bytes`

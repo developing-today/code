@@ -11,16 +11,16 @@
 
 ## 2. Key Configuration Knobs and Concurrency Model
 
-| Parameter | Default | Behavior |
-| --- | --- | --- |
-| `listen_address` | required | UDP bind address (e.g., `0.0.0.0:54525`) |
-| `one_log_per_packet` | `false` | Skips log tokenization when each datagram is a single record and `multiline` is unused, improving throughput |
-| `multiline` | unset | Per-packet multiline splitting (`line_start_pattern` or `line_end_pattern`, optional `omit_pattern`); never spans across UDP datagrams |
-| `add_attributes` | `false` | Attaches network attributes to each emitted log record |
-| `resolve_names` | `true` | When `add_attributes: true`, controls reverse DNS lookups for host/peer names; set `false` to avoid synchronous DNS latency |
-| `async.readers` | `1` | Goroutines reading UDP sockets into the internal channel (when `async` block is configured; otherwise single-threaded synchronous) |
-| `async.processors` | `1` | Goroutines consuming from the internal channel and running Stanza operators |
-| `async.max_queue_length` | `100` | Bounded channel capacity; readers block when full |
+| Parameter                | Default  | Behavior                                                                                                                               |
+| ------------------------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `listen_address`         | required | UDP bind address (e.g., `0.0.0.0:54525`)                                                                                               |
+| `one_log_per_packet`     | `false`  | Skips log tokenization when each datagram is a single record and `multiline` is unused, improving throughput                           |
+| `multiline`              | unset    | Per-packet multiline splitting (`line_start_pattern` or `line_end_pattern`, optional `omit_pattern`); never spans across UDP datagrams |
+| `add_attributes`         | `false`  | Attaches network attributes to each emitted log record                                                                                 |
+| `resolve_names`          | `true`   | When `add_attributes: true`, controls reverse DNS lookups for host/peer names; set `false` to avoid synchronous DNS latency            |
+| `async.readers`          | `1`      | Goroutines reading UDP sockets into the internal channel (when `async` block is configured; otherwise single-threaded synchronous)     |
+| `async.processors`       | `1`      | Goroutines consuming from the internal channel and running Stanza operators                                                            |
+| `async.max_queue_length` | `100`    | Bounded channel capacity; readers block when full                                                                                      |
 
 ### Network Semantic Conventions Feature Gate
 

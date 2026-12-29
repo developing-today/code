@@ -2,8 +2,8 @@
 
 - **Batch**: `21513-b501` (`offset-producer-seat`, Track F `F664-F666`)
 - **Primary Sources**:
-  - Kubernetes SIG Storage & SIG Scheduling, *KEP-2485: ReadWriteOncePod PersistentVolume AccessMode* ([GitHub KEP README](https://github.com/kubernetes/enhancements/blob/master/keps/sig-storage/2485-read-write-once-pod-pv-access-mode/README.md), [Enhancement Issue #2485](https://github.com/kubernetes/enhancements/issues/2485)).
-  - Kubernetes Blog, *Introducing Single Pod Access Mode for PersistentVolumes* ([kubernetes.io](https://kubernetes.io/blog/2021/09/13/read-write-once-pod-access-mode-alpha/)).
+  - Kubernetes SIG Storage & SIG Scheduling, _KEP-2485: ReadWriteOncePod PersistentVolume AccessMode_ ([GitHub KEP README](https://github.com/kubernetes/enhancements/blob/master/keps/sig-storage/2485-read-write-once-pod-pv-access-mode/README.md), [Enhancement Issue #2485](https://github.com/kubernetes/enhancements/issues/2485)).
+  - Kubernetes Blog, _Introducing Single Pod Access Mode for PersistentVolumes_ ([kubernetes.io](https://kubernetes.io/blog/2021/09/13/read-write-once-pod-access-mode-alpha/)).
 
 ## 1. Problem Statement: Node-Scoped `ReadWriteOnce` vs. Pod-Scoped Safety
 
@@ -38,6 +38,6 @@ KEP-2485 introduces a fourth access mode, **`ReadWriteOncePod` (RWOP)**, for CSI
 
 ## 5. References
 
-1. *KEP-2485: ReadWriteOncePod PersistentVolume AccessMode*: https://github.com/kubernetes/enhancements/blob/master/keps/sig-storage/2485-read-write-once-pod-pv-access-mode/README.md
-2. *Kubernetes Enhancement Tracking Issue #2485*: https://github.com/kubernetes/enhancements/issues/2485
-3. *Kubernetes Blog -- Introducing Single Pod Access Mode for PersistentVolumes*: https://kubernetes.io/blog/2021/09/13/read-write-once-pod-access-mode-alpha/
+1. _KEP-2485: ReadWriteOncePod PersistentVolume AccessMode_: https://github.com/kubernetes/enhancements/blob/master/keps/sig-storage/2485-read-write-once-pod-pv-access-mode/README.md
+2. _Kubernetes Enhancement Tracking Issue #2485_: https://github.com/kubernetes/enhancements/issues/2485
+3. _Kubernetes Blog -- Introducing Single Pod Access Mode for PersistentVolumes_: https://kubernetes.io/blog/2021/09/13/read-write-once-pod-access-mode-alpha/

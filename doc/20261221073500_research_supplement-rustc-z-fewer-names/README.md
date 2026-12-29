@@ -3,7 +3,7 @@
 - **Track / Slice**: Track I (`I637-I639`)
 - **Batch**: `21513-b481` (`offset-producer-seat`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *`fewer_names` -- The Rust Unstable Book*, `https://dev-doc.rust-lang.org/stable/unstable-book/compiler-flags/fewer-names.html`
+- **Primary Source**: _`fewer_names` -- The Rust Unstable Book_, `https://dev-doc.rust-lang.org/stable/unstable-book/compiler-flags/fewer-names.html`
 
 ## 1. Flag Definition and Default Behavior
 

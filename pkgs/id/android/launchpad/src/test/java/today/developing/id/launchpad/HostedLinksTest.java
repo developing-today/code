@@ -471,8 +471,11 @@ public class HostedLinksTest {
     }
 
     @Test public void relayHostAllowlistSameOriginAndNoticePredicatesMatchContract() {
-        assertEquals(4, HostedLinks.irohRelayPingHosts().size());
+        // Four public n0 relays plus the ID relay that hosts browser games (commit 9e09215ad7).
+        assertEquals(5, HostedLinks.irohRelayPingHosts().size());
         assertTrue(HostedLinks.isIrohRelayHost("use1-1.relay.n0.iroh.link"));
+        assertTrue(HostedLinks.isIrohRelayHost("relay.security.cab"));
+        assertFalse(HostedLinks.isIrohRelayHost("evil.relay.security.cab"));
         assertTrue(HostedLinks.isIrohRelayHost("aps1-1.relay.n0.iroh.link"));
         assertFalse(HostedLinks.isIrohRelayHost(null));
         assertFalse(HostedLinks.isIrohRelayHost("USE1-1.relay.n0.iroh.link"));

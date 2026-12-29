@@ -429,7 +429,11 @@ pub fn compare_web_native_roles(
     let mut native_roles = BTreeMap::new();
     collect_web(&web.root, &mut web_roles);
     collect_native(&native.a11y, &mut native_roles);
-    let paths: BTreeSet<_> = web_roles.keys().chain(native_roles.keys()).copied().collect();
+    let paths: BTreeSet<_> = web_roles
+        .keys()
+        .chain(native_roles.keys())
+        .copied()
+        .collect();
     paths
         .into_iter()
         .filter_map(|path| {

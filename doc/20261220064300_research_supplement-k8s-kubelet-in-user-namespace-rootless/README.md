@@ -4,13 +4,13 @@
 - **Track / Cells**: Track F (`F571-F573`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - Kubernetes v1.37 Blog Post (*KubeletInUserNamespace (aka Rootless mode) Graduates to Beta*, Akihiro Suda, September 4, 2026): https://kubernetes.io/blog/2026/09/04/kubernetes-v1-37-rootless-beta/
+  - Kubernetes v1.37 Blog Post (_KubeletInUserNamespace (aka Rootless mode) Graduates to Beta_, Akihiro Suda, September 4, 2026): https://kubernetes.io/blog/2026/09/04/kubernetes-v1-37-rootless-beta/
 
 ## 1. Architecture and Beta Graduation (v1.37)
 
 Kubernetes v1.37 promotes the `KubeletInUserNamespace` feature gate to **Beta (enabled by default)**. With rootless mode active, all node-level components -- `kubelet`, CRI and OCI runtimes, CNI plugins, and `kube-proxy` -- run as an unprivileged non-root user on the host inside a Linux user namespace.
 
-- **Safe Default for Rootful Clusters**: Enabling the feature gate does *not* automatically move an existing rootful kubelet into a user namespace; existing rootful clusters see zero behavioral change.
+- **Safe Default for Rootful Clusters**: Enabling the feature gate does _not_ automatically move an existing rootful kubelet into a user namespace; existing rootful clusters see zero behavioral change.
 - **Orthogonal to Pod User Namespaces**: `KubeletInUserNamespace` is distinct from `UserNamespacesSupport` (`hostUsers: false` pods, enabled by default in v1.33) and composes with it without conflict, enabling **Kubernetes-in-Kubernetes** where a nested cluster runs inside a parent cluster's user-namespaced pod without `privileged: true`.
 
 ## 2. Node Observability and Scheduling Controls

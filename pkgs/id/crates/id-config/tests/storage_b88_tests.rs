@@ -14,9 +14,15 @@ fn default_storage_resolves_local_full_and_event_log_none() {
     assert_eq!(resolved, ResolvedStorage::default());
     assert_eq!(resolved.local_store.adapter, DEFAULT_STORE_ADAPTER);
     assert_eq!(resolved.local_store.durability, DEFAULT_DURABILITY);
-    assert_eq!(resolved.local_store.sync_participation, SyncParticipation::Full);
+    assert_eq!(
+        resolved.local_store.sync_participation,
+        SyncParticipation::Full
+    );
     assert_eq!(resolved.event_log.adapter, DEFAULT_STORE_ADAPTER);
-    assert_eq!(resolved.event_log.sync_participation, SyncParticipation::None);
+    assert_eq!(
+        resolved.event_log.sync_participation,
+        SyncParticipation::None
+    );
     assert_eq!(resolved.object_store, None);
     assert!(!ADVERTISED_STORE_ADAPTERS.is_empty());
 }
@@ -47,7 +53,10 @@ fn storage_overrides_propagate_including_object_store_default_retention() {
     };
     let resolved = storage.resolved();
     assert!(!resolved.is_default());
-    assert_eq!(resolved.local_store.sync_participation, SyncParticipation::None);
+    assert_eq!(
+        resolved.local_store.sync_participation,
+        SyncParticipation::None
+    );
     let obj = resolved.object_store.unwrap();
     assert_eq!(obj.adapter, "s3");
     assert_eq!(obj.retention_class, DEFAULT_RETENTION_CLASS);

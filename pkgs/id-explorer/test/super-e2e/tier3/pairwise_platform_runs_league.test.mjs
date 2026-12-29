@@ -842,6 +842,23 @@ defineSuperCase(
     ctx.assert.equal((await leaguePost(target, alice, `scope=${scope}`, { action: "score", score: 999, offline: true })).res.status, 200);
     ctx.assert.equal((await leaguePost(target, alice, `scope=${scope}`, { action: "score", score: 1200, offline: true, nextTickAssisted: true })).res.status, 200);
 
+    // Default verified-tier query (no trust=all / includeSelfReported=1) hides self-reported rows (Option 4)
+    const hiddenRes = await httpFetch(target, `/try/league/api?scope=${scope}`);
+    ctx.assert.equal(hiddenRes.status, 200);
+    const hiddenBody = await hiddenRes.json();
+    ctx.assert.equal(hiddenBody.includeSelfReported, false);
+    ctx.assert.equal(hiddenBody.selfReportedRows.length, 0);
+    ctx.assert.equal(hiddenBody.rows.length, 0);
+
+    // Explicit includeSelfReported=1 reveals selfReportedRows while keeping offline excluded
+    const optInRes = await httpFetch(target, `/try/league/api?scope=${scope}&includeSelfReported=1`);
+    ctx.assert.equal(optInRes.status, 200);
+    const optInBody = await optInRes.json();
+    ctx.assert.equal(optInBody.includeSelfReported, true);
+    ctx.assert.equal(optInBody.selfReportedRows.length, 1);
+    ctx.assert.equal(optInBody.selfReportedRows[0].score, 120);
+    ctx.assert.equal(optInBody.offlineRows.length, 0);
+
     // Default query (includeOffline=false) excludes offline rows
     const defRes = await httpFetch(target, `/try/league/api?scope=${scope}&trust=all`);
     ctx.assert.equal(defRes.status, 200);
@@ -1532,9 +1549,11 @@ defineSuperCase(
     });
     ctx.assert.equal(verRes.status, 200);
     const ver = await verRes.json();
+    // Pre-R5 main (6082fa1bc1) verifies inline on /frames end; /verify idempotently preserves the verified graphActionId
+    ctx.assert.equal(up.framesJson.verified, true);
     ctx.assert.equal(ver.verified, true);
     ctx.assert.equal(typeof ver.graphActionId, "string");
-    ctx.assert.notEqual(ver.graphActionId, endActionId);
+    ctx.assert.equal(ver.graphActionId, endActionId);
 
     const listRes = await httpFetch(target, "/try/runs?appId=rally&limit=50");
     ctx.assert.equal(listRes.status, 200);
@@ -1660,31 +1679,34 @@ defineSuperCase(
     ctx.assert.deepEqual(ver.leaderboard, { disabled: true, reason: "pool_has_no_score" });
     ctx.assert.equal(ver.run.score, null);
 
-    // R2 public digest serves score: null and disabled leaderboard marker
-    const rawBytes = new Uint8Array(await (await httpFetch(target, `/try/runs/${runId}?format=json`)).arrayBuffer());
+    // Pre-R5 main (d99aa32958) enforces publicGraph=false for Pool: private owner run strips score,
+    // and Pool runs are NEVER mirrored to public R2 or public Graph room=runs.
+    const ownerRunRes = await httpFetch(target, `/try/runs/${runId}`, { headers: { cookie: alice.cookie } });
+    ctx.assert.equal(ownerRunRes.status, 200);
+    const ownerRunJson = await ownerRunRes.json();
+    ctx.assert.equal(ownerRunJson.summary.score, null);
+    ctx.assert.equal(ownerRunJson.summary.metric, null);
+    ctx.assert.equal(ownerRunJson.summary.graphActionId ?? null, null);
+    ctx.assert.deepEqual(ownerRunJson.leaderboard, { disabled: true, reason: "pool_has_no_score" });
+
+    const rawBytes = new Uint8Array(await (await httpFetch(target, `/try/runs/${runId}?format=json`, { headers: { cookie: alice.cookie } })).arrayBuffer());
     const digest = sha256Hex(rawBytes);
     const r2Res = await httpFetch(target, `/try/r2/public/run/${runId}?digest=${digest}`);
-    ctx.assert.equal(r2Res.status, 200);
-    const r2Json = await r2Res.json();
-    ctx.assert.equal(r2Json.summary.score, null);
-    ctx.assert.deepEqual(r2Json.leaderboard, { disabled: true, reason: "pool_has_no_score" });
+    ctx.assert.equal(r2Res.status, 404);
 
-    // Graph app.run.v1 payload carries score: null and pool_has_no_score
+    // Graph room=runs MUST NOT contain Pool runs
     const graphRes = await httpFetch(target, "/try/graph/api?room=runs&limit=50");
     ctx.assert.equal(graphRes.status, 200);
     const graphJson = await graphRes.json();
     const entry = graphJson.items.find((it) => typeof it.text === "string" && it.text.includes(runId));
-    ctx.assert.equal(Boolean(entry), true);
-    const summary = JSON.parse(entry.text);
-    ctx.assert.equal(summary.score, null);
-    ctx.assert.deepEqual(summary.leaderboard, { disabled: true, reason: "pool_has_no_score" });
+    ctx.assert.equal(Boolean(entry), false);
 
     const poolLeagueRes = await httpFetch(target, "/try/league/api?scope=super-backroom-pool");
     ctx.assert.equal(poolLeagueRes.status, 200);
     const poolLeagueJson = await poolLeagueRes.json();
-    ctx.assertOracle("ORA-RANK-TRUST", { appId: "super-backroom-pool", writeResponse: r2Json.leaderboard, rows: poolLeagueJson.rows }, "pool run leaked score");
+    ctx.assertOracle("ORA-RANK-TRUST", { appId: "super-backroom-pool", writeResponse: ownerRunJson.leaderboard, rows: poolLeagueJson.rows }, "pool run leaked score");
     ctx.assertOracle("ORA-BACKROOM-PROPS", { poolLeaderboardRows: poolLeagueJson.rows.length }, "pool leaked leaderboard rows");
-    ctx.assertOracle("ORA-GRAPH-QUERY", { actualRows: [summary.score], refEvalRows: [null] }, "graph leaked pool score");
+    ctx.assertOracle("ORA-GRAPH-QUERY", { actualRows: [ownerRunJson.summary.score], refEvalRows: [null] }, "graph leaked pool score");
   },
 );
 

@@ -12,14 +12,14 @@
 
 ## 2. Key Columns and Semantics
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `usesuper` | `bool` | Whether the user is a database superuser. |
-| `userepl` | `bool` | Whether the user can initiate streaming replication and toggle backup mode. |
-| `usebypassrls` | `bool` | Whether the user bypasses all row-level security (RLS) policies. |
-| `passwd` | `text` | **Never** the stored password; always reads as `********`. |
-| `valuntil` | `timestamptz` | Password expiration timestamp (applies only to password authentication). |
-| `useconfig` | `text[]` | Role-level session defaults for run-time configuration variables. |
+| Column         | Type          | Meaning                                                                     |
+| -------------- | ------------- | --------------------------------------------------------------------------- |
+| `usesuper`     | `bool`        | Whether the user is a database superuser.                                   |
+| `userepl`      | `bool`        | Whether the user can initiate streaming replication and toggle backup mode. |
+| `usebypassrls` | `bool`        | Whether the user bypasses all row-level security (RLS) policies.            |
+| `passwd`       | `text`        | **Never** the stored password; always reads as `********`.                  |
+| `valuntil`     | `timestamptz` | Password expiration timestamp (applies only to password authentication).    |
+| `useconfig`    | `text[]`      | Role-level session defaults for run-time configuration variables.           |
 
 ## 3. Operational Caveat on `passwd`
 

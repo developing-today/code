@@ -2,8 +2,8 @@
 
 - **Track / Cells**: Track C (`C649-C651`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: N. Freed, *Sieve Email Filtering: Date and Index Extensions*, RFC 5260 (Standards Track), July 2008, <https://www.rfc-editor.org/info/rfc5260/> (DOI: `10.17487/RFC5260`)
-- **Related Standards**: RFC 5228 (*Sieve: An Email Filtering Language*), RFC 5230 (*Sieve Email Filtering: Vacation Extension*), RFC 2822 (*Internet Message Format*)
+- **Primary Source**: N. Freed, _Sieve Email Filtering: Date and Index Extensions_, RFC 5260 (Standards Track), July 2008, <https://www.rfc-editor.org/info/rfc5260/> (DOI: `10.17487/RFC5260`)
+- **Related Standards**: RFC 5228 (_Sieve: An Email Filtering Language_), RFC 5230 (_Sieve Email Filtering: Vacation Extension_), RFC 2822 (_Internet Message Format_)
 
 ## 1. Executive Summary
 
@@ -15,30 +15,33 @@ RFC 5260 defines two independent Sieve (RFC 5228) extensions:
 ## 2. The `date` and `currentdate` Tests (Sections 4--5)
 
 ### 2.1 Timezone Selection (`:zone` and `:originalzone`)
+
 - `:zone "<offset>"` converts the parsed timestamp to a specific numeric UTC offset (`+hhmm` or `-hhmm`) before extracting `date-part`.
 - `:originalzone` preserves the timezone offset present in the header field itself (valid on `date`, not on `currentdate`).
 - If both `:zone` and `:originalzone` are omitted, RFC 5260 mandates using the server's local timezone.
 
 ### 2.2 Standardized `date-part` Values (Section 4.2)
+
 All `date-part` names are case-insensitive and produce canonical string representations suitable for lexicographic or numeric Sieve comparators:
 
-| `date-part` | Format / Range | Notes |
-| --- | --- | --- |
-| `"year"` | `"0000"`..`"9999"` | Four-digit Gregorian year |
-| `"month"` | `"01"`..`"12"` | Two-digit zero-padded month |
-| `"day"` | `"01"`..`"31"` | Two-digit zero-padded day of month |
-| `"date"` | `"yyyy-mm-dd"` | ISO calendar date |
-| `"julian"` | Integer string | Modified Julian Day (days since 1858-11-17 00:00 UTC; regular JD minus `2400000.5`) |
-| `"hour"` | `"00"`..`"23"` | Two-digit hour |
-| `"minute"` | `"00"`..`"59"` | Two-digit minute |
-| `"second"` | `"00"`..`"60"` | Includes leap second `"60"` |
-| `"time"` | `"hh:mm:ss"` | 24-hour clock time |
-| `"iso8601"` | Restricted ISO 8601 | Full normalized timestamp |
-| `"std11"` | RFC 2822 `Date:` format | Standard email date format |
-| `"zone"` | `"+hhmm"` / `"-hhmm"` | Offset of 0 (Zulu) always carries `+` (`"+0000"`) |
-| `"weekday"` | `"0"`..`"6"` | `"0"` = Sunday, `"1"` = Monday, ..., `"6"` = Saturday |
+| `date-part` | Format / Range          | Notes                                                                               |
+| ----------- | ----------------------- | ----------------------------------------------------------------------------------- |
+| `"year"`    | `"0000"`..`"9999"`      | Four-digit Gregorian year                                                           |
+| `"month"`   | `"01"`..`"12"`          | Two-digit zero-padded month                                                         |
+| `"day"`     | `"01"`..`"31"`          | Two-digit zero-padded day of month                                                  |
+| `"date"`    | `"yyyy-mm-dd"`          | ISO calendar date                                                                   |
+| `"julian"`  | Integer string          | Modified Julian Day (days since 1858-11-17 00:00 UTC; regular JD minus `2400000.5`) |
+| `"hour"`    | `"00"`..`"23"`          | Two-digit hour                                                                      |
+| `"minute"`  | `"00"`..`"59"`          | Two-digit minute                                                                    |
+| `"second"`  | `"00"`..`"60"`          | Includes leap second `"60"`                                                         |
+| `"time"`    | `"hh:mm:ss"`            | 24-hour clock time                                                                  |
+| `"iso8601"` | Restricted ISO 8601     | Full normalized timestamp                                                           |
+| `"std11"`   | RFC 2822 `Date:` format | Standard email date format                                                          |
+| `"zone"`    | `"+hhmm"` / `"-hhmm"`   | Offset of 0 (Zulu) always carries `+` (`"+0000"`)                                   |
+| `"weekday"` | `"0"`..`"6"`            | `"0"` = Sunday, `"1"` = Monday, ..., `"6"` = Saturday                               |
 
 ### 2.3 `currentdate` Execution Consistency (Section 5)
+
 - All `currentdate` tests within a single Sieve script execution **MUST** evaluate against the same frozen instant in time so compound rules (e.g., checking `"date"` and `"hour"` across separate branches) cannot observe clock skew mid-script.
 - The `:count` value of a `currentdate` test is always `1`.
 

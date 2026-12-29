@@ -4,7 +4,7 @@
 - **Track / Cells**: Track H (`H718-H720`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - PostgreSQL Documentation, *System Catalogs: `pg_cast`*: <https://www.postgresql.org/docs/current/catalog-pg-cast.html>
+  - PostgreSQL Documentation, _System Catalogs: `pg_cast`_: <https://www.postgresql.org/docs/current/catalog-pg-cast.html>
 
 ## 1. Role of `pg_cast`
 
@@ -12,14 +12,14 @@ The `pg_cast` system catalog stores data type conversion paths -- both built-in 
 
 ## 2. Core Columns and References
 
-| Column | Type | Reference | Semantics |
-| --- | --- | --- | --- |
-| `oid` | `oid` | -- | Row identifier |
-| `castsource` | `oid` | `pg_type.oid` | OID of the source data type |
-| `casttarget` | `oid` | `pg_type.oid` | OID of the target data type |
-| `castfunc` | `oid` | `pg_proc.oid` | OID of the conversion function, or `0` if no function is required |
-| `castcontext` | `char` | -- | Contexts where the cast may be invoked (`e`, `a`, `i`) |
-| `castmethod` | `char` | -- | Mechanism used to execute the cast (`f`, `i`, `b`) |
+| Column        | Type   | Reference     | Semantics                                                         |
+| ------------- | ------ | ------------- | ----------------------------------------------------------------- |
+| `oid`         | `oid`  | --            | Row identifier                                                    |
+| `castsource`  | `oid`  | `pg_type.oid` | OID of the source data type                                       |
+| `casttarget`  | `oid`  | `pg_type.oid` | OID of the target data type                                       |
+| `castfunc`    | `oid`  | `pg_proc.oid` | OID of the conversion function, or `0` if no function is required |
+| `castcontext` | `char` | --            | Contexts where the cast may be invoked (`e`, `a`, `i`)            |
+| `castmethod`  | `char` | --            | Mechanism used to execute the cast (`f`, `i`, `b`)                |
 
 ## 3. Invocation Contexts (`castcontext`)
 

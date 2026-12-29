@@ -23,14 +23,14 @@ hops appear in order from **closest to origin** to **closest to client**:
 Cache-Status: OriginCache; hit; ttl=1100, "CDN Edge"; fwd=uri-miss; collapsed; stored
 ```
 
-| Parameter | Type | Semantics |
-| --- | --- | --- |
-| **`hit`** | Boolean | Response was satisfied from cache (mutually exclusive with `fwd`) |
-| **`fwd`** | Token (`bypass`, `method`, `uri-miss`, `vary-miss`, `miss`, `request`, `stale`, `partial`) | Request was forwarded toward the origin, ordered from most specific to least specific reason |
-| **`fwd-status`** | Integer | HTTP status code returned by the upstream/origin (e.g., `fwd=stale; fwd-status=304` for successful revalidation) |
-| **`ttl`** | Integer (seconds) | Remaining freshness lifetime (negative values such as `ttl=-412` denote a stale hit) |
-| **`stored`** | Boolean | Indicates whether the forwarded response was stored in the cache |
-| **`collapsed`** | Boolean | Indicates whether the forwarded request was coalesced with another in-flight request (`collapsed=?0` if attempted but not collapsed) |
+| Parameter        | Type                                                                                       | Semantics                                                                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| **`hit`**        | Boolean                                                                                    | Response was satisfied from cache (mutually exclusive with `fwd`)                                                                    |
+| **`fwd`**        | Token (`bypass`, `method`, `uri-miss`, `vary-miss`, `miss`, `request`, `stale`, `partial`) | Request was forwarded toward the origin, ordered from most specific to least specific reason                                         |
+| **`fwd-status`** | Integer                                                                                    | HTTP status code returned by the upstream/origin (e.g., `fwd=stale; fwd-status=304` for successful revalidation)                     |
+| **`ttl`**        | Integer (seconds)                                                                          | Remaining freshness lifetime (negative values such as `ttl=-412` denote a stale hit)                                                 |
+| **`stored`**     | Boolean                                                                                    | Indicates whether the forwarded response was stored in the cache                                                                     |
+| **`collapsed`**  | Boolean                                                                                    | Indicates whether the forwarded request was coalesced with another in-flight request (`collapsed=?0` if attempted but not collapsed) |
 
 ## 3. Diagnosing Multi-Tier Cache Behavior (`C101`)
 

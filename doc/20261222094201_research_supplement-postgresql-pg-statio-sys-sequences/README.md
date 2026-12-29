@@ -12,13 +12,13 @@ In a stock PostgreSQL installation, core internal catalogs generate OIDs via the
 
 ## 2. View Schema and Column Semantics
 
-| Column | Type | Semantics |
-| --- | --- | --- |
-| `relid` | `oid` | OID of the sequence relation (`pg_class.oid`, `relkind = 'S'`). |
-| `schemaname` | `name` | Schema containing the sequence (`pg_catalog`, `pg_toast`, or `information_schema`). |
-| `relname` | `name` | Name of the sequence relation. |
-| `blks_read` | `bigint` | Number of disk blocks read (not found in `shared_buffers`) for this sequence. |
-| `blks_hit` | `bigint` | Number of buffer hits in PostgreSQL `shared_buffers` for this sequence. |
+| Column       | Type     | Semantics                                                                           |
+| ------------ | -------- | ----------------------------------------------------------------------------------- |
+| `relid`      | `oid`    | OID of the sequence relation (`pg_class.oid`, `relkind = 'S'`).                     |
+| `schemaname` | `name`   | Schema containing the sequence (`pg_catalog`, `pg_toast`, or `information_schema`). |
+| `relname`    | `name`   | Name of the sequence relation.                                                      |
+| `blks_read`  | `bigint` | Number of disk blocks read (not found in `shared_buffers`) for this sequence.       |
+| `blks_hit`   | `bigint` | Number of buffer hits in PostgreSQL `shared_buffers` for this sequence.             |
 
 ### Key Accounting Rules
 

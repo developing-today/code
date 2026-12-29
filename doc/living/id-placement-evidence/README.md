@@ -11,11 +11,17 @@ Advance only if sustained demand improves locality under an explicit byte budget
 ## Decision after the toy trial
 
 The [sustained and alternating traces](https://github.com/developing-today/code/pull/27860)
-support testing a two-window rule, not adopting it automatically. With
-demand returning to the original region, the [budget fixture](https://github.com/developing-today/code/pull/27870)
-served 100 local requests by staying put, 60 with only the outward move,
-and 120 when both moves fit. Delaying a proposal avoids some reversals
-but does not make the first move safe under a capped budget.
+in `pkgs/id/examples/id-netsim/placement_trial.rs` (`replay`,
+`sustained_locality_improves_without_looking_at_future_requests`,
+`one_window_policy_reverses_but_two_windows_ignore_alternating_bursts`, and
+`impossible_destinations_remain_ineligible_despite_higher_demand`, runnable
+via `pkgs/id/examples/id-netsim/verify.sh`) support testing a two-window rule,
+not adopting it automatically. With demand returning to the original region,
+the [budget fixture](https://github.com/developing-today/code/pull/27870)
+(`one_move_budget_can_lose_to_fixed_placement_when_demand_returns`) served
+100 local requests by staying put, 60 with only the outward move, and 120
+when both moves fit. Delaying a proposal avoids some reversals but does not
+make the first move safe under a capped budget.
 
 Keep the policy offline. In a broader comparison, vary the length of the
 first shift and the available budget independently. Report the loss against

@@ -19,12 +19,12 @@ Each Raft server independently snapshots its applied state machine covering
 only **committed** entries, then truncates all log entries up through the
 snapshot boundary and deletes any older snapshot:
 
-| Snapshot Field | Purpose |
-| --- | --- |
-| **State Machine State** | Serialized deterministic state after applying all committed entries through `lastIncludedIndex` |
-| **`lastIncludedIndex`** | Index of the last log entry replaced by the snapshot; anchors `AppendEntries` `prevLogIndex` consistency check for the next entry |
-| **`lastIncludedTerm`** | Term of `lastIncludedIndex`; anchors `AppendEntries` `prevLogTerm` consistency check |
-| **Latest Cluster Configuration** | Membership configuration as of `lastIncludedIndex`, required so cluster membership changes remain consistent across compaction |
+| Snapshot Field                   | Purpose                                                                                                                           |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| **State Machine State**          | Serialized deterministic state after applying all committed entries through `lastIncludedIndex`                                   |
+| **`lastIncludedIndex`**          | Index of the last log entry replaced by the snapshot; anchors `AppendEntries` `prevLogIndex` consistency check for the next entry |
+| **`lastIncludedTerm`**           | Term of `lastIncludedIndex`; anchors `AppendEntries` `prevLogTerm` consistency check                                              |
+| **Latest Cluster Configuration** | Membership configuration as of `lastIncludedIndex`, required so cluster membership changes remain consistent across compaction    |
 
 ## 3. `InstallSnapshot` RPC & Chunked Follower Installation (`A104`)
 
@@ -45,7 +45,7 @@ the leader streams its latest snapshot in ordered chunks via `InstallSnapshot`:
      or partial snapshot with a smaller index.
   4. **Prefix vs Full-Log Discard**: If an existing local log entry matches
      both `lastIncludedIndex` and `lastIncludedTerm` (for example, due to
-     retransmission of an older prefix), retain all log entries *following*
+     retransmission of an older prefix), retain all log entries _following_
      that index and reply. Otherwise, **discard the entire local log** and
      reset the state machine (and cluster configuration) from the snapshot.
 

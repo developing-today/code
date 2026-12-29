@@ -68,8 +68,15 @@ fn serve_within_ceiling_refuses_snapshot_above_ceiling() {
     let q = sample_query(5);
     let snapshot = Snapshot::new(Vec::new());
     let cap = CeilingQueryCap::issue(LogicalGraphId::new([5; 32]), &q, frontier_at(10), 1_000);
-    let err = serve_within_ceiling(&cap, &q, &snapshot, &frontier_at(12), &Profile::INITIAL, 500)
-        .unwrap_err();
+    let err = serve_within_ceiling(
+        &cap,
+        &q,
+        &snapshot,
+        &frontier_at(12),
+        &Profile::INITIAL,
+        500,
+    )
+    .unwrap_err();
     assert_eq!(err, CeilingServeError::AboveCeiling);
     assert!(!err.class().is_empty());
 }

@@ -1,7 +1,7 @@
 # Research Supplement: RFC 5233 -- Sieve Email Filtering: Subaddress Extension
 
 - **Batch**: `21513-b498` (`code-producer-seat`, Track C `C661-C663`)
-- **Primary Source**: K. Murchison, *Sieve Email Filtering: Subaddress Extension*, IETF RFC 5233, Standards Track, January 2008, obsoletes RFC 3598 ([RFC Editor](https://www.rfc-editor.org/info/rfc5233/)).
+- **Primary Source**: K. Murchison, _Sieve Email Filtering: Subaddress Extension_, IETF RFC 5233, Standards Track, January 2008, obsoletes RFC 3598 ([RFC Editor](https://www.rfc-editor.org/info/rfc5233/)).
 - **Related Standards**: RFC 5228 (Sieve Base Specification), RFC 2822 (Internet Message Format), RFC 3598 (obsoleted predecessor).
 
 ## 1. Purpose and Scope
@@ -71,6 +71,6 @@ RFC 5233 introduces no new security concerns beyond those documented in RFC 5228
 
 ## 6. References
 
-1. K. Murchison, *RFC 5233: Sieve Email Filtering: Subaddress Extension*, January 2008: https://www.rfc-editor.org/info/rfc5233/
-2. P. Guenther, T. Showalter (Eds.), *RFC 5228: Sieve: An Email Filtering Language*, January 2008: https://www.rfc-editor.org/info/rfc5228/
-3. K. Murchison, *RFC 3598: Sieve Email Filtering -- Subaddress Extension* (Obsoleted), September 2003: https://www.rfc-editor.org/info/rfc3598/
+1. K. Murchison, _RFC 5233: Sieve Email Filtering: Subaddress Extension_, January 2008: https://www.rfc-editor.org/info/rfc5233/
+2. P. Guenther, T. Showalter (Eds.), _RFC 5228: Sieve: An Email Filtering Language_, January 2008: https://www.rfc-editor.org/info/rfc5228/
+3. K. Murchison, _RFC 3598: Sieve Email Filtering -- Subaddress Extension_ (Obsoleted), September 2003: https://www.rfc-editor.org/info/rfc3598/

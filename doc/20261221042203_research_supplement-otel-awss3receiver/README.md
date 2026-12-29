@@ -3,7 +3,7 @@
 - **Batch**: `21513-b474` (`code-producer-seat`, Track G, cells `G628-G630`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - OpenTelemetry Collector Contrib, *AWS S3 Receiver (`receiver/awss3receiver/README.md`)* (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/awss3receiver/README.md`)
+  - OpenTelemetry Collector Contrib, _AWS S3 Receiver (`receiver/awss3receiver/README.md`)_ (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/awss3receiver/README.md`)
   - Go Package Documentation, `awss3receiver` (`https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/receiver/awss3receiver`)
 
 ## 1. Purpose and Supported Signals
@@ -33,5 +33,6 @@ It supports OTLP JSON (`.json`), OTLP Protocol Buffers (`.binpb`), and custom fo
 ## 4. Relevance to Telemetry Config Validation
 
 For Collector pipeline config validators (`developing-today/code`):
+
 - Enforce mutual exclusion between (`starttime`, `endtime`) and `sqs` configuration blocks.
 - Require `s3downloader.s3_bucket`, validate timestamp formats for `starttime`/`endtime`, and bound `max_unmarshal_size` against available Collector memory limits.

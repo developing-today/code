@@ -50,6 +50,7 @@ _NOT_FOUND_RE = re.compile(
     re.IGNORECASE,
 )
 
+
 class GraphQLError(RuntimeError):
     """Base error for GraphQL / gh CLI execution failures."""
 
@@ -458,6 +459,7 @@ mutation ($subjectId: ID!, $body: String!) {
   }
 }
 """
+
 
 def _safe_nodes(connection: Any) -> list[dict[str, Any]]:
     if not isinstance(connection, dict):

@@ -3,13 +3,13 @@
 - **Track / Cells**: Track F (`F649-F651`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - *KEP-3017: Unhealthy Pod Eviction Policy for PDBs*, SIG Apps, <https://github.com/kubernetes/enhancements/blob/master/keps/sig-apps/3017-pod-healthy-policy-for-pdb/README.md>
+  - _KEP-3017: Unhealthy Pod Eviction Policy for PDBs_, SIG Apps, <https://github.com/kubernetes/enhancements/blob/master/keps/sig-apps/3017-pod-healthy-policy-for-pdb/README.md>
   - Tracking issue: <https://github.com/kubernetes/enhancements/issues/3017>
 - **Feature Gate**: `PDBUnhealthyPodEvictionPolicy` (Beta default `true` in Kubernetes 1.27)
 
 ## 1. Problem Statement
 
-Historically, a `PodDisruptionBudget` (PDB) with `disruptionsAllowed == 0` blocked eviction of *any* matching pod that was in the `Running` phase -- even pods whose readiness probe was failing (`Running`, `Ready=False`). During cluster upgrades or node drains, a single misconfigured, crash-looping, or wedged `Running` pod guarded by a PDB could stall `kubectl drain` indefinitely, because the eviction API refused to evict the unhealthy pod while healthy capacity was below the PDB threshold.
+Historically, a `PodDisruptionBudget` (PDB) with `disruptionsAllowed == 0` blocked eviction of _any_ matching pod that was in the `Running` phase -- even pods whose readiness probe was failing (`Running`, `Ready=False`). During cluster upgrades or node drains, a single misconfigured, crash-looping, or wedged `Running` pod guarded by a PDB could stall `kubectl drain` indefinitely, because the eviction API refused to evict the unhealthy pod while healthy capacity was below the PDB threshold.
 
 ## 2. API Design (`spec.unhealthyPodEvictionPolicy`)
 

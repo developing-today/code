@@ -1,4 +1,7 @@
 //! Cross-runtime oracle. Run with the replay feature from this directory.
+//! Executes the Wasmtime Component Model WIT `flight` world, distinct from
+//! the core Wasm32 14-export `web_*` ABI (`../../roc-web-wasm/ABI.md`) and
+//! 16-export Plaza `plaza_*` ABI (`../../roc-world/ABI.md`).
 use std::fs;
 use std::time::Instant;
 

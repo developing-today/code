@@ -12,19 +12,19 @@ The `pg_matviews` system view exposes catalog metadata for every materialized vi
 
 ## 2. Column Reference
 
-| Column | Type | Catalog Reference | Semantics |
-| --- | --- | --- | --- |
-| `schemaname` | `name` | `pg_namespace.nspname` | Schema containing the materialized view. |
-| `matviewname` | `name` | `pg_class.relname` | Name of the materialized view. |
-| `matviewowner` | `name` | `pg_authid.rolname` | Role that owns the materialized view. |
-| `tablespace` | `name` | `pg_tablespace.spcname` | Tablespace storing the view (`NULL` if using the database default tablespace). |
-| `hasindexes` | `bool` | -- | `true` if the materialized view has (or recently had) any indexes. |
-| `ispopulated` | `bool` | -- | `true` if the materialized view is currently populated (`WITH DATA` or refreshed); `false` if created `WITH NO DATA` and not yet refreshed. |
-| `definition` | `text` | -- | Reconstructed `SELECT` query defining the materialized view. |
+| Column         | Type   | Catalog Reference       | Semantics                                                                                                                                   |
+| -------------- | ------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaname`   | `name` | `pg_namespace.nspname`  | Schema containing the materialized view.                                                                                                    |
+| `matviewname`  | `name` | `pg_class.relname`      | Name of the materialized view.                                                                                                              |
+| `matviewowner` | `name` | `pg_authid.rolname`     | Role that owns the materialized view.                                                                                                       |
+| `tablespace`   | `name` | `pg_tablespace.spcname` | Tablespace storing the view (`NULL` if using the database default tablespace).                                                              |
+| `hasindexes`   | `bool` | --                      | `true` if the materialized view has (or recently had) any indexes.                                                                          |
+| `ispopulated`  | `bool` | --                      | `true` if the materialized view is currently populated (`WITH DATA` or refreshed); `false` if created `WITH NO DATA` and not yet refreshed. |
+| `definition`   | `text` | --                      | Reconstructed `SELECT` query defining the materialized view.                                                                                |
 
 ## 3. Operational Caveats and Audit Patterns
 
-- **`hasindexes` Lag**: `hasindexes` reflects whether the relation currently has or *recently had* indexes (matching `pg_class.relhasindex`), so automated checks verifying whether `REFRESH MATERIALIZED VIEW CONCURRENTLY` is supported must inspect `pg_index` for a valid unique index without a `WHERE` clause rather than relying solely on `hasindexes = true`.
+- **`hasindexes` Lag**: `hasindexes` reflects whether the relation currently has or _recently had_ indexes (matching `pg_class.relhasindex`), so automated checks verifying whether `REFRESH MATERIALIZED VIEW CONCURRENTLY` is supported must inspect `pg_index` for a valid unique index without a `WHERE` clause rather than relying solely on `hasindexes = true`.
 - **Unpopulated Views (`ispopulated = false`)**: Querying a materialized view with `ispopulated = false` raises an error until a non-concurrent `REFRESH MATERIALIZED VIEW` populates it; `REFRESH MATERIALIZED VIEW CONCURRENTLY` also requires `ispopulated = true`.
 - **Default Tablespace Handling**: Treat `tablespace IS NULL` as the database default tablespace when generating DDL or capacity reports.
 - **Definition Reconstruction**: `definition` is decompiled from the stored query tree (via `pg_get_viewdef`), so whitespace and comments from the original `CREATE MATERIALIZED VIEW` statement are not preserved verbatim.

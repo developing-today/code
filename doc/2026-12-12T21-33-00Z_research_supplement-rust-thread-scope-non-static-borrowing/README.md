@@ -20,17 +20,17 @@ non-`'static` stack variables.
 `std::thread::scope` separates the lifetime of the scope itself from the
 lifetime of borrowed caller data:
 
-| Lifetime | Meaning | Practical Effect |
-| --- | --- | --- |
-| **`'scope`** | Lifetime of the `Scope` object itself -- starts inside `scope()` before closure `f` runs and ends only *after* `f` returns and all spawned threads are joined | Allows spawned threads to spawn *additional* threads on the same `Scope` handle while `'scope` is live |
-| **`'env`** | Lifetime of borrowed environment data captured by spawned threads (`'env: 'scope`) | Because `'env` strictly outlives `'scope`, threads can hold shared (`&T`) or disjoint mutable (`&mut T`) references to local stack variables, and the caller regains full access immediately after `scope()` returns |
+| Lifetime     | Meaning                                                                                                                                                       | Practical Effect                                                                                                                                                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`'scope`** | Lifetime of the `Scope` object itself -- starts inside `scope()` before closure `f` runs and ends only _after_ `f` returns and all spawned threads are joined | Allows spawned threads to spawn _additional_ threads on the same `Scope` handle while `'scope` is live                                                                                                               |
+| **`'env`**   | Lifetime of borrowed environment data captured by spawned threads (`'env: 'scope`)                                                                            | Because `'env` strictly outlives `'scope`, threads can hold shared (`&T`) or disjoint mutable (`&mut T`) references to local stack variables, and the caller regains full access immediately after `scope()` returns |
 
 ## 3. Automatic Joining, Panics & Thread-Local Destructor Caveat (`D104`)
 
 - **Automatic Join-on-Exit**: Any thread spawned within `scope` whose
   `ScopedJoinHandle` is not manually joined is automatically joined before
   `thread::scope` returns.
-- **Panic Propagation**: If *any* automatically joined thread panicked,
+- **Panic Propagation**: If _any_ automatically joined thread panicked,
   `thread::scope` itself **panics** after joining all threads. Callers that
   want structured error handling or partial-result recovery MUST call
   `handle.join()` explicitly before the scope closure finishes.

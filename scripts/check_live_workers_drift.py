@@ -41,7 +41,13 @@ class _StrictParser(argparse.ArgumentParser):
 
 
 class _NoDuplicateAction(argparse.Action):
-    def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace, values: Any, option_string: str | None = None) -> None:
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
         if getattr(namespace, "_seen_" + self.dest, False):
             parser.error(f"duplicate flag: {option_string}")
         setattr(namespace, "_seen_" + self.dest, True)
@@ -50,9 +56,17 @@ class _NoDuplicateAction(argparse.Action):
 
 class _NoDuplicateStoreTrue(argparse.Action):
     def __init__(self, option_strings: Any, dest: str, **kwargs: Any) -> None:
-        super().__init__(option_strings=option_strings, dest=dest, nargs=0, default=False, **kwargs)
+        super().__init__(
+            option_strings=option_strings, dest=dest, nargs=0, default=False, **kwargs
+        )
 
-    def __call__(self, parser: argparse.ArgumentParser, namespace: argparse.Namespace, values: Any, option_string: str | None = None) -> None:
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
         if getattr(namespace, "_seen_" + self.dest, False):
             parser.error(f"duplicate flag: {option_string}")
         setattr(namespace, "_seen_" + self.dest, True)
@@ -102,11 +116,15 @@ def _parse_worker_names(raw: Any) -> list[str]:
         if items is None and isinstance(raw.get("workers"), list):
             items = raw["workers"]
         if items is None:
-            raise ValueError("live workers JSON object must contain 'result' or 'workers' list")
+            raise ValueError(
+                "live workers JSON object must contain 'result' or 'workers' list"
+            )
     elif isinstance(raw, list):
         items = raw
     else:
-        raise ValueError("live workers JSON must be a list or an object with 'result'/'workers'")
+        raise ValueError(
+            "live workers JSON must be a list or an object with 'result'/'workers'"
+        )
 
     names: set[str] = set()
     for idx, entry in enumerate(items):
@@ -117,9 +135,13 @@ def _parse_worker_names(raw: Any) -> list[str]:
             if isinstance(wid, str) and wid.strip():
                 names.add(wid.strip())
             else:
-                raise ValueError(f"live workers entry[{idx}] missing non-empty 'id' or 'name'")
+                raise ValueError(
+                    f"live workers entry[{idx}] missing non-empty 'id' or 'name'"
+                )
         else:
-            raise ValueError(f"live workers entry[{idx}] must be a non-empty string or object")
+            raise ValueError(
+                f"live workers entry[{idx}] must be a non-empty string or object"
+            )
     return sorted(names)
 
 
@@ -137,13 +159,17 @@ def fetch_live_workers(account_id: str, token: str) -> list[str]:
         with urllib.request.urlopen(req, timeout=30) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"Cloudflare GET /accounts/{account_id}/workers/scripts failed with HTTP {exc.code}") from exc
+        raise RuntimeError(
+            f"Cloudflare GET /accounts/{account_id}/workers/scripts failed with HTTP {exc.code}"
+        ) from exc
     if not isinstance(payload, dict) or not payload.get("success", False):
         raise RuntimeError("Cloudflare Workers API returned success=false")
     return _parse_worker_names(payload)
 
 
-def load_accounted_names(registry: dict[str, Any]) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+def load_accounted_names(
+    registry: dict[str, Any],
+) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
     if registry.get("schema") != "deploy-units/v1":
         raise ValueError(f"unexpected registry schema: {registry.get('schema')!r}")
     units = registry.get("units")
@@ -161,7 +187,11 @@ def load_accounted_names(registry: dict[str, Any]) -> tuple[dict[str, str], dict
             if isinstance(lr, dict):
                 ltype = str(lr.get("type") or "")
                 lid = lr.get("id")
-                if ltype in ("cf-worker", "worker", "cloudflare-worker") and isinstance(lid, str) and lid.strip():
+                if (
+                    ltype in ("cf-worker", "worker", "cloudflare-worker")
+                    and isinstance(lid, str)
+                    and lid.strip()
+                ):
                     live_res[lid.strip()] = f"live_resource:{uid}"
             elif isinstance(lr, str) and lr.strip():
                 live_res[lr.strip()] = f"live_resource:{uid}"
@@ -194,8 +224,12 @@ def compute_drift(registry: dict[str, Any], live_workers: list[str]) -> dict[str
 
     by_source = {
         "unit": sum(1 for row in accounted if row["source"].startswith("unit:")),
-        "live_resource": sum(1 for row in accounted if row["source"].startswith("live_resource:")),
-        "exclusion": sum(1 for row in accounted if row["source"].startswith("exclusion:")),
+        "live_resource": sum(
+            1 for row in accounted if row["source"].startswith("live_resource:")
+        ),
+        "exclusion": sum(
+            1 for row in accounted if row["source"].startswith("exclusion:")
+        ),
     }
 
     return {
@@ -233,7 +267,9 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write(f"usage error: --live-json file not found: {live_path}\n")
             return 2
         try:
-            live_workers = _parse_worker_names(json.loads(live_path.read_text(encoding="utf-8")))
+            live_workers = _parse_worker_names(
+                json.loads(live_path.read_text(encoding="utf-8"))
+            )
         except (OSError, json.JSONDecodeError, ValueError) as exc:
             sys.stderr.write(f"usage error: invalid --live-json: {exc}\n")
             return 2
@@ -241,11 +277,18 @@ def main(argv: list[str] | None = None) -> int:
         account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
         token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
         if not account_id or not token:
-            sys.stderr.write("usage error: --live-workers requires CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN\n")
+            sys.stderr.write(
+                "usage error: --live-workers requires CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN\n"
+            )
             return 2
         try:
             live_workers = fetch_live_workers(account_id, token)
-        except (RuntimeError, ValueError, urllib.error.URLError, json.JSONDecodeError) as exc:
+        except (
+            RuntimeError,
+            ValueError,
+            urllib.error.URLError,
+            json.JSONDecodeError,
+        ) as exc:
             sys.stderr.write(f"error: {exc}\n")
             return 1
 

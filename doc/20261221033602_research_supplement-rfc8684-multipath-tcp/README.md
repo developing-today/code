@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b473` (`offset-producer-seat`, Track B, cells `B628-B630`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: A. Ford, C. Raiciu, M. Handley, O. Bonaventure, and C. Paasch, *TCP Extensions for Multipath Operation with Multiple Addresses*, RFC 8684, Standards Track (obsoletes RFC 6824), March 2020 (`https://www.rfc-editor.org/info/rfc8684/`, DOI `https://doi.org/10.17487/RFC8684`)
+- **Primary Source**: A. Ford, C. Raiciu, M. Handley, O. Bonaventure, and C. Paasch, _TCP Extensions for Multipath Operation with Multiple Addresses_, RFC 8684, Standards Track (obsoletes RFC 6824), March 2020 (`https://www.rfc-editor.org/info/rfc8684/`, DOI `https://doi.org/10.17487/RFC8684`)
 
 ## 1. Overview and Evolution from RFC 6824
 
@@ -27,11 +27,13 @@ All MPTCP control messages share a single TCP Option Kind (`30`) differentiated 
 ## 3. Middlebox Compatibility and Fallback
 
 Because middleboxes may strip, corrupt, or reject unknown TCP options (`MP_CAPABLE`, `MP_JOIN`, `DSS`):
+
 - If either endpoint detects option corruption, stripping, or unexpected ACK behavior during negotiation or data transfer, RFC 8684 specifies a clean **fallback to regular single-path TCP**, ceasing inclusion of MPTCP options on subsequent segments.
 - Subflows terminate individually with standard TCP `FIN` handshakes, while the overall MPTCP connection terminates with a connection-level `DATA_FIN`.
 
 ## 4. Relevance to Transport Spec and Conformance Testing
 
 For TCP/MPTCP parser and state-machine specs (`developing-today/code`):
+
 - Enforce v1 `MP_CAPABLE` option lengths (`4` on `SYN`, `12` on `SYN/ACK`, `20` on `ACK` without data) and verify clean fallback to regular TCP when `MP_CAPABLE` is stripped on `SYN/ACK`.
 - Validate `ADD_ADDR` HMAC verification and echo acknowledgement before initiating `MP_JOIN` to newly advertised addresses.

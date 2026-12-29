@@ -3,7 +3,7 @@
 - **Batch**: `21513-b476` (`code-producer-seat`, Track D: `D631-D633`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - The Rust Reference, *Limits*: https://doc.rust-lang.org/reference/attributes/limits.html
+  - The Rust Reference, _Limits_: https://doc.rust-lang.org/reference/attributes/limits.html
   - `rustc_session::Limits` API documentation: https://doc.rust-lang.org/beta/nightly-rustc/rustc_session/struct.Limits.html
 
 ## Overview

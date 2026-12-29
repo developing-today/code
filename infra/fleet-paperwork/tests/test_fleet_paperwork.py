@@ -822,9 +822,15 @@ class TestCloseAuthority(unittest.TestCase):
 
     def test_api_refuses_issue_close_before_auth(self):
         from argparse import Namespace
-        with tempfile.NamedTemporaryFile("w") as f, unittest.mock.patch.object(fp, "AppClient") as client:
+
+        with (
+            tempfile.NamedTemporaryFile("w") as f,
+            unittest.mock.patch.object(fp, "AppClient") as client,
+        ):
             f.write('{"state":"closed"}')
             f.flush()
             with self.assertRaises(SystemExit):
-                fp.cmd_api(Namespace(path="/repos/o/r/issues/1", method="PATCH", input=f.name))
+                fp.cmd_api(
+                    Namespace(path="/repos/o/r/issues/1", method="PATCH", input=f.name)
+                )
             client.assert_not_called()

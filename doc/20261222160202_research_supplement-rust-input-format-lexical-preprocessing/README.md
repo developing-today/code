@@ -4,7 +4,7 @@
 - **Track / Cells**: Track D (`D721-D723`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - The Rust Reference, *Input format* (`[input.syntax]`, `[input.encoding]`, `[input.byte-order-mark]`, `[input.crlf]`, `[input.shebang]`): <https://doc.rust-lang.org/reference/input-format.html>
+  - The Rust Reference, _Input format_ (`[input.syntax]`, `[input.encoding]`, `[input.byte-order-mark]`, `[input.crlf]`, `[input.shebang]`): <https://doc.rust-lang.org/reference/input-format.html>
 
 ## 1. Lexical Character Primitives
 

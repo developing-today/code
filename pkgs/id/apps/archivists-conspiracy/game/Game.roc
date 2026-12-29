@@ -4,6 +4,8 @@ import ac.Bell
 import ac.BellNotebook
 import ac.Seal
 import ac.SealNotebook
+import json.JsonText
+import lib.RocText
 
 ## Archivist's Conspiracy: a 3-case forensic deduction mystery over rooms,
 ## ordered watches, witnesses, and ID Graph evidence triples.
@@ -85,7 +87,7 @@ max_seed : U64
 max_seed = 1000000
 
 max_command_log : U64
-max_command_log = 240
+max_command_log = 2000
 
 max_undo : U64
 max_undo = 32
@@ -129,15 +131,6 @@ dossier_code = |s| "ARC-${(100 + (s % 900)).to_str()}"
 # String & List Helpers
 # ---------------------------------------------------------------------------
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
 split_words : Str -> List(Str)
 split_words = |raw| List.keep_if(Str.split_on(Str.trim(raw), " "), |w| w != "")
 
@@ -169,14 +162,14 @@ sanitize_cmd = |raw| {
     match parts {
         [] => ""
         [verb, ..] => {
-            lv = ascii_lower(verb)
+            lv = RocText.lowercase(verb)
             if lv == "load" {
                 match List.get(parts, 1) {
                     Ok(tok) => "load ${normalize_load_token(tok)}"
                     Err(_) => "load"
                 }
             } else {
-                ascii_lower(Str.join_with(parts, " "))
+                RocText.lowercase(Str.join_with(parts, " "))
             }
         }
     }
@@ -188,19 +181,6 @@ record_cmd = |m, cmd| {
         m
     } else {
         { ..m, command_log: List.append(m.command_log, cmd) }
-    }
-}
-
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
     }
 }
 
@@ -415,15 +395,15 @@ case_evidence_for_seed = |cid, seed| {
 
 find_clue_text : CaseId, Str -> Try(Str, [NotFound])
 find_clue_text = |cid, clue_id| {
-    needle = ascii_lower(clue_id)
-    match List.find_first(case_evidence_raw(cid), |ev| ascii_lower(ev.id) == needle) {
+    needle = RocText.lowercase(clue_id)
+    match List.find_first(case_evidence_raw(cid), |ev| RocText.lowercase(ev.id) == needle) {
         Ok(ev) => Ok(ev.text)
         Err(_) => Err(NotFound)
     }
 }
 
 parse_case_id : Str -> Try(CaseId, [Unknown])
-parse_case_id = |raw| match ascii_lower(raw) {
+parse_case_id = |raw| match RocText.lowercase(raw) {
     "1" | "folio" | "missing" | "missing-folio" => Ok(CaseId.Folio)
     "2" | "bell" | "midnight" | "bell-at-midnight" => Ok(CaseId.Bell)
     "3" | "seal" | "misplaced" | "misplaced-seal" => Ok(CaseId.Seal)
@@ -454,7 +434,7 @@ folio_item_name = |o| match o {
 }
 
 parse_folio_person : Str -> Try(Case.Person, [Unknown])
-parse_folio_person = |s| match ascii_lower(s) {
+parse_folio_person = |s| match RocText.lowercase(s) {
     "mara" => Ok(Case.Person.Mara)
     "orin" => Ok(Case.Person.Orin)
     "rhea" => Ok(Case.Person.Rhea)
@@ -462,7 +442,7 @@ parse_folio_person = |s| match ascii_lower(s) {
 }
 
 parse_folio_room : Str -> Try(Case.Room, [Unknown])
-parse_folio_room = |s| match ascii_lower(s) {
+parse_folio_room = |s| match RocText.lowercase(s) {
     "dock" => Ok(Case.Room.Dock)
     "loft" => Ok(Case.Room.Loft)
     "gallery" => Ok(Case.Room.Gallery)
@@ -470,7 +450,7 @@ parse_folio_room = |s| match ascii_lower(s) {
 }
 
 parse_folio_item : Str -> Try(Case.Object, [Unknown])
-parse_folio_item = |s| match ascii_lower(s) {
+parse_folio_item = |s| match RocText.lowercase(s) {
     "key" => Ok(Case.Object.Key)
     "note" => Ok(Case.Object.Note)
     "ribbon" => Ok(Case.Object.Ribbon)
@@ -504,7 +484,7 @@ bell_item_name = |o| match o {
 }
 
 parse_bell_person : Str -> Try(Bell.Person, [Unknown])
-parse_bell_person = |s| match ascii_lower(s) {
+parse_bell_person = |s| match RocText.lowercase(s) {
     "edda" => Ok(Bell.Person.Edda)
     "faris" => Ok(Bell.Person.Faris)
     "lio" => Ok(Bell.Person.Lio)
@@ -513,7 +493,7 @@ parse_bell_person = |s| match ascii_lower(s) {
 }
 
 parse_bell_watch : Str -> Try(Bell.Watch, [Unknown])
-parse_bell_watch = |s| match ascii_lower(s) {
+parse_bell_watch = |s| match RocText.lowercase(s) {
     "dawn" | "1" => Ok(Bell.Watch.Dawn)
     "midday" | "noon" | "2" => Ok(Bell.Watch.Midday)
     "dusk" | "3" => Ok(Bell.Watch.Dusk)
@@ -522,7 +502,7 @@ parse_bell_watch = |s| match ascii_lower(s) {
 }
 
 parse_bell_item : Str -> Try(Bell.Object, [Unknown])
-parse_bell_item = |s| match ascii_lower(s) {
+parse_bell_item = |s| match RocText.lowercase(s) {
     "compass" => Ok(Bell.Object.Compass)
     "quill" => Ok(Bell.Object.Quill)
     "bellclapper" | "clapper" | "bell_clapper" | "bell-clapper" => Ok(Bell.Object.BellClapper)
@@ -565,7 +545,7 @@ seal_item_name = |o| match o {
 }
 
 parse_seal_person : Str -> Try(Seal.Person, [Unknown])
-parse_seal_person = |s| match ascii_lower(s) {
+parse_seal_person = |s| match RocText.lowercase(s) {
     "ivo" => Ok(Seal.Person.Ivo)
     "nera" => Ok(Seal.Person.Nera)
     "sol" => Ok(Seal.Person.Sol)
@@ -574,7 +554,7 @@ parse_seal_person = |s| match ascii_lower(s) {
 }
 
 parse_seal_room : Str -> Try(Seal.Room, [Unknown])
-parse_seal_room = |s| match ascii_lower(s) {
+parse_seal_room = |s| match RocText.lowercase(s) {
     "vault" => Ok(Seal.Room.Vault)
     "roof" => Ok(Seal.Room.Roof)
     "archive" => Ok(Seal.Room.Archive)
@@ -583,7 +563,7 @@ parse_seal_room = |s| match ascii_lower(s) {
 }
 
 parse_seal_item : Str -> Try(Seal.Object, [Unknown])
-parse_seal_item = |s| match ascii_lower(s) {
+parse_seal_item = |s| match RocText.lowercase(s) {
     "lens" => Ok(Seal.Object.Lens)
     "sealstamp" | "stamp" | "seal_stamp" | "seal-stamp" | "seal" => Ok(Seal.Object.SealStamp)
     "map" => Ok(Seal.Object.Map)
@@ -635,11 +615,19 @@ update = |m, _pid, raw| {
     } else if cmd == "reset" {
         fresh = init(m.seed)
         { ..fresh, notice: "Archive reset (dossier ${dossier_code(m.seed)}, seed ${m.seed.to_str()})." }
+    } else if cmd == "next" and cases_solved_count(m) == 3 {
+        # Tape reset, like reset/seed: do_next returns exactly
+        # init(seed + 1), so recording "next" onto it (the generic path
+        # below) would make its snapshot AC1:<seed+1>:1:next, which
+        # restores by replaying `next` on an unsolved archive and lands
+        # on Case 2 instead of the fresh Case 1. Unrecorded, the
+        # snapshot is the canonical AC1:<seed+1>:0: and restores to itself.
+        do_next(m)
     } else {
         parts = split_words(cmd)
         match parts {
             ["seed", seed_str] => {
-                match parse_canonical_u64(seed_str) {
+                match RocText.canonical_u64(seed_str) {
                     Ok(n) => {
                         if n < max_seed {
                             init(n)
@@ -650,17 +638,20 @@ update = |m, _pid, raw| {
                     Err(_) => { ..m, notice: "Usage: seed <0..999999>." }
                 }
             }
-            _ => {
-                next = dispatch(m, cmd, parts)
-                record_cmd(next, cmd)
-            }
+            _ =>
+                if List.len(m.command_log) >= max_command_log {
+                    { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new tape." }
+                } else {
+                    next = dispatch(m, cmd, parts)
+                    record_cmd(next, cmd)
+                }
         }
     }
 }
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -695,6 +686,7 @@ dispatch = |m, _cmd, parts| {
         ["set", ..] => { ..m, notice: "Usage: set <person> <room|watch> <object>." }
         ["clear", who] => do_clear_hypothesis(m, who)
         ["undo"] => do_undo(m)
+        ["next"] => do_next(m)
         ["hint"] => do_hint(m)
         ["submit"] | ["check"] | ["accuse"] => do_submit(m)
         ["save"] => do_save_case(m)
@@ -723,6 +715,57 @@ switch_case = |m, cid| {
         notice: "Opened Case ${case_num(cid)}: ${case_title(cid)} [${case_status_tag(m, cid)}].",
     }
     next
+}
+
+## First unsolved case after the active one, wrapping around the archive.
+next_case_after : Model -> Try(CaseId, [OnlyActiveLeft])
+next_case_after = |m| match m.active_case {
+    CaseId.Folio =>
+        if !m.bell_solved {
+            Ok(CaseId.Bell)
+        } else if !m.seal_solved {
+            Ok(CaseId.Seal)
+        } else {
+            Err(OnlyActiveLeft)
+        }
+    CaseId.Bell =>
+        if !m.seal_solved {
+            Ok(CaseId.Seal)
+        } else if !m.folio_solved {
+            Ok(CaseId.Folio)
+        } else {
+            Err(OnlyActiveLeft)
+        }
+    CaseId.Seal =>
+        if !m.folio_solved {
+            Ok(CaseId.Folio)
+        } else if !m.bell_solved {
+            Ok(CaseId.Bell)
+        } else {
+            Err(OnlyActiveLeft)
+        }
+}
+
+## `next` advances to the next unsolved case; once all 3 are solved it opens
+## a fresh archive at seed + 1 (wrapping). Returning exactly init(seed + 1)
+## keeps snapshot/restore identity: the new archive's tape is empty, so its
+## snapshot is the canonical AC1:<seed+1>:0: and restores to itself.
+do_next : Model -> Model
+do_next = |m| {
+    if cases_solved_count(m) == 3 {
+        init((m.seed + 1) % max_seed)
+    } else {
+        match next_case_after(m) {
+            Ok(cid) => switch_case(m, cid)
+            Err(_) => {
+                {
+                    ..m,
+                    inspect: "",
+                    notice: "Only Case ${case_num(m.active_case)} (${case_title(m.active_case)}) remains. Finish it, then submit.",
+                }
+            }
+        }
+    }
 }
 
 do_restart_case : Model -> Model
@@ -763,7 +806,7 @@ do_restart_case = |m| {
 do_read_clue : Model, Str -> Model
 do_read_clue = |m, target| {
     cid = m.active_case
-    needle = ascii_lower(target)
+    needle = RocText.lowercase(target)
     match find_clue_text(cid, needle) {
         Ok(text) => {
             key = "${case_slug(cid)}:${needle}"
@@ -780,7 +823,7 @@ do_read_clue = |m, target| {
 
 do_inspect_target : Model, Str -> Model
 do_inspect_target = |m, target| {
-    needle = ascii_lower(target)
+    needle = RocText.lowercase(target)
     match find_clue_text(m.active_case, needle) {
         Ok(_) => do_read_clue(m, needle)
         Err(_) => {
@@ -815,10 +858,10 @@ is_active_place = |cid, s| match cid {
 
 mark_related_clues : Model, CaseId, Str -> Model
 mark_related_clues = |m, cid, keyword| {
-    needle = ascii_lower(keyword)
+    needle = RocText.lowercase(keyword)
     next_seen = List.fold(case_evidence_raw(cid), m.inspected, |acc, ev| {
-        if Str.contains(ascii_lower(ev.text), needle) or Str.contains(ascii_lower(ev.id), needle) {
-            add_inspected(acc, "${case_slug(cid)}:${ascii_lower(ev.id)}")
+        if Str.contains(RocText.lowercase(ev.text), needle) or Str.contains(RocText.lowercase(ev.id), needle) {
+            add_inspected(acc, "${case_slug(cid)}:${RocText.lowercase(ev.id)}")
         } else {
             acc
         }
@@ -828,9 +871,9 @@ mark_related_clues = |m, cid, keyword| {
 
 related_clue_ids : CaseId, Str -> List(Str)
 related_clue_ids = |cid, keyword| {
-    needle = ascii_lower(keyword)
+    needle = RocText.lowercase(keyword)
     List.fold(case_evidence_raw(cid), [], |acc, ev| {
-        if Str.contains(ascii_lower(ev.text), needle) or Str.contains(ascii_lower(ev.id), needle) {
+        if Str.contains(RocText.lowercase(ev.text), needle) or Str.contains(RocText.lowercase(ev.id), needle) {
             List.append(acc, ev.id)
         } else {
             acc
@@ -847,7 +890,7 @@ do_inspect_person = |m, target| {
         m1 = mark_related_clues(m, cid, target)
         ids = related_clue_ids(cid, target)
         cited = if List.len(ids) == 0 { "none directly" } else { Str.join_with(ids, ", ") }
-        { ..m1, inspect: "", notice: "Witness ${ascii_lower(target)} cited in: ${cited}. Use read <id>." }
+        { ..m1, inspect: "", notice: "Witness ${RocText.lowercase(target)} cited in: ${cited}. Use read <id>." }
     }
 }
 
@@ -860,7 +903,7 @@ do_inspect_place = |m, target| {
         m1 = mark_related_clues(m, cid, target)
         ids = related_clue_ids(cid, target)
         cited = if List.len(ids) == 0 { "none directly" } else { Str.join_with(ids, ", ") }
-        { ..m1, inspect: "", notice: "Place ${ascii_lower(target)} cited in: ${cited}. Use read <id>." }
+        { ..m1, inspect: "", notice: "Place ${RocText.lowercase(target)} cited in: ${cited}. Use read <id>." }
     }
 }
 
@@ -884,10 +927,10 @@ set_folio = |m, who, place, item| {
             item_clash = List.find_first(others, |row| folio_item_name(row.item) == folio_item_name(o))
             match (room_clash, item_clash) {
                 (Ok(existing), _) => {
-                    { ..m, notice: "${folio_person_name(existing.person)} already uses ${folio_room_name(r)}; clear ${ascii_lower(folio_person_name(existing.person))} first." }
+                    { ..m, notice: "${folio_person_name(existing.person)} already uses ${folio_room_name(r)}; clear ${RocText.lowercase(folio_person_name(existing.person))} first." }
                 }
                 (_, Ok(existing)) => {
-                    { ..m, notice: "${folio_person_name(existing.person)} already holds ${folio_item_name(o)}; clear ${ascii_lower(folio_person_name(existing.person))} first." }
+                    { ..m, notice: "${folio_person_name(existing.person)} already holds ${folio_item_name(o)}; clear ${RocText.lowercase(folio_person_name(existing.person))} first." }
                 }
                 (Err(_), Err(_)) => {
                     row : Case.Assignment
@@ -919,10 +962,10 @@ set_bell = |m, who, place, item| {
             item_clash = List.find_first(others, |row| bell_item_name(row.item) == bell_item_name(o))
             match (watch_clash, item_clash) {
                 (Ok(existing), _) => {
-                    { ..m, notice: "${bell_person_name(existing.person)} already holds ${bell_watch_name(w)}; clear ${ascii_lower(bell_person_name(existing.person))} first." }
+                    { ..m, notice: "${bell_person_name(existing.person)} already holds ${bell_watch_name(w)}; clear ${RocText.lowercase(bell_person_name(existing.person))} first." }
                 }
                 (_, Ok(existing)) => {
-                    { ..m, notice: "${bell_person_name(existing.person)} already holds ${bell_item_name(o)}; clear ${ascii_lower(bell_person_name(existing.person))} first." }
+                    { ..m, notice: "${bell_person_name(existing.person)} already holds ${bell_item_name(o)}; clear ${RocText.lowercase(bell_person_name(existing.person))} first." }
                 }
                 (Err(_), Err(_)) => {
                     row : Bell.Assignment
@@ -954,10 +997,10 @@ set_seal = |m, who, place, item| {
             item_clash = List.find_first(others, |row| seal_item_name(row.item) == seal_item_name(o))
             match (room_clash, item_clash) {
                 (Ok(existing), _) => {
-                    { ..m, notice: "${seal_person_name(existing.person)} already uses ${seal_room_name(r)}; clear ${ascii_lower(seal_person_name(existing.person))} first." }
+                    { ..m, notice: "${seal_person_name(existing.person)} already uses ${seal_room_name(r)}; clear ${RocText.lowercase(seal_person_name(existing.person))} first." }
                 }
                 (_, Ok(existing)) => {
-                    { ..m, notice: "${seal_person_name(existing.person)} already holds ${seal_item_name(o)}; clear ${ascii_lower(seal_person_name(existing.person))} first." }
+                    { ..m, notice: "${seal_person_name(existing.person)} already holds ${seal_item_name(o)}; clear ${RocText.lowercase(seal_person_name(existing.person))} first." }
                 }
                 (Err(_), Err(_)) => {
                     row : Seal.Assignment
@@ -1121,7 +1164,7 @@ do_undo = |m| match m.active_case {
 first_uninspected_clue : Model, CaseId -> Try(Case.Evidence, [AllRead])
 first_uninspected_clue = |m, cid| {
     ordered = case_evidence_for_seed(cid, m.seed)
-    match List.find_first(ordered, |ev| !is_inspected(m, cid, ascii_lower(ev.id))) {
+    match List.find_first(ordered, |ev| !is_inspected(m, cid, RocText.lowercase(ev.id))) {
         Ok(ev) => Ok(ev)
         Err(_) => Err(AllRead)
     }
@@ -1210,14 +1253,13 @@ do_hint = |m| {
     if case_solved(m1, cid) {
         match next_unsolved_case(m1) {
             Ok(other) => { ..m1, notice: "Hint: This case is closed. Try case ${case_num(other)} (${case_title(other)})." }
-            Err(_) => { ..m1, notice: "Hint: All 3 cases are solved. Inspect records or reset." }
+            Err(_) => { ..m1, notice: "Hint: All 3 cases are solved (Grade ${final_grade(m1)}). Type next for a new archive." }
         }
     } else {
         match partial_contradiction(m1, cid) {
             Ok(clue_id) => {
                 {
                     ..m1,
-                    inspected: add_inspected(m1.inspected, "${case_slug(cid)}:${clue_id}"),
                     notice: "Hint: Re-check clue [${clue_id}]; a current entry conflicts with it.",
                 }
             }
@@ -1243,6 +1285,35 @@ do_hint = |m| {
 # Case Verification (submit / check / accuse)
 # ---------------------------------------------------------------------------
 
+## People in the active case with no hypothesis row yet, in cast order.
+missing_people : Model, CaseId -> List(Str)
+missing_people = |m, cid| match cid {
+    CaseId.Folio =>
+        List.keep_if(["Mara", "Orin", "Rhea"], |name| {
+            !List.any(m.folio_rows, |r| folio_person_name(r.person) == name)
+        })
+    CaseId.Bell =>
+        List.keep_if(["Edda", "Faris", "Lio", "Uma"], |name| {
+            !List.any(m.bell_rows, |r| bell_person_name(r.person) == name)
+        })
+    CaseId.Seal =>
+        List.keep_if(["Ivo", "Nera", "Sol", "Tavi"], |name| {
+            !List.any(m.seal_rows, |r| seal_person_name(r.person) == name)
+        })
+}
+
+incomplete_notice : Model, CaseId -> Str
+incomplete_notice = |m, cid| {
+    filled = case_filled_rows(m, cid).to_str()
+    req = case_required_rows(cid).to_str()
+    missing = missing_people(m, cid)
+    if List.len(missing) == 0 {
+        "Incomplete grid (${filled}/${req}). Assign every person."
+    } else {
+        "Incomplete grid (${filled}/${req}): missing ${Str.join_with(missing, ", ")}. Set each row, then submit."
+    }
+}
+
 do_submit : Model -> Model
 do_submit = |m| {
     cid = m.active_case
@@ -1254,13 +1325,13 @@ do_submit = |m| {
                 { ..next, notice: solved_notice(next, cid) }
             }
             Err(Case.Failure.IncompleteGrid) => {
-                { ..base, notice: "Incomplete grid (${List.len(base.folio_rows).to_str()}/3). Assign every person." }
+                { ..base, notice: incomplete_notice(base, cid) }
             }
             Err(Case.Failure.Contradiction(clue_id)) => {
                 text = match find_clue_text(cid, clue_id) { Ok(t) => t, Err(_) => "witness testimony" }
                 {
                     ..base,
-                    inspected: add_inspected(base.inspected, "folio:${ascii_lower(clue_id)}"),
+                    inspected: add_inspected(base.inspected, "folio:${RocText.lowercase(clue_id)}"),
                     notice: "Contradiction [${clue_id}]: ${text}",
                 }
             }
@@ -1271,13 +1342,13 @@ do_submit = |m| {
                 { ..next, notice: solved_notice(next, cid) }
             }
             Err(Bell.Failure.IncompleteGrid) => {
-                { ..base, notice: "Incomplete grid (${List.len(base.bell_rows).to_str()}/4). Assign every person." }
+                { ..base, notice: incomplete_notice(base, cid) }
             }
             Err(Bell.Failure.Contradiction(clue_id)) => {
                 text = match find_clue_text(cid, clue_id) { Ok(t) => t, Err(_) => "witness testimony" }
                 {
                     ..base,
-                    inspected: add_inspected(base.inspected, "bell:${ascii_lower(clue_id)}"),
+                    inspected: add_inspected(base.inspected, "bell:${RocText.lowercase(clue_id)}"),
                     notice: "Contradiction [${clue_id}]: ${text}",
                 }
             }
@@ -1288,13 +1359,13 @@ do_submit = |m| {
                 { ..next, notice: solved_notice(next, cid) }
             }
             Err(Seal.Failure.IncompleteGrid) => {
-                { ..base, notice: "Incomplete grid (${List.len(base.seal_rows).to_str()}/4). Assign every person." }
+                { ..base, notice: incomplete_notice(base, cid) }
             }
             Err(Seal.Failure.Contradiction(clue_id)) => {
                 text = match find_clue_text(cid, clue_id) { Ok(t) => t, Err(_) => "witness testimony" }
                 {
                     ..base,
-                    inspected: add_inspected(base.inspected, "seal:${ascii_lower(clue_id)}"),
+                    inspected: add_inspected(base.inspected, "seal:${RocText.lowercase(clue_id)}"),
                     notice: "Contradiction [${clue_id}]: ${text}",
                 }
             }
@@ -1306,8 +1377,8 @@ solved_notice : Model, CaseId -> Str
 solved_notice = |m, cid| {
     tok = case_token(m, cid)
     match next_unsolved_case(m) {
-        Ok(other) => "Case ${case_num(cid)} solved (${tok}). Next: case ${case_num(other)}."
-        Err(_) => "CONSPIRACY SOLVED! All 3 cases closed (${tok})."
+        Ok(other) => "Case ${case_num(cid)} solved (${tok}). Type next for Case ${case_num(other)}: ${case_title(other)}."
+        Err(_) => "CONSPIRACY SOLVED! All 3 cases closed (${tok}). Grade ${final_grade(m)}, score ${score_of(m).to_str()}. Type next for a new archive."
     }
 }
 
@@ -1377,13 +1448,37 @@ do_load_case = |m, token| {
 # Graph Records & Scoring
 # ---------------------------------------------------------------------------
 
+## Live score, derived entirely from existing state (no new counters, so
+## snapshot/records formats are unchanged): +1000 per case solved, +10 per
+## distinct clue inspected (the inspected set dedupes, so re-reading a clue
+## cannot farm points), -25 per hint, -50 per submit beyond one clean
+## submit per case. Floored at 0.
 score_of : Model -> U64
 score_of = |m| {
     solved = cases_solved_count(m)
     clue_pts = List.len(m.inspected) * 10
     base = solved * 1000 + clue_pts
-    penalty = m.hints_used * 25
+    # Brute force is not free: one clean submit per case, then -50 each.
+    extra_attempts = if m.attempts > 3 { m.attempts - 3 } else { 0 }
+    penalty = m.hints_used * 25 + extra_attempts * 50
     if base > penalty { base - penalty } else { 0 }
+}
+
+## End-of-archive grade from the live score. A clean 3-case solve scores
+## 3000 (Grade S); clue inspection offsets a hint or two, while repeated
+## hints / brute-force submits step the grade down.
+final_grade : Model -> Str
+final_grade = |m| {
+    pts = score_of(m)
+    if pts >= 3000 {
+        "S"
+    } else if pts >= 2700 {
+        "A"
+    } else if pts >= 2200 {
+        "B"
+    } else {
+        "C"
+    }
 }
 
 graph_triples : Model -> List(GraphTriple)
@@ -1414,43 +1509,21 @@ graph_triples = |m| {
         { s: "${ns}:evidence:${key}", p: "inspected", o: "true" }
     })
     folio_triples = List.map(m.folio_rows, |r| {
-        p = ascii_lower(folio_person_name(r.person))
-        { s: "${ns}:deduction:folio:${p}", p: "assigned", o: "${ascii_lower(folio_room_name(r.room))}+${ascii_lower(folio_item_name(r.item))}" }
+        p = RocText.lowercase(folio_person_name(r.person))
+        { s: "${ns}:deduction:folio:${p}", p: "assigned", o: "${RocText.lowercase(folio_room_name(r.room))}+${RocText.lowercase(folio_item_name(r.item))}" }
     })
     bell_triples = List.map(m.bell_rows, |r| {
-        p = ascii_lower(bell_person_name(r.person))
-        { s: "${ns}:deduction:bell:${p}", p: "assigned", o: "${ascii_lower(bell_watch_name(r.watch))}+${ascii_lower(bell_item_name(r.item))}" }
+        p = RocText.lowercase(bell_person_name(r.person))
+        { s: "${ns}:deduction:bell:${p}", p: "assigned", o: "${RocText.lowercase(bell_watch_name(r.watch))}+${RocText.lowercase(bell_item_name(r.item))}" }
     })
     seal_triples = List.map(m.seal_rows, |r| {
-        p = ascii_lower(seal_person_name(r.person))
-        { s: "${ns}:deduction:seal:${p}", p: "assigned", o: "${ascii_lower(seal_room_name(r.room))}+${ascii_lower(seal_item_name(r.item))}" }
+        p = RocText.lowercase(seal_person_name(r.person))
+        { s: "${ns}:deduction:seal:${p}", p: "assigned", o: "${RocText.lowercase(seal_room_name(r.room))}+${RocText.lowercase(seal_item_name(r.item))}" }
     })
     List.concat(
         List.concat(header, case_meta),
         List.concat(ev_triples, List.concat(folio_triples, List.concat(bell_triples, seal_triples))),
     )
-}
-
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
 }
 
 records : Model -> Str
@@ -1463,29 +1536,29 @@ records = |m| {
         "\"result_kind\":\"completion\"",
         "\"players\":[\"p1\"]",
         "\"score\":${pts.to_str()}",
-        "\"outcome\":${json_quote(m.phase)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(m.phase)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     case_tokens = Str.join_with([
-        "{\"folio\":${json_quote(case_token(m, CaseId.Folio))}",
-        "\"bell\":${json_quote(case_token(m, CaseId.Bell))}",
-        "\"seal\":${json_quote(case_token(m, CaseId.Seal))}}",
+        "{\"folio\":${JsonText.quote(case_token(m, CaseId.Folio))}",
+        "\"bell\":${JsonText.quote(case_token(m, CaseId.Bell))}",
+        "\"seal\":${JsonText.quote(case_token(m, CaseId.Seal))}}",
     ], ",")
     triples_json = Str.join_with(
-        List.map(graph_triples(m), |t| "{\"subject\":${json_quote(t.s)},\"predicate\":${json_quote(t.p)},\"object\":${json_quote(t.o)}}"),
+        List.map(graph_triples(m), |t| "{\"subject\":${JsonText.quote(t.s)},\"predicate\":${JsonText.quote(t.p)},\"object\":${JsonText.quote(t.o)}}"),
         ",",
     )
     Str.join_with([
         "{\"app_id\":\"archivists-conspiracy\"",
         "\"seed\":${m.seed.to_str()}",
-        "\"dossier\":${json_quote(dossier_code(m.seed))}",
-        "\"active_case\":${json_quote(case_slug(m.active_case))}",
+        "\"dossier\":${JsonText.quote(dossier_code(m.seed))}",
+        "\"active_case\":${JsonText.quote(case_slug(m.active_case))}",
         "\"cases_solved\":${solved.to_str()}",
         "\"total_cases\":3",
         "\"attempts\":${m.attempts.to_str()}",
         "\"hints_used\":${m.hints_used.to_str()}",
         "\"inspected_count\":${List.len(m.inspected).to_str()}",
-        "\"outcome\":${json_quote(m.phase)}",
+        "\"outcome\":${JsonText.quote(m.phase)}",
         "\"score\":${pts.to_str()}",
         "\"case_tokens\":${case_tokens}",
         "\"graph_records\":[${triples_json}]",
@@ -1527,7 +1600,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 clamp_lines : List(Str) -> Str
 clamp_lines = |lines| {
@@ -1545,17 +1618,30 @@ header_lines : Model -> List(Str)
 header_lines = |m| {
     solved = cases_solved_count(m)
     cid = m.active_case
-    l1 = "=== ARCHIVIST'S CONSPIRACY ===  ${dossier_code(m.seed)} | Solved ${solved.to_str()}/3"
-    l2 = "Case ${case_num(cid)}: ${case_title(cid)} [${case_status_tag(m, cid)}] | Try ${m.attempts.to_str()} | Hint ${m.hints_used.to_str()}"
-    [l1, l2, "------------------------------------------------------------------------------"]
+    l1 = "=== ARCHIVIST'S CONSPIRACY ===  ${dossier_code(m.seed)} | Solved ${solved.to_str()}/3 | Score ${score_of(m).to_str()}"
+    l2 = "Case ${case_num(cid)}: ${case_title(cid)} [${case_status_tag(m, cid)}]"
+    l3 = "Rows ${case_filled_rows(m, cid).to_str()}/${case_required_rows(cid).to_str()} | Clues inspected ${List.len(m.inspected).to_str()} | Attempts ${m.attempts.to_str()} | Hints ${m.hints_used.to_str()}"
+    base = [l1, l2, l3, "------------------------------------------------------------------------------"]
+    if solved == 3 {
+        banner = "*** CONSPIRACY SOLVED! Grade ${final_grade(m)} | Score ${score_of(m).to_str()} | Type next: new archive ***"
+        List.concat(base, [banner])
+    } else {
+        base
+    }
 }
 
 footer_lines : Model -> List(Str)
 footer_lines = |m| {
     notice_wrapped = wrap_text("> ${m.notice}", max_line_cols)
+    # Declared button row: [Label command] pairs, 76 cols (the fully spaced
+    # row would be 79). Last word of each bracket is the command to send.
+    buttons = "[Clues clues][Hint hint] [Submit submit][Undo undo] [Cases cases][Help help]"
     List.concat(
         ["------------------------------------------------------------------------------"],
-        List.concat(notice_wrapped, ["Cmd: read <id> | set <who> <where> <item> | hint | submit | help"]),
+        List.concat(
+            notice_wrapped,
+            ["Cmd: read <id> | set <who> <where> <item> | hint | submit | help", buttons],
+        ),
     )
 }
 
@@ -1565,7 +1651,7 @@ view_main = |m| {
     board = render_active_board(m)
     clue_line = {
         ids = List.map(case_evidence_for_seed(cid, m.seed), |ev| {
-            mark = if is_inspected(m, cid, ascii_lower(ev.id)) { "*" } else { " " }
+            mark = if is_inspected(m, cid, RocText.lowercase(ev.id)) { "*" } else { " " }
             "[${mark}]${ev.id}"
         })
         "Clues: ${Str.join_with(ids, " ")}"
@@ -1589,8 +1675,8 @@ render_active_board = |m| match m.active_case {
         rows = List.map([Case.Person.Mara, Case.Person.Orin, Case.Person.Rhea], |p| {
             pname = folio_person_name(p)
             match List.find_first(m.folio_rows, |r| folio_person_name(r.person) == pname) {
-                Ok(r) => "  ${pad_right(pname, 6)} -> ${pad_right(folio_room_name(r.room), 8)} | ${folio_item_name(r.item)}"
-                Err(_) => "  ${pad_right(pname, 6)} -> --       | --"
+                Ok(r) => "  ${RocText.pad_right(pname, 6)} -> ${RocText.pad_right(folio_room_name(r.room), 8)} | ${folio_item_name(r.item)}"
+                Err(_) => "  ${RocText.pad_right(pname, 6)} -> --       | --"
             }
         })
         List.concat(head, rows)
@@ -1600,8 +1686,8 @@ render_active_board = |m| match m.active_case {
         rows = List.map([Bell.Person.Edda, Bell.Person.Faris, Bell.Person.Lio, Bell.Person.Uma], |p| {
             pname = bell_person_name(p)
             match List.find_first(m.bell_rows, |r| bell_person_name(r.person) == pname) {
-                Ok(r) => "  ${pad_right(pname, 6)} -> ${pad_right(bell_watch_name(r.watch), 8)} | ${bell_item_name(r.item)}"
-                Err(_) => "  ${pad_right(pname, 6)} -> --       | --"
+                Ok(r) => "  ${RocText.pad_right(pname, 6)} -> ${RocText.pad_right(bell_watch_name(r.watch), 8)} | ${bell_item_name(r.item)}"
+                Err(_) => "  ${RocText.pad_right(pname, 6)} -> --       | --"
             }
         })
         List.concat(head, rows)
@@ -1611,25 +1697,11 @@ render_active_board = |m| match m.active_case {
         rows = List.map([Seal.Person.Ivo, Seal.Person.Nera, Seal.Person.Sol, Seal.Person.Tavi], |p| {
             pname = seal_person_name(p)
             match List.find_first(m.seal_rows, |r| seal_person_name(r.person) == pname) {
-                Ok(r) => "  ${pad_right(pname, 6)} -> ${pad_right(seal_room_name(r.room), 8)} | ${seal_item_name(r.item)}"
-                Err(_) => "  ${pad_right(pname, 6)} -> --       | --"
+                Ok(r) => "  ${RocText.pad_right(pname, 6)} -> ${RocText.pad_right(seal_room_name(r.room), 8)} | ${seal_item_name(r.item)}"
+                Err(_) => "  ${RocText.pad_right(pname, 6)} -> --       | --"
             }
         })
         List.concat(head, rows)
-    }
-}
-
-pad_right : Str, U64 -> Str
-pad_right = |s, target| {
-    len = List.len(Str.to_utf8(s))
-    if len >= target {
-        s
-    } else {
-        spaces = List.repeat(32, target - len)
-        match Str.from_utf8(List.concat(Str.to_utf8(s), spaces)) {
-            Ok(out) => out
-            Err(_) => s
-        }
     }
 }
 
@@ -1640,7 +1712,7 @@ view_cases = |m| {
         filled = case_filled_rows(m, cid).to_str()
         req = case_required_rows(cid).to_str()
         st = case_status_tag(m, cid)
-        "${mark} [${case_num(cid)}] ${pad_right(case_title(cid), 22)} ${filled}/${req}  ${st}"
+        "${mark} [${case_num(cid)}] ${RocText.pad_right(case_title(cid), 22)} ${filled}/${req}  ${st}"
     })
     clamp_lines(List.concat(header_lines(m), List.concat(["CASE ARCHIVE (switch with: case 1 | case 2 | case 3)"], List.concat(rows, footer_lines(m)))))
 }
@@ -1650,7 +1722,7 @@ view_clues = |m| {
     cid = m.active_case
     ordered = case_evidence_for_seed(cid, m.seed)
     lines = List.fold(ordered, ["WITNESS CLUES (${case_title(cid)}):"], |acc, ev| {
-        mark = if is_inspected(m, cid, ascii_lower(ev.id)) { "x" } else { " " }
+        mark = if is_inspected(m, cid, RocText.lowercase(ev.id)) { "x" } else { " " }
         wrapped = wrap_text("[${mark}] ${ev.id}: ${ev.text}", max_line_cols - 2)
         List.concat(acc, List.map(wrapped, |l| "  ${l}"))
     })
@@ -1665,21 +1737,21 @@ view_options = |m| {
             "  People : Mara, Orin, Rhea",
             "  Rooms  : Dock, Loft, Gallery",
             "  Objects: Key, Note, Ribbon",
-            "  Example: set Mara Loft Note",
+            "  Example: set <person> <room> <object>",
         ]
         CaseId.Bell => [
             "CAST & ITEMS (Case 2: The Bell at Midnight):",
             "  People : Edda, Faris, Lio, Uma",
             "  Watches: Dawn -> Midday -> Dusk -> Midnight (ordered)",
             "  Objects: Compass, Quill, BellClapper (clapper), Ledger",
-            "  Example: set Lio Dusk clapper",
+            "  Example: set <person> <watch> <object>",
         ]
         CaseId.Seal => [
             "CAST & ITEMS (Case 3: The Misplaced Seal):",
             "  People : Ivo, Nera, Sol, Tavi",
             "  Rooms  : Vault, Roof, Archive, Cellar",
             "  Objects: Lens, SealStamp (stamp), Map, Chalk",
-            "  Example: set Nera Roof stamp",
+            "  Example: set <person> <room> <object>",
         ]
     }
     clamp_lines(List.concat(header_lines(m), List.concat(body, footer_lines(m))))
@@ -1695,7 +1767,7 @@ view_rooms = |m| {
                     Ok(r) => "${folio_person_name(r.person)} (${folio_item_name(r.item)})"
                     Err(_) => "(unassigned)"
                 }
-                "  ${pad_right(rname, 9)}: ${occupant}"
+                "  ${RocText.pad_right(rname, 9)}: ${occupant}"
             })
             List.concat(["ROOMS (Case 1: The Missing Folio):"], rows)
         }
@@ -1707,7 +1779,7 @@ view_rooms = |m| {
                     Ok(r) => "${seal_person_name(r.person)} (${seal_item_name(r.item)})"
                     Err(_) => "(unassigned)"
                 }
-                "  ${pad_right(rname, 9)}: ${occupant}"
+                "  ${RocText.pad_right(rname, 9)}: ${occupant}"
             })
             List.concat(["ROOMS (Case 3: The Misplaced Seal):"], rows)
         }
@@ -1726,7 +1798,7 @@ render_bell_chronology = |m| {
                     [r] => "${bell_person_name(r.person)} (${bell_item_name(r.item)})"
                     _ => "(conflict)"
                 }
-                "  ${pad_right(wname, 9)}: ${slot}"
+                "  ${RocText.pad_right(wname, 9)}: ${slot}"
             })
             List.concat(["CHRONOLOGY (Dawn -> Midnight via Bell.chronology):"], rows)
         }
@@ -1771,6 +1843,8 @@ view_help = |m| {
         "  clear <who> | undo            Remove row or revert last edit",
         "  hint                          Non-spoiling contradiction hint",
         "  submit / check / accuse       Verify active case grid",
+        "  next                          Next case, or seed+1 archive when won",
+        "  Score: +1000/case +10/clue -25/hint -50/extra submit (grade S/A/B/C)",
         "  save | load <AC1:...>         Case notebook AC1 token",
         "  graph | records               Toggle graph triples or JSON export",
         "  seed <n> | restart | reset    Set seed, clear case, or reset all",
@@ -1832,7 +1906,7 @@ restore : Str -> Model
 restore = |raw| {
     match split_header3(raw) {
         Ok(("AC1", seed_str, count_str, tape)) => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= max_seed or count > max_command_log {
                         init(0)
@@ -1856,7 +1930,7 @@ restore = |raw| {
 }
 
 # ---------------------------------------------------------------------------
-# Test Helpers & 34 Authored Tests
+# Test Helpers & Authored Tests
 # ---------------------------------------------------------------------------
 
 play : Model, List(Str) -> Model
@@ -2277,7 +2351,7 @@ expect {
         })
     })
     s = init(0)
-    all_ok and layout(s, 80, 24) == view(s) and Str.contains(wants(s), "\"v\":1")
+    all_ok and layout(s, 80, 24) == view(s) and Str.starts_with(wants(s), "{")
 }
 
 # 34. Command aliases and case-insensitivity work across verbs and object names.
@@ -2296,4 +2370,87 @@ expect {
     List.len(m.folio_rows) == 1 and
         List.len(m.bell_rows) == 1 and
         m.inspect == ""
+}
+
+# 35. Quarter-test regressions: options view spoils no solution row, and
+# repeated submits cost score (brute force is not free).
+expect {
+    v1 = view(update(init(0), 1, "options"))
+    v2 = view(play(init(0), ["case 2", "options"]))
+    v3 = view(play(init(0), ["case 3", "options"]))
+    !Str.contains(v1, "Mara Loft") and !Str.contains(v2, "Lio Dusk") and
+        !Str.contains(v3, "Nera Roof")
+}
+expect {
+    s0 = { ..init(0), folio_solved: Bool.True }
+    s1 = play(s0, List.repeat("submit", 8))
+    score_of(s1) < score_of(play(s0, List.repeat("submit", 3)))
+}
+
+# 36. Button row is declared in the footer and the header is live: solved,
+# score, rows filled/required, and clues inspected track play.
+expect {
+    v0 = view(init(0))
+    m1 = play(init(0), ["read watch", "set Mara Loft Note"])
+    v1 = view(m1)
+    Str.contains(v0, "[Clues clues]") and
+        Str.contains(v0, "[Hint hint]") and
+        Str.contains(v0, "[Submit submit]") and
+        Str.contains(v0, "[Undo undo]") and
+        Str.contains(v0, "[Cases cases]") and
+        Str.contains(v0, "[Help help]") and
+        Str.contains(v0, "Solved 0/3") and
+        Str.contains(v0, "Score 0") and
+        Str.contains(v0, "Rows 0/3") and
+        Str.contains(v0, "Clues inspected 0") and
+        Str.contains(v1, "Rows 1/3") and
+        Str.contains(v1, "Clues inspected 1") and
+        Str.contains(v1, "Score 10") and
+        all_lines_fit(v0) and
+        all_lines_fit(v1)
+}
+
+# 37. Incomplete submit names the missing people in every case (and still
+# counts as an attempt, per test 9).
+expect {
+    f = play(init(0), ["set Mara Loft Note", "submit"])
+    b = play(init(0), ["case 2", "set Edda Dawn Compass", "submit"])
+    s = play(init(0), ["case 3", "submit"])
+    Str.contains(f.notice, "Incomplete grid (1/3): missing Orin, Rhea") and
+        Str.contains(b.notice, "Incomplete grid (1/4): missing Faris, Lio, Uma") and
+        Str.contains(s.notice, "Incomplete grid (0/4): missing Ivo, Nera, Sol, Tavi") and
+        Str.contains(view(f), "missing Orin, Rhea")
+}
+
+# 38. Case-solved prompt advances with `next`; `next` with only the active
+# case left stays put and says so.
+expect {
+    m1 = solve_folio(init(0))
+    m2 = update(m1, 1, "next")
+    only = play(init(0), ["case 2", "load AC1:bell:dc,mq,ub,nl:1", "case 3", "load AC1:seal:vm,rs,al,cc:1", "case 1", "next"])
+    Str.contains(m1.notice, "Type next for Case 2") and
+        case_slug(m2.active_case) == "bell" and
+        case_slug(only.active_case) == "folio" and
+        Str.contains(only.notice, "Only Case 1")
+}
+
+# 39. All-solved win moment: banner with grade/score in view, grade steps
+# down with hints, and `next` opens the seed+1 archive snapshot-cleanly.
+expect {
+    won = solve_seal(solve_bell(solve_folio(init(0))))
+    v = view(won)
+    fresh = update(won, 1, "next")
+    Str.contains(v, "CONSPIRACY SOLVED!") and
+        Str.contains(v, "Grade S") and
+        Str.contains(v, "Score 3000") and
+        Str.contains(won.notice, "Grade S") and
+        Str.contains(won.notice, "Type next for a new archive") and
+        all_lines_fit(v) and
+        final_grade({ ..won, hints_used: 4 }) == "A" and
+        final_grade({ ..won, hints_used: 20 }) == "B" and
+        final_grade({ ..won, hints_used: 40 }) == "C" and
+        fresh.seed == 1 and
+        cases_solved_count(fresh) == 0 and
+        fresh.phase == "playing" and
+        same_model(restore(snapshot(fresh)), fresh)
 }

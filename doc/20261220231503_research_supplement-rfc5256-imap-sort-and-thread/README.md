@@ -2,7 +2,7 @@
 
 - **Batch / Track / Cells**: `21513-b464` / Track C (Mail, IMAP & Messaging Protocols) / `C616-C618`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: M. Crispin and K. Murchison, *Internet Message Access Protocol - SORT and THREAD Extensions*, RFC 5256, Standards Track, June 2008.
+- **Primary Source**: M. Crispin and K. Murchison, _Internet Message Access Protocol - SORT and THREAD Extensions_, RFC 5256, Standards Track, June 2008.
   - RFC Editor: <https://www.rfc-editor.org/info/rfc5256>
   - IETF IMAPEXT WG documents: <https://datatracker.ietf.org/wg/imapext/documents/>
   - Protocol summary: <https://smtpedia.com/rfc-5256/>
@@ -21,6 +21,7 @@ String collation follows RFC 5255 internationalization rules (at least `I18NLEVE
 Syntax: `SORT <sort-program> <charset> <search-criteria>` (and `UID SORT` returning UIDs instead of message sequence numbers).
 
 Supported sort criteria keys:
+
 - `ARRIVAL`: internal date and time of the message on the server.
 - `CC`: addr-mailbox of the first `Cc` address.
 - `DATE`: sent date and time from the RFC 2822 `Date` header (falling back to arrival date if missing/invalid).

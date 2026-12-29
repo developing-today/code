@@ -33,10 +33,57 @@ returned unchanged; failure leaves the original board with its caller.
 and trying right before down. Invalid boards or boards with a pending
 match are refused. It does not consume a refill seed or apply any move.
 Use `Hint.first` for a short-circuit suggestion when you only need one.
-
 `Checkpoint.encode` and `Checkpoint.decode` serialize local-only state for the
 6x6 practice game (`Checkpoint.Local`: `board`, `seed`, `start_seed`, `cleared`,
-`pending`) in `PM1:<start_seed>:<seed>:<cleared>:<pending>:<tiles>` format.
+`pending`) in `PM1:<start_seed>:<seed>:<cleared>:<pending>:<36 tiles>` format.
 Tokens are bounded to 45–105 UTF-8 bytes, require 36 tile digits `1`–`6`, and
 verify that the `pending` flag (`0` or `1`) matches `Runs.matched` on the 6x6
 board, returning `BadFormat` or `BadBoard` on invalid input.
+
+## Exported modules and API
+
+- **`Runs`** (`Runs.roc`)
+  - Types: `Bounds := { columns : U64, rows : U64 }`, `Failure := [InvalidBounds, InvalidTiles]`, `Step := { cleared : List(U64), tiles : List(U8) }`.
+  - Functions: `matched`, `clear_and_drop`.
+- **`Turn`** (`Turn.roc`)
+  - Types: `Failure := [InvalidBoard(Runs.Failure), PendingMatches, Outside, NotAdjacent, EmptyTile, NoMatch]`.
+  - Functions: `swap`.
+- **`Cascade`** (`Cascade.roc`)
+  - Types: `Finish := { tiles : List(U8), waves : List(List(U64)) }`.
+  - Functions: `settle`, `swap`.
+- **`Refill`** (`Refill.roc`)
+  - Types: `Fill := { tiles : List(U8), next_seed : U64, filled : U64 }`.
+  - Functions: `fill`.
+- **`Round`** (`Round.roc`)
+  - Types: `Result := { tiles : List(U8), seed : U64, waves : List(List(U64)), pending : Bool }`, `Failure := [BadBudget, BadBoard(Runs.Failure), BadSwap(Turn.Failure)]`.
+  - Functions: `resolve`, `play`.
+- **`Hint`** (`Hint.roc`)
+  - Types: `Move := { from_cell : U64, to_cell : U64 }`, `Choice := [NoMove, Found(Move)]`, `Failure := [BadBoard(Runs.Failure), PendingMatches]`.
+  - Functions: `first`, `all`.
+- **`Shuffle`** (`Shuffle.roc`)
+  - Types: `Layout := { tiles : List(U8), seed : U64, attempts : U64 }`, `Failure := [BadBudget, BadBoard(Hint.Failure), NotFull, Exhausted]`.
+  - Functions: `recover`.
+- **`Checkpoint`** (`Checkpoint.roc`)
+  - Types: `Local := { board : List(U8), seed : U64, start_seed : U64, cleared : U64, pending : Bool }`, `Failure := [BadFormat, BadBoard]`.
+  - Functions: `encode`, `decode`.
+
+## Testing
+
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-prism-match/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-prism-match/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Runs, Turn, Cascade, Refill, Round, Hint, Shuffle, Checkpoint]` with zero package dependencies (`0` inline `expect` assertions in library modules).
+- [tests/package.roc](tests/package.roc) imports this package via the `prism` alias (`package [Consumer] { prism: "../package.roc" }`).
+- [tests/Consumer.roc](tests/Consumer.roc) exercises the exported modules with `40` `expect` assertions.
+- Companion consumers: [prism-match-stdio](../../examples/prism-match-stdio/README.md) and [prism-match](../../apps/prism-match/README.md).
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

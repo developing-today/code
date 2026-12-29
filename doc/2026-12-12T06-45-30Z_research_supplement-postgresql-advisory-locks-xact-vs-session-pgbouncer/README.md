@@ -16,15 +16,16 @@ or exhausting shared lock memory can deadlock an entire cluster.
 
 ## 2. Session-Level vs. Transaction-Level Advisory Locks (`H61`)
 
-| Function Family | Scope & Release | Pooler Compatibility | Key Behavior |
-| --- | --- | --- | --- |
-| `pg_advisory_lock(key)` / `pg_try_advisory_lock(key)` | **Session-level**: held until explicit `pg_advisory_unlock` or backend disconnect (even across rollbacks) | **Unsafe** under PgBouncer transaction pooling | Re-entrant within the same session (must unlock N times if locked N times) |
-| `pg_advisory_xact_lock(key)` / `pg_try_advisory_xact_lock(key)` | **Transaction-level**: automatically released on `COMMIT` or `ROLLBACK` | **Safe** under PgBouncer transaction pooling | Cannot be unlocked early; zero risk of leaked locks after transaction end |
+| Function Family                                                 | Scope & Release                                                                                           | Pooler Compatibility                           | Key Behavior                                                               |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------- |
+| `pg_advisory_lock(key)` / `pg_try_advisory_lock(key)`           | **Session-level**: held until explicit `pg_advisory_unlock` or backend disconnect (even across rollbacks) | **Unsafe** under PgBouncer transaction pooling | Re-entrant within the same session (must unlock N times if locked N times) |
+| `pg_advisory_xact_lock(key)` / `pg_try_advisory_xact_lock(key)` | **Transaction-level**: automatically released on `COMMIT` or `ROLLBACK`                                   | **Safe** under PgBouncer transaction pooling   | Cannot be unlocked early; zero risk of leaked locks after transaction end  |
 
 Both families support exclusive and `*_shared` variants, and accept either one
 64-bit `bigint` key or two 32-bit `(int, int)` namespace+id keys.
 
 Primary references:
+
 - PostgreSQL Explicit Locking & Advisory Locks: https://www.postgresql.org/docs/current/explicit-locking.html
 - PostgreSQL `pg_locks` System View (`locktype = 'advisory'`): https://www.postgresql.org/docs/current/view-pg-locks.html
 
@@ -34,10 +35,10 @@ Primary references:
   memory pool as regular relation/tuple locks, sized by
   `max_locks_per_transaction * (max_connections + max_prepared_transactions)`.
   Taking hundreds of thousands of concurrent advisory locks can exhaust this pool
-  and prevent PostgreSQL from granting *any* locks cluster-wide.
+  and prevent PostgreSQL from granting _any_ locks cluster-wide.
 - **SQL Evaluation Order with `LIMIT` / `ORDER BY`**: Calling
   `SELECT pg_advisory_lock(id) FROM jobs WHERE ... ORDER BY ... LIMIT 1` can
-  evaluate `pg_advisory_lock(id)` for *multiple* candidate rows before `LIMIT`
+  evaluate `pg_advisory_lock(id)` for _multiple_ candidate rows before `LIMIT`
   executes, silently leaking extra session locks. Always isolate the target row
   first (or use `FOR UPDATE SKIP LOCKED` for work queues).
 

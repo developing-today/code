@@ -3,6 +3,37 @@ EditSpan := {}.{
     Span := { start : U64, old_end : U64, new_end : U64 }.{}
     Failure := [TooManyBytes].{}
 
+    ## Shared UTF-8 byte ceiling enforced across all `EditSpan` operations.
+    max_bytes : U64
+    max_bytes = 4096
+
+    ## True when a `Span` represents zero change (`old == new`).
+    is_empty : Span -> Bool
+    is_empty = |span| span.start == span.old_end and span.start == span.new_end
+
+    ## Number of UTF-8 bytes removed from the original string by `span`.
+    deleted_bytes : Span -> U64
+    deleted_bytes = |span| if span.old_end >= span.start { span.old_end - span.start } else { 0 }
+
+    ## Number of UTF-8 bytes inserted from the updated string by `span`.
+    inserted_bytes : Span -> U64
+    inserted_bytes = |span| if span.new_end >= span.start { span.new_end - span.start } else { 0 }
+
+    ## Signed byte-length change (`inserted_bytes - deleted_bytes`) for `span`.
+    net_byte_delta : Span -> I64
+    net_byte_delta = |span| U64.to_i64_wrap(inserted_bytes(span)) - U64.to_i64_wrap(deleted_bytes(span))
+
+    ## Check whether `offset` is a valid UTF-8 scalar boundary within `text`.
+    ## Returns `Ok(Bool.False)` for out-of-range offsets or continuation bytes.
+    is_boundary : Str, U64 -> Try(Bool, Failure)
+    is_boundary = |text, offset| {
+        bytes = Str.to_utf8(text)
+        length = List.len(bytes)
+        if length > max_bytes { Err(Failure.TooManyBytes) }
+        else if offset > length { Ok(Bool.False) }
+        else { Ok(!is_continuation(bytes, offset)) }
+    }
+
     ## Exclusive byte end of the longest whole-scalar prefix within budget.
     ## Combines no graphemes and does not modify the source text.
     prefix_boundary : Str, U64 -> Try(U64, Failure)
@@ -139,6 +170,95 @@ EditSpan := {}.{
         }
     }
 
+    ## Total UTF-16 code unit length of a bounded UTF-8 string (`<= 4096` bytes).
+    utf16_len : Str -> Try(U64, Failure)
+    utf16_len = |text| {
+        bytes = Str.to_utf8(text)
+        if List.len(bytes) > max_bytes { Err(Failure.TooManyBytes) }
+        else { Ok(count_utf16_units(bytes)) }
+    }
+
+    ## Inverse of `utf16_range_to_bytes`: translate a scalar-aligned half-open
+    ## UTF-8 byte range `[lo, hi)` into half-open UTF-16 code-unit offsets.
+    byte_range_to_utf16 : Str, U64, U64 -> Try(ByteRange, ReplaceFailure)
+    byte_range_to_utf16 = |text, lo, hi| {
+        bytes = Str.to_utf8(text)
+        match checked_range(bytes, lo, hi) {
+            Err(reason) => Err(reason)
+            Ok(_) => {
+                start = count_utf16_units(List.take_first(bytes, lo))
+                delta = count_utf16_units(List.take_first(List.drop_first(bytes, lo), hi - lo))
+                Ok({ start, stop: start + delta })
+            }
+        }
+    }
+
+    ## Byte length removed from the old string by `span`.
+    old_len : Span -> U64
+    old_len = |span| if span.old_end >= span.start { span.old_end - span.start } else { 0 }
+
+    ## Byte length inserted from the new string by `span`.
+    new_len : Span -> U64
+    new_len = |span| if span.new_end >= span.start { span.new_end - span.start } else { 0 }
+
+    ## Translate a byte offset in `old` into the post-edit coordinate space of `new`.
+    ## Offsets inside the replaced interior snap to `span.new_end`.
+    map_offset : Span, U64 -> U64
+    map_offset = |span, offset| {
+        if offset <= span.start {
+            offset
+        } else if offset < span.old_end {
+            span.new_end
+        } else {
+            span.new_end + (offset - span.old_end)
+        }
+    }
+
+    ## Apply a `Span` produced by `between(old, new)` to reconstruct `new` from `old`.
+    apply_span : Str, Span, Str -> Try(Str, ReplaceFailure)
+    apply_span = |old, span, new| match slice_exact(new, span.start, span.new_end) {
+        Err(reason) => Err(reason)
+        Ok(replacement) => replace_range(old, span.start, span.old_end, replacement)
+    }
+
+    ## Symmetric undo span for an applied `Span`.
+    ## `original_slice` is the text the span removed from the old string
+    ## (e.g. from `slice_exact(old, span.start, span.old_end)`); its byte
+    ## length must match the span's old range, so a length-mismatched
+    ## slice is refused instead of building a wrong undo. Only the
+    ## length is checked: a same-length slice from a stale revision
+    ## still passes, so callers must verify the text revision. Applying the
+    ## result to the new string with the old string as the source
+    ## (`apply_span(new, invert(span, original_slice), old)`) restores
+    ## the original text.
+    invert : Span, Str -> Try(Span, ReplaceFailure)
+    invert = |span, original_slice| {
+        slice_bytes = Str.count_utf8_bytes(original_slice)
+        if slice_bytes > max_bytes { Err(ReplaceFailure.TooManyBytes) }
+        else if span.old_end < span.start or span.new_end < span.start {
+            Err(ReplaceFailure.InvalidRange)
+        } else if slice_bytes != span.old_end - span.start {
+            Err(ReplaceFailure.InvalidRange)
+        } else {
+            Ok({ start: span.start, old_end: span.new_end, new_end: span.old_end })
+        }
+    }
+
+    ## Smallest whole-scalar half-open byte range enclosing `[lo, hi)`.
+    ## Rounds `lo` down and `hi` up to scalar boundaries without exceeding string length.
+    snap_window : Str, U64, U64 -> Try(ByteRange, WindowFailure)
+    snap_window = |text, lo, hi| {
+        bytes = Str.to_utf8(text)
+        length = List.len(bytes)
+        if length > 4096 { Err(WindowFailure.TooManyBytes) }
+        else if lo > hi or hi > length { Err(WindowFailure.InvalidRange) }
+        else {
+            start = front_boundary(bytes, bytes, lo)
+            stop = advance_boundary(bytes, hi)
+            Ok({ start, stop })
+        }
+    }
+
 }
 
 seek_utf16 : List(U8), U64, U64 -> Try(U64, EditSpan.ReplaceFailure)
@@ -201,4 +321,121 @@ tail_boundary = |a, b, na, nb, tail| {
     if tail > 0 and (is_continuation(a, na - tail) or is_continuation(b, nb - tail)) {
         tail_boundary(a, b, na, nb, tail - 1)
     } else { tail }
+}
+
+count_utf16_units : List(U8) -> U64
+count_utf16_units = |bytes| List.fold(bytes, 0.U64, |units, byte|
+    if byte >= 240 { units + 2 }
+    else if byte < 128 or byte >= 192 { units + 1 }
+    else { units })
+
+expect EditSpan.max_bytes == 4096
+
+expect match (EditSpan.between("same", "same"), EditSpan.between("same", "some")) {
+    (Ok(eq_span), Ok(diff_span)) => EditSpan.is_empty(eq_span) and !EditSpan.is_empty(diff_span)
+    _ => Bool.False
+}
+
+expect match (
+    EditSpan.is_boundary("aé🙂z", 0),
+    EditSpan.is_boundary("aé🙂z", 1),
+    EditSpan.is_boundary("aé🙂z", 2),
+    EditSpan.is_boundary("aé🙂z", 3),
+    EditSpan.is_boundary("aé🙂z", 4),
+    EditSpan.is_boundary("aé🙂z", 7),
+    EditSpan.is_boundary("aé🙂z", 8),
+    EditSpan.is_boundary("aé🙂z", 9),
+) {
+    (Ok(b0), Ok(b1), Ok(b2), Ok(b3), Ok(b4), Ok(b7), Ok(b8), Ok(b9)) =>
+        b0 and b1 and !b2 and b3 and !b4 and b7 and b8 and !b9
+    _ => Bool.False
+}
+
+expect match (
+    EditSpan.utf16_len(""),
+    EditSpan.utf16_len("aé🙂z"),
+    EditSpan.byte_range_to_utf16("aé🙂z", 3, 7),
+    EditSpan.byte_range_to_utf16("aé🙂z", 1, 8),
+    EditSpan.byte_range_to_utf16("aé🙂z", 2, 7),
+    EditSpan.byte_range_to_utf16("aé🙂z", 7, 3),
+) {
+    (Ok(0), Ok(5), Ok(emoji), Ok(tail), Err(EditSpan.ReplaceFailure.SplitScalar), Err(EditSpan.ReplaceFailure.InvalidRange)) =>
+        emoji.start == 2 and emoji.stop == 4 and tail.start == 1 and tail.stop == 5
+    _ => Bool.False
+}
+
+expect {
+    old = "aé🙂z"
+    new = "aé🚀!z"
+    round_trip = match EditSpan.between(old, new) {
+        Err(_) => Bool.False
+        Ok(span) => {
+            applied_ok = match EditSpan.apply_span(old, span, new) {
+                Ok(out) => out == new
+                Err(_) => Bool.False
+            }
+            applied_ok
+                and EditSpan.old_len(span) == 4
+                and EditSpan.new_len(span) == 5
+                and EditSpan.map_offset(span, 1) == 1
+                and EditSpan.map_offset(span, 4) == 8
+                and EditSpan.map_offset(span, 7) == 8
+                and EditSpan.map_offset(span, 8) == 9
+        }
+    }
+    snap_ok = match (EditSpan.snap_window("aé🙂z", 2, 5), EditSpan.snap_window("aé🙂z", 5, 2)) {
+        (Ok(w), Err(EditSpan.WindowFailure.InvalidRange)) => w.start == 1 and w.stop == 7
+        _ => Bool.False
+    }
+    round_trip and snap_ok
+}
+
+undo_round_trip : Str, Str -> Bool
+undo_round_trip = |old, new| match EditSpan.between(old, new) {
+    Err(_) => Bool.False
+    Ok(span) => match EditSpan.slice_exact(old, span.start, span.old_end) {
+        Err(_) => Bool.False
+        Ok(original_slice) => match EditSpan.invert(span, original_slice) {
+            Err(_) => Bool.False
+            Ok(undo) => match (EditSpan.apply_span(old, span, new), EditSpan.apply_span(new, undo, old)) {
+                (Ok(applied), Ok(restored)) =>
+                    applied == new
+                        and restored == old
+                        and undo.start == span.start
+                        and undo.old_end == span.new_end
+                        and undo.new_end == span.old_end
+                _ => Bool.False
+            }
+        }
+    }
+}
+
+expect undo_round_trip("aé🙂z", "aé🚀!z")
+    and undo_round_trip("hello world", "hello brave world")
+    and undo_round_trip("hello brave world", "hello world")
+    and undo_round_trip("same", "same")
+    and undo_round_trip("", "inserted")
+    and undo_round_trip("deleted", "")
+
+expect match (
+    EditSpan.invert({ start: 1, old_end: 3, new_end: 5 }, "é"),
+    EditSpan.invert({ start: 1, old_end: 3, new_end: 5 }, "x"),
+    EditSpan.invert({ start: 3, old_end: 1, new_end: 5 }, ""),
+) {
+    (Ok(undo), Err(EditSpan.ReplaceFailure.InvalidRange), Err(EditSpan.ReplaceFailure.InvalidRange)) =>
+        undo.start == 1 and undo.old_end == 5 and undo.new_end == 3
+    _ => Bool.False
+}
+
+expect match EditSpan.between("hello", "hello") {
+    Ok(span) => EditSpan.is_empty(span) and EditSpan.deleted_bytes(span) == 0 and EditSpan.inserted_bytes(span) == 0 and EditSpan.net_byte_delta(span) == 0
+    Err(_) => Bool.False
+}
+expect match EditSpan.between("hello world", "hello Roc world") {
+    Ok(span) => !EditSpan.is_empty(span) and EditSpan.deleted_bytes(span) == 0 and EditSpan.inserted_bytes(span) == 4 and EditSpan.net_byte_delta(span) == 4
+    Err(_) => Bool.False
+}
+expect match EditSpan.between("abcdef", "af") {
+    Ok(span) => EditSpan.deleted_bytes(span) == 4 and EditSpan.inserted_bytes(span) == 0 and EditSpan.net_byte_delta(span) == -4
+    Err(_) => Bool.False
 }

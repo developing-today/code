@@ -9,16 +9,15 @@ fn viewer_resolve_defaults_to_anonymous_and_honors_admin_flag() {
     let dir = Directory::default();
     let mut auth = DirectoryAuth::default();
 
-    let anon = Viewer::resolve(&dir, &mut auth, &Caller::default(), 1_000)
-        .expect("anonymous resolves");
+    let anon =
+        Viewer::resolve(&dir, &mut auth, &Caller::default(), 1_000).expect("anonymous resolves");
     assert_eq!(anon, Viewer::Anonymous);
 
     let admin_caller = Caller {
         admin: true,
         ..Caller::default()
     };
-    let admin = Viewer::resolve(&dir, &mut auth, &admin_caller, 1_000)
-        .expect("admin resolves");
+    let admin = Viewer::resolve(&dir, &mut auth, &admin_caller, 1_000).expect("admin resolves");
     assert_eq!(admin, Viewer::Admin);
 }
 
@@ -43,7 +42,7 @@ fn viewer_resolve_accepts_active_admin_session() {
         .expect("open admin session");
 
     let caller = Caller::from_secret(&token);
-    let viewer = Viewer::resolve(&dir, &mut auth, &caller, 2_000)
-        .expect("active admin session resolves");
+    let viewer =
+        Viewer::resolve(&dir, &mut auth, &caller, 2_000).expect("active admin session resolves");
     assert_eq!(viewer, Viewer::Admin);
 }

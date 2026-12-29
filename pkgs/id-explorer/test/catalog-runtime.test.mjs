@@ -21,6 +21,12 @@ test("launch oracle: valid local script and module required for the advertised p
   await assert.rejects(checkScripts(root,scripts), /guest\.mjs/);
   await writeFile(join(root,"guest.mjs"), 'export function run() {}');
   await checkScripts(root,scripts);
+  await writeFile(scripts[0], 'import "../../outside.mjs?v=1";');
+  await assert.rejects(checkScripts(root,scripts), /unstaged module/);
+  await writeFile(scripts[0], 'import "../missing.mjs?v=1";');
+  await assert.rejects(checkScripts(root,scripts), /missing/);
+  await writeFile(scripts[0], 'import {run} from "../guest.mjs?v=public1#entry"; run();');
+  await checkScripts(root,scripts);
   await writeFile(join(root,"guest.mjs"), 'export const unrelated = 1;');
   await assert.rejects(checkScripts(root,scripts), /run/);
   for (const launch of ["/try/player/?app=checkers", "/try/player/?app=chess&app=checkers",

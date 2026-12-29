@@ -33,7 +33,10 @@ fn restored_key_marker_settles_after_rotation_and_revocation() {
         settle(&marker, Some(&st)).unwrap(),
         RestoreStatus::RotationPending(old_hex.clone())
     );
-    assert_eq!(pending(&marker, &keyset_path).unwrap(), Some(old_hex.clone()));
+    assert_eq!(
+        pending(&marker, &keyset_path).unwrap(),
+        Some(old_hex.clone())
+    );
 
     // Rotate admin and revoke old device so the restored key is retired.
     kf.append(
@@ -56,6 +59,9 @@ fn restored_key_marker_settles_after_rotation_and_revocation() {
 
     let after = kf.state().unwrap();
     assert!(!rotation_pending(Some(&after), &old_hex));
-    assert_eq!(settle(&marker, Some(&after)).unwrap(), RestoreStatus::Retired(old_hex));
+    assert_eq!(
+        settle(&marker, Some(&after)).unwrap(),
+        RestoreStatus::Retired(old_hex)
+    );
     assert_eq!(restored_key(&marker).unwrap(), None);
 }

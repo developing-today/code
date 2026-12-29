@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b448` / Track I (`I592-I594`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *The Rust Unstable Book -- Compiler Flags: `terminal-urls`*, `https://doc.rust-lang.org/beta/unstable-book/compiler-flags/terminal-urls.html`
+- **Primary Source**: _The Rust Unstable Book -- Compiler Flags: `terminal-urls`_, `https://doc.rust-lang.org/beta/unstable-book/compiler-flags/terminal-urls.html`
 
 ## 1. Purpose and Accepted Values
 

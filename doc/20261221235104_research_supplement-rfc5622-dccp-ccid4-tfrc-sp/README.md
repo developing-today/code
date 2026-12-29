@@ -7,7 +7,7 @@
 
 ## 1. Relationship to DCCP, CCID 3, and TFRC-SP (RFC 4828)
 
-The Datagram Congestion Control Protocol (DCCP, RFC 4340) decouples unreliable datagram framing from pluggable congestion control profiles identified by **Congestion Control IDs (CCIDs)**. While **CCID 3** (RFC 4342) implements standard TFRC (RFC 5348) for smooth-rate flows with standard-sized packets, **CCID 4** (RFC 5622) binds DCCP to **TFRC-SP** (RFC 4828) for applications that transmit small packets (such as VoIP or interactive control telemetry) and need roughly the same *byte* bandwidth as competing 1460-byte TCP flows without violating packet-rate safety bounds.
+The Datagram Congestion Control Protocol (DCCP, RFC 4340) decouples unreliable datagram framing from pluggable congestion control profiles identified by **Congestion Control IDs (CCIDs)**. While **CCID 3** (RFC 4342) implements standard TFRC (RFC 5348) for smooth-rate flows with standard-sized packets, **CCID 4** (RFC 5622) binds DCCP to **TFRC-SP** (RFC 4828) for applications that transmit small packets (such as VoIP or interactive control telemetry) and need roughly the same _byte_ bandwidth as competing 1460-byte TCP flows without violating packet-rate safety bounds.
 
 ## 2. Key Specification Differences Between CCID 4 and CCID 3
 

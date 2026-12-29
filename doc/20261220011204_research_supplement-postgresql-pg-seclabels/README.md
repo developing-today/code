@@ -11,16 +11,16 @@ The `pg_seclabels` system view provides a human-readable, easier-to-query projec
 
 ## 2. Schema Reference (Table 53.25)
 
-| Column | Type | References | Description |
-| --- | --- | --- | --- |
-| `objoid` | `oid` | Any OID column | OID of the object this security label pertains to. |
-| `classoid` | `oid` | `pg_class.oid` | OID of the system catalog this object appears in. |
-| `objsubid` | `int4` | -- | Column number for a security label on a table column (`objoid`/`classoid` refer to the table); `0` for all other object types. |
-| `objtype` | `text` | -- | Type of object to which this label applies, as text. |
-| `objnamespace` | `oid` | `pg_namespace.oid` | OID of the namespace for this object, if applicable; otherwise `NULL`. |
-| `objname` | `text` | -- | Name of the object to which this label applies, as text. |
-| `provider` | `text` | `pg_seclabel.provider` | Label provider associated with this label (for example, `selinux` or `anon`). |
-| `label` | `text` | `pg_seclabel.label` | Security label text applied to this object. |
+| Column         | Type   | References             | Description                                                                                                                    |
+| -------------- | ------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `objoid`       | `oid`  | Any OID column         | OID of the object this security label pertains to.                                                                             |
+| `classoid`     | `oid`  | `pg_class.oid`         | OID of the system catalog this object appears in.                                                                              |
+| `objsubid`     | `int4` | --                     | Column number for a security label on a table column (`objoid`/`classoid` refer to the table); `0` for all other object types. |
+| `objtype`      | `text` | --                     | Type of object to which this label applies, as text.                                                                           |
+| `objnamespace` | `oid`  | `pg_namespace.oid`     | OID of the namespace for this object, if applicable; otherwise `NULL`.                                                         |
+| `objname`      | `text` | --                     | Name of the object to which this label applies, as text.                                                                       |
+| `provider`     | `text` | `pg_seclabel.provider` | Label provider associated with this label (for example, `selinux` or `anon`).                                                  |
+| `label`        | `text` | `pg_seclabel.label`    | Security label text applied to this object.                                                                                    |
 
 ## 3. Operational Use and Relevance to `developing-today/code`
 

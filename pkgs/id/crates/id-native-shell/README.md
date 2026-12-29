@@ -3,9 +3,10 @@
 Native reference shell for `id` — F13.6, design
 `doc/2026-11-01_design_id788.md` (issue #788). A Bevy client speaking
 the F13.1 shell contract (`pkgs/id/contract/shell-contract.v1.json`):
-it renders the host's `view` frames and emits only the client frames
-the contract already names (`input`, `paste`, `resize`, `chat`). It
-adds no frame kinds and needs no host change.
+it renders the host's `view` frames and emits only client frames the
+contract already names (`join`, `screen_subscribe`, `input`, `paste`,
+`resize`, `chat`, `form_result`, `provider_offer`, `provider_reply`).
+It adds no frame kinds and needs no host change.
 
 This crate is a workspace member but deliberately **not** a default
 member, so the ordinary `id` build never acquires Bevy or
@@ -64,13 +65,40 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
     #8938): pure form rendering and `form_result` / presentation-token
     handling;
   - client capability provider grant and local audit adapter
-    (`src/providers.rs`, `tests/provider_file_read_e2e.rs`, F13.7);
+    (`src/providers.rs`, `tests/provider_file_read_e2e.rs`, F13.7),
+    including `FileReadExecutor` (`client.file.read`,
+    `LocalBounds::DESIGN_DEFAULT`) and `NotifyExecutor` (`client.notify`,
+    `LocalBounds::NOTIFY_DEFAULT`, #10930);
   - optional graph neighborhood viewer command
     (`src/commands/graph_view.rs`, `tests/graph_view.rs`, #10235);
   - request-scoped offline working-set readiness projection
     (`src/offline_working_set.rs`, `tests/offline_working_set.rs`);
   - local-only Ollama tag suggestion boundary (`src/tag_suggestions.rs`,
-    invoked via `--suggest-tags <one-file>`).
+    `tests/tag_suggestions_contract.rs`, invoked via
+    `--suggest-tags <one-file>`);
+  - module contract integration suites (`tests/audio_contract.rs`,
+    `tests/directory_contract.rs`, `tests/events_contract.rs`,
+    `tests/form_contract.rs`, `tests/providers_contract.rs`,
+    `tests/render_contract.rs`, `tests/scene_contract.rs`,
+    `tests/session_contract.rs`, `tests/widget_contract.rs`);
+  - frame-builder, bounds, agent-join, fallback-presentation,
+    directory/audio/scene/widget, tag-suggestion, and offline-working-set
+    parity and adversarial suites (`tests/frame_bounds_0329z.rs`,
+    `tests/native_shell_frames_1237z.rs`,
+    `tests/native_shell_offline_working_set_1348z.rs`,
+    `tests/native_shell_parity_0031z.rs`,
+    `tests/native_shell_parity_0340z.rs`,
+    `tests/native_shell_parity_0624z.rs`,
+    `tests/native_shell_parity_1245z.rs`,
+    `tests/native_shell_parity_1443z.rs`,
+    `tests/native_shell_parity_1530z.rs`,
+    `tests/native_shell_parity_1737z.rs`,
+    `tests/native_shell_parity_2347z.rs`,
+    `tests/native_shell_scene_and_form_1028z.rs`,
+    `tests/native_tag_suggestions_1041z.rs`,
+    `tests/offline_working_set_offline_replay_adversarial.rs`,
+    `tests/tag_suggestions_and_offline_2145z.rs`,
+    `tests/tag_suggestions_and_widget_parity_2242z.rs`).
 
 ## Recorded shells v1 capability statements
 
@@ -135,7 +163,12 @@ session and the startup line on stdout says so. Passing
 Ollama tag-suggestion mode (`src/tag_suggestions.rs`, showing a
 disclosure and requiring explicit consent before sending file bytes
 locally); it cannot be combined with `--node`, `--capability`,
-`--world`, `--addr`, or `--no-relay`.
+`--world`, `--addr`, or `--no-relay`. Setting `ID_SHELL_FILE_READ_ROOT`
+to a local directory opts into `client.file.read` for the joined world
+under `LocalBounds::DESIGN_DEFAULT` (32 KiB, 10 reads/minute, 2 in
+flight) and acknowledges that returned bytes become journaled world
+data; when unset (the default), no client provider is registered,
+offered, or executed.
 
 Inside a session, key presses go to the world as the terminal's own
 `input` bytes. Ctrl+Shift+V and Shift+Insert paste the system

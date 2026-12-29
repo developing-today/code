@@ -850,7 +850,10 @@ mod tests {
         let err_apply = base.apply_delta(&conflict).unwrap_err();
         assert!(err_apply.contains("immutable evidence blob"), "{err_apply}");
         let err_render = base.render_delta_files(&conflict).unwrap_err();
-        assert!(err_render.contains("immutable evidence blob"), "{err_render}");
+        assert!(
+            err_render.contains("immutable evidence blob"),
+            "{err_render}"
+        );
 
         // Mismatched unit key vs state.unit must fail closed in both paths.
         let mut mismatch = LedgerDelta::default();

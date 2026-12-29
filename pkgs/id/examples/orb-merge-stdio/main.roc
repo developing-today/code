@@ -6,6 +6,11 @@ app [program] {
 import orb.Contact
 import orb.Game
 
+# Host ABI contract: targets `../roc-stdio/platform.roc` (native `x64musl`
+# 3-callback stdio ABI: `roc_init`, `roc_update`, `roc_view`), driven by
+# `../roc-stdio/host/src/stdio_host.zig` with escape-free stdout framing.
+# Distinct from the 8-callback Wasm32 Plaza ABI v1 in `../roc-world/ABI.md`.
+
 Model : { start_seed : U64, state : Game.State, moves : List(U64), last_block : List(U64), reply : Str }
 
 program = { init, update, view }

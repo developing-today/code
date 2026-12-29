@@ -14,21 +14,23 @@ Shipping native libraries (Rust `cdylib`, Zig C-ABI shared libraries, Roc hosts,
 
 ## 2. Architecture, Mechanics & Three-OS Comparison
 
-| Dimension | Linux (ELF) | macOS (Mach-O / `dyld`) | Windows (PE/COFF) |
-| :--- | :--- | :--- | :--- |
-| **Default symbol export** | All non-hidden symbols exported | Non-hidden exported; **two-level namespace** records providing library per import | **Nothing exported** unless marked `__declspec(dllexport)` or listed in a `.def` file |
-| **Link-time artifact** | `.so` directly | `.dylib` or `.tbd` stub | Companion **import library (`.lib`)** required for implicit linking |
-| **Library search anchor** | `DT_RUNPATH` (`$ORIGIN`), `LD_LIBRARY_PATH` | `LC_ID_DYLIB` install name + `@rpath`, `@loader_path`, `@executable_path` | Executable directory, System32, `PATH`, or `LoadLibraryEx` search flags |
-| **System libs on disk** | `/lib` / `/usr/lib` `.so` files | Pre-linked **`dyld` shared cache** (since macOS 11, `/usr/lib/libSystem.B.dylib` is virtual) | `C:\Windows\System32\*.dll` + WinSxS manifests |
-| **Inspection / rewriting** | `readelf -d`, `ldd`, `patchelf` | `otool -L`, `dyld_info`, `install_name_tool` | `dumpbin /exports /dependents`, `Dependencies.exe` |
+| Dimension                  | Linux (ELF)                                 | macOS (Mach-O / `dyld`)                                                                      | Windows (PE/COFF)                                                                     |
+| :------------------------- | :------------------------------------------ | :------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------ |
+| **Default symbol export**  | All non-hidden symbols exported             | Non-hidden exported; **two-level namespace** records providing library per import            | **Nothing exported** unless marked `__declspec(dllexport)` or listed in a `.def` file |
+| **Link-time artifact**     | `.so` directly                              | `.dylib` or `.tbd` stub                                                                      | Companion **import library (`.lib`)** required for implicit linking                   |
+| **Library search anchor**  | `DT_RUNPATH` (`$ORIGIN`), `LD_LIBRARY_PATH` | `LC_ID_DYLIB` install name + `@rpath`, `@loader_path`, `@executable_path`                    | Executable directory, System32, `PATH`, or `LoadLibraryEx` search flags               |
+| **System libs on disk**    | `/lib` / `/usr/lib` `.so` files             | Pre-linked **`dyld` shared cache** (since macOS 11, `/usr/lib/libSystem.B.dylib` is virtual) | `C:\Windows\System32\*.dll` + WinSxS manifests                                        |
+| **Inspection / rewriting** | `readelf -d`, `ldd`, `patchelf`             | `otool -L`, `dyld_info`, `install_name_tool`                                                 | `dumpbin /exports /dependents`, `Dependencies.exe`                                    |
 
 ### 2.1 Windows PE/COFF DLL Linking Modes
+
 - **Implicit (load-time) linking**: Clients include headers annotated with `__declspec(dllimport)` (optimizing calls via the Import Address Table) and link against the `.lib` import library generated alongside the `.dll` ([Microsoft Learn — Link an Executable to a DLL](https://learn.microsoft.com/en-us/cpp/build/linking-an-executable-to-a-dll?view=msvc-170), [MSVC DLL Walkthrough](https://learn.microsoft.com/en-us/cpp/build/walkthrough-creating-and-using-a-dynamic-link-library-cpp?view=msvc-180)).
 - **Explicit (run-time) linking**: Clients call `LoadLibraryEx`, resolve function pointers via `GetProcAddress`, and release via `FreeLibrary` — no `.lib` needed, ideal for optional plugins or GPU/BLAS backends ([Microsoft Learn — Link an Executable to a DLL](https://learn.microsoft.com/en-us/cpp/build/linking-an-executable-to-a-dll?view=msvc-170)).
 - **Delay-load linking**: Uses `/DELAYLOAD:foo.dll` so the OS loads `foo.dll` lazily on first function call rather than at process startup, combining implicit-link ergonomics with optional-dependency resilience.
 
 ### 2.2 macOS Mach-O `.dylib`, Install Names & Two-Level Namespaces
-- **Two-level namespaces**: Unlike ELF's flat symbol interposition, Mach-O records *which* `LC_LOAD_DYLIB` image provides each imported symbol (e.g., `_printf` from `libSystem.B.dylib`), preventing accidental cross-library symbol collisions when two dependencies bundle different versions of a helper library ([Linking and Loading — ELF vs. Mach-O](https://neobyte.in/10-part-1-foundations-of-computing/05-programming-compilers-runtimes/05-linking-and-loading/), [Mach-O Binaries Internals](http://www.m4b.io/reverse/engineering/mach/binaries/2015/03/29/mach-binaries.html)).
+
+- **Two-level namespaces**: Unlike ELF's flat symbol interposition, Mach-O records _which_ `LC_LOAD_DYLIB` image provides each imported symbol (e.g., `_printf` from `libSystem.B.dylib`), preventing accidental cross-library symbol collisions when two dependencies bundle different versions of a helper library ([Linking and Loading — ELF vs. Mach-O](https://neobyte.in/10-part-1-foundations-of-computing/05-programming-compilers-runtimes/05-linking-and-loading/), [Mach-O Binaries Internals](http://www.m4b.io/reverse/engineering/mach/binaries/2015/03/29/mach-binaries.html)).
 - **Install names (`LC_ID_DYLIB`) & `@rpath`**: Every `.dylib` embeds its own install name; consumers copy that string into their `LC_LOAD_DYLIB` command at link time. Setting the install name to `@rpath/libfoo.dylib` and adding `-Wl,-rpath,@loader_path/../lib` on the executable or loading dylib makes relocatable `.app` bundles work without `DYLD_LIBRARY_PATH` (which macOS SIP strips on hardened binaries unless `com.apple.security.cs.allow-dyld-environment-variables` is set).
 - **`dyld` shared cache**: Since macOS 11, Apple system libraries live exclusively inside a pre-linked `dyld` shared cache; checking `os.path.exists("/usr/lib/libSystem.B.dylib")` returns `False` even though `dlopen()` succeeds ([Linking and Loading](https://neobyte.in/10-part-1-foundations-of-computing/05-programming-compilers-runtimes/05-linking-and-loading/)).
 

@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b471` (`offset-producer-seat`, Track B, cells `B625-B627`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: F. Gont, *Reducing the TIME-WAIT State Using TCP Timestamps*, RFC 6191 / BCP 159, IETF TCPM Working Group, April 2011 (`https://www.rfc-editor.org/info/rfc6191/`, DOI `https://doi.org/10.17487/RFC6191`)
+- **Primary Source**: F. Gont, _Reducing the TIME-WAIT State Using TCP Timestamps_, RFC 6191 / BCP 159, IETF TCPM Working Group, April 2011 (`https://www.rfc-editor.org/info/rfc6191/`, DOI `https://doi.org/10.17487/RFC6191`)
 - **Supporting References**: RFC 793 (TCP), RFC 1122 (Host Requirements), RFC 1323 / RFC 7323 (TCP Extensions for High Performance / PAWS)
 
 ## 1. Scope and Problem Statement
@@ -39,6 +39,7 @@ RFC 6191 analyzes interoperability with two classes of host implementation choic
 ## 5. Relevance to Specification and Network-Stack Testing
 
 For protocol spec-generation and conformance test suites (`developing-today/code`), RFC 6191 defines a crisp state-transition boundary:
+
 - Verify that `SYN` with `SEG.TSval >= TS.Recent` transitions out of `TIME-WAIT` into `SYN-RECEIVED` with an ISN strictly above the prior `SND.NXT`.
 - Verify that `SYN` with `SEG.TSval < TS.Recent` (within PAWS validity) does **not** recycle the `TIME-WAIT` TCB.
 - Verify that non-`TIME-WAIT` states are completely unaffected by RFC 6191 logic.

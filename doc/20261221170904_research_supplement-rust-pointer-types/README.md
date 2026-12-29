@@ -2,8 +2,8 @@
 
 - **Batch**: `21513-b500` (`code-producer-seat`, Track D `D664-D666`)
 - **Primary Sources**:
-  - *The Rust Reference -- Pointer types* (`[type.pointer]`, [doc.rust-lang.org/reference/types/pointer.html](https://doc.rust-lang.org/reference/types/pointer.html)).
-  - *The Rust Reference -- Types* (`[type]`, [doc.rust-lang.org/reference/types.html](https://doc.rust-lang.org/reference/types.html)).
+  - _The Rust Reference -- Pointer types_ (`[type.pointer]`, [doc.rust-lang.org/reference/types/pointer.html](https://doc.rust-lang.org/reference/types/pointer.html)).
+  - _The Rust Reference -- Types_ (`[type]`, [doc.rust-lang.org/reference/types.html](https://doc.rust-lang.org/reference/types.html)).
 - **Related Reference**: Function pointer types (`fn(...) -> ...`) are covered separately in the `rust-function-pointer-types` supplement.
 
 ## 1. Pointer Type Taxonomy
@@ -41,5 +41,5 @@ Because `Option<&T>` and `Option<&mut T>` rely on the non-null niche invariant o
 
 ## 4. References
 
-1. *The Rust Reference -- Pointer types*: https://doc.rust-lang.org/reference/types/pointer.html
-2. *The Rust Reference -- Types*: https://doc.rust-lang.org/reference/types.html
+1. _The Rust Reference -- Pointer types_: https://doc.rust-lang.org/reference/types/pointer.html
+2. _The Rust Reference -- Types_: https://doc.rust-lang.org/reference/types.html

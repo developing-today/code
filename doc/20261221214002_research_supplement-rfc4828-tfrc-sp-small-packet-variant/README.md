@@ -13,7 +13,7 @@ Standard TFRC (RFC 3448, later updated by RFC 5348) computes its allowed sending
 X_Bps = s / (R * sqrt(2*b*p/3) + t_RTO * (3 * sqrt(3*b*p/8) * p * (1 + 32*p^2)))
 ```
 
-For real-time media flows such as VoIP or interactive telemetry that must send fixed small payloads (e.g., 20-200 bytes) frequently to bound playout latency, standard TFRC restricts the flow to a much lower byte rate than a competing 1460-byte TCP flow experiencing the same packet drop rate `p`. RFC 4828 specifies **TFRC-SP** as an experimental variant intended for flows that send small packets and want to achieve roughly the same *byte* bandwidth (not packet rate) as standard-MTU TCP flows, subject to explicit packet-rate safety limits.
+For real-time media flows such as VoIP or interactive telemetry that must send fixed small payloads (e.g., 20-200 bytes) frequently to bound playout latency, standard TFRC restricts the flow to a much lower byte rate than a competing 1460-byte TCP flow experiencing the same packet drop rate `p`. RFC 4828 specifies **TFRC-SP** as an experimental variant intended for flows that send small packets and want to achieve roughly the same _byte_ bandwidth (not packet rate) as standard-MTU TCP flows, subject to explicit packet-rate safety limits.
 
 ## 2. Core Protocol Modifications in TFRC-SP
 
@@ -27,6 +27,7 @@ RFC 4828 modifies standard TFRC in four concrete ways:
 ## 3. Deployment Scope and Applicability Constraints
 
 RFC 4828 explicitly restricts TFRC-SP to applications that:
+
 - Cannot aggregate payload into larger packets due to strict interactive latency budgets (such as VoIP codecs or low-latency game/control streams).
 - Operate with a maximum packet rate bounded by the 10 ms inter-packet floor.
 - Are deployed over networks where byte-level fairness (rather than packet-level fairness) is appropriate and where routers are not severely packet-rate-bottlenecked at 100 pps per flow.

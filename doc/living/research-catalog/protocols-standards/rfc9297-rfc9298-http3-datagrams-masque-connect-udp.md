@@ -15,28 +15,29 @@
 
 ## 1. Executive Summary
 
-Corporate firewalls, captive portals, and strict carrier-grade NATs routinely block arbitrary UDP ports (such as WireGuard's UDP 2408 or direct P2P QUIC ports) while permitting HTTPS on port 443. The IETF **MASQUE** (*Multiplexed Application Substrate over QUIC Encryption*) working group standardized three composable HTTP extensions—**RFC 9297** (HTTP Datagrams & Capsule Protocol), **RFC 9298** (`CONNECT-UDP`), and **RFC 9484** (`CONNECT-IP`)—that turn standard HTTP/3 servers on UDP 443 into multiplexed UDP and IP relays indistinguishable on the wire from ordinary HTTPS traffic ([RFC 9298](https://www.rfc-editor.org/info/rfc9298/), [MASQUE Protocol Overview](https://velivpn.com/protocols/masque/)).
+Corporate firewalls, captive portals, and strict carrier-grade NATs routinely block arbitrary UDP ports (such as WireGuard's UDP 2408 or direct P2P QUIC ports) while permitting HTTPS on port 443. The IETF **MASQUE** (_Multiplexed Application Substrate over QUIC Encryption_) working group standardized three composable HTTP extensions—**RFC 9297** (HTTP Datagrams & Capsule Protocol), **RFC 9298** (`CONNECT-UDP`), and **RFC 9484** (`CONNECT-IP`)—that turn standard HTTP/3 servers on UDP 443 into multiplexed UDP and IP relays indistinguishable on the wire from ordinary HTTPS traffic ([RFC 9298](https://www.rfc-editor.org/info/rfc9298/), [MASQUE Protocol Overview](https://velivpn.com/protocols/masque/)).
 
 Production deployments at massive scale—**Apple iCloud Private Relay** (with `NERelayManager` custom relays since iOS 17) and **Cloudflare 1.1.1.1 / Zero Trust WARP** (defaulting to MASQUE on port 443 across desktop and mobile since December 2024)—prove MASQUE's viability as a universal P2P/mesh fallback carrier ([MASQUE Protocol Overview](https://velivpn.com/protocols/masque/)).
 
 ## 2. Protocol Mechanics (RFC 9297 + RFC 9298)
 
 ### Opening a `CONNECT-UDP` Tunnel
+
 1. **HTTP/3 & HTTP/2 Extended CONNECT**: The client sends an Extended `CONNECT` request with `:protocol = connect-udp` and a path built from a URI template (default: `/.well-known/masque/udp/{target_host}/{target_port}/`). HTTP/1.1 uses `Upgrade: connect-udp` ([RFC 9298](https://www.rfc-editor.org/info/rfc9298/)).
 2. **2xx Response & Capsule Protocol**: A `2xx` response starts the **Capsule Protocol** (RFC 9297) on the request stream, with zero traditional HTTP message content.
 3. **Unreliable Datagram Framing**: Over HTTP/3, UDP payloads are carried in **QUIC `DATAGRAM` frames** with **Context ID = 0**, preserving end-to-end unreliability and avoiding TCP-over-TCP head-of-line blocking. Over HTTP/2 or HTTP/1.1 (when UDP 443 itself is blocked), datagrams fall back to `DATAGRAM` capsules serialized inside the reliable TCP stream ([RFC 9298](https://www.rfc-editor.org/info/rfc9298/)).
 
 ## 3. MASQUE (`CONNECT-UDP`) vs. Tailscale DERP vs. Iroh Relays
 
-| Dimension | MASQUE `CONNECT-UDP` (RFC 9298) | Tailscale DERP | Iroh Relay |
-|---|---|---|---|
-| **Wire Transport** | HTTP/3 QUIC `DATAGRAM` (UDP 443) + H2/H1 TCP fallback | HTTPS WebSocket/HTTP Upgrade (TCP 443) | HTTPS/WebSocket relay (TCP 443) |
-| **Multiplexing with Web** | Native (shares HTTP/3 origin on port 443) | Dedicated relay upgrade path | Dedicated relay server |
-| **Head-of-Line Blocking** | None over HTTP/3 QUIC `DATAGRAM`; present on H2 fallback | Present (TCP stream) | Present (TCP stream) |
-| **Target Addressing** | Arbitrary `target_host:target_port` (proxy) | Node public key (addressed by identity) | NodeId public key |
-| **Self-Hosting Tooling** | Still maturing across HTTP stacks (e.g., Netty tracking RFC 9297/9298 in Dec 2026) | Mature Go binary (`derper`) | Mature Rust binary (`iroh-relay`) |
+| Dimension                 | MASQUE `CONNECT-UDP` (RFC 9298)                                                    | Tailscale DERP                          | Iroh Relay                        |
+| ------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------- | --------------------------------- |
+| **Wire Transport**        | HTTP/3 QUIC `DATAGRAM` (UDP 443) + H2/H1 TCP fallback                              | HTTPS WebSocket/HTTP Upgrade (TCP 443)  | HTTPS/WebSocket relay (TCP 443)   |
+| **Multiplexing with Web** | Native (shares HTTP/3 origin on port 443)                                          | Dedicated relay upgrade path            | Dedicated relay server            |
+| **Head-of-Line Blocking** | None over HTTP/3 QUIC `DATAGRAM`; present on H2 fallback                           | Present (TCP stream)                    | Present (TCP stream)              |
+| **Target Addressing**     | Arbitrary `target_host:target_port` (proxy)                                        | Node public key (addressed by identity) | NodeId public key                 |
+| **Self-Hosting Tooling**  | Still maturing across HTTP stacks (e.g., Netty tracking RFC 9297/9298 in Dec 2026) | Mature Go binary (`derper`)             | Mature Rust binary (`iroh-relay`) |
 
-*Verified facts*: RFC 9297/9298 mechanics, Context ID 0, MTU/ECN rules, Cloudflare WARP's December 2024 switch to MASQUE default, and Netty's December 2026 open tracking issue ([netty#18605](https://github.com/netty/netty/issues/18605)) are directly grounded in primary docs.
+_Verified facts_: RFC 9297/9298 mechanics, Context ID 0, MTU/ECN rules, Cloudflare WARP's December 2024 switch to MASQUE default, and Netty's December 2026 open tracking issue ([netty#18605](https://github.com/netty/netty/issues/18605)) are directly grounded in primary docs.
 
 ## 4. Failure Modes & RFC Normative Pitfalls
 

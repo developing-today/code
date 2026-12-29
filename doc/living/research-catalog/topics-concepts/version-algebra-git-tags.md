@@ -24,12 +24,12 @@ Formalizes version derivation using Git tags as the sole system of record across
 
 ## 3. Design Trade-offs & Ecosystem Semantics
 
-| System | Tag / Version Authority | Strengths | Limits / Failure Modes |
-| --- | --- | --- | --- |
-| **Git-Tag Version Algebra (`#25900`)** | Atomic Git ref creation (`<unit>/vX.Y.Z`) | Auditable, race-free, zero external DB | Tags are mutable if force-push/delete is permitted; needs branch/tag rulesets |
-| **Cargo Git Dependencies** | Exact tag/rev pin only (no SemVer range resolution over Git tags) | Deterministic once `Cargo.lock` pins commit SHA | `cargo update` will not auto-bump across SemVer Git tags ([Cargo Git Tags](https://stackoverflow.com/questions/58439739/does-cargo-use-semver-with-git-tags)) |
-| **Changesets / Release Please** | PR-driven version files + GitHub Releases | Ergonomic monorepo changelog automation | Dual source of truth between manifest files and Git tags |
-| **SLSA v1.0 + Sigstore** | Digest-addressed artifacts + signed in-toto provenance | Tamper-evident supply chain; admission-time policy enforcement | Verification inside the producing pipeline proves nothing; must verify at admission/deploy |
+| System                                 | Tag / Version Authority                                           | Strengths                                                      | Limits / Failure Modes                                                                                                                                        |
+| -------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Git-Tag Version Algebra (`#25900`)** | Atomic Git ref creation (`<unit>/vX.Y.Z`)                         | Auditable, race-free, zero external DB                         | Tags are mutable if force-push/delete is permitted; needs branch/tag rulesets                                                                                 |
+| **Cargo Git Dependencies**             | Exact tag/rev pin only (no SemVer range resolution over Git tags) | Deterministic once `Cargo.lock` pins commit SHA                | `cargo update` will not auto-bump across SemVer Git tags ([Cargo Git Tags](https://stackoverflow.com/questions/58439739/does-cargo-use-semver-with-git-tags)) |
+| **Changesets / Release Please**        | PR-driven version files + GitHub Releases                         | Ergonomic monorepo changelog automation                        | Dual source of truth between manifest files and Git tags                                                                                                      |
+| **SLSA v1.0 + Sigstore**               | Digest-addressed artifacts + signed in-toto provenance            | Tamper-evident supply chain; admission-time policy enforcement | Verification inside the producing pipeline proves nothing; must verify at admission/deploy                                                                    |
 
 ## 4. Failure Modes & Security Hazards
 

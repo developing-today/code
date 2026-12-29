@@ -1,3 +1,5 @@
+// Pure-JS Node test oracle for `./engine.mjs`; invokes no Wasm guest ABI
+// exports (see `../../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {performance} from "node:perf_hooks";
@@ -325,5 +327,29 @@ test("default flight oracle: two crossing flocks stay separated and mobile throu
     })
   }
   console.log({stops,snaps,samples:720*288})
-  assert.ok(stops<720*288*.01 && snaps<720*288*.025)
+  assert.ok(stops<720*288*.003 && snaps<720*288*.007)
 })
+
+test("formation oracle: leaders vacate their old positions without forcing followers to turn", () => {
+  // A five-bird line in free flight. Every bird except the leader would
+  // touch its predecessor's old position, even though the line is opening.
+  for (const order of [[0,1,2,3,4], [4,3,2,1,0], [1,4,2,0,3]]) {
+    const line = order.map(slot => {
+      const f = createFlock(config({count: 1, speed: 300, pull: 0, alignment: 0, cohesion: 0, separation: 0}));
+      f.data.set([500 + slot * 16, 330, 300, 0]);
+      return f;
+    });
+    const replay = structuredClone(line);
+    for (let frame = 0; frame < 12; frame++) {
+      stepScene(line);
+      stepScene(replay);
+      separated(line);
+      for (const {data} of line) {
+        assert.equal(data[1], 330);
+        assert.equal(data[3], 0);
+        assert.ok(data[2] > 250, "a moving leader should not make a follower brake");
+      }
+    }
+    assert.deepEqual(line, replay);
+  }
+});

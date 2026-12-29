@@ -2,7 +2,7 @@
 
 - **Programme**: `developing-today/code` Spec-Gen Producer Programme (`Refs #21513`, `Refs #18437`, `Refs #20785`)
 - **Track / Cells**: Track A (`A550-A552`)
-- **Primary Source**: J. C. Mogul and K. K. Ramakrishnan, "Eliminating Receive Livelock in an Interrupt-Driven Kernel", *ACM Transactions on Computer Systems (TOCS)*, Vol. 15, No. 3, pp. 217-252, 1997 ([Semantic Scholar](https://www.semanticscholar.org/paper/Eliminating-receive-livelock-in-an-interrupt-driven-Mogul-Ramakrishnan/7d15a31ef08255b5e4b38fb7034a6960cb7ecdc0))
+- **Primary Source**: J. C. Mogul and K. K. Ramakrishnan, "Eliminating Receive Livelock in an Interrupt-Driven Kernel", _ACM Transactions on Computer Systems (TOCS)_, Vol. 15, No. 3, pp. 217-252, 1997 ([Semantic Scholar](https://www.semanticscholar.org/paper/Eliminating-receive-livelock-in-an-interrupt-driven-Mogul-Ramakrishnan/7d15a31ef08255b5e4b38fb7034a6960cb7ecdc0))
 
 ## Overview
 

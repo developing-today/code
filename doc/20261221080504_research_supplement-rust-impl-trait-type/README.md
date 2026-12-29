@@ -4,7 +4,7 @@
 - **Batch**: `21513-b482` (`code-producer-seat`)
 - **Base Commit**: `716d6602fc3ade8bf8dd78af058a68f823f85df3`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Impl trait type* (`[type.impl-trait]`) ([doc.rust-lang.org](https://doc.rust-lang.org/reference/types/impl-trait.html))
+- **Primary Source**: The Rust Reference, _Impl trait type_ (`[type.impl-trait]`) ([doc.rust-lang.org](https://doc.rust-lang.org/reference/types/impl-trait.html))
 
 ## 1. Overview and Bound Grammar
 
@@ -20,12 +20,12 @@ Per `[type.impl-trait.bounds]`:
 
 Although both positions share the `impl Trait` syntax, their type-theoretic roles are duals of each other:
 
-| Aspect | Argument Position (`fn f(x: impl Trait)`) | Return Position (`fn f() -> impl Trait`) |
-| --- | --- | --- |
-| **Who chooses the concrete type?** | **Caller** chooses the concrete type (universal quantification). | **Callee** chooses a single hidden concrete type (existential / opaque type). |
-| **Equivalence to generics** | Syntactic sugar for an anonymous generic type parameter `<T: Trait>` that cannot be named via turbofish in `GenericParams`. | **Not** equivalent to `<T: Trait>() -> T`, where the caller would choose `T`. |
-| **Body constraint** | Function body works generically for any `T: Trait`. | Every return path in the function body MUST resolve to the **same** concrete type (`[type.impl-trait.return.constraint-body]`). |
-| **Allocation / dispatch** | Static dispatch (monomorphized). | Unboxed static dispatch; avoids `Box<dyn Trait>` heap allocation and vtable indirection, especially for unnameable closure and iterator types. |
+| Aspect                             | Argument Position (`fn f(x: impl Trait)`)                                                                                   | Return Position (`fn f() -> impl Trait`)                                                                                                       |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Who chooses the concrete type?** | **Caller** chooses the concrete type (universal quantification).                                                            | **Callee** chooses a single hidden concrete type (existential / opaque type).                                                                  |
+| **Equivalence to generics**        | Syntactic sugar for an anonymous generic type parameter `<T: Trait>` that cannot be named via turbofish in `GenericParams`. | **Not** equivalent to `<T: Trait>() -> T`, where the caller would choose `T`.                                                                  |
+| **Body constraint**                | Function body works generically for any `T: Trait`.                                                                         | Every return path in the function body MUST resolve to the **same** concrete type (`[type.impl-trait.return.constraint-body]`).                |
+| **Allocation / dispatch**          | Static dispatch (monomorphized).                                                                                            | Unboxed static dispatch; avoids `Box<dyn Trait>` heap allocation and vtable indirection, especially for unnameable closure and iterator types. |
 
 ## 3. Return-Position `impl Trait` in Traits (RPITIT) and Precise Capturing (`use<..>`)
 

@@ -4,8 +4,8 @@
 - **Track / Cells**: Track I (`I718-I720`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - The Rust Unstable Book, *Compiler flags: `annotate-moves`*: <https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/annotate-moves.html>
-  - Rust Compiler Team Issue #928, *Move annotation for profiling compiler-generated moves and copies*: <https://github.com/rust-lang/compiler-team/issues/928>
+  - The Rust Unstable Book, _Compiler flags: `annotate-moves`_: <https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/annotate-moves.html>
+  - Rust Compiler Team Issue #928, _Move annotation for profiling compiler-generated moves and copies_: <https://github.com/rust-lang/compiler-team/issues/928>
 
 ## 1. Motivation and Problem Statement
 

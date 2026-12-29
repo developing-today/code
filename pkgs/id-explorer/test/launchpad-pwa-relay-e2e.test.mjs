@@ -540,11 +540,16 @@ window.__ready = true;
         assert.equal(receivedSends[0].nonce, queued.nonce);
         assert.equal(receivedSends[0].ticket, queued.ticket);
 
+        // Server receipt precedes the browser processing the acknowledgement.
         const drained = await waitFor(
-          () => evalIn(page, `localStorage.getItem("id.launchpad.outbox.v1")`),
+          async () => {
+            const value = await evalIn(page, `localStorage.getItem("id.launchpad.outbox.v1")`);
+            return value === "[]" ? value : null;
+          },
           { label: "outbox drained" },
         );
         assert.equal(drained, "[]");
+        assert.equal(receivedSends.length, 1, "A reconnect must not send the DM twice");
         assert.ok(streamConnections >= 1, "Expected private stream connection");
       } finally {
         await page.call("Network.emulateNetworkConditions", {

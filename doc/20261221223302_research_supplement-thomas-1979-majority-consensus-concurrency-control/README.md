@@ -1,6 +1,6 @@
 # Research Supplement: Thomas (1979) -- A Majority Consensus Approach to Concurrency Control for Multiple Copy Databases
 
-- **Primary source**: Robert H. Thomas, "A Majority Consensus Approach to Concurrency Control for Multiple Copy Databases", *ACM Transactions on Database Systems (TODS)*, Vol. 4, No. 2, pp. 180-209, June 1979.
+- **Primary source**: Robert H. Thomas, "A Majority Consensus Approach to Concurrency Control for Multiple Copy Databases", _ACM Transactions on Database Systems (TODS)_, Vol. 4, No. 2, pp. 180-209, June 1979.
 - **DOI**: `https://doi.org/10.1145/320071.320076`
 - **Track / Batch**: Track A (`A679-A681`) / `21513-b511`
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
@@ -14,10 +14,12 @@ Thomas (1979) introduced one of the earliest distributed concurrency control alg
 Every data item `x` stored at each replica carries both its value and the **timestamp** `TS(x)` of the last update that modified it. Timestamps are globally unique and totally ordered (e.g., `(logical_clock, node_id)`).
 
 An update request `U` carries:
+
 - Its **base variables** `B(U)` (the set of items read) together with the timestamps `{TS_read(x)}` observed when `U` was computed.
 - Its **update variables** `W(U)` and their new values.
 
 When a DBMP evaluates a pending update request `U`, it applies a local voting rule:
+
 1. **Obsolete check -> `REJECT`**: If any base variable `x in B(U)` currently has a local timestamp `TS_local(x) > TS_read(x)`, the update was computed from stale data and the DBMP votes `REJECT`.
 2. **Pending conflict check -> `PASS` or `DEFER`**: If `U` conflicts with another still-pending (undecided) update request at that DBMP, the node compares request timestamps to avoid deadlock -- voting `PASS` (or deferring until the older request resolves) so cyclic waits cannot form.
 3. **Otherwise -> `OK`**: The DBMP records `U` as pending and votes `OK`.

@@ -9,6 +9,15 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+/// Resolves the `fleet` binary under test (#24851): a runtime
+/// `CARGO_BIN_EXE_fleet` (set when the test package has been
+/// relocated) wins over the compile-time path Cargo baked in.
+fn fleet_bin() -> std::path::PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_fleet")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_fleet")))
+}
+
 struct TestDir(PathBuf);
 
 impl TestDir {
@@ -56,7 +65,7 @@ fn proxy_ssh_execs_system_ssh_with_fixed_argv_and_stdio() {
     let old_path = std::env::var_os("PATH").unwrap_or_default();
     let path = format!("{}:{}", fake_bin.display(), old_path.to_string_lossy());
     let remote_command = format!("echo; touch {}/injected", dir.0.display());
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fleet"))
+    let mut child = Command::new(fleet_bin())
         .args([
             "proxy",
             "ssh",
@@ -102,9 +111,11 @@ fn proxy_ssh_execs_system_ssh_with_fixed_argv_and_stdio() {
         .filter(|argument| !argument.is_empty())
         .map(|argument| std::str::from_utf8(argument).expect("UTF-8 argument"))
         .collect();
-    let exe = env!("CARGO_BIN_EXE_fleet");
-    let proxy =
-        format!("ProxyCommand='{exe}' proxy connect --stdio --host '100.99.113.103' --port %p");
+    let exe = fleet_bin();
+    let proxy = format!(
+        "ProxyCommand='{}' proxy connect --stdio --host '100.99.113.103' --port %p",
+        exe.display()
+    );
     assert!(argv.contains(&"HostName=100.99.113.103"));
     assert!(argv.contains(&"User=user"));
     assert!(argv.contains(&"StrictHostKeyChecking=yes"));

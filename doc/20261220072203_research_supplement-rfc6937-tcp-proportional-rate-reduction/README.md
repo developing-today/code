@@ -3,14 +3,14 @@
 - **Batch / Track**: `21513-b448` / Track B (`B595-B597`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - M. Mathis, N. Dukkipati, Y. Cheng, *Proportional Rate Reduction for TCP*, RFC 6937 (Experimental, May 2013), DOI `https://doi.org/10.17487/RFC6937`, `https://www.rfc-editor.org/info/rfc6937/`
-  - Standards Track successor: *Proportional Rate Reduction (PRR)*, RFC 9937 (obsoletes RFC 6937), `https://www.rfc-editor.org/info/rfc9937/`
+  - M. Mathis, N. Dukkipati, Y. Cheng, _Proportional Rate Reduction for TCP_, RFC 6937 (Experimental, May 2013), DOI `https://doi.org/10.17487/RFC6937`, `https://www.rfc-editor.org/info/rfc6937/`
+  - Standards Track successor: _Proportional Rate Reduction (PRR)_, RFC 9937 (obsoletes RFC 6937), `https://www.rfc-editor.org/info/rfc9937/`
 
 ## 1. Purpose and Scope
 
 Proportional Rate Reduction (PRR) regulates how much data a TCP (or other transport) sender transmits during fast recovery so that the actual flight size smoothly converges toward the congestion control algorithm's target `ssthresh` by the end of recovery.
 
-- **Separation of Concerns**: PRR computes `sndcnt` -- the number of bytes to transmit in response to each arriving ACK -- while leaving the decision of *which* data to send (retransmitting lost segments vs. transmitting new data) to the loss-detection and scoreboard logic (such as RFC 6675 SACK-based recovery).
+- **Separation of Concerns**: PRR computes `sndcnt` -- the number of bytes to transmit in response to each arriving ACK -- while leaving the decision of _which_ data to send (retransmitting lost segments vs. transmitting new data) to the loss-detection and scoreboard logic (such as RFC 6675 SACK-based recovery).
 - **Compatibility**: Applicable to both Reno (RFC 5681) and CUBIC (RFC 9438); most accurate with SACK (RFC 2018) but does not strictly require SACK.
 
 ## 2. Core Algorithms: PRR, PRR-CRB, and PRR-SSRB

@@ -2,7 +2,7 @@
 
 - **Issue Tracking**: Refs #21513, Refs #18437, Refs #20785
 - **Track / Slot**: Track D (`D703-D705`)
-- **Primary Standard**: The Rust Reference -- *Match Expressions* (Match Guards)
+- **Primary Standard**: The Rust Reference -- _Match Expressions_ (Match Guards)
 - **Related Sections**: Patterns, Exhaustiveness Checking, Borrow Checker Fake Reads, `if let` Guards
 - **Producer Mode**: Docs-only research supplement (`compiled_by_producer: false`)
 
@@ -22,13 +22,13 @@ When a pattern matches the scrutinee, the guard expression is evaluated (must ha
 
 ## 2. Normative Evaluation and Borrowing Rules
 
-| Rule | Normative Semantics |
-| :--- | :--- |
-| Or-pattern distribution | In `P1 | P2 if cond => body`, the guard `cond` applies to **every** alternative (`P1` and `P2`). If `P1` matches and `cond` is `false`, `P2` is also tested (and if `P2` matches, `cond` is evaluated again). |
-| Shared-reference binding in guards | Pattern bindings created by move (`Some(s)`) are **not moved** before the guard runs; inside the guard expression they are exposed via an immutable shared reference (`&s` / deref-coerced read) so that if the guard returns `false`, the original value remains intact for subsequent match arms. |
-| Mutating the scrutinee via interior mutability | Because the scrutinee is shared-borrowed while testing patterns and guards, mutating the scrutinee through an `&mut` reference inside a guard is forbidden by the borrow checker (enforced via MIR `FakeRead` statements). |
-| Exhaustiveness exclusion | The exhaustiveness checker **ignores** guarded arms completely (even `x if true => ...`) because guards can evaluate to `false` at runtime. A `match` must be exhaustive using unguarded arms alone. |
-| Drop timing | Moves out of the scrutinee happen **only after** the guard evaluates to `true` and right before entering the arm body. |
+| Rule                                           | Normative Semantics                                                                                                                                                                                                                                                                                 |
+| :--------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Or-pattern distribution                        | In `P1                                                                                                                                                                                                                                                                                              | P2 if cond => body`, the guard `cond` applies to **every** alternative (`P1`and`P2`). If `P1`matches and`cond`is`false`, `P2`is also tested (and if`P2`matches,`cond` is evaluated again). |
+| Shared-reference binding in guards             | Pattern bindings created by move (`Some(s)`) are **not moved** before the guard runs; inside the guard expression they are exposed via an immutable shared reference (`&s` / deref-coerced read) so that if the guard returns `false`, the original value remains intact for subsequent match arms. |
+| Mutating the scrutinee via interior mutability | Because the scrutinee is shared-borrowed while testing patterns and guards, mutating the scrutinee through an `&mut` reference inside a guard is forbidden by the borrow checker (enforced via MIR `FakeRead` statements).                                                                          |
+| Exhaustiveness exclusion                       | The exhaustiveness checker **ignores** guarded arms completely (even `x if true => ...`) because guards can evaluate to `false` at runtime. A `match` must be exhaustive using unguarded arms alone.                                                                                                |
+| Drop timing                                    | Moves out of the scrutinee happen **only after** the guard evaluates to `true` and right before entering the arm body.                                                                                                                                                                              |
 
 ## 3. Subtle Footguns and Edge Cases
 

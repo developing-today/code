@@ -17,11 +17,11 @@ Unlike a `const` item (which is inlined at each use site without guaranteeing a 
 
 ## 2. Safety, `Sync`, and `static mut` Rules
 
-| Form | `Sync` Required? | Access Safety | Notes |
-| --- | --- | --- | --- |
-| `static X: T = ...;` | Yes (`[items.static.sync]`) | Safe | Use interior mutability (`Atomic*`, `Mutex`, `OnceLock`) for safe shared mutation. |
-| `static mut X: T = ...;` | No (`[items.static.mut.sync]`) | `unsafe` required for reads and writes (`[items.static.mut.safety]`) | Prone to data races and aliasing UB; prefer `&raw mut` over `&mut` when FFI or low-level code requires it. |
-| `extern { static X: T; }` | Follows mutability rule | `safe`/`unsafe` qualifiers allowed only in `extern` blocks (`[items.static.safety-qualifiers]`) | Initializer must be omitted in `extern` blocks and provided for free statics (`[items.static.init-omission]`). |
+| Form                      | `Sync` Required?               | Access Safety                                                                                   | Notes                                                                                                          |
+| ------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `static X: T = ...;`      | Yes (`[items.static.sync]`)    | Safe                                                                                            | Use interior mutability (`Atomic*`, `Mutex`, `OnceLock`) for safe shared mutation.                             |
+| `static mut X: T = ...;`  | No (`[items.static.mut.sync]`) | `unsafe` required for reads and writes (`[items.static.mut.safety]`)                            | Prone to data races and aliasing UB; prefer `&raw mut` over `&mut` when FFI or low-level code requires it.     |
+| `extern { static X: T; }` | Follows mutability rule        | `safe`/`unsafe` qualifiers allowed only in `extern` blocks (`[items.static.safety-qualifiers]`) | Initializer must be omitted in `extern` blocks and provided for free statics (`[items.static.init-omission]`). |
 
 ## 3. When to Prefer `const` vs `static` (`[items.static.alternate]`)
 

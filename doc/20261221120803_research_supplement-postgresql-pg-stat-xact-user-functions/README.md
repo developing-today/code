@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track H (`H649-H651`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *PostgreSQL Documentation -- Section 27.2: The Cumulative Statistics System*, <https://www.postgresql.org/docs/current/monitoring-stats.html>
+- **Primary Source**: _PostgreSQL Documentation -- Section 27.2: The Cumulative Statistics System_, <https://www.postgresql.org/docs/current/monitoring-stats.html>
 
 ## 1. Purpose & Semantics
 
@@ -22,6 +22,7 @@ This makes it directly useful for inspecting live call counts and latency attrib
 - `self_time` (`double precision`): Elapsed time spent inside the function itself, excluding nested tracked calls (milliseconds).
 
 Collection is governed by the `track_functions` configuration parameter:
+
 - `none` (default): No function statistics are recorded (view returns zero rows).
 - `pl`: Tracks procedural-language functions (e.g., PL/pgSQL).
 - `all`: Tracks both procedural-language and SQL/C functions (note that simple SQL functions inlined by the planner are not counted as separate calls).

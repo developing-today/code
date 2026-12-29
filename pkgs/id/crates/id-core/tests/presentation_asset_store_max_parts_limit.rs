@@ -12,7 +12,11 @@ fn publish_accepts_max_parts_and_rejects_one_over() {
     let ok_parts: Vec<PartName> = (0..MAX_PARTS)
         .map(|i| PartName::new(&format!("p{i}")).expect("part"))
         .collect();
-    assert!(store.publish(AssetId::new("ok").expect("id"), ok_parts).is_ok());
+    assert!(
+        store
+            .publish(AssetId::new("ok").expect("id"), ok_parts)
+            .is_ok()
+    );
 
     let too_many: Vec<PartName> = (0..=MAX_PARTS)
         .map(|i| PartName::new(&format!("p{i}")).expect("part"))

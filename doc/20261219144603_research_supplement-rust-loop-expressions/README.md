@@ -6,6 +6,7 @@
 ## 1. Loop Forms and Labeled Blocks
 
 The Rust Reference defines four loop expression forms alongside labeled block expressions:
+
 - **Infinite loops (`loop`)**: Repeat indefinitely until exited via `break` (or control-flow divergence such as `return`).
 - **Predicate loops (`while`)**: Evaluate a boolean condition before each iteration.
 - **Predicate pattern loops (`while let`)**: Match a scrutinee against a pattern before each iteration.

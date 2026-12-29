@@ -16,6 +16,7 @@ The read-only system view **`pg_available_extension_versions`** enumerates the s
 ## 2. Schema Columns and Operational Semantics
 
 Key columns documented in PostgreSQL's `pg_available_extension_versions` reference:
+
 - `installed` (`bool`): `true` if that specific extension version is currently installed in the database.
 - `superuser` (`bool`): `true` if only superusers are allowed to install the extension (subject to the `trusted` flag).
 - `trusted` (`bool`): `true` if non-superusers holding appropriate database privileges may install the extension even when `superuser` is `true`.

@@ -1,4 +1,6 @@
 // Run through verify-live.sh after building the real guest and native reference.
+// Exercises ../roc-web-wasm/web/runtime.mjs with the wasm32 build of
+// ../flock-roc/web/main.roc; see ../roc-web-wasm/ABI.md for web_* ABI v1.
 const { chromium } = require("../../e2e/node_modules/@playwright/test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

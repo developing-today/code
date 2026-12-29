@@ -14,7 +14,7 @@ RFC 5231 defines the `relational` extension for the Sieve mail filtering languag
 RFC 5231 adds two match types to Sieve's `MATCH-TYPE` grammar:
 
 - **Operators (`relational-match`)**: `"gt"` (`>`), `"ge"` (`>=`), `"lt"` (`<`), `"le"` (`<=`), `"eq"` (`==`), `"ne"` (`!=`).
-- **`:value <relational-match>`**: Compares message-derived string values (left-hand side) against the test's key-list (right-hand side) using any comparator that supplies ordering (sort) information. When multiple values exist on either side, the test evaluates to true if *any* pair satisfies the relation.
+- **`:value <relational-match>`**: Compares message-derived string values (left-hand side) against the test's key-list (right-hand side) using any comparator that supplies ordering (sort) information. When multiple values exist on either side, the test evaluates to true if _any_ pair satisfies the relation.
 - **`:count <relational-match>`**: Counts the number of matching entities in the message and compares that non-negative integer against the test's key-list. It SHOULD be used with a numeric comparator such as `i;ascii-numeric`.
 
 ## 3. Entity Counting Semantics
@@ -31,5 +31,5 @@ RFC 5231 adds two match types to Sieve's `MATCH-TYPE` grammar:
 
 ## 5. References
 
-- Segmuller, W., & Leiba, B. (2008). *Sieve Email Filtering: Relational Extension* (RFC 5231). IETF. https://www.rfc-editor.org/info/rfc5231/
+- Segmuller, W., & Leiba, B. (2008). _Sieve Email Filtering: Relational Extension_ (RFC 5231). IETF. https://www.rfc-editor.org/info/rfc5231/
 - DOI: https://doi.org/10.17487/RFC5231

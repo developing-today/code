@@ -1,9 +1,11 @@
 app [program] {
     pf: platform "../../../examples/roc-stdio/platform.roc",
     game: "../game/main.roc",
+    lib: "../../../examples/roc-world/package.roc",
 }
 
 import game.Game
+import lib.RocText
 
 # Line-oriented native `roc-stdio` entrypoint for checkers.
 # Accepts algebraic moves (e.g. "a3b4", "d6c5", "b4d6"), "records", "reset", "quit".
@@ -25,7 +27,7 @@ init = |seed| {
 
 update : Model, Str -> Model
 update = |model, raw_line| {
-    line = trim_ascii(raw_line)
+    line = RocText.trim(raw_line)
     if line == "" {
         { game: model.game, reply: "OK turn=${model.game.turn} plies=${model.game.plies.to_str()} phase=${model.game.phase}" }
     } else if line == "quit" or line == "exit" {
@@ -51,24 +53,3 @@ update = |model, raw_line| {
 view : Model -> Str
 view = |model| model.reply
 
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}

@@ -28,16 +28,24 @@ fn plan_reimport_identical_inventories_is_noop() {
 #[test]
 fn plan_reimport_classifies_new_changed_and_missing() {
     let mut prev = Inventory::default();
-    prev.objects
-        .insert("p-keep".to_owned(), page_obj("p-keep", "2026-01-01T00:00:00Z"));
-    prev.objects
-        .insert("p-gone".to_owned(), page_obj("p-gone", "2026-01-01T00:00:00Z"));
+    prev.objects.insert(
+        "p-keep".to_owned(),
+        page_obj("p-keep", "2026-01-01T00:00:00Z"),
+    );
+    prev.objects.insert(
+        "p-gone".to_owned(),
+        page_obj("p-gone", "2026-01-01T00:00:00Z"),
+    );
 
     let mut curr = Inventory::default();
-    curr.objects
-        .insert("p-keep".to_owned(), page_obj("p-keep", "2026-02-01T00:00:00Z"));
-    curr.objects
-        .insert("p-new".to_owned(), page_obj("p-new", "2026-02-01T00:00:00Z"));
+    curr.objects.insert(
+        "p-keep".to_owned(),
+        page_obj("p-keep", "2026-02-01T00:00:00Z"),
+    );
+    curr.objects.insert(
+        "p-new".to_owned(),
+        page_obj("p-new", "2026-02-01T00:00:00Z"),
+    );
 
     let plan = plan_reimport(&prev, &curr).unwrap();
     assert!(!plan.is_noop());

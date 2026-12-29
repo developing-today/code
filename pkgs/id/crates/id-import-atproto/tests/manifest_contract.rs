@@ -70,7 +70,13 @@ fn manifest_diff_reports_added_updated_and_deleted_records() {
 
     let diff = prev.diff(&next);
     assert_eq!(diff.len(), 3);
-    assert!(diff.iter().any(|r| r.rkey == "upd" && r.cid == c_new && !r.deleted));
-    assert!(diff.iter().any(|r| r.rkey == "add" && r.cid == c_add && !r.deleted));
+    assert!(
+        diff.iter()
+            .any(|r| r.rkey == "upd" && r.cid == c_new && !r.deleted)
+    );
+    assert!(
+        diff.iter()
+            .any(|r| r.rkey == "add" && r.cid == c_add && !r.deleted)
+    );
     assert!(diff.iter().any(|r| r.rkey == "del" && r.deleted));
 }

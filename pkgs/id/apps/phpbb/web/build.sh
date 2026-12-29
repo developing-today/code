@@ -13,3 +13,5 @@ wasm-tools strip phpbb-web.wasm -o phpbb-web.wasm.s
 mv phpbb-web.wasm.s phpbb-web.wasm
 wasm-tools validate phpbb-web.wasm
 echo "Built phpbb-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget phpbb phpbb-web.wasm

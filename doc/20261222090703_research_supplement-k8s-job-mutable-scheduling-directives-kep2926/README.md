@@ -13,19 +13,20 @@ Historically, Kubernetes `batch/v1` `Job` objects treated `spec.template` as str
 ## 2. Allowed Mutations and Preconditions
 
 The API server validation allows mutating specific scheduling-related fields inside `job.spec.template` **only when both conditions hold**:
+
 1. `job.spec.suspend == true` (both before and during the update, or transitioning from `true` to `false` in the same update request).
 2. `job.status.startTime == nil` (the Job has never been unsuspended and started previously).
 
 ### Mutable `spec.template` Fields
 
-| Field Path | Purpose in Queueing / Batch Controllers |
-| --- | --- |
-| `spec.template.spec.nodeSelector` | Pin admitted Job Pods to a selected node pool, architecture, or accelerator flavor. |
-| `spec.template.spec.affinity.nodeAffinity` | Inject dynamic zone/region or capacity-flavor node affinity rules. |
-| `spec.template.spec.tolerations` | Add taints/tolerations required to land on dedicated or preemptible batch nodes. |
-| `spec.template.metadata.labels` | Attach admission metadata or topology labels (preserving Job controller selector labels). |
-| `spec.template.metadata.annotations` | Attach scheduler/autoscaler annotations (such as Cluster Autoscaler safe-to-evict hints). |
-| `spec.template.spec.schedulingGates` | Add or remove Pod scheduling gates prior to Job start (added alongside KEP-3521). |
+| Field Path                                 | Purpose in Queueing / Batch Controllers                                                   |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `spec.template.spec.nodeSelector`          | Pin admitted Job Pods to a selected node pool, architecture, or accelerator flavor.       |
+| `spec.template.spec.affinity.nodeAffinity` | Inject dynamic zone/region or capacity-flavor node affinity rules.                        |
+| `spec.template.spec.tolerations`           | Add taints/tolerations required to land on dedicated or preemptible batch nodes.          |
+| `spec.template.metadata.labels`            | Attach admission metadata or topology labels (preserving Job controller selector labels). |
+| `spec.template.metadata.annotations`       | Attach scheduler/autoscaler annotations (such as Cluster Autoscaler safe-to-evict hints). |
+| `spec.template.spec.schedulingGates`       | Add or remove Pod scheduling gates prior to Job start (added alongside KEP-3521).         |
 
 All other `spec.template.spec` fields (container images, resource requests/limits, command/args, volumes, serviceAccountName) remain **immutable**, and once `status.startTime` is set (even if the Job is later re-suspended), all scheduling directives become immutable again to prevent mixed-placement Pods within the same Job execution.
 

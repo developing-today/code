@@ -2,7 +2,7 @@
 
 - **Issue Tracking**: Refs #21513, Refs #18437, Refs #20785
 - **Track / Slot**: Track C (`C700-C702`)
-- **Primary Standard**: IETF RFC 6609 (May 2012), *Sieve Email Filtering: Include Extension*
+- **Primary Standard**: IETF RFC 6609 (May 2012), _Sieve Email Filtering: Include Extension_
 - **Related Standards**: RFC 5228 (Sieve Base), RFC 5229 (Sieve Variables), RFC 5804 (ManageSieve)
 - **Producer Mode**: Docs-only research supplement (`compiled_by_producer: false`)
 
@@ -21,12 +21,12 @@ Usage: include [LOCATION] [":once"] [":optional"] <value: string>
 LOCATION = ":personal" / ":global"
 ```
 
-| Parameter | Default | Normative Semantics (RFC 6609 Section 3.1) |
-| :--- | :--- | :--- |
-| `:personal` | Default | Resolves `<value>` in the current user's personal script storage (e.g., ManageSieve scripts). |
-| `:global` | Off | Resolves `<value>` in the site-wide administrator-managed script storage. |
-| `:once` | Off | Skips executing the target script if that exact `(location, name)` has already been included earlier in the current evaluation. |
-| `:optional` | Off | Silently ignores a missing target script instead of aborting with a runtime error. |
+| Parameter   | Default | Normative Semantics (RFC 6609 Section 3.1)                                                                                      |
+| :---------- | :------ | :------------------------------------------------------------------------------------------------------------------------------ |
+| `:personal` | Default | Resolves `<value>` in the current user's personal script storage (e.g., ManageSieve scripts).                                   |
+| `:global`   | Off     | Resolves `<value>` in the site-wide administrator-managed script storage.                                                       |
+| `:once`     | Off     | Skips executing the target script if that exact `(location, name)` has already been included earlier in the current evaluation. |
+| `:optional` | Off     | Silently ignores a missing target script instead of aborting with a runtime error.                                              |
 
 ### 2.2 `return` Control Command
 

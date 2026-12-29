@@ -317,7 +317,7 @@ export function notebookEditor(surface, {current, instantiate, replace, showDraf
       if (port) {
         const stem=name.replace(/[^\p{L}\p{N} _-]/gu,"-").replace(/^[ _-]+/u,"").trim() || "Notebook";
         const reply=await pick({action:"save",format,text,name:stem});
-        notice.textContent=reply.status==="ok" ? "File saved on this device." : "Save cancelled.";
+        notice.textContent=reply.status==="ok" ? "Export saved in app storage." : "Save cancelled.";
         return;
       }
       const link = node("a");

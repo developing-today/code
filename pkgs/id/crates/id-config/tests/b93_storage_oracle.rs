@@ -15,8 +15,14 @@ fn default_storage_resolves_redb_fsync_with_distinct_sync_participation() {
 
     assert_eq!(resolved.local_store.adapter, DEFAULT_STORE_ADAPTER);
     assert_eq!(resolved.local_store.durability, DEFAULT_DURABILITY);
-    assert_eq!(resolved.local_store.sync_participation, SyncParticipation::Full);
-    assert_eq!(resolved.event_log.sync_participation, SyncParticipation::None);
+    assert_eq!(
+        resolved.local_store.sync_participation,
+        SyncParticipation::Full
+    );
+    assert_eq!(
+        resolved.event_log.sync_participation,
+        SyncParticipation::None
+    );
     assert!(resolved.object_store.is_none());
 }
 

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import type { D1Binding, D1BoundStatement } from "../src/d1-bridge-store.ts";
-import { type BlobRef, D1BlobRefStore } from "../src/d1-blob-refs.ts";
+import { type BlobRef, D1BlobRefStore, rehomeBlobRefs } from "../src/d1-blob-refs.ts";
 
 function fakeD1Binding(opts: { onBatch?: (statementCount: number) => void; omitMeta?: boolean } = {}): D1Binding {
   const db = new DatabaseSync(":memory:");
@@ -144,4 +144,42 @@ test("listPage traverses all refs via keyset cursor and stats reports count and 
   );
   await assert.rejects(() => store.listPage({ limit: 0 }), /page limit/);
   await assert.rejects(() => store.listPage({ afterHash: "bad" }), /malformed pagination cursor/);
+});
+
+test("getBatch chunks IN queries, deduplicates hashes, validates upfront, and empty rehome skips D1 scan", async () => {
+  let prepareCalls = 0;
+  const base = fakeD1Binding();
+  const countingDb: D1Binding = {
+    prepare(query: string) {
+      prepareCalls++;
+      return base.prepare(query);
+    },
+    batch: base.batch.bind(base),
+  };
+  const store = new D1BlobRefStore(countingDb);
+  await store.ensureSchema();
+  await store.recordBatch([makeRef(1, 10), makeRef(2, 20), makeRef(3, 30), makeRef(4, 40)]);
+
+  prepareCalls = 0;
+  assert.equal((await store.getBatch([])).size, 0);
+  assert.equal(prepareCalls, 0);
+
+  await assert.rejects(() => store.getBatch([hashFor(1), "bad-hash"]), /malformed blob reference/);
+  assert.equal(prepareCalls, 0);
+
+  await assert.rejects(() => store.getBatch([hashFor(1)], 0), /batch chunk size/);
+  await assert.rejects(() => store.getBatch([hashFor(1)], 101), /batch chunk size/);
+
+  const found = await store.getBatch([hashFor(1), hashFor(2), hashFor(2), hashFor(99), hashFor(4)], 2);
+  assert.equal(prepareCalls, 2);
+  assert.equal(found.size, 3);
+  assert.equal(found.get(hashFor(1))?.size, 10);
+  assert.equal(found.get(hashFor(2))?.size, 20);
+  assert.equal(found.get(hashFor(4))?.size, 40);
+  assert.equal(found.has(hashFor(99)), false);
+
+  prepareCalls = 0;
+  const rehome = await rehomeBlobRefs([], store);
+  assert.deepEqual(rehome, { recorded: 0, present: 0 });
+  assert.equal(prepareCalls, 0);
 });

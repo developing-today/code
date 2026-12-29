@@ -22,11 +22,11 @@ This supplement documents the component stability, collection mechanism, and con
 
 All top-level configuration fields are optional and fall back to receiver defaults when omitted:
 
-| Setting | Default | Purpose |
-| --- | --- | --- |
-| `collection_interval` | `10s` | Interval between consecutive Windows Performance Counter scrapes. |
-| `initial_delay` | `1s` | Delay after receiver startup before the first scrape executes. |
-| `metrics` | `DefaultMetricsSettings` | Per-metric toggle map controlling which AD DS metrics are enabled or disabled. |
+| Setting               | Default                  | Purpose                                                                        |
+| --------------------- | ------------------------ | ------------------------------------------------------------------------------ |
+| `collection_interval` | `10s`                    | Interval between consecutive Windows Performance Counter scrapes.              |
+| `initial_delay`       | `1s`                     | Delay after receiver startup before the first scrape executes.                 |
+| `metrics`             | `DefaultMetricsSettings` | Per-metric toggle map controlling which AD DS metrics are enabled or disabled. |
 
 ## Operational Considerations
 

@@ -1,5 +1,9 @@
 //! Lifecycle stage ordering oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
+//!
+//! ABI boundary note: host-side Rust integration test exercising `MetaProtocolAdmission`,
+//! `AdmissionPipeline`, and `AdmissionGate` strictly above the Plaza guest ABI v1 boundary
+//! (`pkgs/id/examples/roc-world/ABI.md`, `platform.roc`); declares no FFI exports or Roc shims.
 
 #![allow(
     clippy::unwrap_used,

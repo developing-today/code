@@ -10,20 +10,20 @@ Introduced in PostgreSQL 12, `pg_stat_progress_cluster` reports live execution p
 
 ## 2. View Columns
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `pid` | `integer` | Process ID of the backend running the command. |
-| `datid` | `oid` | OID of the database to which the backend is connected. |
-| `datname` | `name` | Name of the database. |
-| `relid` | `oid` | OID of the table being rewritten. |
-| `command` | `text` | Command being executed: `'CLUSTER'` or `'VACUUM FULL'`. |
-| `phase` | `text` | Current processing phase of the rewrite. |
-| `cluster_index_relid` | `oid` | OID of the index used to order tuples (`CLUSTER` only; `0` for `VACUUM FULL`). |
-| `heap_tuples_scanned` | `bigint` | Number of heap tuples scanned so far. |
-| `heap_tuples_written` | `bigint` | Number of live heap tuples written into the new table file. |
-| `heap_blks_total` | `bigint` | Total number of heap blocks in the original table (when sequential scanning). |
-| `heap_blks_scanned` | `bigint` | Number of heap blocks scanned so far (during `seq scanning heap`). |
-| `index_rebuild_count` | `bigint` | Number of indexes rebuilt so far. |
+| Column                | Type      | Meaning                                                                        |
+| --------------------- | --------- | ------------------------------------------------------------------------------ |
+| `pid`                 | `integer` | Process ID of the backend running the command.                                 |
+| `datid`               | `oid`     | OID of the database to which the backend is connected.                         |
+| `datname`             | `name`    | Name of the database.                                                          |
+| `relid`               | `oid`     | OID of the table being rewritten.                                              |
+| `command`             | `text`    | Command being executed: `'CLUSTER'` or `'VACUUM FULL'`.                        |
+| `phase`               | `text`    | Current processing phase of the rewrite.                                       |
+| `cluster_index_relid` | `oid`     | OID of the index used to order tuples (`CLUSTER` only; `0` for `VACUUM FULL`). |
+| `heap_tuples_scanned` | `bigint`  | Number of heap tuples scanned so far.                                          |
+| `heap_tuples_written` | `bigint`  | Number of live heap tuples written into the new table file.                    |
+| `heap_blks_total`     | `bigint`  | Total number of heap blocks in the original table (when sequential scanning).  |
+| `heap_blks_scanned`   | `bigint`  | Number of heap blocks scanned so far (during `seq scanning heap`).             |
+| `index_rebuild_count` | `bigint`  | Number of indexes rebuilt so far.                                              |
 
 ## 3. Lifecycle Phases
 

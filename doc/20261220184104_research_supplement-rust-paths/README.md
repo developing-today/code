@@ -28,7 +28,7 @@ In Rust, a **path** is a sequence of one or more path segments separated by `::`
 - **`self`**: As a leading segment, resolves relative to the current module; as the final segment in a `use` tree (`use std::io::{self, Write};`), refers to the entity named by the preceding segment (module, enum, or trait).
 - **`super`**: Resolves relative to the parent module and may be repeated (`super::super::foo()`) to walk up ancestor modules.
 - **`Self`**: Refers to the implementing type or trait within `impl` blocks, traits, and type definitions, scoping similarly to a generic parameter.
-- **`$crate`**: Valid only inside `macro_rules!` transcribers as the first segment (without a leading `::`), expanding to the crate root where the macro was *defined* regardless of the call site's crate.
+- **`$crate`**: Valid only inside `macro_rules!` transcribers as the first segment (without a leading `::`), expanding to the crate root where the macro was _defined_ regardless of the call site's crate.
 
 ## 3. Canonical Paths
 

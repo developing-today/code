@@ -16,7 +16,10 @@ fn mode_choices_tracks_per_relation_modes_and_errors_on_unknown() {
     choices.choose("snapshots", ReadMode::Materialized);
 
     assert_eq!(choices.mode_for("items").unwrap(), ReadMode::Live);
-    assert_eq!(choices.mode_for("snapshots").unwrap(), ReadMode::Materialized);
+    assert_eq!(
+        choices.mode_for("snapshots").unwrap(),
+        ReadMode::Materialized
+    );
     assert!(choices.mode_for("unregistered").is_err());
 
     choices.choose("items", ReadMode::Materialized);

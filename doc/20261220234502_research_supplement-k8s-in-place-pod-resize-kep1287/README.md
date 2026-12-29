@@ -2,7 +2,7 @@
 
 - **Batch / Track / Cells**: `21513-b465` / Track F (Kubernetes & Container Orchestration) / `F616-F618`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes SIG Node / SIG Autoscaling, *KEP-1287: In-place Update of Pod Resources* (`InPlacePodVerticalScaling` feature gate; Alpha in v1.27, graduated to Beta and enabled by default in v1.33).
+- **Primary Source**: Kubernetes SIG Node / SIG Autoscaling, _KEP-1287: In-place Update of Pod Resources_ (`InPlacePodVerticalScaling` feature gate; Alpha in v1.27, graduated to Beta and enabled by default in v1.33).
   - KEP specification: <https://www.kubernetes.dev/resources/keps/1287/>
   - Enhancements tracking issue: <https://github.com/kubernetes/enhancements/issues/1287>
   - Kubernetes v1.33 Beta announcement: <https://kubernetes.io/blog/2025/05/16/kubernetes-v1-33-in-place-pod-resize-beta/>
@@ -12,6 +12,7 @@
 Traditionally, Kubernetes Pod container CPU and memory requests and limits were immutable after Pod creation, forcing vertical autoscalers (such as VPA) to evict and recreate Pods to change resource allocations. KEP-1287 makes `spec.containers[*].resources` mutable for CPU and memory (including sidecar containers) so running containers can be resized in place without disruption whenever the runtime and workload permit.
 
 Key API components:
+
 - **`resize` subresource**: Updates to desired container resources are submitted via the Pod `resize` subresource (e.g., `kubectl patch pod <name> --subresource resize ...`, supported in `kubectl` v1.32+), isolating RBAC permissions for vertical scaling from arbitrary Pod spec mutation.
 - **Desired vs. Actual resources**:
   - `spec.containers[*].resources` expresses **desired** CPU/memory requests and limits.

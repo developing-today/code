@@ -20,12 +20,12 @@ for `.cargo/config.toml` (and legacy `.cargo/config`) in the **current working
 directory** and walks upward through every parent directory up to the
 filesystem root, followed by `$CARGO_HOME/config.toml`:
 
-| Priority | Source | Behavior |
-| --- | --- | --- |
-| **1 (Highest)** | Command-line `--config` flags | Overrides both environment variables and TOML files |
-| **2** | `CARGO_*` environment variables | Takes precedence over all TOML configuration files |
-| **3** | Nearest `.cargo/config.toml` (CWD upward) | Closer directory configs override ancestor configs; arrays are typically merged/appended while scalar keys are overridden |
-| **4 (Lowest)** | `$CARGO_HOME/config.toml` | Machine-wide user defaults |
+| Priority        | Source                                    | Behavior                                                                                                                  |
+| --------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| **1 (Highest)** | Command-line `--config` flags             | Overrides both environment variables and TOML files                                                                       |
+| **2**           | `CARGO_*` environment variables           | Takes precedence over all TOML configuration files                                                                        |
+| **3**           | Nearest `.cargo/config.toml` (CWD upward) | Closer directory configs override ancestor configs; arrays are typically merged/appended while scalar keys are overridden |
+| **4 (Lowest)**  | `$CARGO_HOME/config.toml`                 | Machine-wide user defaults                                                                                                |
 
 ## 3. Environment Variable Naming Rules (`I104`)
 
@@ -45,7 +45,7 @@ variable `CARGO_FOO_BAR`:
 ## 4. Operational Pitfalls (`I105`)
 
 - **Invocation CWD Matters**: Because Cargo begins its config walk from the
-  *current working directory* (not necessarily the manifest path passed via
+  _current working directory_ (not necessarily the manifest path passed via
   `--manifest-path`), running `cargo --manifest-path repo/Cargo.toml` from a
   parent directory can miss `repo/.cargo/config.toml`.
 - **Keep Checked-In Config Portable**: Commit only workspace-universal

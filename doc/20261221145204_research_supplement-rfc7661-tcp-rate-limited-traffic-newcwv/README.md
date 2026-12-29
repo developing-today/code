@@ -29,5 +29,5 @@ NewCWV introduces the **`pipeACK`** variable -- measuring the largest volume of 
 
 ## 4. References
 
-- Fairhurst, G., Sathiaseelan, A., & Secchi, R. (2015). *Updating TCP to Support Rate-Limited Traffic* (RFC 7661). IETF. https://www.rfc-editor.org/info/rfc7661/
+- Fairhurst, G., Sathiaseelan, A., & Secchi, R. (2015). _Updating TCP to Support Rate-Limited Traffic_ (RFC 7661). IETF. https://www.rfc-editor.org/info/rfc7661/
 - DOI: https://doi.org/10.17487/RFC7661

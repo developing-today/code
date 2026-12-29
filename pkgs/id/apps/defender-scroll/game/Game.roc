@@ -1,8 +1,11 @@
+import lib.RocNum
+import lib.RocText
 import lib.Line
 import live.Seed
 import live.TickLoop
 import sim.SimSnapshot
 import graph.RunGraph
+import lib.RocList
 
 ## Defender Scroll (#26047): horizontally wrapping 64x10 planetary rescue
 ## shooter with live 32-col radar minimap, scrolling 32x10 viewport, Lander
@@ -106,18 +109,6 @@ max_bolts = 6
 max_step_batch : U64
 max_step_batch = 500
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a > b { a - b } else { b - a }
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bs| match Str.from_utf8(bs) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 draw_range : Seed.State, U64 -> { seed : Seed.State, value : U64 }
 draw_range = |st, bound| match Seed.bounded(st, bound) {
     Ok(res) => res
@@ -162,7 +153,7 @@ in_viewport = |px, wx| {
 generate_mountains : U64 -> List(U8)
 generate_mountains = |seed| {
     rng0 = Seed.split(Seed.from_u64(seed), 521)
-    res = List.fold(indices(world_w), { seed: rng0, hs: [] }, |acc, i| {
+    res = List.fold(RocList.indices(world_w), { seed: rng0, hs: [] }, |acc, i| {
         d = draw_range(acc.seed, 3)
         h = if i % 4 == 0 { 1 + d.value } else if d.value == 0 { 1 } else { 0 }
         { seed: d.seed, hs: List.append(acc.hs, h.to_u8_wrap()) }
@@ -202,7 +193,7 @@ spawn_wave_enemies : U64, U64, U64, Bool, Seed.State -> { seed : Seed.State, ene
 spawn_wave_enemies = |wave, px, next_eid0, shattered, rng0| {
     spec = wave_spec(wave)
     lander_kind = if shattered { 1 } else { 0 }
-    l_res = List.fold(indices(spec.landers), { seed: rng0, es: [], nid: next_eid0 }, |acc, _i| {
+    l_res = List.fold(RocList.indices(spec.landers), { seed: rng0, es: [], nid: next_eid0 }, |acc, _i| {
         xd = draw_range(acc.seed, world_w)
         # Keep initial spawns at least 8 cols away from player ship
         sx = if ring_dist(px, xd.value) < 8 { wrap_x(xd.value.to_i64_wrap() + 20) } else { xd.value }
@@ -213,14 +204,14 @@ spawn_wave_enemies = |wave, px, next_eid0, shattered, rng0| {
         e = { id: acc.nid, kind: lander_kind, x: sx, y: 1 + yd.value, dx: dir, dy: 0, carrying_h: 0, mine_cd: 0 }
         { seed: dir_d.seed, es: List.append(acc.es, e), nid: acc.nid + 1 }
     })
-    b_res = List.fold(indices(spec.bombers), l_res, |acc, _i| {
+    b_res = List.fold(RocList.indices(spec.bombers), l_res, |acc, _i| {
         xd = draw_range(acc.seed, world_w)
         sx = if ring_dist(px, xd.value) < 8 { wrap_x(xd.value.to_i64_wrap() + 24) } else { xd.value }
         yd = draw_range(xd.seed, 5)
         e = { id: acc.nid, kind: 2, x: sx, y: 2 + yd.value, dx: 1, dy: 1, carrying_h: 0, mine_cd: 8 }
         { seed: yd.seed, es: List.append(acc.es, e), nid: acc.nid + 1 }
     })
-    m_res = List.fold(indices(spec.mutants), b_res, |acc, _i| {
+    m_res = List.fold(RocList.indices(spec.mutants), b_res, |acc, _i| {
         xd = draw_range(acc.seed, world_w)
         sx = if ring_dist(px, xd.value) < 10 { wrap_x(xd.value.to_i64_wrap() + 28) } else { xd.value }
         e = { id: acc.nid, kind: 1, x: sx, y: 1, dx: -1, dy: 0, carrying_h: 0, mine_cd: 0 }
@@ -232,7 +223,7 @@ spawn_wave_enemies = |wave, px, next_eid0, shattered, rng0| {
 spawn_humanoids : U64 -> List(Humanoid)
 spawn_humanoids = |seed| {
     rng0 = Seed.split(Seed.from_u64(seed), 613)
-    res = List.fold(indices(8), { seed: rng0, hs: [] }, |acc, i| {
+    res = List.fold(RocList.indices(8), { seed: rng0, hs: [] }, |acc, i| {
         d = draw_range(acc.seed, 5)
         hx = (i * 8 + 1 + d.value) % world_w
         h = { id: i + 1, x: hx, y: world_h - 1, state: 0, carrier_id: 0, fall_start_y: world_h - 1 }
@@ -410,7 +401,7 @@ step_humanoids = |m| {
             }
         } else if h.state == 2 {
             # Falling humanoid: check mid-air catch first
-            can_catch = acc.carrying == 0 and ring_dist(m.px, h.x) <= 1 and abs_diff(m.py, h.y) <= 1
+            can_catch = acc.carrying == 0 and ring_dist(m.px, h.x) <= 1 and RocNum.abs_diff(m.py, h.y) <= 1
             if can_catch {
                 caught = { ..h, x: m.px, y: m.py, state: 3, carrier_id: 0 }
                 { hs: List.append(acc.hs, caught), carrying: h.id, pts: acc.pts + 250, rescues: acc.rescues, msg: "Caught humanoid mid-air (+250)! Descend to surface for +500!" }
@@ -616,7 +607,7 @@ tick_play = |m|
 
 advance_ticks : Model, U64 -> Model
 advance_ticks = |m, n|
-    List.fold(indices(n), m, |acc, _i| if acc.phase != "in_progress" or TickLoop.is_paused(acc.loop) { acc } else { tick_play(acc) })
+    List.fold(RocList.indices(n), m, |acc, _i| if acc.phase != "in_progress" or TickLoop.is_paused(acc.loop) { acc } else { tick_play(acc) })
 
 # --- player instant actions (fire, smart-bomb, hyperspace, pause/next_tick) -
 
@@ -672,7 +663,7 @@ do_hyperspace = |m|
         m
     } else {
         # Deterministic seeded safe jump (tries up to 16 candidates >= 6 cells from enemies)
-        picked = List.fold(indices(16), { seed: m.rng, x: wrap_x(m.px.to_i64_wrap() + 20), y: 3.U64, safe: Bool.False }, |acc, _i| {
+        picked = List.fold(RocList.indices(16), { seed: m.rng, x: wrap_x(m.px.to_i64_wrap() + 20), y: 3.U64, safe: Bool.False }, |acc, _i| {
             if acc.safe {
                 acc
             } else {
@@ -802,7 +793,7 @@ json_extract_str = |bs, key_quoted| {
                 if (List.get(bs, p2) ?? 0) != 34 {
                     ""
                 } else {
-                    bytes_to_str(read_until_quote(bs, p2 + 1, n, []))
+                    RocText.text_of(read_until_quote(bs, p2 + 1, n, []))
                 }
             }
         }
@@ -812,9 +803,12 @@ json_extract_str = |bs, key_quoted| {
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     cmd_bytes = trim_end(trim_start(Str.to_utf8(raw)))
-    cmd = bytes_to_str(cmd_bytes)
+    cmd = RocText.text_of(cmd_bytes)
     if cmd == "reset" {
-        init(m.seed)
+        start(m.seed, m.difficulty)
+    } else if cmd == "next" and m.phase == "won" {
+        fresh = start(m.seed, m.difficulty)
+        { ..fresh, score: m.score, kills: m.kills, rescues: m.rescues, notice: "Next sortie: clear 5 more waves, score carried over." }
     } else if m.phase != "in_progress" {
         m
     } else if cmd == "v" and m.loop.tick == 0 and !m.acted {
@@ -870,7 +864,7 @@ update = |m, _pid, raw| {
 wants : Model -> Str
 wants = |m|
     if m.phase != "in_progress" or TickLoop.is_paused(m.loop) {
-        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+        "{}"
     } else {
         "{\"v\":1,\"subscribe\":[\"time.tick:80\"],\"requests\":[]}"
     }
@@ -927,13 +921,19 @@ view = |m| {
     hyp = if m.hyper_cd == 0 { "READY" } else { "CD:${m.hyper_cd.to_str()}" }
     alive_h = living_humanoids(m.humanoids)
     hdr = "DEFENDER SCROLL  W${m.wave.to_str()}/${max_waves.to_str()}  SCORE ${m.score.to_str()}  LIVES ${m.lives.to_str()}  HUM ${alive_h.to_str()}  BOMB ${m.bombs.to_str()}  HYP ${hyp}"
-    radar = "[${Str.join_with(List.map(indices(view_w), |rc| radar_cell(m, rc)), "")}]"
+    radar = "[${Str.join_with(List.map(RocList.indices(view_w), |rc| radar_cell(m, rc)), "")}]"
     left = viewport_left(m.px)
-    rows = List.map(indices(world_h), |y|
-        "|${Str.join_with(List.map(indices(view_w), |c| viewport_cell(m, wrap_x(left.to_i64_wrap() + c.to_i64_wrap()), y)), "")}|",
+    rows = List.map(RocList.indices(world_h), |y|
+        "|${Str.join_with(List.map(RocList.indices(view_w), |c| viewport_cell(m, wrap_x(left.to_i64_wrap() + c.to_i64_wrap()), y)), "")}|",
     )
-    hint = "W/S alt  A/D thrust  X laser  Z bomb  F hyper  P pause"
-    Str.join_with(List.concat([hdr, radar], List.concat(rows, [m.notice, hint])), "\n")
+    hint = "[^ up] [v down] [< left] [> right] [FIRE fire] [BOMB bomb] [HYPER hyper] [Pause pause] [Reset reset]"
+    danger =
+        if m.phase != "in_progress" { "" }
+        else if List.any(m.humanoids, |h| h.state == 1) { "DANGER: humanoid being abducted - shoot the Lander, catch the fall!" }
+        else if m.lives == 1 { "DANGER: last ship!" }
+        else if alive_h == 1 { "DANGER: one humanoid left!" }
+        else { "" }
+    Str.join_with(List.concat([hdr, radar], List.concat(rows, [m.notice, danger, hint])), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -1126,7 +1126,7 @@ sign_df2 : Str -> Str
 sign_df2 = |body| {
     bs = Str.to_utf8(body)
     chk = SimSnapshot.hex_u64(SimSnapshot.fnv1a64(bs))
-    "${bytes_to_str(bs)}|${chk}"
+    "${RocText.text_of(bs)}|${chk}"
 }
 
 snapshot : Model -> Str
@@ -1407,7 +1407,7 @@ restore = |raw| {
         body_b = List.sublist(bytes, { start: 0, len: sep_idx })
         if (List.get(bytes, sep_idx) ?? 0) != 124
             or !is_lower_hex(chk_b)
-            or SimSnapshot.hex_u64(SimSnapshot.fnv1a64(body_b)) != bytes_to_str(chk_b)
+            or SimSnapshot.hex_u64(SimSnapshot.fnv1a64(body_b)) != RocText.text_of(chk_b)
         {
             init(0)
         } else {
@@ -1676,7 +1676,7 @@ expect {
 # 29: 260+ non-tick inputs + ticks produce compact DF2 snapshot (< 600 B, << 2048 B) with 100% lossless restore & continuation
 expect {
     cmds = ["w", "s", "a", "d", "x"]
-    m1 = List.fold(indices(265), init(7), |st, i| {
+    m1 = List.fold(RocList.indices(265), init(7), |st, i| {
         k = List.get(cmds, i % 5) ?? "w"
         s1 = update(st, 1, k)
         if i % 40 == 39 { update(s1, 1, "tick") } else { s1 }
@@ -1692,3 +1692,9 @@ expect {
     and records(rest) == records(m1)
     and c1 == c2
 }
+
+expect Str.contains(view(init(0)), "[FIRE fire]")
+expect update(update(init(0), 1, "v"), 1, "reset").difficulty == update(init(0), 1, "v").difficulty
+
+## Lane RS union: danger line for last ship, absent at start.
+expect !Str.contains(view(init(0)), "DANGER") and Str.contains(view({ ..init(0), lives: 1 }), "last ship")

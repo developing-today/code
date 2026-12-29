@@ -24,7 +24,6 @@
 import type { QueueStore } from "./queue-store.ts";
 import type { QueueRecord, QueueRecordSource } from "./stamping.ts";
 import type { SessionRegistry } from "./sessions.ts";
-import { isObj } from "./queue-validate.ts";
 
 export class StoreQueueRecordSource implements QueueRecordSource {
   constructor(
@@ -35,35 +34,13 @@ export class StoreQueueRecordSource implements QueueRecordSource {
   async recordForSession(bindingId: string, sessionId: string): Promise<QueueRecord | null> {
     const session = await this.sessions.get(sessionId);
     if (session === null || session.bindingId !== bindingId) return null;
-    let best: {
-      id: number;
-      claimedAt: string | null;
-      notBefore: string | null;
-    } | null = null;
-    for (const task of await this.store.allTasks()) {
-      const progress = isObj(task.progress) ? task.progress : null;
-      if (progress === null || progress["session_id"] !== sessionId) continue;
-      if (
-        best === null ||
-        (task.claimed_at ?? "") > (best.claimedAt ?? "") ||
-        ((task.claimed_at ?? "") === (best.claimedAt ?? "") && task.id > best.id)
-      ) {
-        best = { id: task.id, claimedAt: task.claimed_at, notBefore: task.not_before };
-      }
-    }
+    const best = await this.store.latestSessionTask(sessionId);
     if (best === null) return null;
-    let workStartedAt: string | null = null;
-    for (const ev of await this.store.eventsForTask(best.id)) {
-      if (ev.kind !== "session_bound") continue;
-      if (isObj(ev.detail) && ev.detail["session_id"] === sessionId) {
-        workStartedAt = ev.created_at;
-      }
-    }
     return {
       queueId: `task-${best.id}`,
       scheduledStart: best.notBefore,
       pickedUpAt: best.claimedAt,
-      workStartedAt: workStartedAt ?? best.claimedAt,
+      workStartedAt: best.startedAt ?? best.claimedAt,
       laneStartIssues: [],
     };
   }

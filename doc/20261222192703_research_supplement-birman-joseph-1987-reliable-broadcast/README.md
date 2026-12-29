@@ -8,8 +8,8 @@
 
 This supplement captures the fault model and three ordered group-broadcast primitives introduced by Kenneth P. Birman and Thomas A. Joseph for the ISIS distributed system, grounded in:
 
-1. K. P. Birman and T. A. Joseph, *Reliable Communication in the Presence of Failures*, ACM Transactions on Computer Systems (TOCS), Vol. 5, No. 1, pp. 47-76, February 1987 (`https://www.cs.purdue.edu/homes/bb/cs542-15Spr/Birman-Reliable-Broadcast.pdf`, DBLP: `https://dblp.org/rec/journals/tocs/BirmanJ87`).
-2. K. P. Birman and T. A. Joseph, *On Communication Support for Fault Tolerant Process Groups*, IETF RFC 992, November 1986 (`https://www.rfc-editor.org/info/rfc992/`).
+1. K. P. Birman and T. A. Joseph, _Reliable Communication in the Presence of Failures_, ACM Transactions on Computer Systems (TOCS), Vol. 5, No. 1, pp. 47-76, February 1987 (`https://www.cs.purdue.edu/homes/bb/cs542-15Spr/Birman-Reliable-Broadcast.pdf`, DBLP: `https://dblp.org/rec/journals/tocs/BirmanJ87`).
+2. K. P. Birman and T. A. Joseph, _On Communication Support for Fault Tolerant Process Groups_, IETF RFC 992, November 1986 (`https://www.rfc-editor.org/info/rfc992/`).
 
 ## Fault Model and Design Premise
 
@@ -21,11 +21,11 @@ This supplement captures the fault model and three ordered group-broadcast primi
 
 Birman and Joseph formalize fault-tolerant process group communication via three primitives with progressively stronger ordering guarantees:
 
-| Primitive | Name | Ordering and Synchronization Semantics |
-| --- | --- | --- |
-| `CBCAST` | Causal Broadcast | `CBCAST(msg, clabel, dests)` delivers atomically with minimal latency, enforcing partial-order causal delivery: if broadcast `B` precedes `B'` (via transitive closure of same-process send order and causal dependency), `B` is delivered before `B'` at every overlapping destination. |
-| `ABCAST` | Atomic Broadcast | Provides total-order atomic delivery across overlapping destinations so all recipients observe `ABCAST` messages in the same global order. |
-| `GBCAST` | Group Broadcast | Synchronizes group membership changes (failures, recoveries, joins) and state checkpoints, totally ordering group view updates relative to both `ABCAST` and `CBCAST` deliveries. |
+| Primitive | Name             | Ordering and Synchronization Semantics                                                                                                                                                                                                                                                   |
+| --------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CBCAST`  | Causal Broadcast | `CBCAST(msg, clabel, dests)` delivers atomically with minimal latency, enforcing partial-order causal delivery: if broadcast `B` precedes `B'` (via transitive closure of same-process send order and causal dependency), `B` is delivered before `B'` at every overlapping destination. |
+| `ABCAST`  | Atomic Broadcast | Provides total-order atomic delivery across overlapping destinations so all recipients observe `ABCAST` messages in the same global order.                                                                                                                                               |
+| `GBCAST`  | Group Broadcast  | Synchronizes group membership changes (failures, recoveries, joins) and state checkpoints, totally ordering group view updates relative to both `ABCAST` and `CBCAST` deliveries.                                                                                                        |
 
 ## Practical Significance
 

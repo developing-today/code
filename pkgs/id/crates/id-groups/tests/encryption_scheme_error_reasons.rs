@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use id_core::rejection::Reason;
-use id_groups::encryption::history::HistoryError;
 use id_groups::encryption::SchemeError;
+use id_groups::encryption::history::HistoryError;
 
 #[test]
 fn scheme_error_reason_maps_every_variant_accurately() {

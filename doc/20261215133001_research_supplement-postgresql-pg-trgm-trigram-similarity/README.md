@@ -17,11 +17,11 @@ The `pg_trgm` extension decomposes strings into three-character alphanumeric seq
 
 Rather than computing similarity scores on every row via sequential scans, `pg_trgm` exposes boolean operators governed by session-level GUC thresholds:
 
-| Operator | Semantics | Governing GUC | Default |
-| --- | --- | --- | --- |
-| `%` | Whole-string trigram similarity | `pg_trgm.similarity_threshold` | `0.3` |
-| `<%` / `%>` | Word similarity (left-in-right / right-in-left) | `pg_trgm.word_similarity_threshold` | `0.6` |
-| `<<%` / `%>>` | Strict word similarity on word boundaries | `pg_trgm.strict_word_similarity_threshold` | `0.5` |
+| Operator      | Semantics                                       | Governing GUC                              | Default |
+| ------------- | ----------------------------------------------- | ------------------------------------------ | ------- |
+| `%`           | Whole-string trigram similarity                 | `pg_trgm.similarity_threshold`             | `0.3`   |
+| `<%` / `%>`   | Word similarity (left-in-right / right-in-left) | `pg_trgm.word_similarity_threshold`        | `0.6`   |
+| `<<%` / `%>>` | Strict word similarity on word boundaries       | `pg_trgm.strict_word_similarity_threshold` | `0.5`   |
 
 - The GUC `pg_trgm.similarity_threshold` supersedes the deprecated `set_limit()` and `show_limit()` helper functions.
 - Tuning thresholds per query or transaction (`SET LOCAL pg_trgm.similarity_threshold = ...`) lets callers trade recall against candidate fan-out without rebuilding indexes.

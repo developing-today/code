@@ -16,11 +16,7 @@ fn effects(items: &[&str]) -> BTreeSet<String> {
 }
 
 fn ensure(cond: bool, msg: &str) -> Result<(), String> {
-    if cond {
-        Ok(())
-    } else {
-        Err(msg.to_owned())
-    }
+    if cond { Ok(()) } else { Err(msg.to_owned()) }
 }
 
 fn ensure_eq<T: PartialEq + Debug>(left: &T, right: &T, label: &str) -> Result<(), String> {
@@ -137,7 +133,16 @@ fn three_level_split_conservation_and_grandparent_revocation() -> Result<(), Str
     )?;
 
     // Open one reservation on the grandchild before revoking the grandparent.
-    let quote = sample_quote("q-1", "exec:west", "acct:alice", &["kv.read"], 60, 40, 25, 4_000);
+    let quote = sample_quote(
+        "q-1",
+        "exec:west",
+        "acct:alice",
+        &["kv.read"],
+        60,
+        40,
+        25,
+        4_000,
+    );
     ledger
         .reserve("inv-1", "worker", &quote, now_ms)
         .map_err(|err| format!("reserve inv-1 failed: {err}"))?;
@@ -147,8 +152,16 @@ fn three_level_split_conservation_and_grandparent_revocation() -> Result<(), Str
         .map_err(|err| format!("revoke root failed: {err}"))?;
 
     // New reservation on grandchild must be refused due to ancestor revocation.
-    let next_quote =
-        sample_quote("q-2", "exec:west", "acct:alice", &["kv.read"], 10, 10, 5, 4_000);
+    let next_quote = sample_quote(
+        "q-2",
+        "exec:west",
+        "acct:alice",
+        &["kv.read"],
+        10,
+        10,
+        5,
+        4_000,
+    );
     let refused = ledger.reserve("inv-2", "worker", &next_quote, now_ms);
     ensure_eq(
         &refused,
@@ -208,7 +221,16 @@ fn malformed_quotes_and_trapped_vs_not_started_settlement() -> Result<(), String
         .map_err(|err| format!("issue g-main failed: {err}"))?;
 
     // Trap charge exceeding max_guest_units is malformed and leaves balance untouched.
-    let bad_trap = sample_quote("q-bad-trap", "exec:east", "acct:bob", &["kv.read"], 50, 20, 51, 8_000);
+    let bad_trap = sample_quote(
+        "q-bad-trap",
+        "exec:east",
+        "acct:bob",
+        &["kv.read"],
+        50,
+        20,
+        51,
+        8_000,
+    );
     ensure_eq(
         &ledger.reserve("inv-bad-trap", "g-main", &bad_trap, now_ms),
         &Err(BudgetRefusal::InvalidQuote),
@@ -233,7 +255,16 @@ fn malformed_quotes_and_trapped_vs_not_started_settlement() -> Result<(), String
     )?;
 
     // Trapped outcome bills trap_guest_charge (ignoring measured guest_units) plus host_units.
-    let trap_quote = sample_quote("q-trap", "exec:east", "acct:bob", &["kv.read"], 100, 50, 30, 8_000);
+    let trap_quote = sample_quote(
+        "q-trap",
+        "exec:east",
+        "acct:bob",
+        &["kv.read"],
+        100,
+        50,
+        30,
+        8_000,
+    );
     ledger
         .reserve("inv-trap", "g-main", &trap_quote, now_ms)
         .map_err(|err| format!("reserve inv-trap failed: {err}"))?;
@@ -248,12 +279,25 @@ fn malformed_quotes_and_trapped_vs_not_started_settlement() -> Result<(), String
             },
         )
         .map_err(|err| format!("settle inv-trap failed: {err}"))?;
-    ensure_eq(&trap_receipt.debited_guest, &30, "trapped guest debit uses trap charge")?;
+    ensure_eq(
+        &trap_receipt.debited_guest,
+        &30,
+        "trapped guest debit uses trap charge",
+    )?;
     ensure_eq(&trap_receipt.debited_host, &20, "trapped host debit")?;
     ensure_eq(&trap_receipt.released, &100, "trapped released remainder")?;
 
     // NotStarted releases 100% of the reservation and bills zero.
-    let idle_quote = sample_quote("q-idle", "exec:east", "acct:bob", &["kv.read"], 80, 20, 10, 8_000);
+    let idle_quote = sample_quote(
+        "q-idle",
+        "exec:east",
+        "acct:bob",
+        &["kv.read"],
+        80,
+        20,
+        10,
+        8_000,
+    );
     ledger
         .reserve("inv-idle", "g-main", &idle_quote, now_ms)
         .map_err(|err| format!("reserve inv-idle failed: {err}"))?;

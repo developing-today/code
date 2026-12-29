@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv case-slug-convert-web.wasm.opt case-slug-convert-web.wasm
 $WASM_TOOLS strip case-slug-convert-web.wasm -o case-slug-convert-web.wasm.stripped
 mv case-slug-convert-web.wasm.stripped case-slug-convert-web.wasm
 $WASM_TOOLS validate case-slug-convert-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget case-slug-convert case-slug-convert-web.wasm

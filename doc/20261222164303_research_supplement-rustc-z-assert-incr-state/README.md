@@ -4,7 +4,7 @@
 - **Track / Cells**: Track I (`I721-I723`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - The Rust Unstable Book, *Compiler flags: `assert-incr-state`*: <https://public-docs.ferrocene.dev/main//unstable-book/compiler-flags/assert-incr-state.html>
+  - The Rust Unstable Book, _Compiler flags: `assert-incr-state`_: <https://public-docs.ferrocene.dev/main//unstable-book/compiler-flags/assert-incr-state.html>
   - `rustc_session::config` Source Reference (`-Z assert-incr-state`): <https://doc.rust-lang.org/beta/nightly-rustc/src/rustc_session/config.rs.html>
 
 ## 1. Purpose and Stability Status

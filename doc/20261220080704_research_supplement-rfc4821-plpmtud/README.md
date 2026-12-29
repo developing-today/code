@@ -3,7 +3,7 @@
 - **Batch / Track**: `21513-b450` / Track B (`B598-B600`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - M. Mathis, J. Heffner, *Packetization Layer Path MTU Discovery*, RFC 4821 (Standards Track, March 2007), `https://www.rfc-editor.org/info/rfc4821/`
+  - M. Mathis, J. Heffner, _Packetization Layer Path MTU Discovery_, RFC 4821 (Standards Track, March 2007), `https://www.rfc-editor.org/info/rfc4821/`
   - Datagram extension context: RFC 8899 (DPLPMTUD), `https://www.rfc-editor.org/info/rfc8899/`
 
 ## 1. Motivation: Overcoming ICMP Black Holes
@@ -21,8 +21,9 @@ PLPMTUD searches for the largest deliverable packet size using three core state 
 - **`search_high`**: The greatest useful probe size (bounded by per-protocol and per-route upper limits).
 
 ### Probe Outcomes and Transitions
+
 - **Probe Success**: Probe is acknowledged; set `search_low = probe_size`, and if `probe_size > eff_pmtu`, raise `eff_pmtu = probe_size`.
-- **Probe Failure (Isolated Loss)**: When *only* the probe is lost (other packets succeed), treat it as a Path MTU ceiling rather than congestion -- do **not** trigger congestion-window reduction, and set `search_high = probe_size - 1`.
+- **Probe Failure (Isolated Loss)**: When _only_ the probe is lost (other packets succeed), treat it as a Path MTU ceiling rather than congestion -- do **not** trigger congestion-window reduction, and set `search_high = probe_size - 1`.
 - **Inconclusive**: When the probe is lost alongside other packets in the leading/trailing windows, treat as ordinary network loss rather than an MTU bound; if timeout-based failure occurs, RFC 4821 recommends waiting 5x the normal probe retry interval.
 - **Black-Hole Detection**: Detecting persistent loss at `eff_pmtu` triggers fallback to a smaller safe MTU and re-verification.
 

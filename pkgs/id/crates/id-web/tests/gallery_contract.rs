@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_web::gallery::{
     AuthorAnswer, CollectionsAnswer, RecordsAnswer, SEARCH_ORDER, gallery_routes,

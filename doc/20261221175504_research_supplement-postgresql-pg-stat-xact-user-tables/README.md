@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b501` (`offset-producer-seat`, Track H `H664-H666`)
 - **Primary Sources**:
-  - PostgreSQL Documentation, *Section 27.2: The Cumulative Statistics System (`pg_stat_xact_user_tables` / `pg_stat_xact_all_tables`)* ([postgresql.org](https://www.postgresql.org/docs/current/monitoring-stats.html)).
+  - PostgreSQL Documentation, _Section 27.2: The Cumulative Statistics System (`pg_stat_xact_user_tables` / `pg_stat_xact_all_tables`)_ ([postgresql.org](https://www.postgresql.org/docs/current/monitoring-stats.html)).
   - Community operational discussion on transaction-scoped counter visibility ([DBA Stack Exchange #350005](https://dba.stackexchange.com/questions/350005/postgres-pg-stat-xact-user-tables-are-values-exact-during-the-transaction)).
 
 ## 1. View Scope and Relationship to `pg_stat_user_tables`
@@ -29,5 +29,5 @@ As explicitly documented in PostgreSQL Section 27.2, **columns for live/dead tup
 
 ## 4. References
 
-1. *PostgreSQL Documentation -- Section 27.2: The Cumulative Statistics System*: https://www.postgresql.org/docs/current/monitoring-stats.html
-2. *DBA Stack Exchange -- `pg_stat_xact_user_tables` transaction-scoped behavior*: https://dba.stackexchange.com/questions/350005/postgres-pg-stat-xact-user-tables-are-values-exact-during-the-transaction
+1. _PostgreSQL Documentation -- Section 27.2: The Cumulative Statistics System_: https://www.postgresql.org/docs/current/monitoring-stats.html
+2. _DBA Stack Exchange -- `pg_stat_xact_user_tables` transaction-scoped behavior_: https://dba.stackexchange.com/questions/350005/postgres-pg-stat-xact-user-tables-are-values-exact-during-the-transaction

@@ -8,7 +8,7 @@
 
 This supplement documents the schema, handler indirection model, and SQL introspection boundary of the PostgreSQL `pg_am` system catalog, grounded in:
 
-- PostgreSQL Documentation, *System Catalog `pg_am`*: `https://www.postgresql.org/docs/current/catalog-pg-am.html`.
+- PostgreSQL Documentation, _System Catalog `pg_am`_: `https://www.postgresql.org/docs/current/catalog-pg-am.html`.
 
 ## Catalog Purpose
 
@@ -18,12 +18,12 @@ This supplement documents the schema, handler indirection model, and SQL introsp
 
 ## Schema (`pg_am` Columns)
 
-| Column | Type | Semantics |
-| --- | --- | --- |
-| `oid` | `oid` | Row identifier for the access method. |
-| `amname` | `name` | Human-readable name of the access method (e.g., `heap`, `btree`, `hash`, `gist`, `gin`, `brin`). |
+| Column      | Type                                 | Semantics                                                                                                               |
+| ----------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `oid`       | `oid`                                | Row identifier for the access method.                                                                                   |
+| `amname`    | `name`                               | Human-readable name of the access method (e.g., `heap`, `btree`, `hash`, `gist`, `gin`, `brin`).                        |
 | `amhandler` | `regproc` (references `pg_proc.oid`) | OID of the handler function responsible for returning the access method's C callback structure and capability metadata. |
-| `amtype` | `char` | Access method kind: `t` = table (including materialized views), `i` = index. |
+| `amtype`    | `char`                               | Access method kind: `t` = table (including materialized views), `i` = index.                                            |
 
 ## Capability Introspection Boundary
 

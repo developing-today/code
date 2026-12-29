@@ -30,7 +30,10 @@ fn accepts_in_scope_report_and_refuses_out_of_scope_or_future() {
     let mut log = ReportLog::new();
     let fact = log.file(signed.clone(), &scope, 10_500, None).unwrap();
     assert_eq!(log.len(), 1);
-    assert_eq!(log.get(&fact.id).unwrap().report().unwrap().reason, ReportReason::Spam);
+    assert_eq!(
+        log.get(&fact.id).unwrap().report().unwrap().reason,
+        ReportReason::Spam
+    );
 
     // Future-dated report beyond skew cap is refused.
     let future = SignedReport::sign(

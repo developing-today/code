@@ -2,7 +2,7 @@
 
 - **Issue Tracking**: Refs #21513, Refs #18437, Refs #20785
 - **Track / Slot**: Track F (`F697-F699`)
-- **Primary Standard**: Kubernetes Enhancement Proposal KEP-1790 (*Allow users to recover from volume expansion failure*), Feature Gate `RecoverVolumeExpansionFailure` (Alpha v1.23, Beta v1.32, GA v1.34)
+- **Primary Standard**: Kubernetes Enhancement Proposal KEP-1790 (_Allow users to recover from volume expansion failure_), Feature Gate `RecoverVolumeExpansionFailure` (Alpha v1.23, Beta v1.32, GA v1.34)
 - **Related Standards**: CSI `ControllerExpandVolume` / `NodeExpandVolume` RPCs, Kubernetes `PersistentVolumeClaim` API
 - **Producer Mode**: Docs-only research supplement (`compiled_by_producer: false`)
 
@@ -12,10 +12,10 @@ Before KEP-1790, `PersistentVolumeClaim.spec.resources.requests.storage` was mon
 
 ## 2. API Additions on `PersistentVolumeClaimStatus`
 
-| Field | Type | Semantics |
-| :--- | :--- | :--- |
-| `status.allocatedResources` | `ResourceList` | Tracks the last storage size **successfully allocated** by the CSI controller (`ControllerExpandVolume`) or in-tree resizer. |
-| `status.allocatedResourceStatuses` | `map[ResourceName]ClaimResourceStatus` | Per-resource fine-grained expansion state replacing coarse-only PVC conditions for retry control. |
+| Field                              | Type                                   | Semantics                                                                                                                    |
+| :--------------------------------- | :------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
+| `status.allocatedResources`        | `ResourceList`                         | Tracks the last storage size **successfully allocated** by the CSI controller (`ControllerExpandVolume`) or in-tree resizer. |
+| `status.allocatedResourceStatuses` | `map[ResourceName]ClaimResourceStatus` | Per-resource fine-grained expansion state replacing coarse-only PVC conditions for retry control.                            |
 
 ### 2.1 `ClaimResourceStatus` Values
 

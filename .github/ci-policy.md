@@ -1,8 +1,9 @@
-# CI policy — automatic CI runs nightly on main
+# CI policy — automatic CI runs nightly on main, with named exceptions
 
-Owner ruling, 2026-11-13: turn off all push and PR triggers and required
-checks that run CI except on main. This supersedes the fast-PR-tier rules
-from #1779/#7089 and the November 8 PR-only guard dispositions.
+Owner ruling, 2026-11-13: turn off push and PR triggers and required checks
+that run CI except on main, with the narrow exceptions recorded below.
+This supersedes the fast-PR-tier rules from #1779/#7089 and the November 8
+PR-only guard dispositions.
 
 ## Nightly main CI (owner ruling, 2026-11-16)
 
@@ -68,17 +69,52 @@ A red `host-eval` therefore means "fix work is filed and routed", never
 ## Trigger contract
 
 - Automatic CI runs on a nightly `schedule`, not on push (2026-11-16 ruling
-  above). The only push triggers left are deploys, and any push trigger is
-  still restricted to exactly `branches: [main]`.
+  above). Push triggers are restricted to main except for the two named
+  non-main cases below.
+- **Payment simulation (#32587, #32939, 2026-12-27).** The per-commit
+  requirement applies to payment branches and main. `id-payment-fuzz.yml`
+  runs on branch pushes touching the payments directory, the specific
+  wallet, consent, purchase, storage, release and ledger entry points,
+  their payment tests, or the simulation workflow and scripts. The agreement
+  checker pins these paths individually (#32970). Always test the qualifying
+  tip, merge commits and each payment revision. Skip a single-parent
+  intermediate revision only after its exact GitHub commit response proves
+  all changed paths, including prior names, unrelated (#32976). Keep any
+  revision with missing, incomplete or ambiguous evidence. Limit metadata
+  lookups to 256 calls or 90 seconds. The remaining revisions stay selected.
+  For #32972, group the selected SHAs in order, up to eight per job and
+  four concurrent jobs. Each revision has a separate checkout, test process,
+  timing gates, named step and report artifact. A failed step stays red while
+  its siblings finish. Reject an inconsistent or oversized push inventory
+  instead of truncating the list at the 2,048-commit event boundary.
+  Simulation has read-only access. Only a clean main
+  job can propose failure corpus PRs. No PR events, tag runs, cancellation,
+  auto-retries or automatic budget increases.
 - `pull_request`, `pull_request_target`, PR review/comment, and `merge_group`
-  triggers are forbidden except for the named app-roster guard below. PR-only
-  venues otherwise become manual-only, not new deployments on main.
+  triggers are forbidden except for the named app-roster and deploy check
+  guards below. PR-only venues otherwise become manual-only, not new
+  deployments on main.
 - **Narrow exception — `id-docs.yml` app-roster freshness (#22627, 2026-12-12).**
   Its `pull_request` trigger is path-limited to app manifests, the generated
   roster, its generator/tests, and the workflow itself. It runs the existing
   docs and roster freshness checks before merge; it does not deploy. The
   agreement checker and workflow tests enforce this exception's file and path
-  boundary. All other PR-derived triggers remain forbidden.
+  boundary. Other PR-derived triggers remain forbidden except the deploy check
+  below.
+- **Narrow exception — `deploy-flake-checks.yml` (#7322, #29500, 2026-12-23).**
+  Its `pull_request` trigger is limited to `pkgs/deploy/**`, `lib/default.nix`,
+  the `pm-aggregator` and `pm-projector` package definitions, and the workflow
+  itself. It runs the `basic: deploy flake checks` job for the two deploy-list checks. This restores
+  the missing suite signal without adding a required status check or a
+  merge-queue trigger; the agreement checker enforces the workflow and path
+  boundary.
+- **App-manifest validation decision (#27652, 2026-12-23):**
+  `app_manifest::tests` remains in the manual ID smoke check, not the id-docs
+  PR exception. It tests the `id-cli` parser rather than generated roster
+  freshness, so keep it in `.github/scripts/id-smoke-check.sh cli` and the
+  nightly/manual `id-check.yml`; do not add it to the `id-docs.yml`
+  `pull_request` paths or job. The #22627 exception remains limited to the
+  generator, roster and freshness checks.
 - Tag-push triggers are disabled, including `goreleaser` and `mcpx-release`.
   Their manual snapshot runs remain; automatic tag publication no longer runs.
 - Existing schedules, workflow_dispatch inputs, release-published collectors,
@@ -95,7 +131,7 @@ A red `host-eval` therefore means "fix work is filed and routed", never
   the diff is flake.lock alone. The branch push is its input mechanism,
   so its `push` trigger on `branches: [rebuild/**]` is sanctioned here
   and excepted by name in `check-ci-policy-agreement.sh`. It runs no
-  test CI, and no other non-main push trigger is sanctioned.
+  test CI, and is independent of the payment gate above.
 - **Conformance pass, 2026-12-01 (#17965).** The `pull_request` legs
   that had accumulated on eleven test/deploy workflows
   (atlas-search-python-tests, d1-gateway-deploy,
@@ -176,8 +212,9 @@ never a state that persists by default.
 | fleet-delivery            | main push, path gated; 30m fallback | yes    |
 
 Other former PR venues retain their existing main/manual/nightly venues;
-`deploy-flake-checks` remains manually runnable. Historical `basic:` job
-names are retained for compatibility but no longer mean required PR checks.
+`deploy-flake-checks` runs on its narrow PR paths and remains manually
+runnable. Historical `basic:` job names are retained for compatibility but
+do not make a check a required PR status.
 The legacy PR-only job conditions remain unreachable and may be cleaned up
 separately; this change does not silently enable their publication behavior.
 
@@ -189,7 +226,7 @@ separately. Preserve focused local tests, property/model-based invariants,
 manual workflow dispatch and existing main/nightly coverage. Historical
 PR-tier coverage promises are superseded, not represented as passing.
 
-Concurrency, schedules and main failure reporting are unchanged. Existing
+Concurrency, schedules (cataloged across all scheduled workflows in [`doc/fleet-schedule-registry.md`](../doc/fleet-schedule-registry.md), Surface 4), and main failure reporting are unchanged. Existing
 cache fallbacks remain performance optimizations, not correctness verdicts.
 The empty `.gitlab-ci.yml` defines no GitLab pipeline here; no cross-provider
 settings or other repositories were changed.
@@ -225,22 +262,24 @@ tag's commit to be the current `main` head and requires a completed
 judged by trigger class in `.github/scripts/release-gate.sh` (updated
 2026-11-16 under the nightly main CI ruling; verified at `65a4ce2`):
 
-- Unfiltered push workflows (currently none in `release-gate.sh`; formerly
-  `id`): the latest push-to-main run on the exact release SHA. An older
-  run never judges newer code (Codex P1 on PR #4636).
-- Path-filtered push workflows (`PATH_FILTERED_WORKFLOWS` is empty since
+- MCPX requires a successful push to main on the exact release SHA. Its
+  path filters include the dated ID Phase 12 exit audit used by the release
+  tool. Merge a fresh audit after the ID fixes so the candidate gets a
+  push run. If main advances, check the new head again. A manual dispatch
+  or an older green push cannot supply this evidence.
+- Workflows eligible for a path fallback (`PATH_FILTERED_WORKFLOWS` is empty since
   2026-11-16; formerly `mcpx`, `mcpx conformance`, `mcpx nix build`,
   `go modules build`, `identity build`, `map build`, `id bench`): an
   exact-SHA push run when one exists, else the latest push-to-main run —
   a commit outside their paths legitimately never triggered them.
-- Non-push workflows (`NON_PUSH_WORKFLOWS` — currently all ten watched
-  workflows: `nix ci`, `id`, `mcpx`, `mcpx conformance`, `mcpx nix build`,
+- Non-push workflows (`NON_PUSH_WORKFLOWS` — currently nine watched
+  workflows: `nix ci`, `id`, `mcpx conformance`, `mcpx nix build`,
   `go modules build`, `identity build`, `map build`, `id bench`,
   `pm-console nightly`): the latest completed run on main, of any event,
   whose head SHA is the release SHA or an ancestor of it (decision on
-  #1782, 2026-11-13, option (b) of issue note 6782949534). The two push
-  rules remain in `release-gate.sh` for any watched workflow that regains
-  a push trigger.
+  #1782, 2026-11-13, option (b) of issue note 6782949534). The MCPX test job
+  pins its checkout to the event commit so a queued push cannot validate
+  a later main revision.
 
 The script keeps its watched-workflow lists in sync with
 `main-broken.yml` and the workflow triggers explicitly; its

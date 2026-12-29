@@ -1,13 +1,6 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
-use id_core::json_unique::{
-    from_slice_without_duplicate_keys, parse_json_without_duplicate_keys,
-};
+use id_core::json_unique::{from_slice_without_duplicate_keys, parse_json_without_duplicate_keys};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]

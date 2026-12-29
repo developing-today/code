@@ -3,15 +3,16 @@
 use ed25519_dalek::SigningKey;
 use id_core::recovery_codes::{GeneratedRecoveryCodes, RECOVERY_SEED_LEN};
 use id_core::setup_statement::{
-    AdvisoryDay, CustodyVariant, GenesisArtefacts, GenesisIndex, GenesisRejection,
-    SECONDS_PER_DAY, SetupCheckFailure,
+    AdvisoryDay, CustodyVariant, GenesisArtefacts, GenesisIndex, GenesisRejection, SECONDS_PER_DAY,
+    SetupCheckFailure,
 };
 
 #[test]
 fn genesis_index_allows_idempotent_replay_and_refuses_second_genesis() {
     let key = SigningKey::from_bytes(&[71u8; 32]);
     let id = key.verifying_key().to_bytes();
-    let codes = GeneratedRecoveryCodes::from_entropy(&id, |slot| [slot.index() + 80; RECOVERY_SEED_LEN]);
+    let codes =
+        GeneratedRecoveryCodes::from_entropy(&id, |slot| [slot.index() + 80; RECOVERY_SEED_LEN]);
     let day1 = AdvisoryDay::from_published(SECONDS_PER_DAY * 20_007).unwrap();
     let day2 = AdvisoryDay::from_published(SECONDS_PER_DAY * 20_008).unwrap();
 
@@ -41,6 +42,8 @@ fn genesis_index_allows_idempotent_replay_and_refuses_second_genesis() {
     bad.signature[0] ^= 0xFF;
     assert_eq!(
         index.admit(&bad, &g1.recovery_set),
-        Err(GenesisRejection::Invalid(SetupCheckFailure::BadSetupSignature))
+        Err(GenesisRejection::Invalid(
+            SetupCheckFailure::BadSetupSignature
+        ))
     );
 }

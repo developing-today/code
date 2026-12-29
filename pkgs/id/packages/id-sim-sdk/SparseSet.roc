@@ -109,8 +109,8 @@ SparseSet(a) := { sparse : List(U64), keys : List(U64), items : List(a), capacit
         } else if size == 0 or from_key >= until_key {
             Ok({ rows: [], next: Err(End) })
         } else {
-            capacity = if max_rows < size { max_rows } else { size }
-            match collect_page(store, from_key, until_key, capacity, List.with_capacity(capacity)) {
+            page_rows = if max_rows < size { max_rows } else { size }
+            match collect_page(store, from_key, until_key, page_rows, List.with_capacity(page_rows)) {
                 Ok(page) => Ok(page)
                 Err(InvalidStore) => Err(InvalidStore)
             }

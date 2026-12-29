@@ -3,7 +3,7 @@
 - **Batch**: `21513-b475` (`offset-producer-seat`, Track A: `A631-A633`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - H. T. Kung and J. T. Robinson, "On Optimistic Methods for Concurrency Control," *ACM Transactions on Database Systems (TODS)*, Vol. 6, No. 2, pp. 213-226, June 1981: https://doi.org/10.1145/319566.319567
+  - H. T. Kung and J. T. Robinson, "On Optimistic Methods for Concurrency Control," _ACM Transactions on Database Systems (TODS)_, Vol. 6, No. 2, pp. 213-226, June 1981: https://doi.org/10.1145/319566.319567
   - Semantic Scholar record: https://www.semanticscholar.org/paper/On-optimistic-methods-for-concurrency-control-Kung-Robinson/b9b2e39c26f9870491bb770e4608fcd197d34edb
 
 ## Overview

@@ -12,6 +12,7 @@
 RFC 5596 (Standards Track, September 2009, G. Fairhurst) updates the connection-establishment procedures of [RFC 4340](https://datatracker.ietf.org/wg/dccp/documents/) to support near-simultaneous-open for Datagram Congestion Control Protocol (DCCP) endpoints separated by Network Address Translators (NATs) or stateful firewalls. Because DCCP is both datagram-based and connection-oriented, standard client-initiated passive-open handshakes fail when the server resides behind a middlebox that drops unsolicited inbound packets.
 
 RFC 5596 addresses NAT traversal scenarios including:
+
 1. A private client connecting to a public server.
 2. A public client connecting to a private server.
 3. Both endpoints behind middleboxes (NA before client DCCP A, NB before server DCCP B), using out-of-band signaling (for example, Session Description Protocol per RFC 4566) to coordinate endpoint addresses and timing.

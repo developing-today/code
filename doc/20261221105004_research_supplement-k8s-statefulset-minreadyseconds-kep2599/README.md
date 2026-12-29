@@ -4,7 +4,7 @@
 - **Batch**: `21513-b487` (`offset-producer-seat`)
 - **Base Commit**: `9b5080e80b27f93a350d08a10837bb9afd6c20c5`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes Documentation, *StatefulSets* ([kubernetes.io/docs/concepts/workloads/controllers/statefulset/](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/)), *StatefulSet v1 API Reference* ([kubernetes.io/docs/reference/kubernetes-api/apps/stateful-set-v1/](https://kubernetes.io/docs/reference/kubernetes-api/apps/stateful-set-v1/)), and Kubernetes Enhancements `#2599` (*Add `minReadySeconds` to StatefulSets*, [github.com/kubernetes/enhancements/issues/2599](https://github.com/kubernetes/enhancements/issues/2599))
+- **Primary Source**: Kubernetes Documentation, _StatefulSets_ ([kubernetes.io/docs/concepts/workloads/controllers/statefulset/](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/)), _StatefulSet v1 API Reference_ ([kubernetes.io/docs/reference/kubernetes-api/apps/stateful-set-v1/](https://kubernetes.io/docs/reference/kubernetes-api/apps/stateful-set-v1/)), and Kubernetes Enhancements `#2599` (_Add `minReadySeconds` to StatefulSets_, [github.com/kubernetes/enhancements/issues/2599](https://github.com/kubernetes/enhancements/issues/2599))
 
 ## 1. Motivation and Graduation Status
 
@@ -12,12 +12,12 @@ Prior to **KEP-2599** (which graduated to **Stable in Kubernetes v1.25**), `Depl
 
 ## 2. API Semantics and Status Fields
 
-| Field | Semantics in `StatefulSet` (`apps/v1`) |
-| --- | --- |
-| **`.spec.minReadySeconds`** | Optional integer (default **`0`**). Specifies the minimum number of seconds a newly created Pod must remain running and `Ready` **without any of its containers crashing** before it is considered **available**. |
-| **`.status.availableReplicas`** | Count of non-terminating Pods targeted by the `StatefulSet` that have been `Ready` for at least `minReadySeconds`. |
-| **`.status.readyReplicas`** | Count of Pods created for the `StatefulSet` with a `Ready` condition (regardless of whether `minReadySeconds` has elapsed). |
-| **Rollout progression (`RollingUpdate`)** | When `minReadySeconds > 0`, the StatefulSet controller waits until each updated Pod becomes **available** (not merely `Ready`) before advancing the rolling update to the next ordinal. |
+| Field                                     | Semantics in `StatefulSet` (`apps/v1`)                                                                                                                                                                            |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`.spec.minReadySeconds`**               | Optional integer (default **`0`**). Specifies the minimum number of seconds a newly created Pod must remain running and `Ready` **without any of its containers crashing** before it is considered **available**. |
+| **`.status.availableReplicas`**           | Count of non-terminating Pods targeted by the `StatefulSet` that have been `Ready` for at least `minReadySeconds`.                                                                                                |
+| **`.status.readyReplicas`**               | Count of Pods created for the `StatefulSet` with a `Ready` condition (regardless of whether `minReadySeconds` has elapsed).                                                                                       |
+| **Rollout progression (`RollingUpdate`)** | When `minReadySeconds > 0`, the StatefulSet controller waits until each updated Pod becomes **available** (not merely `Ready`) before advancing the rolling update to the next ordinal.                           |
 
 ## 3. Operational Practices for Stateful Rollouts
 

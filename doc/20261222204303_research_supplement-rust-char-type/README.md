@@ -8,6 +8,7 @@
 ## 1. Semantic Domain: Unicode Scalar Values
 
 In Rust, the primitive `char` type represents a single **Unicode scalar value** -- any Unicode code point that is not a UTF-16 surrogate code point. This distinction separates `char` from:
+
 - Raw bytes (`u8`), which carry no Unicode invariant.
 - UTF-16 code units (`u16`), which can represent unpaired surrogates (`0xD800..=0xDFFF`).
 - Extended grapheme clusters, which may consist of multiple scalar values (such as base characters plus combining marks or ZWJ sequences).
@@ -15,6 +16,7 @@ In Rust, the primitive `char` type represents a single **Unicode scalar value** 
 ## 2. Memory Representation and Validity Invariant
 
 Per the Rust Reference (`types/char.html`):
+
 - A value of type `char` is represented as a **32-bit unsigned word** (`4` bytes).
 - Valid bit patterns lie strictly in two disjoint ranges:
   - `0x0000` through `0xD7FF` (inclusive), or

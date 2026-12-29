@@ -1,4 +1,4 @@
-//! AccessPolicy oracle: writers() is sorted and deduplicated.
+//! `AccessPolicy` oracle: `writers()` is sorted and deduplicated.
 //!
 //! Refs #10192
 

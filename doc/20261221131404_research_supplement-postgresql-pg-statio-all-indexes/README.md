@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track H (`H652-H654`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *PostgreSQL Documentation -- Section 27.2: The Cumulative Statistics System*, <https://www.postgresql.org/docs/current/monitoring-stats.html>
+- **Primary Source**: _PostgreSQL Documentation -- Section 27.2: The Cumulative Statistics System_, <https://www.postgresql.org/docs/current/monitoring-stats.html>
 
 ## 1. Purpose & Companion Views
 
@@ -13,15 +13,15 @@
 
 ## 2. Columns & Interpretation
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `relid` | `oid` | OID of the parent table for this index |
-| `indexrelid` | `oid` | OID of the index |
-| `schemaname` | `name` | Name of the schema containing the index |
-| `relname` | `name` | Name of the parent table |
-| `indexrelname` | `name` | Name of the index |
+| Column          | Type     | Meaning                                                                                                      |
+| --------------- | -------- | ------------------------------------------------------------------------------------------------------------ |
+| `relid`         | `oid`    | OID of the parent table for this index                                                                       |
+| `indexrelid`    | `oid`    | OID of the index                                                                                             |
+| `schemaname`    | `name`   | Name of the schema containing the index                                                                      |
+| `relname`       | `name`   | Name of the parent table                                                                                     |
+| `indexrelname`  | `name`   | Name of the index                                                                                            |
 | `idx_blks_read` | `bigint` | Number of disk blocks read from this index (missed PostgreSQL `shared_buffers`; may still hit OS page cache) |
-| `idx_blks_hit` | `bigint` | Number of buffer hits in PostgreSQL `shared_buffers` for this index |
+| `idx_blks_hit`  | `bigint` | Number of buffer hits in PostgreSQL `shared_buffers` for this index                                          |
 
 ## 3. Diagnostic Patterns
 

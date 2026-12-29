@@ -1,3 +1,11 @@
+## Three-mode terminal presentation harness over Plaza ABI v1 `Screen` frames (`ABI.md`).
+##
+## `Alternate` transports `Screen.render_json` across `plaza_view` / `plaza_layout`
+## (and `web_view` / `web_layout` under `../roc-web-wasm/ABI.md`), while `Primary`
+## (`paint_primary`, `paint_primary_full`) and `Text` (`text_lines`, `diff_lines`,
+## `render_diff_lines`) derive pure ANSI or plain-text frame transitions from the
+## same `Screen` value (`Screen.roc`). Exposed by `platform.roc`,
+## `platform-pure.roc`, and `package.roc`.
 import Screen
 
 ## The three-mode terminal harness for Roc world programs (#14861).
@@ -23,6 +31,12 @@ import Screen
 ## Everything here is a pure function over `Screen` frames. The diff
 ## currency is `Screen.diff_cells`: the minimal set of cells a
 ## transition must write.
+##
+## ABI contract (`ABI.md`): `Term` is a pure Roc presentation module over
+## `Screen` frames (not a runtime capability provider). Programs return
+## UTF-8 text or `Screen` JSON across `plaza_view` / `plaza_layout`.
+## Exposed by `platform.roc`, `platform-pure.roc`, and `package.roc`;
+## omitted from `platform-no-caps.roc` (reduced negative-test fixture).
 Mode := [Alternate, Primary, Text].{
     is_eq : Mode, Mode -> Bool
     is_eq = |a, b| Str.inspect(a) == Str.inspect(b)
@@ -53,6 +67,21 @@ Mode := [Alternate, Primary, Text].{
         "primary" => { matched: Bool.True, mode: Primary }
         "text" => { matched: Bool.True, mode: Text }
         _ => { matched: Bool.False, mode: Alternate }
+    }
+
+    ## Whether this mode emits ANSI escape sequences.
+    uses_ansi : Mode -> Bool
+    uses_ansi = |mode| match mode {
+        Alternate => Bool.True
+        Primary => Bool.True
+        Text => Bool.False
+    }
+
+    ## Whether this mode is the escape-free plain text presenter.
+    is_text : Mode -> Bool
+    is_text = |mode| match mode {
+        Text => Bool.True
+        _ => Bool.False
     }
 
     ## Whether this presentation mode emits ANSI escape sequences.
@@ -149,6 +178,14 @@ Term := {}.{
     diff_lines : List(Str), Screen -> List({ row : U64, text : Str })
     diff_lines = |prev_lines, next| diff_walk(prev_lines, text_lines(next), 0, [])
 
+    ## Count of rows that changed between `prev_lines` and `next`.
+    diff_line_count : List(Str), Screen -> U64
+    diff_line_count = |prev_lines, next| List.len(diff_lines(prev_lines, next))
+
+    ## Whether `next` differs from `prev_lines` in text mode.
+    has_changes : List(Str), Screen -> Bool
+    has_changes = |prev_lines, next| !List.is_empty(diff_lines(prev_lines, next))
+
     ## Whether two frames produce zero cell diffs.
     is_frame_unchanged : Screen, Screen -> Bool
     is_frame_unchanged = |prev, next| List.is_empty(Screen.diff_cells(prev, next))
@@ -223,6 +260,20 @@ expect Term.paint_primary(Screen.new(3, 1), Screen.put_text(Screen.new(3, 1), 1,
 expect Term.paint_primary(Screen.put_text(Screen.new(3, 1), 0, 0, "abc", { fg: 0, bg: 0, bold: Bool.False }), Screen.new(3, 1)) == "\u(1b)[1;1H\u(1b)[K\u(1b)[0m"
 expect Term.paint_primary(Screen.new(2, 1), Screen.put_text(Screen.new(2, 1), 0, 0, "a", { fg: 196, bg: 0, bold: Bool.True })) == "\u(1b)[1;1H\u(1b)[0m\u(1b)[1m\u(1b)[38;5;196ma\u(1b)[0m"
 expect Term.paint_primary_full(Screen.put_text(Screen.new(2, 1), 0, 0, "a", { fg: 0, bg: 0, bold: Bool.False })) == "\u(1b)[2J\u(1b)[1;1H\u(1b)[0ma\u(1b)[0m"
+expect Mode.try_from_name("alternate").matched and Mode.try_from_name("alternate").mode == Alternate
+expect Mode.try_from_name("primary").matched and Mode.try_from_name("primary").mode == Primary
+expect Mode.try_from_name("text").matched and Mode.try_from_name("text").mode == Text
+expect !Mode.try_from_name("carrier-pigeon").matched and Mode.try_from_name("carrier-pigeon").mode == Alternate
+expect Mode.uses_ansi(Alternate) == Bool.True
+expect Mode.uses_ansi(Primary) == Bool.True
+expect Mode.uses_ansi(Text) == Bool.False
+expect Mode.is_text(Text) == Bool.True
+expect Mode.is_text(Primary) == Bool.False
+expect Term.diff_line_count([" hi", ""], Screen.put_text(Screen.new(4, 2), 1, 0, "hi", { fg: 0, bg: 0, bold: Bool.False })) == 0
+expect Term.has_changes([" hi", ""], Screen.put_text(Screen.new(4, 2), 1, 0, "hi", { fg: 0, bg: 0, bold: Bool.False })) == Bool.False
+expect Term.diff_line_count(["a", "b"], Screen.new(1, 1)) == 2
+expect Term.has_changes(["a", "b"], Screen.new(1, 1)) == Bool.True
+
 expect Mode.is_ansi(Alternate) and Mode.is_ansi(Primary) and !Mode.is_ansi(Text)
 expect Mode.uses_alt_screen(Alternate) and !Mode.uses_alt_screen(Primary) and !Mode.uses_alt_screen(Text)
 expect Mode.try_from_name("primary").matched and Mode.try_from_name("primary").mode == Primary

@@ -31,12 +31,12 @@ groups:
           summary: "High request latency on {{ $labels.job }}"
 ```
 
-| Clause | State Transition Controlled | Effect When Omitted |
-| --- | --- | --- |
-| **`for`** | Delays transition from **`pending`** to **`firing`** until the `expr` remains continuously active for the specified duration | Alert transitions straight to `firing` on the very first evaluation that returns a vector element |
-| **`keep_firing_for`** | Holds an already-**`firing`** alert active for the specified duration after the `expr` stops matching | Alert deactivates immediately on the first evaluation where `expr` returns empty |
-| **`labels`** | Attaches/overwrites routing labels (e.g., `severity`, `team`) used by Alertmanager grouping/routing | Inherits only the expression's output label set (plus any group-level `labels`) |
-| **`annotations`** | Attaches human-facing templated metadata (`summary`, `description`, `runbook_url`) | Not used for alert identity/deduplication; safe to template dynamic values like `{{ $value }}` |
+| Clause                | State Transition Controlled                                                                                                  | Effect When Omitted                                                                               |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| **`for`**             | Delays transition from **`pending`** to **`firing`** until the `expr` remains continuously active for the specified duration | Alert transitions straight to `firing` on the very first evaluation that returns a vector element |
+| **`keep_firing_for`** | Holds an already-**`firing`** alert active for the specified duration after the `expr` stops matching                        | Alert deactivates immediately on the first evaluation where `expr` returns empty                  |
+| **`labels`**          | Attaches/overwrites routing labels (e.g., `severity`, `team`) used by Alertmanager grouping/routing                          | Inherits only the expression's output label set (plus any group-level `labels`)                   |
+| **`annotations`**     | Attaches human-facing templated metadata (`summary`, `description`, `runbook_url`)                                           | Not used for alert identity/deduplication; safe to template dynamic values like `{{ $value }}`    |
 
 ## 3. Flapping Prevention & Label-Identity Pitfalls (`G89`)
 

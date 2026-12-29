@@ -23,6 +23,9 @@ pub fn build(b: *std.Build) void {
     // The guest module: an import-free wasm32-freestanding executable
     // with no entry point; the `plaza_*` exports in src/main.zig are
     // the whole surface, and linear memory is exported for the host.
+    // ABI reference: implements `../roc-world/ABI.md` (import-free Wasm32
+    // guest, exported linear `memory`, `plaza_abi_version() -> 1`) via
+    // `./src/main.zig` and `../zig-sdk/src/root.zig`.
     const guest_mod = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = wasm_target,

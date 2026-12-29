@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b446` / Track B (`B592-B594`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: J. Touch, A. Mankin, R. Bonica, *The TCP Authentication Option*, RFC 5925 (Proposed Standard, June 2010), `https://www.rfc-editor.org/info/rfc5925/` (text: `https://www.rfc-editor.org/rfc/rfc5925.txt`)
+- **Primary Source**: J. Touch, A. Mankin, R. Bonica, _The TCP Authentication Option_, RFC 5925 (Proposed Standard, June 2010), `https://www.rfc-editor.org/info/rfc5925/` (text: `https://www.rfc-editor.org/rfc/rfc5925.txt`)
 
 ## 1. Purpose and Wire Format
 

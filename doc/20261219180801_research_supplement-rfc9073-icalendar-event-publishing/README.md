@@ -9,7 +9,7 @@
 
 ## 1. Specification Summary
 
-**RFC 9073** (*Event Publishing Extensions to iCalendar*, Standards Track, August 2021) extends **iCalendar (RFC 5545)** to represent richer event-publishing metadata directly inside calendar objects. It builds on properties such as `NAME` (RFC 7986) and adds structured components and properties for locations, participants, resources, and machine-readable payloads.
+**RFC 9073** (_Event Publishing Extensions to iCalendar_, Standards Track, August 2021) extends **iCalendar (RFC 5545)** to represent richer event-publishing metadata directly inside calendar objects. It builds on properties such as `NAME` (RFC 7986) and adds structured components and properties for locations, participants, resources, and machine-readable payloads.
 
 ## 2. Key Components and Properties
 

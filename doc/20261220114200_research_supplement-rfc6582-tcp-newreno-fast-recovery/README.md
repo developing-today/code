@@ -14,7 +14,7 @@ NewReno (originally proposed by Janey Hoe and refined across RFC 2582, RFC 3782,
 
 ## 2. Partial ACKs, Full ACKs, and the RFC 6582 Exit Fix
 
-- **Partial ACK** (acknowledges new data, but *not* all data up to and including `recover`): The sender stays in Fast Recovery, immediately retransmits the first unacknowledged segment, deflates `cwnd` by the amount of newly acknowledged data (plus one `SMSS` if at least one `SMSS` was acknowledged), and resets the retransmit timer on the first partial ACK.
+- **Partial ACK** (acknowledges new data, but _not_ all data up to and including `recover`): The sender stays in Fast Recovery, immediately retransmits the first unacknowledged segment, deflates `cwnd` by the amount of newly acknowledged data (plus one `SMSS` if at least one `SMSS` was acknowledged), and resets the retransmit timer on the first partial ACK.
 - **Full ACK** (acknowledges all data up to and including `recover`): The sender exits Fast Recovery and sets `cwnd = min(ssthresh, max(FlightSize, SMSS) + SMSS)` (or `ssthresh`), correcting an RFC 3782 edge case where `FlightSize == 0` could collapse `cwnd` to `1 SMSS`.
 - **Burst Avoidance**: Implementations should guard against sending a sudden burst of new segments upon leaving Fast Recovery when the resulting `cwnd` opens widely.
 

@@ -207,7 +207,7 @@ async function inbox(page){
 }
 async function allow(page,key){
   await inbox(page)
-  await press(page,'Allow '+accounts[key].alias+' · '+actor(key).slice(-8))
+  await press(page,'Allow '+accounts[key].alias)
   await page.getByText('Allowed. Both people must choose Allow before exchanging mail.').waitFor()
 }
 async function absent(page){
@@ -296,7 +296,7 @@ async function accountSwitch(a,b){
   assert.equal(mailCount(),sent)
   await inbox(page)
   await page.getByText('No postcards waiting.').waitFor()
-  await page.getByText('Your address ends in '+actor('b').slice(-8)+'.').waitFor()
+  await page.getByText('Your mailbox').waitFor()
   await absent(page)
   assert.equal(a.cards.length,received)
   await close(page)

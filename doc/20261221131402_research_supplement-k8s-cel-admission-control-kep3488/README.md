@@ -3,7 +3,7 @@
 - **Track / Cells**: Track F (`F652-F654`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - *KEP-3488: CEL for Admission Control*, SIG API Machinery, <https://github.com/kubernetes/enhancements/blob/master/keps/sig-api-machinery/3488-cel-admission-control/README.md>
+  - _KEP-3488: CEL for Admission Control_, SIG API Machinery, <https://github.com/kubernetes/enhancements/blob/master/keps/sig-api-machinery/3488-cel-admission-control/README.md>
   - Tracking issue: <https://github.com/kubernetes/enhancements/issues/3488>
 - **API Group**: `admissionregistration.k8s.io` (`ValidatingAdmissionPolicy`, `ValidatingAdmissionPolicyBinding`)
 

@@ -15,14 +15,14 @@ Under RFC 3168 ("Classic ECN"), a TCP sender responds to an ECN Congestion Exper
 RFC 8511 defines **Alternative Backoff with ECN (ABE)** as a purely **sender-side** Experimental modification to TCP congestion avoidance that decouples the multiplicative decrease factor for ECN-signaled congestion (`beta_{ecn}`) from the factor for inferred packet loss (`beta_{loss}`):
 
 | Congestion Control Algorithm | Standard `beta_{loss}` | Recommended ABE `beta_{ecn}` |
-| --- | --- | --- |
-| TCP NewReno | `0.5` | `0.7` to `0.85` |
-| TCP CUBIC (RFC 8312) | `0.7` | `0.85` |
+| ---------------------------- | ---------------------- | ---------------------------- |
+| TCP NewReno                  | `0.5`                  | `0.7` to `0.85`              |
+| TCP CUBIC (RFC 8312)         | `0.7`                  | `0.85`                       |
 
 Key behavioral invariants:
 
 - **No Wire Changes**: ABE requires no changes to TCP headers, receiver behavior, or network routers, and has no IANA actions.
-- **Loss Path Unchanged**: ABE applies *only* when congestion is signaled via ECN-marked packets. Whenever packets are lost (including on non-ECN bottlenecks), the sender falls back to its standard `beta_{loss}` response, preventing congestion collapse.
+- **Loss Path Unchanged**: ABE applies _only_ when congestion is signaled via ECN-marked packets. Whenever packets are lost (including on non-ECN bottlenecks), the sender falls back to its standard `beta_{loss}` response, preventing congestion collapse.
 - **Floor Guidance**: Senders continue to observe RFC 3168 Section 6.1.2 guidance when `cwnd` is below `2 * SMSS`.
 
 ## 3. Deployment Experience and Safety Considerations

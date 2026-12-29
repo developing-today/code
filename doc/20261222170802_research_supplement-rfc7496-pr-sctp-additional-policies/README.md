@@ -4,7 +4,7 @@
 - **Track / Items**: Track B (`B724-B726`)
 - **Batch**: `21513-b545` (`code-producer-seat`)
 - **Primary Source**:
-  - M. Tuexen, R. Seggelmann, R. Stewart, S. Loreto (April 2015), *Additional Policies for the Partially Reliable Stream Control Transmission Protocol Extension*, IETF RFC 7496: https://www.rfc-editor.org/info/rfc7496/
+  - M. Tuexen, R. Seggelmann, R. Stewart, S. Loreto (April 2015), _Additional Policies for the Partially Reliable Stream Control Transmission Protocol Extension_, IETF RFC 7496: https://www.rfc-editor.org/info/rfc7496/
 
 ## 1. Relationship to RFC 3758 and Scope (B724)
 
@@ -16,12 +16,14 @@ The Partially Reliable SCTP (PR-SCTP) extension (`RFC 3758`) defines the wire-le
 ## 2. Sender-Side Abandonment Policies (B725)
 
 ### Limited Retransmissions Policy (Section 3.1)
+
 - **Parameter**: A maximum retransmission count `max_retrans` associated with a user message.
 - **Behavior**: The sender abandons the user message once the number of retransmissions of any of its `DATA` chunks would exceed `max_retrans`.
 - **Special Case (`max_retrans = 0`)**: Provides "send once, never retransmit" semantics useful for real-time telemetry, media frames, or WebRTC data channels configured with `maxRetransmits`.
 - **Contrast with Timed Reliability**: Unlike wall-clock lifetime timers, retransmission limits bound loss-recovery attempts deterministically independent of RTT fluctuations.
 
 ### Priority Policy (Section 3.2)
+
 - **Parameter**: A numeric priority value assigned to each user message (higher priority messages are preserved over lower priority messages).
 - **Behavior**: When the sender's send buffer becomes constrained and space is required for incoming or higher-priority messages, the sender abandons lower-priority user messages to free buffer capacity.
 - **Use Case**: Enables graceful load shedding under congestion without dropping high-priority control or state-sync messages on the same association.
@@ -40,9 +42,11 @@ The Partially Reliable SCTP (PR-SCTP) extension (`RFC 3758`) defines the wire-le
    - `SCTP_FUTURE_ASSOC` is permitted; specifying `SCTP_CURRENT_ASSOC` or `SCTP_ALL_ASSOC` returns an error because PR-SCTP capability is negotiated at association setup.
 
 ### Congestion Control and Security Invariant (Section 5)
+
 `RFC 7496` explicitly notes that abandoning messages under any PR-SCTP policy **does not** permit a sender to behave more aggressively toward network congestion than standard SCTP. Dropped or abandoned packets still reflect congestion signals and must not bypass congestion-window reduction or pacing rules.
 
 ## 4. Engineering Takeaways for Transport Specifications
+
 - **Explicit Policy Enum Validation**: Reject `SCTP_PR_SCTP_NONE` in status queries and validate association-scope flags (`SCTP_FUTURE_ASSOC` only for `SCTP_PR_SUPPORTED`) at API boundaries.
 - **Congestion Coupling**: Track abandoned `DATA` chunks separately from delivery retries so that `max_retrans = 0` or priority shedding never inflates `cwnd` or masks packet-loss signals.
 - **Observability**: Expose per-stream and per-association abandonment counters (`SCTP_PR_STREAM_STATUS` / `SCTP_PR_ASSOC_STATUS`) so applications can detect silent load shedding under buffer pressure.

@@ -57,6 +57,29 @@ pub enum Focus {
     Chat,
 }
 
+impl Focus {
+    /// Whether focus is currently inside a form field.
+    #[must_use]
+    pub const fn is_form_field(self) -> bool {
+        matches!(self, Self::FormField(_))
+    }
+
+    /// Zero-based index of the focused form field, if any.
+    #[must_use]
+    pub const fn form_field_index(self) -> Option<usize> {
+        match self {
+            Self::FormField(index) => Some(index),
+            _ => None,
+        }
+    }
+
+    /// Whether focus belongs to the document panel (either body or form field).
+    #[must_use]
+    pub const fn is_document_panel(self) -> bool {
+        matches!(self, Self::Document | Self::FormField(_))
+    }
+}
+
 /// What the user is typing, and where focus is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Prompt {
@@ -67,6 +90,20 @@ pub struct Prompt {
     /// A one-line status shown in the input line's title, such as a
     /// refused session or a reconnect in progress.
     pub status: Option<String>,
+}
+
+impl Prompt {
+    /// Whether the draft input buffer is currently empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    /// Whether a one-line status banner is currently set on the prompt.
+    #[must_use]
+    pub const fn has_status(&self) -> bool {
+        self.status.is_some()
+    }
 }
 
 /// The screen areas of one frame.
@@ -156,9 +193,20 @@ fn draft_suffix(value: &str, cells: u16) -> &str {
     &value[start..]
 }
 
+/// Minimum viewport width before switching to compact single-panel mode.
+pub const COMPACT_MIN_WIDTH: u16 = 56;
+/// Minimum viewport height before switching to compact single-panel mode.
+pub const COMPACT_MIN_HEIGHT: u16 = 12;
+
+/// Whether `area` is narrow or short enough to use compact single-panel mode.
+#[must_use]
+pub const fn is_compact_viewport(area: Rect) -> bool {
+    area.width < COMPACT_MIN_WIDTH || area.height < COMPACT_MIN_HEIGHT
+}
+
 fn focused_areas(area: Rect, focus: Focus) -> Areas {
     let mut panels = areas(area);
-    if area.width < 56 || area.height < 12 {
+    if is_compact_viewport(area) {
         let body = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(3));
         panels.selector = Rect::default();
         panels.document = Rect::default();
@@ -189,7 +237,10 @@ fn help(focus: Focus, width: u16) -> &'static str {
 /// another panel temporarily has focus.
 pub(crate) fn chat_dimensions(area: Rect) -> (u16, usize) {
     let chat = focused_areas(area, Focus::Chat).chat;
-    (chat.width.saturating_sub(2), usize::from(chat.height.saturating_sub(2)))
+    (
+        chat.width.saturating_sub(2),
+        usize::from(chat.height.saturating_sub(2)),
+    )
 }
 
 /// Wrap one projected line by cells, never through a grapheme. A glyph
@@ -244,7 +295,12 @@ fn chat_window(lines: &[String], cells: u16, height: usize, offset: usize) -> Ve
         }
     }
     let offset = offset.min(tail.len().saturating_sub(height));
-    tail.iter().skip(offset).take(height).rev().map(|text| Line::raw(*text)).collect()
+    tail.iter()
+        .skip(offset)
+        .take(height)
+        .rev()
+        .map(|text| Line::raw(*text))
+        .collect()
 }
 
 /// Draw the panels and the input line into `frame`, and place the
@@ -282,9 +338,12 @@ pub(crate) fn draw_with_chat_offset(
     let chat_rows = usize::from(areas.chat.height.saturating_sub(2));
     frame.render_widget(
         Paragraph::new(Text::from(chat_window(
-            &panels.chat, areas.chat.width.saturating_sub(2), chat_rows, chat_offset,
+            &panels.chat,
+            areas.chat.width.saturating_sub(2),
+            chat_rows,
+            chat_offset,
         )))
-            .block(block(CHAT_TITLE, prompt.focus == Focus::Chat)),
+        .block(block(CHAT_TITLE, prompt.focus == Focus::Chat)),
         areas.chat,
     );
 
@@ -311,5 +370,51 @@ pub(crate) fn draw_with_chat_offset(
             inside.x.saturating_add(width).min(inside.right() - 1),
             inside.y,
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focus_and_prompt_helpers_classify_state() {
+        assert!(!Focus::Chat.is_form_field());
+        assert_eq!(Focus::Chat.form_field_index(), None);
+        assert!(Focus::Document.is_document_panel());
+        assert!(Focus::FormField(2).is_form_field());
+        assert_eq!(Focus::FormField(2).form_field_index(), Some(2));
+        assert!(Focus::FormField(2).is_document_panel());
+
+        let prompt = Prompt::default();
+        assert!(prompt.is_empty());
+        assert!(!prompt.has_status());
+    }
+
+    #[test]
+    fn compact_viewport_collapses_unfocused_panels() {
+        let wide = Rect::new(0, 0, 80, 24);
+        assert!(!is_compact_viewport(wide));
+        let wide_areas = focused_areas(wide, Focus::Chat);
+        assert!(wide_areas.selector.width > 0);
+        assert!(wide_areas.document.width > 0);
+        assert!(wide_areas.chat.width > 0);
+
+        let compact = Rect::new(0, 0, 40, 10);
+        assert!(is_compact_viewport(compact));
+        let compact_areas = focused_areas(compact, Focus::Document);
+        assert_eq!(compact_areas.selector, Rect::default());
+        assert_eq!(compact_areas.chat, Rect::default());
+        assert_eq!(compact_areas.document.width, 40);
+        assert_eq!(compact_areas.document.height, 7);
+    }
+
+    #[test]
+    fn wrap_chat_line_and_draft_suffix_respect_cell_widths() {
+        assert!(wrap_chat_line("hello", 0).is_empty());
+        assert_eq!(wrap_chat_line("hello", 10), vec!["hello"]);
+        assert_eq!(wrap_chat_line("abcdef", 2), vec!["ab", "cd", "ef"]);
+        assert_eq!(draft_suffix("abcdef", 3), "def");
+        assert_eq!(draft_suffix("hi", 5), "hi");
     }
 }

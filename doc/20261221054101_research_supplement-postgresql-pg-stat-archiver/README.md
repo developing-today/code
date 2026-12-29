@@ -3,7 +3,7 @@
 - **Batch**: `21513-b477` (`offset-producer-seat`, Track H: `H631-H633`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - PostgreSQL Documentation, *The Cumulative Statistics System* (`pg_stat_archiver`): https://www.postgresql.org/docs/current/monitoring-stats.html
+  - PostgreSQL Documentation, _The Cumulative Statistics System_ (`pg_stat_archiver`): https://www.postgresql.org/docs/current/monitoring-stats.html
   - pgPedia `pg_stat_archiver` reference: https://pgpedia.info/p/pg_stat_archiver.html
 
 ## Overview

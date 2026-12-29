@@ -1,10 +1,10 @@
-# Research Supplement: Maurice Herlihy (1991) -- *Wait-Free Synchronization*
+# Research Supplement: Maurice Herlihy (1991) -- _Wait-Free Synchronization_
 
 - **Track / Slice**: Track A (A646-A648)
 - **Batch**: `21513-b486` (`code-producer-seat`)
 - **Base Commit**: `f1977ef7309efbfa260c06e9e9e374df3dbc81aa`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Maurice Herlihy, *Wait-Free Synchronization*, ACM Transactions on Programming Languages and Systems (TOPLAS), Vol. 13, No. 1, pp. 124-149, January 1991, DOI `10.1145/114005.102808` ([Semantic Scholar](https://www.semanticscholar.org/paper/Wait-free-synchronization-Herlihy/d907dfd33609905981a34e217f29a48fee3f7145); [ResearchGate PDF](https://www.researchgate.net/publication/2648040_Wait-Free_Synchronization))
+- **Primary Source**: Maurice Herlihy, _Wait-Free Synchronization_, ACM Transactions on Programming Languages and Systems (TOPLAS), Vol. 13, No. 1, pp. 124-149, January 1991, DOI `10.1145/114005.102808` ([Semantic Scholar](https://www.semanticscholar.org/paper/Wait-free-synchronization-Herlihy/d907dfd33609905981a34e217f29a48fee3f7145); [ResearchGate PDF](https://www.researchgate.net/publication/2648040_Wait-Free_Synchronization))
 
 ## 1. Wait-Free Progress and Fault Tolerance
 
@@ -14,7 +14,7 @@ Unlike lock-based synchronization (which suffers from deadlock, priority inversi
 
 ## 2. Consensus Numbers and the Synchronization Hierarchy
 
-Herlihy introduces a reduction technique to answer the fundamental question: *"Given two concurrent objects `X` and `Y`, does there exist a wait-free implementation of `X` from `Y`?"*
+Herlihy introduces a reduction technique to answer the fundamental question: _"Given two concurrent objects `X` and `Y`, does there exist a wait-free implementation of `X` from `Y`?"_
 
 1. **Consensus protocol requirements**: A wait-free consensus protocol must satisfy:
    - **Consistency (Agreement)**: distinct processes never decide on distinct values.

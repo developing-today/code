@@ -3,9 +3,9 @@
 - **Batch**: `21513-b472` (`code-producer-seat`, Track I, cells `I625-I627`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - The Rust Unstable Book, *`dump_mir_dir`* (`https://doc.rust-lang.org/beta/unstable-book/compiler-flags/dump-mir-dir.html`)
+  - The Rust Unstable Book, _`dump_mir_dir`_ (`https://doc.rust-lang.org/beta/unstable-book/compiler-flags/dump-mir-dir.html`)
   - Nightly `rustc_session` Source (`options.rs`), `dump_mir_dir` option definition (`https://doc.rust-lang.org/beta/nightly-rustc/src/rustc_session/options.rs.html`)
-- **Supporting Reference**: The Rust Unstable Book, *`dump_mir`* (`https://doc.rust-lang.org/beta/unstable-book/compiler-flags/dump-mir.html`)
+- **Supporting Reference**: The Rust Unstable Book, _`dump_mir`_ (`https://doc.rust-lang.org/beta/unstable-book/compiler-flags/dump-mir.html`)
 
 ## 1. Overview and Stability Status
 
@@ -26,5 +26,6 @@ When diagnosing MIR lowering, borrow-checker input, or MIR optimization passes (
 ## 3. Relevance to Compiler Tooling and Build Specs
 
 For Rust toolchain automation and diagnostic harnesses (`developing-today/code`):
+
 - Always pair `-Z dump-mir=<filter>` with an explicit `-Z dump-mir-dir=<isolated_dir>` so diagnostic runs never leave untracked `mir_dump/` directories inside the source tree.
 - Treat `-Z dump-mir-dir` as an untracked nightly-only flag: gate invocations behind nightly toolchain detection rather than assuming stable `rustc` support.

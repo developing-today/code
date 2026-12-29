@@ -10,6 +10,7 @@
 RFC 5232 defines the `imap4flags` extension for the Sieve mail filtering language (RFC 5228), enabling delivery-time scripts to assign both IMAP system flags (such as `\Seen`, `\Flagged`, `\Deleted`) and custom IMAP keywords to messages delivered via `keep` or `fileinto`.
 
 Conformant implementations MUST support:
+
 - Actions: `setflag`, `addflag`, `removeflag`
 - Test: `hasflag`
 - Tagged argument: `:flags` on `keep` and `fileinto`
@@ -32,5 +33,5 @@ Conformant implementations MUST support:
 
 ## 4. References
 
-- Melnikov, A. (2008). *Sieve Email Filtering: Imap4flags Extension* (RFC 5232). IETF. https://www.rfc-editor.org/info/rfc5232/
+- Melnikov, A. (2008). _Sieve Email Filtering: Imap4flags Extension_ (RFC 5232). IETF. https://www.rfc-editor.org/info/rfc5232/
 - DOI: https://doi.org/10.17487/RFC5232

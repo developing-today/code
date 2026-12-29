@@ -15,20 +15,23 @@ Fine-grained Relationship-Based Access Control (ReBAC) systems modeled on Google
 ## 2. Architecture, Mechanics & Consistency Tiers
 
 ### 2.1 SpiceDB Consistency Modes & Latency Trade-Offs
+
 SpiceDB exposes four per-request consistency modes so callers only pay datastore round-trip latency when causal freshness demands it ([AuthZed Consistency Docs](https://authzed.com/docs/spicedb/concepts/consistency)):
 
-| Consistency Mode | Cache Usage | New Enemy Protection | Typical Use Case |
-| :--- | :--- | :--- | :--- |
-| `minimize_latency` (API default) | Aggressive (quantized snapshot) | Vulnerable within quantization window | High-volume read dashboards, public/low-risk views |
-| `at_least_as_fresh(ZedToken)` | Conditional (hits cache if `cache_rev >= token`) | **Protected** when token is stored with resource | Standard production reads & read-after-write flows |
-| `at_exact_snapshot(ZedToken)` | Deterministic historical snapshot | Point-in-time reproducible | Audits, compliance replays, debugging |
-| `fully_consistent` | Bypassed (direct datastore read) | Maximum freshness | Security-critical admin revocations, billing/root actions |
+| Consistency Mode                 | Cache Usage                                      | New Enemy Protection                             | Typical Use Case                                          |
+| :------------------------------- | :----------------------------------------------- | :----------------------------------------------- | :-------------------------------------------------------- |
+| `minimize_latency` (API default) | Aggressive (quantized snapshot)                  | Vulnerable within quantization window            | High-volume read dashboards, public/low-risk views        |
+| `at_least_as_fresh(ZedToken)`    | Conditional (hits cache if `cache_rev >= token`) | **Protected** when token is stored with resource | Standard production reads & read-after-write flows        |
+| `at_exact_snapshot(ZedToken)`    | Deterministic historical snapshot                | Point-in-time reproducible                       | Audits, compliance replays, debugging                     |
+| `fully_consistent`               | Bypassed (direct datastore read)                 | Maximum freshness                                | Security-critical admin revocations, billing/root actions |
 
 ### 2.2 Quantization Windows & `ZedToken` Lifecycle
+
 - **Revision quantization**: SpiceDB rounds `minimize_latency` read timestamps to discrete buckets controlled by `--datastore-revision-quantization-interval` (default 5 seconds). Grouping concurrent requests onto the same quantized revision dramatically raises L1 cache hit rates ([AuthZed Consistency Docs](https://authzed.com/docs/spicedb/concepts/consistency)).
 - **Storing `ZedToken` alongside domain state**: Every `WriteRelationships`, `DeleteRelationships`, `CheckPermission`, or `BulkCheckPermission` returns a `ZedToken` (recommended `varchar(1024)` if fixed-width). Applications persist the latest `ZedToken` on the protected resource row whenever the resource is created, edited, or has its permissions changed, and pass it back via `at_least_as_fresh` on subsequent checks — preventing the New Enemy Problem without forcing `fully_consistent` reads ([AuthZed Consistency Docs](https://authzed.com/docs/spicedb/concepts/consistency)).
 
 ### 2.3 Consistent-Hash gRPC Dispatch & Request Deduplication
+
 - **Subproblem decomposition**: A single `CheckPermission` call over a nested folder/team hierarchy decomposes into smaller recursive subqueries. Rather than evaluating every subquery locally (which fragments L1 caches across pods), SpiceDB uses a **consistent hash ring** (`hashringReplicationFactor` virtual nodes and `spread` clockwise replicas) over gRPC subconnections to route identical subqueries to the same cluster node ([AuthZed Consistent Hash Load Balancing](https://authzed.com/blog/consistent-hash-load-balancing-grpc)).
 - **Kubernetes discovery & deduplication**: On Kubernetes, SpiceDB discovers peers via `kuberesolver` (`--dispatch-upstream-addr=kubernetes:///spicedb.default:50053`, configured automatically by the SpiceDB Operator) rather than stale DNS ([AuthZed Performance Docs](https://authzed.com/docs/spicedb/ops/performance)). AuthZed reports that in-flight **request deduplication** on the dispatch cache can reduce total computed requests by up to **40%** under hot-key bursts ([How Caching Works in SpiceDB](https://authzed.com/blog/how-caching-works-in-spicedb)).
 - **Wide arrows & `Materialize`**: For graphs with wide fan-out ("wide arrows") or heavy `LookupResources`/`LookupSubjects` queries, tuning `--dispatch-chunk-size` (default `100`) reduces RPC overhead at the cost of memory, and dispatching subqueries to **Materialize** (AuthZed's precomputation service) shifts traversal cost off the read hot path ([AuthZed Performance Docs](https://authzed.com/docs/spicedb/ops/performance)).

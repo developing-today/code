@@ -1097,6 +1097,57 @@ impl IdentityStore {
         Ok(changed)
     }
 
+    /// Unlink an active identity only when it belongs to this account
+    /// and another active door remains. The check and update share one
+    /// transaction so concurrent requests cannot remove the last door.
+    pub fn unlink_for_account(
+        &self,
+        provider: &str,
+        subject: &str,
+        account_id: &str,
+        actor: &str,
+    ) -> Result<bool, String> {
+        let mut conn = self.conn.lock().map_err(|_| "identity lock poisoned")?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("identity unlink transaction failed: {e}"))?;
+        let owned_active: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM identities
+                 WHERE provider = ?1 AND subject = ?2 AND account_id = ?3 AND status = 'active')",
+                rusqlite::params![provider, subject, account_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("identity unlink ownership query failed: {e}"))?;
+        if !owned_active {
+            tx.commit()
+                .map_err(|e| format!("identity unlink commit failed: {e}"))?;
+            return Ok(false);
+        }
+        let active_count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM identities WHERE account_id = ?1 AND status = 'active'",
+                [account_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("identity unlink count query failed: {e}"))?;
+        if active_count <= 1 {
+            tx.commit()
+                .map_err(|e| format!("identity unlink commit failed: {e}"))?;
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE identities SET status = 'unlinked', unlinked_at = ?1
+             WHERE provider = ?2 AND subject = ?3 AND account_id = ?4 AND status = 'active'",
+            rusqlite::params![crate::registry::now_unix(), provider, subject, account_id],
+        )
+        .map_err(|e| format!("identity unlink failed: {e}"))?;
+        Self::record_event(&tx, "unlink", provider, subject, account_id, actor)?;
+        tx.commit()
+            .map_err(|e| format!("identity unlink commit failed: {e}"))?;
+        Ok(true)
+    }
+
     /// All identity rows (operator read / tests).
     pub fn list(&self) -> Result<Vec<IdentityRow>, String> {
         let conn = self.conn.lock().map_err(|_| "identity lock poisoned")?;

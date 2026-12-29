@@ -14,11 +14,11 @@
 
 ## 2. Schema Definition
 
-| Column | Type | Reference / Meaning |
-| --- | --- | --- |
-| `groname` | `name` | References `pg_authid.rolname`; name of the group role. |
-| `grosysid` | `oid` | References `pg_authid.oid`; object identifier of the group role. |
-| `grolist` | `oid[]` | References `pg_authid.oid`; array of member role OIDs in the group. |
+| Column     | Type    | Reference / Meaning                                                 |
+| ---------- | ------- | ------------------------------------------------------------------- |
+| `groname`  | `name`  | References `pg_authid.rolname`; name of the group role.             |
+| `grosysid` | `oid`   | References `pg_authid.oid`; object identifier of the group role.    |
+| `grolist`  | `oid[]` | References `pg_authid.oid`; array of member role OIDs in the group. |
 
 ## 3. Operational Caveats & Engineering Takeaways
 

@@ -1,3 +1,12 @@
+## Styled character-grid projection helper for Plaza ABI v1 worlds (`ABI.md`).
+##
+## `render_json` and `render_rows_json` emit the UTF-8 screen JSON document
+## returned by `plaza_view` and `plaza_layout`:
+## `{"kind":"screen","version":1,"width":<u64>,"height":<u64>,"rows":[...],"styles":[[...]]}`.
+##
+## Exposed by `platform.roc`, `platform-pure.roc`, `platform-no-caps.roc`,
+## and `package.roc`; mirrored for non-Roc guests in `../zig-sdk/src/screen.zig`
+## and `../rust-world/src/screen.rs`.
 import RocGrid
 Screen := {
     width : U64,

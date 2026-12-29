@@ -4,7 +4,7 @@
 - **Batch**: `21513-b488` (`code-producer-seat`)
 - **Base Commit**: `7e2bab0bca66e0c573155eb82582f36f86a46d5c`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *AWS Kinesis Data Firehose Receiver* ([README.md](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/awsfirehosereceiver/README.md))
+- **Primary Source**: OpenTelemetry Collector Contrib, _AWS Kinesis Data Firehose Receiver_ ([README.md](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/awsfirehosereceiver/README.md))
 
 ## 1. Component Role and Transport Constraints
 
@@ -17,11 +17,11 @@ The **AWS Kinesis Data Firehose Receiver** (`awsfirehose`, stability: `alpha` fo
 
 The `record_type` option is deprecated as an alias for **`encoding`**, and all legacy built-in encodings are deprecated in favor of explicit Collector encoding extensions:
 
-| Deprecated Built-In Encoding | Recommended Replacement Extension | Notes |
-| --- | --- | --- |
-| `cwmetrics` (default for metrics) | `awscloudwatchmetricstreams_encoding` with `format: json` | Decodes CloudWatch Metric Streams JSON payloads. |
-| `otlp_v1` | `awscloudwatchmetricstreams_encoding` with `format: opentelemetry1.0` | Decodes CloudWatch Metric Streams OTLP v1.0 payloads. |
-| `cwlogs` (default for logs) | `aws_logs_encoding` with `format: cloudwatch` | The receiver automatically detects and decompresses **gzip-compressed** Firehose log records before invoking the configured logs encoding extension. |
+| Deprecated Built-In Encoding      | Recommended Replacement Extension                                     | Notes                                                                                                                                                |
+| --------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cwmetrics` (default for metrics) | `awscloudwatchmetricstreams_encoding` with `format: json`             | Decodes CloudWatch Metric Streams JSON payloads.                                                                                                     |
+| `otlp_v1`                         | `awscloudwatchmetricstreams_encoding` with `format: opentelemetry1.0` | Decodes CloudWatch Metric Streams OTLP v1.0 payloads.                                                                                                |
+| `cwlogs` (default for logs)       | `aws_logs_encoding` with `format: cloudwatch`                         | The receiver automatically detects and decompresses **gzip-compressed** Firehose log records before invoking the configured logs encoding extension. |
 
 ## 3. Operational Takeaways
 

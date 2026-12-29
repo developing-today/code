@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b518` / Track A (`A688-A690`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: P. A. Bernstein, D. W. Shipman, and J. B. Rothnie Jr., "Concurrency Control in a System for Distributed Databases (SDD-1)", *ACM Transactions on Database Systems (TODS)*, Vol. 5, No. 1, March 1980, pp. 18-51, https://doi.org/10.1145/320128.320130
+- **Primary Source**: P. A. Bernstein, D. W. Shipman, and J. B. Rothnie Jr., "Concurrency Control in a System for Distributed Databases (SDD-1)", _ACM Transactions on Database Systems (TODS)_, Vol. 5, No. 1, March 1980, pp. 18-51, https://doi.org/10.1145/320128.320130
 
 ## 1. Core Architectural Idea
 

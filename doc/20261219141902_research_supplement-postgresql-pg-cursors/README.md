@@ -9,6 +9,7 @@
 ## 1. Cursor Sources and Lifetime
 
 `pg_cursors` is a read-only system view listing all cursors currently open in the active session regardless of how they were created:
+
 - SQL `DECLARE` statements (portal name equals cursor name; cursors are open immediately upon declaration, with no server-side `OPEN` command).
 - Frontend/backend extended query protocol `Bind` messages (portals).
 - Server Programming Interface (SPI) calls, including internal cursors created by procedural languages.

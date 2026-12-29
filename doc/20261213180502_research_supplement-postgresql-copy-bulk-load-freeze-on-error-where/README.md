@@ -12,21 +12,23 @@ This supplement synthesizes PostgreSQL `COPY` bulk data ingestion options, `FREE
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Server-Side File/Program vs. Client `STDIN`/`STDOUT` & `WHERE` Filtering
+
 - **Streaming Bulk Path**: `COPY FROM` appends rows directly into a table bypassing per-row SQL parsing and planning overhead; `COPY TO` streams a table or `(SELECT ...)` query result out in `text`, `csv`, or `binary` formats.
 - **Privilege Boundary**: Specifying a filesystem filename or `PROGRAM 'command'` runs under the PostgreSQL server OS user and requires superuser or `pg_read_server_files` / `pg_write_server_files` / `pg_execute_server_program` privileges; unprivileged application clients stream data over the wire protocol via `COPY ... FROM STDIN` / `TO STDOUT`.
 - **Inline `WHERE` Filtering**: `COPY FROM ... WHERE condition` evaluates a row predicate during load so unwanted input rows are skipped without staging them in a temporary table.
 
 ### 2.2 `FREEZE` Optimization & `ON_ERROR` Resilience
+
 - **`FREEZE`**: `COPY ... WITH (FREEZE true)` marks inserted tuples as already frozen (bypassing a subsequent full-table `VACUUM FREEZE` rewrite) when the target table was created or truncated in the **same subtransaction**.
 - **`ON_ERROR` & `REJECT_LIMIT`**: Historically, any malformed data-type conversion error aborted the entire `COPY FROM` transaction (`ON_ERROR stop`, default). Modern PostgreSQL adds `ON_ERROR ignore` (introduced in PostgreSQL 17, along with `LOG_VERBOSITY` and skipped-row progress reporting) and `REJECT_LIMIT maxerror` (bounding maximum tolerated bad rows before aborting) so bulk ETL loads can tolerate bounded dirty input without rolling back millions of valid rows.
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Post-load autovacuum storm rewriting freshly bulk-loaded tables | Running `COPY FROM` into a new/truncated table without `FREEZE` | Create or `TRUNCATE` the table in the same transaction and load with `COPY ... (FREEZE true)` followed by `ANALYZE` |
-| Full ETL batch rollback on a single malformed CSV row | Running `COPY FROM` with default `ON_ERROR stop` on unvalidated external feeds | Use `ON_ERROR ignore` paired with a strict `REJECT_LIMIT` and `LOG_VERBOSITY verbose` to quarantine bad rows safely |
-| Server-side path traversal or arbitrary command execution | Granting `pg_read_server_files` or `pg_execute_server_program` to application roles | Use client-streamed `COPY ... FROM STDIN` / `TO STDOUT` for application roles instead of server-side file paths |
+| Hazard                                                          | Root Cause                                                                          | Guardrail                                                                                                           |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Post-load autovacuum storm rewriting freshly bulk-loaded tables | Running `COPY FROM` into a new/truncated table without `FREEZE`                     | Create or `TRUNCATE` the table in the same transaction and load with `COPY ... (FREEZE true)` followed by `ANALYZE` |
+| Full ETL batch rollback on a single malformed CSV row           | Running `COPY FROM` with default `ON_ERROR stop` on unvalidated external feeds      | Use `ON_ERROR ignore` paired with a strict `REJECT_LIMIT` and `LOG_VERBOSITY verbose` to quarantine bad rows safely |
+| Server-side path traversal or arbitrary command execution       | Granting `pg_read_server_files` or `pg_execute_server_program` to application roles | Use client-streamed `COPY ... FROM STDIN` / `TO STDOUT` for application roles instead of server-side file paths     |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

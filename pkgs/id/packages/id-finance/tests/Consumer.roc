@@ -168,3 +168,38 @@ expect {
                     }
                 }))))
 }
+
+expect UnitPrice.is_valid(offer(0, 1)) and UnitPrice.is_valid(offer(299, 3)) and !UnitPrice.is_valid(offer(299, 0))
+
+expect match (
+    UnitPrice.priciest([]),
+    UnitPrice.priciest([offer(199, 2), offer(299, 3), offer(399, 4)]),
+    UnitPrice.priciest([offer(600, 4), offer(450, 3)]),
+    UnitPrice.priciest([offer(299, 3), offer(100, 0)]),
+) {
+    (Err(EmptyOffers), Ok(highest), Ok(tie), Err(ZeroQuantity)) =>
+        highest.cost_minor == 399 and highest.quantity == 4
+            and tie.cost_minor == 600 and tie.quantity == 4
+    _ => Bool.False
+}
+
+expect match (
+    UnitPrice.priciest_indexed([offer(199, 2), offer(400, 4), offer(300, 3), offer(100, 2)]),
+    UnitPrice.priciest_indexed([offer(0, 3), offer(1, 0)]),
+    UnitPrice.priciest_indexed([]),
+) {
+    (Ok(tied_high), Err(ZeroQuantity), Err(EmptyOffers)) =>
+        tied_high.index == 1 and tied_high.offer.cost_minor == 400 and tied_high.offer.quantity == 4
+    _ => Bool.False
+}
+
+expect match (
+    UnitPrice.surplus_units(offer(299, 3), 5),
+    UnitPrice.surplus_units(offer(399, 4), 4),
+    UnitPrice.surplus_units(offer(299, 3), 0),
+    UnitPrice.surplus_units(offer(0, 0), 5),
+    UnitPrice.surplus_units(offer(0, 2), 18446744073709551615),
+) {
+    (Ok(1), Ok(0), Ok(0), Err(UnitPrice.PurchaseFailure.ZeroQuantity), Err(UnitPrice.PurchaseFailure.Overflow)) => Bool.True
+    _ => Bool.False
+}

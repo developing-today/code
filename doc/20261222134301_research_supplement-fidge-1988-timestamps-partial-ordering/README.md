@@ -3,7 +3,7 @@
 - **Track / Cells**: Track A (`A715-A717`)
 - **Batch**: `21513-b538` (`offset-producer-seat`)
 - **References**: Refs #21513, Refs #18437, Refs #20785
-- **Primary Source**: Colin J. Fidge, "Timestamps in Message-Passing Systems That Preserve the Partial Ordering", *Proceedings of the 11th Australian Computer Science Conference (ACSC'88)*, February 1988, pp. 56-66 (`https://zoo.cs.yale.edu/classes/cs426/2012/lab/bib/fidge88timestamps.pdf`, `https://en.wikipedia.org/wiki/Vector_clock`)
+- **Primary Source**: Colin J. Fidge, "Timestamps in Message-Passing Systems That Preserve the Partial Ordering", _Proceedings of the 11th Australian Computer Science Conference (ACSC'88)_, February 1988, pp. 56-66 (`https://zoo.cs.yale.edu/classes/cs426/2012/lab/bib/fidge88timestamps.pdf`, `https://en.wikipedia.org/wiki/Vector_clock`)
 
 ## 1. Executive Summary
 

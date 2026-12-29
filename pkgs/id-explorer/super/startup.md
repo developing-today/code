@@ -2,6 +2,8 @@
 
 The entry HTML requests the static graph and the existing catalog concurrently. The catalog preload is a same-origin CORS request using default credential scope. The HTML keyword anonymous retains same-origin cookies. There is no new persistent copy, custom request header, role, fallback classification, or pre-auth access to the world. Browsers ignoring hints continue down the original app path. The app still waits for the catalog or normal failure before deriving scope, looking up scoped browser state or opening a socket. The worker continues to ignore the store API. The performance mark contains only the time at which the first draw returned, before compositing.
 
+Every module in that graph has a `modulepreload` hint, so no import waits for its parent to arrive before it is requested. Before #27731 six were missing (`arcade-games.mjs`, `cabinet-registry.mjs`, `cards.mjs`, `theme-dag.mjs`, `music-jukebox.mjs` and `graph-sync.mjs`) and loaded one or two waves later. `shell-cache.test.mjs` walks the static imports of `main.mjs` and fails if a hint is missing or extra, or if `sw.mjs` does not install a module of the graph.
+
 The observed single requests (182 ms HTML, 150–175 ms per module and 357 ms catalog) are not additive page-load measurements. A cold serial path requiring two module waves and then the API would be roughly 839–889 ms before drawing. Ideal overlap gives a lower estimate of 539 ms, conditional on available bandwidth, reuse and the same remote costs. Neither is measured first-frame latency.
 
 ## Check before claiming an improvement

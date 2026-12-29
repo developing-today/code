@@ -24,10 +24,16 @@ fn declare_and_case_insensitive_get_and_duplicate_rejection() {
     assert!(reg.get("docs").is_none());
 
     reg.declare(decl("Docs", "files")).unwrap();
-    assert_eq!(reg.get("docs").unwrap().handler(), &HandlerId("files".to_owned()));
+    assert_eq!(
+        reg.get("docs").unwrap().handler(),
+        &HandlerId("files".to_owned())
+    );
     assert_eq!(reg.get("DOCS").unwrap().name(), "docs");
 
     let err = reg.declare(decl("docs", "wiki")).unwrap_err();
     assert_eq!(err, DeclarationError::Duplicate("docs".to_owned()));
-    assert_eq!(reg.get("docs").unwrap().handler(), &HandlerId("files".to_owned()));
+    assert_eq!(
+        reg.get("docs").unwrap().handler(),
+        &HandlerId("files".to_owned())
+    );
 }

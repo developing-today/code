@@ -11,21 +11,21 @@
 
 ## 2. Column Schema and Operational Semantics
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `rolname` | `name` | Role name (unique across the cluster) |
-| `rolsuper` | `bool` | Role holds superuser privileges (bypasses permission checks) |
-| `rolinherit` | `bool` | Role automatically inherits privileges of roles it is a member of |
-| `rolcreaterole` | `bool` | Role may create and manage non-superuser roles |
-| `rolcreatedb` | `bool` | Role may create new databases |
-| `rolcanlogin` | `bool` | Role can initiate client sessions (distinguishes login users from group roles) |
-| `rolreplication` | `bool` | Role can open replication connections and create/drop replication slots |
-| `rolconnlimit` | `int4` | Maximum concurrent connections for a login role (`-1` means unlimited) |
-| `rolpassword` | `text` | Always reads as `********` (redacted; never returns the real hash) |
-| `rolvaliduntil` | `timestamptz` | Password expiration timestamp (applies only to password auth; `NULL` if none) |
-| `rolbypassrls` | `bool` | Role bypasses all Row-Level Security (RLS) policies |
-| `rolconfig` | `text[]` | Role-specific default values for run-time configuration variables (GUCs) |
-| `oid` | `oid` | Object identifier referencing `pg_authid.oid` |
+| Column           | Type          | Meaning                                                                        |
+| ---------------- | ------------- | ------------------------------------------------------------------------------ |
+| `rolname`        | `name`        | Role name (unique across the cluster)                                          |
+| `rolsuper`       | `bool`        | Role holds superuser privileges (bypasses permission checks)                   |
+| `rolinherit`     | `bool`        | Role automatically inherits privileges of roles it is a member of              |
+| `rolcreaterole`  | `bool`        | Role may create and manage non-superuser roles                                 |
+| `rolcreatedb`    | `bool`        | Role may create new databases                                                  |
+| `rolcanlogin`    | `bool`        | Role can initiate client sessions (distinguishes login users from group roles) |
+| `rolreplication` | `bool`        | Role can open replication connections and create/drop replication slots        |
+| `rolconnlimit`   | `int4`        | Maximum concurrent connections for a login role (`-1` means unlimited)         |
+| `rolpassword`    | `text`        | Always reads as `********` (redacted; never returns the real hash)             |
+| `rolvaliduntil`  | `timestamptz` | Password expiration timestamp (applies only to password auth; `NULL` if none)  |
+| `rolbypassrls`   | `bool`        | Role bypasses all Row-Level Security (RLS) policies                            |
+| `rolconfig`      | `text[]`      | Role-specific default values for run-time configuration variables (GUCs)       |
+| `oid`            | `oid`         | Object identifier referencing `pg_authid.oid`                                  |
 
 ## 3. Auditing Patterns and Caveats
 

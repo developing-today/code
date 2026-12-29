@@ -168,6 +168,61 @@ filtered-out, and missing anchors return the same `NotVisible` error.
 `Boundary` means the visible anchor has no adjacent row in the requested
 direction. The helper does not choose which quests a caller may see.
 
+### Module constants and panel queries
+
+- `Composer`: `max_limit` (`4096` UTF-8 bytes); `can_send(panel)` is true only
+  for `Status.Ready`; `is_blocked(panel)` is true for `NoConversation`,
+  `ReadOnly`, and `AlreadySending`; `is_overflowing(panel)` checks
+  `panel.overflow > 0`.
+- `Dialogue`: `max_choices` (`12`); `enabled_count(panel)`,
+  `disabled_count(panel)`, and `has_enabled_choices(panel)` inspect choice
+  availability; `focused_id(panel)` returns `Try(Str, [NoFocus])`.
+- `Equipment`: `is_equipped(row)` and `has_alternatives(row)` inspect one
+  projected slot; `equipped_count(rows)` and `empty_slot_count(rows)` summarize
+  a slot list; `find_row(rows, slot_id)` returns `Try(Row, [NotFound])`.
+- `QuestLog`: `max_entries` (`256`) and `max_page_size` (`64`);
+  `has_more(page)` checks `page.remaining > 0`; `visible_total(page)` sums
+  `page.current + page.completed`; `is_empty_page(page)` checks for zero rows;
+  `objectives_complete(entry)` checks `objectives_total > 0` and
+  `objectives_done == objectives_total`.
+- `TradeReview`: `total_units(lines)`, `give_units(offer)`,
+  `receive_units(offer)`, and `line_count(offer)` summarize offer quantities
+  and line counts; `matches(review, current)` returns a boolean equivalent of
+  `confirm`.
+- `TurnOrder`: `max_entries` (`64`); `has_active(panel)` and
+  `active_entry(panel)` (`Try(Entry, [NoActive])`) inspect the active actor;
+  `waiting_count(panel)` and `out_count(panel)` count `Waiting` and `Out` rows.
+
+## Exported constants, helpers, and nominal types
+
+The prose above covers the primary projection and transition entry points. Each
+module also exports the following helpers, constants, and nominal types:
+
+- `Meter`
+  - Types: `Thresholds := { critical_bps, warning_bps }`, `Band := [Empty, Critical, Low, Normal, Full]`, `Projection`, `Failure := [BadCapacity, BadThresholds, BadSegments]`, `Segmented := { meter, fills }`, `Transition := { change_bps, band_changed, overflow_changed, scale_changed }`.
+- `QuestLog`
+  - Constants: `max_entries : U64`, `max_page_size : U64`.
+  - Helpers: `has_more : Page -> Bool`, `visible_total : Page -> U64`, `is_empty_page : Page -> Bool`, `objectives_complete : Entry -> Bool`.
+  - Types: `Status := [Hidden, Active, Ready, Done]`, `Filter := [Current, Completed, All]`, `Entry`, `Page`, `Failure := [TooManyEntries, BadPageSize, BadEntry, DuplicateId]`, `LocatedPage := { offset, page }`, `LocateFailure := [Projection(Failure), NotVisible]`, `IndexedPage := { index, page_count, offset, page }`, `Direction := [Next, Previous]`, `NavigateFailure := [Projection(Failure), NotVisible, Boundary]`.
+- `Dialogue`
+  - Constants: `max_choices : U64`.
+  - Helpers: `enabled_count : Panel -> U64`, `disabled_count : Panel -> U64`, `has_enabled_choices : Panel -> Bool`, `focused_id : Panel -> Try(Str, [NoFocus])`.
+  - Types: `Availability := [Enabled, Disabled(Str)]`, `Choice := { id, label, availability }`, `Cursor := [Stay, Next, Previous]`, `Focus := [None, On(Str)]`, `Panel := { prompt, choices, focus }`, `Failure := [BadPrompt, TooManyChoices, BadChoice, DuplicateId, Unavailable]`.
+- `TurnOrder`
+  - Constants: `max_entries : U64`.
+  - Helpers: `has_active : Panel -> Bool`, `active_entry : Panel -> Try(Entry, [NoActive])`, `waiting_count : Panel -> U64`, `out_count : Panel -> U64`.
+  - Types: `Status := [Ready, Waiting, Out]`, `Entry := { id, label, status }`, `Row`, `Panel := { round, rows, ready }`, `Failure := [BadRound, TooManyEntries, BadEntry, DuplicateId, InvalidActive]`, `StatusChange := { id, before, after }`, `Transition`.
+- `Composer`
+  - Constants: `max_limit : U64`.
+  - Helpers: `can_send : Panel -> Bool`, `is_blocked : Panel -> Bool`, `is_overflowing : Panel -> Bool`.
+  - Types: `Access := [Writable, NoConversation, ReadOnly, Sending]`, `Status := [Ready, NoConversation, ReadOnly, AlreadySending, Empty, TooLong]`, `Panel := { bytes, remaining, overflow, status }`, `Failure := [BadLimit]`, `ReplacementBudget := { bytes, remaining, overflow }`, `ReplacementFailure := [BadLimit, InvalidRange, SplitCodepoint]`.
+- `TradeReview`
+  - Helpers: `total_units : List(Line) -> U64`, `give_units : Offer -> U64`, `receive_units : Offer -> U64`, `line_count : Offer -> U64`, `matches : Review, Offer -> Bool`.
+  - Types: `Line := { item, units }`, `Offer := { trade_id, revision, give, receive }`, `Review`, `Failure := [BadTradeId, EmptySide, TooManyItems, BadLine, DuplicateItem, ChangedOffer]`, `Change := { item, previous, current }`, `Difference := { revision_changed, give, receive }`.
+- `Equipment`
+  - Helpers: `is_equipped : Row -> Bool`, `has_alternatives : Row -> Bool`, `equipped_count : List(Row) -> U64`, `empty_slot_count : List(Row) -> U64`, `find_row : List(Row), Str -> Try(Row, [NotFound])`.
+  - Types: `Slot := { id, label }`, `Gear := { id, label, slot }`, `Assignment := { slot, gear }`, `Occupant := [Empty, Equipped(Gear)]`, `Row`, `Failure := [TooManyRows, BadText, DuplicateSlot, DuplicateGear, InvalidAssignment]`, `Selection`, `Preview := { slot, before, after }`, `PreviewFailure := [Unchanged, MissingAlternative]`.
+
 ### Preserve quest focus across updates
 
 Store the selected quest ID independently of the page index. After
@@ -213,3 +268,43 @@ preview needs no equipment command.
 On confirmation, use the same stable IDs with the host's equipment
 command and render its result. The preview does not reserve the item or
 check whether the host can still equip it.
+
+## Exported Module Surface
+
+- **[`Meter`](Meter.roc)** (types: `Thresholds`, `Band`, `Projection`, `Failure`, `Segmented`, `Transition`): `max_capacity`, `max_segments`, `project`, `project_segments`, `transition`, `is_empty`, `is_full`, `is_overflowing`, `needs_attention`, `remaining`, `fill_percent`.
+- **[`QuestLog`](QuestLog.roc)** (types: `Status`, `Filter`, `Entry`, `Page`, `Failure`, `LocatedPage`, `LocateFailure`, `IndexedPage`, `Direction`, `NavigateFailure`, `FocusedPage`): `max_entries`, `max_page_size`, `max_id_bytes` (`64`), `max_title_bytes` (`160`), `max_objectives` (`99`), `project`, `page_containing`, `project_index`, `adjacent`, `adjacent_page`, `has_more`, `visible_total`, `is_empty_page`, `pinned_count`, `find_on_page` (`NotFound`), `objectives_complete`, `objectives_remaining`, `remaining_objectives`, `total_pages`, `progress_percent`, `is_ready`, `is_hidden`.
+- **[`Dialogue`](Dialogue.roc)** (types: `Availability`, `Choice`, `Cursor`, `Focus`, `Panel`, `Failure`): `max_choices`, `project`, `choose`, `choose_row`, `choice_count`, `enabled_count`, `disabled_count`, `enabled_ids`, `has_enabled_choices`, `is_focused`, `focused_id` (`NoFocus`), `focused_row`, `row_for_id` (`NotFound`).
+- **[`TurnOrder`](TurnOrder.roc)** (types: `Status`, `Entry`, `Row`, `Panel`, `Failure`, `StatusChange`, `Transition`): `max_entries`, `max_id_bytes` (`48`), `max_label_bytes` (`160`), `project`, `upcoming_ready`, `transition`, `has_active`, `is_idle`, `active_entry` (`NoActive`), `waiting_count`, `out_count`, `total_count`, `is_empty`, `find_row`, `next_ready` (`NoUpcoming`).
+- **[`Composer`](Composer.roc)** (types: `Access`, `Status`, `Panel`, `Failure`, `ReplacementBudget`, `ReplacementFailure`): `max_limit`, `project`, `replacement_budget`, `can_send`, `is_blocked`, `is_overflowing`, `is_empty`, `is_writable`, `is_valid_limit`, `used_bps`.
+- **[`TradeReview`](TradeReview.roc)** (types: `Line`, `Offer`, `Review`, `Failure`, `Change`, `Difference`): `max_id_bytes` (`48`), `max_items_per_side` (`16`), `max_units_per_line` (`999`), `review`, `confirm`, `difference`, `total_units`, `give_units`, `receive_units`, `line_count`, `find_line` (`NotFound`), `units_for_item`, `has_item`, `same_terms`, `matches`, `is_unchanged`, `change_count`, `has_side_changes`, `is_added`, `is_removed`.
+- **[`Equipment`](Equipment.roc)** (types: `Slot`, `Gear`, `Assignment`, `Occupant`, `Row`, `Failure`, `Selection`, `Preview`, `PreviewFailure`): `max_slots` (`12`), `max_inventory` (`48`), `max_id_bytes` (`48`), `max_label_bytes` (`160`), `project`, `preview`, `find_row`, `is_equipped`, `has_alternatives`, `equipped_count`, `empty_slot_count`, `equipped_gear` (`NotEquipped`), `alternative_count`, `total_alternatives`, `is_preview_swap`.
+- **[`CharacterCard`](CharacterCard.roc)** (types: `Choice`, `Field`, `Draft`, `Card`, `Failure`): `project`.
+- **[`AuctionTicker`](AuctionTicker.roc)** (types: `Phase`, `Row`, `Lead`, `Panel`, `Failure`): `project`, `leading_rows`.
+
+## Testing
+
+From the repository root with the pinned Roc toolchain:
+
+```sh
+roc test pkgs/id/packages/id-ui-widgets/package.roc
+roc test pkgs/id/packages/id-ui-widgets/tests/package.roc
+```
+
+The [package manifest](package.roc) includes 17 inline `expect` checks across the 9 library modules ([`TradeReview.roc`](TradeReview.roc) 5, [`Equipment.roc`](Equipment.roc) 3, [`QuestLog.roc`](QuestLog.roc) 3, [`Dialogue.roc`](Dialogue.roc) 2, [`TurnOrder.roc`](TurnOrder.roc) 2, [`Composer.roc`](Composer.roc) 1, [`Meter.roc`](Meter.roc) 1, and 0 in [`CharacterCard.roc`](CharacterCard.roc) and [`AuctionTicker.roc`](AuctionTicker.roc)), and the [consumer suite](tests/package.roc) (`widgets: "../package.roc"`) exposes 9 test modules with 76 `expect`s (93 total):
+
+- [`tests/Consumer.roc`](tests/Consumer.roc) (11 `expect`s)
+- [`tests/QuestConsumer.roc`](tests/QuestConsumer.roc) (14 `expect`s)
+- [`tests/DialogueConsumer.roc`](tests/DialogueConsumer.roc) (10 `expect`s)
+- [`tests/TurnConsumer.roc`](tests/TurnConsumer.roc) (9 `expect`s)
+- [`tests/ComposerConsumer.roc`](tests/ComposerConsumer.roc) (8 `expect`s)
+- [`tests/TradeConsumer.roc`](tests/TradeConsumer.roc) (8 `expect`s)
+- [`tests/EquipmentConsumer.roc`](tests/EquipmentConsumer.roc) (8 `expect`s)
+- [`tests/CharacterConsumer.roc`](tests/CharacterConsumer.roc) (4 `expect`s)
+- [`tests/AuctionConsumer.roc`](tests/AuctionConsumer.roc) (4 `expect`s)
+
+## Scheduled CI & Fleet Registry
+
+Recurring CI checks for `pkgs/id` packages are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`60` min).

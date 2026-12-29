@@ -589,7 +589,8 @@ impl OperationLedger {
 
         if let Some(stored) = self.receipts.get(&scope) {
             let operation_id = stored.identity.operation_id.clone();
-            if !constant_time_eq_bytes(stored.identity.request_digest.as_bytes(), digest.as_bytes()) {
+            if !constant_time_eq_bytes(stored.identity.request_digest.as_bytes(), digest.as_bytes())
+            {
                 return if command.dry_run {
                     Ok(Acceptance::DryRun(DryRunVerdict::WouldConflict {
                         operation_id,
@@ -632,14 +633,11 @@ impl OperationLedger {
             });
         }
 
-        self.next_sequence = self
-            .next_sequence
-            .checked_add(1)
-            .ok_or_else(|| {
-                AcceptError::Contract(ContractError::InvalidSchema {
-                    detail: "accepted_sequence overflow".to_string(),
-                })
-            })?;
+        self.next_sequence = self.next_sequence.checked_add(1).ok_or_else(|| {
+            AcceptError::Contract(ContractError::InvalidSchema {
+                detail: "accepted_sequence overflow".to_string(),
+            })
+        })?;
         let receipt = StoredReceipt {
             identity: IdentityBlock {
                 operation_id: command.operation_id.clone(),
@@ -1519,7 +1517,8 @@ mod tests {
     fn from_json_rejects_mismatched_work_authority() {
         let mut ledger = OperationLedger::new();
         let alice = principal("alice");
-        let mut receipt = accepted(ledger.accept(present(&command("op-1", "key-1", "next-up"), &alice)));
+        let mut receipt =
+            accepted(ledger.accept(present(&command("op-1", "key-1", "next-up"), &alice)));
         receipt.identity.work_authority_id = "other-authority".to_string();
         let err = StoredReceipt::from_json(&receipt.to_json()).unwrap_err();
         assert!(matches!(err, ContractError::InvalidSchema { .. }));
@@ -1557,7 +1556,8 @@ mod tests {
     fn from_json_rejects_invalid_idempotency_key_in_scope() {
         let mut ledger = OperationLedger::new();
         let alice = principal("alice");
-        let mut receipt = accepted(ledger.accept(present(&command("op-1", "key-1", "next-up"), &alice)));
+        let mut receipt =
+            accepted(ledger.accept(present(&command("op-1", "key-1", "next-up"), &alice)));
         receipt.identity.scope.idempotency_key = "bad key with space".to_string();
         assert!(matches!(
             StoredReceipt::from_json(&receipt.to_json()),

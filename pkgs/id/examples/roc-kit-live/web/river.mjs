@@ -1,5 +1,7 @@
 // Driftline's view. Roc owns the course and every collision. Only the wakes,
 // light, tilt and splashes have local history. Coordinates are in a 640 × 800 river.
+// Pure browser Canvas 2D renderer; invokes no Wasm guest ABI exports directly
+// (see `../../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 const TAU = 2 * Math.PI;
 const paints = new WeakMap();
 const hulls = [

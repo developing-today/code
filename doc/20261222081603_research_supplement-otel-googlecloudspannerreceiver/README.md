@@ -32,14 +32,14 @@ receivers:
 
 ### 2.1 Key Configuration Parameters
 
-| Field | Default | Semantics |
-| :--- | :--- | :--- |
-| `collection_interval` | `60s` | Scraping cadence; must align with Spanner's 1-minute `SPANNER_SYS.*_MINUTE` aggregation windows. |
-| `top_metrics_query_max_rows` | `100` | Caps the number of top-N rows fetched per `SPANNER_SYS` table per scrape to bound query cost and metric cardinality. |
-| `cardinality_total_limit` | `200000` | Upper bound on distinct metric time-series tracked by the receiver's cardinality limiter (0 = unlimited). |
-| `hide_topn_lockstats_rowrangestartkey` | `false` | Masks `row_range_start_key` in lock-conflict metrics to prevent leaking PII / primary-key values into telemetry backends. |
-| `backfill_enabled` | `false` | When `true`, queries historical `SPANNER_SYS` intervals on startup to backfill gaps (increases initial Spanner CPU load). |
-| `projects[].service_account_key` | ADC | Optional path to JSON key; omitting it uses Application Default Credentials (Workload Identity / GCE metadata). |
+| Field                                  | Default  | Semantics                                                                                                                 |
+| :------------------------------------- | :------- | :------------------------------------------------------------------------------------------------------------------------ |
+| `collection_interval`                  | `60s`    | Scraping cadence; must align with Spanner's 1-minute `SPANNER_SYS.*_MINUTE` aggregation windows.                          |
+| `top_metrics_query_max_rows`           | `100`    | Caps the number of top-N rows fetched per `SPANNER_SYS` table per scrape to bound query cost and metric cardinality.      |
+| `cardinality_total_limit`              | `200000` | Upper bound on distinct metric time-series tracked by the receiver's cardinality limiter (0 = unlimited).                 |
+| `hide_topn_lockstats_rowrangestartkey` | `false`  | Masks `row_range_start_key` in lock-conflict metrics to prevent leaking PII / primary-key values into telemetry backends. |
+| `backfill_enabled`                     | `false`  | When `true`, queries historical `SPANNER_SYS` intervals on startup to backfill gaps (increases initial Spanner CPU load). |
+| `projects[].service_account_key`       | ADC      | Optional path to JSON key; omitting it uses Application Default Credentials (Workload Identity / GCE metadata).           |
 
 ## 3. Metric Families and IAM Requirements
 

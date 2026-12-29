@@ -1,12 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import {
-  LIVE_SESSION_TTL_MS,
-  SYNC_COORD_SCHEMA,
-  SyncCoord,
-  type SyncWatermark,
-} from "../src/sync-coord.ts";
+import { LIVE_SESSION_TTL_MS, SYNC_COORD_SCHEMA, SyncCoord, type SyncWatermark } from "../src/sync-coord.ts";
 import type { SqlStorageLike } from "../src/bridge-store.ts";
 
 function makeDbAndSql(): { db: DatabaseSync; sql: SqlStorageLike } {

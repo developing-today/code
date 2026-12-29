@@ -16,6 +16,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Resolves the `repo-queue` binary under test (#24851): a runtime
+/// `CARGO_BIN_EXE_repo-queue` (set when the test package has been
+/// relocated) wins over the compile-time path Cargo baked in.
+fn repo_queue_bin() -> std::path::PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_repo-queue")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_repo-queue")))
+}
+
 struct FakeBroker {
     url: String,
     connections: Arc<AtomicUsize>,
@@ -62,7 +71,7 @@ fn run(tag: &str, broker: &FakeBroker, args: &[&str]) -> Output {
     let home = isolated_home(tag);
     let token_file = home.join("broker-token");
     std::fs::write(&token_file, "test-token\n").expect("write fake token");
-    let output = Command::new(env!("CARGO_BIN_EXE_repo-queue"))
+    let output = Command::new(repo_queue_bin())
         .args(args)
         .env("HOME", &home)
         .env("REPO_QUEUE_BROKER_URL", &broker.url)

@@ -35,12 +35,16 @@ fn compose_returns_applied_defs_in_exact_chain_order() {
     let mut reg = FilterRegistry::new();
     reg.register(whole_def("a@1", &[Capability::Raster], Rung::Static))
         .expect("reg a");
-    reg.register(whole_def("b@1", &[Capability::MinTier(Tier::Tier2)], Rung::Tileset))
-        .expect("reg b");
+    reg.register(whole_def(
+        "b@1",
+        &[Capability::MinTier(Tier::Tier2)],
+        Rung::Tileset,
+    ))
+    .expect("reg b");
 
     let client = ClientCaps {
         tier: Tier::Tier1,
-        has: [Capability::Raster].into_iter().collect(),
+        has: std::iter::once(Capability::Raster).collect(),
     };
     let chain = [fref("b@1"), fref("a@1")];
     match reg.compose(&chain, Target::Whole, &client) {

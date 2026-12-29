@@ -16,15 +16,16 @@ taints/affinities.
 
 ## 2. Core Fields & Scheduling Semantics (`F67`)
 
-| Field | Semantics | Key Detail |
-| --- | --- | --- |
-| **`topologyKey`** | Node label defining failure domains (e.g., `topology.kubernetes.io/zone`, `kubernetes.io/hostname`) | Nodes sharing the same label value belong to one topology domain |
-| **`maxSkew`** (`> 0`) | Maximum permitted difference between matching pod count in the target domain and the global minimum across eligible domains | Example: across 3 zones, `2-1-1` satisfies `maxSkew: 1`, whereas `3-1-0` violates it |
-| **`whenUnsatisfiable`** | `DoNotSchedule` (hard filter, default) vs. `ScheduleAnyway` (soft scoring preference) | `DoNotSchedule` leaves pods `Pending` until capacity exists; `ScheduleAnyway` minimizes skew without blocking rollout |
-| **`minDomains`** (GA in Kubernetes 1.30) | Minimum number of eligible domains required (valid only with `DoNotSchedule`) | If eligible domains `< minDomains`, global minimum is treated as `0`, forcing Cluster Autoscaler / Karpenter to provision nodes in new zones instead of packing all replicas into one zone |
-| **`nodeAffinityPolicy` / `nodeTaintsPolicy`** | `Honor` vs. `Ignore` when computing eligible domains | Controls whether nodes excluded by pod nodeAffinity or untolerated taints still count as empty eligible domains |
+| Field                                         | Semantics                                                                                                                   | Key Detail                                                                                                                                                                                 |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`topologyKey`**                             | Node label defining failure domains (e.g., `topology.kubernetes.io/zone`, `kubernetes.io/hostname`)                         | Nodes sharing the same label value belong to one topology domain                                                                                                                           |
+| **`maxSkew`** (`> 0`)                         | Maximum permitted difference between matching pod count in the target domain and the global minimum across eligible domains | Example: across 3 zones, `2-1-1` satisfies `maxSkew: 1`, whereas `3-1-0` violates it                                                                                                       |
+| **`whenUnsatisfiable`**                       | `DoNotSchedule` (hard filter, default) vs. `ScheduleAnyway` (soft scoring preference)                                       | `DoNotSchedule` leaves pods `Pending` until capacity exists; `ScheduleAnyway` minimizes skew without blocking rollout                                                                      |
+| **`minDomains`** (GA in Kubernetes 1.30)      | Minimum number of eligible domains required (valid only with `DoNotSchedule`)                                               | If eligible domains `< minDomains`, global minimum is treated as `0`, forcing Cluster Autoscaler / Karpenter to provision nodes in new zones instead of packing all replicas into one zone |
+| **`nodeAffinityPolicy` / `nodeTaintsPolicy`** | `Honor` vs. `Ignore` when computing eligible domains                                                                        | Controls whether nodes excluded by pod nodeAffinity or untolerated taints still count as empty eligible domains                                                                            |
 
 Primary references:
+
 - Kubernetes Documentation -- Pod Topology Spread Constraints: https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/
 
 ## 3. Common Multi-AZ Rollout Pitfalls (`F68`)

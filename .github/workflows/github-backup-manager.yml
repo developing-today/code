@@ -1,0 +1,109 @@
+name: github-backup manager
+
+# Weekly fleet-network check for the github-backup manager (#34346).
+#
+# Runs infra/github-backup/bin/manager_check.py: for every ENABLED
+# owner in the schedule store (infra/github-backup/schedules.json) it
+# queries the home repo's archive caller workflow runs over the past
+# 7 days; green = at least one completed success. The report is posted
+# as one comment on the standing tracking issue
+# "[github-backup] manager weekly fleet-network check" and uploaded as
+# an artifact. The job fails when any enabled owner is not green, so a
+# bad week is loud. The laptop backup timers retire only when this
+# check is green for every enabled owner (#34346).
+#
+# Trigger policy: weekly cron Monday 07:23 UTC — deliberately after
+# the developing-today archive caller's Monday 05:47 UTC slot and the
+# dezren39 caller's Sunday 06:13 UTC slot — plus workflow_dispatch.
+# The schedule is registered in doc/fleet-schedule-registry.md.
+# CI tier policy: see .github/ci-policy.md.
+#
+# Auth: the workflow token cannot read other repos' Actions runs, so
+# the check presents the backup App's tokens (the hosted publisher's
+# convention): one installation token per enabled home-repo owner,
+# exposed to manager_check.py as GHB_TOKEN_<OWNER>. The developing-
+# today token also carries issues: write on this repo for the
+# tracking-issue comment. id-token: write is held for the fleet OIDC
+# door (#34346 §2) as it lands.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 7 * * 1"
+
+permissions:
+  contents: read
+  issues: write
+  id-token: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: "github-backup: manager weekly check"
+    if: github.repository == 'developing-today/code' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Create backup App token (developing-today)
+        id: token-developing-today
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: "5562183"
+          private-key: ${{ secrets.BACKUP_APP_PRIVATE_KEY }}
+          owner: developing-today
+          repositories: |
+            code
+          permission-actions: read
+          permission-issues: write
+
+      - name: Create backup App token (dezren39)
+        id: token-dezren39
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: "5562183"
+          private-key: ${{ secrets.BACKUP_APP_PRIVATE_KEY }}
+          owner: dezren39
+          repositories: |
+            fleet
+          permission-actions: read
+
+      - name: Run the manager weekly check
+        id: check
+        env:
+          GH_TOKEN: ${{ steps.token-developing-today.outputs.token }}
+          GHB_TOKEN_DEVELOPING_TODAY: ${{ steps.token-developing-today.outputs.token }}
+          GHB_TOKEN_DEZREN39: ${{ steps.token-dezren39.outputs.token }}
+        run: |
+          set +e
+          python3 infra/github-backup/bin/manager_check.py \
+            --report manager-check-report.md
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the manager report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: github-backup-manager-${{ github.run_id }}
+          path: manager-check-report.md
+
+      - name: Verdict gate
+        if: always()
+        run: |
+          if [ "${{ steps.check.outputs.exit_code }}" != "0" ]; then
+            echo "::error::github-backup manager: at least one enabled owner is not green (check exit ${{ steps.check.outputs.exit_code }}); see the report artifact and the tracking issue."
+            exit 1
+          fi
+          echo "github-backup manager: every enabled owner green in the past 7 days."

@@ -13,14 +13,14 @@
 
 Each row in `pg_amproc` binds a support function number to a specific `(opfamily, lefttype, righttype)` tuple:
 
-| Column | Type | Reference | Semantics |
-| --- | --- | --- | --- |
-| `oid` | `oid` | -- | Row identifier |
-| `amprocfamily` | `oid` | `pg_opfamily.oid` | Operator family this support function belongs to |
-| `amproclefttype` | `oid` | `pg_type.oid` | Left-hand input data type (for cross-type comparators, else matches indexed type) |
-| `amprocrighttype` | `oid` | `pg_type.oid` | Right-hand input data type |
-| `amprocnum` | `int2` | -- | Access-method-defined support function number (`1..N`) |
-| `amproc` | `regproc` | `pg_proc.oid` | OID of the implementing function |
+| Column            | Type      | Reference         | Semantics                                                                         |
+| ----------------- | --------- | ----------------- | --------------------------------------------------------------------------------- |
+| `oid`             | `oid`     | --                | Row identifier                                                                    |
+| `amprocfamily`    | `oid`     | `pg_opfamily.oid` | Operator family this support function belongs to                                  |
+| `amproclefttype`  | `oid`     | `pg_type.oid`     | Left-hand input data type (for cross-type comparators, else matches indexed type) |
+| `amprocrighttype` | `oid`     | `pg_type.oid`     | Right-hand input data type                                                        |
+| `amprocnum`       | `int2`    | --                | Access-method-defined support function number (`1..N`)                            |
+| `amproc`          | `regproc` | `pg_proc.oid`     | OID of the implementing function                                                  |
 
 ### Key Support Function Number Conventions by Access Method
 

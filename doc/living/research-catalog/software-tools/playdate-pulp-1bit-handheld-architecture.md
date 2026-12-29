@@ -20,13 +20,13 @@ Panic's **Playdate** (designed with Teenage Engineering; announced May 2019, shi
 
 ## 2. Hardware & SDK Architecture
 
-| Subsystem | Verified Hardware Specification | Engineering & Game-Design Implications |
-| --- | --- | --- |
-| **CPU & Cache** | **ARM Cortex-M7F @ 168 MHz**, **8 KB L1 Cache** | Single-core MCU; tight inner loops in C/Rust run at 50 FPS, while Lua GC pauses or naive full-screen software alpha-blending quickly drop frames |
-| **Memory & Storage** | **16 MB RAM**, **4 GB eMMC Flash** | Entire active level, audio buffers, and 1-bit framebuffer (`400 × 240 / 8 = 12 KB`!) easily fit in RAM, encouraging snappy instant-resume |
-| **Display** | **2.7-in, `400×240`, 1-bit (173 ppi)** reflective Sharp Memory LCD (no backlight) | Zero-color high-contrast readability demands crisp dithering (Bayer/ordered dithering rather than noisy Floyd-Steinberg during scrolling) and bold silhouettes; supports always-on 14-day standby clock / 8-hour active battery |
-| **Inputs** | D-pad, A/B, Lock, Menu + **continuous analog crank** + 3-axis accelerometer | Analog angular velocity/position unlocks novel 1-handed arcade mechanics (scrubbing time, reeling, aiming) while requiring accessibility fallbacks for button-only play |
-| **Authoring & Distribution** | **Pulp** (browser tilemaker), **Lua & C SDK** (macOS/Windows/Linux), open `.pdx` sideloading + Season/Catalog | Zero-friction web entry (Pulp) graduates smoothly into native Lua/C performance without walled-garden lock-in |
+| Subsystem                    | Verified Hardware Specification                                                                               | Engineering & Game-Design Implications                                                                                                                                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **CPU & Cache**              | **ARM Cortex-M7F @ 168 MHz**, **8 KB L1 Cache**                                                               | Single-core MCU; tight inner loops in C/Rust run at 50 FPS, while Lua GC pauses or naive full-screen software alpha-blending quickly drop frames                                                                                |
+| **Memory & Storage**         | **16 MB RAM**, **4 GB eMMC Flash**                                                                            | Entire active level, audio buffers, and 1-bit framebuffer (`400 × 240 / 8 = 12 KB`!) easily fit in RAM, encouraging snappy instant-resume                                                                                       |
+| **Display**                  | **2.7-in, `400×240`, 1-bit (173 ppi)** reflective Sharp Memory LCD (no backlight)                             | Zero-color high-contrast readability demands crisp dithering (Bayer/ordered dithering rather than noisy Floyd-Steinberg during scrolling) and bold silhouettes; supports always-on 14-day standby clock / 8-hour active battery |
+| **Inputs**                   | D-pad, A/B, Lock, Menu + **continuous analog crank** + 3-axis accelerometer                                   | Analog angular velocity/position unlocks novel 1-handed arcade mechanics (scrubbing time, reeling, aiming) while requiring accessibility fallbacks for button-only play                                                         |
+| **Authoring & Distribution** | **Pulp** (browser tilemaker), **Lua & C SDK** (macOS/Windows/Linux), open `.pdx` sideloading + Season/Catalog | Zero-friction web entry (Pulp) graduates smoothly into native Lua/C performance without walled-garden lock-in                                                                                                                   |
 
 ## 3. Design Trade-Offs & Failure Modes
 
@@ -54,5 +54,5 @@ Panic's **Playdate** (designed with Teenage Engineering; announced May 2019, shi
 ## 7. Primary Sources & Citations
 
 - Panic Playdate Official Site: https://play.date/
-- Playdate Help — *The Specs*: https://help.play.date/hardware/the-specs/
-- Wikipedia, *Playdate (console)*: https://en.wikipedia.org/wiki/Playdate_(console)
+- Playdate Help — _The Specs_: https://help.play.date/hardware/the-specs/
+- Wikipedia, _Playdate (console)_: https://en.wikipedia.org/wiki/Playdate_(console)

@@ -21,7 +21,7 @@ A Rust `union` declaration mirrors `struct` syntax (`union MyUnion { f1: u32, f2
 
 ## 3. Pattern-Matching Footgun for C-Style Tagged Unions
 
-The Rust Reference explicitly warns that subpattern evaluation order is unspecified: in a single `match` arm matching both a tag and a union field, the compiler may read the union field *even when the tag does not match*, causing Undefined Behavior if the field's bit pattern is invalid for its type. Always match the tag first, then read the corresponding union field inside the branch body.
+The Rust Reference explicitly warns that subpattern evaluation order is unspecified: in a single `match` arm matching both a tag and a union field, the compiler may read the union field _even when the tag does not match_, causing Undefined Behavior if the field's bit pattern is invalid for its type. Always match the tag first, then read the corresponding union field inside the branch body.
 
 ## 4. References
 

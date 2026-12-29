@@ -2,9 +2,9 @@
 
 - **Track / Cells**: Track C (`C652-C654`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: T. Showalter and N. Freed (Ed.), *Sieve Email Filtering: Vacation Extension*, RFC 5230 (Standards Track, SIEVE WG), January 2008, <https://www.rfc-editor.org/info/rfc5230/> (DOI: `10.17487/RFC5230`)
-- **Updated By**: RFC 8580 (*Sieve Extension: File Carbon Copy (FCC)*)
-- **Related Standards**: RFC 5228 (*Sieve*), RFC 3834 (*Recommendations for Automatic Responses to Electronic Mail*)
+- **Primary Source**: T. Showalter and N. Freed (Ed.), _Sieve Email Filtering: Vacation Extension_, RFC 5230 (Standards Track, SIEVE WG), January 2008, <https://www.rfc-editor.org/info/rfc5230/> (DOI: `10.17487/RFC5230`)
+- **Updated By**: RFC 8580 (_Sieve Extension: File Carbon Copy (FCC)_)
+- **Related Standards**: RFC 5228 (_Sieve_), RFC 3834 (_Recommendations for Automatic Responses to Electronic Mail_)
 
 ## 1. Executive Summary
 

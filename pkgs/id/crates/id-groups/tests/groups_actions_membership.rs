@@ -23,19 +23,30 @@ fn admin_can_add_promote_and_remove_members() {
 
     let added = log.add(alice, created.group, bob, Role::Read).expect("add");
     assert_eq!(added.outcome, Outcome::Applied);
-    assert_eq!(log.view(created.group).expect("view").members.get(&bob), Some(&Role::Read));
+    assert_eq!(
+        log.view(created.group).expect("view").members.get(&bob),
+        Some(&Role::Read)
+    );
 
     let promoted = log
         .set_role(alice, created.group, bob, Role::Write)
         .expect("set_role");
     assert_eq!(promoted.outcome, Outcome::Applied);
-    assert_eq!(log.view(created.group).expect("view").members.get(&bob), Some(&Role::Write));
+    assert_eq!(
+        log.view(created.group).expect("view").members.get(&bob),
+        Some(&Role::Write)
+    );
 
     let removed = log
         .remove(alice, created.group, bob, RemoveMode::ServerDefault)
         .expect("remove");
     assert_eq!(removed.outcome, Outcome::Applied);
-    assert!(!log.view(created.group).expect("view").members.contains_key(&bob));
+    assert!(
+        !log.view(created.group)
+            .expect("view")
+            .members
+            .contains_key(&bob)
+    );
 }
 
 #[test]

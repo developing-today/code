@@ -21,7 +21,7 @@ This supplement synthesizes [RFC 9110: HTTP Semantics, Section 10.2.1 (`Allow`)]
 
 ## 4. `405 (Method Not Allowed)` vs. `501 (Not Implemented)` (`E216`)
 
-- **Resource-scoped vs. server-wide**: Return `405 (Method Not Allowed)` (with `Allow`) when the server recognizes the request method in general, but the *target resource* does not support it. Return `501 (Not Implemented)` when the server does not recognize or support the request method at all.
+- **Resource-scoped vs. server-wide**: Return `405 (Method Not Allowed)` (with `Allow`) when the server recognizes the request method in general, but the _target resource_ does not support it. Return `501 (Not Implemented)` when the server does not recognize or support the request method at all.
 - **Intermediary preservation**: Proxies and gateways MUST NOT strip or arbitrarily rewrite the origin server's `Allow` header when forwarding a `405` response, except when the intermediary itself enforces a stricter method policy.
 
 ## 5. Actionable Engineering & API Takeaways

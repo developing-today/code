@@ -3,7 +3,7 @@
 - **Track / Slice**: Track A (`A637-A639`)
 - **Batch**: `21513-b479` (`offset-producer-seat`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Seth Gilbert and Nancy Lynch, *Brewer's Conjecture and the Feasibility of Consistent, Available, Partition-Tolerant Web Services*, ACM SIGACT News, Vol. 33, No. 2, pp. 51-59, June 2002, DOI `10.1145/564585.564601` (Semantic Scholar: `https://www.semanticscholar.org/paper/Brewer%27s-conjecture-and-the-feasibility-of-web-Gilbert-Lynch/bbe7a291e74d12d0bcad6f623d8a13e084b83255`; Papers We Love summary: `https://paperswelove.org/papers/brewers-conjecture-and-the-feasibility-of-consiste-3ede9170/`)
+- **Primary Source**: Seth Gilbert and Nancy Lynch, _Brewer's Conjecture and the Feasibility of Consistent, Available, Partition-Tolerant Web Services_, ACM SIGACT News, Vol. 33, No. 2, pp. 51-59, June 2002, DOI `10.1145/564585.564601` (Semantic Scholar: `https://www.semanticscholar.org/paper/Brewer%27s-conjecture-and-the-feasibility-of-web-Gilbert-Lynch/bbe7a291e74d12d0bcad6f623d8a13e084b83255`; Papers We Love summary: `https://paperswelove.org/papers/brewers-conjecture-and-the-feasibility-of-consiste-3ede9170/`)
 
 ## 1. Formalization of the Three Properties
 

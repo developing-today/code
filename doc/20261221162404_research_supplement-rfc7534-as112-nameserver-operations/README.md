@@ -1,7 +1,7 @@
 # Research Supplement: RFC 7534 -- AS112 Nameserver Operations
 
 - **Batch**: `21513-b498` (`code-producer-seat`, Track E `E661-E663`)
-- **Primary Source**: J. Abley, W. Sotomayor, *AS112 Nameserver Operations*, IETF RFC 7534, Informational, May 2015, obsoletes RFC 6304 ([RFC Editor](https://www.rfc-editor.org/info/rfc7534/)).
+- **Primary Source**: J. Abley, W. Sotomayor, _AS112 Nameserver Operations_, IETF RFC 7534, Informational, May 2015, obsoletes RFC 6304 ([RFC Editor](https://www.rfc-editor.org/info/rfc7534/)).
 - **Related Standards**: RFC 6303 (Locally Served DNS Zones), RFC 6305 (I'm Being Attacked by PRISONER.IANA.ORG!), RFC 7535 (AS112 Redirection Using DNAME), RFC 5001 (DNS Name Server Identifier / NSID), RFC 4786 (Operation of Anycast Services).
 
 ## 1. Purpose of the AS112 Project
@@ -48,7 +48,7 @@ Because AS112 is an anycast cloud, troubleshooting requires identifying which ph
 
 ## 5. References
 
-1. J. Abley, W. Sotomayor, *RFC 7534: AS112 Nameserver Operations*, May 2015: https://www.rfc-editor.org/info/rfc7534/
-2. J. Abley, B. Dickson, W. Kumari, G. Michaelson, *RFC 7535: AS112 Redirection Using DNAME*, May 2015: https://www.rfc-editor.org/info/rfc7535/
-3. M. Andrews, *RFC 6303: Locally Served DNS Zones*, July 2011: https://www.rfc-editor.org/info/rfc6303/
-4. J. Abley, W. Sotomayor, *RFC 6305: I'm Being Attacked by PRISONER.IANA.ORG!*, July 2011: https://www.rfc-editor.org/info/rfc6305/
+1. J. Abley, W. Sotomayor, _RFC 7534: AS112 Nameserver Operations_, May 2015: https://www.rfc-editor.org/info/rfc7534/
+2. J. Abley, B. Dickson, W. Kumari, G. Michaelson, _RFC 7535: AS112 Redirection Using DNAME_, May 2015: https://www.rfc-editor.org/info/rfc7535/
+3. M. Andrews, _RFC 6303: Locally Served DNS Zones_, July 2011: https://www.rfc-editor.org/info/rfc6303/
+4. J. Abley, W. Sotomayor, _RFC 6305: I'm Being Attacked by PRISONER.IANA.ORG!_, July 2011: https://www.rfc-editor.org/info/rfc6305/

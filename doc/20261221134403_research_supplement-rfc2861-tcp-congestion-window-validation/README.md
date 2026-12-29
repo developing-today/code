@@ -7,7 +7,7 @@
 
 ## 1. Problem Statement
 
-Standard TCP congestion control (RFC 2581) assumes a sender continuously backlogs data to probe available capacity via Additive-Increase, Multiplicative-Decrease (AIMD). When a TCP connection is *application-limited* (sending at a rate below what `cwnd` allows, such as interactive RPC, persistent HTTP, or bursty streaming) or *idle* for more than one Retransmission Timeout (RTO):
+Standard TCP congestion control (RFC 2581) assumes a sender continuously backlogs data to probe available capacity via Additive-Increase, Multiplicative-Decrease (AIMD). When a TCP connection is _application-limited_ (sending at a rate below what `cwnd` allows, such as interactive RPC, persistent HTTP, or bursty streaming) or _idle_ for more than one Retransmission Timeout (RTO):
 
 1. Increasing `cwnd` on arriving ACKs when `cwnd` was never fully utilized lets `cwnd` grow to an unvalidated value.
 2. When the application later emits a sudden burst, the stale `cwnd` injects an unpaced wave of packets into queues that may now be congested, causing packet drops and retransmission timeouts.
@@ -31,9 +31,9 @@ RFC 2861 introduces three state variables -- `T_last` (time of last sent segment
 
 ## 4. Historical Evolution & Obsolescence
 
-RFC 2861 was published as Experimental and deployed widely (including as a configurable Linux TCP option). Operational experience showed that halving `cwnd` every RTO could be overly aggressive for modern rate-limited multimedia and persistent web flows; **RFC 7661** (*Updating TCP to Support Rate-Limited Traffic*) subsequently obsoleted RFC 2861 with NewCWV, introducing a five-minute non-validated phase and pipeACK tracking.
+RFC 2861 was published as Experimental and deployed widely (including as a configurable Linux TCP option). Operational experience showed that halving `cwnd` every RTO could be overly aggressive for modern rate-limited multimedia and persistent web flows; **RFC 7661** (_Updating TCP to Support Rate-Limited Traffic_) subsequently obsoleted RFC 2861 with NewCWV, introducing a five-minute non-validated phase and pipeACK tracking.
 
 ## 5. References
 
-- Handley, M., Padhye, J., & Floyd, S. (2000). *TCP Congestion Window Validation* (RFC 2861). IETF. https://www.rfc-editor.org/info/rfc2861/
+- Handley, M., Padhye, J., & Floyd, S. (2000). _TCP Congestion Window Validation_ (RFC 2861). IETF. https://www.rfc-editor.org/info/rfc2861/
 - DOI: https://doi.org/10.17487/RFC2861

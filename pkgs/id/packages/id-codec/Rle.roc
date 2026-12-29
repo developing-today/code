@@ -154,6 +154,128 @@ Rle := {}.{
             }
     }
 
+    ## Concatenate two RLE streams into a canonical run list without expanding
+    ## bytes, coalescing the boundary run when both sides meet on the same byte.
+    concat : List(Run), List(Run), U64 -> Try(List(Run), Failure)
+    concat = |left, right, max_bytes| normalize(List.concat(left, right), max_bytes)
+
+    ## Validate a run stream and report whether it is already canonical
+    ## (no adjacent equal byte values) without expanding or reallocating.
+    is_canonical : List(Run), U64 -> Try(Bool, Failure)
+    is_canonical = |runs, max_bytes| match summarize(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(info) => Ok(info.input_runs == info.canonical_runs)
+    }
+
+    ## Count occurrences of a target byte across a validated RLE stream
+    ## in O(runs) time without expanding bytes.
+    count_value : List(Run), U8, U64 -> Try(U64, Failure)
+    count_value = |runs, target, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(List.fold(runs, 0.U64, |total, run|
+            if run.value == target { total + run.count } else { total }
+        ))
+    }
+
+    ## True when every byte in a validated RLE stream equals `target`
+    ## (vacuously true for an empty stream), in O(runs) time without expanding.
+    all_equal : List(Run), U8, U64 -> Try(Bool, Failure)
+    all_equal = |runs, target, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(List.all(runs, |run| run.value == target))
+    }
+
+    ## Construct a canonical RLE stream of `count` copies of `value` in O(1) time
+    ## without allocating an expanded byte list.
+    repeat_byte : U8, U64, U64 -> Try(List(Run), Failure)
+    repeat_byte = |value, count, max_bytes| {
+        if count > budget(max_bytes) { Err(OverByteBudget) }
+        else if count == 0 { Ok([]) }
+        else { Ok([{ value, count }]) }
+    }
+
+    ## True when `target` appears at least once in a validated RLE stream,
+    ## in O(runs) time without expanding bytes.
+    contains_value : List(Run), U8, U64 -> Try(Bool, Failure)
+    contains_value = |runs, target, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(List.any(runs, |run| run.value == target))
+    }
+
+    ## Return the first expanded byte index of `target` in a validated RLE stream
+    ## without allocating an expanded buffer.
+    first_index_of : List(Run), U8, U64 -> Try([Found(U64), Missing], Failure)
+    first_index_of = |runs, target, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            search = List.fold_until(runs, { offset: 0.U64, result: Missing }, |state, run|
+                if run.value == target { Break({ ..state, result: Found(state.offset) }) }
+                else { Continue({ offset: state.offset + run.count, result: Missing }) }
+            )
+            Ok(search.result)
+        }
+    }
+
+    ## Validate and reverse an RLE stream into canonical form without expanding bytes.
+    reverse : List(Run), U64 -> Try(List(Run), Failure)
+    reverse = |runs, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            reversed = List.fold(runs, [], |acc, run| List.concat([run], acc))
+            normalize(reversed, max_bytes)
+        }
+    }
+
+    ## Transform each run's byte value via `transform` and re-normalize adjacent
+    ## runs that map to the same byte, without expanding the stream.
+    map_values : List(Run), (U8 -> U8), U64 -> Try(List(Run), Failure)
+    map_values = |runs, transform, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            mapped = List.map(runs, |run| { value: transform(run.value), count: run.count })
+            normalize(mapped, max_bytes)
+        }
+    }
+
+    ## Return the last expanded byte index of `target` in a validated RLE stream
+    ## without allocating an expanded buffer.
+    last_index_of : List(Run), U8, U64 -> Try([Found(U64), Missing], Failure)
+    last_index_of = |runs, target, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            search = List.fold(runs, { offset: 0.U64, result: Missing }, |state, run| {
+                end = state.offset + run.count
+                next_result = if run.value == target { Found(end - 1) } else { state.result }
+                { offset: end, result: next_result }
+            })
+            Ok(search.result)
+        }
+    }
+
+    ## Replace every occurrence of `from` with `to` and re-normalize adjacent runs
+    ## without expanding the byte stream.
+    replace_value : List(Run), U8, U8, U64 -> Try(List(Run), Failure)
+    replace_value = |runs, from, to, max_bytes| map_values(runs, |b| if b == from { to } else { b }, max_bytes)
+
+    ## Return the longest canonical run length in a validated RLE stream (0 for empty).
+    max_run_len : List(Run), U64 -> Try(U64, Failure)
+    max_run_len = |runs, max_bytes| match normalize(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(canonical) => Ok(List.fold(canonical, 0.U64, |best, run| if run.count > best { run.count } else { best }))
+    }
+
+    ## Count distinct byte values present in a validated RLE stream without expanding bytes.
+    distinct_count : List(Run), U64 -> Try(U64, Failure)
+    distinct_count = |runs, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            seen = List.fold(runs, [], |acc, run|
+                if List.any(acc, |b| b == run.value) { acc } else { List.append(acc, run.value) }
+            )
+            Ok(List.len(seen))
+        }
+    }
+
     budget : U64 -> U64
     budget = |requested| if requested < 65536 { requested } else { 65536 }
 }
@@ -169,3 +291,93 @@ expect match Rle.decoded_len([{ value: 7, count: 5 }], 4) { Err(Rle.Failure.Over
 expect match Rle.decode([{ value: 7, count: 3 }, { value: 2, count: 1 }, { value: 9, count: 2 }], 64) { Ok([7, 7, 7, 2, 9, 9]) => Bool.True, _ => Bool.False }
 expect match Rle.decode([{ value: 4, count: 2 }, { value: 4, count: 1 }], 64) { Ok([4, 4, 4]) => Bool.True, _ => Bool.False }
 expect match Rle.decode([{ value: 1, count: 0 }], 64) { Err(Rle.Failure.EmptyRun) => Bool.True, _ => Bool.False }
+expect match Rle.concat([{ value: 7, count: 2 }], [{ value: 7, count: 3 }, { value: 2, count: 1 }], 64) {
+    Ok([{ value: 7, count: 5 }, { value: 2, count: 1 }]) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.concat([], [{ value: 9, count: 2 }], 64) {
+    Ok([{ value: 9, count: 2 }]) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.concat([{ value: 1, count: 4 }], [{ value: 2, count: 4 }], 6) {
+    Err(Rle.Failure.OverByteBudget) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.is_canonical([{ value: 7, count: 3 }, { value: 2, count: 1 }], 64) {
+    Ok(Bool.True) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.is_canonical([{ value: 7, count: 3 }, { value: 7, count: 1 }], 64) {
+    Ok(Bool.False) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.is_canonical([{ value: 7, count: 0 }], 64) {
+    Err(Rle.Failure.EmptyRun) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.count_value([{ value: 7, count: 3 }, { value: 2, count: 1 }, { value: 7, count: 2 }], 7, 64) {
+    Ok(5) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.count_value([{ value: 7, count: 3 }], 9, 64) {
+    Ok(0) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.all_equal([], 0, 64) {
+    Ok(Bool.True) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.all_equal([{ value: 5, count: 2 }, { value: 5, count: 3 }], 5, 64) {
+    Ok(Bool.True) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.all_equal([{ value: 5, count: 2 }, { value: 6, count: 1 }], 5, 64) {
+    Ok(Bool.False) => Bool.True
+    _ => Bool.False
+}
+
+expect match Rle.repeat_byte(42, 0, 64) { Ok([]) => Bool.True, _ => Bool.False }
+expect match Rle.repeat_byte(42, 5, 64) { Ok([{ value: 42, count: 5 }]) => Bool.True, _ => Bool.False }
+expect match Rle.repeat_byte(42, 10, 8) { Err(Rle.Failure.OverByteBudget) => Bool.True, _ => Bool.False }
+expect match Rle.contains_value([{ value: 1, count: 3 }, { value: 9, count: 2 }], 9, 64) { Ok(Bool.True) => Bool.True, _ => Bool.False }
+expect match Rle.contains_value([{ value: 1, count: 3 }], 9, 64) { Ok(Bool.False) => Bool.True, _ => Bool.False }
+expect match Rle.first_index_of([{ value: 1, count: 3 }, { value: 9, count: 2 }, { value: 9, count: 1 }], 9, 64) { Ok(Found(3)) => Bool.True, _ => Bool.False }
+expect match Rle.first_index_of([{ value: 1, count: 3 }], 9, 64) { Ok(Missing) => Bool.True, _ => Bool.False }
+expect match Rle.reverse([{ value: 1, count: 2 }, { value: 2, count: 3 }, { value: 2, count: 1 }], 64) {
+    Ok([{ value: 2, count: 4 }, { value: 1, count: 2 }]) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.map_values([{ value: 1, count: 2 }, { value: 3, count: 4 }, { value: 2, count: 1 }], |b| b % 2, 64) {
+    Ok([{ value: 1, count: 6 }, { value: 0, count: 1 }]) => Bool.True
+    _ => Bool.False
+}
+
+expect match Rle.last_index_of([{ value: 1, count: 3 }, { value: 9, count: 2 }, { value: 1, count: 2 }], 9, 64) {
+    Ok(Found(4)) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.last_index_of([{ value: 1, count: 3 }, { value: 9, count: 2 }, { value: 1, count: 2 }], 1, 64) {
+    Ok(Found(6)) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.last_index_of([{ value: 1, count: 3 }], 7, 64) {
+    Ok(Missing) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.replace_value([{ value: 1, count: 2 }, { value: 2, count: 3 }, { value: 1, count: 1 }], 2, 1, 64) {
+    Ok([{ value: 1, count: 6 }]) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.max_run_len([], 64) { Ok(0) => Bool.True, _ => Bool.False }
+expect match Rle.max_run_len([{ value: 4, count: 2 }, { value: 4, count: 3 }, { value: 9, count: 4 }], 64) {
+    Ok(5) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.distinct_count([{ value: 1, count: 2 }, { value: 9, count: 1 }, { value: 1, count: 4 }], 64) {
+    Ok(2) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.distinct_count([{ value: 1, count: 0 }], 64) {
+    Err(Rle.Failure.EmptyRun) => Bool.True
+    _ => Bool.False
+}

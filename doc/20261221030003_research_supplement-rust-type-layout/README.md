@@ -2,12 +2,13 @@
 
 - **Batch**: `21513-b471` (`offset-producer-seat`, Track D, cells `D625-D627`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Type layout* (`https://doc.rust-lang.org/reference/type-layout.html`)
-- **Supporting Reference**: The Rust Reference, *Glossary* (`https://doc.rust-lang.org/reference/glossary.html`)
+- **Primary Source**: The Rust Reference, _Type layout_ (`https://doc.rust-lang.org/reference/type-layout.html`)
+- **Supporting Reference**: The Rust Reference, _Glossary_ (`https://doc.rust-lang.org/reference/glossary.html`)
 
 ## 1. Fundamental Layout Properties
 
 Every Rust type has two core layout properties: **size** (in bytes) and **alignment** (in bytes, always a power of two and at least 1).
+
 - For any `Sized` type, the size is always a multiple of its alignment, ensuring that contiguous elements in an array `[T; N]` or slice `[T]` are each properly aligned at stride `size_of::<T>()`.
 - **Zero-Sized Types (ZSTs)**: Types such as `()`, empty structs/arrays `[T; 0]`, or structs whose fields are all ZSTs have size 0 and alignment equal to the maximum alignment of their fields (or 1 if none).
 - **Dynamically Sized Types (DSTs)**: Slices `[T]`, trait objects `dyn Trait`, and structs whose final field is a DST have size and alignment determined dynamically via pointer metadata (length for slices, vtable pointer for trait objects).
@@ -43,5 +44,6 @@ Rust controls field ordering, padding, discriminant layout, and ABI compatibilit
 ## 4. Relevance to Specification and Rust Verification
 
 For `developing-today/code` Rust library/FFI specs and unsafe-code audits:
+
 - Any FFI boundary struct or tagged enum exchanged with C/WASM must carry `#[repr(C)]` (or `#[repr(transparent)]` for newtype wrappers) rather than relying on `#[repr(Rust)]`.
 - Unsafe transmutations or pointer casts must verify both `size_of` and `align_of` invariants and respect packed-field reference restrictions.

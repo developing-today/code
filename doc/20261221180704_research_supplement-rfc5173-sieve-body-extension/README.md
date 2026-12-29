@@ -1,7 +1,7 @@
 # Research Supplement: RFC 5173 -- Sieve Email Filtering: Body Extension
 
 - **Batch**: `21513-b502` (`code-producer-seat`, Track C `C667-C669`)
-- **Primary Source**: J. Degener, P. Guenther, *Sieve Email Filtering: Body Extension*, IETF RFC 5173, Standards Track, April 2008, updates RFC 5229 ([RFC Editor](https://www.rfc-editor.org/info/rfc5173/)).
+- **Primary Source**: J. Degener, P. Guenther, _Sieve Email Filtering: Body Extension_, IETF RFC 5173, Standards Track, April 2008, updates RFC 5229 ([RFC Editor](https://www.rfc-editor.org/info/rfc5173/)).
 - **Related Standards**: RFC 5228 (Sieve Base Specification), RFC 5229 (Sieve Variables Extension), RFC 3629 (UTF-8).
 
 ## 1. Capability Identifier and Purpose (Section 3-4)
@@ -34,7 +34,7 @@ if body :text :contains ["invoice", "receipt"] {
 
 ## 3. Interaction with RFC 5229 Variables (Section 6)
 
-RFC 5173 explicitly updates RFC 5229 (*Sieve Variables Extension*) with an important safety and performance constraint:
+RFC 5173 explicitly updates RFC 5229 (_Sieve Variables Extension_) with an important safety and performance constraint:
 
 - **`body` MUST NOT set match variables (`${1}`, `${2}`, ...)**: Even when `:matches` is used with `body`, wildcard captures from message bodies are prohibited from populating match variables (preventing arbitrary multi-megabyte body substrings from being copied into script variables).
 - **Key expansion still works**: Variable references inside the `body` test's key-list or `:content` type-list strings ARE still expanded normally when `"variables"` is required.
@@ -46,5 +46,5 @@ RFC 5173 explicitly updates RFC 5229 (*Sieve Variables Extension*) with an impor
 
 ## 5. References
 
-1. J. Degener, P. Guenther, *RFC 5173: Sieve Email Filtering: Body Extension*, April 2008: https://www.rfc-editor.org/info/rfc5173/
-2. K. Homme, *RFC 5229: Sieve Email Filtering: Variables Extension*, January 2008: https://www.rfc-editor.org/info/rfc5229/
+1. J. Degener, P. Guenther, _RFC 5173: Sieve Email Filtering: Body Extension_, April 2008: https://www.rfc-editor.org/info/rfc5173/
+2. K. Homme, _RFC 5229: Sieve Email Filtering: Variables Extension_, January 2008: https://www.rfc-editor.org/info/rfc5229/

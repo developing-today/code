@@ -40,6 +40,21 @@ public final class NdefUriDecoder {
         default boolean isRejected() {
             return this instanceof Rejected;
         }
+
+        /** Return the untrusted candidate URI text, or {@code null} when rejected. */
+        default String candidateUriOrNull() {
+            return this instanceof Candidate ? ((Candidate) this).uriText() : null;
+        }
+
+        /** Return the typed refusal reason, or {@code null} when this is a candidate. */
+        default Rejection rejectionOrNull() {
+            return this instanceof Rejected ? ((Rejected) this).reason() : null;
+        }
+
+        /** Return a redacted, bounded display preview for a candidate, or {@code ""} when rejected. */
+        default String safePreview() {
+            return this instanceof Candidate ? previewText(((Candidate) this).uriText()) : "";
+        }
     }
 
     /** Untrusted URI text to pass to the existing ID URI parser before preview. */
@@ -186,7 +201,7 @@ public final class NdefUriDecoder {
         return new Record(TNF_WELL_KNOWN, RTD_URI, payload);
     }
 
-        public static Result decode(List<Record> records) {
+    public static Result decode(List<Record> records) {
         if (records == null || records.isEmpty()) {
             return new Rejected(Rejection.NO_RECORD);
         }
@@ -230,6 +245,11 @@ public final class NdefUriDecoder {
         // canonicalization and full syntax validation; this value is not
         // itself permission to preview or navigate anywhere.
         return new Candidate(uriText);
+    }
+
+    /** Public safe display preview for UI layers: omits userinfo, query, fragment, and control chars. */
+    public static String safePreview(String uriText) {
+        return previewText(uriText);
     }
 
     /** Plain text only: omit URI extras and bound text from a scanned tag. */

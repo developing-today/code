@@ -4,7 +4,7 @@ use id_core::graph::social::{FeedError, FeedLedger, FeedScope, SourcePosition};
 use id_core::graph::term::ObjectRef;
 use id_core::id_shape::{ContentId, HashProfile};
 
-fn obj_ref(n: u8) -> ObjectRef {
+const fn obj_ref(n: u8) -> ObjectRef {
     ObjectRef::Content(ContentId::new(HashProfile::RawBlake3_256, [n; 32]))
 }
 
@@ -35,7 +35,9 @@ fn append_assigns_monotonic_seqs_rejects_duplicates_and_restore_continues_hwm() 
         source_object_id: obj_ref(2),
     };
 
-    let e1 = ledger.append("e1".to_owned(), obj_ref(1), src_a.clone()).unwrap();
+    let e1 = ledger
+        .append("e1".to_owned(), obj_ref(1), src_a.clone())
+        .unwrap();
     let e2 = ledger.append("e2".to_owned(), obj_ref(2), src_b).unwrap();
     assert_eq!(e1.last_projection_seq, 1);
     assert_eq!(e2.last_projection_seq, 2);

@@ -853,7 +853,8 @@ mod tests {
             "-F",
             "title=hello",
         ]);
-        let classified = classify(&with_paginate).expect("POST with --paginate and -XPOST must be ledgered");
+        let classified =
+            classify(&with_paginate).expect("POST with --paginate and -XPOST must be ledgered");
         assert_eq!(classified.kind, CreateKind::Other);
         assert_eq!(classified.repo, "o/r");
     }
@@ -875,9 +876,20 @@ mod tests {
         let path = temp_ledger("nonce-guard");
         let (row, nonce) = reserve(&path, "actor", "job", "o/r", "issue").unwrap();
         let err = finalize(&path, row, "wrong-nonce", "created", None, None).unwrap_err();
-        assert!(err.contains("no reserved row"), "mismatched nonce must fail: {err}");
+        assert!(
+            err.contains("no reserved row"),
+            "mismatched nonce must fail: {err}"
+        );
         assert_eq!(row_outcome(&path, row).0, "reserved");
-        finalize(&path, row, &nonce, "created", Some("https://github.com/o/r/issues/5"), None).unwrap();
+        finalize(
+            &path,
+            row,
+            &nonce,
+            "created",
+            Some("https://github.com/o/r/issues/5"),
+            None,
+        )
+        .unwrap();
         assert_eq!(row_outcome(&path, row).0, "created");
     }
 }

@@ -8,7 +8,7 @@
 
 This supplement captures the core systems-layering principle and canonical case studies from Jerome H. Saltzer, David P. Reed, and David D. Clark's foundational paper, grounded in:
 
-1. J. H. Saltzer, D. P. Reed, and D. D. Clark, *End-to-End Arguments in System Design*, ACM Transactions on Computer Systems (TOCS), Vol. 2, No. 4, pp. 277-288, November 1984 (MIT PDF: `https://web.mit.edu/saltzer/www/publications/endtoend/endtoend.pdf`).
+1. J. H. Saltzer, D. P. Reed, and D. D. Clark, _End-to-End Arguments in System Design_, ACM Transactions on Computer Systems (TOCS), Vol. 2, No. 4, pp. 277-288, November 1984 (MIT PDF: `https://web.mit.edu/saltzer/www/publications/endtoend/endtoend.pdf`).
 2. Semantic Scholar record: `https://www.semanticscholar.org/paper/End-to-end-arguments-in-system-design-Saltzer-Reed/2ba2467d829b6e7f410fdb457395e95da03e075d`.
 
 ## Core Principle
@@ -18,13 +18,13 @@ This supplement captures the core systems-layering principle and canonical case 
 
 ## Canonical Case Studies
 
-| Function | Why Lower-Layer Implementation Is Insufficient for Correctness |
-| --- | --- |
-| **Bit-error recovery / reliable file transfer** | Link-layer checksums and retries protect only one hop; corruption can still occur in source/destination filesystems, memory, or host buses before sending or after receiving, requiring an end-to-end file checksum. |
-| **Data encryption and authentication** | Threefold argument: (1) the transmission substrate must be trusted with keys, (2) data is exposed in the clear at node boundaries/fan-out, and (3) application-level authenticity still requires end-to-end verification. |
-| **Duplicate message suppression** | Lower layers cannot suppress application-level retries or crash-induced re-submissions without application state. |
-| **FIFO message ordering** | Per-circuit FIFO does not guarantee global action ordering across independent virtual circuits or intermediate processes; higher-level coordination is required. |
-| **Transaction management** | Applied in MIT's SWALLOW distributed data storage system, moving atomicity and recovery checks to the appropriate endpoint layer substantially reduced lower-layer overhead. |
+| Function                                        | Why Lower-Layer Implementation Is Insufficient for Correctness                                                                                                                                                            |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Bit-error recovery / reliable file transfer** | Link-layer checksums and retries protect only one hop; corruption can still occur in source/destination filesystems, memory, or host buses before sending or after receiving, requiring an end-to-end file checksum.      |
+| **Data encryption and authentication**          | Threefold argument: (1) the transmission substrate must be trusted with keys, (2) data is exposed in the clear at node boundaries/fan-out, and (3) application-level authenticity still requires end-to-end verification. |
+| **Duplicate message suppression**               | Lower layers cannot suppress application-level retries or crash-induced re-submissions without application state.                                                                                                         |
+| **FIFO message ordering**                       | Per-circuit FIFO does not guarantee global action ordering across independent virtual circuits or intermediate processes; higher-level coordination is required.                                                          |
+| **Transaction management**                      | Applied in MIT's SWALLOW distributed data storage system, moving atomicity and recovery checks to the appropriate endpoint layer substantially reduced lower-layer overhead.                                              |
 
 ## Design Takeaway
 

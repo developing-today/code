@@ -8,7 +8,7 @@
 
 This supplement documents the IANA "Sieve Actions" registry, registration template fields, and Expert Review governance rules established by:
 
-- IETF RFC 9122, *IANA Registry for Sieve Actions* (A. Melnikov and K. Murchison, June 2023, Proposed Standard): `https://www.rfc-editor.org/info/rfc9122/`.
+- IETF RFC 9122, _IANA Registry for Sieve Actions_ (A. Melnikov and K. Murchison, June 2023, Proposed Standard): `https://www.rfc-editor.org/info/rfc9122/`.
 
 ## Motivation
 
@@ -18,15 +18,15 @@ This supplement documents the IANA "Sieve Actions" registry, registration templa
 
 ## Registration Template (Section 2.1)
 
-| Field | Requirement / Semantics |
-| --- | --- |
-| `Name` | Canonical Sieve action name. |
-| `Description` | Concise summary of action behavior. |
-| `References` | One or more documents defining the action and significant updates (required for RFC-defined actions; optional for vendor-specific actions). |
-| `Capabilities` | Associated Sieve capability string(s) required to invoke the action. |
-| `Cancels Implicit Keep?` | Boolean/flag indicating whether the action cancels RFC 5228 Section 2.10.2 implicit keep. |
-| `Can Use With IMAP Events?` | Indicates compatibility with IMAP events in Sieve ([RFC 6785]). |
-| `Comments` | Optional clarifying notes. |
+| Field                       | Requirement / Semantics                                                                                                                     |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Name`                      | Canonical Sieve action name.                                                                                                                |
+| `Description`               | Concise summary of action behavior.                                                                                                         |
+| `References`                | One or more documents defining the action and significant updates (required for RFC-defined actions; optional for vendor-specific actions). |
+| `Capabilities`              | Associated Sieve capability string(s) required to invoke the action.                                                                        |
+| `Cancels Implicit Keep?`    | Boolean/flag indicating whether the action cancels RFC 5228 Section 2.10.2 implicit keep.                                                   |
+| `Can Use With IMAP Events?` | Indicates compatibility with IMAP events in Sieve ([RFC 6785]).                                                                             |
+| `Comments`                  | Optional clarifying notes.                                                                                                                  |
 
 ## Registration Procedure (Expert Review)
 

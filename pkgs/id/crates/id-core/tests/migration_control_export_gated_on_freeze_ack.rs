@@ -21,7 +21,13 @@ fn export_cannot_begin_before_freeze_is_acknowledged() {
     let tok = rec.lease().unwrap().fencing_token;
 
     assert_eq!(
-        rec.apply(Transition::BeginExport, &TransitionId(String::from("e0")), 0, tok, 1_100),
+        rec.apply(
+            Transition::BeginExport,
+            &TransitionId(String::from("e0")),
+            0,
+            tok,
+            1_100
+        ),
         Err(MigrationError::IllegalTransition {
             phase: MigrationPhase::Pending,
             transition: Transition::BeginExport,
@@ -29,10 +35,22 @@ fn export_cannot_begin_before_freeze_is_acknowledged() {
     );
     assert_eq!(rec.version(), 0);
 
-    rec.apply(Transition::RequestFreeze, &TransitionId(String::from("f1")), 0, tok, 1_200)
-        .unwrap();
+    rec.apply(
+        Transition::RequestFreeze,
+        &TransitionId(String::from("f1")),
+        0,
+        tok,
+        1_200,
+    )
+    .unwrap();
     assert_eq!(
-        rec.apply(Transition::BeginExport, &TransitionId(String::from("e1")), 1, tok, 1_300),
+        rec.apply(
+            Transition::BeginExport,
+            &TransitionId(String::from("e1")),
+            1,
+            tok,
+            1_300
+        ),
         Err(MigrationError::IllegalTransition {
             phase: MigrationPhase::Freezing,
             transition: Transition::BeginExport,
@@ -40,11 +58,23 @@ fn export_cannot_begin_before_freeze_is_acknowledged() {
     );
     assert!(!rec.freeze_acknowledged());
 
-    rec.apply(Transition::AcknowledgeFreeze, &TransitionId(String::from("f2")), 1, tok, 1_400)
-        .unwrap();
+    rec.apply(
+        Transition::AcknowledgeFreeze,
+        &TransitionId(String::from("f2")),
+        1,
+        tok,
+        1_400,
+    )
+    .unwrap();
     assert!(rec.freeze_acknowledged());
     assert_eq!(
-        rec.apply(Transition::BeginExport, &TransitionId(String::from("e2")), 2, tok, 1_500),
+        rec.apply(
+            Transition::BeginExport,
+            &TransitionId(String::from("e2")),
+            2,
+            tok,
+            1_500
+        ),
         Ok(ApplyOutcome::Applied)
     );
     assert_eq!(rec.phase(), MigrationPhase::Exporting);

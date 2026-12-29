@@ -36,6 +36,16 @@ Contacts := {}.{
     is_empty : State -> Bool
     is_empty = |state| List.is_empty(state.contacts)
 
+    ## True when the contact table has reached its 16-pointer capacity.
+    is_full : State -> Bool
+    is_full = |state| List.len(state.contacts) >= 16
+
+    ## True when a given hardware pointer ID is currently held.
+    has_contact : State, U64 -> Bool
+    has_contact = |state, id| List.fold(state.contacts, Bool.False, |found, contact|
+        found or contact.id == id
+    )
+
     ## Check whether a specific hardware pointer ID is currently tracked.
     is_holding : State, U64 -> Bool
     is_holding = |state, id| List.any(state.contacts, |contact| contact.id == id)
@@ -66,12 +76,58 @@ Contacts := {}.{
 }
 
 expect {
+    s0 = Contacts.start({})
+    Contacts.is_empty(s0) and !Contacts.is_full(s0) and Contacts.count(s0) == 0
+}
+
+expect {
+    s0 = Contacts.start({})
+    match Contacts.hold(s0, 7, DirectionInput.Direction.North) {
+        Ok(s1) => {
+            Contacts.count(s1) == 1
+                and Contacts.is_holding(s1, 7)
+                and !Contacts.is_holding(s1, 8)
+                and (match Contacts.direction_of(s1, 7) { Ok(DirectionInput.Direction.North) => Bool.True, _ => Bool.False })
+        }
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    s0 = Contacts.start({})
+    match Contacts.hold(s0, 1, DirectionInput.Direction.East) {
+        Ok(s1) => match Contacts.hold(s1, 1, DirectionInput.Direction.West) {
+            Ok(s2) => {
+                Contacts.count(s2) == 1
+                    and (match Contacts.direction_of(s2, 1) { Ok(DirectionInput.Direction.West) => Bool.True, _ => Bool.False })
+            }
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    s0 = Contacts.start({})
+    match Contacts.hold(s0, 2, DirectionInput.Direction.South) {
+        Ok(s1) => {
+            cleared = Contacts.clear(s1)
+            Contacts.is_empty(cleared) and match Contacts.direction_of(cleared, 2) {
+                Err(Missing) => Bool.True
+                _ => Bool.False
+            }
+        }
+        Err(_) => Bool.False
+    }
+}
+
+expect {
     empty = Contacts.start({})
     Contacts.is_empty(empty) and
         Contacts.count(empty) == 0 and
         !Contacts.is_holding(empty, 1) and
-        Contacts.direction_of(empty, 1) == Err(Missing) and
-        Contacts.latest(empty) == Err(Empty)
+        (match Contacts.direction_of(empty, 1) { Err(Missing) => Bool.True, _ => Bool.False }) and
+        (match Contacts.latest(empty) { Err(Empty) => Bool.True, _ => Bool.False })
 }
 
 expect {
@@ -88,8 +144,8 @@ expect {
                     !Contacts.is_empty(updated) and
                         Contacts.count(updated) == 2 and
                         Contacts.is_holding(updated, 10) and
-                        Contacts.direction_of(updated, 10) == Ok(DirectionInput.Direction.South) and
-                        Contacts.latest(updated) == Ok({ id: 10, direction: DirectionInput.Direction.South }) and
+                        (match Contacts.direction_of(updated, 10) { Ok(DirectionInput.Direction.South) => Bool.True, _ => Bool.False }) and
+                        (match Contacts.latest(updated) { Ok(got__) => got__.id == 10 and (match got__.direction { DirectionInput.Direction.South => Bool.True, _ => Bool.False }), _ => Bool.False }) and
                         Contacts.count(released) == 1 and
                         !Contacts.is_holding(released, 20) and
                         Contacts.is_empty(cleared)
