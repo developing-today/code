@@ -3011,3 +3011,18 @@ test("Dragon Inn Door offers only the guest's end-of-run actions on touch screen
   const actions = touchItems(resumed).flatMap(itemCommands);
   assert.ok(actions.includes("talk") && actions.includes("nextday") && !actions.includes("next"));
 });
+
+test("Sundial Sprint replaces steering and dash with Next after either result", () => {
+  const commands = outcome => {
+    const r = { ticks: 0, heat: 0, score: 0, app_result: { outcome } };
+    const screen = touchScreen("sundial-sprint", r, "Dial\nQueued: -\nButtons: [CW]");
+    assert.equal(screen.shown, "Dial\nQueued: -");
+    return Object.fromEntries(touchItems(screen).map(item => [item.t, itemCommands(item)]));
+  };
+  assert.deepEqual(commands("in_progress"), {
+    CCW: ["a"], Hold: ["s"], CW: ["d"], Dash: ["x"], Help: ["help"], Reset: ["reset"],
+  });
+  for (const outcome of ["finished", "scorched"]) {
+    assert.deepEqual(commands(outcome), { Next: ["next"], Help: ["help"], Reset: ["reset"] });
+  }
+});
