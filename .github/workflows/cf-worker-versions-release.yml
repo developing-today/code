@@ -412,6 +412,8 @@ jobs:
                   rows = result
               elif isinstance(result, dict):
                   rows = result.get("items") or result.get("deployments") or []
+              if not rows and isinstance(payload.get("deployments"), list):
+                  rows = payload["deployments"]
           deployments = [d for d in rows if isinstance(d, dict)]
           deployments.sort(key=lambda d: str(d.get("created_on") or ""))
           versions = (deployments[-1].get("versions") or []) if deployments else []

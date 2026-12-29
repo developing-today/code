@@ -405,7 +405,8 @@ class CfVersionReleaseFixtureTest(unittest.TestCase):
             + self.ANCIENT_VERSION
             + "', 'percentage': 100}]},\n"
             " ]\n"
-            " payload = deployments if os.environ.get('CF_LIST_SHAPE') == 'bare' else {'success': True, 'result': deployments}\n"
+            " shape = os.environ.get('CF_LIST_SHAPE', 'deployments')\n"
+            " payload = deployments if shape == 'bare' else ({'success': True, 'result': deployments} if shape == 'envelope' else {'deployments': deployments})\n"
             " print(json.dumps(payload))\n"
             "elif args[:3] == ['workers', 'versions', 'create']:\n"
             " print(json.dumps({'id': '" + CANDIDATE_VERSION + "'}))\n"
@@ -524,13 +525,22 @@ class CfVersionReleaseFixtureTest(unittest.TestCase):
         self.assertIn("deployed_commit=" + MERGE_COMMIT, outputs)
         self.assertIn("version_id=" + CANDIDATE_VERSION, outputs)
 
-    def test_bare_list_shape_is_accepted(self):
-        result = self.run_helper(extra_env={"CF_LIST_SHAPE": "bare"})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(
-            [{"version_id": CANDIDATE_VERSION, "percentage": 100}],
-            self.deployment_creates(),
-        )
+    def test_alternate_list_shapes_are_accepted(self):
+        # The default fixture shape is the real cf one
+        # ({"deployments": [...]}); the parser also accepts a bare list
+        # and a result envelope.
+        for shape in ("bare", "envelope"):
+            with self.subTest(shape=shape):
+                self.cf_log.unlink(missing_ok=True)
+                self.curl_log.unlink(missing_ok=True)
+                self.events_log.unlink(missing_ok=True)
+                self.github_output.unlink(missing_ok=True)
+                result = self.run_helper(extra_env={"CF_LIST_SHAPE": shape})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(
+                    [{"version_id": CANDIDATE_VERSION, "percentage": 100}],
+                    self.deployment_creates(),
+                )
 
     def test_candidate_mismatch_never_promotes_and_restores_previous(self):
         result = self.run_helper(mode="candidate-mismatch")
