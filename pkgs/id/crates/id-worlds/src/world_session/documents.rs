@@ -343,53 +343,60 @@ mod proptest_invariants {
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
-
         #[test]
-        fn public_and_viewable_name_rules_hold(
-            stem in "[a-z0-9_-]{1,20}",
-            valid_ext in prop::sample::select(vec![".txt", ".TXT", ".md", ".MD", ".markdown", ".Markdown"]),
-            invalid_ext in prop::sample::select(vec!["", ".rs", ".bin", ".json", ".txt.bak"]),
-            ctrl in 0_u8..=0x1f_u8,
+        fn prop_public_and_viewable_document_name_rules(
+            stem in r"[a-zA-Z0-9._\-]{0,32}",
+            ext in prop_oneof![
+                Just(""),
+                Just(".md"),
+                Just(".MD"),
+                Just(".markdown"),
+                Just(".Markdown"),
+                Just(".txt"),
+                Just(".TXT"),
+                Just(".rs"),
+                Just(".json"),
+            ],
+            sep in prop_oneof![Just(""), Just("/"), Just("\\"), Just("\n")],
         ) {
-            prop_assert!(!is_public_document_name(""));
-            prop_assert!(!is_viewable_document_name(""));
+            let name = format!("{stem}{sep}{ext}");
+            let expected_public = !name.is_empty()
+                && !crate::tags::is_internal_tag(&name)
+                && !name.contains('/')
+                && !name.contains('\\')
+                && !name.chars().any(char::is_control);
+            prop_assert_eq!(is_public_document_name(&name), expected_public);
 
-            let with_slash = format!("{stem}/doc.md");
-            let with_backslash = format!("{stem}\\doc.md");
-            let with_ctrl = format!("{stem}{}doc.md", char::from(ctrl));
-            prop_assert!(!is_public_document_name(&with_slash));
-            prop_assert!(!is_public_document_name(&with_backslash));
-            prop_assert!(!is_public_document_name(&with_ctrl));
-            prop_assert!(!is_viewable_document_name(&with_slash));
-            prop_assert!(!is_viewable_document_name(&with_backslash));
-            prop_assert!(!is_viewable_document_name(&with_ctrl));
-
-            let good = format!("{stem}{valid_ext}");
-            if !crate::tags::is_internal_tag(&good) {
-                prop_assert!(is_public_document_name(&good));
-                prop_assert!(is_viewable_document_name(&good));
+            let lower = name.to_ascii_lowercase();
+            let expected_viewable = expected_public
+                && (lower.ends_with(".md")
+                    || lower.ends_with(".markdown")
+                    || lower.ends_with(".txt"));
+            prop_assert_eq!(is_viewable_document_name(&name), expected_viewable);
+            if is_viewable_document_name(&name) {
+                prop_assert!(is_public_document_name(&name));
             }
-
-            let non_viewable = format!("{stem}{invalid_ext}");
-            prop_assert!(!is_viewable_document_name(&non_viewable));
         }
 
         #[test]
-        fn document_name_wire_size_matches_json_encoding(name in ".*") {
-            let encoded_len = serde_json::to_vec(&name).unwrap().len();
-            let wire = document_name_wire_size(&name);
-            prop_assert_eq!(wire, encoded_len + 1);
-            prop_assert!(wire >= name.len() + 3);
-        }
-
-        #[test]
-        fn document_names_page_enforces_byte_budget_and_cursor(
-            raw_names in prop::collection::vec(r#"[a-z0-9_"\-]{1,40}"#, 0..80),
+        fn prop_document_name_wire_size_matches_json_plus_separator(
+            name in "[^\x00]{0,128}",
         ) {
-            let names: Vec<String> = raw_names.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
+            let wire = document_name_wire_size(&name);
+            let encoded_len = serde_json::to_vec(&name).unwrap().len();
+            prop_assert_eq!(wire, encoded_len.saturating_add(1));
+            prop_assert!(wire >= name.len().saturating_add(3));
+        }
+
+        #[test]
+        fn prop_document_names_page_respects_budget_and_cursor(
+            mut names in prop::collection::vec(r"[a-z0-9\-_]{1,64}", 0..80),
+        ) {
+            names.sort();
+            names.dedup();
             let (page, next_after) = document_names_page(&names).unwrap();
-            let total_wire: usize = page.iter().map(|n| document_name_wire_size(n)).sum();
-            prop_assert!(total_wire <= MAX_RECORDS_PAGE_BYTES);
+            let used: usize = page.iter().map(|n| document_name_wire_size(n)).sum();
+            prop_assert!(used <= MAX_RECORDS_PAGE_BYTES);
             prop_assert_eq!(&page[..], &names[..page.len()]);
             if page.len() < names.len() {
                 prop_assert_eq!(next_after.as_deref(), page.last().map(String::as_str));

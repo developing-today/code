@@ -19,6 +19,7 @@
 **LIBXSMM** (BSD-3-Clause; [libxsmm/libxsmm](https://github.com/libxsmm/libxsmm), [ReadTheDocs](https://libxsmm.readthedocs.io/)) is a specialized C/Fortran library for **small dense/sparse matrix multiplications (SMM)**, **batch-reduce GEMM (BRGEMM)**, and **Tensor Processing Primitives (TPP)** powered by a built-in **runtime JIT machine-code generator**. Unlike general-purpose Goto-algorithm BLAS libraries ([OpenBLAS `0.3.34`](./openblas-0334-blis-and-apple-accelerate-sme-blas-2026-refresh.md), [BLIS `2.1`](./blis-21-jun-2026-plugins-control-trees-mixed-precision-osdi26-avx512-fp8-gemv-and-rust-numerical-crates-faer-nalgebra-rustfft-for-fleet-and-nix-2026.md)) that target large matrices via multi-level cache blocking and packing, LIBXSMM specializes in small and skinny shapes—typically $(M \cdot N \cdot K)^{1/3} \le 64$—where BLAS dispatch overhead, packing costs, and premature multithreading dominate runtime ([OpenBLAS #4580](https://github.com/OpenMathLib/OpenBLAS/issues/4580)).
 
 Through **2025–2026**, LIBXSMM evolved in three notable directions:
+
 1. **LIBXSMM 2.0 & `tpp-mlir` decoupling**: Deep-learning operators moved to the companion `libxsmm-dnn` repository while core TPP nanokernels became a compiler-composable backend in [`libxsmm/tpp-mlir`](https://github.com/libxsmm/tpp-mlir) (backing 2025–2026 papers on MLIR nanokernels and space-filling-curve matmuls).
 2. **Multi-architecture JIT expansion (`AVX-512` / `AMX` + `ARM64 SME` + `RISC-V RVV`)**: LIBXSMM now emits runtime kernels across x86-64 (`AVX-512` VNNI/BF16, Intel `AMX`), AArch64 (`NEON`, `SVE`, `SME` with Transpose-A and strided BRGEMM), RISC-V (`RVV`), and `ppc64le` ([Fedora Packages](https://packages.fedoraproject.org/pkgs/libxsmm/libxsmm/), [LIBXSMM Releases](https://github.com/libxsmm/libxsmm/releases)). On Apple M4 Pro `ARM SME` (`SVL=512`), [IPDPS 2026 / arXiv:2512.21473](https://arxiv.org/html/2512.21473v1) verified that LIBXSMM's `16×64` and `64×16` micro-kernels utilize all four `ZA` tiles at matrix edges, outperforming OpenBLAS and KleidiAI's 2-tile boundary handling.
 3. **Clear boundary for `developing-today/code`**: LIBXSMM is **not** a general BLAS/LAPACK replacement ([RIKEN FugakuNEXT May 2026](https://www.r-ccs.riken.jp/fugaku-next/fugakunext_basicdesign-technicalreport_en.pdf)), and its runtime JIT (`PROT_EXEC` pages) is incompatible with Wasm and restricted on iOS / hardened Android W^X policies. For **`fleet` Linux/Nix HPC or scientific workloads** with heavy small-matrix GEMM, LIBXSMM pairs cleanly with OpenBLAS/BLIS; for **portable Rust/Wasm/Android** (`id`, `roc-arcade`), pure-Rust **`faer`** remains the safer default.
@@ -30,6 +31,7 @@ Through **2025–2026**, LIBXSMM evolved in three notable directions:
 ### 2.1 Runtime JIT Code Generation & Dispatch Cache
 
 Instead of shipping thousands of statically compiled micro-kernels for every $(M, N, K, \text{lda}, \text{ldb}, \text{ldc})$ tuple, LIBXSMM compiles exact-shape assembly directly into executable memory at runtime on first dispatch and caches the function pointer in an internal thread-safe registry:
+
 - **Zero-overhead specialization**: Exact loop bounds are baked into immediates, eliminating tail-mask branches and packing overhead for small/skinny shapes.
 - **Explicit GEMM constraints**: Native LIBXSMM GEMM micro-kernels restrict `Alpha = 1`, `Beta ∈ {0, 1}`, and `TransA = 'N'` (with Transpose-A added selectively in newer SME/TPP paths) ([libxsmm/libxsmm](https://github.com/libxsmm/libxsmm)).
 - **Explicit lifecycle**: `libxsmm_init()` pays one-time CPUID/dispatch setup up front; `libxsmm_finalize()` frees JIT buffers cleanly (also invoked automatically at process exit).
@@ -38,6 +40,7 @@ Instead of shipping thousands of statically compiled micro-kernels for every $(M
 ### 2.2 Library Split, Packaging & Build Modes
 
 LIBXSMM exposes three distinct C/Fortran linking models:
+
 1. **Classic ABI Libraries** (CMake default static; `-DBUILD_SHARED_LIBS=ON` for `.so`/`.dylib`):
    - `libxsmm` (`libxsmm::libxsmm`): Thread-safe core library (takes caller-managed thread IDs; zero internal OpenMP dependency).
    - `libxsmmext`: Optional OpenMP-enabled extension library required when calling `*_omp` entry points.
@@ -52,13 +55,15 @@ LIBXSMM exposes three distinct C/Fortran linking models:
 ### 3.1 `tpp-mlir` & Compiler-Composed Nanokernels
 
 In `libxsmm/tpp-mlir` (formerly `tpp-sandbox`), LIBXSMM's Tensor Processing Primitives serve as the lowering target for MLIR linear-algebra passes ([libxsmm/tpp-mlir](https://github.com/libxsmm/tpp-mlir)), supporting three 2025–2026 research milestones:
-- **VECTORIZER (2025)**: *Library Liberation: Competitive Performance Matmul Through Compiler-composed Nanokernels*.
-- **CACHE (2026)**: *Space Filling Curves is All You Need: Communication-Avoiding Matrix Multiplication Made Simple*.
-- **DSL (2026)**: *Bridging Tiled Domain-Specific Languages to CPU Matrix Accelerator via MLIR Nano-Kernels*.
+
+- **VECTORIZER (2025)**: _Library Liberation: Competitive Performance Matmul Through Compiler-composed Nanokernels_.
+- **CACHE (2026)**: _Space Filling Curves is All You Need: Communication-Avoiding Matrix Multiplication Made Simple_.
+- **DSL (2026)**: _Bridging Tiled Domain-Specific Languages to CPU Matrix Accelerator via MLIR Nano-Kernels_.
 
 ### 3.2 ARM SME (`Apple M4 Pro` / ARMv9) Evaluation (Dec 2025 / IPDPS 2026)
 
-*Demystifying ARM SME to Optimize General Matrix Multiplications* ([arXiv:2512.21473](https://arxiv.org/html/2512.21473v1), [IPDPS 2026](https://www.computer.org/csdl/proceedings-article/ipdps/2026/060200b233/2hJUChWuiaY)) systematically benchmarked **LIBXSMM**, **OpenBLAS**, **KleidiAI**, **Apple Accelerate**, and **MpGEMM** on an Apple M4 Pro (`SVL = 512` bits, four `16×16` FP32 `ZA0.S`–`ZA3.S` outer-product tiles, shared 16 MB L2 per 5 P-cores):
+_Demystifying ARM SME to Optimize General Matrix Multiplications_ ([arXiv:2512.21473](https://arxiv.org/html/2512.21473v1), [IPDPS 2026](https://www.computer.org/csdl/proceedings-article/ipdps/2026/060200b233/2hJUChWuiaY)) systematically benchmarked **LIBXSMM**, **OpenBLAS**, **KleidiAI**, **Apple Accelerate**, and **MpGEMM** on an Apple M4 Pro (`SVL = 512` bits, four `16×16` FP32 `ZA0.S`–`ZA3.S` outer-product tiles, shared 16 MB L2 per 5 P-cores):
+
 - **Where LIBXSMM wins**: With `SVL = 512`, utilizing all four `ZA` tiles allows `32×32`, `16×64`, and `64×16` micro-kernels. LIBXSMM generates **`16×64` and `64×16` edge micro-kernels** that keep all four `ZA` tiles busy on skinny/irregular boundaries, whereas OpenBLAS and KleidiAI fall back to 2 tiles at boundaries.
 - **Where LIBXSMM loses**: On large DeepSeek/LLaMA GEMMs, LIBXSMM lacks multi-level L2/L3 cache blocking and dual-matrix packing; **MpGEMM** (combining Goto-style cache blocking with 4-Z-register grouped loads) reached up to **94% of peak SME throughput** and **1.23x speedup over Apple Accelerate**.
 
@@ -72,14 +77,14 @@ In `libxsmm/tpp-mlir` (formerly `tpp-sandbox`), LIBXSMM's Tensor Processing Prim
 
 ## 4. Comparison: LIBXSMM 2.0 vs. OpenBLAS `0.3.34` vs. BLIS `2.1` vs. `faer`
 
-| Dimension | LIBXSMM 2.0 (TPP) | OpenBLAS `0.3.34` | BLIS `2.1` | Rust `faer` |
-| --- | --- | --- | --- | --- |
-| **License** | BSD-3-Clause | BSD-3-Clause | BSD-3-Clause | MIT |
-| **Sweet Spot** | Small/skinny GEMM ($(MNK)^{1/3} \le 64$), BRGEMM, sparse-block | Medium/large GEMM + full BLAS/LAPACK | Medium/large GEMM, custom micro-kernel plugins | Pure-Rust dense/sparse linear algebra (no C/Fortran) |
-| **Execution Model** | Runtime JIT assembly emission (`PROT_EXEC`) | Static handwritten asm + runtime CPUID dispatch | Static micro-kernels + runtime control-tree plugins | Pure Rust + SIMD intrinsics (AOT) |
-| **ARM64 SME Support** | 4-tile `32×32`/`16×64`/`64×16` + Transpose-A BRGEMM | Handwritten SME (2-tile edges; no SME2 multi-vec) | Plugin-extensible; x86 AVX-512/FP8 focus | Portable NEON/AVX; no runtime JIT |
-| **Wasm / iOS / Android W^X** | **Blocked** for JIT (`INTRINSICS=1` static fallback loses edge) | Native C/asm (no JIT); Android 16 KB ELF align needed | Native C/asm (no JIT) | **Full Wasm + Android + iOS** (`no_std` / pure Rust) |
-| **Cache Tiling (Large GEMM)** | None (unrolling bloats I-cache on large shapes) | Full Goto L1/L2/L3 blocking | Full Goto L1/L2/L3 blocking | Full cache-blocked Goto-style Rust |
+| Dimension                     | LIBXSMM 2.0 (TPP)                                               | OpenBLAS `0.3.34`                                     | BLIS `2.1`                                          | Rust `faer`                                          |
+| ----------------------------- | --------------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------- |
+| **License**                   | BSD-3-Clause                                                    | BSD-3-Clause                                          | BSD-3-Clause                                        | MIT                                                  |
+| **Sweet Spot**                | Small/skinny GEMM ($(MNK)^{1/3} \le 64$), BRGEMM, sparse-block  | Medium/large GEMM + full BLAS/LAPACK                  | Medium/large GEMM, custom micro-kernel plugins      | Pure-Rust dense/sparse linear algebra (no C/Fortran) |
+| **Execution Model**           | Runtime JIT assembly emission (`PROT_EXEC`)                     | Static handwritten asm + runtime CPUID dispatch       | Static micro-kernels + runtime control-tree plugins | Pure Rust + SIMD intrinsics (AOT)                    |
+| **ARM64 SME Support**         | 4-tile `32×32`/`16×64`/`64×16` + Transpose-A BRGEMM             | Handwritten SME (2-tile edges; no SME2 multi-vec)     | Plugin-extensible; x86 AVX-512/FP8 focus            | Portable NEON/AVX; no runtime JIT                    |
+| **Wasm / iOS / Android W^X**  | **Blocked** for JIT (`INTRINSICS=1` static fallback loses edge) | Native C/asm (no JIT); Android 16 KB ELF align needed | Native C/asm (no JIT)                               | **Full Wasm + Android + iOS** (`no_std` / pure Rust) |
+| **Cache Tiling (Large GEMM)** | None (unrolling bloats I-cache on large shapes)                 | Full Goto L1/L2/L3 blocking                           | Full Goto L1/L2/L3 blocking                         | Full cache-blocked Goto-style Rust                   |
 
 ---
 
@@ -118,6 +123,6 @@ In `libxsmm/tpp-mlir` (formerly `tpp-sandbox`), LIBXSMM's Tensor Processing Prim
 ## 9. Primary References
 
 1. Official repository & documentation — [`libxsmm/libxsmm`](https://github.com/libxsmm/libxsmm), [LIBXSMM Releases](https://github.com/libxsmm/libxsmm/releases), [LIBXSMM ReadTheDocs](https://libxsmm.readthedocs.io/), and [`libxsmm/tpp-mlir`](https://github.com/libxsmm/tpp-mlir).
-2. ARM SME & GEMM comparative evaluation — *Demystifying ARM SME to Optimize General Matrix Multiplications* (Dec 2025 / IPDPS 2026): [arXiv:2512.21473](https://arxiv.org/html/2512.21473v1), [IEEE IPDPS 2026](https://www.computer.org/csdl/proceedings-article/ipdps/2026/060200b233/2hJUChWuiaY).
+2. ARM SME & GEMM comparative evaluation — _Demystifying ARM SME to Optimize General Matrix Multiplications_ (Dec 2025 / IPDPS 2026): [arXiv:2512.21473](https://arxiv.org/html/2512.21473v1), [IEEE IPDPS 2026](https://www.computer.org/csdl/proceedings-article/ipdps/2026/060200b233/2hJUChWuiaY).
 3. HPC & BLAS ecosystem context — [OpenBLAS #4580 (small-matrix aarch64)](https://github.com/OpenMathLib/OpenBLAS/issues/4580), [RIKEN FugakuNEXT Basic Design Technical Report (May 2026)](https://www.r-ccs.riken.jp/fugaku-next/fugakunext_basicdesign-technicalreport_en.pdf), [Fedora `libxsmm` Package](https://packages.fedoraproject.org/pkgs/libxsmm/libxsmm/), [Debian `libxsmm` Package Tracker](https://tracker.debian.org/pkg/libxsmm).
 4. Rust & scientific integrations — [`cp2k-rs` (arXiv:2612.13326, Dec 2026)](https://arxiv.org/html/2612.13326v1), [`cp2k/cp2k` Releases](https://github.com/cp2k/cp2k/releases), and [`mizukami-group/llmlip.rs`](https://github.com/mizukami-group/llmlip.rs).

@@ -30,12 +30,12 @@ Acts as a mandatory per-path header and separator preceding each ERO or RRO when
 
 ### 2.2 PCEP TLVs
 
-| TLV Name | Type | Length | Placement | Key Fields and Semantics |
-| :--- | :--- | :--- | :--- | :--- |
-| `MULTIPATH-CAP` | `60` | `4` | `OPEN`, `LSP` | 16-bit `Number of Multipaths` (`0` = unlimited; forward primary paths only) + 16-bit Flags: bit 11 `C` (Composite), bit 12 `F` (Forward Class), bit 13 `O` (Oppdir), bit 15 `W` (Weight) |
-| `MULTIPATH-WEIGHT` | `61` | `4` | `PATH-ATTRIB` | 32-bit unsigned `Weight` (default `1` if TLV/object absent; `0` drains path and marks SR segment list invalid per RFC 9256) |
-| `MULTIPATH-OPPDIR-PATH` | `63` | `8` | `PATH-ATTRIB` | 16-bit Reserved + 16-bit Flags (bit 14 `L` Link co-routed, bit 15 `N` Node co-routed) + 32-bit non-zero `Opposite-Direction Path ID` |
-| `MULTIPATH-FORWARD-CLASS` | `76` | `4` | `PATH-ATTRIB` | 32-bit Flags: bit 0 `T` (MPLS TC type), bits 1-28 Unassigned, bits 29-31 `FC` (3-bit forwarding class `0..7`) |
+| TLV Name                  | Type | Length | Placement     | Key Fields and Semantics                                                                                                                                                                 |
+| :------------------------ | :--- | :----- | :------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MULTIPATH-CAP`           | `60` | `4`    | `OPEN`, `LSP` | 16-bit `Number of Multipaths` (`0` = unlimited; forward primary paths only) + 16-bit Flags: bit 11 `C` (Composite), bit 12 `F` (Forward Class), bit 13 `O` (Oppdir), bit 15 `W` (Weight) |
+| `MULTIPATH-WEIGHT`        | `61` | `4`    | `PATH-ATTRIB` | 32-bit unsigned `Weight` (default `1` if TLV/object absent; `0` drains path and marks SR segment list invalid per RFC 9256)                                                              |
+| `MULTIPATH-OPPDIR-PATH`   | `63` | `8`    | `PATH-ATTRIB` | 16-bit Reserved + 16-bit Flags (bit 14 `L` Link co-routed, bit 15 `N` Node co-routed) + 32-bit non-zero `Opposite-Direction Path ID`                                                     |
+| `MULTIPATH-FORWARD-CLASS` | `76` | `4`    | `PATH-ATTRIB` | 32-bit Flags: bit 0 `T` (MPLS TC type), bits 1-28 Unassigned, bits 29-31 `FC` (3-bit forwarding class `0..7`)                                                                            |
 
 For **Composite Candidate Paths**, each `PATH-ATTRIB` carries a `COLOR` TLV (RFC 9863), an optional `MULTIPATH-WEIGHT` TLV, and an **empty ERO** placeholder (non-empty ERO MUST trigger PCErr). Per-Flow Candidate Paths additionally set both `C` and `F` flags and include `MULTIPATH-FORWARD-CLASS`.
 
@@ -58,14 +58,14 @@ RFC 10066 additively extends RFC 8231 (`PCRpt`, `PCUpd`), RFC 8281 (`PCInitiate`
 
 ### 4.1 IANA PCEP-ERROR Allocations
 
-| Error-Type | Error-Value | Trigger Condition |
-| :--- | :--- | :--- |
-| `10` (Invalid Object) | `38` | Conflicting non-zero Path ID within the same LSP |
-| `10` (Invalid Object) | `45` | Unexpected `PATH-ATTRIB` object without negotiated `MULTIPATH-CAP` |
-| `19` (Invalid Operation) | `21` | Non-empty ERO received for a composite candidate path |
-| `19` (Invalid Operation) | `36` | Exceeded PCC `Number of Multipaths` or unnegotiated per-path TLV capability |
-| `19` (Invalid Operation) | `37` | `Opposite-Direction Path ID == 0`, asymmetric mapping, or matching `R`-flags |
-| `19` (Invalid Operation) | `38` | Both `LOAD-BALANCING` object and `MULTIPATH-CAP` TLV in the same `PCReq` |
+| Error-Type               | Error-Value | Trigger Condition                                                            |
+| :----------------------- | :---------- | :--------------------------------------------------------------------------- |
+| `10` (Invalid Object)    | `38`        | Conflicting non-zero Path ID within the same LSP                             |
+| `10` (Invalid Object)    | `45`        | Unexpected `PATH-ATTRIB` object without negotiated `MULTIPATH-CAP`           |
+| `19` (Invalid Operation) | `21`        | Non-empty ERO received for a composite candidate path                        |
+| `19` (Invalid Operation) | `36`        | Exceeded PCC `Number of Multipaths` or unnegotiated per-path TLV capability  |
+| `19` (Invalid Operation) | `37`        | `Opposite-Direction Path ID == 0`, asymmetric mapping, or matching `R`-flags |
+| `19` (Invalid Operation) | `38`        | Both `LOAD-BALANCING` object and `MULTIPATH-CAP` TLV in the same `PCReq`     |
 
 ## 5. Security and Operational Considerations
 

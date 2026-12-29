@@ -69,14 +69,16 @@ board, returning `BadFormat` or `BadBoard` on invalid input.
 
 ## Testing
 
-Run the consumer test suite from the repository root:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-prism-match/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-prism-match/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-prism-match/tests/package.roc
 ```
 
+- [package.roc](package.roc) exports `[Runs, Turn, Cascade, Refill, Round, Hint, Shuffle, Checkpoint]` with zero package dependencies (`0` inline `expect` assertions in library modules).
 - [tests/package.roc](tests/package.roc) imports this package via the `prism` alias (`package [Consumer] { prism: "../package.roc" }`).
-- [tests/Consumer.roc](tests/Consumer.roc) exercises the exported modules with 40 `expect` assertions.
+- [tests/Consumer.roc](tests/Consumer.roc) exercises the exported modules with `40` `expect` assertions.
 - Companion consumers: [prism-match-stdio](../../examples/prism-match-stdio/README.md) and [prism-match](../../apps/prism-match/README.md).
 
 ## Scheduled CI & Fleet Registry

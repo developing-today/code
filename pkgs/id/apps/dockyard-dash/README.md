@@ -48,3 +48,6 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/dockyard-dash/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/dockyard-dash/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app dockyard-dash
 ```
+## Scheduled CI coverage
+
+Automated CI verification and scheduled checks for `pkgs/id/` apps are cataloged in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and enforced by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml).

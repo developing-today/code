@@ -12,6 +12,10 @@
 //!   `Malformed`).
 //! - Not covered: maximum resource-limit allocations (`MAX_ARRAY_SLOTS + 1`, `MAX_SLOT_BYTES + 1`,
 //!   `MAX_ENCODED_BYTES + 1`) and `id_uri` transport syntax (#9117).
+//!
+//! ABI boundary note: host-side Rust spec-table test exercising `id_core::id_shape`
+//! strictly above the Plaza guest ABI v1 boundary (`pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`); declares no FFI exports or Roc shims.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

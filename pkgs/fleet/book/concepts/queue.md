@@ -501,7 +501,10 @@ the park columns (`park_kind`, `wait_kind`, `ready_condition`),
 (`blocked_deps`, `dep_next_recheck_at`, `dep_blocked_until`, `dep_recheck_seconds`),
 and the resolution columns (`resolution`, `resolution_category`, `resolution_substatus`),
 plus `resolution_reason`, `resolution_ref`, `resolved_by`, and `resolved_at`. Its `(queue, dedupe_key)` index is
-deliberately **not unique** — enqueue dedupe is a read-then-insert check.
+deliberately **not unique** so backup import accepts historical duplicate
+keys. The Rust/Turso enqueue path serializes its live-key read and possible
+insert in a `BEGIN IMMEDIATE` transaction, so concurrent admissions resolve
+to one live row without a unique-index migration (#35326).
 Alongside: `leases` (one row per task), `lanes` (seeded with the 156
 canonical lanes when empty), `workers`, `checkpoints`, `repo_task_lane_ledger`,
 `events`, `creation_outbox` (+ its circuit singleton), and `merge_intents`.

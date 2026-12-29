@@ -10,8 +10,9 @@ are out of scope.
 Run inline module `expect` checks (16 inline: 11 in [`Graph.roc`](Graph.roc), 5 in [`RunGraph.roc`](RunGraph.roc), and 0 in [`Backup.roc`](Backup.roc)) and external consumer tests (81 across the 4 modules in [`tests/package.roc`](tests/package.roc); 97 total) from the repository root with the repository-pinned Roc compiler on Fleet:
 
 ```sh
-roc test pkgs/id/packages/id-graph/package.roc
-roc test pkgs/id/packages/id-graph/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-graph/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-graph/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-graph/tests/package.roc
 ```
 
 The [consumer suite](tests/package.roc) checks typed decoded rows, invalid row
