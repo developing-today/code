@@ -52,7 +52,7 @@ fn provider_adapter_enforces_deny_by_default_bounds_revoke_and_audit() {
     // Malformed and expired frames are refused before grant lookup.
     let malformed = adapter.handle_request(world, &json!({ "provider": "" }), 100);
     assert_eq!(malformed["ok"], json!(false));
-    assert_eq!(malformed["reason"], json!(REFUSAL_MALFORMED));
+    assert_eq!(malformed["error"], json!(REFUSAL_MALFORMED));
 
     let expired = adapter.handle_request(
         world,
@@ -60,7 +60,7 @@ fn provider_adapter_enforces_deny_by_default_bounds_revoke_and_audit() {
         100,
     );
     assert_eq!(expired["ok"], json!(false));
-    assert_eq!(expired["reason"], json!(REFUSAL_EXPIRED));
+    assert_eq!(expired["error"], json!(REFUSAL_EXPIRED));
 
     // Ungranted provider is refused (never grant-on-use).
     let ungranted = adapter.handle_request(
@@ -74,7 +74,7 @@ fn provider_adapter_enforces_deny_by_default_bounds_revoke_and_audit() {
         200,
     );
     assert_eq!(ungranted["ok"], json!(false));
-    assert_eq!(ungranted["reason"], json!(REFUSAL_NOT_GRANTED));
+    assert_eq!(ungranted["error"], json!(REFUSAL_NOT_GRANTED));
 
     // Grant without executor refuses provider_unavailable.
     adapter.grant(world, "client.custom.unwired", bounds);
@@ -89,7 +89,7 @@ fn provider_adapter_enforces_deny_by_default_bounds_revoke_and_audit() {
         300,
     );
     assert_eq!(unwired["ok"], json!(false));
-    assert_eq!(unwired["reason"], json!(REFUSAL_UNAVAILABLE));
+    assert_eq!(unwired["error"], json!(REFUSAL_UNAVAILABLE));
 
     // Grant notify executor: valid hint succeeds, content field is forbidden,
     // invalid head is rejected, and per_minute=2 rate-limits the 3rd execution.
@@ -122,7 +122,7 @@ fn provider_adapter_enforces_deny_by_default_bounds_revoke_and_audit() {
         1_100,
     );
     assert_eq!(forbidden["ok"], json!(false));
-    assert_eq!(forbidden["reason"], json!(REFUSAL_CONTENT_FORBIDDEN));
+    assert_eq!(forbidden["error"], json!(REFUSAL_CONTENT_FORBIDDEN));
 
     // Third call within the 60s window hits per_minute=2 rate limit.
     let limited = adapter.handle_request(
@@ -136,7 +136,7 @@ fn provider_adapter_enforces_deny_by_default_bounds_revoke_and_audit() {
         1_200,
     );
     assert_eq!(limited["ok"], json!(false));
-    assert_eq!(limited["reason"], json!(REFUSAL_RATE_LIMITED));
+    assert_eq!(limited["error"], json!(REFUSAL_RATE_LIMITED));
 
     // After 60_000 ms, window resets; non-unsigned head still fails validation.
     let bad_head = adapter.handle_request(
@@ -150,7 +150,7 @@ fn provider_adapter_enforces_deny_by_default_bounds_revoke_and_audit() {
         62_000,
     );
     assert_eq!(bad_head["ok"], json!(false));
-    assert_eq!(bad_head["reason"], json!(REFUSAL_INVALID_HEAD));
+    assert_eq!(bad_head["error"], json!(REFUSAL_INVALID_HEAD));
 
     // Immediate revoke removes the grant and produces REFUSAL_REVOKED.
     assert!(adapter.revoke(world, CLIENT_NOTIFY_PROVIDER));
@@ -166,7 +166,7 @@ fn provider_adapter_enforces_deny_by_default_bounds_revoke_and_audit() {
         63_000,
     );
     assert_eq!(revoked["ok"], json!(false));
-    assert_eq!(revoked["reason"], json!(REFUSAL_REVOKED));
+    assert_eq!(revoked["error"], json!(REFUSAL_REVOKED));
 
     // Every single decision appended an audit entry.
     assert_eq!(adapter.audit_entries().len(), 9);

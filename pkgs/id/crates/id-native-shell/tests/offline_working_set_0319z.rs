@@ -80,7 +80,17 @@ fn offline_presence_marks_saved_records_unverified_and_missing_records_missing(
         max_objects: 5,
         max_bytes: 1_024,
     };
-    let saved = vec!["doc-a".to_owned(), "unrelated".to_owned()];
+    // On main the readback must be scoped to the request: an
+    // out-of-request ID is a hard error, not ignored
+    // (offline_working_set.rs plan_offline_presence).
+    assert!(
+        plan_offline_presence(
+            &request,
+            &["doc-a".to_owned(), "unrelated".to_owned()]
+        )
+        .is_err()
+    );
+    let saved = vec!["doc-a".to_owned()];
 
     let offline_plan = plan_offline_presence(&request, &saved)?;
     assert_eq!(offline_plan.ready_objects, 0);
