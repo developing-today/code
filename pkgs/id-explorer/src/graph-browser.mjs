@@ -58,6 +58,10 @@ function ownerActions(host, selected, read, signal) {
     actions.remember = record => invoke("remember", record.parent, record);
     actions.currentChoices = parent => invoke("currentChoices", parent, parent);
   }
+  if (host.replayChoice) {
+    actions.replayChoice = (parent, ledger) => invoke("replayChoice", parent, parent, ledger);
+    if (host.choices) actions.choices = parent => invoke("choices", parent, parent);
+  }
   if (host.prepareDocument)
     actions.prepareDocument = (target, expected) => invoke("prepareDocument", target, target, expected);
   return actions;
