@@ -29,6 +29,12 @@
         systems.follows = "systems";
       };
     };
+    # Splits Rust dependency compilation out of check derivations
+    # (craneLib.buildDepsOnly -> cargoArtifacts) so parallel Rust checks reuse
+    # compiled third-party crates instead of recompiling them on every runner.
+    crane = {
+      url = "github:ipetkov/crane/01bc1d404a51a0a07e9d8759cd50a7903e218c82";
+    };
   };
 
   outputs =
@@ -38,6 +44,7 @@
       rust-overlay,
       flake-utils,
       bun2nix,
+      crane,
       # TODO: consider use systems here?
       ...
     }:
@@ -50,8 +57,8 @@
       # their feature sets from composition/variants.toml, never inline.
       variantsConfig = builtins.fromTOML (builtins.readFile ./composition/variants.toml);
       # The root flake injects its pinned Crane input for NixOS runtime
-      # builds; standalone ID flakes keep their existing package builder.
-      craneInput = args.crane or null;
+      # builds; standalone ID flakes use their own pinned Crane input.
+      craneInput = args.crane or crane;
     in
     flake-utils.lib.eachDefaultSystem (
       system:
@@ -121,6 +128,40 @@
           outputHashes = {
             "p2panda-core-0.7.1" = "sha256-9QbbXbjFMwsGKCYV6BIPOnOqLegGFexDvoph79yNpOQ=";
           };
+        };
+
+        # Shared compiled Cargo dependency artifacts (dev/test profile with
+        # --all-features) so parallel Rust checks unpack precompiled third-party
+        # crates instead of recompiling ~600 crates on every runner.
+        checkCargoArtifacts = craneLib.buildDepsOnly {
+          pname = "id-check-deps";
+          version = "0.1.0";
+          src = ./.;
+          strictDeps = true;
+          cargoVendorDir = cargoDeps;
+          CARGO_PROFILE = "";
+          CARGO_INCREMENTAL = "0";
+          CARGO_PROFILE_TEST_DEBUG = "line-tables-only";
+          CARGO_PROFILE_DEV_DEBUG = "line-tables-only";
+          cargoExtraArgs = "--locked --all-features";
+          doCheck = true;
+          dontUseCmakeConfigure = true;
+          buildInputs =
+            if pkgs.stdenv.hostPlatform.isDarwin then
+              [ pkgs.openssl ]
+            else
+              buildInputs;
+          nativeBuildInputs = [
+            pkgs.pkg-config
+            pkgs.cmake
+            rustToolchain
+          ];
+          inherit (opensslEnv)
+            OPENSSL_DIR
+            OPENSSL_LIB_DIR
+            OPENSSL_INCLUDE_DIR
+            PKG_CONFIG_PATH
+            ;
         };
 
         # Root runtime packages use Crane's separate dependency derivation so
@@ -459,6 +500,7 @@
             extraNativeBuildInputs ? [ ],
             beforeCheck ? "",
             needsCargoSetup ? true,
+            useSharedCargoArtifacts ? needsCargoSetup,
             needsRustToolchain ? true,
             needsBuildInputs ? true,
             installWebDeps ? false,
@@ -497,6 +539,7 @@
                 ++ pkgs.lib.optionals needsCargoSetup (
                   checkCargoNativeBuildInputs ++ [ pkgs.rustPlatform.cargoSetupHook ]
                 )
+                ++ pkgs.lib.optionals useSharedCargoArtifacts [ craneLib.inheritCargoArtifactsHook ]
                 ++ pkgs.lib.optionals installWebDeps (checkWebNativeBuildInputs ++ [ bun2nixPkg.hook ])
                 ++ pkgs.lib.optionals compileRocWorldHost checkRocNativeBuildInputs
                 ++ extraNativeBuildInputs;
@@ -513,6 +556,7 @@
               buildPhase = ''
                 export HOME=$(mktemp -d)
                 export CARGO_HOME=$HOME/.cargo
+                ${pkgs.lib.optionalString useSharedCargoArtifacts ''export CARGO_TARGET_DIR="''${CARGO_TARGET_DIR:-$PWD/target}"''}
 
                 ${if buildWebAssets then stageWebDist else ""}
 
@@ -528,6 +572,7 @@
               '';
             }
             // pkgs.lib.optionalAttrs needsCargoSetup { inherit cargoDeps; }
+            // pkgs.lib.optionalAttrs useSharedCargoArtifacts { cargoArtifacts = checkCargoArtifacts; }
             // pkgs.lib.optionalAttrs installWebDeps {
               inherit bunDeps;
               bunRoot = "web";
@@ -800,6 +845,7 @@
             # for diagnostics and fails the entire derivation.
             crashGateSuite = mkCheckWith {
               name = "crash-gate-suite";
+              useSharedCargoArtifacts = false;
               checkCommand = ''
                 failed=0
                 for recipe in crash-gate crash-gate-sampled crash-gate-sweep crash-gate-control crash-gate-ingest; do
@@ -809,6 +855,28 @@
                 test "$failed" -eq 0
               '';
             };
+            # Non-default Bevy/native-shell members compile ~400 extra crates.
+            # Run clippy and tests together in one build directory so each
+            # pair compiles those crates once instead of twice on separate VMs.
+            mkPairSuite =
+              name: clippyRecipe: testRecipe:
+              mkCheckWith {
+                inherit name;
+                installWebDeps = false;
+                buildWebAssets = false;
+                compileRocWorldHost = false;
+                checkCommand = ''
+                  failed=0
+                  for recipe in ${clippyRecipe} ${testRecipe}; do
+                    echo "Running $recipe"
+                    just "$recipe" || failed=1
+                  done
+                  test "$failed" -eq 0
+                '';
+              };
+            nativeShellSuite = mkPairSuite "native-shell-suite" "clippy-native-shell" "test-native-shell";
+            bevyBridgeSuite = mkPairSuite "bevy-bridge-suite" "clippy-bevy-bridge" "test-bevy-bridge";
+            bevyPresenterSuite = mkPairSuite "bevy-presenter-suite" "clippy-bevy-presenter" "test-bevy-presenter";
             individualChecks = {
               # CI-safe checks (read-only): cargo-fmt-check web-fmt-check clippy-lint web-lint test-sandbox test-crate-integration test-web-unit test-web-typecheck roc-test roc-examples doc build release
               # NixOS VM integration tests (Linux only): nixos-serve nixos-world-host nixos-e2e
@@ -830,6 +898,7 @@
               release = mkCheckWith {
                 name = "release";
                 justCmd = "release";
+                useSharedCargoArtifacts = false;
                 extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
               };
               cargo-fmt-check = mkCheckRustOnly "cargo-fmt-check" "cargo-fmt-check";
@@ -837,14 +906,14 @@
               clippy-lint = mkCheck "clippy-lint" "clippy-lint";
               # id-native-shell gate (#5582): the crate is a non-default
               # workspace member, invisible to the default-member checks.
-              clippy-native-shell = mkCheckCargoOnly "clippy-native-shell" "clippy-native-shell";
+              clippy-native-shell = nativeShellSuite;
               # id-bevy-bridge gate (#13704): also a non-default member.
               # test-bevy-bridge runs the replay oracle, the acceptance
               # gate for a bump of the bridge's pinned bevy_ecs.
-              clippy-bevy-bridge = mkCheckCargoOnly "clippy-bevy-bridge" "clippy-bevy-bridge";
+              clippy-bevy-bridge = bevyBridgeSuite;
               # id-bevy-presenter gate (#13705): the Bevy slice 4
               # presenter-client app, another non-default member.
-              clippy-bevy-presenter = mkCheckCargoOnly "clippy-bevy-presenter" "clippy-bevy-presenter";
+              clippy-bevy-presenter = bevyPresenterSuite;
               web-lint = mkCheckBiome "web-lint" "web-lint";
               # test-unit plus the four shards cover the same root suite
               # as test-sandbox, without building and running that suite twice.
@@ -857,7 +926,7 @@
               ];
               test-unit = mkCheck "test-unit" "test-unit";
               test-crate-integration = mkCheck "test-crate-integration" "test-crate-integration";
-              test-native-shell = mkCheckCargoOnly "test-native-shell" "test-native-shell";
+              test-native-shell = nativeShellSuite;
               # The release driver runs this focused contract check on
               # Darwin without entering the full dev shell, which imports
               # Roc and is not evaluable on that platform.
@@ -873,11 +942,18 @@
               test-android-remote = mkCheckCargoOnly "test-android-remote" "test-android-remote";
               test-tui-shell = mkCheck "test-tui-shell" "test-tui-shell";
               test-hw-shell = mkCheck "test-hw-shell" "test-hw-shell";
-              test-bevy-bridge = mkCheckCargoOnly "test-bevy-bridge" "test-bevy-bridge";
-              test-bevy-presenter = mkCheckCargoOnly "test-bevy-presenter" "test-bevy-presenter";
+              test-bevy-bridge = bevyBridgeSuite;
+              test-bevy-presenter = bevyPresenterSuite;
               # Independently built Rust example suites, including the
               # fixed-step Rapier replay slice for #22773.
-              test-rust-examples = mkCheckCargoOnly "test-rust-examples" "test-rust-examples";
+              test-rust-examples = mkCheckWith {
+                name = "test-rust-examples";
+                justCmd = "test-rust-examples";
+                useSharedCargoArtifacts = false;
+                installWebDeps = false;
+                buildWebAssets = false;
+                compileRocWorldHost = false;
+              };
               # Rebuild the Rust counter guest from source and run the
               # sandbox tests against the rebuilt module (#7904) -- the
               # roc-examples pattern. Wasm bytes are not reproducible
@@ -1171,7 +1247,6 @@
                 src = ./.;
                 nativeBuildInputs = [
                   rustToolchain
-                  pkgs.bun
                   # TODO: Switch back to `bunx playwright test` once Bun supports Playwright's
                   # ESM config loader (.esm.preflight virtual imports). Bun's runtime doesn't handle
                   # the Node.js-specific ESM hooks that Playwright uses for TypeScript config loading.
@@ -1195,11 +1270,10 @@
                   export ID_SIGNED_WORLD_E2E_BIN="${signedWorldFixture}/bin/signed_world_e2e"
                   test -x "$ID_SIGNED_WORLD_E2E_BIN"
 
-                  # Install e2e deps from pre-fetched cache (separate from web deps)
-                  E2E_CACHE_DIR=$(mktemp -d)
-                  cp -r "${e2eBunDeps}"/share/bun-cache/. "$E2E_CACHE_DIR"
-                  (cd e2e && BUN_INSTALL_CACHE_DIR="$E2E_CACHE_DIR" \
-                    bun install --frozen-lockfile --linker=hoisted)
+                  # Reuse pre-installed e2e node_modules from e2eTestRunner instead of
+                  # running bun install a second time.
+                  rm -rf e2e/node_modules
+                  cp -r --no-preserve=mode,timestamps "${e2eTestRunner}/node_modules" e2e/node_modules
 
                   # Configure Playwright to use nix-provided browsers
                   export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
@@ -1508,6 +1582,10 @@
 
           # Disposable test fixture only; not part of the production CLI.
           signed-world-e2e-fixture = signedWorldFixture;
+
+          # Shared compiled dev/test Cargo dependencies warmed once before
+          # id-check.yml fans out its parallel Rust check matrix.
+          check-cargo-artifacts = checkCargoArtifacts;
 
           # Web-enabled package (primary product)
           id-web =

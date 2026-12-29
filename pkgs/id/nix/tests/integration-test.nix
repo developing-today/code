@@ -29,8 +29,8 @@
 
   nodes.server = _: {
     environment.systemPackages = [ ];
-    virtualisation.memorySize = 2048;
-    virtualisation.cores = 2;
+    virtualisation.memorySize = 4096;
+    virtualisation.cores = 4;
   };
 
   # The complete cli_integration binary runs roughly 134 tests with two
@@ -192,7 +192,7 @@
             server.succeed(
                 f"{env} timeout --signal=TERM --kill-after=15 {deadline} "
                 f"{TEST_BIN} {filter_args} "
-                f"--test-threads=2 --nocapture --format=pretty 2>&1"
+                f"--test-threads=4 --nocapture --format=pretty 2>&1"
             )
         except Exception:
             # The driver has already logged the captured output, including the
