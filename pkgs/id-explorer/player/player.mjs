@@ -4,6 +4,7 @@ import { stageResistorActivity } from "./saves.mjs";
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
+import { readLocalPdf } from "./saves.mjs";
 import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
 import { loadChecklistLocalization } from "./checklist-localization.mjs";
 import { renderVault, confirmVaultSave, forgetVaultDrafts } from "./vault.mjs";
@@ -2625,6 +2626,43 @@ function paint(preserve = false, steering = false) {
       wireCalculator(surface,wireDraft);
       wireDraft=undefined;
     }
+    if (id === "docs-viewer") {
+      const preview = [...surface.querySelectorAll(".sem-alert")].find(
+        el => /^Deterministic PDF 1[.]4 ready [(]/.test(el.textContent.trim()));
+      if (preview && !preview.querySelector("[data-pdf-download]")) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.pdfDownload = "";
+        button.textContent = "Download PDF";
+        const feedback = document.createElement("span");
+        feedback.setAttribute("role", "status");
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          feedback.textContent = "";
+          let failure = "The current document could not be copied exactly.";
+          try {
+            const instance = app;
+            const snapshot = instance.snapshot();
+            const bytes = currentWasmBytes, seed = currentSeed, seat = player;
+            const copy = await stageCopy(snapshot, () => WebWasmApp.instantiate(bytes, seed));
+            copy.update(seat, "download_pdf_artifact");
+            const artifact = copy.records();
+            failure = "The app did not provide a valid PDF.";
+            const pdf = readLocalPdf(artifact);
+            if (pdf === null) throw new Error("Invalid PDF");
+            failure = "The document changed. Export it again before downloading.";
+            if (app !== instance || app.snapshot() !== snapshot) throw new Error("Document changed");
+            failure = "This browser could not save the PDF file.";
+            downloadLocalText(pdf, "document.pdf", "application/pdf");
+          } catch {
+            feedback.textContent = failure;
+          } finally {
+            button.disabled = false;
+          }
+        });
+        preview.append(button, feedback);
+      }
+    }
     if (id === "contacts") {
       const card = [...surface.querySelectorAll(".sem-card")].find(
         el => el.querySelector(":scope > .sem-card-title")?.textContent === "vCard export");
@@ -2768,7 +2806,9 @@ function paint(preserve = false, steering = false) {
       }
     }
   }
-  $("records").textContent = app.recordsRaw();
+  const raw = app.recordsRaw();
+  // The internal one-shot artifact response is never a visible record.
+  $("records").textContent = id === "docs-viewer" && app.records()?.format === "id.local-pdf/v1" ? "{}" : raw;
   try {
     const graphRecords = app.records()?.graph_records;
     if (typeof graphRecords === "string" && graphRecords.length > 0) {
