@@ -117,7 +117,17 @@ describe("credentials scale, refusal ordering, and rollback invariants (1604z)",
       },
     };
     const fixedNow = new Date("2026-12-25T16:00:00.000Z");
-    const ttlInputs: Array<number | undefined> = [-10, 0, 1, 120.9, 900, 9999, Number.NaN, Number.POSITIVE_INFINITY, undefined];
+    const ttlInputs: Array<number | undefined> = [
+      -10,
+      0,
+      1,
+      120.9,
+      900,
+      9999,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      undefined,
+    ];
     const expectedTtls = [1, 1, 1, 120, 900, 900, 900, 900, 900];
 
     const ids = new Set<string>();

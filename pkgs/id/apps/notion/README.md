@@ -29,3 +29,9 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Even-numbered challenge levels open with questions on first-page IDs and unknown block kinds.
+
+## Offline preview
+
+Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without live subscriptions or requests. Try `page Spec` as participant 1. Offline snapshots carry `"local_only":true` alongside the usual saved data. Ordinary launches and older saves keep their live subscriptions.

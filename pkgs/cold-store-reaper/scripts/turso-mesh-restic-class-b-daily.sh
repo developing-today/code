@@ -7,12 +7,14 @@ set -euo pipefail
 
 usage_error() {
   printf 'turso-mesh-restic-class-b-daily: %s\n' "$1" >&2
-  printf 'usage: turso-mesh-restic-class-b-daily.sh (--date YYYY-MM-DD | --today)\n' >&2
+  printf 'usage: turso-mesh-restic-class-b-daily.sh (--date YYYY-MM-DD | --today) [--no-retention] [--drive-only]\n' >&2
   exit 2
 }
 
 date_value=""
 date_mode=""
+retention=()
+drive_only=0
 while (($#)); do
   case "$1" in
   --date)
@@ -26,6 +28,14 @@ while (($#)); do
   --today)
     [[ -z $date_mode ]] || usage_error '--date and --today are mutually exclusive and may appear only once'
     date_mode='today'
+    shift
+    ;;
+  --no-retention)
+    retention=(--no-retention)
+    shift
+    ;;
+  --drive-only)
+    drive_only=1
     shift
     ;;
   *) usage_error "unexpected argument: $1" ;;
@@ -54,6 +64,10 @@ repository="${TURSO_MESH_RESTIC_REPOSITORY:-}"
   printf 'turso-mesh-restic-class-b-daily: TURSO_MESH_RESTIC_REPOSITORY is not set\n' >&2
   exit 1
 }
+if [ "$drive_only" = 1 ] && [[ $repository != rclone:backupdrive:?* ]]; then
+  printf 'turso-mesh-restic-class-b-daily: scheduled run requires dedicated backup Drive\n' >&2
+  exit 1
+fi
 [[ -n ${TURSO_PLATFORM_API_TOKEN:-} ]] || {
   printf 'turso-mesh-restic-class-b-daily: TURSO_PLATFORM_API_TOKEN is not set\n' >&2
   exit 1
@@ -147,7 +161,7 @@ if printf '%s\n' "$inventory_names" | "$python_bin" "$runner" run \
   --work "$work_dir" \
   --restic-bin "$restic_bin" \
   --compress-cmd "$compress_cmd" \
-  --password-env "$password_env" >"$record_tmp"; then
+  --password-env "$password_env" "${retention[@]}" >"$record_tmp"; then
   runner_status=0
 else
   runner_status=$?

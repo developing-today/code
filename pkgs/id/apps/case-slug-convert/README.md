@@ -61,3 +61,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/case-slug-convert/stdio/build.
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability subscription (`wants`)**: conforms to the
+  [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `core/App.roc:88`
+  declares `wants = |_model| "{}"`, matching `purity = "pure"` and
+  `permissions = []` in `app.toml`.

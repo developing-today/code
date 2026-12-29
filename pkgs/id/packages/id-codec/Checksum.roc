@@ -1,17 +1,17 @@
 ## Zero-dependency Fletcher-16 and Adler-32 framing checksums for binary payloads.
 Checksum := {}.{
-    FLETCHER16_MOD : U64
-    FLETCHER16_MOD = 255
+    fletcher16_mod : U64
+    fletcher16_mod = 255
 
-    ADLER32_MOD : U64
-    ADLER32_MOD = 65521
+    adler32_mod : U64
+    adler32_mod = 65521
 
     ## Compute the RFC-style Fletcher-16 checksum of `bytes` as `(sum2 * 256) + sum1`.
     fletcher16 : List(U8) -> U64
     fletcher16 = |bytes| {
         state = List.fold(bytes, { s1: 0.U64, s2: 0.U64 }, |acc, byte| {
-            next_s1 = (acc.s1 + U8.to_u64(byte)) % FLETCHER16_MOD
-            next_s2 = (acc.s2 + next_s1) % FLETCHER16_MOD
+            next_s1 = (acc.s1 + U8.to_u64(byte)) % fletcher16_mod
+            next_s2 = (acc.s2 + next_s1) % fletcher16_mod
             { s1: next_s1, s2: next_s2 }
         })
         state.s2 * 256 + state.s1
@@ -25,8 +25,8 @@ Checksum := {}.{
     adler32 : List(U8) -> U64
     adler32 = |bytes| {
         state = List.fold(bytes, { a: 1.U64, b: 0.U64 }, |acc, byte| {
-            next_a = (acc.a + U8.to_u64(byte)) % ADLER32_MOD
-            next_b = (acc.b + next_a) % ADLER32_MOD
+            next_a = (acc.a + U8.to_u64(byte)) % adler32_mod
+            next_b = (acc.b + next_a) % adler32_mod
             { a: next_a, b: next_b }
         })
         state.b * 65536 + state.a

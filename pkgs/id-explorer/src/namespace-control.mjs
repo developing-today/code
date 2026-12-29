@@ -1,5 +1,7 @@
 // The catalog is the only writer. Control commands never confer delegated
 // authority. The host's trust adapter reads authenticated account evidence.
+import { initializeEvents } from "./account-notification-events.mjs";
+import { deliverOwnerNotice } from "./namespace-owner-notices.mjs";
 import { initializeStanding, applyStanding } from "./namespace-standing.mjs";
 import { initializeSuccession, applySuccession } from "./namespace-succession.mjs";
 import { initializeDormancy, applyDormancy, dormantList } from "./namespace-dormancy.mjs";
@@ -32,6 +34,9 @@ export class NamespaceControl {
     initializeSuccession(sql);
     initializeTransfers(sql);
     initializeDisputes(sql);
+    initializeEvents(sql);
+    for (const table of ["namespace_dispute_notices", "namespace_dormancy_notices"])
+      sql(`CREATE INDEX IF NOT EXISTS pending_${table} ON ${table}(created,event_id) WHERE delivered IS NULL`);
     sql(`CREATE TABLE IF NOT EXISTS namespace_controls(
       seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, namespace TEXT NOT NULL, actor TEXT NOT NULL,
       nonce TEXT NOT NULL, signed TEXT NOT NULL, receipt TEXT NOT NULL, UNIQUE(actor, nonce))`);
@@ -136,6 +141,7 @@ export class NamespaceControl {
         operation === "standing" ? applyStanding : succession.has(operation) ? applySuccession :
         dormancy.has(operation) ? applyDormancy : applyDispute;
       const outcome = handler(ctx);
+      deliverOwnerNotice(sql, id, event);
       const level = ctx.freeze(namespace);
       check(["none","control","full"].includes(level));
       sql(`INSERT INTO namespace_freeze VALUES(?,?) ON CONFLICT(namespace)

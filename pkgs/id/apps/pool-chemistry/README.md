@@ -27,8 +27,8 @@ Declared in [`app.toml`](app.toml) and verified against `core/App.roc` and the p
 - **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/pool-chemistry"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pool-chemistry-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:36`; 58 inline `expect` checks)
-- **Adapter bindings:** `program/main.roc` and `web/main.roc` export `App.program`; `stdio/main.roc` exports `App.stdio_program`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:35-36` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); 58 inline `expect` checks)
+- **Adapter bindings & Host ABIs:** `program/main.roc` exports `App.program` targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md); `web/main.roc` exports `App.program` targeting the Web Wasm ABI v1 (`web_*`, v1) in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md); `stdio/main.roc` exports `App.stdio_program` targeting the native `x64musl` stdio host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md))
 
 ## Checks
 

@@ -3,8 +3,8 @@ id = "copper-current"
 name = "Copper Current"
 version = "0.1.0"
 description = "A deterministic polarity-switching magnetic-rail puzzle with manual stepping."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

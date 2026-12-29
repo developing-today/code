@@ -38,7 +38,7 @@ public final class DownloadBridgeProtocol1436zTest {
         assertEquals("data:image/png;base64,AA==", saveData.dataUrl);
 
         DownloadBridgeProtocol.BridgeMessage err = DownloadBridgeProtocol.parse(
-                "{\"id\":9,\"op\":\"error\",\"message\":\"disk\r\nfull\"}");
+                "{\"id\":9,\"op\":\"error\",\"message\":\"disk\\r\\nfull\"}");
         assertEquals(DownloadBridgeProtocol.Kind.ERROR, err.kind);
         assertEquals("diskfull", err.error);
     }

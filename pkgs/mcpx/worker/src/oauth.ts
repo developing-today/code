@@ -1,4 +1,6 @@
 import { LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL } from "./launchpad-mcp";
+import { ID_NAV_SCOPE, ID_NAV_TOOL } from "./id-mcp";
+import { DEVICE_GRANT_TYPE, deviceTokenExchange } from "./device-auth";
 
 // OAuth 2.1 authorization-server front for the mcpx
 // Worker (#13657). Hosted MCP clients (Claude, ChatGPT) connect to
@@ -43,6 +45,7 @@ export const SCOPES_SUPPORTED = [
   "fleet:pr:write",
   "fleet:pr:merge",
   LAUNCHPAD_CATALOG_SCOPE,
+  ID_NAV_SCOPE,
 ] as const;
 export const OWNER_EMAIL = "drewrypope@gmail.com";
 
@@ -83,6 +86,8 @@ interface PendingRecord {
 interface CodeRecord {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
+  /** Set only by an Access-verified, explicitly approved id.nav grant. */
+  id_owner_grant?: true;
   client_id: string;
   redirect_uri: string;
   code_challenge: string;
@@ -98,11 +103,31 @@ interface CodeRecord {
   exp: number;
 }
 
+export type EnrollmentMethod = "oauth-code" | "bootstrap" | "hosted-approval" | "admin-programmatic";
+
+export interface EnrollmentAuditRecord {
+  agent_id: string;
+  family_id: string;
+  client_id: string;
+  seat: string;
+  method: EnrollmentMethod;
+  authorized_by: string;
+  authorized_at: number;
+  resource: string;
+  scope: string;
+  repos: string[];
+  installations: string[];
+  capabilities: string[];
+  token_ttl_s: number;
+  secret_name?: string;
+}
+
 export interface TokenRecord {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
   /** Set only by an Access-verified, explicitly approved id.nav grant. */
   id_owner_grant?: true;
+  enrollment_method?: EnrollmentMethod;
   client_id: string;
   agent_id: string;
   seat: string;
@@ -123,6 +148,7 @@ export interface TokenRecord {
 export interface AgentRecord {
   agent_id: string;
   status: "active" | "revoked";
+  enrollment_method?: EnrollmentMethod;
   client_id: string;
   seat: string;
   repos: string[];
@@ -138,6 +164,8 @@ export interface AgentRecord {
 interface BootstrapRecord {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
+  /** Set only by an Access-verified, explicitly approved id.nav grant. */
+  id_owner_grant?: true;
   client_id: string;
   agent_id: string;
   seat: string;
@@ -171,14 +199,14 @@ export type AuthResult =
   | { ok: true; token: TokenRecord; tokenHash: string; source: "oauth" | "machine_bearer" }
   | { ok: false; reason: string; status: 401 | 403; error: "invalid_token" | "invalid_target" };
 
-function json(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+export function json(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json", ...extraHeaders },
   });
 }
 
-function oauthError(error: string, description: string, status = 400): Response {
+export function oauthError(error: string, description: string, status = 400): Response {
   return json({ error, error_description: description }, status, { "cache-control": "no-store" });
 }
 
@@ -211,11 +239,11 @@ async function sha256Base64url(text: string): Promise<string> {
   return base64urlEncode(new Uint8Array(digest));
 }
 
-function randomToken(bytes = 32): string {
+export function randomToken(bytes = 32): string {
   return base64urlEncode(crypto.getRandomValues(new Uint8Array(bytes)));
 }
 
-function randomHex(bytes = 16): string {
+export function randomHex(bytes = 16): string {
   return [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -265,7 +293,7 @@ export function validateResource(
   return { ok: true, resource: raw };
 }
 
-function validateScopes(
+export function validateScopes(
   raw: string | null | undefined,
   defaultToMcpx = true,
 ): { ok: true; scopes: string[]; scope: string } | { ok: false; error: string } {
@@ -319,7 +347,7 @@ function parseListInput(raw: unknown): { ok: true; items: string[] } | { ok: fal
   return { ok: true, items };
 }
 
-function validateRepos(raw: unknown): { ok: true; repos: string[] } | { ok: false; error: string } {
+export function validateRepos(raw: unknown): { ok: true; repos: string[] } | { ok: false; error: string } {
   const parsed = parseListInput(raw);
   if (!parsed.ok) return { ok: false, error: `invalid repos: ${parsed.error}` };
   if (parsed.items.length > 50) return { ok: false, error: "repos list exceeds maximum of 50 entries" };
@@ -331,7 +359,9 @@ function validateRepos(raw: unknown): { ok: true; repos: string[] } | { ok: fals
   return { ok: true, repos: parsed.items };
 }
 
-function validateInstallations(raw: unknown): { ok: true; installations: string[] } | { ok: false; error: string } {
+export function validateInstallations(
+  raw: unknown,
+): { ok: true; installations: string[] } | { ok: false; error: string } {
   const parsed = parseListInput(raw);
   if (!parsed.ok) return { ok: false, error: `invalid installations: ${parsed.error}` };
   if (parsed.items.length > 50) return { ok: false, error: "installations list exceeds maximum of 50 entries" };
@@ -345,21 +375,30 @@ function validateInstallations(raw: unknown): { ok: true; installations: string[
 
 function isValidCapability(cap: string): boolean {
   if (cap === "*" || cap === "ns:*" || cap.includes("..")) return false;
-  if (cap === LAUNCHPAD_CATALOG_TOOL || cap === "mcpx:discovery" || cap === "mcpx:bridge:*") return true;
+  if (cap === LAUNCHPAD_CATALOG_TOOL || cap === ID_NAV_TOOL || cap === "mcpx:discovery" || cap === "mcpx:bridge:*")
+    return true;
   if (CAPABILITY_NS_PATTERN.test(cap)) return true;
   if (CAPABILITY_FLEET_PATTERN.test(cap) && cap !== "fleet") return true;
   return false;
 }
 
-function hasLaunchpadGrantPair(scope: string, capabilities: readonly string[]): boolean {
+export function hasLaunchpadGrantPair(scope: string, capabilities: readonly string[]): boolean {
   return scope.split(/\s+/).includes(LAUNCHPAD_CATALOG_SCOPE) && capabilities.includes(LAUNCHPAD_CATALOG_TOOL);
 }
 
-function hasMismatchedLaunchpadGrant(scope: string, capabilities: readonly string[]): boolean {
+export function hasMismatchedLaunchpadGrant(scope: string, capabilities: readonly string[]): boolean {
   return scope.split(/\s+/).includes(LAUNCHPAD_CATALOG_SCOPE) !== capabilities.includes(LAUNCHPAD_CATALOG_TOOL);
 }
 
-function validateCapabilities(raw: unknown): { ok: true; capabilities: string[] } | { ok: false; error: string } {
+export function hasIdGrantPair(scope: string, capabilities: readonly string[]): boolean {
+  return scope.split(/\s+/).includes(ID_NAV_SCOPE) && capabilities.includes(ID_NAV_TOOL);
+}
+
+export function hasMismatchedIdGrant(scope: string, capabilities: readonly string[]): boolean {
+  return scope.split(/\s+/).includes(ID_NAV_SCOPE) !== capabilities.includes(ID_NAV_TOOL);
+}
+
+export function validateCapabilities(raw: unknown): { ok: true; capabilities: string[] } | { ok: false; error: string } {
   const parsed = parseListInput(raw);
   if (!parsed.ok) return { ok: false, error: `invalid capabilities: ${parsed.error}` };
   if (parsed.items.length > 100) return { ok: false, error: "capabilities list exceeds maximum of 100 entries" };
@@ -371,7 +410,7 @@ function validateCapabilities(raw: unknown): { ok: true; capabilities: string[] 
   return { ok: true, capabilities: parsed.items };
 }
 
-function validateSeat(
+export function validateSeat(
   raw: unknown,
   fallback: string,
   required = false,
@@ -392,7 +431,9 @@ function validateSeat(
   return { ok: true, seat: trimmed };
 }
 
-function validateAgentId(raw: unknown): { ok: true; agent_id: string | undefined } | { ok: false; error: string } {
+export function validateAgentId(
+  raw: unknown,
+): { ok: true; agent_id: string | undefined } | { ok: false; error: string } {
   if (raw === null || raw === undefined || raw === "") {
     return { ok: true, agent_id: undefined };
   }
@@ -402,7 +443,7 @@ function validateAgentId(raw: unknown): { ok: true; agent_id: string | undefined
   return { ok: true, agent_id: raw };
 }
 
-function validateTtlSeconds(
+export function validateTtlSeconds(
   raw: unknown,
   defaultTtl: number,
   maxTtl: number,
@@ -437,21 +478,23 @@ export function protectedResourceMetadata(): Response {
 }
 
 export function authorizationServerMetadata(hasManaged = false): Response {
+  const grantTypes = ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"];
+  if (hasManaged) grantTypes.push("client_credentials");
   return json({
     issuer: ISSUER,
     authorization_endpoint: `${ISSUER}/authorize`,
+    device_authorization_endpoint: `${ISSUER}/oauth/device_authorization`,
     token_endpoint: `${ISSUER}/token`,
     registration_endpoint: `${ISSUER}/register`,
     revocation_endpoint: `${ISSUER}/revoke`,
     revocation_endpoint_auth_methods_supported: ["none"],
     response_types_supported: ["code"],
-    grant_types_supported: hasManaged
-      ? ["authorization_code", "refresh_token", "client_credentials"]
-      : ["authorization_code", "refresh_token"],
+    grant_types_supported: grantTypes,
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: hasManaged
       ? ["none", "client_secret_basic", "client_secret_post"]
       : ["none"],
+    client_id_metadata_document_supported: true,
     scopes_supported: [...SCOPES_SUPPORTED],
     resource: RESOURCE,
     service_documentation: "https://github.com/developing-today/code/issues/32235",
@@ -534,9 +577,124 @@ export async function registerClient(request: Request, env: OAuthEnv): Promise<R
   );
 }
 
-async function getClient(env: OAuthEnv, clientId: string | null): Promise<ClientRecord | null> {
+const CIMD_CACHE_TTL_S = 300;
+const CIMD_FETCH_TIMEOUT_MS = 4_000;
+const CIMD_MAX_BODY_BYTES = 16 * 1024;
+
+function isPrivateOrLoopbackHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (lower === "localhost" || lower.endsWith(".localhost") || lower.endsWith(".local")) return true;
+  if (lower === "::1" || lower === "0:0:0:0:0:0:0:1" || lower === "::") return true;
+  // IPv6 unique-local / link-local
+  if (/^(fc|fd|fe80)/i.test(lower)) return true;
+  // IPv4 literal checks
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(lower);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return false;
+}
+
+function parseCimdUrl(clientId: string): URL | null {
+  if (!clientId.startsWith("https://")) return null;
+  let url: URL;
+  try {
+    url = new URL(clientId);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:") return null;
+  if (url.username || url.password) return null;
+  if (url.hash) return null;
+  if (!url.pathname || url.pathname === "/") return null;
+  if (isPrivateOrLoopbackHost(url.hostname)) return null;
+  return url;
+}
+
+export async function resolveClientRecord(
+  env: OAuthEnv,
+  clientId: string | null,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ClientRecord | null> {
   if (!clientId) return null;
-  return env.OAUTH_KV.get<ClientRecord>(`client:${clientId}`, "json");
+  const stored = await env.OAUTH_KV.get<ClientRecord>(`client:${clientId}`, "json");
+  if (stored) return stored;
+
+  const url = parseCimdUrl(clientId);
+  if (!url) return null;
+
+  const cacheKey = `cimd:${await sha256Hex(clientId)}`;
+  const cached = await env.OAUTH_KV.get<ClientRecord>(cacheKey, "json");
+  if (cached) return cached;
+
+  let res: Response;
+  try {
+    res = await fetchImpl(url.toString(), {
+      method: "GET",
+      redirect: "manual",
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(CIMD_FETCH_TIMEOUT_MS),
+    });
+  } catch {
+    return null;
+  }
+  if (res.status < 200 || res.status >= 300) return null;
+
+  const contentLength = res.headers.get("content-length");
+  if (contentLength && Number(contentLength) > CIMD_MAX_BODY_BYTES) return null;
+
+  let rawText: string;
+  try {
+    rawText = await res.text();
+  } catch {
+    return null;
+  }
+  if (new TextEncoder().encode(rawText).byteLength > CIMD_MAX_BODY_BYTES) return null;
+
+  let doc: Record<string, unknown>;
+  try {
+    doc = JSON.parse(rawText) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
+  if (doc.client_id !== clientId) return null;
+
+  const redirectUris = doc.redirect_uris;
+  if (
+    !Array.isArray(redirectUris) ||
+    redirectUris.length === 0 ||
+    !redirectUris.every((u) => typeof u === "string" && isRegistrableRedirectUri(u))
+  ) {
+    return null;
+  }
+  if (doc.token_endpoint_auth_method !== undefined && doc.token_endpoint_auth_method !== "none") {
+    return null;
+  }
+
+  const record: ClientRecord = {
+    client_name: typeof doc.client_name === "string" ? doc.client_name : undefined,
+    redirect_uris: redirectUris as string[],
+    grant_types: Array.isArray(doc.grant_types)
+      ? doc.grant_types.filter((g): g is string => typeof g === "string")
+      : ["authorization_code"],
+    response_types: Array.isArray(doc.response_types)
+      ? doc.response_types.filter((g): g is string => typeof g === "string")
+      : ["code"],
+    token_endpoint_auth_method: "none",
+    created_at: Math.floor(Date.now() / 1000),
+  };
+  await env.OAUTH_KV.put(cacheKey, JSON.stringify(record), { expirationTtl: CIMD_CACHE_TTL_S });
+  return record;
+}
+
+async function getClient(env: OAuthEnv, clientId: string | null): Promise<ClientRecord | null> {
+  return resolveClientRecord(env, clientId);
 }
 
 // ---------------------------------------------------------------------------
@@ -618,14 +776,14 @@ export async function verifyAccessAssertion(request: Request, env: OAuthEnv): Pr
 // ---------------------------------------------------------------------------
 // Agent identity & revocation helpers (F19, F21).
 
-const CONSENT_SECURITY_HEADERS: Record<string, string> = {
+export const CONSENT_SECURITY_HEADERS: Record<string, string> = {
   "content-type": "text/html; charset=utf-8",
   "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
   "x-content-type-options": "nosniff",
   "cache-control": "no-store",
 };
 
-function authorizeErrorPage(status: number, message: string): Response {
+export function authorizeErrorPage(status: number, message: string): Response {
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>mcpx — authorization</title></head>
 <body style="font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem;">
@@ -644,7 +802,12 @@ function redirectWithParams(redirectUri: string, params: Record<string, string>)
   });
 }
 
-async function burnFamily(env: OAuthEnv, familyId: string, agentId: string | undefined, reason: string): Promise<void> {
+export async function burnFamily(
+  env: OAuthEnv,
+  familyId: string,
+  agentId: string | undefined,
+  reason: string,
+): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
   if (familyId) {
     const marker: RevokedMarker = { revoked_at: now, agent_id: agentId, family_id: familyId, reason };
@@ -662,7 +825,7 @@ async function burnFamily(env: OAuthEnv, familyId: string, agentId: string | und
   }
 }
 
-async function isFamilyOrAgentRevoked(
+export async function isFamilyOrAgentRevoked(
   env: OAuthEnv,
   familyId: string | undefined,
   agentId: string | undefined,
@@ -679,7 +842,7 @@ async function isFamilyOrAgentRevoked(
   return null;
 }
 
-function formatTtl(seconds: number): string {
+export function formatTtl(seconds: number): string {
   if (seconds % 3600 === 0) {
     const hours = seconds / 3600;
     return `${seconds} seconds (${hours} ${hours === 1 ? "hour" : "hours"})`;
@@ -750,6 +913,9 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
   }
   if (hasMismatchedLaunchpadGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
     return authorizeErrorPage(400, "Launchpad requires both its exact catalog scope and tool capability.");
+  }
+  if (hasMismatchedIdGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
+    return authorizeErrorPage(400, "id.nav requires both its exact nav scope and tool capability.");
   }
   const ttlResult = validateTtlSeconds(params.get("ttl_seconds"), ACCESS_TOKEN_TTL_S, MAX_ACCESS_TOKEN_TTL_S);
   if (!ttlResult.ok) {
@@ -856,6 +1022,7 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   const code = randomToken(32);
   const record: CodeRecord = {
     ...(hasLaunchpadGrantPair(pending.scope, pending.capabilities) ? { launchpad_owner_grant: true as const } : {}),
+    ...(hasIdGrantPair(pending.scope, pending.capabilities) ? { id_owner_grant: true as const } : {}),
     client_id: pending.client_id,
     redirect_uri: pending.redirect_uri,
     code_challenge: pending.code_challenge,
@@ -877,9 +1044,12 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
 // ---------------------------------------------------------------------------
 // Token endpoint (F18, F19, F21).
 
-interface TokenGrant {
+export interface TokenGrant {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
+  /** Set only by an Access-verified, explicitly approved id.nav grant. */
+  id_owner_grant?: true;
+  enrollment_method?: EnrollmentMethod;
   client_id: string;
   agent_id: string;
   seat: string;
@@ -892,6 +1062,115 @@ interface TokenGrant {
   token_ttl_s: number;
 }
 
+export interface MintedTokenFamily {
+  agent_id: string;
+  family_id: string;
+  token_ttl_s: number;
+  access_token: string;
+  refresh_token: string;
+  record: TokenRecord;
+  payload: Record<string, unknown>;
+}
+
+export async function writeEnrollmentAudit(env: OAuthEnv, record: EnrollmentAuditRecord): Promise<void> {
+  await env.OAUTH_KV.put(`enroll_audit:${record.agent_id}`, JSON.stringify(record));
+}
+
+export async function mintTokenFamily(
+  env: OAuthEnv,
+  input: {
+    client_id: string;
+    seat: string;
+    resource: string;
+    scope: string;
+    repos: string[];
+    installations: string[];
+    capabilities: string[];
+    token_ttl_s: number;
+    agent_id?: string;
+    enrollment_method: EnrollmentMethod;
+    launchpad_owner_grant?: true;
+    id_owner_grant?: true;
+  },
+): Promise<MintedTokenFamily> {
+  const now = Math.floor(Date.now() / 1000);
+  const ttl = Math.min(Math.max(input.token_ttl_s || ACCESS_TOKEN_TTL_S, 1), MAX_ACCESS_TOKEN_TTL_S);
+  const familyId = `fam_${randomHex(16)}`;
+  const agentId = input.agent_id ?? `agt_${randomHex(12)}`;
+
+  const agentRecord: AgentRecord = {
+    agent_id: agentId,
+    status: "active",
+    enrollment_method: input.enrollment_method,
+    client_id: input.client_id,
+    seat: input.seat,
+    repos: input.repos,
+    installations: input.installations,
+    capabilities: input.capabilities,
+    scope: input.scope,
+    resource: input.resource,
+    family_id: familyId,
+    created_at: now,
+  };
+  await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agentRecord));
+
+  const accessToken = randomToken(32);
+  const refreshToken = randomToken(32);
+  const baseFields = {
+    ...(input.launchpad_owner_grant === true && hasLaunchpadGrantPair(input.scope, input.capabilities)
+      ? { launchpad_owner_grant: true as const }
+      : {}),
+    ...(input.id_owner_grant === true && hasIdGrantPair(input.scope, input.capabilities)
+      ? { id_owner_grant: true as const }
+      : {}),
+    enrollment_method: input.enrollment_method,
+    client_id: input.client_id,
+    agent_id: agentId,
+    seat: input.seat,
+    resource: input.resource,
+    scope: input.scope,
+    repos: input.repos,
+    installations: input.installations,
+    capabilities: input.capabilities,
+    family_id: familyId,
+    token_ttl_s: ttl,
+    issued_at: now,
+  };
+  const accessRecord: TokenRecord = { ...baseFields, expires_at: now + ttl, exp: now + ttl };
+  const refreshRecord: TokenRecord = {
+    ...baseFields,
+    expires_at: now + REFRESH_TOKEN_TTL_S,
+    exp: now + REFRESH_TOKEN_TTL_S,
+  };
+  await env.OAUTH_KV.put(`at:${await sha256Hex(accessToken)}`, JSON.stringify(accessRecord), {
+    expirationTtl: ttl,
+  });
+  await env.OAUTH_KV.put(`rt:${await sha256Hex(refreshToken)}`, JSON.stringify(refreshRecord), {
+    expirationTtl: REFRESH_TOKEN_TTL_S,
+  });
+  return {
+    agent_id: agentId,
+    family_id: familyId,
+    token_ttl_s: ttl,
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    record: accessRecord,
+    payload: {
+      access_token: accessToken,
+      token_type: "Bearer",
+      expires_in: ttl,
+      refresh_token: refreshToken,
+      scope: input.scope,
+      resource: input.resource,
+      agent_id: agentId,
+      seat: input.seat,
+      repos: input.repos,
+      installations: input.installations,
+      capabilities: input.capabilities,
+    },
+  };
+}
+
 async function issueTokens(env: OAuthEnv, grant: TokenGrant, status = 200): Promise<Response> {
   const now = Math.floor(Date.now() / 1000);
   const ttl = Math.min(Math.max(grant.token_ttl_s || ACCESS_TOKEN_TTL_S, 1), MAX_ACCESS_TOKEN_TTL_S);
@@ -901,6 +1180,10 @@ async function issueTokens(env: OAuthEnv, grant: TokenGrant, status = 200): Prom
     ...(grant.launchpad_owner_grant === true && hasLaunchpadGrantPair(grant.scope, grant.capabilities)
       ? { launchpad_owner_grant: true as const }
       : {}),
+    ...(grant.id_owner_grant === true && hasIdGrantPair(grant.scope, grant.capabilities)
+      ? { id_owner_grant: true as const }
+      : {}),
+    ...(grant.enrollment_method ? { enrollment_method: grant.enrollment_method } : {}),
     client_id: grant.client_id,
     agent_id: grant.agent_id,
     seat: grant.seat,
@@ -954,6 +1237,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
   if (form === null) return oauthError("invalid_request", "request body must be application/x-www-form-urlencoded");
   const grantType = form.get("grant_type");
   if (grantType === "client_credentials") return exchangeManagedClient(request, form, env.PM_MANAGED_AUTHORITY);
+  if (grantType === DEVICE_GRANT_TYPE) return deviceTokenExchange(form, env);
 
   if (grantType === "authorization_code") {
     const code = form.get("code");
@@ -1031,6 +1315,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       family_id: record.family_id,
       token_ttl_s: record.token_ttl_s,
       launchpad_owner_grant: record.launchpad_owner_grant,
+      id_owner_grant: record.id_owner_grant,
     });
   }
 
@@ -1114,15 +1399,20 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       resource: record.resource,
       scope: nextScope,
       launchpad_owner_grant: record.launchpad_owner_grant,
+      id_owner_grant: record.id_owner_grant,
       repos: record.repos ?? [],
       installations: record.installations ?? [],
       capabilities: record.capabilities ?? [],
       family_id: record.family_id,
       token_ttl_s: record.token_ttl_s ?? ACCESS_TOKEN_TTL_S,
+      enrollment_method: record.enrollment_method,
     });
   }
 
-  return oauthError("unsupported_grant_type", "grant_type must be authorization_code or refresh_token");
+  return oauthError(
+    "unsupported_grant_type",
+    `grant_type must be authorization_code, refresh_token, or ${DEVICE_GRANT_TYPE}`,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1257,52 +1547,119 @@ export async function logoutEndpoint(request: Request, env: OAuthEnv & { MACHINE
 // ---------------------------------------------------------------------------
 // Noninteractive CLI bootstrap mint & exchange (F22).
 
-export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
-  const claims = await verifyAccessAssertion(request, env);
-  if (!claims) {
-    return oauthError("access_denied", "owner Cloudflare Access assertion required", 403);
-  }
+export interface BootstrapMintInput {
+  seat: string;
+  scope?: string;
+  repos?: string[];
+  installations?: string[];
+  capabilities?: string[];
+  resource?: string;
+  client_id?: string;
+  agent_id?: string;
+  ttl_seconds?: number;
+  token_ttl_seconds?: number;
+}
 
-  let body: Record<string, unknown>;
-  try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
-    return oauthError("invalid_request", "request body must be a JSON object");
+export type BootstrapMintResult =
+  | {
+      ok: true;
+      status: 201;
+      body: {
+        bootstrap_token: string;
+        expires_at: number;
+        expires_in: number;
+        agent_id: string;
+        seat: string;
+        repos: string[];
+        installations: string[];
+        capabilities: string[];
+        scope: string;
+        resource: string;
+      };
+    }
+  | {
+      ok: false;
+      status: 400 | 500;
+      error: string;
+      error_description: string;
+    };
+
+export async function mintBootstrapFromInput(
+  input: BootstrapMintInput | Record<string, unknown>,
+  env: OAuthEnv,
+): Promise<BootstrapMintResult> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "invalid_request",
+      error_description: "request body must be a JSON object",
+    };
   }
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return oauthError("invalid_request", "request body must be a JSON object");
-  }
+  const body = input as Record<string, unknown>;
 
   const seatResult = validateSeat(body.seat, "", true);
-  if (!seatResult.ok) return oauthError("invalid_request", seatResult.error);
+  if (!seatResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: seatResult.error };
+  }
 
   const resourceResult = validateResource(typeof body.resource === "string" ? body.resource : undefined);
-  if (!resourceResult.ok) return oauthError("invalid_target", resourceResult.error);
+  if (!resourceResult.ok) {
+    return { ok: false, status: 400, error: "invalid_target", error_description: resourceResult.error };
+  }
 
   const scopeResult = validateScopes(typeof body.scope === "string" ? body.scope : undefined, true);
-  if (!scopeResult.ok) return oauthError("invalid_scope", scopeResult.error);
+  if (!scopeResult.ok) {
+    return { ok: false, status: 400, error: "invalid_scope", error_description: scopeResult.error };
+  }
 
   const reposResult = validateRepos(body.repos);
-  if (!reposResult.ok) return oauthError("invalid_request", reposResult.error);
+  if (!reposResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: reposResult.error };
+  }
 
   const installationsResult = validateInstallations(body.installations);
-  if (!installationsResult.ok) return oauthError("invalid_request", installationsResult.error);
+  if (!installationsResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: installationsResult.error };
+  }
 
   const capabilitiesResult = validateCapabilities(body.capabilities);
-  if (!capabilitiesResult.ok) return oauthError("invalid_request", capabilitiesResult.error);
+  if (!capabilitiesResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: capabilitiesResult.error };
+  }
 
   const agentIdResult = validateAgentId(body.agent_id);
-  if (!agentIdResult.ok) return oauthError("invalid_request", agentIdResult.error);
+  if (!agentIdResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: agentIdResult.error };
+  }
 
   if (hasMismatchedLaunchpadGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
-    return oauthError("invalid_scope", "Launchpad requires both its exact catalog scope and tool capability.");
+    return {
+      ok: false,
+      status: 400,
+      error: "invalid_scope",
+      error_description: "Launchpad requires both its exact catalog scope and tool capability.",
+    };
+  }
+
+  if (hasMismatchedIdGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "invalid_scope",
+      error_description: "id.nav requires both its exact nav scope and tool capability.",
+    };
   }
 
   const bootTtlResult = validateTtlSeconds(body.ttl_seconds, BOOTSTRAP_DEFAULT_TTL_S, BOOTSTRAP_MAX_TTL_S);
-  if (!bootTtlResult.ok) return oauthError("invalid_request", bootTtlResult.error);
+  if (!bootTtlResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: bootTtlResult.error };
+  }
 
   const tokenTtlResult = validateTtlSeconds(body.token_ttl_seconds, ACCESS_TOKEN_TTL_S, MAX_ACCESS_TOKEN_TTL_S);
-  if (!tokenTtlResult.ok) return oauthError("invalid_request", tokenTtlResult.error);
+  if (!tokenTtlResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: tokenTtlResult.error };
+  }
 
   const clientId =
     typeof body.client_id === "string" && body.client_id.trim().length > 0 && body.client_id.trim().length <= 128
@@ -1335,6 +1692,7 @@ export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Pr
     ...(hasLaunchpadGrantPair(scopeResult.scope, capabilitiesResult.capabilities)
       ? { launchpad_owner_grant: true as const }
       : {}),
+    ...(hasIdGrantPair(scopeResult.scope, capabilitiesResult.capabilities) ? { id_owner_grant: true as const } : {}),
     client_id: clientId,
     agent_id: agentId,
     seat: seatResult.seat,
@@ -1351,8 +1709,10 @@ export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Pr
   };
   await env.OAUTH_KV.put(`boot:${bootHash}`, JSON.stringify(record), { expirationTtl: bootTtlResult.ttl });
 
-  return json(
-    {
+  return {
+    ok: true,
+    status: 201,
+    body: {
       bootstrap_token: bootstrapToken,
       expires_at: expiresAt,
       expires_in: bootTtlResult.ttl,
@@ -1364,9 +1724,27 @@ export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Pr
       scope: scopeResult.scope,
       resource: resourceResult.resource,
     },
-    201,
-    { "cache-control": "no-store" },
-  );
+  };
+}
+
+export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
+  const claims = await verifyAccessAssertion(request, env);
+  if (!claims) {
+    return oauthError("access_denied", "owner Cloudflare Access assertion required", 403);
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return oauthError("invalid_request", "request body must be a JSON object");
+  }
+
+  const result = await mintBootstrapFromInput(body, env);
+  if (!result.ok) {
+    return oauthError(result.error, result.error_description, result.status);
+  }
+  return json(result.body, result.status, { "cache-control": "no-store" });
 }
 
 export async function bootstrapExchangeEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
@@ -1446,9 +1824,13 @@ export async function bootstrapExchangeEndpoint(request: Request, env: OAuthEnv)
   if (record.launchpad_owner_grant === true && clientId !== record.client_id) {
     return oauthError("invalid_grant", "client_id does not match the private bootstrap grant");
   }
+  if (record.id_owner_grant === true && clientId !== record.client_id) {
+    return oauthError("invalid_grant", "client_id does not match the private bootstrap grant");
+  }
   return issueTokens(env, {
     client_id: clientId,
     launchpad_owner_grant: record.launchpad_owner_grant,
+    id_owner_grant: record.id_owner_grant,
     agent_id: record.agent_id,
     seat: record.seat,
     resource: record.resource,

@@ -79,3 +79,9 @@ node test-web.mjs
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:974-975` returns `"{}"` when
+  `finished(model) or model.paused` and `"{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}"`
+  while active (50 ms `time.tick` subscription per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `app.toml` (`purity = "impure"`, `permissions = ["time.tick"]`;
+  `Game.program` at `game/Game.roc:79`, 59 inline `expect` checks).

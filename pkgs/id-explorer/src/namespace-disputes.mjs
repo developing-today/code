@@ -126,17 +126,35 @@ function decide(ctx, remedies) {
 }
 
 export function applyDispute(ctx) {
+  return apply(ctx, false);
+}
+
+// #32531. A counter disputes one signed takedown decision. The synthetic
+// dispute subject is its receipt ID, never a namespace the filer controls.
+// Keep the evidence window, extension and single-new-evidence appeal common.
+export function applyCounterDispute(ctx) {
+  return apply(ctx, true);
+}
+
+function apply(ctx, counter) {
   const { event, sql, root, now, id } = ctx;
   const { actor, namespace, operation, data } = event;
   check(validPersonID(actor) && graphId(id) && graphId(namespace) && namespace === root.namespace &&
     event.era === root.era && graphId(event.era) && natural(now) && principal(root.owner) &&
     canReadNamespace(root.classification, "sensitive") &&
-    ["standard", "verified"].includes(root.claimClass));
+    (counter ? root.claimClass === "takedown" : ["standard", "verified"].includes(root.claimClass)));
   let caseId = data?.caseId, proof = null, disclosure = null, notify = false;
-  if (operation === "file") ({ caseId, proof } = file(ctx));
+  if (operation === "file" && counter) {
+    exact(data, "evidence");
+    check(ctx.acts(root.owner) === true);
+    caseId = id;
+    proof = evidence(ctx, "takedown");
+    sql(`INSERT INTO namespace_disputes VALUES(?,?,?,'takedown',?,?,'filed','none',0,NULL,0,?,?)`,
+      id, namespace, root.classification, actor, root.owner, now, now);
+  } else if (operation === "file") ({ caseId, proof } = file(ctx));
   check(graphId(caseId));
   const row = sql("SELECT * FROM namespace_disputes WHERE case_id=? AND namespace=?", caseId, namespace)[0];
-  check(row && now >= row.updated);
+  check(row && (row.ground === "takedown") === counter && now >= row.updated);
   if (operation === "screen") {
     exact(data, "caseId", "accepted", "rationale");
     check(ctx.operator === true && ["filed", "appealed"].includes(row.status) && typeof data.accepted === "boolean");
@@ -146,7 +164,7 @@ export function applyDispute(ctx) {
       // review. The actual owner being notified must retain appeal rights.
       if (row.round === 0) row.respondent = root.owner;
       row.status = "evidence";
-      row.freeze = "control";
+      row.freeze = counter ? "none" : "control";
       row.deadline = now + windowMs;
       notify = true;
     } else {
@@ -176,13 +194,16 @@ export function applyDispute(ctx) {
       notify = true;
     } else if (operation === "emergency") {
       exact(data, "caseId", "full", "rationale");
-      check(typeof data.full === "boolean" && data.full !== (row.freeze === "full"));
+      check(!counter && typeof data.full === "boolean" && data.full !== (row.freeze === "full"));
       row.freeze = data.full ? "full" : "control";
       disclosure.full = data.full;
     } else {
       check(operation === "decide" && now >= row.deadline);
       exact(data, "caseId", "remedies", "rationale");
-      Object.assign(disclosure, decide(ctx, data.remedies));
+      if (counter) {
+        check(["restore", "dismiss"].includes(data.remedies));
+        disclosure.outcome = [data.remedies];
+      } else Object.assign(disclosure, decide(ctx, data.remedies));
       row.status = "decided";
       row.freeze = "none";
     }
@@ -193,7 +214,7 @@ export function applyDispute(ctx) {
   sql(`INSERT INTO namespace_dispute_events(id,case_id,operation,actor,round,created,evidence,disclosure)
     VALUES(?,?,?,?,?,?,?,?)`, id, caseId, operation, actor, row.round, now, proof,
     disclosure ? JSON.stringify(disclosure) : null);
-  if (notify) sql(`INSERT INTO namespace_dispute_notices(event_id,case_id,recipient,created,deadline)
+  if (notify && !counter) sql(`INSERT INTO namespace_dispute_notices(event_id,case_id,recipient,created,deadline)
     VALUES(?,?,?,?,?)`, id, caseId, root.owner, now, row.deadline);
   return { caseId, status: row.status, freeze: row.freeze, round: row.round, deadline: row.deadline, ...disclosure };
 }

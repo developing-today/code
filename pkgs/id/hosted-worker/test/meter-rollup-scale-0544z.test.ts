@@ -60,7 +60,7 @@ function createMockMeterDb(bindingIds: readonly string[]): {
               account_state: "active",
               tenant_jurisdiction: "us",
               tenant_database_id: null,
-              tenant_backend: "do",
+              tenant_backend: "turso",
               tenant_state: "active",
               tenant_worker_activation: null,
             } as unknown as T;
@@ -119,7 +119,7 @@ test("meter-rollup constants and option guards fail closed on invalid positive i
 });
 
 test("meterTick carries unfinished cursor across UTC days, wraps around, and writes readiness record", async () => {
-  const ids = Array.from({ length: 12 }, (_, i) => `bind-${String(i + 1).padStart(3, "0")}`);
+  const ids = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(32, "0"));
   const { db, meta, accountRollups } = createMockMeterDb(ids);
   const env: MeterDriverEnv = { TENANCY_DB: db };
 
@@ -145,7 +145,7 @@ test("meterTick carries unfinished cursor across UTC days, wraps around, and wri
     },
   });
 
-  // Day 1: budget 5 covers bind-001..bind-005 and leaves pass unfinished.
+  // The first budget covers five binding IDs in lexical order.
   const day1 = await meterTick(env, stub, {
     now: new Date("2026-12-25T12:00:00Z"),
     bindings: 3,
@@ -157,9 +157,9 @@ test("meterTick carries unfinished cursor across UTC days, wraps around, and wri
   assert.equal(day1.written, 5);
   assert.equal(day1.failures, 0);
   assert.equal(day1.done, false);
-  assert.equal(day1.after, "bind-005");
+  assert.equal(day1.after, ids[4]);
 
-  // Day 2: resumes at start="bind-005", processes bind-006..bind-012, wraps to bind-001..bind-005, and finishes.
+  // Continue after the fifth binding, then wrap and process the first five again.
   const day2 = await meterTick(env, stub, {
     now: new Date("2026-12-26T00:15:00Z"),
     bindings: 4,
@@ -168,7 +168,7 @@ test("meterTick carries unfinished cursor across UTC days, wraps around, and wri
   });
   assert.ok(day2 !== null);
   assert.equal(day2.day, "2026-12-26");
-  assert.equal(day2.start, "bind-005");
+  assert.equal(day2.start, ids[4]);
   assert.equal(day2.wrapped, true);
   assert.equal(day2.done, true);
   assert.equal(day2.written, 12);
@@ -179,13 +179,13 @@ test("meterTick carries unfinished cursor across UTC days, wraps around, and wri
 });
 
 test("meterTick isolates per-binding HTTP failures without aborting the remaining page", async () => {
-  const ids = Array.from({ length: 10 }, (_, i) => `bind-${String(i + 1).padStart(3, "0")}`);
+  const ids = Array.from({ length: 10 }, (_, i) => String(i + 1).padStart(32, "0"));
   const { db, accountRollups } = createMockMeterDb(ids);
   const env: MeterDriverEnv = { TENANCY_DB: db };
 
   const stub: UserStubFor = (bindingId) => ({
     async fetch(): Promise<Response> {
-      if (bindingId === "bind-003" || bindingId === "bind-007") {
+      if (bindingId === ids[2] || bindingId === ids[6]) {
         return new Response("boom", { status: 500 });
       }
       return new Response(
@@ -216,4 +216,6 @@ test("meterTick isolates per-binding HTTP failures without aborting the remainin
   assert.equal(state.written, 8);
   assert.equal(state.failures, 2);
   assert.equal(accountRollups.size, 8);
+  assert.equal(accountRollups.has(`acct-${ids[2]}`), false);
+  assert.equal(accountRollups.has(`acct-${ids[6]}`), false);
 });

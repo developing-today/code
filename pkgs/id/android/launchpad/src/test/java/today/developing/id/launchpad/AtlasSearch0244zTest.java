@@ -68,16 +68,18 @@ public final class AtlasSearch0244zTest {
     }
 
     @Test
-    public void parseResponseAcceptsEmptyOrMissingResultsArrayWhenAtlasLiveIsOk() throws Exception {
+    public void parseResponseAcceptsExplicitlyEmptyResultsWhenAtlasLiveIsOk() throws Exception {
         JSONObject body = new JSONObject()
                 .put("launchpadUser", USER_A)
                 .put("groups", new JSONArray().put(new JSONObject()
                         .put("source", "atlas-live")
-                        .put("status", "ok")));
+                        .put("status", "ok")
+                        .put("results", new JSONArray())));
 
         AtlasSearch.Outcome outcome = AtlasSearch.parseResponse(body.toString(), USER_A);
         assertTrue(outcome.isOk());
         assertTrue(outcome.results.isEmpty());
+        assertEquals(AtlasSearchScreen.State.EMPTY, AtlasSearchScreen.afterSearch(outcome));
     }
 
     @Test

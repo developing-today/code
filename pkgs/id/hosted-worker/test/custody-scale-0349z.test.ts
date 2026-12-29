@@ -65,44 +65,29 @@ test("custodyReport satisfies the full 16-state evidence precedence lattice", ()
 test("custodyReport falls through on exact expiry, past expiry, unparseable timestamps, and blank peers", () => {
   // Exact boundary (retainedUntil === now) is expired and must fall through.
   assert.deepEqual(
-    custodyReport(
-      { committed: true, pendingDelivery: true, acceptedBy: "peer-b", retainedUntil: NOW },
-      NOW,
-    ),
+    custodyReport({ committed: true, pendingDelivery: true, acceptedBy: "peer-b", retainedUntil: NOW }, NOW),
     { state: "accepted", accepted_by: "peer-b", retained_until: null },
   );
 
   // Past expiry falls through to pending when acceptedBy is whitespace-only.
   for (const blankPeer of ["", "   ", "\t\n"]) {
     assert.deepEqual(
-      custodyReport(
-        { committed: true, pendingDelivery: true, acceptedBy: blankPeer, retainedUntil: PAST },
-        NOW,
-      ),
+      custodyReport({ committed: true, pendingDelivery: true, acceptedBy: blankPeer, retainedUntil: PAST }, NOW),
       { state: "pending", accepted_by: null, retained_until: null },
     );
   }
 
   // Unparseable retainedUntil or unparseable now never throws and falls through cleanly.
   assert.deepEqual(
-    custodyReport(
-      { committed: true, pendingDelivery: false, acceptedBy: null, retainedUntil: "not-a-timestamp" },
-      NOW,
-    ),
+    custodyReport({ committed: true, pendingDelivery: false, acceptedBy: null, retainedUntil: "not-a-timestamp" }, NOW),
     { state: "saved", accepted_by: null, retained_until: null },
   );
   assert.deepEqual(
-    custodyReport(
-      { committed: true, pendingDelivery: false, acceptedBy: null, retainedUntil: FUTURE },
-      "invalid-now",
-    ),
+    custodyReport({ committed: true, pendingDelivery: false, acceptedBy: null, retainedUntil: FUTURE }, "invalid-now"),
     { state: "saved", accepted_by: null, retained_until: null },
   );
   assert.equal(
-    custodyReport(
-      { committed: false, pendingDelivery: false, acceptedBy: "  ", retainedUntil: PAST },
-      NOW,
-    ),
+    custodyReport({ committed: false, pendingDelivery: false, acceptedBy: "  ", retainedUntil: PAST }, NOW),
     null,
   );
 });

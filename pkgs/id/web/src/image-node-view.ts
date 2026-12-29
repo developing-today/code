@@ -53,6 +53,7 @@ export class ImageNodeView implements NodeView {
 
   // Resize state
   private resizing = false;
+  private resized = false;
   // Sign applied to the horizontal drag delta: the west handles (nw/sw)
   // sit on the LEFT edge, so for them dragging left (negative dx) must
   // GROW the image and dragging right must shrink it — the opposite of
@@ -217,6 +218,7 @@ export class ImageNodeView implements NodeView {
 
   private startResize(e: MouseEvent, corner: string): void {
     this.resizing = true;
+    this.resized = false;
     this.dxSign = corner === "nw" || corner === "sw" ? -1 : 1;
     this.startX = e.clientX;
     this.startY = e.clientY;
@@ -236,6 +238,8 @@ export class ImageNodeView implements NodeView {
     if (!this.resizing) return;
 
     const dx = e.clientX - this.startX;
+    if (dx === 0) return;
+    this.resized = true;
     // Use horizontal delta to maintain aspect ratio. West handles invert
     // the delta (#1389); the min/max clamps below apply after the sign
     // fix, so they bound the final width for every corner.
@@ -255,7 +259,9 @@ export class ImageNodeView implements NodeView {
 
   private onResizeEnd(): void {
     if (!this.resizing) return;
+    const resized = this.resized;
     this.resizing = false;
+    this.resized = false;
     this.dom.classList.remove("pm-image-resizing");
 
     if (this.boundMouseMove) {
@@ -267,7 +273,8 @@ export class ImageNodeView implements NodeView {
       this.boundMouseUp = null;
     }
 
-    // Commit final dimensions
+    // Commit final dimensions only when the pointer actually dragged.
+    if (!resized) return;
     const newWidth = Math.round(this.img.offsetWidth);
     const newHeight = Math.round(this.img.offsetHeight);
     if (newWidth > 0 && newHeight > 0) {

@@ -12,7 +12,9 @@ use id_caps::query_cap_terms::{
     Narrowing, QueryCapTerms, ReadContext, ReadMode, TermsAttenuateError, TermsServeError,
     freshness_narrows, serve_terms,
 };
-use id_core::graph::query::{Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable};
+use id_core::graph::query::{
+    Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
+};
 use id_core::graph::read_freshness::{FreshnessContract, PolicyView, PositionToken};
 use id_core::graph::term::{Term, Triple};
 use id_core::id_shape::{ContentId, HashProfile};

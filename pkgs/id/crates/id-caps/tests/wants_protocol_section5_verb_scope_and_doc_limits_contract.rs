@@ -67,7 +67,8 @@ fn section_5_1_parse_lock_doc_example_limits_and_key_hex_decoding() -> Result<()
     assert_eq!(MAX_LOCK_DOC_BYTES, 16_384);
 
     // Exact Section 5.1 TOML example and JSON encoding parity.
-    let example_toml = "[lock.speak]\nall-of = [{ role = \"member\" }, { not = { tag = \"muted\" } }]\n";
+    let example_toml =
+        "[lock.speak]\nall-of = [{ role = \"member\" }, { not = { tag = \"muted\" } }]\n";
     let locks = parse_lock_doc(example_toml)?;
     let Some(speak_expr) = locks.get(&Verb::Speak) else {
         return Err("expected Verb::Speak entry in parsed DomainLocks".into());
@@ -109,8 +110,8 @@ fn section_5_1_parse_lock_doc_example_limits_and_key_hex_decoding() -> Result<()
 }
 
 #[test]
-fn section_5_2_negated_presented_fact_and_empty_combinator_semantics()
--> Result<(), Box<dyn Error>> {
+fn section_5_2_negated_presented_fact_and_empty_combinator_semantics() -> Result<(), Box<dyn Error>>
+{
     // Negating a scope or lock atom is refused with lock.negated_presented_fact.
     let neg_scope_toml = "[lock.enter]\nnot = { scope = \"join\" }\n";
     let Err(scope_err) = parse_lock_doc(neg_scope_toml) else {
@@ -118,8 +119,7 @@ fn section_5_2_negated_presented_fact_and_empty_combinator_semantics()
     };
     assert_eq!(scope_err.code(), "lock.negated_presented_fact");
 
-    let neg_lock_toml =
-        "[lock.enter]\nnot = { lock = { domain = \"plaza\", verb = \"enter\" } }\n";
+    let neg_lock_toml = "[lock.enter]\nnot = { lock = { domain = \"plaza\", verb = \"enter\" } }\n";
     let Err(lock_err) = parse_lock_doc(neg_lock_toml) else {
         return Err("expected negated lock ref to fail".into());
     };

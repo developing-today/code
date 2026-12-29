@@ -38,34 +38,39 @@ Every view is a projection for one viewer, picked with `as p1` to `as p3` or `as
 
 ## Commands
 
-| Command                    | Effect                                                      |
-| -------------------------- | ----------------------------------------------------------- |
-| `solo [on\|off]` / `cpu`   | Toggle solo play: you are `p1`, CPU plays `p2` and `p3`    |
-| `as p1\|p2\|p3\|spectator` | Choose the viewer (in solo, only `p1` or `spectator`)      |
-| `bid <value>`              | Bid a game value on your turn in the auction                |
-| `hold`                     | Hold the value bid to you                                   |
-| `pass`                     | Leave the auction                                           |
-| `pickup`                   | As soloist, take the skat                                   |
-| `discard <card> <card>`    | Lay two cards away after picking up                         |
-| `declare <game>`           | `clubs`, `spades`, `hearts`, `diamonds`, `grand` or `null`  |
-| `play <card>`              | Play a card: rank then suit, like `JC`, `10H` or `TH`, `7D` |
+| Command                    | Effect                                                        |
+| -------------------------- | ------------------------------------------------------------- |
+| `solo [on\|off]` / `cpu`   | Toggle solo play: you are `p1`, CPU plays `p2` and `p3`       |
+| `as p1\|p2\|p3\|spectator` | Choose the viewer (in solo, only `p1` or `spectator`)         |
+| `bid <value>`              | Bid a game value on your turn in the auction                  |
+| `hold`                     | Hold the value bid to you                                     |
+| `pass`                     | Leave the auction                                             |
+| `pickup`                   | As soloist, take the skat                                     |
+| `discard <card> <card>`    | Lay two cards away after picking up                           |
+| `declare <game>`           | `clubs`, `spades`, `hearts`, `diamonds`, `grand` or `null`    |
+| `play <card>`              | Play a card: rank then suit, like `JC`, `10H` or `TH`, `7D`   |
 | `new <seed> [hands]`       | Start a new match (keeping solo mode and, if omitted, length) |
-| `next`                     | After the match, rematch at seed+1, keeping the whole setup |
-| `help` / `quit`            | Show the commands / leave                                   |
+| `next`                     | After the match, rematch at seed+1, keeping the whole setup   |
+| `help` / `quit`            | Show the commands / leave                                     |
 
 Commands are case-insensitive, take exactly the arguments shown, and anything else — empty input, unknown commands, trailing words, illegal moves — is refused with `ERROR:` and no state change. The Buttons row in every view lists the commands accepted right now, verbatim.
 
 ## Manifest, wants, records, and snapshots
+
 Declared in `app.toml` and implemented in `core/App.roc`:
+
 - **Manifest:** `id = "skat"`, `name = "Skat"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` / `route = "/skat"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/skat-web.wasm"`, `purity = "pure"`, `permissions = []`.
 - **`wants`**: `wants = |_model| "{}"` at `core/App.roc:207` (no host subscriptions or capability requests).
 - **`records`**: emits JSON with `app_id` (`"skat"`), `viewer`, `hand`, `dealer`, `phase`, `turn`, `auction`, `game`, `trick`, `last_trick`, `tricks_taken`, `cards_held`, `scores`, `journal`, `steps`, `last_msg`, and `app_result` (`app_id`, `result_kind: "match"`, `players`, `outcome`: winning seat name, `"tie"`, or `"in_progress"`).
 - **`snapshot` / `restore`**: encodes JSON tagged `"v": "SKAT-1"` with `seed`, `hands`, `moves`, `viewer`, `solo` (optional; older snapshots without it restore as hotseat), `steps`, `last_msg`, and a trailing additive `check` field (older snapshots without it restore exactly as before). CPU moves are in `moves`, so restore replays with the CPU off and never double-plays them. `restore` validates `"SKAT-1"`, `1 <= seed < 1000000007`, `1 <= hands <= 36`, move count and per-move length limits, valid `viewer`, `solo` in {`solo`, `hotseat`}, bounded `steps`, a bounded control-free `last_msg`, a matching `check` when present, and full replay without `ERROR` (legacy move aliases compared in canonical form), falling back to `init(0)` on failure.
+
 ## Surfaces and build
+
 - `program/` runs on `roc-world`.
 - `web/` builds `web/skat-web.wasm` for `roc-web-wasm`; the page buttons are exactly the state-aware Buttons row commands, sent verbatim.
 - `stdio/` reads one command per line and prints the viewer's table after each.
-From `pkgs/id`, inside `nix develop` (`core/App.roc` includes 45 inline `expect` tests):
+  From `pkgs/id`, inside `nix develop` (`core/App.roc` includes 45 inline `expect` tests):
+
 ```sh
 roc test apps/skat/core/main.roc
 bash apps/skat/program/build.sh

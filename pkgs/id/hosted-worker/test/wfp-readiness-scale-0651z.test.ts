@@ -78,38 +78,17 @@ describe("wfp-readiness scale and rollup edge cases", () => {
   });
 
   it("computes multi-day dailyRequestDelta and rejects regressions or invalid windows", () => {
-    assert.equal(
-      dailyRequestDelta({ day: "2026-12-20", requests: 1_000 }, "2026-12-25", 6_000),
-      1_000,
-    );
-    assert.equal(
-      dailyRequestDelta({ day: "2026-12-24", requests: 5_000 }, "2026-12-25", 5_000),
-      0,
-    );
+    assert.equal(dailyRequestDelta({ day: "2026-12-20", requests: 1_000 }, "2026-12-25", 6_000), 1_000);
+    assert.equal(dailyRequestDelta({ day: "2026-12-24", requests: 5_000 }, "2026-12-25", 5_000), 0);
     // Same day or backward day ordering
-    assert.equal(
-      dailyRequestDelta({ day: "2026-12-25", requests: 1_000 }, "2026-12-25", 2_000),
-      null,
-    );
-    assert.equal(
-      dailyRequestDelta({ day: "2026-12-26", requests: 1_000 }, "2026-12-25", 2_000),
-      null,
-    );
+    assert.equal(dailyRequestDelta({ day: "2026-12-25", requests: 1_000 }, "2026-12-25", 2_000), null);
+    assert.equal(dailyRequestDelta({ day: "2026-12-26", requests: 1_000 }, "2026-12-25", 2_000), null);
     // Counter reset (negative delta)
-    assert.equal(
-      dailyRequestDelta({ day: "2026-12-24", requests: 10_000 }, "2026-12-25", 2_000),
-      null,
-    );
+    assert.equal(dailyRequestDelta({ day: "2026-12-24", requests: 10_000 }, "2026-12-25", 2_000), null);
     // Non-finite or null previous
     assert.equal(dailyRequestDelta(null, "2026-12-25", 100), null);
-    assert.equal(
-      dailyRequestDelta({ day: "2026-12-24", requests: Number.NaN }, "2026-12-25", 100),
-      null,
-    );
-    assert.equal(
-      dailyRequestDelta({ day: "2026-12-24", requests: 100 }, "2026-12-25", Number.POSITIVE_INFINITY),
-      null,
-    );
+    assert.equal(dailyRequestDelta({ day: "2026-12-24", requests: Number.NaN }, "2026-12-25", 100), null);
+    assert.equal(dailyRequestDelta({ day: "2026-12-24", requests: 100 }, "2026-12-25", Number.POSITIVE_INFINITY), null);
   });
 
   it("parses previous rollup objects defensively across malformed inputs", () => {

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { descriptor, digest } from "../graph/pack.mjs";
+import { forkSelection } from "../src/fork-selection.mjs";
 import { GraphForks, verifyFork } from "../src/graph-forks.mjs";
 import { mergeRevisions } from "../src/graph-compare.mjs";
-import { NamespaceAuthority } from "../src/namespace-registry.mjs";
+import { graphRecord, NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { signControl } from "../src/namespace-control-signatures.mjs";
 import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
@@ -35,7 +36,7 @@ async function fixture(t) {
   }
   const home = (await authority.primary(alice)).claim.event.home;
   const origin = (label, classification = "public", document = null) => {
-    const object = text(label);
+    const object = typeof label === "string" ? text(label) : label;
     originals.set(object.id, { ...object, classification, document, proof: id(7) });
     return object.id;
   };
@@ -87,6 +88,20 @@ test("two independent signed children survive restart, related posts cannot beco
   assert.equal(await reopened.view(right.id, alice), null);
   assert.throws(() => authority.sql("DELETE FROM graph_forks"), /immutable/);
   assert.throws(() => authority.sql("UPDATE graph_fork_bytes SET start=10"), /immutable/);
+});
+
+test("bounded revision reads refuse an extra edge, missing byte or permission lost at delivery", async t => {
+  const { forks, base, fork, hidden } = await fixture(t);
+  const left = text("left"), right = text("right");
+  await fork(alice, base, left);
+  await fork(bob, base, right);
+  const bytes = (await forks.view(base, alice)).object.bytes.length + left.bytes.length + right.bytes.length;
+  await assert.rejects(forks.prepareView(base, alice, { edges: 1, bytes }));
+  await assert.rejects(forks.prepareView(base, alice, { edges: 2, bytes: bytes - 1 }), { code: "budget" });
+  const read = await forks.prepareView(base, alice, { edges: 2, bytes });
+  assert.equal(read().children.length, 2);
+  hidden.add(left.id);
+  assert.throws(read, { code: "stale" });
 });
 
 test("authorization, descriptor, scope and visibility are checked independently and after signing", async t => {
@@ -153,8 +168,20 @@ test("only a resolved merge against the exact shared base can publish a new head
 
 test("doc heads share the fork graph and require a descriptor-scoped document engine receipt", async t => {
   const { origin, fork, forks, trust, sign } = await fixture(t);
-  const document = id(33), base = origin("document checkpoint", "public", document);
-  const left = text("doc A"), right = text("doc B"), output = text("doc AB");
+  const document = id(33), base = origin(documentHead(document, "checkpoint"), "public", document);
+  const left = documentHead(document, "doc A"), right = documentHead(document, "doc B"),
+    output = documentHead(document, "doc AB");
+  await assert.rejects(fork(alice, base, left), { code: "document" });
+  trust.documentRevision = async () => true;
+  await assert.rejects(fork(alice, base, left), { code: "document" });
+  let checks = 0;
+  trust.documentRevision = () => ++checks === 1;
+  await assert.rejects(fork(alice, base, left), { code: "document" });
+  assert.equal((await forks.view(base, alice)).children.length, 0);
+  trust.documentRevision = ({ base: source, output: target }) =>
+    source.id === base && [left.id, right.id].includes(target.id);
+  await assert.rejects(fork(alice, base, output), { code: "document" });
+  await assert.rejects(fork(alice, base, text("plain text")), { code: "document" });
   await fork(alice, base, left);
   await fork(bob, base, right);
   const pair = { base, left: left.id, right: right.id };
@@ -172,12 +199,34 @@ test("doc heads share the fork graph and require a descriptor-scoped document en
   assert.equal((await forks.view(output.id, bob)).object.document, document);
 });
 
-test("real typed ranking follows a changing winner while a readable personal fork and a pin stay independent", async t => {
-  const { authority, base, bindings, fork, forks, keys, roots, trust } = await fixture(t);
-  const one = text("first candidate"), two = text("second candidate"), personal = text("personal");
+// Same canonical PM snapshot descriptors as graphDocumentRevision in the
+// web adapter. The signed catalog links each head to the shared document.
+function documentHead(document, value) {
+  const pm = { content: [{ content: [{ text: value, type: "text" }], type: "paragraph" }], type: "doc" };
+  const bytes = new TextEncoder().encode(JSON.stringify(pm, null, 2));
+  const head = digest(bytes).split(".")[1];
+  const source = graphRecord({ schema: "id.collab.revision/v1", doc: document, head }).id;
+  const file = { kind: "file", format: "record", label: "id.collab.snapshot/v1",
+    sources: [source], hash: digest(bytes), size: bytes.length };
+  return { id: descriptor(file), file, bytes };
+}
+
+for (const kind of ["text", "document"]) test(kind + " heads retain a pin when the typed ranking winner changes", async t => {
+  const { authority, base: original, forks, keys, roots, trust, bindings, fork, origin } = await fixture(t);
+  const document = kind === "document" ? id(47) : null;
+  const revision = value => document ? documentHead(document, value) : text(value);
+  const base = document ? origin(revision("base"), "public", document) : original;
+  const one = revision("first candidate"), two = revision("second candidate"), personal = revision("personal");
+  if (document) trust.documentRevision = ({ base: parent, output }) =>
+    parent.id === base && [one.id, two.id, personal.id, revision("private child").id].includes(output.id);
   await fork(alice, base, one, { nominated: true });
   await fork(bob, base, two, { nominated: true });
   await fork(alice, base, personal);
+  const hidden = revision("private child");
+  await fork(alice, base, hidden, { classification: "private" });
+  assert.equal((await forks.view(one.id, bob)).object.document, document);
+  assert.equal(await forks.resolve(base, bob, { pin: hidden.id }), null);
+  assert.equal((await forks.resolve(base, alice, { pin: hidden.id })).target, hidden.id);
   const files = new Map([one, two, personal].map(file => [file.id, file]));
   let preferred = one.id;
   Object.assign(trust, {
@@ -186,7 +235,7 @@ test("real typed ranking follows a changing winner while a readable personal for
     weights: () => ({ version: id(11), values: Object.fromEntries(RANK_SIGNALS.map(k => [k, k === "own" ? 1 : 0])) }),
     social: scope => ({ own: preferred === scope.target }),
     evidence: scope => ({ ...scope, ...files.get(scope.id), status: "verified", classification: "public",
-      expires: Date.now() + 10000, retained: true, complete: true, kind: "text", signature: null,
+      expires: Date.now() + 10000, retained: true, complete: true, kind, signature: null,
       executable: false, dependencies: [], dynamic: [], effects: [],
       authority: id(25), provenance: id(26), custody: id(27), verifier: id(28) }),
   });
@@ -205,12 +254,24 @@ test("real typed ranking follows a changing winner while a readable personal for
     assert.deepEqual(records.map(row => row.signed.event.data.target), [one.id, two.id]);
     return search.resolve(query, reader);
   };
-  const query = { name: "notes", kind: "text" }, pin = { pin: one.id };
+  const query = { name: "notes", kind }, pin = { pin: one.id };
+  trust.active = () => true;
+  const journal = forkSelection(authority, forks, trust, bob, query);
+  async function retain(option) {
+    const { target, rule, trace } = await journal.resolve(base, option);
+    return journal.remember({ parent: base, target, rule, trace });
+  }
+  const fixed = await retain(pin), previous = await retain({ query });
   const first = await forks.resolve(base, bob, { query });
   assert.equal(first.target, one.id);
   assert.equal(first.trace.policy, trust.policy());
   assert.equal(first.trace.winner, bindings[0].binding);
   preferred = two.id;
+  const next = await retain({ query });
+  const reopened = forkSelection(authority, forks, trust, bob, query);
+  assert.equal((await reopened.replay(fixed)).target, one.id);
+  assert.equal((await reopened.replay(previous)).target, one.id);
+  assert.equal((await reopened.replay(next)).target, two.id);
   assert.equal((await forks.resolve(base, bob, { query })).target, two.id);
   assert.equal((await forks.resolve(base, bob, pin)).target, one.id);
   assert.equal((await forks.resolve(base, bob, { pin: personal.id })).target, personal.id);

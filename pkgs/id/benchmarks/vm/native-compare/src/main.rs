@@ -62,7 +62,9 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
             return Err(format!("duplicate option: {a}"));
         }
         i += 1;
-        let v = args.get(i).ok_or_else(|| format!("option {a} requires a value"))?;
+        let v = args
+            .get(i)
+            .ok_or_else(|| format!("option {a} requires a value"))?;
         if v.starts_with("--") {
             return Err(format!("option {a} requires a value"));
         }
@@ -82,7 +84,10 @@ fn parse(args: &[String]) -> Result<Option<Opts>, String> {
             .transpose()?
             .unwrap_or(0),
         fuel_per_frame: fuel
-            .map(|s| s.parse::<u64>().map_err(|_| format!("invalid --fuel-per-frame: {s}")))
+            .map(|s| {
+                s.parse::<u64>()
+                    .map_err(|_| format!("invalid --fuel-per-frame: {s}"))
+            })
             .transpose()?
             .filter(|n| *n >= 1)
             .unwrap_or(10_000_000),
@@ -139,11 +144,21 @@ fn run_wasmtime(o: &Opts, wasm: &[u8], inputs: &[u8]) -> Result<Run, String> {
     let mut store = Store::new(&engine, ());
     store.set_fuel(o.fuel_per_frame).map_err(e)?;
     let inst = Instance::new(&mut store, &module, &[]).map_err(e)?;
-    let memory = inst.get_memory(&mut store, "memory").ok_or("no memory export")?;
-    let init = inst.get_typed_func::<i32, ()>(&mut store, "init").map_err(e)?;
-    let step = inst.get_typed_func::<i32, i32>(&mut store, "step").map_err(e)?;
-    let get_ptr = inst.get_typed_func::<(), i32>(&mut store, "get_mem_ptr").map_err(e)?;
-    let get_sum = inst.get_typed_func::<(), i32>(&mut store, "get_checksum").map_err(e)?;
+    let memory = inst
+        .get_memory(&mut store, "memory")
+        .ok_or("no memory export")?;
+    let init = inst
+        .get_typed_func::<i32, ()>(&mut store, "init")
+        .map_err(e)?;
+    let step = inst
+        .get_typed_func::<i32, i32>(&mut store, "step")
+        .map_err(e)?;
+    let get_ptr = inst
+        .get_typed_func::<(), i32>(&mut store, "get_mem_ptr")
+        .map_err(e)?;
+    let get_sum = inst
+        .get_typed_func::<(), i32>(&mut store, "get_checksum")
+        .map_err(e)?;
     init.call(&mut store, o.seed as i32).map_err(e)?;
     let fb_ptr = get_ptr.call(&mut store, ()).map_err(e)? as u32 as usize;
     let cold_launch_ms = ms(t_launch.elapsed());
@@ -216,12 +231,20 @@ fn run_wasmi(o: &Opts, wasm: &[u8], inputs: &[u8]) -> Result<Run, String> {
     let mut store = Store::new(&engine, ());
     store.set_fuel(o.fuel_per_frame).map_err(e)?;
     let linker = <Linker<()>>::new(&engine);
-    let inst = linker.instantiate_and_start(&mut store, &module).map_err(e)?;
-    let memory = inst.get_memory(&store, "memory").ok_or("no memory export")?;
+    let inst = linker
+        .instantiate_and_start(&mut store, &module)
+        .map_err(e)?;
+    let memory = inst
+        .get_memory(&store, "memory")
+        .ok_or("no memory export")?;
     let init = inst.get_typed_func::<i32, ()>(&store, "init").map_err(e)?;
     let step = inst.get_typed_func::<i32, i32>(&store, "step").map_err(e)?;
-    let get_ptr = inst.get_typed_func::<(), i32>(&store, "get_mem_ptr").map_err(e)?;
-    let get_sum = inst.get_typed_func::<(), i32>(&store, "get_checksum").map_err(e)?;
+    let get_ptr = inst
+        .get_typed_func::<(), i32>(&store, "get_mem_ptr")
+        .map_err(e)?;
+    let get_sum = inst
+        .get_typed_func::<(), i32>(&store, "get_checksum")
+        .map_err(e)?;
     init.call(&mut store, o.seed as i32).map_err(e)?;
     let fb_ptr = get_ptr.call(&mut store, ()).map_err(e)? as u32 as usize;
     let cold_launch_ms = ms(t_launch.elapsed());

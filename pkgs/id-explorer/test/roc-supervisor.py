@@ -131,6 +131,21 @@ class Supervisor(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stdout), {"error": "builder-input"})
 
+    def test_source_directory_is_bound_separately_from_listing_identity(self):
+        plan = fixture()
+        recipe = plan["recipe"]
+        recipe["app"] = "a33cfa7b-6e04-488a-95af-bf251a13db3d"
+        recipe["sourceRoot"] = "checklist"
+        self.assertIn(ENTRY, worker.inputs(plan)[1])
+        for bad in ("other", "checklist/..", "/tmp", "", None, "." * 129):
+            recipe["sourceRoot"] = bad
+            with self.assertRaises(worker.Refusal):
+                worker.inputs(plan)
+        recipe["sourceRoot"] = "checklist"
+        recipe["source"] = recipe["platform"]
+        with self.assertRaises(worker.Refusal):
+            worker.inputs(plan)
+
     def test_recipe_substitution_is_refused_before_launch(self):
         # Oracle: the authority pins the profile, arguments, tool and
         # bytes. A malformed path must fail before creating a staging tree.

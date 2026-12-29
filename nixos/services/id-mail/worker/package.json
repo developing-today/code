@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "devDependencies": {
-    "cf": "1.3.0",
-    "wrangler": "4.177.0"
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "cf": "1.3.0"
   },
   "scripts": {
     "test": "node --test deploy.test.mjs upload-version.test.mjs promote.test.mjs runtime.test.mjs"

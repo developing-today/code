@@ -6,6 +6,8 @@ Cloudflare account as a **Worker + Container**: a thin Worker
 running the `id` binary built with `--features web`. It is a server,
 not a static site — Pages cannot host it.
 
+Run the [local Launchpad](docs/local-launchpad.md) with a staged release, loopback HTTPS and persistent local storage.
+
 - URL: https://id-explorer.developing-today.workers.dev
 - Image: `registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/id-explorer:v1`
   (the tag lives in `wrangler.jsonc` and in the deploy workflow's
@@ -208,7 +210,12 @@ old versions and past targets stay readable. Only the owner can move a name.
 An app that declares the `graph.get` permission can request `{"ref"}` or
 `{"name", "version"}`. The player checks the bytes against their hash, keeps
 them in the browser and records the answer in the run. A replay uses that
-record and never asks again. Answers are limited to 44 KiB for now. See the
+record and never asks again. For a complete local run, the owner's replay
+cache also keeps the exact target and any returned sequence, creation time,
+namespace ID and claim ID. A local checksum ties these to the recorded
+request and answer, including offline hits. This evidence stays out of
+guest events, exports and uploads. It does not establish ranking eligibility.
+Old saves without it still replay. Answers are limited to 44 KiB. See the
 [plan](../../doc/2026-12-26T10-30-00Z_design_graph_native_apps/2026-12-26T10-30-00Z_design_graph_native_apps.md).
 
 ### Publishing and operations
@@ -851,11 +858,18 @@ written to disk.
   (absolute entrypoint, explicit PATH, bash + coreutils).
 - `src/index.ts` — the Worker and the `IdExplorerContainer`
   Durable Object class.
-- `wrangler.jsonc` — `id-explorer` Worker + container + Durable Object wiring.
+- `wrangler.jsonc` — `id-explorer` Worker (`src/index.ts`, `STARTER` static
+  assets from `./built`, `ID_EXPLORER` `IdExplorerContainer` + `STORE`
+  `Launchpad` + cross-script `COMMUNITY` `PublicLaunchpad` Durable Objects,
+  `PACKAGES` R2 bucket `id-launchpad-releases`; `VERSION` is deliberately
+  unset here and stamped per release by `deploy.mjs` for `GET /version`,
+  which falls back to `"unknown"` when unset).
 - `wrangler.launchpad.jsonc` — `id-launchpad` Worker (`src/realms-release.ts`,
-  `PublicLaunchpad` + `SuperWorld` Durable Objects, `GRAPH` D1, `GRAPH_BLOBS`
-  - `PACKAGES` R2; also deployed by `.github/workflows/id-explorer-deploy.yml`
-    and tracked in `pm-stack/platform/workers.json`).
+  `STARTER` static assets from `./built`, `STORE` `PublicLaunchpad` +
+  `SUPER_WORLD` `SuperWorld` + `LEDGER` `CurrencyLedger` Durable Objects,
+  `GRAPH` D1, `GRAPH_BLOBS` + `PACKAGES` R2; also deployed by
+  `.github/workflows/id-explorer-deploy.yml` and tracked in
+  `pm-stack/platform/workers.json`).
 - `deploy.mjs` / `deploy.sh` — the release verbs (strict command
   line, #3352 pattern from pkgs/cf-container-hello).
 

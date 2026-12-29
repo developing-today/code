@@ -1,6 +1,6 @@
 // #32569. Private wallet surface. The host binds the selected wallet,
 // principal and transaction before exposing a signer. No guest hooks.
-import { reviewPhase } from "./phase-verify.mjs";
+import { contestPhase, reviewPhase } from "./phase-verify.mjs";
 import { commitment, verifies } from "./signing.mjs";
 import { identifier, publicKey } from "./stage.mjs";
 
@@ -195,6 +195,10 @@ export function mountPhaseReview(region, { principal, account = principal, autho
     if (!contest) {
       check(matches && ["A", "B"].includes(policy.class));
       hint(receipt, "Settlement stands whether or not you sign.");
+      button(receipt, "Contest this receipt", async () => {
+        check(active());
+        renderReceipt(contestPhase(result), record);
+      }, amber);
       if (Number.isSafeInteger(policy.deadline) && now() >= policy.deadline)
         hint(receipt, "The receipt window has passed. Your signature will be linked as late evidence.");
       if (phase) {
@@ -237,7 +241,8 @@ export function mountPhaseReview(region, { principal, account = principal, autho
       const rationale = reasonCode?.value;
       if (contest && !rationale) { message.textContent = "Select a reason before signing."; return; }
       const options = Object.freeze(contest ? { rationale } : phase ? { next_intent: nextId } : {});
-      const { result: fresh } = await review();
+      const { result: checked } = await review();
+      const fresh = contest && matches && checked.action === "after" ? contestPhase(checked) : checked;
       check(fresh.digest === digest && fresh.matches === matches && fresh.reason === reason &&
         fresh.action === action && fresh.policy.class === policy.class && fresh.next_intent === result.next_intent &&
         (!phase || now() < next.valid_until) && reasonCode?.value === rationale);

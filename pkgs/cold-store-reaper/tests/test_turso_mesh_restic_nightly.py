@@ -329,6 +329,23 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
         record = json.loads(result.stdout)
         self.assertEqual(record["date"], expected_day)
 
+    def test_drive_only_rejects_retired_r2_before_export(self):
+        result = self.run_script("--date", DAY, "--drive-only")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("requires dedicated backup Drive", result.stderr)
+        self.assertFalse(self.turso_log.exists())
+        self.assertFalse(self.restic_log.exists())
+
+    def test_scheduled_flags_write_only_dedicated_drive_and_defer_retention(self):
+        self.env["TURSO_MESH_RESTIC_REPOSITORY"] = "rclone:backupdrive:private"
+        result = self.run_script("--date", DAY, "--drive-only", "--no-retention")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.restic_log.read_text().splitlines()
+        self.assertEqual(len(calls), len(self.due))
+        for call in calls:
+            self.assertIn("--repo rclone:backupdrive:private backup", call)
+            self.assertNotIn(" forget ", call)
+
     def test_daily_timer_matches_repo_schedule_registry(self):
         service_text = SERVICE.read_text(encoding="utf-8")
         timer_text = TIMER.read_text(encoding="utf-8")

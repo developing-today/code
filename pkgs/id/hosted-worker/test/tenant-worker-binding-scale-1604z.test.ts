@@ -68,7 +68,12 @@ describe("tenant-worker-binding scale and topology invariants (1604z)", () => {
   });
 
   it("rejects malformed database ids, invalid bucket names, and unsupported jurisdictions", () => {
-    for (const badId of ["", "not-a-uuid", "12345678-9abc-4def-8012-123456789ab", "12345678-9abc-4def-8012-123456789abc0"]) {
+    for (const badId of [
+      "",
+      "not-a-uuid",
+      "12345678-9abc-4def-8012-123456789ab",
+      "12345678-9abc-4def-8012-123456789abc0",
+    ]) {
       assert.throws(() => tenantWorkerScriptName(badId), /Cloudflare D1 database id/);
     }
 
@@ -83,10 +88,7 @@ describe("tenant-worker-binding scale and topology invariants (1604z)", () => {
     }
 
     for (const badJur of ["toString", "valueOf", "apac"]) {
-      assert.throws(
-        () => tenantWorkerBindings(validId, badJur as "us", "valid-bucket"),
-        /blob bucket binding/,
-      );
+      assert.throws(() => tenantWorkerBindings(validId, badJur as "us", "valid-bucket"), /blob bucket binding/);
     }
   });
 });

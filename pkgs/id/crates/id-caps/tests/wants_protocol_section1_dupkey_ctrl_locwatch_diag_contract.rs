@@ -123,11 +123,7 @@ fn request_id_control_char_boundaries_reject_c0_del_c1_and_accept_printable_and_
     }
 
     // Accepted boundary characters: SPACE (0x20), TILDE (0x7e), and NBSP (U+00A0).
-    for (label, ok_id) in [
-        ("space", "r 1"),
-        ("tilde", "r~1"),
-        ("nbsp", "r\u{00a0}1"),
-    ] {
+    for (label, ok_id) in [("space", "r 1"), ("tilde", "r~1"), ("nbsp", "r\u{00a0}1")] {
         let doc = serde_json::json!({
             "requests": [{"id": ok_id, "cap": "time.now"}]
         });
@@ -191,14 +187,18 @@ fn loc_watch_interval_parser_u64_max_corners_and_subscription_refused_event_wire
     for non_numeric in ["loc.watch:", "loc.watch:abc", "loc.watch:-5000", &loc_over] {
         assert_eq!(
             parse_loc_watch_interval_ms(non_numeric),
-            Err(CapError::bad_args_with("loc.watch interval is not a number")),
+            Err(CapError::bad_args_with(
+                "loc.watch interval is not a number"
+            )),
             "expected non-numeric refusal for {non_numeric:?}"
         );
     }
     for sub_floor in ["loc.watch:0", "loc.watch:1", "loc.watch:4999"] {
         assert_eq!(
             parse_loc_watch_interval_ms(sub_floor),
-            Err(CapError::bad_args_with("loc.watch interval below the floor")),
+            Err(CapError::bad_args_with(
+                "loc.watch interval below the floor"
+            )),
             "expected sub-floor refusal for {sub_floor:?}"
         );
     }

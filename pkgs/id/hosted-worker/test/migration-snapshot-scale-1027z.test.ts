@@ -124,8 +124,12 @@ test("round-trips multi-table binary payloads and continuity metadata with deter
 
 test("parseSnapshot and readStagedTarget fail closed on malformed structures", () => {
   assert.equal(readStagedTarget(null), null);
-  assert.equal(readStagedTarget("not-json"), null);
-  assert.equal(readStagedTarget(JSON.stringify({ v: 2 })), null);
+  for (const corrupt of ["not-json", JSON.stringify({ v: 2 })]) {
+    assert.throws(
+      () => readStagedTarget(corrupt),
+      (err: unknown) => err instanceof FailClosed && err.status === 500 && err.code === "staged_target_corrupt",
+    );
+  }
 
   const validStaged = readStagedTarget(
     JSON.stringify({

@@ -39,7 +39,10 @@ fn high_volume_age_and_count_retention_with_consumer_catchup() -> Result<(), Str
     }
 
     if stream.len() != 64 {
-        return Err(format!("expected 64 retained records, got {}", stream.len()));
+        return Err(format!(
+            "expected 64 retained records, got {}",
+            stream.len()
+        ));
     }
     if stream.first_seq() != 137 || stream.last_seq() != 200 || stream.discarded() != 136 {
         return Err(format!(
@@ -87,7 +90,10 @@ fn high_volume_age_and_count_retention_with_consumer_catchup() -> Result<(), Str
         .read("late-joiner", 10)
         .map_err(|err| format!("tail read failed: {err}"))?;
     if tail.len() != 1 || tail[0].offset != StreamOffset(201) {
-        return Err(format!("expected single tail record 201, got {} records", tail.len()));
+        return Err(format!(
+            "expected single tail record 201, got {} records",
+            tail.len()
+        ));
     }
     Ok(())
 }
@@ -98,7 +104,10 @@ fn dedup_window_boundary_and_zero_window_capability_advertisement() -> Result<()
     cfg.duplicate_window_ms = 500;
     let mut stream = NatsStream::new(cfg, "tenant:scale-1202z");
 
-    if !stream.descriptor().advertises(CapabilityId::IDEMPOTENT_APPEND) {
+    if !stream
+        .descriptor()
+        .advertises(CapabilityId::IDEMPOTENT_APPEND)
+    {
         return Err("non-zero duplicate window must advertise IDEMPOTENT_APPEND".to_owned());
     }
 
@@ -110,7 +119,10 @@ fn dedup_window_boundary_and_zero_window_capability_advertisement() -> Result<()
         .append(&envelope("op-a-retry", Some("k-1")), b"payload-1")
         .map_err(|err| format!("in-window retry failed: {err}"))?;
     if retry_in_window != first || stream.len() != 1 {
-        return Err("retry inside duplicate window must return original offset without appending".to_owned());
+        return Err(
+            "retry inside duplicate window must return original offset without appending"
+                .to_owned(),
+        );
     }
 
     stream.advance_clock(2); // now = 501 > 500
@@ -124,7 +136,10 @@ fn dedup_window_boundary_and_zero_window_capability_advertisement() -> Result<()
     let mut no_dedup_cfg = StreamConfig::new("no-dedup", "nodedup.>");
     no_dedup_cfg.duplicate_window_ms = 0;
     let no_dedup = NatsStream::new(no_dedup_cfg, "tenant:scale-1202z");
-    if no_dedup.descriptor().advertises(CapabilityId::IDEMPOTENT_APPEND) {
+    if no_dedup
+        .descriptor()
+        .advertises(CapabilityId::IDEMPOTENT_APPEND)
+    {
         return Err("zero duplicate window must not advertise IDEMPOTENT_APPEND".to_owned());
     }
     Ok(())
@@ -146,7 +161,9 @@ fn file_vs_memory_restart_and_max_msg_size_boundary() -> Result<(), String> {
 
     let oversized = file_stream.append(&envelope("op-big", None), &[b'y'; 17]);
     if !matches!(oversized, Err(PortError::LimitExceeded { .. })) {
-        return Err("payload exceeding max_msg_size must return PortError::LimitExceeded".to_owned());
+        return Err(
+            "payload exceeding max_msg_size must return PortError::LimitExceeded".to_owned(),
+        );
     }
     if file_stream.len() != 1 || file_stream.last_seq() != 1 {
         return Err("rejected oversized append must not mutate stream state".to_owned());
@@ -161,13 +178,17 @@ fn file_vs_memory_restart_and_max_msg_size_boundary() -> Result<(), String> {
         || file_stream.last_seq() != 1
         || file_stream.ack_floor("durable-c") != Some(StreamOffset(1))
     {
-        return Err("File storage restart must preserve records, seq counter, and ack floors".to_owned());
+        return Err(
+            "File storage restart must preserve records, seq counter, and ack floors".to_owned(),
+        );
     }
     let dedup_after_restart = file_stream
         .append(&envelope("op-exact-retry", Some("k-file")), &[b'x'; 16])
         .map_err(|err| format!("post-restart dedup failed: {err}"))?;
     if dedup_after_restart != StreamOffset(1) || file_stream.len() != 1 {
-        return Err("File storage restart must rebuild dedup index for retained records".to_owned());
+        return Err(
+            "File storage restart must rebuild dedup index for retained records".to_owned(),
+        );
     }
 
     let mut mem_cfg = StreamConfig::new("mem-stream", "mem.>");
@@ -185,7 +206,9 @@ fn file_vs_memory_restart_and_max_msg_size_boundary() -> Result<(), String> {
         || mem_stream.last_seq() != 0
         || mem_stream.ack_floor("mem-c").is_some()
     {
-        return Err("Memory storage restart must clear records, seq counter, and ack floors".to_owned());
+        return Err(
+            "Memory storage restart must clear records, seq counter, and ack floors".to_owned(),
+        );
     }
     Ok(())
 }

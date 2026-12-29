@@ -209,10 +209,10 @@ fn multi_witness_quorum_split_view_isolates_exact_colluding_intersection() {
     let HeadComparison::SplitView(proof) = compare_checkpoint_heads(&a, &b) else {
         panic!("expected SplitView");
     };
-    let expected = BTreeSet::from([
-        w2.verifying_key().to_bytes(),
-        w3.verifying_key().to_bytes(),
-    ]);
+    let expected = BTreeSet::from([w2.verifying_key().to_bytes(), w3.verifying_key().to_bytes()]);
     assert_eq!(proof.equivocating_witnesses, expected);
-    assert_eq!(compare_checkpoint_heads(&b, &a), HeadComparison::SplitView(proof));
+    assert_eq!(
+        compare_checkpoint_heads(&b, &a),
+        HeadComparison::SplitView(proof)
+    );
 }

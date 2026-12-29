@@ -31,7 +31,7 @@ with zero WASM host imports and zero `0x1B` escape bytes on stdio.
 - `toc off` — hide the Table of Contents without changing the current page
 - `search <query>` / `clear_search` — search across all document sections
 - `load <markdown>` — load Markdown content (supports real newlines or `\n`)
-- `export_pdf` / `pdf` — generate deterministic PDF 1.4 via `id-pdf`
+- `export_pdf` / `pdf` — generate deterministic PDF 1.4 via `id-pdf`; use **Download PDF** in Launchpad to save it. The line-oriented terminal reports that it did not write a file.
 - `parse_pdf <raw>` — validate `%PDF-1.` + `xref` + `%%EOF`
 - `parse_epub <raw>` — validate `PK` zip magic + `application/epub+zip`
 - `status` / `quit` — inspect state or exit session
@@ -88,3 +88,8 @@ bash stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & `wants` protocol (`core/App.roc:118-119`)**: defines
+  `wants = |_model| "{}"` under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (no host subscriptions or capability requests), matching `purity = "pure"`
+  and `permissions = []` in `app.toml`.

@@ -10,9 +10,7 @@
 //! stdio (`../../../examples/roc-stdio/platform.roc`) FFI symbols directly.
 
 use id_worlds::world::{JournalAckMode, JournalEntry, WorldJournal};
-use id_worlds::world_store::{
-    FileJournal, JOURNAL_ACK_BATCH_SIZE, world_bound_to_partition,
-};
+use id_worlds::world_store::{FileJournal, JOURNAL_ACK_BATCH_SIZE, world_bound_to_partition};
 use proptest::prelude::*;
 
 fn world_id_strategy() -> impl Strategy<Value = String> {

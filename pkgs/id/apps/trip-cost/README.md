@@ -18,27 +18,30 @@ Use `example` to try the sample, `help` for usage, or `reset` to clear the calcu
 - `undo` / `redo`
 - `export csv` / `export md` / `export json` / `export graph`
 
-## Platforms and capabilities
+## Host ABI & Platform Contracts
 
-Declared in `app.toml`:
+Declared in `app.toml` and `core/App.roc`:
 
-- Identity & program: `id = "trip-cost"`, `name = "Trip Cost"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `topics = ["travel", "finance"]`, `tags = ["road-trip", "fuel", "cost-splitting"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
-- Route: `/trip-cost` (`[interfaces.web]`, `mode = "adapter"`)
-- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- Surface & input: `default_surface = "semantic"`, `line_mode = true`
-- Web WASM bundle: `web/trip-cost-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`core/App.roc:36` `wants = |_model| "{}"`)
+- **App metadata:** `id = "trip-cost"`, `name = "Trip Cost"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `topics = ["travel", "finance"]`, `tags = ["road-trip", "fuel", "mileage", "cost-splitting"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"` / `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/trip-cost"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/trip-cost-web.wasm"`
+- **Source & WANTS contract:** `purity = "pure"`, `permissions = []`; `core/App.roc` (39 inline `expect` checks) implements `wants = |_model| "{}"` at `core/App.roc:36`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host adapters:**
+  - `program/main.roc` (`roc-world`): binds `App.program`
+  - `web/main.roc` (`roc-web-wasm`, bundle `web/trip-cost-web.wasm`): binds `App.program`
+  - `stdio/main.roc` (`roc-stdio`): binds `App.stdio_program`
 
 ## Tests and builds
 
-Run in the pinned ID build environment from `pkgs/id/apps/trip-cost/`:
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 39 inline `expect` checks):
 
 ```sh
-roc test core/main.roc        # 39 expect checks in core/App.roc
-bash program/build.sh         # builds program/trip-cost.wasm
-bash web/build.sh             # builds web/trip-cost-web.wasm
-bash stdio/build.sh           # builds stdio/trip-cost-stdio
-node test-web.mjs             # web WASM adapter test
+nix develop ./pkgs/id --command roc test pkgs/id/apps/trip-cost/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/trip-cost/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/trip-cost/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/trip-cost/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/trip-cost/test-web.mjs
 ```
 
 ## Challenge mode

@@ -4,8 +4,8 @@
 - **Category:** `crosscutting`
 - **Lane:** `lane-1` (`games-and-engines`)
 - **Tracking Issue(s):** `#20785`, `#27658`, `#28272`, `#28443`, `#27587`, `#27591`, `#27574`
-- **Related Entries:** [`../software-tools/roc.md`](../software-tools/roc.md), [`offline-sync-revalidation.md`](offline-sync-revalidation.md), [`../software-tools/accesskit-aria-canvas.md`](../software-tools/accesskit-aria-canvas.md), [`../topics-concepts/html5-gamepad-pointer-haptics-input.md`](../topics-concepts/html5-gamepad-pointer-haptics-input.md), [`../software-tools/defold-pixijs-kaplay-web-engines.md`](../software-tools/defold-pixijs-kaplay-web-engines.md)
-- **Last Updated:** `2026-12-20`
+- **Related Entries:** [`../software-tools/roc.md`](../software-tools/roc.md), [`offline-sync-revalidation.md`](offline-sync-revalidation.md), [`../software-tools/accesskit-aria-canvas.md`](../software-tools/accesskit-aria-canvas.md), [`../games-and-engines/arcade-input-to-photon-latency-budget-for-roc-arcade.md`](../games-and-engines/arcade-input-to-photon-latency-budget-for-roc-arcade.md), [`../games-and-engines/defold-112-2026-106mb-wasm-html5-builds-webgpu-backend-engine-throttling-font-collections-and-mdns-debugging-2026.md`](../games-and-engines/defold-112-2026-106mb-wasm-html5-builds-webgpu-backend-engine-throttling-font-collections-and-mdns-debugging-2026.md), [`../games-and-engines/pixijs-v8-18-to-819-and-pixijs-3d-nov-2026-webgpu-compute-culling-transient-msaa-html-source-and-agent-skills-vs-phaser-4-and-littlejs-for-roc-arcade-2026.md`](../games-and-engines/pixijs-v8-18-to-819-and-pixijs-3d-nov-2026-webgpu-compute-culling-transient-msaa-html-source-and-agent-skills-vs-phaser-4-and-littlejs-for-roc-arcade-2026.md), [`../games-and-engines/kaplay-v3001-to-v4000-alpha28-2025-2026-kaboom-successor-typed-scenes-systems-ik-and-webgl-2026.md`](../games-and-engines/kaplay-v3001-to-v4000-alpha28-2025-2026-kaboom-successor-typed-scenes-systems-ik-and-webgl-2026.md)
+- **Last Updated:** `2026-12-29`
 - **Last Researched:** `2026-12-20`
 - **Next Refresh:** `2027-03-20`
 
@@ -27,7 +27,7 @@ Cross-platform usability and accessibility architecture for browser, PWA, Androi
 
 ### Input Safety, Reduced Motion & Sensory Controls
 
-- **Zero Stuck-Input Invariant:** Focus loss (`window.blur`), tab switch (`visibilitychange`), `pointercancel`, and `lostpointercapture` must immediately clear all held directional, thrust, and action states (see [`../topics-concepts/html5-gamepad-pointer-haptics-input.md`](../topics-concepts/html5-gamepad-pointer-haptics-input.md)).
+- **Zero Stuck-Input Invariant:** Focus loss (`window.blur`), tab switch (`visibilitychange`), `pointercancel`, and `lostpointercapture` must immediately clear all held directional, thrust, and action states (see [`../games-and-engines/arcade-input-to-photon-latency-budget-for-roc-arcade.md`](../games-and-engines/arcade-input-to-photon-latency-budget-for-roc-arcade.md)).
 - **Media-Query Defaults + User Overrides:** Respect `prefers-reduced-motion: reduce`, `prefers-contrast: more`, and `forced-colors: active` on first load, while persisting explicit per-user toggles for:
   - **Reduced Effects / No-Flash Mode:** Disables full-screen weather lightning, alarm strobes (keeping luminance flashes well below WCAG `2.3.1` 3 flashes/sec threshold), and rapid camera shake/zoom transitions.
   - **Hold-to-Toggle & One-Handed Modes:** Allows continuous actions (e.g., Cave Copter thrust or auto-fire) to toggle on tap for players with motor fatigue or tremors.
@@ -51,7 +51,7 @@ Cross-platform usability and accessibility architecture for browser, PWA, Androi
 ## 5. Related Entities for Recursive Discovery
 
 - [`../software-tools/accesskit-aria-canvas.md`](../software-tools/accesskit-aria-canvas.md) — AccessKit accessibility tree bridges & ARIA canvas shadow trees
-- [`../topics-concepts/html5-gamepad-pointer-haptics-input.md`](../topics-concepts/html5-gamepad-pointer-haptics-input.md) — Pointer Events v3, Gamepad API & haptics
+- [`../games-and-engines/arcade-input-to-photon-latency-budget-for-roc-arcade.md`](../games-and-engines/arcade-input-to-photon-latency-budget-for-roc-arcade.md) — Pointer Events v3, Gamepad API & haptics
 - Game Accessibility Guidelines (GAG) & Xbox Accessibility Guidelines (XAG) conformance checklists
 
 ## Supplemental: Relevance to `developing-today/code`

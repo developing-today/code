@@ -67,7 +67,10 @@ test("evaluateUsageBudget and dominantUsagePlane cover zero limits, overages, an
 
   // Tie-break order: blobs > kv > bridge; zero total -> "none".
   assert.equal(dominantUsagePlane(EMPTY_USAGE_METER), "none");
-  assert.equal(dominantUsagePlane({ kvCount: 1, kvBytes: 100, blobCount: 1, blobBytes: 100, bridgeBytes: 100 }), "blobs");
+  assert.equal(
+    dominantUsagePlane({ kvCount: 1, kvBytes: 100, blobCount: 1, blobBytes: 100, bridgeBytes: 100 }),
+    "blobs",
+  );
   assert.equal(dominantUsagePlane({ kvCount: 1, kvBytes: 100, blobCount: 0, blobBytes: 0, bridgeBytes: 100 }), "kv");
   assert.equal(dominantUsagePlane({ kvCount: 0, kvBytes: 0, blobCount: 0, blobBytes: 0, bridgeBytes: 50 }), "bridge");
 });

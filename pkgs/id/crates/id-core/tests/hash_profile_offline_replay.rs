@@ -94,7 +94,9 @@ fn offline_replay_excluded_profile_reads_zero_bytes_from_stream() {
         let err = blake3_only.verify_content(&atlas_id, &mut reader);
         assert!(matches!(
             err,
-            Err(VerifyError::Rejected(IdShapeError::UnsupportedProfile { .. }))
+            Err(VerifyError::Rejected(
+                IdShapeError::UnsupportedProfile { .. }
+            ))
         ));
         assert_eq!(reader.reads, 0);
     }

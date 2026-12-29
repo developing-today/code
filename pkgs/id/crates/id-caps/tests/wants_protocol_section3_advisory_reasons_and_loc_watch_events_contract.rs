@@ -92,13 +92,34 @@ fn location_source_and_reading_validation_and_precision_ceiling() {
     );
 
     for invalid in [
-        LocationReading { lat: 90.1, ..valid.clone() },
-        LocationReading { lat: -90.1, ..valid.clone() },
-        LocationReading { lat: f64::NAN, ..valid.clone() },
-        LocationReading { lon: 180.1, ..valid.clone() },
-        LocationReading { lon: -180.1, ..valid.clone() },
-        LocationReading { accuracy_m: -0.1, ..valid.clone() },
-        LocationReading { accuracy_m: f64::INFINITY, ..valid },
+        LocationReading {
+            lat: 90.1,
+            ..valid.clone()
+        },
+        LocationReading {
+            lat: -90.1,
+            ..valid.clone()
+        },
+        LocationReading {
+            lat: f64::NAN,
+            ..valid.clone()
+        },
+        LocationReading {
+            lon: 180.1,
+            ..valid.clone()
+        },
+        LocationReading {
+            lon: -180.1,
+            ..valid.clone()
+        },
+        LocationReading {
+            accuracy_m: -0.1,
+            ..valid.clone()
+        },
+        LocationReading {
+            accuracy_m: f64::INFINITY,
+            ..valid
+        },
     ] {
         assert!(invalid.validate().is_err());
     }

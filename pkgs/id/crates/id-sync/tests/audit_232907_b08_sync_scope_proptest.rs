@@ -48,7 +48,15 @@ fn arb_record(idx: usize) -> impl Strategy<Value = ScopedRecord> {
         0_u8..4,
     )
         .prop_map(
-            move |(in_scope, in_domain, authorized, is_tomb, admitted_at, expires_at, digest_id)| {
+            move |(
+                in_scope,
+                in_domain,
+                authorized,
+                is_tomb,
+                admitted_at,
+                expires_at,
+                digest_id,
+            )| {
                 let scope = if in_scope { SCOPE } else { "scope-other" };
                 let domain = if in_domain { DOMAIN } else { "domain-other" };
                 let id = format!("rec-{idx:02}");

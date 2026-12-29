@@ -10,8 +10,8 @@ From `app.toml`:
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/twitter"`
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/twitter-web.wasm"`
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["feed", "stream.post"]`
-- **Wants & tests:** `wants = |_model| "{"v":1,"subscribe":["feed"],"requests":[]}"` in `core/App.roc` (subscribes to `"feed"`; emits no `"stream.post"` requests; covered by 10 inline `expect` tests (including button-only challenge win/lose to completion, junk-input refusal, forged-snapshot rejection, and snapshot round-trip / legacy restore))
+- **Purity & permissions (`app.toml:22-23`):** `purity = "impure"`, `permissions = ["feed", "stream.post"]`
+- **Wants & tests ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):** `wants = |model| if model.local_only { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"feed\"],\"requests\":[]}" }` in `core/App.roc:541-547` (subscribes to `"feed"` unless launched in offline preview mode; emits no `"stream.post"` requests; covered by 11 inline `expect` tests (including button-only challenge win/lose to completion, junk-input refusal, forged-snapshot rejection, and snapshot round-trip / legacy restore))
 - **Adapter build outputs:** `program/twitter.wasm`, `web/twitter-web.wasm`, and `stdio/twitter-stdio`
 
 ## Capabilities & Implementation Notes
@@ -68,19 +68,28 @@ From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/twitter/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app twitter
 ```
+
 ## Host ABI & Platform Contracts
 
-`twitter` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) across three thin Roc entrypoints backed by `core/App.roc`:
+`twitter` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) ([`#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)), and [`roc-stdio/README.md`](../../examples/roc-stdio/README.md) (host [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) across three thin Roc entrypoints backed by `core/App.roc`:
 
-| Target | Entrypoint | Platform | Program Export |
-| --- | --- | --- | --- |
-| `roc-world` | `program/main.roc` | `../../../examples/roc-world/platform.roc` | `App.program` |
-| `roc-web-wasm` | `web/main.roc` | `../../../examples/roc-web-wasm/platform.roc` | `App.program` |
-| `roc-stdio` | `stdio/main.roc` | `../../../examples/roc-stdio/platform.roc` | `App.stdio_program` |
+| Target         | Entrypoint         | Platform                                      | Program Export                               |
+| -------------- | ------------------ | --------------------------------------------- | -------------------------------------------- |
+| `roc-world`    | `program/main.roc` | `../../../examples/roc-world/platform.roc`    | `App.program` (`core/App.roc:100-110`)       |
+| `roc-web-wasm` | `web/main.roc`     | `../../../examples/roc-web-wasm/platform.roc` | `App.program` (`core/App.roc:100-110`)       |
+| `roc-stdio`    | `stdio/main.roc`   | `../../../examples/roc-stdio/platform.roc`    | `App.stdio_program` (`core/App.roc:112-117`) |
 
-- **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/twitter-web.wasm"`, `purity = "impure"`, `permissions = ["feed", "stream.post"]`.
-- **Runtime capability declaration (`wants`):** `core/App.roc` (`wants = |_model| "{"v":1,"subscribe":["feed"],"requests":[]}"`) subscribes to `"feed"` and emits no `"requests"` entries (the `"stream.post"` permission in `app.toml` is not currently requested by `wants`).
+- **Manifest contract (`app.toml`, `app.toml:22-23`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/twitter-web.wasm"`, `purity = "impure"`, `permissions = ["feed", "stream.post"]`.
+- **Runtime capability declaration (`wants`, [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):** `core/App.roc:541-547` (`wants = |model| if model.local_only { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"feed\"],\"requests\":[]}" }`) emits an empty `subscribe` list in offline preview mode (`local_only = true`, seed `18446744073709551615`) and otherwise subscribes to `"feed"` with no `"requests"` entries (the `"stream.post"` permission in `app.toml:22-23` is not currently requested by `wants`).
+
+## Offline preview
+
+Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without live subscriptions or requests. Try `post Hello world` as participant 1. Offline snapshots carry `"local_only":true` alongside the usual saved data. Ordinary launches and older saves keep their live subscriptions.

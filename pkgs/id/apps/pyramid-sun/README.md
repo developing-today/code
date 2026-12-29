@@ -12,16 +12,25 @@ Version S2 saves the deal, cursor, pin and up to twelve paid actions in at most 
 
 ## Platforms and build
 
-`app.toml` (`id = "pyramid-sun"`, `name = "Pyramid Sun"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/pyramid-sun"`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/pyramid-sun-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 27 inline `expect` tests).
+`app.toml` (`id = "pyramid-sun"`, `name = "Pyramid Sun"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/pyramid-sun"`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/pyramid-sun-web.wasm"` (`game/Game.roc:460` returns `wants = |_m| "{}"` and `game/Game.roc` includes `27` inline `expect` tests). All three `build.sh` scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) delegate to `pkgs/id/scripts/build-midway.sh`.
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root inside the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/pyramid-sun/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/pyramid-sun/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pyramid-sun/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pyramid-sun/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+Audited line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), and the living host specifications:
+
+- **Core entrypoint & wants:** [`game/Game.roc`](game/Game.roc) exports the 8-field `Game.program` record (lines 10–20: `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) with `wants = |_m| "{}"` (line 460) per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
+- **World host ([`program/main.roc`](program/main.roc)):** binds `Game.program` against [`roc-world/platform.roc`](../../examples/roc-world/platform.roc) ([`roc-world/ABI.md`](../../examples/roc-world/ABI.md)); `program/build.sh` delegates to [`build-midway.sh`](../../scripts/build-midway.sh) to produce `program/pyramid-sun.wasm`.
+- **Web WASM adapter ([`web/main.roc`](web/main.roc)):** binds `Game.program` against [`roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) ([`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), `route = "/pyramid-sun"`, `mode = "adapter"`); `web/build.sh` delegates to [`build-midway.sh`](../../scripts/build-midway.sh) to produce `web/pyramid-sun-web.wasm`.
+- **Stdio host ([`stdio/main.roc`](stdio/main.roc)):** wraps `Game.program` with `Inspect.stdio(Game.program)` via [`id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc) against [`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) ([`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)); `stdio/build.sh` delegates to [`build-midway.sh`](../../scripts/build-midway.sh) to produce `stdio/pyramid-sun-stdio`.
 
 The view declares a state-aware `Buttons: [...]` row (for example
 `Buttons: [Left] [Right] [Pin] [Rotate] [Hint] [Reset]` at the start,

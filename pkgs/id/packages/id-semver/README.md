@@ -76,14 +76,8 @@ synthesize versions that are absent from the list.
 cd pkgs/id && roc test packages/id-semver/tests/package.roc
 ```
 
-`tests/package.roc` currently exports `[Consumer, RangeConsumer]`
-(`tests/Consumer.roc` with 22 `expect` assertions and
-`tests/RangeConsumer.roc` with 92 `expect` assertions). Three additional
-on-disk test modules — `tests/SemverBoundary1533z.roc` (5 `expect`
-assertions), `tests/SemverRange0629z.roc` (6 `expect` assertions), and
-`tests/VersionRange1820z.roc` (26 `expect` assertions) — are not yet
-exported by `tests/package.roc` and are not executed by `roc test` until
-wired into the test package manifest.
+The [test manifest](tests/package.roc) runs `Consumer`, `RangeConsumer`,
+`SemverBoundary1533z`, `SemverRange0629z` and `VersionRange1820z`.
 
 `VersionRange.explain_any(range, candidate)` reports `Matched`,
 `OutsideRange`, or `PrereleaseExcluded` for existing range expressions.
@@ -199,3 +193,11 @@ excluded }`).
   `has_match(range, candidates)`, `all_match(range, candidates)`, and
   `excluding_any(range, candidates)` (returns excluded candidates in
   input order).
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

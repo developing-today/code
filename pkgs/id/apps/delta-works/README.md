@@ -4,16 +4,16 @@ A turn-based irrigation puzzle for one engineer or a group sharing the same curs
 
 ## Play
 
-| Command                                    | Effect                                                                                        |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `w` `a` `s` `d`                            | Move the survey cursor north, west, south or east for free. The cursor crosses any tile.      |
-| `x` / `work`                               | Dig through soil or a bank, or raise a bank across a dry channel. Costs one job and one turn. |
-| `z` / `wait`                               | Wait one turn without spending a job.                                                         |
-| `help`                                     | Show the command list. Costs nothing.                                                         |
-| `reset`                                    | Start again with the same valley **at the same level**.                                       |
-| `^ < v >`                                  | Button move (same as `w a s d`); `work` = `x`, `wait` = `z`.                                  |
-| `next`                                     | After irrigating, survey the next valley one level harder. Locked until you win.              |
-| `ease`                                     | After a loss only: retry one level easier, or at level 1 with +1 job and +1 turn (max +2, −150 score each, grade capped below S). |
+| Command         | Effect                                                                                                                            |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `w` `a` `s` `d` | Move the survey cursor north, west, south or east for free. The cursor crosses any tile.                                          |
+| `x` / `work`    | Dig through soil or a bank, or raise a bank across a dry channel. Costs one job and one turn.                                     |
+| `z` / `wait`    | Wait one turn without spending a job.                                                                                             |
+| `help`          | Show the command list. Costs nothing.                                                                                             |
+| `reset`         | Start again with the same valley **at the same level**.                                                                           |
+| `^ < v >`       | Button move (same as `w a s d`); `work` = `x`, `wait` = `z`.                                                                      |
+| `next`          | After irrigating, survey the next valley one level harder. Locked until you win.                                                  |
+| `ease`          | After a loss only: retry one level easier, or at level 1 with +1 job and +1 turn (max +2, −150 score each, grade capped below S). |
 
 Word aliases work everywhere the keys do — in the text box and the terminal as well as on the button deck: `north`/`west`/`south`/`east` (also `up`/`left`/`down`/`right`), `dig`/`bank`/`build` for `work`, `pass`/`hold` for `wait`, `retry`/`restart` for `reset`, `rematch`/`continue` for `next`, `easier` for `ease`, and `?` for `help`. There is no `quit` or `hint` command: unknown input is an `ERROR:` and changes nothing. Capitals (including all-caps words), surrounding spaces, and the bracketed deck tokens verbatim (`[work]`, `[^]`, `[next]`, …) are accepted, so the button deck, the text box and the terminal all drive the same commands.
 
@@ -52,14 +52,13 @@ A `D1` snapshot stores the valley, current cursor and each paid order with its c
 
 ## Host ABI & Platform Contracts
 
-Declared in [`app.toml`](app.toml) and verified against `game/Game.roc` and the platform adapters:
+Declared in [`app.toml`](app.toml) and audited against [`game/Game.roc`](game/Game.roc) and the living host specifications:
 
-- **Identity & genres:** `id = "delta-works"`, `name = "Delta Works"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
+- **Identity & genres:** `id = "delta-works"`, `name = "Delta Works"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "strategy"]`
 - **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/delta-works"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & input:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/delta-works-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_m| "{}"` at `game/Game.roc:422`; 35 inline `expect` checks)
-- **Adapter bindings:** `program/main.roc` and `web/main.roc` export `Game.program`; `stdio/main.roc` exports `Inspect.stdio(Game.program)` via `id-midway-kit`
+- **Host ABI bindings:** [`program/main.roc`](program/main.roc) ([`roc-world/platform.roc`](../../examples/roc-world/platform.roc), [`roc-world/ABI.md`](../../examples/roc-world/ABI.md)) and [`web/main.roc`](web/main.roc) ([`roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), bundle `web/delta-works-web.wasm`) export the 8-field `Game.program` record (`game/Game.roc:27-37`); [`stdio/main.roc`](stdio/main.roc) ([`roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), driven by [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) exports `Inspect.stdio(Game.program)` via [`id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc).
+- **Supported platforms & surface:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "text"`, `line_mode = true`.
+- **Wants, purity & tests:** [`game/Game.roc`](game/Game.roc) lines 421-422 implement `wants = |_m| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`; 37 inline `expect` checks).
 
 ## Checks
 
