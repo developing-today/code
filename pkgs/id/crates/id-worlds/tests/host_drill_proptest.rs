@@ -133,13 +133,10 @@ proptest! {
 
         let rec1 = DrillRecord::deletion_tombstone(&wt1);
         prop_assert_eq!(rec1.kind, DrillRecordKind::Tombstone);
-        prop_assert_eq!(
-            rec1.tombstone,
-            Some(DeletionTombstone {
+        prop_assert_eq!(&rec1.tombstone, &Some(DeletionTombstone {
                 journal_head: head1,
                 journal_digest: "a".repeat(64),
-            })
-        );
+            }));
 
         let rec2 = DrillRecord::deletion_tombstone(&wt2);
         let rec_other = DrillRecord::deletion_tombstone(&other);

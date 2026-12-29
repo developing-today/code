@@ -66,7 +66,7 @@ proptest! {
                 by: WorldActor::Moderator { participant_id: mod_id },
                 at_ms,
             };
-            prop_assert_ne!(h1, action_hash(&b));
+            prop_assert_ne!(&h1, &action_hash(&b));
         }
 
         // Admin vs Moderator actor yields distinct action hash.
@@ -76,7 +76,7 @@ proptest! {
             by: WorldActor::Admin,
             at_ms,
         };
-        prop_assert_ne!(h1, action_hash(&as_admin));
+        prop_assert_ne!(&h1, &action_hash(&as_admin));
     }
 
     #[test]
@@ -178,6 +178,6 @@ proptest! {
             },
         };
         let too_long = replay(Cursor::new(&oversized), &closures, &req_tight, &authority);
-        prop_assert!(matches!(too_long, Err(TransparencyError::LineTooLong { .. })), "expected Err");
+        prop_assert!(matches!(too_long, Err(TransparencyError::OversizedLine { .. })), "expected Err");
     }
 }

@@ -65,7 +65,7 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("serialize failed: {err}")))?;
         let decoded: PoolMember = serde_json::from_str(&encoded)
             .map_err(|err| TestCaseError::fail(format!("deserialize failed: {err}")))?;
-        prop_assert_eq!(decoded, member);
+        prop_assert_eq!(&decoded, &member);
 
         // #[serde(deny_unknown_fields)] must reject extra properties.
         let mut obj = serde_json::to_value(&decoded)

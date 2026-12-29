@@ -72,7 +72,7 @@ proptest! {
             prop_assert!(format!("{err}").starts_with("release unavailable: "), "expected the asserted condition to hold");
         }
 
-        let local_err = verify_active_release(&module_hash, Some(&ModuleProvenance::Local));
+        let local_err = verify_active_release(&module_hash, Some(&ModuleProvenance::Artifact));
         prop_assert!(local_err.is_err());
         if let Err(err) = local_err {
             prop_assert!(!err.reason().is_empty());

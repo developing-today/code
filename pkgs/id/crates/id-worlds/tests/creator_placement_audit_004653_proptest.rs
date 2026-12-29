@@ -162,7 +162,7 @@ proptest! {
             Ok(()) => return Err(TestCaseError::fail("mutated served signals must fail verify_served")),
             Err(discrepancy) => {
                 prop_assert_eq!(discrepancy.identity, facts.identity);
-                prop_assert_eq!(discrepancy.mismatched, expected_kinds);
+                prop_assert_eq!(&discrepancy.mismatched, &expected_kinds);
                 prop_assert_eq!(discrepancy.served, served);
                 prop_assert_eq!(discrepancy.recomputed, expected);
 

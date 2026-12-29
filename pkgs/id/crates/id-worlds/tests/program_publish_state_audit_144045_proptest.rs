@@ -24,8 +24,9 @@ fn program_name_strategy() -> impl Strategy<Value = String> {
     "[a-zA-Z0-9_%/-]{1,24}"
 }
 
-fn version_strategy() -> impl Strategy<Value = String> {
-    "[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{1,2}"
+fn version_strategy() -> impl Strategy<Value = u64> {
+    // ProgramIdentity.version is a numeric version counter.
+    0u64..=1_000_000
 }
 
 fn program_identity_strategy() -> impl Strategy<Value = ProgramIdentity> {
@@ -57,7 +58,7 @@ proptest! {
         let prog_a = ProgramIdentity {
             author: author.clone(),
             name: name_a.clone(),
-            version: version.clone(),
+            version,
             content_hash: content_hash.clone(),
         };
         let prog_b = ProgramIdentity {

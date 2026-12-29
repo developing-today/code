@@ -82,7 +82,7 @@ proptest! {
         }
 
         // FoldedWorlds exposes sorted referencing worlds and accurate index counts.
-        let folded = FoldedWorlds::new(Worlds::default(), index);
+        let folded = FoldedWorlds::new(Worlds::empty(), index);
         prop_assert!(!folded.is_group_projection());
         prop_assert_eq!(folded.indexed_blob_count(), 3);
         prop_assert!(folded.is_blob_indexed(&root));

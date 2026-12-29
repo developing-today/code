@@ -121,8 +121,8 @@ proptest! {
         prop_assert_eq!(view.index.source, IndexSource::Fresh);
 
         if grouping == Grouping::Tag {
-            prop_assert!(view.groups.iter().any(|g| g.group == UNTAGGED_GROUP));
-            prop_assert!(view.groups.iter().any(|g| g.group == "arcade"));
+            prop_assert!(view.groups.iter().any(|g| g.key == UNTAGGED_GROUP));
+            prop_assert!(view.groups.iter().any(|g| g.key == "arcade"));
         }
 
         // JSON serialization passes check_schema_version and renders non-empty text.

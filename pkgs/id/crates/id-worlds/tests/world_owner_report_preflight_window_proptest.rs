@@ -109,10 +109,7 @@ proptest! {
             report.members.active_count,
             Measured::Unavailable(UnavailableReason::LiveStateNotProvided)
         );
-        prop_assert_eq!(
-            report.storage,
-            Measured::Unavailable(UnavailableReason::StorageNotMeasured)
-        );
+        prop_assert_eq!(&report.storage, &Measured::Unavailable(UnavailableReason::StorageNotMeasured));
 
         let Ok(json_val) = serde_json::to_value(&report) else {
             return Err(TestCaseError::fail("report serialization failed"));

@@ -97,7 +97,7 @@ proptest! {
                 return Ok(());
             }
         };
-        prop_assert_eq!(parsed, reg);
+        prop_assert_eq!(&parsed, &reg);
         for (world, (account, _)) in &entries {
             prop_assert_eq!(parsed.account_for(world), account.as_deref());
         }

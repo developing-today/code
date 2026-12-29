@@ -10,9 +10,10 @@
 
 use id_worlds::world::{
     HostCapacitySnapshot, HotnessBand, HotnessReport, OVERLOAD_POLICY_VERSION,
-    OVERLOAD_RECOVERY_WINDOW_SAMPLES, OverloadActions, OverloadController, OverloadLevel,
+    OverloadActions, OverloadController, OverloadLevel,
     OverloadReport,
 };
+use id_worlds::world::overload::OVERLOAD_RECOVERY_WINDOW_SAMPLES;
 use proptest::prelude::*;
 
 fn level_strategy() -> impl Strategy<Value = OverloadLevel> {

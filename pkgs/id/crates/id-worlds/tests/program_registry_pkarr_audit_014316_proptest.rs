@@ -86,7 +86,7 @@ proptest! {
             let Ok(roundtripped) = GalleryPkarrPointer::decode(&reencoded) else {
                 return Err(TestCaseError::fail("re-encoded pointer failed to decode"));
             };
-            prop_assert_eq!(roundtripped, decoded);
+            prop_assert_eq!(&roundtripped, &decoded);
             prop_assert!(decoded.name.len() <= MAX_NAME_BYTES);
         }
     }

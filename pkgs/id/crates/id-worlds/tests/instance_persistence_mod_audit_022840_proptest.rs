@@ -92,7 +92,7 @@ proptest! {
                     prop_assert_eq!(pin_reason, gc_pin_id);
                 }
                 prop_assert_eq!(back_pin, &format!("permanent:{instance_id}"));
-                prop_assert_eq!(*lease_id, None);
+                prop_assert!(lease_id.is_none());
             }
             _ => {
                 return Err(TestCaseError::fail("policy/class variant drifted across conversion"));
