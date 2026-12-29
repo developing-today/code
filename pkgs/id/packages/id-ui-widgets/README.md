@@ -286,8 +286,9 @@ check whether the host can still equip it.
 From the repository root with the pinned Roc toolchain:
 
 ```sh
-roc test pkgs/id/packages/id-ui-widgets/package.roc
-roc test pkgs/id/packages/id-ui-widgets/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-ui-widgets/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ui-widgets/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ui-widgets/tests/package.roc
 ```
 
 The [package manifest](package.roc) includes 17 inline `expect` checks across the 9 library modules ([`TradeReview.roc`](TradeReview.roc) 5, [`Equipment.roc`](Equipment.roc) 3, [`QuestLog.roc`](QuestLog.roc) 3, [`Dialogue.roc`](Dialogue.roc) 2, [`TurnOrder.roc`](TurnOrder.roc) 2, [`Composer.roc`](Composer.roc) 1, [`Meter.roc`](Meter.roc) 1, and 0 in [`CharacterCard.roc`](CharacterCard.roc) and [`AuctionTicker.roc`](AuctionTicker.roc)), and the [consumer suite](tests/package.roc) (`widgets: "../package.roc"`) exposes 9 test modules with 76 `expect`s (93 total):
