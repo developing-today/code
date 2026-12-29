@@ -83,10 +83,14 @@ export function tenantGraphReceiver(config: WorldCallerContextConfig, database: 
               };
               leases.set(bindingId, group);
               group.add(lease);
-              lifetime.addEventListener("abort", () => {
-                group.delete(lease);
-                if (!group.size) leases.delete(bindingId);
-              }, { once: true });
+              lifetime.addEventListener(
+                "abort",
+                () => {
+                  group.delete(lease);
+                  if (!group.size) leases.delete(bindingId);
+                },
+                { once: true },
+              );
             },
           );
         },

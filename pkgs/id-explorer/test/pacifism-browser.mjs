@@ -159,6 +159,29 @@ try {
   await page.tap("#pacifism-options");
   assert.equal(await settings.locator('[name="feel"]').inputValue(),"fine");
   await settings.getByText("Cancel",{exact:true}).tap();
+  // Exercise the browser's actual fullscreen path before simulating denial.
+  await page.tap("#focus-game");
+  await page.waitForFunction(()=>document.fullscreenElement===document.documentElement);
+  for (const size of [{width:360,height:756},{width:760,height:360}]) {
+    await page.setViewportSize(size);
+    await page.waitForFunction(({width,height})=>innerWidth===width && innerHeight===height,size);
+    assert(await page.evaluate(()=>document.fullscreenElement===document.documentElement));
+    for (const selector of ["#focus-game","#restart","#pause","#pacifism-options","#surface canvas",".thumbstick",".direction-pad button"]) {
+      const controls=await page.locator(selector).all();
+      assert(controls.length>0,selector+" exists");
+      for (const control of controls) {
+        const box=await control.boundingBox();
+        assert(box && box.height>=43.9 && box.x>=0 && box.y>=0 &&
+          box.x+box.width<=size.width+1 && box.y+box.height<=size.height+1,selector+" "+JSON.stringify(box));
+      }
+    }
+  }
+  await page.tap("#focus-game");
+  await page.waitForFunction(()=>document.fullscreenElement===null &&
+    !document.body.hasAttribute("data-pacifism-full"));
+  assert.equal(await page.getAttribute("#focus-game","aria-pressed"),"false");
+  console.log("PACIFISM_BROWSER_FULLSCREEN_OK");
+
   // Android can deny the browser API. This must still yield a complete
   // usable layout with an accessible exit, including after rotation.
   await page.evaluate(()=>{document.documentElement.requestFullscreen=()=>Promise.reject(Error("Rejected"));});

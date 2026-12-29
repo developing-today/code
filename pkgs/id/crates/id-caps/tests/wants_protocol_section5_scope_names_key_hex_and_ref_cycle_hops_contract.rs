@@ -47,7 +47,10 @@ fn scope_by_name_accepts_only_seven_lowercase_names_and_rejects_variants() {
         assert_eq!(scope_by_name(bad), None);
         let err = validate_lock(&LockExpr::Scope(bad.to_owned()));
         assert_eq!(err, Err(LockError::UnknownScope(bad.to_owned())));
-        assert_eq!(LockError::UnknownScope(bad.to_owned()).code(), "lock.unknown_scope");
+        assert_eq!(
+            LockError::UnknownScope(bad.to_owned()).code(),
+            "lock.unknown_scope"
+        );
     }
 }
 

@@ -123,14 +123,22 @@ fn out_of_range_reservations_and_range_exhaustion_fail_closed() {
         })
     );
     assert_eq!(
-        alloc.reserve_specific(LedgerKind::System, CURRENCY_RANGE_START, "bad:currency-in-sys"),
+        alloc.reserve_specific(
+            LedgerKind::System,
+            CURRENCY_RANGE_START,
+            "bad:currency-in-sys"
+        ),
         Err(AllocError::OutOfRange {
             kind: LedgerKind::System,
             ledger_id: CURRENCY_RANGE_START,
         })
     );
     assert_eq!(
-        alloc.reserve_specific(LedgerKind::Currency, SYSTEM_RANGE_END, "bad:sys-in-currency"),
+        alloc.reserve_specific(
+            LedgerKind::Currency,
+            SYSTEM_RANGE_END,
+            "bad:sys-in-currency"
+        ),
         Err(AllocError::OutOfRange {
             kind: LedgerKind::Currency,
             ledger_id: SYSTEM_RANGE_END,

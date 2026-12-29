@@ -61,7 +61,10 @@ fn tampering_any_signed_field_or_using_wrong_key_fails_signature_verification() 
 
     let mut tampered = SignedPlatformDeclaration::sign(decl.clone(), &key);
     tampered.declaration.epoch = 3;
-    assert_eq!(tampered.verify_signature(), Err(PlatformRefusal::BadSignature));
+    assert_eq!(
+        tampered.verify_signature(),
+        Err(PlatformRefusal::BadSignature)
+    );
     assert_eq!(
         tampered.verify_and_validate(Some(1)),
         Err(PlatformRefusal::BadSignature)
