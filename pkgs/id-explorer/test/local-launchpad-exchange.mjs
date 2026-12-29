@@ -12,6 +12,8 @@ import { publishPack, loadPack } from "../graph/remote.mjs";
 import { verifyPrimaryClaim } from "../src/namespace-registry.mjs";
 import { signIn, ok } from "./launchpad-fixture.mjs";
 
+import { replicaSender, replicaPackPath, replicaPackReader } from "../src/replica-sender.mjs";
+import { replicaReceipts, receiptPath } from "../src/replica-receipts.mjs";
 import { copyPublicFile } from "../src/public-replica.mjs";
 import { observationStore, observeGraphFile, reviewObservations } from "../src/graph-provenance.mjs";
 
@@ -24,8 +26,13 @@ const file = { kind: "file", label: mode ? "Reversi" : "Bricks", format: "bytes"
   hash: digest(binary), sources: [] };
 const target = descriptor(file);
 const pack = { objects: new Map([[target, file]]), blobs: new Map([[file.hash, binary]]) };
+// Ephemeral private channel for this pair of local test instances only.
+let receive, serve;
+const channel = crypto.randomUUID();
 async function peer(id) {
-  const { runtime, origin } = await launchLocal({ state: join(dir, String(id)), port: 18970 + id });
+  const { runtime, origin } = await launchLocal({
+    servePack: id === 1 ? request => serve(request) : undefined,
+    receipts: id === 1 ? request => receive(request) : undefined, state: join(dir, String(id)), port: 18970 + id });
   const endpoint = origin + "/try/graph/api";
   const { cookie, actor } = await signIn(runtime, keys, origin);
   const other = await signIn(runtime, undefined, origin);
@@ -46,6 +53,12 @@ async function peer(id) {
     });
   }
   return {
+    async privatePost(req, authenticated = true) {
+      assert.ok([origin + receiptPath, origin + replicaPackPath].includes(req.url));
+      const reply = await client.post(req.url, { data: await req.text(), maxRedirects: 0, timeout: 4000,
+        headers: { "content-type": "application/json", ...(authenticated && { "x-test-channel": channel }) } });
+      return new Response(await reply.body(), { status: reply.status(), headers: reply.headers() });
+    },
     get, post, name, origin, bucket: await runtime.getR2Bucket("GRAPH_BLOBS"),
     publish: state => publishPack(state, true, post),
     async authorize() {
@@ -114,19 +127,29 @@ try {
   const right = observationStore(b.bucket, scope);
   const upload = await observeGraphFile(item, "upload", [], owner, policy);
   await left.retain(upload, subject, policy);
-  let delivered = false, writes = 0;
+  let writes = 0, allowed = true, delivered = 0;
+  const reader = { current: () => allowed };
+  ({ receipts: receive, serve } = replicaSender({ store: left, policy, signer: sender, read: a.get,
+    select: (who, selected) => who === reader && selected === root && { ...subject, previous: [upload.id] },
+    permit: (who, pick) => who === reader && pick.object === target && visible,
+    session: request => request.headers.get("x-test-channel") === channel ? reader : null,
+    allow: (who, pick) => who === reader && pick.scope === scope && pick.object === target && pick.hash === file.hash,
+  }));
+  const getTrail = (peer, authenticated = true) => replicaReceipts({ origin: peer.origin, actor: sender.actor,
+    policy, current: () => visible, dispatch: request => peer.privatePost(request, authenticated) });
+  await assert.rejects(getTrail(a)(subject), /replica-receipts-unavailable/);
+  await assert.rejects(getTrail(b)(subject), /replica-receipts-unavailable/);
+  for (const [peer, authenticated] of [[a, false], [b, true]]) {
+    const read = replicaPackReader({ origin: peer.origin, dispatch: req => peer.privatePost(req, authenticated) });
+    await assert.rejects(loadPack(root, true, read), /replica-pack-unavailable/);
+  }
   const source = {
     actor: sender.actor,
-    async read(path) {
-      const reply = await a.get(path);
-      delivered = reply.ok;
-      return reply;
-    },
-    async receipts() {
-      assert.ok(delivered);
-      const served = await observeGraphFile(item, "serve", [upload.id], sender, policy);
-      await left.retain(served, subject, policy);
-      return [upload, served];
+    read: replicaPackReader({ origin: a.origin, dispatch: request => a.privatePost(request) }),
+    async receipts(pick) {
+      const trail = await getTrail(a)(pick);
+      delivered++;
+      return trail;
     },
   };
   const destination = {
@@ -140,6 +163,12 @@ try {
   // refusal. A mismatched server must not be credited with delivery.
   writable = false;
   await assert.rejects(copyPublicFile(selection, host), /public-replica-refused/);
+  assert.equal(delivered, 1);
+  await assert.rejects(getTrail(a, false)(subject), /replica-receipts-unavailable/);
+  allowed = false;
+  await assert.rejects(copyPublicFile(selection, host), /replica-pack-unavailable/);
+  await assert.rejects(getTrail(a)(subject), /replica-receipts-unavailable/);
+  allowed = true;
   writable = true;
   await assert.rejects(copyPublicFile(selection, { ...host, source: { ...source, actor: "other" } }),
     /public-replica-refused/);
@@ -147,6 +176,7 @@ try {
   assert.equal((await b.get(missing)).status, 404);
   const retained = await copyPublicFile(selection, host);
   assert.equal(retained.upstream, "verified");
+  assert.equal(delivered, 3);
   assert.equal(retained.root, root);
   assert.equal(writes, 1);
   // Unsigned peers and partial histories stay usable for explicitly
@@ -201,7 +231,7 @@ try {
   assert.deepEqual(rejoin, binary);
   await replay?.verify("rejoin", rejoin);
   await replay?.finish();
-  console.log("PASS independent homes, transfer, signed custody after receiver restart, verified bytes after peer exit and rejoin", root, binary.length);
+  console.log("PASS independent homes, transfer, private HTTPS receipts, signed custody after receiver restart, verified bytes after peer exit and rejoin", root, binary.length);
 } finally {
   await Promise.all([a?.close(), b?.close()]);
   await rm(dir, { recursive: true, force: true });

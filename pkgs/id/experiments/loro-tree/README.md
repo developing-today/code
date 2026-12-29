@@ -14,3 +14,11 @@ parent chain is permitted; the fixture does not require an app-specific winner.
 This is synthetic evidence, not a graph runtime dependency, adoption decision,
 performance comparison, or a test of authorization, ordering among siblings,
 delete-versus-move, Yrs, or Automerge.
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

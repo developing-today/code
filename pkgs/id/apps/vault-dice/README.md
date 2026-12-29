@@ -55,7 +55,7 @@ Declared in `app.toml` (`id = "vault-dice"`, `name = "Vault Dice"`, `version = "
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/vault-dice-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`game/Game.roc:411` defines `wants = |_m| "{}"`)
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`game/Game.roc:410-411` defines `wants = |_m| "{}"`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 
 ## Tests and builds
 
@@ -72,11 +72,11 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/vault-dice/stdio/build.sh
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`Game.program` at `game/Game.roc:28`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program` at `game/Game.roc:28`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -85,3 +85,8 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/vault-dice/stdio/build.sh
   stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity (`app.toml` vs `game/Game.roc`)**: conforms to
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md);
+  `app.toml` declares `purity = "pure"` and `permissions = []`, matching
+  `wants = |_m| "{}"` at `game/Game.roc:410-411` (checked by the inline `expect`
+  at `game/Game.roc:492`, 44 inline `expect` checks total).

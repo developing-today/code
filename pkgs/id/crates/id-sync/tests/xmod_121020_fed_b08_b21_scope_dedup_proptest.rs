@@ -1,6 +1,11 @@
 //! Cross-module property-based tests for `federation::slices::b08_sync_scope`
 //! and `federation::slices::b21_result_dedup`
 //! (audit batch `20261223-121020`, slice `fed_b08_b21_scope_dedup`).
+//!
+//! ABI.md drift audit (20261228-020454, base `e8fb7a73bdd0`, Refs #20792, Refs #20785):
+//! Verified pure safe Rust with zero `unsafe` blocks, zero `extern "C"` or
+//! `#[no_mangle]` FFI exports, and zero Roc host ABI shims; no drift against
+//! `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

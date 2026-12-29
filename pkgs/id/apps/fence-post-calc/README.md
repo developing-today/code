@@ -58,3 +58,8 @@ The Buttons row is state-aware and verbatim: idle shows `[play] [score] [reset] 
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & `wants` protocol (`core/App.roc:73-74`)**: defines
+  `wants = |_model| "{}"` under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (no host subscriptions or capability requests), matching `purity = "pure"`
+  and `permissions = []` in `app.toml`.

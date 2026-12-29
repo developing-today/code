@@ -126,8 +126,12 @@ proptest! {
         let (lo, hi) = if len_a <= len_b { (len_a, len_b) } else { (len_b, len_a) };
         let val_lo = serde_json::Value::String("x".repeat(lo));
         let val_hi = serde_json::Value::String("x".repeat(hi));
-        let bytes_lo = serde_json::to_vec(&val_lo).expect("serialize lo").len();
-        let bytes_hi = serde_json::to_vec(&val_hi).expect("serialize hi").len();
+        let bytes_lo = serde_json::to_vec(&val_lo)
+            .map_err(|err| TestCaseError::fail(format!("serialize lo: {err}")))?
+            .len();
+        let bytes_hi = serde_json::to_vec(&val_hi)
+            .map_err(|err| TestCaseError::fail(format!("serialize hi: {err}")))?
+            .len();
 
         prop_assert_eq!(bytes_lo, lo + 2);
         prop_assert_eq!(bytes_hi, hi + 2);

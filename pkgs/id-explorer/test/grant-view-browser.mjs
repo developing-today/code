@@ -66,7 +66,10 @@ try {
           schema: "id.roc.admission/v1", app, publisher: "peer", buildSha256,
           abi: "id.roc-web-wasm/v1", route: "reviewed", approval: buildSha256, expires: Date.now() + 120_000,
           explanation: secret, libraries: [], priv: {
-            askedFor: reading ? [{ op: "graph.get", ref }] : [{ op: "time.tick" }],
+            askedFor: app === "staggered" ? [
+              { op: "time.tick", expires: clock + day },
+              { op: "graph.get", ref, expires: clock + 2 * day },
+            ] : reading ? [{ op: "graph.get", ref }] : [{ op: "time.tick" }],
             canAskFor: [], noAdditional: reading,
           },
         });
@@ -104,6 +107,15 @@ try {
           scopeUses: { "time.tick": 7 },
         }] }, session.signal);
       },
+      saved() {
+        const [grant] = policy.list();
+        let reads = 0;
+        showLaunchGrants(region, {
+          ...policy, list: () => [],
+          saved: () => { reads++; return { grants: [grant], next: null }; },
+        }, session.signal);
+        fixture.savedReads = () => reads;
+      },
       replace() {
         const previous = session;
         session = new AbortController();
@@ -139,6 +151,18 @@ try {
   await region.getByRole("button", { name: "Refresh permissions" }).tap();
   assert.equal(await rows.count(), 1);
 
+  // A grant with no outer expiry can still lose individual scopes.
+  assert.equal(await open("staggered"), "standing");
+  const staggered = row("staggered");
+  assert.equal(await staggered.locator("li").count(), 2);
+  assert.equal(await staggered.locator("dd").first().locator("time").count(), 1);
+  await page.evaluate(() => window.fixture.advanceToExpiry());
+  await staggered.getByText(/Receive clock ticks/).waitFor({ state: "detached" });
+  assert.equal(await staggered.locator("code").textContent(), ref);
+  await page.evaluate(() => window.fixture.advanceToExpiry());
+  await staggered.waitFor({ state: "detached" });
+  assert.equal(await rows.count(), 1);
+
   await page.evaluate(() => { window.result = window.fixture.open("reading"); });
   await page.waitForFunction(() => window.fixture.ready);
   const read = row("reading");
@@ -161,6 +185,11 @@ try {
   await region.getByText("Signed usage records").tap();
   assert.ok((await region.innerText()).includes("Capability " + ref));
   assert.ok((await region.innerText()).includes("Latest use content/raw-blake3-256." + "b".repeat(64)));
+  await page.evaluate(() => window.fixture.saved());
+  await region.getByText("When you revoke it", { exact: true }).waitFor();
+  // A null expiry must not be interpreted as a zero-delay timer.
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 100)));
+  assert.equal(await page.evaluate(() => window.fixture.savedReads()), 1);
   await page.evaluate(() => window.fixture.replace());
   assert.match(await region.innerText(), /No standing app permissions/);
   await page.evaluate(() => window.fixture.clear());

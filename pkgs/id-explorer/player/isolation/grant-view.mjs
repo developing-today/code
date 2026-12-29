@@ -107,8 +107,9 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
     const facts = add(article, "dl");
     add(facts, "dt", "Access expires");
     const expiry = add(facts, "dd");
-    if (grant.expires === null) expiry.textContent = "When you revoke it";
-    else date(expiry, grant.expires);
+    const until = grant.activeUntil ?? grant.expires;
+    if (until === null) expiry.textContent = "When you revoke it";
+    else date(expiry, until);
     add(facts, "dt", grant.maxUses ? "Attempts used" : "Successful launches with this grant");
     add(facts, "dd", String(grant.uses));
     add(facts, "dt", grant.maxUses ? "Last attempt" : "Last successful launch");
@@ -157,7 +158,7 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
       let expiry = Infinity;
       for (const grant of grants) {
         draw(grant, target, true);
-        expiry = Math.min(expiry, grant.expiresInMs);
+        expiry = Math.min(expiry, grant.refreshInMs ?? grant.expiresInMs ?? Infinity);
       }
       if (Number.isFinite(expiry)) savedTimers.set(source, setTimeout(refresh, Math.min(expiry, 2_147_483_647)));
       if (next) {
@@ -184,7 +185,7 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
     let next = Infinity;
     for (const grant of grants) {
       draw(grant);
-      if (grant.expiresInMs !== null) next = Math.min(next, grant.expiresInMs);
+      next = Math.min(next, grant.refreshInMs ?? grant.expiresInMs ?? Infinity);
     }
     if (policy.saved) showSaved(add(rows, "section"));
     if (kept) showSaved(add(rows, "section"), null, kept);

@@ -75,6 +75,20 @@ pub struct DocumentMergeArgs {
 pub enum GraphCommand {
     /// Manage signed branches of one exact owner binding in this collection.
     Fork(ForkArgs),
+    /// Discover all signed heads, parent links and Explorer object IDs without reading PM bodies.
+    DocumentHistory {
+        /// Exact graph document descriptor ID.
+        doc: String,
+        /// Expected note owner's public key in lowercase hex.
+        #[arg(long)]
+        note_owner: String,
+        /// Trusted editor build graph ID.
+        #[arg(long)]
+        editor_build: String,
+        /// Expected historical grant ID for every included step batch.
+        #[arg(long)]
+        authority: String,
+    },
     /// Read two locally authorized signed document branches for private editor review.
     DocumentFork {
         /// Exact graph document descriptor ID.
@@ -563,7 +577,8 @@ pub enum ForkAction {
         /// Exact revision descriptor ID.
         target: String,
     },
-    /// Compare revisions by ID, retaining line endings and positions.
+    /// Compare verified revisions by ID, retaining exact line endings and positions.
+    /// Similarity measures shared lines only and never establishes ancestry.
     Compare {
         /// Left revision.
         left: String,

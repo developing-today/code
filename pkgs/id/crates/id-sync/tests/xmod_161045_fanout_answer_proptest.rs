@@ -3,9 +3,7 @@
 //!
 //! Refs #11414
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use proptest::prelude::*;
 
 fn arb_hop_status() -> impl Strategy<Value = HopStatus> {

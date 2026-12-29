@@ -806,6 +806,12 @@ pub fn map_run_state(run: &Value) -> String {
     }
 }
 
+/// The Blacksmith variant adapter. Retained for status/settle of
+/// sessions dispatched before the 2026-12-28 Blacksmith disable
+/// (Drew's order): decide() can no longer select it — tier 2 is
+/// commented out, runner/surface pins to Blacksmith are refused,
+/// the shipped registry marks the surface "disabled", and the
+/// placement coordinator refuses Blacksmith claims.
 pub struct BlacksmithAdapter {
     inner: GithubActionsAdapter,
 }

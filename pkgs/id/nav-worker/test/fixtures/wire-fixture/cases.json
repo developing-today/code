@@ -1,0 +1,598 @@
+[
+  {
+    "name": "payload neighbors of the note, both directions",
+    "requests": [
+      {
+        "payload": {
+          "id": "note",
+          "op": "neighbors"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 10,
+            "edge": "shared-as",
+            "from": "note",
+            "node": {
+              "created_at": 3,
+              "id": "post",
+              "kind": "post"
+            },
+            "to": "post"
+          },
+          {
+            "created_at": 13,
+            "edge": "anchored-to",
+            "from": "reply",
+            "node": {
+              "created_at": 4,
+              "id": "reply",
+              "kind": "reply"
+            },
+            "to": "note"
+          },
+          {
+            "created_at": 14,
+            "edge": "edited-as",
+            "from": "note",
+            "node": {
+              "created_at": 6,
+              "id": "v2",
+              "kind": "version"
+            },
+            "to": "v2"
+          },
+          {
+            "created_at": 15,
+            "edge": "forked-from",
+            "from": "fork",
+            "node": {
+              "created_at": 7,
+              "id": "fork",
+              "kind": "fork"
+            },
+            "to": "note"
+          },
+          {
+            "created_at": 16,
+            "edge": "authored-by",
+            "from": "note",
+            "node": {
+              "created_at": 0,
+              "id": "alice",
+              "kind": "actor"
+            },
+            "to": "alice"
+          }
+        ],
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "payload backlinks of the note (the hidden source stays invisible)",
+    "requests": [
+      {
+        "payload": {
+          "id": "note",
+          "op": "backlinks"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 13,
+            "edge": "anchored-to",
+            "from": "reply",
+            "node": {
+              "created_at": 4,
+              "id": "reply",
+              "kind": "reply"
+            },
+            "to": "note"
+          }
+        ],
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "payload neighbors of the hidden note refuse as not-found",
+    "requests": [
+      {
+        "payload": {
+          "id": "secret",
+          "op": "neighbors"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "code": "not-found",
+        "message": "no such node",
+        "result": "error"
+      }
+    ]
+  },
+  {
+    "name": "payload neighbors of an unknown node refuse the same way",
+    "requests": [
+      {
+        "payload": {
+          "id": "nowhere",
+          "op": "neighbors"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "code": "not-found",
+        "message": "no such node",
+        "result": "error"
+      }
+    ]
+  },
+  {
+    "name": "payload threads for the note resolve to its post",
+    "requests": [
+      {
+        "payload": {
+          "id": "note",
+          "op": "threads-for-object"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 3,
+            "id": "post",
+            "kind": "post"
+          }
+        ],
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "payload history of the note: its version and its fork",
+    "requests": [
+      {
+        "payload": {
+          "id": "note",
+          "op": "history-for-object"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 14,
+            "edge": "edited-as",
+            "from": "note",
+            "node": {
+              "created_at": 6,
+              "id": "v2",
+              "kind": "version"
+            },
+            "to": "v2"
+          },
+          {
+            "created_at": 15,
+            "edge": "forked-from",
+            "from": "fork",
+            "node": {
+              "created_at": 7,
+              "id": "fork",
+              "kind": "fork"
+            },
+            "to": "note"
+          }
+        ],
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "payload path from the fork to the reply",
+    "requests": [
+      {
+        "payload": {
+          "id": "fork",
+          "op": "path",
+          "target": "reply"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "result": "path",
+        "steps": [
+          {
+            "created_at": 15,
+            "edge": "forked-from",
+            "from": "fork",
+            "node": {
+              "created_at": 1,
+              "id": "note",
+              "kind": "note"
+            },
+            "to": "note"
+          },
+          {
+            "created_at": 13,
+            "edge": "anchored-to",
+            "from": "reply",
+            "node": {
+              "created_at": 4,
+              "id": "reply",
+              "kind": "reply"
+            },
+            "to": "note"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "payload path cut by max_depth reports the depth bound",
+    "requests": [
+      {
+        "payload": {
+          "id": "fork",
+          "max_depth": 1,
+          "op": "path",
+          "target": "reply"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "result": "path",
+        "truncated": {
+          "bound": "depth",
+          "limit": 1
+        }
+      }
+    ]
+  },
+  {
+    "name": "payload limit becomes the page size",
+    "requests": [
+      {
+        "payload": {
+          "id": "note",
+          "limit": 3,
+          "op": "neighbors"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 10,
+            "edge": "shared-as",
+            "from": "note",
+            "node": {
+              "created_at": 3,
+              "id": "post",
+              "kind": "post"
+            },
+            "to": "post"
+          },
+          {
+            "created_at": 13,
+            "edge": "anchored-to",
+            "from": "reply",
+            "node": {
+              "created_at": 4,
+              "id": "reply",
+              "kind": "reply"
+            },
+            "to": "note"
+          },
+          {
+            "created_at": 14,
+            "edge": "edited-as",
+            "from": "note",
+            "node": {
+              "created_at": 6,
+              "id": "v2",
+              "kind": "version"
+            },
+            "to": "v2"
+          }
+        ],
+        "next": "hQJYIKv8s9RpKAE9Bv7YBtm3HVm2QNmpIkrju1G5Ql9QrW_FAA5xZWRpdGVkLWFzOm5vdGU-djI",
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "wire cursor walk over the note's neighbors, page size 2",
+    "requests": [
+      {
+        "wire": {
+          "op": "neighbors",
+          "page_size": 2,
+          "target": "note"
+        }
+      },
+      {
+        "wire": {
+          "cursor": "hQJYIKv8s9RpKAE9Bv7YBtm3HVm2QNmpIkrju1G5Ql9QrW_FAA12YW5jaG9yZWQtdG86cmVwbHk-bm90ZQ",
+          "op": "neighbors",
+          "page_size": 2,
+          "target": "note"
+        }
+      },
+      {
+        "wire": {
+          "cursor": "hQJYIKv8s9RpKAE9Bv7YBtm3HVm2QNmpIkrju1G5Ql9QrW_FAA91Zm9ya2VkLWZyb206Zm9yaz5ub3Rl",
+          "op": "neighbors",
+          "page_size": 2,
+          "target": "note"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 10,
+            "edge": "shared-as",
+            "from": "note",
+            "node": {
+              "created_at": 3,
+              "id": "post",
+              "kind": "post"
+            },
+            "to": "post"
+          },
+          {
+            "created_at": 13,
+            "edge": "anchored-to",
+            "from": "reply",
+            "node": {
+              "created_at": 4,
+              "id": "reply",
+              "kind": "reply"
+            },
+            "to": "note"
+          }
+        ],
+        "next": "hQJYIKv8s9RpKAE9Bv7YBtm3HVm2QNmpIkrju1G5Ql9QrW_FAA12YW5jaG9yZWQtdG86cmVwbHk-bm90ZQ",
+        "result": "page"
+      },
+      {
+        "items": [
+          {
+            "created_at": 14,
+            "edge": "edited-as",
+            "from": "note",
+            "node": {
+              "created_at": 6,
+              "id": "v2",
+              "kind": "version"
+            },
+            "to": "v2"
+          },
+          {
+            "created_at": 15,
+            "edge": "forked-from",
+            "from": "fork",
+            "node": {
+              "created_at": 7,
+              "id": "fork",
+              "kind": "fork"
+            },
+            "to": "note"
+          }
+        ],
+        "next": "hQJYIKv8s9RpKAE9Bv7YBtm3HVm2QNmpIkrju1G5Ql9QrW_FAA91Zm9ya2VkLWZyb206Zm9yaz5ub3Rl",
+        "result": "page"
+      },
+      {
+        "items": [
+          {
+            "created_at": 16,
+            "edge": "authored-by",
+            "from": "note",
+            "node": {
+              "created_at": 0,
+              "id": "alice",
+              "kind": "actor"
+            },
+            "to": "alice"
+          }
+        ],
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "wire neighbors filtered to references: only the hidden source, so empty",
+    "requests": [
+      {
+        "wire": {
+          "edge_kinds": ["references"],
+          "op": "neighbors",
+          "target": "note"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [],
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "wire neighbors in direction only",
+    "requests": [
+      {
+        "wire": {
+          "direction": "in",
+          "op": "neighbors",
+          "target": "note"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 13,
+            "edge": "anchored-to",
+            "from": "reply",
+            "node": {
+              "created_at": 4,
+              "id": "reply",
+              "kind": "reply"
+            },
+            "to": "note"
+          },
+          {
+            "created_at": 15,
+            "edge": "forked-from",
+            "from": "fork",
+            "node": {
+              "created_at": 7,
+              "id": "fork",
+              "kind": "fork"
+            },
+            "to": "note"
+          }
+        ],
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "wire unknown edge kind is a bad request",
+    "requests": [
+      {
+        "wire": {
+          "edge_kinds": ["bogus"],
+          "op": "neighbors",
+          "target": "note"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "code": "bad-request",
+        "message": "unknown edge kind `bogus`",
+        "result": "error"
+      }
+    ]
+  },
+  {
+    "name": "wire unknown direction is a bad request",
+    "requests": [
+      {
+        "wire": {
+          "direction": "sideways",
+          "op": "neighbors",
+          "target": "note"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "code": "bad-request",
+        "message": "unknown direction `sideways`",
+        "result": "error"
+      }
+    ]
+  },
+  {
+    "name": "wire path without a destination is a bad request",
+    "requests": [
+      {
+        "wire": {
+          "op": "path",
+          "target": "note"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "code": "bad-request",
+        "message": "path needs `to`",
+        "result": "error"
+      }
+    ]
+  },
+  {
+    "name": "wire unreadable cursor text is an invalid cursor",
+    "requests": [
+      {
+        "wire": {
+          "cursor": "!!",
+          "op": "neighbors",
+          "target": "note"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "code": "invalid-cursor",
+        "message": "the cursor is not readable",
+        "result": "error"
+      }
+    ]
+  },
+  {
+    "name": "wire cursor minted for neighbors is refused by backlinks",
+    "requests": [
+      {
+        "wire": {
+          "op": "neighbors",
+          "page_size": 1,
+          "target": "note"
+        }
+      },
+      {
+        "wire": {
+          "cursor": "hQJYIKv8s9RpKAE9Bv7YBtm3HVm2QNmpIkrju1G5Ql9QrW_FAApzc2hhcmVkLWFzOm5vdGU-cG9zdA",
+          "op": "backlinks",
+          "target": "note"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 10,
+            "edge": "shared-as",
+            "from": "note",
+            "node": {
+              "created_at": 3,
+              "id": "post",
+              "kind": "post"
+            },
+            "to": "post"
+          }
+        ],
+        "next": "hQJYIKv8s9RpKAE9Bv7YBtm3HVm2QNmpIkrju1G5Ql9QrW_FAApzc2hhcmVkLWFzOm5vdGU-cG9zdA",
+        "result": "page"
+      },
+      {
+        "code": "invalid-cursor",
+        "message": "the cursor does not belong to this request",
+        "result": "error"
+      }
+    ]
+  }
+]

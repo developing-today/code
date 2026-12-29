@@ -1,3 +1,11 @@
+# ABI drift audit note (Refs #20792, Refs #20785): pure, platform-agnostic
+# Roc application core shared across `pkgs/id/apps/html-viewer/program/main.roc`
+# (`pkgs/id/examples/roc-world/ABI.md`, `platform.roc`),
+# `pkgs/id/apps/html-viewer/web/main.roc` (`pkgs/id/examples/roc-web-wasm/ABI.md`,
+# `platform.roc`), and `pkgs/id/apps/html-viewer/stdio/main.roc`
+# (`pkgs/id/examples/roc-stdio/platform.roc`). Declares no direct FFI exports
+# and exhibits zero ABI or platform-binding drift.
+
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -2222,11 +2230,11 @@ restore = |raw| {
                     current_path: eff_path,
                     raw_html: raw_html,
                     doc: sanitize_html(raw_html),
-                    history: json_str_list_or(obj, "history"),
+                    history: RocJson.get_strings(obj, "history"),
                     show_links_only: RocJson.get_bool_or(obj, "show_links_only", Bool.False),
                     validation: {
                         ok: RocJson.get_bool_or(obj, "val_ok", Bool.True),
-                        codes: json_str_list_or(obj, "val_codes"),
+                        codes: RocJson.get_strings(obj, "val_codes"),
                         contrast_clamped: RocJson.get_bool_or(obj, "val_clamped", Bool.False),
                         contrast_requested: RocJson.get_string_or(obj, "val_requested", ""),
                         contrast_effective: RocJson.get_string_or(obj, "val_effective", ""),
@@ -2451,18 +2459,6 @@ lowercase_ascii = |s| RocText.text_of(RocText.lowercase_bytes(Str.to_utf8(s)))
 
 bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
-
-json_str_list_or : RocJson, Str -> List(Str)
-json_str_list_or = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => List.fold(items, [], |acc, it| match RocJson.as_string(it) {
-            Ok(s) => List.append(acc, s)
-            Err(_) => acc
-        })
-        Err(_) => []
-    }
-    Err(_) => []
-}
 
 # --- Inline expect tests ---
 

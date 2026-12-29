@@ -1,6 +1,7 @@
 // #32540. Private host for the reference LedgerCore participant. The
 // payment lane owns every hold and its settlement progress. Signed graph
 // events authorize actions but never serve as a second balance sheet.
+import { activeAppEscrow } from "./app-escrow.mjs";
 import { escrowReturn } from "./escrow-return.mjs";
 import { escrowAudit } from "./escrow-audit.mjs";
 import { EscrowEvidence } from "./escrow-evidence.mjs";
@@ -129,7 +130,7 @@ export function marketEscrow(storage, { env, actor, market, operator, sign, veri
       !env.APP_BINDINGS?.byKey(order.buyer) && !env.APP_BINDINGS?.byKey(order.seller));
     const request = intent.idempotency_key;
     const expected = proposed(order, agreement, request);
-    check(expected && same(intent, expected.intent));
+    check(expected && same(intent, expected.intent) && activeAppEscrow(api, request, intent));
     const { step } = expected;
     const { buyer, seller, amount, fee, fees, purpose } = order;
     const record = { order: id, listing: order.listing ? order.listing_id : null, buyer, seller, amount, fee, fees, purpose };
@@ -141,7 +142,7 @@ export function marketEscrow(storage, { env, actor, market, operator, sign, veri
         ...(step.reversal_at !== undefined && { reversal_at: step.reversal_at }) }) };
     const current = () => {
       try {
-        return env.MARKET_ESCROW === api && orders.current(order) &&
+        return env.MARKET_ESCROW === api && orders.current(order) && activeAppEscrow(api, request, intent) &&
           same(expected, proposed(order, agreement, request));
       } catch { return false; }
     };

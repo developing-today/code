@@ -88,6 +88,10 @@ fn feed_parses_lines_and_refuses_duplicates() {
         serde_json::json!({"chain": {"author": OWNER, "next_seq": 1}}),
         serde_json::json!({"chain": {"author": OWNER, "next_seq": 2}}),
     );
+    let event = |text| serde_json::json!({"event": ev(OWNER, 0, text)});
+    let conflict = format!("{}\n{}", event("first"), event("second"));
+    let conflict = IdFeed::from_jsonl(&conflict).expect_err("conflicting positions refused");
+    assert!(conflict.to_string().contains("duplicate event position"));
     let err = IdFeed::from_jsonl(&dup).expect_err("duplicate chain refused");
     assert!(err.to_string().contains("line 2"), "{err}");
 
@@ -416,5 +420,265 @@ fn run_and_stage_lands_once_and_replays_as_duplicates() {
     assert!(replay.records.iter().any(|record| {
         record.reason_code.as_deref() == Some(ReasonCode::DuplicateContent.name())
     }));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn id_leg_refuses_a_different_chain_or_position_even_on_reoffer() {
+    let alice = "a1".repeat(32);
+    let bob = "b2".repeat(32);
+    let gate = IdGate {
+        owners: [alice.clone(), bob.clone()].into(),
+        ..IdGate::default()
+    };
+    for event in [ev(&bob, 0, "wrong author"), ev(&alice, 1, "wrong position")] {
+        let mut source = feed(vec![chain(&alice, 1)], vec![]);
+        source.events.insert((alice.clone(), 0), event);
+        let mut state = IdCursorState::default();
+        assert!(plan(&source, &gate, &state, "t0").is_err());
+        state.cursors.insert(alice.clone(), 1);
+        state.held.insert((alice.clone(), 0));
+        assert!(plan(&source, &gate, &state, "t1").is_err());
+    }
+}
+
+#[test]
+fn id_leg_stamps_only_the_admitted_author_and_resolves_the_published_session() {
+    use crate::filters::Sensitivity;
+    use crate::launchpad::{LaunchpadScope, OWNER_DIMENSION, owner_dimension};
+    use crate::manifest::{Manifest, builtin_manifest, publish_manifest_local};
+    use crate::search::run_get_chunk_scoped;
+    use crate::{LocalBackend, SearchBackend};
+
+    let root = temp_dir("owner");
+    std::fs::create_dir_all(&root).expect("fixture dir");
+    let db = root.join("stage.db");
+    provision_staging_db(&db).expect("stage");
+    let stage = Connection::open(db).expect("stage");
+    let alice = "a1".repeat(32);
+    let bob = "b2".repeat(32);
+    let upper = alice.to_uppercase();
+    let gate = IdGate {
+        owners: [alice.clone(), bob.clone(), upper.clone()].into(),
+        ..IdGate::default()
+    };
+    let unit = "id-fixture";
+    let run = |source: &IdFeed| {
+        run_and_stage(
+            source,
+            &gate,
+            &root.join("state"),
+            &stage,
+            unit,
+            "run-1",
+            "batch-1",
+            "host-a",
+            "2026-12-03T00:00:00Z",
+            1,
+            measurements(),
+            Vec::new(),
+        )
+    };
+    let duplicate = feed(
+        vec![chain(&alice, 1), chain(&alice, 1)],
+        vec![ev(&alice, 0, "duplicate")],
+    );
+    assert!(run(&duplicate).is_err());
+    let count: i64 = stage
+        .query_row("SELECT count(*) FROM items", [], |row| row.get(0))
+        .expect("count");
+    assert_eq!(count, 0);
+    let source = feed(
+        vec![chain(&alice, 2), chain(&bob, 1), chain(&upper, 1)],
+        vec![
+            IdEvent {
+                blobs: vec![IdBlobRef {
+                    hash: "shared".into(),
+                    text: Some(bob.clone()),
+                }],
+                ..ev(&alice, 0, &bob)
+            },
+            IdEvent {
+                secret: true,
+                ..ev(&alice, 1, "held")
+            },
+            ev(&bob, 0, &alice),
+            ev(&upper, 0, "noncanonical"),
+        ],
+    );
+    let outcome = run(&source).expect("staged");
+    assert_eq!(outcome.status, RunStatus::Completed);
+    assert_eq!(outcome.report.expect("report").items_held, 1);
+    let a = event_ref(&alice, 0);
+    let b = event_ref(&bob, 0);
+    let legacy = event_ref(&alice, 2);
+    crate::stage::stage_sweep_item(
+        &stage,
+        unit,
+        ID_SOURCE_CLASS.name(),
+        &legacy,
+        "ordinary-sweep",
+        &alice,
+        Tier::Internal,
+        "t1",
+    )
+    .expect("ordinary sweep cannot claim an owner by copying a source ref");
+    let labels = |key: &str| {
+        stage
+            .query_row(
+                "SELECT json_extract(meta, '$.extras.generic_labels.owner') FROM items
+                 WHERE source = ?1 AND sensitivity = 'internal'",
+                [key],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .expect("unchanged tier")
+    };
+    assert_eq!(labels(&a), Some(serde_json::json!([alice]).to_string()));
+    assert_eq!(labels(&b), Some(serde_json::json!([bob]).to_string()));
+    assert_eq!(labels(&blob_ref("shared")), None);
+    assert_eq!(labels(&event_ref(&upper, 0)), None);
+    assert_eq!(labels(&legacy), None);
+
+    // ID is the message key. Session keys come from the target store.
+    // Use a stricter published tier to isolate the own-data predicate.
+    let path = root.join("publish.db");
+    let mut corpus = Connection::open(&path).expect("publish");
+    let tx = corpus.transaction().expect("transaction");
+    tx.execute_batch(
+        "CREATE TABLE sessions (id TEXT PRIMARY KEY, client TEXT, title TEXT, created_at TEXT);
+         CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, role TEXT, text TEXT);
+         CREATE TABLE chunks (id INTEGER PRIMARY KEY, message_id TEXT, chunk_idx INTEGER,
+                              text TEXT, sensitivity TEXT);
+         INSERT INTO sessions(id, client) VALUES ('sa','id'), ('sb','id'), ('sc','id'), ('sd','id');
+         INSERT INTO messages VALUES ('side', 'sb', 'user', 'other');",
+    )
+    .expect("publish schema");
+    for (i, key, session) in [
+        (1, a.clone(), "sa"),
+        (2, b, "sb"),
+        (3, legacy, "sc"),
+        (4, blob_ref("shared"), "sd"),
+    ] {
+        let text: String = stage
+            .query_row("SELECT text FROM items WHERE source = ?1", [&key], |row| {
+                row.get(0)
+            })
+            .expect("staged content");
+        tx.execute(
+            "INSERT INTO messages VALUES (?1, ?2, 'user', ?3)",
+            [key.as_str(), session, text.as_str()],
+        )
+        .expect("message");
+        tx.execute(
+            "INSERT INTO chunks VALUES (?1, ?2, 0, ?3, 'local-only')",
+            rusqlite::params![i, key, text],
+        )
+        .expect("chunk");
+    }
+    let stamps = staged_owner_labels(&stage, unit, &tx).expect("resolve");
+    assert_eq!(stamps.len(), 1, "no mixed, legacy or blob sessions");
+    assert_eq!(stamps[0].session_id, "sa");
+    assert_eq!(stamps[0].dimension, OWNER_DIMENSION);
+    assert_eq!(stamps[0].values, [alice.clone()]);
+    // A stale or partially rebuilt content store must not transfer an
+    // old event's owner to another message, session or chunk.
+    for edit in [
+        "UPDATE sessions SET client = 'other' WHERE id = 'sa'",
+        "UPDATE messages SET session_id = 'sb' WHERE session_id = 'sa'",
+        "UPDATE messages SET session_id = 'missing' WHERE session_id = 'sa'",
+        "UPDATE messages SET text = 'another event' WHERE session_id = 'sa'",
+        "UPDATE chunks SET text = 'stale' WHERE id = 1",
+        "UPDATE chunks SET chunk_idx = 1 WHERE id = 1",
+        "DELETE FROM chunks WHERE id = 1",
+        "INSERT INTO messages VALUES (NULL, 'sa', 'user', 'other')",
+    ] {
+        tx.execute_batch("SAVEPOINT edit").expect("save");
+        tx.execute(edit, []).expect("change mapping");
+        let refused = staged_owner_labels(&stage, unit, &tx).expect("project edit");
+        assert!(refused.is_empty(), "{edit}");
+        tx.execute_batch("ROLLBACK TO edit; RELEASE edit")
+            .expect("restore");
+    }
+
+    // Embed-time splits may change the number of chunks, preserving
+    // their exact sequence and contents.
+    tx.execute_batch(
+        "INSERT INTO chunks SELECT 5, message_id, 1, substr(text, 5), sensitivity
+             FROM chunks WHERE id = 1;
+         UPDATE chunks SET text = substr(text, 1, 4) WHERE id = 1;",
+    )
+    .expect("split event");
+    let split = staged_owner_labels(&stage, unit, &tx).expect("project split");
+    assert_eq!(split, stamps);
+    let mut dims = builtin_manifest().dimensions;
+    dims.push(owner_dimension());
+    publish_manifest_local(&tx, &Manifest::sealed(1, dims), &split).expect("publish");
+    tx.commit().expect("commit");
+
+    let backend =
+        LocalBackend::open_publish_file(path.to_str().expect("path"), "vec").expect("open");
+    let owners = backend.chunk_owners(&[1, 2, 3, 4, 5]).expect("owner read");
+    assert_eq!(owners.len(), 2);
+    assert_eq!(owners[&1], [alice.clone()]);
+    assert_eq!(owners[&5], owners[&1]);
+    let read = |id, actor: &str| {
+        let scope = LaunchpadScope::new(actor).expect("scope");
+        run_get_chunk_scoped(&backend, id, &scope, Sensitivity::Private)
+    };
+    assert_eq!(read(1, &alice).expect("own")["session_id"], "sa");
+    assert_eq!(read(5, &alice).expect("own split")["session_id"], "sa");
+    assert!(read(1, &bob).is_err());
+    assert!(read(5, &bob).is_err());
+    for id in [2, 3, 4] {
+        assert!(read(id, &alice).is_err());
+        assert!(read(id, &bob).is_err());
+    }
+    drop(backend);
+    let tx = corpus.transaction().expect("second transaction");
+    for field in [
+        "$.extras.generic_labels.owner[0]",
+        "$.fields.identity",
+        "$.fields.content_hash",
+    ] {
+        stage.execute_batch("SAVEPOINT edit").expect("save stage");
+        let replacement = if field.starts_with("$.fields.") {
+            format!("sha256:{bob}")
+        } else {
+            bob.clone()
+        };
+        stage
+            .execute(
+                "UPDATE items SET meta = json_set(meta, ?1, ?2) WHERE source = ?3",
+                [field, replacement.as_str(), a.as_str()],
+            )
+            .expect("mismatched metadata");
+        let mismatch = staged_owner_labels(&stage, unit, &tx).expect("mismatch");
+        assert!(mismatch.is_empty(), "{field}");
+        stage
+            .execute_batch("ROLLBACK TO edit; RELEASE edit")
+            .expect("restore stage");
+    }
+    assert_eq!(
+        staged_owner_labels(&stage, unit, &tx).expect("restored"),
+        stamps
+    );
+    // A different producer can use the same source key under another
+    // content address. Promotion maps both sources to one message ID.
+    crate::stage::stage_sweep_item(
+        &stage,
+        unit,
+        SourceClass::CodeRepo.name(),
+        &a,
+        "another-address",
+        "different content",
+        Tier::Internal,
+        "t2",
+    )
+    .expect("colliding source");
+    let ambiguous = staged_owner_labels(&stage, unit, &tx).expect("ambiguous");
+    assert!(ambiguous.is_empty());
+    tx.rollback().expect("rollback");
+    drop(corpus);
+    drop(stage);
     let _ = std::fs::remove_dir_all(&root);
 }

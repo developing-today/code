@@ -59,10 +59,10 @@ The view always shows a `GOAL:` line (clear floor 10; each floor's ward needs 2 
 - **App metadata:** `id = "abyss-ledger"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "rpg", "dungeon-crawler"]`, `[program] kind = "roc-world"`, `source = "program/"`.
 - **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/abyss-ledger"`.
 - **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/abyss-ledger-web.wasm"`.
-- **Purity & permissions:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]`; note the code-level discrepancy that `game/Game.roc:2241-2242` unconditionally returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` with zero runtime `graph`/`graph.read` requests (see [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md)).
+- **Purity & permissions:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]`; note the code-level discrepancy that `game/Game.roc:2241-2242` unconditionally returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` with zero runtime `graph`/`graph.read` requests (pinned by the inline `expect` at `game/Game.roc:2557`; see [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md)).
 - **Targets, builds & checks:**
-  - `program/main.roc` + `program/build.sh` (`roc-world`, delegates to `pkgs/id/scripts/build-midway.sh`; rejects arguments with exit `2`)
-  - `web/main.roc` + `web/build.sh` (`roc-web-wasm`, delegates to `pkgs/id/scripts/build-midway.sh`; rejects arguments with exit `2`)
+  - `program/main.roc` + `program/build.sh` (`roc-world`, binds `Game.program` at `game/Game.roc:150`, delegates to `pkgs/id/scripts/build-midway.sh`; rejects arguments with exit `2`)
+  - `web/main.roc` + `web/build.sh` (`roc-web-wasm`, binds `Game.program` at `game/Game.roc:150`, delegates to `pkgs/id/scripts/build-midway.sh`; rejects arguments with exit `2`)
   - `stdio/main.roc` + `stdio/build.sh` (`roc-stdio`, uses `Game.stdio_program` at `game/Game.roc:152-166`, delegates to `pkgs/id/scripts/build-midway.sh`; rejects arguments with exit `2`)
   - `node pkgs/id/apps/abyss-ledger/test-web.mjs` (verifies web WASM panel round-trip, movement, ledger view, and snapshot/restore against `web/abyss-ledger-web.wasm`)
   - `roc test pkgs/id/apps/abyss-ledger/game/main.roc` runs the `20` inline `expect` checks in `game/Game.roc`, including playing a win (ward satisfied on floor 10, step on `>`, `next`) and a loss (poison ticks the last HP away, `next`) to completion.

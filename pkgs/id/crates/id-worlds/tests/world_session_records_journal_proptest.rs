@@ -47,7 +47,6 @@ fn arb_membership_entry() -> impl Strategy<Value = JournalEntry> {
         })
 }
 
-
 // Current production contract (world_store::journal_io::open_impl): opening a
 // fresh journal appends a `Created` header entry and returns it as the initial
 // entries; the header counts as one unsynced append in the relaxed ack modes.
@@ -92,13 +91,14 @@ proptest! {
         prop_assert!(MAX_JOURNAL_BYTES > 0);
         prop_assert!(JOURNAL_ACK_BATCH_SIZE > 0);
 
-        let dir = tempdir().expect("create tempdir");
+        let dir = tempdir()
+            .map_err(|err| TestCaseError::fail(format!("create tempdir: {err}")))?;
         let path = dir.path().join("world.journal");
 
         {
             let (mut journal, initial) =
                 FileJournal::open_with_ack_mode(&path, &world_id, mode)
-                    .expect("open fresh FileJournal");
+                    .map_err(|err| TestCaseError::fail(format!("open fresh FileJournal: {err}")))?;
             prop_assert_eq!(initial, vec![fresh_header(&world_id)]);
             prop_assert_eq!(journal.ack_mode(), mode);
             prop_assert_eq!(
@@ -110,10 +110,13 @@ proptest! {
             );
 
             for entry in &entries {
-                journal.append(entry).expect("append journal entry");
+                journal
+                    .append(entry)
+                    .map_err(|err| TestCaseError::fail(format!("append journal entry: {err}")))?;
             }
 
-            let expected_count = u64::try_from(entries.len()).expect("len fits in u64");
+            let expected_count = u64::try_from(entries.len())
+                .map_err(|err| TestCaseError::fail(format!("len fits in u64: {err}")))?;
             match mode {
                 JournalAckMode::Sync => prop_assert_eq!(journal.unsynced_appends(), 0),
                 JournalAckMode::Async => {
@@ -127,12 +130,14 @@ proptest! {
                 }
             }
 
-            journal.sync().expect("sync journal");
+            journal
+                .sync()
+                .map_err(|err| TestCaseError::fail(format!("sync journal: {err}")))?;
             prop_assert_eq!(journal.unsynced_appends(), 0);
         }
 
-        let (_reopened, replayed) =
-            FileJournal::open(&path, &world_id).expect("reopen FileJournal");
+        let (_reopened, replayed) = FileJournal::open(&path, &world_id)
+            .map_err(|err| TestCaseError::fail(format!("reopen FileJournal: {err}")))?;
         prop_assert_eq!(replayed, expected_replay(&world_id, &entries));
     }
 
@@ -142,20 +147,23 @@ proptest! {
         jurisdiction in "[a-z]{2}-[a-z0-9]{2,8}",
         entries in prop::collection::vec(arb_membership_entry(), 1..=6),
     ) {
-        let dir = tempdir().expect("create tempdir");
+        let dir = tempdir()
+            .map_err(|err| TestCaseError::fail(format!("create tempdir: {err}")))?;
         prop_assert!(!world_bound_to_partition(dir.path(), &world_id, &jurisdiction));
 
         let path = dir.path().join("batch.journal");
         {
-            let (mut journal, initial) =
-                FileJournal::open(&path, &world_id).expect("open batch FileJournal");
+            let (mut journal, initial) = FileJournal::open(&path, &world_id)
+                .map_err(|err| TestCaseError::fail(format!("open batch FileJournal: {err}")))?;
             prop_assert_eq!(initial, vec![fresh_header(&world_id)]);
-            journal.append_batch(&entries).expect("append_batch");
+            journal
+                .append_batch(&entries)
+                .map_err(|err| TestCaseError::fail(format!("append_batch: {err}")))?;
             prop_assert_eq!(journal.unsynced_appends(), 0);
         }
 
-        let (_reopened, replayed) =
-            FileJournal::open(&path, &world_id).expect("reopen batch FileJournal");
+        let (_reopened, replayed) = FileJournal::open(&path, &world_id)
+            .map_err(|err| TestCaseError::fail(format!("reopen batch FileJournal: {err}")))?;
         prop_assert_eq!(replayed, expected_replay(&world_id, &entries));
     }
 }

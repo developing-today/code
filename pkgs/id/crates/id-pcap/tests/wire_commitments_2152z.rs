@@ -23,13 +23,22 @@ fn cid_parse_and_digest_enforce_lowercase_blake3_hex() {
     }
 
     let uppercase = format!("blake3:{}", "AB".repeat(32));
-    assert!(matches!(Cid::parse(&uppercase), Err(PcapError::InvalidCid(_))));
+    assert!(matches!(
+        Cid::parse(&uppercase),
+        Err(PcapError::InvalidCid(_))
+    ));
 
     let wrong_prefix = format!("sha256:{}", "ab".repeat(32));
-    assert!(matches!(Cid::parse(&wrong_prefix), Err(PcapError::InvalidCid(_))));
+    assert!(matches!(
+        Cid::parse(&wrong_prefix),
+        Err(PcapError::InvalidCid(_))
+    ));
 
     let short_hex = format!("blake3:{}", "ab".repeat(31));
-    assert!(matches!(Cid::parse(&short_hex), Err(PcapError::InvalidCid(_))));
+    assert!(matches!(
+        Cid::parse(&short_hex),
+        Err(PcapError::InvalidCid(_))
+    ));
 }
 
 #[test]
@@ -38,9 +47,15 @@ fn wire_enums_expose_expected_names_and_predicates() {
     assert_eq!(HASH_PROFILE, "blake3-v1");
     assert_eq!(MAX_PHASES_CEILING, 1024);
 
-    assert_eq!(RedactionMode::PublicReplayable.as_str(), "public_replayable");
+    assert_eq!(
+        RedactionMode::PublicReplayable.as_str(),
+        "public_replayable"
+    );
     assert!(!RedactionMode::PublicReplayable.is_scoped());
-    assert_eq!(RedactionMode::ScopedReplayable.as_str(), "scoped_replayable");
+    assert_eq!(
+        RedactionMode::ScopedReplayable.as_str(),
+        "scoped_replayable"
+    );
     assert!(RedactionMode::ScopedReplayable.is_scoped());
 
     assert_eq!(Visibility::Public.as_str(), "public");

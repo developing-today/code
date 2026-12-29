@@ -28,14 +28,14 @@ The mines come from the seed and the first opening, so the same inputs always re
 
 `app.toml` declares `id = "minesweeper"` (`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/minesweeper"`), and `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants` returns `{}`), and `wasm_bundle = "web/minesweeper-web.wasm"`.
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root (remote CI is the supported verification path):
 
 ```sh
 # Run the 39 inline `expect` tests in game/Game.roc
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/minesweeper/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/minesweeper/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/minesweeper/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/minesweeper/stdio/build.sh
 ```
 
 Lane RQ: cursor wraps around every edge; arrows/`hjkl`/`left`/`right`/`up`/`down`, `open`/`dig`, `flag`/`mark` aliases; `reset` keeps the chosen level and `next` deals the next seed at the same level; too-many-flags warning.
@@ -52,3 +52,10 @@ Arcade-quarter second pass: verbatim state-aware `Buttons: [...]` row with label
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`):**
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
   - `purity = "pure"` and `permissions = []` match `wants` (`game/Game.roc:387-388`, `wants = |_m| "{}"`), with zero runtime capability requests and 39 inline `expect` checks in `game/Game.roc`.
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)

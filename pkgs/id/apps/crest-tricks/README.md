@@ -33,12 +33,12 @@ All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-std
 
 ## Host ABI & Platform Contracts
 
-`crest-tricks` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) across three thin Roc entrypoints backed by `game/Game.roc`:
+`crest-tricks` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and the native `x64musl` 3-callback `roc-stdio` host ([`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) across three thin Roc entrypoints backed by [`game/Game.roc`](game/Game.roc):
 
-| Target         | Entrypoint         | Platform                                      | Program Export                                  |
-| -------------- | ------------------ | --------------------------------------------- | ----------------------------------------------- |
-| `roc-world`    | `program/main.roc` | `../../../examples/roc-world/platform.roc`    | `Game.program`                                  |
-| `roc-web-wasm` | `web/main.roc`     | `../../../examples/roc-web-wasm/platform.roc` | `Game.program`                                  |
-| `roc-stdio`    | `stdio/main.roc`   | `../../../examples/roc-stdio/platform.roc`    | `Inspect.stdio(Game.program)` (`id-midway-kit`) |
+| Target         | Entrypoint                             | Platform                                                                               | Program Export                                                                              |
+| -------------- | -------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `roc-world`    | [`program/main.roc`](program/main.roc) | [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)       | `Game.program` (`game/Game.roc:14-24`)                                                      |
+| `roc-web-wasm` | [`web/main.roc`](web/main.roc)         | [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) | `Game.program` (`game/Game.roc:14-24`)                                                      |
+| `roc-stdio`    | [`stdio/main.roc`](stdio/main.roc)     | [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)       | `Inspect.stdio(Game.program)` ([`id-midway-kit`](../../packages/id-midway-kit/package.roc)) |
 
-- **Manifest & runtime parity:** `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/crest-tricks-web.wasm"`, `purity = "pure"`, `permissions = []`) matches `game/Game.roc:477` (`wants = |_m| "{}"`), with zero runtime ABI drift.
+- **Manifest & runtime parity:** [`app.toml`](app.toml) (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/crest-tricks-web.wasm"`, `purity = "pure"`, `permissions = []`) matches `game/Game.roc:476-477` (`wants = |_m| "{}"` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `Game.program` at `game/Game.roc:14-24`, 32 inline `expect` checks), with zero runtime ABI drift.

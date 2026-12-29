@@ -7,6 +7,8 @@ plugins {
     id("com.android.application")
 }
 
+val builtPlayer = rootProject.file("../../id-explorer/built/try/player")
+
 // Keep an install-time inventory even before the first successful public refresh.
 // The web host and Android read the same generated catalog.
 val seedCatalog by tasks.registering(Sync::class) {
@@ -18,21 +20,20 @@ val seedCatalog by tasks.registering(Sync::class) {
         include("target.mjs", "appearance.mjs", "appearance.css", "portraits.mjs", "audio.mjs")
         into("try/community")
     }
-    // Compile once in the web job and pass the verified tree to the
-    // Android job. A catalog-only build remains possible without Roc.
-    from(rootProject.file("../../id-explorer/built/try/player")) {
-        into("try/player")
-        include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css", "touch/*.mjs")
-    }
-    // Only add player dependencies for an actual shell. Keep catalog-only
-    // builds free of an incomplete player tree. The handoff contains just
-    // built/try/player, so take the support modules from this checkout.
-    if (rootProject.file("../../id-explorer/built/try/player/index.html").isFile) {
+    // A catalog-producing web stage can leave catalog.json without a shell.
+    // Seed the player and its dependencies together only for a real entry page.
+    if (builtPlayer.resolve("index.html").isFile) {
+        from(builtPlayer) {
+            into("try/player")
+            include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css", "touch/*.mjs")
+        }
+        // The web handoff contains only the player. Take its support modules from this checkout.
         from(rootProject.file("../../id-explorer")) {
             include("community/presence.mjs", "store/icon.svg",
                 "platforms/diagnostics-panel.mjs", "platforms/notices-panel.mjs",
                 "platforms/first-load-notice.mjs", "platforms/system-registry.mjs",
                 "player/graph-stream.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs",
+                "graph/ordered-cache.mjs",
                 "graph/batch.mjs", "graph/bundle-manifest.mjs", "graph/cache-summary.mjs", "graph/chunks.mjs",
                 "graph/read-pull.mjs", "graph/pack.mjs", "graph/blake3.mjs")
             into("try")
@@ -49,14 +50,14 @@ val seedCatalog by tasks.registering(Sync::class) {
 
 // Offline modules live only in the app-private store. The packaged catalog
 // remains the allowlist, and each module is downloaded before offline playback.
-// Atlas search door (#30921): the pm-search door URL and its
-// launchpad-scoped caller token, supplied at build time. Empty
-// (the default) leaves the feature unconfigured in the build —
-// the client reports not-configured and never calls out. The
-// token is a low-value app token, the same credential class as
-// the PM app's; it is never a source literal.
-val atlasDoorUrl = providers.gradleProperty("launchpadAtlasDoorUrl").orNull ?: ""
-val atlasDoorToken = providers.gradleProperty("launchpadAtlasDoorToken").orNull ?: ""
+// Preserve the existing default-off release gate. Only the first-party
+// Store proxy contacts the search door. No URL or credential enters the APK.
+val atlasEnabled = when (providers.gradleProperty("launchpadAtlasSearchEnabled").orNull) {
+    "true" -> true
+    null -> providers.gradleProperty("launchpadAtlasDoorUrl").orNull?.isNotEmpty() == true &&
+        providers.gradleProperty("launchpadAtlasDoorToken").orNull?.isNotEmpty() == true
+    else -> false
+}
 
 val requestedSlot = providers.gradleProperty("launchpadDebugSlot").orNull
 val slot = requestedSlot
@@ -90,8 +91,7 @@ android {
         applicationId = "today.developing.id.launchpad"
         minSdk = 26
         buildConfigField("boolean", "PRIVATE_MODULES", "true")
-        buildConfigField("String", "ATLAS_DOOR_URL", "\"$atlasDoorUrl\"")
-        buildConfigField("String", "ATLAS_DOOR_TOKEN", "\"$atlasDoorToken\"")
+        buildConfigField("boolean", "ATLAS_SEARCH_ENABLED", atlasEnabled.toString())
         targetSdk = 35
         versionCode = releaseIdentity.getProperty("versionCode").toInt()
         versionName = releaseIdentity.getProperty("versionName")
@@ -167,6 +167,7 @@ tasks.withType<Test>().configureEach {
     val assets = layout.buildDirectory.dir("generated/catalogAssets")
     inputs.dir(assets)
     systemProperty("launchpad.assets", assets.get().asFile.absolutePath)
+    systemProperty("launchpad.playerSource", builtPlayer.absolutePath)
 }
 
 dependencies {

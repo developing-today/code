@@ -4,7 +4,9 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { matchRunParent, measureRunStage, newRunSpan, runTraceParent } from "../player/run-trace.mjs";
-import { createRunMeter } from "../player/run-metering.mjs";
+import { createRunMeter, runOutcomeLabels } from "../player/run-metering.mjs";
+import { graphPageSnapshot } from "../player/graph-pages.mjs";
+import { digest } from "../graph/pack.mjs";
 import { captureDemo, demoMeterScope, verifyDemo } from "../player/isolation/release-demo.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
@@ -14,8 +16,8 @@ const source = "metering-test";
 const tags = { appId: "fixture", buildSha256: sha("build"), variantHash: sha("variant"), cache: "cold", source };
 const complete = { source, elapsedMs: 3.5, partial: false, outcome: "complete", fuel: 5 };
 
-function createWorker() {
-  const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: {} });
+function createWorker(workerData = {}) {
+  const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData });
   const adapter = { terminate: () => thread.terminate(), postMessage: (...args) => thread.postMessage(...args) };
   thread.on("message", data => adapter.onmessage({ data }));
   thread.on("error", error => adapter.onerror(error));
@@ -532,6 +534,26 @@ test("workerd limits current totals to admitted pairs and keeps app and query hi
 
 // Browser samples use a separate grant. The durable actor owns all tags,
 // persistence, ingestion times and lifetime. This is a private fixture.
+test("the durable listing collector validates signed boot stages independently of worker verification", async t => {
+  const identity = { ...tags, cache: "partial" };
+  const send = await sqliteMeter(t, identity);
+  const mode = { at: null, durable: true, roles: ["write", "listing"],
+    options: { retentionMs: 900_000, capacity: 12, frameCapacity: 8 } };
+  const row = { elapsedMs: 40, partial: false, outcome: "complete", demoPass: "run",
+    bootMs: 28, fetchMs: 12, packVerificationMs: 5, verificationMs: 3, bootPackBytes: 32, cacheHits: 1 };
+  const write = item => send("listing", [identity, item], mode);
+  for (const extra of [{ bootMs: 2 }, { packVerificationMs: -1 }, { packVerificationMs: 30 },
+    { demoPass: "unknown" }, { variantHash: identity.variantHash }, { demo: "private" }])
+    assert.equal(await write({ ...row, ...extra }), false);
+  assert.equal(await write(row), true);
+  const report = await send("report", [], { ...mode, roles: ["aggregate"] });
+  assert.equal(report.demo.run.n, 1);
+  assert.equal(report.demo.run.totals.bootPackBytes, 32);
+  const { receipts } = await send("read", [], { ...mode, roles: ["receipts"] });
+  const [{ at, ...observed }] = receipts;
+  assert.deepEqual(observed, row);
+});
+
 test("listing actor accepts only the admitted epoch and measured fields across restarts", async t => {
   const send = await sqliteMeter(t, tags);
   const options = { retentionMs: 900_000, capacity: 12, frameCapacity: 8 };
@@ -559,4 +581,101 @@ test("listing actor accepts only the admitted epoch and measured fields across r
   const stats = await send("inspect", [], mode);
   assert.equal(stats.rows, 1);
   assert.ok(stats.deadline >= stats.oldest);
+});
+
+test("listing frame batches preserve exact intervals under both grants and reject invalid inputs atomically", async t => {
+  const send = await sqliteMeter(t, tags);
+  const options = { retentionMs: 900_000, capacity: 12, frameCapacity: 512 };
+  const mode = { at: null, durable: true, roles: ["write", "listing"], options };
+  const frames = Array.from({ length: 256 }, (_, i) => 8 + i / 10);
+  assert.equal(await send("listing-frames", [tags, frames], mode), true);
+  for (const override of [{ appId: "other" }, { source: "other" }, { cache: "warm" },
+    { buildSha256: sha("other") }, { variantHash: sha("other") }, { user: "private" }])
+    assert.equal(await send("listing-frames", [{ ...tags, ...override }, [5]], mode), false);
+  for (const invalid of [[], null, "text", [7, 0], [7, -1], [7, { at: 1 }], [7, "private"], [...frames, 1]])
+    assert.equal(await send("listing-frames", [tags, invalid], mode), false);
+  for (const roles of [["write"], ["listing"], []])
+    assert.equal(await send("listing-frames", [tags, [5]], { ...mode, roles }), false);
+  const read = await send("read", [], { ...mode, roles: ["receipts"] });
+  assert.deepEqual(read.frames.map(row => row.frameMs), frames);
+  assert.equal(read.receipts.length, 0);
+  const report = await send("report", [], { ...mode, roles: ["aggregate"] });
+  assert.deepEqual(report.metrics.frameMs,
+    { n: 256, p50: frames[127], p90: frames[230], p99: frames[253] });
+  assert.equal(report.n, 0);
+  assert.equal(report.fps, 1000 * frames.length / frames.reduce((a, b) => a + b, 0));
+  assert.equal((await send("inspect", [], mode)).rows, 256);
+});
+
+test("oracle: real graph and admission refusals survive the listing grant without exposing request data", async t => {
+  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const encode = value => new TextEncoder().encode(value);
+  const query = "search:private-query", item = digest(encode("private-item"));
+  const snapshot = graphPageSnapshot(query, [item], 2), ref = snapshot.ref;
+  const page = { ref, query, limit: 1, cursor: null };
+  const scope = { op: "graph.get", ref };
+  const graph = { policy: "test", resolve: () => ({ visibility: "public" }),
+    pages: { maxPageSize: 2, visible: () => true, resolve: () => snapshot } };
+  async function run(code, { args = page, budget, publicGraph = graph, askedFor = [scope] } = {}) {
+    const wants = JSON.stringify({ requests: [{ cap: "graph.get", id: "private-request", args }] });
+    const bytes = buildSyntheticRocWasmBytes({}, { wants });
+    const record = JSON.stringify({ schema: "id.roc.admission/v1", app: tags.appId, publisher: "test",
+      expires: Date.now() + 60_000, abi: "id.roc-web-wasm/v1", route: "first-party", libraries: [],
+      buildSha256: sha(bytes), approval: sha(bytes), priv: { askedFor, canAskFor: [], noAdditional: true } });
+    const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", keys.privateKey, encode(record)));
+    const identity = { ...demoMeterScope(record), source, cache: "unknown" };
+    const meter = createRunMeter(identity);
+    const outcome = await runIsolated({ record, signature, bytes, actions: [{ op: "effects" }] }, {
+      authority: keys.publicKey, status: () => "active", grants: new Set([ref]), publicGraph,
+      budget: { source, ...budget }, observe: meter.observe, createWorker: () => createWorker({ missing: true }),
+    });
+    assert.equal(outcome.reason, code);
+    assert.equal(outcome.metering.outcome, code);
+    if (budget?.source) {
+      assert.equal(outcome.metering.source, undefined);
+      assert.equal(meter.report().n, 0);
+      return;
+    }
+    assert.equal(outcome.metering.source, source);
+    assert.deepEqual(meter.report().outcomes, { [code]: 1 });
+    assert.equal(meter.report().lifetimeLoss.droppedRuns, 0);
+    const [{ at, ...row }] = meter.read().receipts;
+    return { identity, row };
+  }
+
+  await run("budget", { budget: { pages: 0 } });
+  await run("budget", { budget: { source: "private/budget" } });
+  await run("duplicate-scope", { askedFor: [scope, scope] });
+  await run("not_found", { args: { ref }, publicGraph: null });
+  await run("cursor", { args: { ...page, cursor: { position: "1", context: ref } } });
+  await run("bad_page", { publicGraph: { ...graph, pages: { ...graph.pages, resolve: () => null } } });
+  const { identity, row } = await run("maxObjectBytes", { budget: { maxObjectBytes: 1 } });
+  const call = await sqliteMeter(t, identity);
+  const request = (action, args, roles) => call(action, args, { roles, durable: true, at: null,
+    options: { retentionMs: 900000, capacity: 8, frameCapacity: 8 } });
+  const publish = sample => request("listing", [identity, sample], ["write", "listing"]);
+  assert.equal(await publish(row), true);
+  for (const outcome of ["private/error", "__proto__", "constructor", ["cursor"]])
+    assert.equal(await publish({ ...row, outcome }), false);
+  assert.equal(await request("report", [], ["write", "listing"]), "refused");
+  assert.equal(await request("read", [], ["aggregate"]), "refused");
+  const report = await request("report", [], ["aggregate"]);
+  assert.deepEqual(report.outcomes, { maxObjectBytes: 1 });
+  assert.equal(report.metrics.elapsedMs.n, 1);
+  assert.equal(report.metrics.effects.n, 1);
+  assert.equal(report.lifetimeLoss.droppedRuns, 0);
+  for (const secret of [query, ref, item, "private-request", "private/error"])
+    assert.ok(!JSON.stringify(report).includes(secret));
+});
+
+test("oracle: each dashboard outcome is legal only with its assigned completion state", () => {
+  const interrupted = new Set(["worker", "time", "cancelled", "revoked", "disconnected"]);
+  const meter = createRunMeter(tags);
+  for (const [outcome, label] of Object.entries(runOutcomeLabels)) {
+    assert.ok(typeof label === "string" && label.length);
+    const partial = interrupted.has(outcome);
+    assert.equal(meter.observe({ ...complete, outcome, partial }), true, outcome);
+    assert.equal(meter.observe({ ...complete, outcome, partial: !partial }), false, outcome);
+  }
+  assert.deepEqual(Object.keys(meter.report().outcomes).sort(), Object.keys(runOutcomeLabels).sort());
 });

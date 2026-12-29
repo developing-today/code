@@ -3,8 +3,8 @@
 - **Status:** `Deep Research Complete`
 - **Category:** `crosscutting` (Lane 3 — Languages, Apps & Runtimes)
 - **Tracking Issue(s):** `AGENTS.md`, `#20785`, `#27622`, `#27678`
-- **Related Entries:** [`version-algebra-git-tags.md`](../topics-concepts/version-algebra-git-tags.md), [`drive-patch-exchange-v2.md`](../protocols-standards/drive-patch-exchange-v2.md), [`zig-comptime-roc-zig-compiler-rewrite.md`](../topics-concepts/zig-comptime-roc-zig-compiler-rewrite.md)
-- **Last Updated:** `2026-12-20`
+- **Related Entries:** [`version-algebra-git-tags.md`](../topics-concepts/version-algebra-git-tags.md), [`drive-patch-exchange-v2.md`](../protocols-standards/drive-patch-exchange-v2.md), [`roc-zig-compiler-rewrite-2026-10x-codegen-shrink-canonical-ir-and-rust-host-model-2026.md`](../languages-and-runtimes/roc-zig-compiler-rewrite-2026-10x-codegen-shrink-canonical-ir-and-rust-host-model-2026.md)
+- **Last Updated:** `2026-12-29`
 - **Next Refresh:** `2027-03-20`
 
 ## 1. Executive Summary

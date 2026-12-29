@@ -15,10 +15,20 @@ final class PermissionSheet {
     static final int MAX_WIRE = 262144;
     static final String PROTOCOL = "id.permissions/v1";
     final String id;
+    final long expires;
     final boolean standing;
     final List<String> launch, later;
     final List<Ask> asks = new ArrayList<>();
     private final Map<String, Currency> currencies = new HashMap<>();
+
+    /** An otherwise valid packet can expire in transit. Deny only its own ID. */
+    static final class Expired extends JSONException {
+        final String id;
+        Expired(String id) {
+            super("Permission request expired");
+            this.id = id;
+        }
+    }
 
     static void require(boolean ok) throws JSONException {
         if (!ok) throw new JSONException("Invalid permission request");
@@ -70,7 +80,10 @@ final class PermissionSheet {
         Currency(String key, JSONObject scope) throws JSONException {
             String op = text(scope, "op", 32), unit = text(scope, "currency", 128);
             boolean charge = "currency.charge".equals(op);
-            require((charge || "currency.balance.read".equals(op)) && scope.length() == (charge ? 9 : 6));
+            int fields = charge ? 9 : 6;
+            if (charge && scope.has("purpose")) fields++;
+            if (charge && scope.has("rateLimit")) fields += 2;
+            require((charge || "currency.balance.read".equals(op)) && scope.length() == fields);
             require(unit.matches("[a-zA-Z0-9_.:-]+") && key.equals(op + "/" + unit));
             String app = text(scope, "app", 128), world = text(scope, "world", 128);
             for (String value : new String[]{app, world}) require(value.matches("content/raw-blake3-256\\.[a-f0-9]{64}"));
@@ -98,6 +111,16 @@ final class PermissionSheet {
                     permission = "Confirm above " + approval;
                 }
                 permission = "Minor units · " + per + " per charge · " + total + " in total · " + permission;
+                if (scope.has("purpose")) {
+                    String purpose = text(scope, "purpose", 128);
+                    require(purpose.matches("[a-zA-Z0-9_.:-]+"));
+                    permission += " · Only for " + purpose;
+                }
+                if (scope.has("rateLimit")) {
+                    long limit = count(scope, "rateLimit", 9007199254740991L);
+                    long window = count(scope, "rateWindowMs", 9007199254740991L);
+                    permission += " · Charge limit " + limit + " per fixed " + window + " ms window from Unix epoch";
+                }
             } else {
                 per = total = null;
                 permission = "Balance only. Cannot spend.";
@@ -143,8 +166,17 @@ final class PermissionSheet {
         later = group(model.getJSONArray("later"));
         JSONArray requests = model.getJSONArray("requests");
         require(requests.length() > 0 && requests.length() <= 32);
-        for (int i = 0; i < requests.length(); ++i) asks.add(new Ask(requests.getJSONObject(i), now));
+        long earliest = Long.MAX_VALUE;
+        for (int i = 0; i < requests.length(); ++i) {
+            Ask ask = new Ask(requests.getJSONObject(i));
+            asks.add(ask);
+            earliest = Math.min(earliest, ask.expires);
+        }
+        expires = earliest;
+        if (expired(now)) throw new Expired(id);
     }
+
+    boolean expired(long now) { return now >= expires; }
 
     final class Ask {
         final String title, reason, context;
@@ -152,7 +184,7 @@ final class PermissionSheet {
         final Currency currency;
         final long maxUses, expires;
 
-        Ask(JSONObject row, long now) throws JSONException {
+        Ask(JSONObject row) throws JSONException {
             currency = currencies.get(text(row, "key", 160));
             title = currency == null ? label(row) : currency.title;
             reason = text(row, "reason", 512);
@@ -160,7 +192,7 @@ final class PermissionSheet {
             warning = flag(row, "warning");
             maxUses = count(row, "maxUses", 9007199254740991L);
             expires = count(row, "expires", 8640000000000000L);
-            require(expires > now && (currency == null || expires <= currency.expires));
+            require(currency == null || expires <= currency.expires);
         }
 
         JSONObject answer(String action, String limit, String seconds, long now) throws JSONException {

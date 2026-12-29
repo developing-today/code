@@ -47,5 +47,5 @@ export async function fixture(t, route = "reviewed", backing = false, owned) {
     t.after(release.disconnect);
     return { service, release, server, client };
   }
-  return { ...f, runtime, session, policy, receipts, readers, archive, pair, open };
+  return { ...f, runtime, session, accounts, request, policy, receipts, readers, archive, pair, open };
 }

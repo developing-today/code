@@ -225,26 +225,26 @@ fn missing_steps_duplicate_operations_and_criss_cross_bases_refuse_review() -> R
     let repeated = f.seal(&a.parents, a.through.clone(), "Cabc")?;
     let ab = f.seal(&[a.head.clone(), b.head.clone()], None, "ABabc")?;
     let ba = f.seal(&[b.head.clone(), a.head.clone()], None, "BAabc")?;
-    let refuse = |left: &Snapshot, right: &Snapshot| {
-        f.log
-            .verified_divergence(
-                &f.doc,
-                [&left.head, &right.head],
-                f.owner,
-                "private",
-                &graph("e"),
-                |_| true,
-            )
-            .unwrap_err()
-            .to_string()
+    let refuse = |left: &Snapshot, right: &Snapshot| -> Result<String> {
+        match f.log.verified_divergence(
+            &f.doc,
+            [&left.head, &right.head],
+            f.owner,
+            "private",
+            &graph("e"),
+            |_| true,
+        ) {
+            Err(error) => Ok(error.to_string()),
+            Ok(_) => anyhow::bail!("expected verified_divergence to refuse review"),
+        }
     };
-    assert!(refuse(&a, &b).contains("missing signed step history"));
-    assert!(refuse(&a, &repeated).contains("repeated branch operation"));
-    assert!(refuse(&ab, &ba).contains("one closest common checkpoint"));
+    assert!(refuse(&a, &b)?.contains("missing signed step history"));
+    assert!(refuse(&a, &repeated)?.contains("repeated branch operation"));
+    assert!(refuse(&ab, &ba)?.contains("one closest common checkpoint"));
     let raw = f
         .log
         .checkpoint(&f.doc, &"b".repeat(64), &a.parents, None, &pm("raw"))?;
-    assert!(refuse(&a, &raw).contains("no verified note witness"));
+    assert!(refuse(&a, &raw)?.contains("no verified note witness"));
     Ok(())
 }
 
@@ -634,6 +634,12 @@ fn resolved_color_preserves_punctuation_and_both_parents_through_cold_replay() -
             .entry,
         last.entry
     );
+    let lineage = cold.verified_history(&f.doc, f.owner, "private", &build, |_| true)?;
+    assert_eq!(lineage.heads.iter().collect::<Vec<_>>(), [&next.head]);
+    assert_eq!(
+        lineage.revisions[&saved.head].merge,
+        Some((review.receipt.clone(), chain[1].checkpoint()?))
+    );
     let result = cold.verified_merge(&f.doc, &saved.head, &auth, |_| true, replay)?;
     assert_eq!(result, review);
     assert!(
@@ -693,6 +699,11 @@ fn resolved_color_preserves_punctuation_and_both_parents_through_cold_replay() -
     assert!(damaged.document_changelog(&f.doc, "private").is_err());
     assert!(
         damaged
+            .verified_history(&f.doc, f.owner, "private", &build, |_| true)
+            .is_err()
+    );
+    assert!(
+        damaged
             .verified_merge(&f.doc, &saved.head, &auth, |_| true, replay)
             .is_err()
     );
@@ -714,6 +725,11 @@ fn third_head_invalidates_a_review_before_admission() -> Result<()> {
     let review = expected(&f.d.origin);
     let w = NoteWitness::merge(&f.key, &f.d, &parents, &review)?;
     let third = f.seal(&[f.d.origin.clone()], None, "a third edit")?;
+    let lineage = f
+        .log
+        .verified_history(&f.doc, f.owner, "private", &graph("e"), |_| true)?;
+    assert_eq!(lineage.heads.len(), 3);
+    assert!(lineage.heads.contains(&third.head));
     let build = graph("e");
     let auth = MergeAuthority {
         owner: f.owner,
@@ -726,19 +742,18 @@ fn third_head_invalidates_a_review_before_admission() -> Result<()> {
         merged_at: 7,
         expected_head: None,
     };
-    let error = f
-        .log
-        .save_verified_merge(
-            &f.d,
-            &parents,
-            &review.pm,
-            &w,
-            &auth,
-            change,
-            |_| true,
-            |_, _| Ok(review.clone()),
-        )
-        .unwrap_err();
+    let Err(error) = f.log.save_verified_merge(
+        &f.d,
+        &parents,
+        &review.pm,
+        &w,
+        &auth,
+        change,
+        |_| true,
+        |_, _| Ok(review.clone()),
+    ) else {
+        anyhow::bail!("expected save_verified_merge to fail");
+    };
     assert!(error.to_string().contains("parent set changed"));
     assert!(f.log.snapshot(&f.doc, &w.head(), "private").is_err());
     assert!(f.log.latest(&f.doc, "private").is_err());
@@ -772,10 +787,12 @@ fn offline_review(local: &Fixture, peer: &Fixture, parents: &[String; 2]) -> Res
     assert_eq!(left[0].0.author, right[0].0.author);
     assert_ne!(left[0].0.operation, right[0].0.operation);
     // Ordinary live delivery must continue to reject the equivocation.
-    let live = local
+    let Err(live) = local
         .log
         .accept(&session, &right[0].1, |_| true, |_| Ok(()))
-        .unwrap_err();
+    else {
+        anyhow::bail!("expected live accept to reject equivocation");
+    };
     assert!(matches!(
         live.downcast_ref::<DocumentConflict>(),
         Some(DocumentConflict { rebase_at: None })
@@ -1035,6 +1052,7 @@ fn native_document_owner_confirmation() -> Result<()> {
     let session = f.session("disconnected", &f.d.origin);
     let through = f.log.batches(&session, "private")?[0].0.through();
     let account = f.owner;
+    let genesis = f.genesis.clone();
     drop(f);
 
     let run = |editor_pin: &str, grant: &str, input: &str, options: &[&str]| -> Result<_> {
@@ -1099,7 +1117,61 @@ fn native_document_owner_confirmation() -> Result<()> {
         assert!(!output.status.success() && output.stdout.is_empty());
     };
     let key = dir.path().join(id_core::KEY_FILE);
+    let history = |grant: &str| -> Result<std::process::Output> {
+        Ok(Command::new(&binary)
+            .current_dir(dir.path())
+            .args([
+                "graph",
+                "--store",
+                ".",
+                "document-history",
+                &doc,
+                "--note-owner",
+                &owner,
+                "--editor-build",
+                &graph("e"),
+                "--authority",
+                grant,
+            ])
+            .output()?)
+    };
+    let list = || -> Result<Value> {
+        let output = history(&graph("c"))?;
+        ensure!(
+            output.status.success(),
+            "document history failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = std::str::from_utf8(&output.stdout)?;
+        ensure!(
+            !text.contains(" cat") && !text.contains("disconnected"),
+            "unexpected content"
+        );
+        Ok(serde_json::from_str(text)?)
+    };
+    refuse(history(&graph("d"))?);
+    let prior = list()?;
+    let mut sorted = heads.clone();
+    sorted.sort();
+    assert_eq!(prior["heads"], json!(sorted));
+    assert_eq!(
+        prior["revisions"].as_object().context("revisions")?.len(),
+        3
+    );
     let first = accept(&[])?;
+    let receipt = &first["preview"]["result"]["receipt"];
+    let pins = [&projection.base.head, &heads[0], &heads[1]];
+    for (index, pin) in pins.iter().enumerate() {
+        assert_eq!(
+            prior["revisions"][*pin]["object"],
+            receipt["objects"][index]
+        );
+        assert_eq!(
+            prior["revisions"][*pin]["checkpointObject"],
+            receipt["objects"][index]
+        );
+        assert!(prior["revisions"][*pin]["merge"].is_null());
+    }
     let obsolete = first["review"].as_str().context("review")?;
     assert_eq!(first["preview"]["parents"], json!(heads));
     assert_eq!(first["preview"]["base"]["pm"], pm("a brown cat"));
@@ -1148,6 +1220,18 @@ fn native_document_owner_confirmation() -> Result<()> {
     let head = committed["head"].as_str().context("merge head")?;
     refuse(run(&pin, grant, decision, &["--review", review])?);
     std::fs::remove_file(&key)?;
+    let after = list()?;
+    assert_eq!(after["heads"], json!([head]));
+    let merged = &after["revisions"][head];
+    assert_eq!(merged["parents"], json!(heads));
+    assert_eq!(merged["object"], receipt["target"]);
+    assert_ne!(merged["object"], merged["checkpointObject"]);
+    assert_eq!(merged["merge"]["receipt"], *receipt);
+    assert_eq!(merged["merge"]["changelog"]["sequence"], 1);
+    for pin in pins {
+        assert_eq!(prior["revisions"][pin], after["revisions"][pin]);
+    }
+    println!("PASS verified document history, both signed heads and matching Explorer object IDs");
     let replay = accept(&["--verify", head])?;
     assert_eq!(replay["verified"], head);
     assert_eq!(replay["result"], committed["result"]);
@@ -1161,8 +1245,133 @@ fn native_document_owner_confirmation() -> Result<()> {
     let chain = log.document_changelog(&doc, "private")?;
     assert_eq!(chain.len(), 2);
     assert_eq!(chain[1].signed().kind(), ChangeKind::Merge);
+
+    // A second fork from the merged tip can have identical bytes on both
+    // sides. Both notes must still match Explorer's independent revision IDs.
+    let f = Fixture {
+        d: log.descriptor(&doc, "private")?,
+        log,
+        key: SigningKey::from_bytes(&[9; 32]),
+        owner: account,
+        genesis,
+        doc: doc.clone(),
+    };
+    let edit = |name| f.insert(&f.session(name, head), head, 0, 1, "X", "Xa blue cat!");
+    let (left, _) = edit("after-left")?;
+    let (right, _) = edit("after-right")?;
+    let path = f.log.verified_divergence(
+        &doc,
+        [&left.head, &right.head],
+        account,
+        "private",
+        &graph("e"),
+        |batch| batch.authority == graph("c"),
+    )?;
+    assert_eq!(path.base.head, head);
+    drop(f);
+    let mut child = Command::new(&node)
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
+            import {documentFork} from "../../web/dist/graph-fork-fixture.mjs";
+            import {readFileSync} from "node:fs";
+            const fork = documentFork("owner", JSON.parse(readFileSync(0, "utf8")));
+            process.stdout.write(JSON.stringify([fork.base.id, fork.left.id, fork.right.id]));
+        "#,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    serde_json::to_writer(child.stdin.take().context("new fork")?, &path)?;
+    let output = child.wait_with_output()?;
+    ensure!(output.status.success(), "catalog checkpoint projection");
+    let ids: [String; 3] = serde_json::from_slice(&output.stdout)?;
+    let next = list()?;
+    let revisions = &next["revisions"];
+    assert_eq!(revisions[head], *merged);
+    assert_eq!(revisions[head]["checkpointObject"], ids[0]);
+    assert_eq!(revisions[&left.head]["object"], ids[1]);
+    assert_eq!(revisions[&right.head]["object"], ids[2]);
+    assert_ne!(ids[1], ids[2]);
+    assert_eq!(left.snapshot, right.snapshot);
+    println!("PASS merged base and distinct Explorer identities for equal-content children");
     println!(
         "PASS owner-only CLI confirmation, stale review rejection, signed history and cold replay"
+    );
+    Ok(())
+}
+
+#[test]
+fn history_withholds_incomplete_or_unauthorized_branches() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("heads.redb");
+    let (f, heads) = color_fork(&path, false)?;
+    let valid = graph("e");
+    let auth = |batch: &id_store::collab_graph::Batch| batch.authority == graph("c");
+    let lineage = f
+        .log
+        .verified_history(&f.doc, f.owner, "private", &valid, auth)?;
+    assert_eq!(lineage.heads, heads.iter().cloned().collect());
+    assert_eq!(lineage.revisions.len(), 3);
+    assert!(
+        f.log
+            .verified_history(&f.doc, [0; 32], "private", &valid, auth)
+            .is_err()
+    );
+    assert!(
+        f.log
+            .verified_history(&f.doc, f.owner, "private", &graph("d"), auth)
+            .is_err()
+    );
+    assert!(
+        f.log
+            .verified_history(&f.doc, f.owner, "public", &valid, auth)
+            .is_err()
+    );
+    assert!(
+        f.log
+            .verified_history(&f.doc, f.owner, "private", &valid, |_| false)
+            .is_err()
+    );
+    drop(f.log);
+
+    // Both tips remain authentic. Neither may disappear behind a trimmed
+    // mutable index or an omitted witness, even on a cold open.
+    for hide in [true, false] {
+        let db = Database::open(&path)?;
+        let tx = db.begin_write()?;
+        {
+            let mut rows = tx.open_table(RECORDS)?;
+            let key = format!("{}/heads", f.doc);
+            let pins = serde_json::to_vec(if hide { &heads[..1] } else { &heads[..] })?;
+            rows.insert(key.as_str(), pins.as_slice())?;
+            if !hide {
+                let missing = format!("{}/admitted/{}", f.doc, heads[1]);
+                rows.remove(missing.as_str())?
+                    .context("missing admission")?;
+            }
+        }
+        tx.commit()?;
+        drop(db);
+        let cold = DocumentLog::open_existing(&path)?;
+        assert!(
+            cold.verified_history(&f.doc, f.owner, "private", &valid, auth)
+                .is_err()
+        );
+    }
+    let f = Fixture::new(&dir.path().join("unsigned.redb"))?;
+    f.log.checkpoint(
+        &f.doc,
+        &"f".repeat(64),
+        std::slice::from_ref(&f.d.origin),
+        None,
+        &pm("unsigned"),
+    )?;
+    assert!(
+        f.log
+            .verified_history(&f.doc, f.owner, "private", &valid, auth)
+            .is_err()
     );
     Ok(())
 }

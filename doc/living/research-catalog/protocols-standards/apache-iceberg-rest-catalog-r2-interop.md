@@ -37,10 +37,10 @@ A client handshake follows a strict three-phase flow:
 
 Iceberg does not hold table or row locks during write execution. Instead, writers compute and write immutable files in isolation and rely on the REST catalog to execute an atomic Compare-And-Swap (CAS) on the table's current metadata pointer ([Dremio Concurrency Guide](https://www.dremio.com/blog/apache-iceberg-concurrency-commit-conflicts/), [LakeOps Conflict Analysis](https://lakeops.dev/blog/iceberg-commit-conflicts)):
 
-| Isolation Level | Concurrent Appends (Same Partition) | Concurrent Deletes/Overwrites (Same Partition) | Typical Workload Fit |
-| :--- | :--- | :--- | :--- |
-| `serializable` (default) | Rejected if operation reads target partition | Rejected (`409 Conflict`) | Financial/audit rollups, `id` entitlement logs |
-| `snapshot` | Allowed (replayed via retry loop) | Rejected if overlapping files deleted | High-frequency `Fleet` telemetry appends |
+| Isolation Level          | Concurrent Appends (Same Partition)          | Concurrent Deletes/Overwrites (Same Partition) | Typical Workload Fit                           |
+| :----------------------- | :------------------------------------------- | :--------------------------------------------- | :--------------------------------------------- |
+| `serializable` (default) | Rejected if operation reads target partition | Rejected (`409 Conflict`)                      | Financial/audit rollups, `id` entitlement logs |
+| `snapshot`               | Allowed (replayed via retry loop)            | Rejected if overlapping files deleted          | High-frequency `Fleet` telemetry appends       |
 
 Two distinct conflict classes occur in production:
 
@@ -92,16 +92,16 @@ df = pl.scan_iceberg(tbl).filter(pl.col("status") == "ok").collect()
 
 Cloudflare Basin Catalog includes built-in automatic compaction (configurable `64–512 MB` target file sizes) and snapshot expiration per catalog or per table, removing the need to schedule external Spark compaction jobs for small-to-medium tables ([Cloudflare Basin Catalog Docs](https://developers.cloudflare.com/basin-catalog/)).
 
-| Dimension | Cloudflare Basin Catalog (R2) | Apache Polaris (Self-Hosted) | AWS S3 Tables / Glue |
-| :--- | :--- | :--- | :--- |
-| Hosting model | Proprietary managed service (no self-hosted binary) | Open-source Apache project (JVM/Postgres) | Proprietary managed AWS service |
-| Catalog free tier | 1M catalog ops/mo, 10 GB compaction/mo, 1M compacted objects/mo | Infra-only (zero license fee) | Pay-per-request / per-table |
-| Object storage rate | `$0.015/GB-mo` rising to `$0.0185/GB-mo` Jan 1, 2027 (Mar 15, 2027 existing PAYG); `$0` egress | Depends on backing store (R2/S3/MinIO) | S3 Standard + egress fees |
-| Credential vending | Yes (inherits calling API token's R2 permissions) | Yes (STS / fine-grained RBAC) | Yes (IAM / Lake Formation) |
-| Fine-grained RBAC | Not documented (token-level R2/catalog scope) | Per-table / catalog roles & OAuth2 | Lake Formation row/column policies |
-| Auto compaction | Built-in (`64–512 MB` targets) + snapshot expiration | External engine required | Built-in S3 Tables maintenance |
+| Dimension           | Cloudflare Basin Catalog (R2)                                                                  | Apache Polaris (Self-Hosted)              | AWS S3 Tables / Glue               |
+| :------------------ | :--------------------------------------------------------------------------------------------- | :---------------------------------------- | :--------------------------------- |
+| Hosting model       | Proprietary managed service (no self-hosted binary)                                            | Open-source Apache project (JVM/Postgres) | Proprietary managed AWS service    |
+| Catalog free tier   | 1M catalog ops/mo, 10 GB compaction/mo, 1M compacted objects/mo                                | Infra-only (zero license fee)             | Pay-per-request / per-table        |
+| Object storage rate | `$0.015/GB-mo` rising to `$0.0185/GB-mo` Jan 1, 2027 (Mar 15, 2027 existing PAYG); `$0` egress | Depends on backing store (R2/S3/MinIO)    | S3 Standard + egress fees          |
+| Credential vending  | Yes (inherits calling API token's R2 permissions)                                              | Yes (STS / fine-grained RBAC)             | Yes (IAM / Lake Formation)         |
+| Fine-grained RBAC   | Not documented (token-level R2/catalog scope)                                                  | Per-table / catalog roles & OAuth2        | Lake Formation row/column policies |
+| Auto compaction     | Built-in (`64–512 MB` targets) + snapshot expiration                                           | External engine required                  | Built-in S3 Tables maintenance     |
 
-*Pricing source*: [Cloudflare Workers/R2 Pricing](https://developers.cloudflare.com/workers/platform/pricing/) (updated Dec 20, 2026) and [ToolsForData Basin Catalog Summary](https://toolsfordata.com/tools/cloudflare-basin-catalog/).
+_Pricing source_: [Cloudflare Workers/R2 Pricing](https://developers.cloudflare.com/workers/platform/pricing/) (updated Dec 20, 2026) and [ToolsForData Basin Catalog Summary](https://toolsfordata.com/tools/cloudflare-basin-catalog/).
 
 ## Failure Modes & Operational Gotchas
 
@@ -117,11 +117,11 @@ Cloudflare Basin Catalog includes built-in automatic compaction (configurable `6
 
 ## Epistemic Status
 
-| Category | Claims |
-| :--- | :--- |
-| **Verified Facts** | Basin Catalog reached GA in Oct 2026; endpoint format is `catalog.cloudflarestorage.com/<ACCOUNT_ID>/<BUCKET_NAME>`; custom prefix must start with `__r2_data_catalog`; DuckDB `1.5.2+`/`2.0` (`TYPE iceberg`) and Polars `2.2.0+` (`polars[iceberg]`) support Basin Catalog with credential vending; R2 Standard storage rises from `$0.015` to `$0.0185/GB-mo` on Jan 1, 2027 (Mar 15, 2027 for existing PAYG) with zero egress; Iceberg uses optimistic CAS with `serializable` and `snapshot` isolation levels. |
-| **Vendor / Author Claims** | Cloudflare positions Basin Catalog's built-in `64–512 MB` compaction and `1M ops / 10 GB compaction` free tier as sufficient to eliminate external Spark maintenance for typical edge lakehouses; Dremio and LakeOps recommend Merge-on-Read and short write transactions to minimize commit retry exhaustion. |
-| **Speculation / Open Questions** | Whether Cloudflare will add per-table RBAC, OAuth2/OIDC external IdP federation, or Iceberg v3 deletion vectors to Basin Catalog in 2027; exact sustained commits-per-second ceiling on a single Basin Catalog table before `409` retries cascade under bursty Workers Pipelines ingestion. |
+| Category                         | Claims                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| :------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Verified Facts**               | Basin Catalog reached GA in Oct 2026; endpoint format is `catalog.cloudflarestorage.com/<ACCOUNT_ID>/<BUCKET_NAME>`; custom prefix must start with `__r2_data_catalog`; DuckDB `1.5.2+`/`2.0` (`TYPE iceberg`) and Polars `2.2.0+` (`polars[iceberg]`) support Basin Catalog with credential vending; R2 Standard storage rises from `$0.015` to `$0.0185/GB-mo` on Jan 1, 2027 (Mar 15, 2027 for existing PAYG) with zero egress; Iceberg uses optimistic CAS with `serializable` and `snapshot` isolation levels. |
+| **Vendor / Author Claims**       | Cloudflare positions Basin Catalog's built-in `64–512 MB` compaction and `1M ops / 10 GB compaction` free tier as sufficient to eliminate external Spark maintenance for typical edge lakehouses; Dremio and LakeOps recommend Merge-on-Read and short write transactions to minimize commit retry exhaustion.                                                                                                                                                                                                      |
+| **Speculation / Open Questions** | Whether Cloudflare will add per-table RBAC, OAuth2/OIDC external IdP federation, or Iceberg v3 deletion vectors to Basin Catalog in 2027; exact sustained commits-per-second ceiling on a single Basin Catalog table before `409` retries cascade under bursty Workers Pipelines ingestion.                                                                                                                                                                                                                         |
 
 ## Relevance to `id`, `Roc`, `Launchpad`, `Super`, and `Fleet`
 

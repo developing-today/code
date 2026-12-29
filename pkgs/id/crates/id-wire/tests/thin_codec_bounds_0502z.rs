@@ -29,7 +29,10 @@ fn pinned_golden_vectors_decode_and_reencode_identically() {
         let raw = decode_hex_bytes(hex);
         let decoded = decode_thin_frame(&raw).unwrap_or_else(|e| panic!("{name}: {e}"));
         let reencoded = encode_thin_frame(&decoded).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(reencoded, raw, "golden vector round-trip mismatch for {name}");
+        assert_eq!(
+            reencoded, raw,
+            "golden vector round-trip mismatch for {name}"
+        );
     }
 }
 
@@ -44,7 +47,10 @@ fn qos_and_sync_state_wire_discriminants_reject_out_of_range_bytes() {
 
     assert_eq!(ThinSyncState::from_wire(0), Some(ThinSyncState::Live));
     assert_eq!(ThinSyncState::from_wire(1), Some(ThinSyncState::Stale));
-    assert_eq!(ThinSyncState::from_wire(2), Some(ThinSyncState::OfflineAuthored));
+    assert_eq!(
+        ThinSyncState::from_wire(2),
+        Some(ThinSyncState::OfflineAuthored)
+    );
     assert_eq!(ThinSyncState::from_wire(3), None);
 }
 
@@ -132,10 +138,22 @@ fn identifier_hygiene_and_mcu_bounds_reject_malformed_inputs() {
     assert!(!is_forbidden_id_char('a'));
 
     assert!(validate_room_id("room-42_ok").is_ok());
-    assert!(matches!(validate_room_id(""), Err(ThinWireError::Invalid(_))));
-    assert!(matches!(validate_room_id("bad room"), Err(ThinWireError::Invalid(_))));
-    assert!(matches!(validate_room_id("bad\u{202e}room"), Err(ThinWireError::Invalid(_))));
-    assert!(matches!(validate_label("   "), Err(ThinWireError::Invalid(_))));
+    assert!(matches!(
+        validate_room_id(""),
+        Err(ThinWireError::Invalid(_))
+    ));
+    assert!(matches!(
+        validate_room_id("bad room"),
+        Err(ThinWireError::Invalid(_))
+    ));
+    assert!(matches!(
+        validate_room_id("bad\u{202e}room"),
+        Err(ThinWireError::Invalid(_))
+    ));
+    assert!(matches!(
+        validate_label("   "),
+        Err(ThinWireError::Invalid(_))
+    ));
 
     let too_many_presence = ThinMessage::SnapshotJoin {
         room_id: "lobby".to_string(),
@@ -146,13 +164,19 @@ fn identifier_hygiene_and_mcu_bounds_reject_malformed_inputs() {
             .collect(),
         resume_token: vec![1],
     };
-    assert_eq!(too_many_presence.validate(), Err(ThinWireError::PresenceFull));
+    assert_eq!(
+        too_many_presence.validate(),
+        Err(ThinWireError::PresenceFull)
+    );
 
     let long_token = ThinMessage::SubscribeRoom {
         room_id: "lobby".to_string(),
         resume_token: Some(vec![0u8; THIN_MAX_RESUME_TOKEN_BYTES + 1]),
     };
-    assert!(matches!(long_token.validate(), Err(ThinWireError::Invalid(_))));
+    assert!(matches!(
+        long_token.validate(),
+        Err(ThinWireError::Invalid(_))
+    ));
 
     let oversized_strip = ThinMessage::DisplayStrip {
         room_id: "lobby".to_string(),
@@ -185,5 +209,8 @@ fn cursor_and_decoder_reject_non_canonical_varint_truncation_and_trailing_bytes(
     let mut encoded = Vec::new();
     encode_thin_message(&msg, &mut encoded);
     encoded.push(0x99);
-    assert_eq!(decode_thin_message(&encoded), Err(ThinWireError::Trailing(1)));
+    assert_eq!(
+        decode_thin_message(&encoded),
+        Err(ThinWireError::Trailing(1))
+    );
 }

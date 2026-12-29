@@ -368,6 +368,7 @@ pub const fn classify_transport_addr(addr: &TransportAddr) -> ConnectionPathKind
 
 /// One recorded transition between connection paths.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PathTransition {
     /// Previous path classification, or `None` for the initial observation.
     pub from: Option<ConnectionPathKind>,
@@ -385,6 +386,7 @@ pub struct PathTransition {
 
 /// Serializable snapshot of [`PathTelemetryTracker`] state.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PathTelemetrySnapshot {
     /// Currently active path classification, if at least one observation occurred.
     pub current_path: Option<ConnectionPathKind>,
@@ -1073,5 +1075,60 @@ mod tests {
         accepted.close(0u32.into(), b"done");
         client.close().await;
         server.close().await;
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    fn sample_transition() -> PathTransition {
+        PathTransition {
+            from: Some(ConnectionPathKind::EncryptedRelay),
+            to: ConnectionPathKind::LanDirect,
+            at_ms: 1_700_000_000_000,
+            rtt_ms: Some(12),
+            remote_addr: Some("192.168.1.10:4433".to_string()),
+            e2e_encrypted: true,
+        }
+    }
+
+    #[test]
+    fn path_transition_round_trips_and_rejects_unknown_fields() {
+        let transition = sample_transition();
+        let json = serde_json::to_string(&transition).expect("serialize PathTransition");
+        let parsed: PathTransition =
+            serde_json::from_str(&json).expect("deserialize PathTransition");
+        assert_eq!(parsed, transition);
+
+        let mut val = serde_json::to_value(&transition).expect("to_value PathTransition");
+        val.as_object_mut()
+            .expect("object")
+            .insert("unrecognized_field".to_string(), serde_json::json!(true));
+        assert!(serde_json::from_value::<PathTransition>(val).is_err());
+    }
+
+    #[test]
+    fn path_telemetry_snapshot_round_trips_and_rejects_unknown_fields() {
+        let snapshot = PathTelemetrySnapshot {
+            current_path: Some(ConnectionPathKind::LanDirect),
+            last_rtt_ms: Some(12),
+            last_remote_addr: Some("192.168.1.10:4433".to_string()),
+            direct_upgrade_count: 1,
+            relay_fallback_count: 0,
+            e2e_encrypted: true,
+            observed_at_ms: Some(1_700_000_000_000),
+            transitions: vec![sample_transition()],
+        };
+        let json = serde_json::to_string(&snapshot).expect("serialize PathTelemetrySnapshot");
+        let parsed: PathTelemetrySnapshot =
+            serde_json::from_str(&json).expect("deserialize PathTelemetrySnapshot");
+        assert_eq!(parsed, snapshot);
+
+        let mut val = serde_json::to_value(&snapshot).expect("to_value PathTelemetrySnapshot");
+        val.as_object_mut()
+            .expect("object")
+            .insert("unrecognized_field".to_string(), serde_json::json!("extra"));
+        assert!(serde_json::from_value::<PathTelemetrySnapshot>(val).is_err());
     }
 }

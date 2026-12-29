@@ -37,6 +37,8 @@ The shell contract (`contract/shell-contract.v1.json`, version 1, revision 17, f
 | SSH exec       | command `id-world/1` (`crates/id-worlds/src/world_ssh.rs`) | u32 big-endian length prefix                                                               | one SSH channel          | shipped server and client (`id world join --via ssh`) |
 | HTTPS fallback | `POST /id/session/{id}`, `GET /id/session/{id}/stream`     | length-prefixed binary batch up; JSON `{"frames":[…]}` down                                | **none held**            | partial (below); not in the contract's transport list |
 
+> **Status update (`92c41d8f`, 2026-12-28 UTC):** `pkgs/id/contract/shell-contract.v1.json` is now version `1`, revision `30` (`max_frame_bytes: 1048576`) and declares **four** transports: `iroh`, `websocket`, `ssh-exec`, and `https`. Held HTTPS sessions (`POST /id/session/{id}`, `GET /id/session/{id}/stream`, `DELETE /id/session/{id}`) were added to the contract in revision 18 (#18618). The table above preserves the historical revision 17 survey snapshot.
+
 The CLI's world client knows only iroh and SSH (`WorldVia` in `crates/id-cli/src/cli/world.rs`). There is no stdio carrier.
 
 ## The audit, protocol by protocol

@@ -21,10 +21,7 @@ fn idempotency_key_parse_enforces_visible_ascii_and_max_length_bounds()
     assert_eq!(IdempotencyKey::parse(""), Err(KeyError::Empty));
 
     let too_long = "k".repeat(MAX_KEY_LENGTH + 1);
-    assert_eq!(
-        IdempotencyKey::parse(&too_long),
-        Err(KeyError::TooLong)
-    );
+    assert_eq!(IdempotencyKey::parse(&too_long), Err(KeyError::TooLong));
 
     assert_eq!(
         IdempotencyKey::parse("key with space"),

@@ -123,6 +123,7 @@ Never feed interpolated pixels back into authoritative simulation state.
 - **`Controls`**: `State`, `Axis`.
 - **`Frame`**: `Batch`, `Clock`, `Plan`.
 - **`Sequence`**: `State`, `Decision`.
+- **`Interpolate`**: pure interpolation helpers (`playhead`, `phase`, `is_settled`, `blend`, `smoothstep`, `smooth_blend`, `midpoint`, `distance`, `step_toward`, `wrapped`, `wrapped_distance`); no nominal types.
 - **`Seed`**: `State`.
 - **`TickLoop`**: `RunMode`, `StepMode`, `State`.
 - **`FrameBudget`**: `State`; microsecond frame-time pacing tracker with `init` (`Try(State, [InvalidConfig])`), `record_frame`, `is_over_budget`, `headroom_us`, `overrun_us`, and `reset_stats`.
@@ -133,4 +134,9 @@ with the pinned compiler to exercise the public contracts.
 ## Package export boundary and test entry list
 
 - **Exposed package modules (`package.roc`)**: `package [Controls, Frame, Sequence, Interpolate, Seed, TickLoop, FrameBudget] { foundation: "../id-foundation/package.roc" }` (`Seed.roc` imports `foundation.Ascii`; `TickLoop.roc` imports `foundation.JsonString` and `Seed`; all other modules have zero imports).
-- [Consumer tests](tests/package.roc) include `SequenceDeltaConsumer` and `FrameBudgetInterp0110z` for frame budgets and interpolation.
+- [Consumer tests](tests/package.roc) expose `Consumer`, `SequenceDeltaConsumer`, and `FrameBudgetInterp0110z` for frame budgets and interpolation.
+## Schedule & CI Governance
+
+- Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

@@ -35,14 +35,7 @@ impl GraphReadPolicy for StaticPolicy {
     }
 }
 
-fn triple(
-    rec: u8,
-    idx: u32,
-    graph: [u8; 32],
-    s: Vec<u8>,
-    p: Vec<u8>,
-    o: Vec<u8>,
-) -> IndexedTriple {
+fn triple(rec: u8, idx: u32, graph: [u8; 32], s: Vec<u8>, p: Vec<u8>, o: Vec<u8>) -> IndexedTriple {
     IndexedTriple {
         key: AssertionKey {
             record: [rec; 32],

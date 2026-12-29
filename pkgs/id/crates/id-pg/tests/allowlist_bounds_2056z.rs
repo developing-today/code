@@ -86,7 +86,10 @@ fn allowlist_validation_enforces_schema_relation_columns_and_unique_key() {
     let valid = base_allowlist();
     assert!(valid.validate().is_ok());
     assert_eq!(valid.effective_max_limit(), DEFAULT_MAX_LIMIT);
-    assert_eq!(valid.declared_column_names(), vec!["id", "title", "updated_at"]);
+    assert_eq!(
+        valid.declared_column_names(),
+        vec!["id", "title", "updated_at"]
+    );
     assert!(valid.is_declared("title"));
     assert!(!valid.is_declared("secret_col"));
     assert!(valid.is_filterable("title"));

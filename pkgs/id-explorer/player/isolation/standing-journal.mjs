@@ -1,6 +1,8 @@
 // Private host only. The authenticated account service owns the SQLite
 // handle and controls the current head. Local copies are never authority.
-import { launchLedger, withCapability } from "./launch-ledger.mjs";
+import { readEscalation } from "./denial-store.mjs";
+import { currentPermission } from "./escalation-capability.mjs";
+import { launchLedger, walletLifetimeEligible, withCapability } from "./launch-ledger.mjs";
 import { narrower } from "./currency-scope.mjs";
 import { signDecision, verifyDecision } from "./launch.mjs";
 
@@ -43,25 +45,28 @@ async function grantFrom(head, publicKey, ledger, delegate) {
   const { user, publisher, app, id, proof, lastUsed, uses } = head;
   const event = await unpack(publicKey, proof);
   const { buildSha256, admission, declared, selected, once, expires, decision, at, previous } = event;
-  const { limited } = event;
+  const { limited, walletLifetime } = event;
+  if (walletLifetime !== undefined)
+    requireValid(walletLifetime === true && expires === null && walletLifetimeEligible(declared));
   const narrowed = limited !== undefined;
   if (narrowed) requireValid(limited && Object.getPrototypeOf(limited) === Object.prototype &&
     Object.keys(limited).length > 0 && Object.entries(limited).every(([key, value]) =>
       Array.isArray(selected) && selected.includes(key) && (narrower(declared?.bounds?.[key], value) ||
         (positive(value) && positive(declared?.bounds?.[key]?.maxUses) && value < declared.bounds[key].maxUses))));
   const expected = await withCapability({ schema: "id.roc.launch-decision/v1", user, publisher, app, buildSha256,
-    admission, declared, selected, once, expires, ...(narrowed && { limited }), decision, at, previous }, publicKey);
+    admission, declared, selected, once, expires, ...(narrowed && { limited }),
+    ...(walletLifetime && { walletLifetime }), decision, at, previous }, publicKey);
   requireValid(same(event, expected) &&
     hash(buildSha256) && hash(admission) && (previous === null || hash(previous)) &&
-    once === false && positive(at) && positive(expires) && positive(lastUsed) && positive(uses) &&
-    at <= lastUsed && lastUsed < expires && Array.isArray(declared?.eligible) &&
+    once === false && positive(at) && (walletLifetime || positive(expires)) && positive(lastUsed) && positive(uses) &&
+    at <= lastUsed && (walletLifetime || lastUsed < expires) && Array.isArray(declared?.eligible) &&
     Array.isArray(declared.asked) && Array.isArray(selected) && selected.length > 0 &&
     selected.every((key, index) => typeof key === "string" && declared.eligible.includes(key) &&
       declared.asked.includes(key) && (index === 0 || selected[index - 1] < key)) &&
     decision === (!narrowed && selected.length === declared.asked.length ? "grant" : "narrow") &&
     await digest(proof.record) === id);
   const grant = { publisher, app, buildSha256, admission, declared, selected, once, expires, limited,
-    lastUsed, uses, id, proof };
+    lastUsed, uses, id, proof, ...(walletLifetime && { walletLifetime }) };
   if (ledger && expected.capability) {
     grant.capability = expected.capability;
     grant.usage = await ledger.restore(grant, head.usage, delegate);
@@ -137,6 +142,9 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
     requireValid(!run.aborted && current());
     const authorized = id => current() && valid(id);
     function update(next, id, proof, use, evidence) {
+      // Namespace resolution needs its own read transaction. Check it
+      // synchronously here, then the live binding again inside the write.
+      evidence?.authorize();
       storage.transactionSync(() => {
         requireValid(revision + 1 === next && current() && (!use || (!run.aborted && valid(id))));
         evidence?.write();
@@ -173,11 +181,14 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
       async effects(grant, release, attempts, count, durable) {
         const evidence = await ledger.prepare(grant, host.launchDelegate, release, attempts, count);
         const commit = durable ? await prepare(grant.id, "approved", grant, evidence) :
-          () => storage.transactionSync(() => {
-            requireValid(!run.aborted && authorized(grant.id));
-            evidence.write();
-            return true;
-          });
+          () => {
+            evidence.authorize();
+            return storage.transactionSync(() => {
+              requireValid(!run.aborted && authorized(grant.id));
+              evidence.write();
+              return true;
+            });
+          };
         return { commit, usage: evidence.usage };
       },
       async stop(id, reason = "withdrawn") {
@@ -201,7 +212,7 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
       Array.isArray(head.provider) && head.provider.length === 4);
     if (head.status !== "approved" || head.provider[0] !== provider) return null;
     const grant = await grantFrom(head, keys.publicKey, ledger);
-    if (grant.expires <= now() || !valid(head.id)) return null;
+    if ((!grant.walletLifetime && grant.expires <= now()) || !valid(head.id)) return null;
     return { grant, revision, provider: head.provider };
   }
 
@@ -229,7 +240,7 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
     const last = batch.at(-1);
     const next = more ? Object.freeze({}) : null;
     if (more) cursors.set(next, { publisher: last.publisher, app: last.app });
-    return { grants: grants.filter(grant => valid(grant.id) && grant.expires > now()), next };
+    return { grants: grants.filter(grant => valid(grant.id) && (grant.walletLifetime || grant.expires > now())), next };
   }
 
   async function withdrawSaved(publisher, app, id, now) {
@@ -262,7 +273,20 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
       event.user === user && event.declared?.recipient);
     ledger.retain(copy);
   }
-  const journal = Object.freeze({ watch, open, saved, withdrawSaved, retain });
+  async function recordPermission(item, delegate, use, live) {
+    requireValid(valid(null) && live());
+    const { event, key, item: verified } = await readEscalation(item, keys.publicKey);
+    const { grant, admission, session, at, ordinal } = use;
+    const current = () => valid(null) && live() && currentPermission(event, delegate, delegate.binding.key);
+    requireValid(event.actor === user && verified.id === grant.id && key === use.key &&
+      event.admission === admission && event.delegation && same(event.delegation.ceiling, use.ceiling) &&
+      same(event.scope, grant.scope) && grant.lifetime === event.grant.lifetime &&
+      (event.grant.session === null || event.grant.session === session) &&
+      grant.maxUses <= event.grant.maxUses && positive(ordinal) && ordinal <= grant.maxUses &&
+      positive(at) && event.at <= at && at < grant.expires && grant.expires <= event.grant.expires && current());
+    await ledger.permission(verified, delegate, { session, at, ordinal, admission, key }, current);
+  }
+  const journal = Object.freeze({ watch, open, saved, withdrawSaved, retain, recordPermission });
   journals.set(journal, { user, key: keys.publicKey });
   return journal;
 }

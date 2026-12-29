@@ -29,8 +29,12 @@ fn arb_claim() -> impl Strategy<Value = ReceiptClaim> {
     prop_oneof![
         Just(ReceiptClaim::Accepted),
         any::<u64>().prop_map(|until| ReceiptClaim::RetainedUntil { until }),
-        (any::<[u8; 32]>(), any::<[u8; 32]>())
-            .prop_map(|(challenge, response)| ReceiptClaim::VerifiedPresent { challenge, response }),
+        (any::<[u8; 32]>(), any::<[u8; 32]>()).prop_map(|(challenge, response)| {
+            ReceiptClaim::VerifiedPresent {
+                challenge,
+                response,
+            }
+        }),
     ]
 }
 

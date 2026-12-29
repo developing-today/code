@@ -5,10 +5,17 @@ import { bundled } from "./bundled.mjs";
 import packagedApps from "./packaged.json" with { type: "json" };
 import runSupport from "./run-support.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
-import { POOL_EXCLUDED_IDS, isPoolExcluded } from "./pool-id.mjs";
+import { POOL_EXCLUDED_IDS, isPoolExcluded as isBasePoolExcluded } from "./pool-id.mjs";
 import { publicReplayCounts } from "./runs.mjs";
 import { GENRE_CATALOG } from "../store/publish.mjs";
 import { checkSpdxPolicy, defaultRegistry } from "../platforms/system-registry.mjs";
+import {
+  buildPublishProvenanceGraph,
+  compileSource,
+  encodeBase64,
+  persistSourceCompileGraph,
+} from "./source-compile.mjs";
+import { isPoolExcludedScope, listBoardSpecs } from "./board-specs.mjs";
 
 export { GENRE_CATALOG };
 const GENRE_CATALOG_SET = new Set(GENRE_CATALOG);
@@ -63,6 +70,7 @@ export function normalizeRegistrationGenres(primaryGenre, genres) {
 
 const FALLBACK_GENRES_BY_ID = new Map([
   ["flight", ["simulation", "sandbox"]],
+  ["warehouse-sim", ["simulation", "sandbox"]],
   ["crew-calls", ["social", "productivity"]],
   ["signal-loom", ["puzzle", "logic"]],
   ["table-workshop", ["productivity", "utility"]],
@@ -237,6 +245,7 @@ function categoryFallbackGenre(item) {
 
 const WEB_SEED_TAXONOMY = new Map([
   ["flight", { category: "simulation", topics: ["simulations", "science"], hosts: ["canvas-screen"], tags: ["simulation", "sandbox", "flocking", "replay"] }],
+  ["warehouse-sim", { category: "simulation", topics: ["simulations", "dev"], hosts: ["canvas-screen"], tags: ["simulation", "sandbox", "warehouse", "flocking"] }],
   ["crew-calls", { category: "social", topics: ["communication", "time"], hosts: ["html"], tags: ["social", "scheduling", "calendar", "time-zones"] }],
   ["signal-loom", { category: "game", topics: ["puzzles"], hosts: ["html"], tags: ["puzzle", "logic", "daily", "game"] }],
   ["table-workshop", { category: "tool", topics: ["productivity", "dev"], hosts: ["html"], tags: ["csv", "spreadsheet", "export", "offline-first"] }],
@@ -321,6 +330,7 @@ const seeds = [
   ["table-workshop", "Table Workshop", "Open a CSV or TSV, find rows, choose columns and remove duplicates. Export a clean CSV or JSON on this device.", "/try/tables/", "People working with spreadsheets", [], "/try/tables.download"],
   ["peers", "Compare Copies", "Compare two ID exports, send just the missing changes or save a combined copy.", "/try/peers/", "ID workspace owners", [], null],
   ["graph", "Connections", "Link files, annotate relationships and share a graph pack with or without source data.", "/try/graph/", "People organizing research and notes", [], null],
+  ["warehouse-sim", "Warehouse Placement Simulator", "Watch warehouse cabinets land one per tick with flock centers, dynamic edge curves, split groups, and shuffle cycles.", "/try/warehouse-sim/", "Warehouse curators and simulation fans", ["Canvas"], null],
   ["web-wasm", "Roc Web Platform", "Download the JavaScript host for WebWasmApp modules. See it in action with the Everyday apps.", "/try/", "Roc developers", ["WebAssembly"], "/try/runtime.mjs"],
 ].map(([id,title,description,launch,audience,required,asset], i) => {
   const pkgMeta = PACKAGED_SEED_META.get(id);
@@ -511,7 +521,7 @@ const KNOWN_PLATFORMS = new Set([
 ]);
 const APP_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const PACKAGED_BY_ID = new Map(packagedApps.map(app => [app.id, app]));
-const WEB_APP_IDS = new Set([...courses.map(([id])=>id), "super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
+const WEB_APP_IDS = new Set([...courses.map(([id])=>id), "super", "garden", "flight", "warehouse-sim", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
 const SERVICE_IDS = new Set(["atlas-notes", "meeting-planner"]);
 const LINE_MODE_FALSE_IDS = new Set(runSupport.lineModeOff);
 
@@ -663,8 +673,12 @@ function isSafeWebPath(raw) {
   return raw.split("/").slice(1).every(seg => seg.length > 0 && seg !== "." && seg !== "..");
 }
 
+function isPoolValueExcluded(value, opts = { failClosedPercent: true }) {
+  return isBasePoolExcluded(value, opts) || isPoolExcludedScope(value, opts);
+}
+
 export function isLeaderboardExcluded(appId) {
-  return isPoolExcluded(appId);
+  return isPoolValueExcluded(appId);
 }
 
 export function isWorldOnlyManifest(raw) {
@@ -951,7 +965,10 @@ export function discoverApp(rawEntry) {
   const entry = hydrateCartridgeListing(rawEntry);
   const resolved = resolveKnownEntryDefaults(entry);
   const { id, kind, programKind } = resolved;
-  const excluded = isLeaderboardExcluded(entry.id) || isPoolExcluded(entry.name, { failClosedPercent: false });
+  const excluded =
+    isLeaderboardExcluded(entry.id) ||
+    isLeaderboardExcluded(entry.cartridgeSlug) ||
+    isPoolValueExcluded(entry.name, { failClosedPercent: false });
   const isFixture = kind === "fixture" || programKind === "fixture" || kind === "fixture-subset" || programKind === "fixture-subset";
   const isCartridgeMachine = kind === "cartridge-machine" || programKind === "cartridge-machine";
   const isCartridge = kind === "cartridge" || programKind === "cartridge";
@@ -988,21 +1005,47 @@ export function discoverApp(rawEntry) {
       : isDriftline ? true
       : HAS_PAUSE_NEXT_TICK_IDS.has(id)
   );
+  const sysDesc = isCartridge && typeof entry.systemId === "string" && entry.systemId
+    ? defaultRegistry.get(entry.systemId)
+    : null;
+  const cartridgeLeaderboardEligible = Boolean(
+    isCartridge &&
+    !excluded &&
+    (sysDesc || entry.hasRamWatch === true || entry.hasReplaySupport === true || entry.hasHostAbi === true)
+  );
   const hasSnapshotRestore = entry.hasSnapshotRestore ?? (
-    excluded || isFixture || isCartridgeMachine || isCartridge || isPlatform || isLocalService || isWebApp
-      ? false
-      : (isDriftline || hasKnownRocMeta || programKind.startsWith("roc-"))
+    cartridgeLeaderboardEligible
+      ? true
+      : excluded || isFixture || isCartridgeMachine || isCartridge || isPlatform || isLocalService || isWebApp
+        ? false
+        : (isDriftline || hasKnownRocMeta || programKind.startsWith("roc-"))
   );
 
   const hosts = hostCompatibility({ ...entry, ...resolved });
   const excludedReason = excluded ? "pool_has_no_score" :
     isCartridgeMachine ? "cartridge_machine" :
-    isCartridge ? "cartridge" :
+    isCartridge ? (cartridgeLeaderboardEligible ? null : "unsupported_cartridge_system") :
     isFixture ? (entry.excludedReason ?? (kind === "fixture-subset" ? "fixture_subset" : "fixture")) :
     isPlatform ? "platform" :
     isLocalService ? "local_service" :
     !hasAppResult ? "no_app_result" : null;
-  const leaderboardEligible = !excluded && !isFixture && !isCartridgeMachine && !isCartridge && !isPlatform && !isLocalService && !isWebApp && hasAppResult;
+  const leaderboardEligible = !excluded && (
+    cartridgeLeaderboardEligible ||
+    (!isFixture && !isCartridgeMachine && !isCartridge && !isPlatform && !isLocalService && !isWebApp && hasAppResult)
+  );
+  const selfReportedLookup = !excluded;
+  const verificationTiers = excluded
+    ? []
+    : isCartridge
+      ? (cartridgeLeaderboardEligible
+          ? ["verified_replay", "verified_ram_watch", "verified_host_abi", "self_reported"]
+          : ["self_reported"])
+      : leaderboardEligible
+        ? ["verified_roc", "self_reported"]
+        : ["self_reported"];
+  const boards = excluded
+    ? []
+    : listBoardSpecs(id, { systemId: entry.systemId ?? null }).map((b) => b.boardId);
   const pkgMeta = typeof id === "string" ? PACKAGED_BY_ID.get(id) : undefined;
   const idFallback = typeof id === "string" ? FALLBACK_GENRES_BY_ID.get(id) : undefined;
   const rawEntryGenres = Array.isArray(entry.genres) ? entry.genres.filter(isValidGenreSlug) : [];
@@ -1082,7 +1125,11 @@ export function discoverApp(rawEntry) {
       excluded,
       eligible: leaderboardEligible,
       reason: excludedReason,
+      selfReportedLookup,
+      defaultFilter: "verified_tier",
       provenance: ["audited", "verified", "self_reported", "offline"],
+      verificationTiers,
+      boards,
     },
     evidenceBasis: "manifest-declaration",
     hosts,
@@ -1329,10 +1376,13 @@ export function manifest(m) {
   check(Array.isArray(pages) && pages.length <= 5,"Up to five pages");
   const name = text(m.name,128,"name",true).normalize("NFC");
   if (
-    (isLeaderboardExcluded(m.id) || isPoolExcluded(name, { failClosedPercent: false })) &&
+    (isLeaderboardExcluded(m.id) ||
+      isLeaderboardExcluded(m.cartridgeSlug) ||
+      isPoolValueExcluded(name, { failClosedPercent: false })) &&
     (m.leaderboardSupport?.eligible === true ||
       m.leaderboardSupport?.supported === true ||
-      m.leaderboardSupport?.excluded === false)
+      m.leaderboardSupport?.excluded === false ||
+      m.leaderboardSupport?.selfReportedLookup === true)
   ) {
     check(false, "Pool tables have no ranked leaderboard.");
   }
@@ -1394,6 +1444,12 @@ export function manifest(m) {
     };
   } else {
     launchUrl = url(m.launch, "launch");
+    const rawSpdx = text(m.spdx ?? "", 128, "spdx").trim();
+    if (rawSpdx) {
+      const spdxCheck = checkSpdxPolicy(rawSpdx);
+      check(spdxCheck.ok, spdxCheck.ok ? "" : spdxCheck.reason);
+      cartridgeMeta = { spdx: rawSpdx };
+    }
   }
   return {
     namespace:text(m.namespace,66,"namespace",true), name,
@@ -1430,9 +1486,9 @@ async function parse(request, actor) {
   check(typeof c?.op === "string","Invalid command");
   check(!actor.guest || c.op === "download" || c.op === "open", "Sign in to change the catalog.", 403);
   if (c.op !== "publish" && c.op !== "prepare") return c;
-  const filename = text(c.filename,180,"filename",true);
-  check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
   if (c.op === "prepare") {
+    const filename = text(c.filename,180,"filename",true);
+    check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
     const listing = manifest(c.listing);
     if (listing.kind === "cartridge") {
       check(
@@ -1442,6 +1498,21 @@ async function parse(request, actor) {
     }
     return { op:c.op, listing, filename, size:c.size, sha256:c.sha256 };
   }
+  const hasSourceFiles = Array.isArray(c.sourceFiles) && c.sourceFiles.length > 0;
+  const hasProvenance = Boolean(
+    hasSourceFiles ||
+    (Array.isArray(c.licenseFiles) && c.licenseFiles.length > 0) ||
+    (Array.isArray(c.previousLicenseFiles) && c.previousLicenseFiles.length > 0) ||
+    (typeof c.spdx === "string" && c.spdx.trim()) ||
+    (Array.isArray(c.spdxIds) && c.spdxIds.length > 0) ||
+    c.repo || c.githubRepo || c.dtRepo || c.commit,
+  );
+  if (typeof c.base64 !== "string" && hasSourceFiles) {
+    // Defer source compilation until after checkTokenScope(actor, command.op) in storeResponse.
+    return { op: c.op, needsSourceCompile: true, rawPublish: c };
+  }
+  const filename = text(c.filename,180,"filename",true);
+  check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
   let raw;
   try { if (typeof c.base64 === "string") raw = atob(c.base64); } catch {}
   check(raw?.length && raw.length <= 1048576,"Choose a file up to 1 MiB");
@@ -1451,7 +1522,23 @@ async function parse(request, actor) {
   if (listing.kind === "cartridge") {
     check(sha256 === listing.cartridgeSha256, "cartridgeSha256 does not match uploaded bytes");
   }
-  return {op:c.op, listing, filename, bytes, sha256};
+  const parsed = { op: c.op, listing, filename, bytes, sha256 };
+  if (hasProvenance) {
+    parsed.provenance = {
+      compiled: null,
+      sourceFiles: hasSourceFiles ? c.sourceFiles : null,
+      sourceEntry: c.sourceEntry ?? c.entry ?? null,
+      licenseFiles: c.licenseFiles ?? [],
+      previousLicenseFiles: c.previousLicenseFiles ?? [],
+      spdx: c.spdx ?? listing.spdx ?? null,
+      spdxIds: c.spdxIds ?? [],
+      repo: c.repo ?? null,
+      githubRepo: c.githubRepo ?? null,
+      dtRepo: c.dtRepo ?? null,
+      commit: c.commit ?? null,
+    };
+  }
+  return parsed;
 }
 
 function checkTokenScope(actor, op) {
@@ -1459,7 +1546,7 @@ function checkTokenScope(actor, op) {
   const scopes = actor.scopes ?? [];
   const required = op === "GET" || op === "releases" || op === "download"
     ? "read"
-    : op === "PUT" || op === "prepare" || op === "publish"
+    : op === "PUT" || op === "prepare" || op === "publish" || op === "compile_source"
       ? "publish"
       : op === "rollback"
         ? "rollback"
@@ -1584,6 +1671,24 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
           maxPackageBytes: bucket ? MAX_PACKAGE : 1048576,
         }, { headers });
       }
+      if (reqUrl.searchParams.get("placements") === "1") {
+        const includeOverlay = reqUrl.searchParams.get("overlay") === "1";
+        return Response.json(catalog.listPlacements({ includeOverlay }), { headers });
+      }
+      if (reqUrl.searchParams.has("cabinet_history") || reqUrl.searchParams.has("cabinetHistory")) {
+        const id = reqUrl.searchParams.get("cabinet_history") ?? reqUrl.searchParams.get("cabinetHistory") ?? "";
+        check(id.length > 0 && id.length <= 256, "Invalid listing ID.");
+        const limitRaw = reqUrl.searchParams.get("limit");
+        let limit = 200;
+        if (limitRaw !== null) {
+          check(/^[1-9][0-9]{0,2}$/.test(limitRaw), "Invalid history limit.");
+          limit = Number(limitRaw);
+        }
+        return Response.json(catalog.cabinetHistory(id, { limit }), { headers });
+      }
+      if (reqUrl.searchParams.get("arcade_layout") === "1") {
+        return Response.json(catalog.getArcadeLayout(), { headers });
+      }
       const maxPackageBytes = bucket ? MAX_PACKAGE : 1048576;
       // Only the unfiltered public landing can reuse its visible projection.
       let body = catalog.responseBody(actor, maxPackageBytes, nowFn());
@@ -1596,10 +1701,75 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
         headers:{...headers, "content-type":"application/json"},
       });
     }
-    const command = await parse(request, actor);
+    let command = await parse(request, actor);
     checkTokenScope(actor, command.op);
     if (command.op === "publisher_grants") {
-      return Response.json(catalog.publisherGrants(actor,command.cursor), { headers });
+      return Response.json(catalog.publisherGrants(actor, command.cursor), { headers });
+    }
+    if (command.op === "publish" && command.needsSourceCompile) {
+      const c = command.rawPublish;
+      const targetKind = c.listing?.kind === "cartridge" ? "cartridge" : (c.targetKind || "roc");
+      const compiledResult = await compileSource({
+        targetKind,
+        systemId: c.listing?.systemId ?? c.systemId,
+        profile: c.profile,
+        files: c.sourceFiles,
+        entry: c.sourceEntry ?? c.entry,
+        spdx: c.spdx ?? c.listing?.spdx,
+        spdxIds: c.spdxIds,
+        licenseFiles: c.licenseFiles,
+        previousLicenseFiles: c.previousLicenseFiles,
+        repo: c.repo,
+        githubRepo: c.githubRepo,
+        dtRepo: c.dtRepo,
+        commit: c.commit,
+        buildProof: c.buildProof,
+        service: options?.compileService ?? null,
+        options: c.compileOptions,
+      });
+      check(
+        compiledResult.ok && compiledResult.artifactBytes instanceof Uint8Array &&
+        compiledResult.artifactBytes.byteLength > 0 && compiledResult.artifactBytes.byteLength <= 1048576,
+        compiledResult.status === "isolated-build-required"
+          ? "Source compilation requires a signed isolated build proof"
+          : "Source compilation did not produce a valid release up to 1 MiB",
+      );
+      const rawName = (typeof c.filename === "string" && c.filename.trim())
+        ? c.filename
+        : (compiledResult.artifactFilename || "release.bin");
+      const filename = text(rawName, 180, "filename", true);
+      check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
+      const u8 = compiledResult.artifactBytes;
+      const bytes = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+      const sha256 = compiledResult.artifactSha256;
+      const rawListing = c.listing && typeof c.listing === "object" ? { ...c.listing } : c.listing;
+      if (rawListing && rawListing.kind === "cartridge" && !rawListing.cartridgeSha256) {
+        rawListing.cartridgeSha256 = sha256;
+      }
+      const listing = manifest(rawListing);
+      if (listing.kind === "cartridge") {
+        check(sha256 === listing.cartridgeSha256, "cartridgeSha256 does not match uploaded bytes");
+      }
+      command = {
+        op: c.op,
+        listing,
+        filename,
+        bytes,
+        sha256,
+        provenance: {
+          compiled: compiledResult,
+          sourceFiles: c.sourceFiles,
+          sourceEntry: c.sourceEntry ?? c.entry ?? null,
+          licenseFiles: c.licenseFiles ?? [],
+          previousLicenseFiles: c.previousLicenseFiles ?? [],
+          spdx: c.spdx ?? listing.spdx ?? null,
+          spdxIds: c.spdxIds ?? [],
+          repo: c.repo ?? null,
+          githubRepo: c.githubRepo ?? null,
+          dtRepo: c.dtRepo ?? null,
+          commit: c.commit ?? null,
+        },
+      };
     }
     if (command.op === "allowance" || command.op === "set_allowance") {
       const result = storage.transactionSync(() => catalog.publicationAllowance(actor, command));
@@ -1663,14 +1833,111 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
     if (command.op === "token_revoke") {
       return Response.json(storage.transactionSync(()=>catalog.revokeToken(actor, command.prefix)), {headers});
     }
+    if (command.op === "compile_source") {
+      const compiled = await compileSource({
+        targetKind: command.targetKind,
+        systemId: command.systemId,
+        profile: command.profile,
+        files: command.files,
+        entry: command.entry,
+        spdx: command.spdx,
+        spdxIds: command.spdxIds,
+        licenseFiles: command.licenseFiles,
+        previousLicenseFiles: command.previousLicenseFiles,
+        repo: command.repo,
+        githubRepo: command.githubRepo,
+        dtRepo: command.dtRepo,
+        commit: command.commit,
+        buildProof: command.buildProof,
+        service: options?.compileService ?? null,
+        appId: command.appId,
+        options: command.options,
+      });
+      const persisted = await persistSourceCompileGraph(
+        options?.graph ?? null,
+        options?.graphBlobs ?? null,
+        compiled,
+        { actor: actor.id, createPackRoot: true },
+      );
+      return Response.json({
+        ok: compiled.ok,
+        status: compiled.status,
+        compilerMode: compiled.compilerMode,
+        targetKind: compiled.targetKind,
+        ...(compiled.systemId ? { systemId: compiled.systemId } : {}),
+        ...(compiled.profile ? { profile: compiled.profile } : {}),
+        ...(compiled.artifactSha256 ? {
+          artifactSha256: compiled.artifactSha256,
+          artifactBase64: compiled.artifactBase64,
+          artifactFilename: compiled.artifactFilename,
+          artifactSize: compiled.artifactSize,
+        } : {}),
+        ...(compiled.buildPlan ? { buildPlan: compiled.buildPlan } : {}),
+        ...(compiled.graphPack instanceof Uint8Array ? { graphPack: encodeBase64(compiled.graphPack) } : {}),
+        graphIds: compiled.graphIds,
+        graphPersisted: Boolean(persisted?.persisted),
+        ...(persisted?.persisted ? {
+          graphStats: {
+            root: persisted.root ?? null,
+            objectCount: persisted.objectCount ?? compiled.graphObjects.size,
+            uniqueBlobs: persisted.uniqueBlobs ?? compiled.graphBlobs.size,
+            dedupedBlobs: persisted.dedupedBlobs ?? 0,
+          },
+        } : {}),
+      }, { headers });
+    }
+    let publishGraphResult = null;
+    if (command.op === "publish" && command.provenance) {
+      const prov = command.provenance;
+      publishGraphResult = prov.compiled ?? buildPublishProvenanceGraph({
+        artifactBytes: new Uint8Array(command.bytes),
+        artifactLabel: command.filename || "id.artifact/v1",
+        sourceFiles: prov.sourceFiles,
+        sourceEntry: prov.sourceEntry,
+        targetKind: command.listing?.kind === "cartridge" ? "cartridge" : "roc",
+        systemId: command.listing?.systemId ?? null,
+        spdx: prov.spdx,
+        spdxIds: prov.spdxIds,
+        licenseFiles: prov.licenseFiles,
+        previousLicenseFiles: prov.previousLicenseFiles,
+        repo: prov.repo,
+        githubRepo: prov.githubRepo,
+        dtRepo: prov.dtRepo,
+        commit: prov.commit,
+        upstreamUrl: command.listing?.upstreamUrl ?? null,
+        upstreamRevision: command.listing?.upstreamRevision ?? null,
+      });
+    }
     if (command.op === "publish" && bucket) await scheduleSweep(storage);
     const result = storage.transactionSync(()=>catalog.write(actor,command));
     if (command.op === "publish") await collectRetired(catalog, bucket);
+    let provenanceOut = null;
+    if (command.op === "publish" && publishGraphResult) {
+      const persisted = await persistSourceCompileGraph(
+        options?.graph ?? null,
+        options?.graphBlobs ?? null,
+        publishGraphResult,
+        { actor: actor.id, createPackRoot: true },
+      );
+      provenanceOut = {
+        graphIds: publishGraphResult.graphIds,
+        graphPersisted: Boolean(persisted?.persisted),
+        ...(persisted?.root ? { graphPackRoot: persisted.root } : {}),
+      };
+    }
     if (command.op === "publish" && command.listing?.kind === "cartridge" && result?.id) {
       const hydrated = hydrateCartridgeListing({ ...command.listing, id: result.id });
-      return Response.json({ ...result, launch: hydrated.launch }, { headers });
+      return Response.json(
+        provenanceOut
+          ? { ...result, launch: hydrated.launch, provenance: provenanceOut }
+          : { ...result, launch: hydrated.launch },
+        { headers },
+      );
     }
-    return Response.json(result,{headers});
+    return Response.json(
+      provenanceOut ? { ...result, provenance: provenanceOut } : result,
+      { headers },
+    );
   } catch(error) {
     const status = error.status || 500;
     if (status >= 500) console.error("Launchpad request failed",error.message);
@@ -2000,6 +2267,20 @@ export async function semanticSearchResponse(request, env, options = {}) {
   }
 }
 
+// Select one trusted server transport before sending anything. Never retry
+// a bound request (including its credential and query) over the network.
+function atlasDoorTransport(env, options) {
+  const service = env?.PM_SEARCH_DOOR_SVC;
+  if (service !== undefined) {
+    if (typeof service?.fetch !== "function") return null;
+    return (init) => service.fetch("https://pm-search-door.internal/search", init);
+  }
+  const base = isValidHttpsDoorUrl(env?.ATLAS_DOOR_URL);
+  if (!base) return null;
+  const fetchFn = typeof options.fetch === "function" ? options.fetch : globalThis.fetch;
+  return (init) => fetchFn(`${base}/search`, init);
+}
+
 /**
  * GET / POST /try/store/api/atlas
  * Same-origin proxy to pm-search door (/search) using Launchpad scope (#30921).
@@ -2016,6 +2297,7 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     return Response.json({ results: [], error: "Method not allowed" }, { status: 405, headers: privateHeaders });
   }
 
+  const native = request.method === "POST" && request.headers.get("accept") === "application/vnd.launchpad.atlas+json";
   const reqUrl = new URL(request.url);
   if (request.method === "POST") {
     const originHeader = request.headers.get("origin");
@@ -2043,9 +2325,9 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     return Response.json({ results: [], authenticated: false }, { status: 401, headers: privateHeaders });
   }
 
-  const doorBase = isValidHttpsDoorUrl(env?.ATLAS_DOOR_URL);
+  const requestDoor = atlasDoorTransport(env, options);
   const doorToken = isValidSecretToken(env?.ATLAS_DOOR_TOKEN) ? env.ATLAS_DOOR_TOKEN.trim() : null;
-  if (!doorBase || !doorToken) {
+  if (!requestDoor || !doorToken) {
     return Response.json({ results: [], unavailable: true }, { status: 503, headers: privateHeaders });
   }
 
@@ -2074,6 +2356,11 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     if (!isPlainObject(parsedBody)) {
       return Response.json({ results: [], error: "Expected JSON object" }, { status: 400, headers: privateHeaders });
     }
+    // The native viewer expects this actor. Never forward a stale query on
+    // behalf of a new account. The session alone sets the upstream scope.
+    if (native && parsedBody.launchpad_user !== launchpadUser) {
+      return Response.json({ results: [], error: "account_changed" }, { status: 409, headers: privateHeaders });
+    }
     if (parsedBody.q !== undefined && parsedBody.q !== null && typeof parsedBody.q !== "string") {
       return Response.json({ results: [], error: "Expected string query" }, { status: 400, headers: privateHeaders });
     }
@@ -2085,18 +2372,22 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
   }
 
   if (!query) {
+    if (native) {
+      return Response.json({ results: [], error: "Expected non-empty query" }, { status: 400, headers: privateHeaders });
+    }
     return Response.json({ results: [], source: "atlas-live" }, { status: 200, headers: privateHeaders });
   }
 
-  const fetchFn = typeof options.fetch === "function" ? options.fetch : globalThis.fetch;
   const timeoutMs = clampInt(options.timeoutMs, ATLAS_DEFAULT_TIMEOUT_MS, 50, 30000);
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => { try { controller.abort(); } catch {} }, timeoutMs) : null;
 
   try {
-    const upstream = await fetchFn(`${doorBase}/search`, {
+    const upstream = await requestDoor({
       method: "POST",
-      redirect: "error",
+      // The deployed Worker compatibility date rejects the "error" mode.
+      // Return redirects to the non-OK refusal below, never to another host.
+      redirect: "manual",
       signal: controller?.signal,
       headers: {
         authorization: `Bearer ${doorToken}`,
@@ -2138,7 +2429,22 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
       return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
     }
 
+    if (native && !Array.isArray(atlasGroup.results)) {
+      return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
+    }
     const rawRows = Array.isArray(atlasGroup.results) ? atlasGroup.results : [];
+    // Internal namespace ranking needs exact discovery hints. The PM door
+    // maps session_id to title. Its display truncation and fallback text
+    // cannot identify a session. No client field selects this projection.
+    if (native && options.sessionHints === true) {
+      if (body.query !== query || groups.filter(g => g?.source === "atlas-live").length !== 1 ||
+          rawRows.length > perSource) {
+        return Response.json({ unavailable: true }, { status: 502, headers: privateHeaders });
+      }
+      const sessions = rawRows.flatMap(row =>
+        typeof row?.title === "string" && /^[a-zA-Z0-9._:/-]{1,200}$/.test(row.title) ? [row.title] : []);
+      return Response.json({ sessions: [...new Set(sessions)] }, { headers: privateHeaders });
+    }
     const results = [];
     for (const row of rawRows) {
       if (!isPlainObject(row)) continue;
@@ -2166,6 +2472,14 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
       if (results.length >= perSource) break;
     }
 
+    if (native) {
+      // Preserve the verified upstream echo and only the sanitized Atlas
+      // results. Other clients continue to receive the flat Store response.
+      return Response.json({
+        launchpadUser: body.launchpadUser,
+        groups: [{ source: atlasGroup.source, status: atlasGroup.status, results }],
+      }, { headers: privateHeaders });
+    }
     return Response.json({ results, source: "atlas-live" }, { status: 200, headers: privateHeaders });
   } catch {
     return Response.json({ results: [], unavailable: true }, { status: 503, headers: privateHeaders });

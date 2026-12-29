@@ -5,17 +5,27 @@ const workerCounters = ["moduleBytes", "inputBytes", "outputBytes", "memoryBytes
   "bandwidthBytes", "effects", "fuel", "pulls", "retries", "verifiedChunks", "dataBytes", "metadataBytes"];
 const transferCounters = ["requests", "transferredBytes", "dependencyReads", "dependencyBytes",
   "bootPackReads", "bootPackBytes", "syncs", "syncBytes", "cacheHits", "cacheBytes"];
-const durations = ["fetch", "verification", "init"];
+const durations = ["fetch", "verification", "init", "boot", "packVerification"];
 const workerTimings = ["verificationMs", "instantiateMs", "initMs", "firstViewMs", "actionsMs"];
 const demoPasses = ["run", "reload", "replay"];
-const outcomes = new Set([
-  "complete", "budget", "admission", "provenance", "review", "library", "privileges",
-  "capability", "revoked", "disconnected", "input", "replay", "time", "cancelled", "worker", "size",
-  "profile", "invalid_wasm", "imports", "abi", "start", "instrumentation", "artifact",
-  "memory", "fuel", "inputBytes", "outputBytes", "bandwidthBytes", "outputBounds",
-  "effects", "wants", "unavailable", "bad_range", "result_too_large", "bad_content", "guest",
-  "maxOpen", "inFlightBytes",
-]);
+// The collector and the private dashboard share this closed vocabulary.
+// Never promote an arbitrary worker, transport or permission error to a label.
+export const runOutcomeLabels = Object.freeze({
+  complete: "Completed", budget: "Invalid budget", admission: "Admission", provenance: "Provenance",
+  review: "Review", library: "Library", privileges: "Privileges", capability: "Capability",
+  revoked: "Revoked", disconnected: "Disconnected", input: "Input", replay: "Replay", time: "Time limit",
+  cancelled: "Cancelled", worker: "Worker failure", size: "Module size", profile: "Profile",
+  invalid_wasm: "Invalid Wasm", imports: "Imports", abi: "ABI", start: "Start function",
+  instrumentation: "Instrumentation", artifact: "Artifact mismatch", memory: "Memory limit",
+  fuel: "Fuel limit", inputBytes: "Input byte limit", outputBytes: "Output byte limit",
+  bandwidthBytes: "Bandwidth limit", outputBounds: "Output bounds", effects: "Effect limit", wants: "Wants",
+  unavailable: "Unavailable", bad_range: "Invalid range", result_too_large: "Result size",
+  bad_content: "Invalid content", guest: "Guest failure", maxOpen: "Open read limit",
+  inFlightBytes: "In-flight byte limit", maxObjectBytes: "Object size limit",
+  not_found: "Object missing", cursor: "Invalid page cursor", bad_page: "Invalid page",
+  "duplicate-scope": "Duplicate permission scope",
+});
+const outcomes = new Set(Object.keys(runOutcomeLabels));
 const incomplete = new Set(["worker", "time", "cancelled", "revoked", "disconnected"]);
 const hash = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const tag = value => typeof value === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(value);
@@ -43,6 +53,11 @@ function startupMetrics(startup) {
     requireValid(milliseconds(begin) && milliseconds(end) && start <= begin && begin <= end &&
       (firstInteractive === undefined || end <= firstInteractive));
     metrics[key + "Ms"] = end - begin;
+  }
+  if (startup.boot !== undefined) {
+    requireValid(startup.boot.begin === start);
+    for (const part of [startup.fetch, startup.packVerification])
+      if (part !== undefined) requireValid(part.end <= startup.boot.end);
   }
   return metrics;
 }
@@ -84,7 +99,7 @@ function summarize(receipts) {
   const complete = receipts.filter(row => !row.partial);
   const metrics = {}, totals = {};
   for (const key of ["elapsedMs", ...workerCounters, ...transferCounters,
-    ...workerTimings, "fetchMs", "firstInteractiveMs"]) {
+    ...workerTimings, "fetchMs", "firstInteractiveMs", "bootMs", "packVerificationMs"]) {
     const rows = workerCounters.includes(key) ? complete : receipts;
     const values = rows.map(row => row[key]).filter(value => value !== undefined);
     metrics[key] = distribution(values);
@@ -170,7 +185,7 @@ export function runReport({ receipts, frames, ...window }) {
 
 export function runScope({ appId, buildSha256, variantHash, cache, source }) {
   requireValid(tag(appId) && hash(buildSha256) && hash(variantHash) && tag(source) &&
-    ["cold", "warm", "unknown"].includes(cache));
+    ["cold", "warm", "partial", "unknown"].includes(cache));
   return Object.freeze({ appId, buildSha256, variantHash, cache, source });
 }
 
@@ -234,4 +249,48 @@ export function createRunMeter(input,
     return runReport(read(windowMs));
   }
   return Object.freeze({ observe, frame, read, report });
+}
+
+// Shared by warm listing interactions and signed release demonstrations.
+// Never bridge a hidden interval or flush a pending batch after withdrawal.
+export function trackVisibleFrames({ document: doc, signal, current, observe, publish, done }) {
+  const screen = doc.defaultView, queue = [];
+  let previous, scheduled, stopped = false;
+  function publishBatch() {
+    if (!queue.length || !current()) return;
+    const batch = queue.splice(0);
+    try { Promise.resolve(publish(batch)).catch(() => {}); }
+    catch { /* A collector failure cannot interrupt the interaction. */ }
+  }
+  function reset() { previous = undefined; }
+  function cancel() {
+    if (stopped) return;
+    stopped = true;
+    signal.removeEventListener("abort", cancel);
+    doc.removeEventListener("visibilitychange", reset);
+    screen.cancelAnimationFrame(scheduled);
+    done();
+  }
+  function tick(at) {
+    if (stopped || !current()) return cancel();
+    if (doc.visibilityState !== "visible") reset();
+    else {
+      const interval = at - previous;
+      previous = at;
+      if (interval > 0 && observe(interval) && publish) {
+        queue.push(interval);
+        if (queue.length === 256) publishBatch();
+      }
+    }
+    if (!stopped) scheduled = screen.requestAnimationFrame(tick);
+  }
+  if (signal.aborted) return;
+  scheduled = screen.requestAnimationFrame(tick);
+  doc.addEventListener("visibilitychange", reset);
+  signal.addEventListener("abort", cancel, { once: true });
+  return () => {
+    if (stopped) return;
+    cancel();
+    publishBatch();
+  };
 }

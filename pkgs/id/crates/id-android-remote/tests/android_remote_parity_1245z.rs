@@ -2,16 +2,19 @@
 //! manifest parity tests for `id_android_remote` (Refs #1831, #26044).
 
 use id_android_remote::{
-    INITIAL_VIEW_TIMEOUT, RECORDED_CAPABILITY_PLACEHOLDER, RESUME_BACKOFF,
-    RemoteSessionUpdate, TAP_CLICK_THRESHOLD_MS, check_client_frame, device_input_manifest,
-    parse_session_update, parse_view_frame, tap_pointer_frames,
+    INITIAL_VIEW_TIMEOUT, RECORDED_CAPABILITY_PLACEHOLDER, RESUME_BACKOFF, RemoteSessionUpdate,
+    TAP_CLICK_THRESHOLD_MS, check_client_frame, device_input_manifest, parse_session_update,
+    parse_view_frame, tap_pointer_frames,
 };
 use serde_json::json;
 
 #[test]
-fn tap_pointer_frames_classify_click_threshold_and_validate_against_contract() -> Result<(), String> {
+fn tap_pointer_frames_classify_click_threshold_and_validate_against_contract() -> Result<(), String>
+{
     if TAP_CLICK_THRESHOLD_MS != 250 {
-        return Err(format!("expected TAP_CLICK_THRESHOLD_MS=250, got {TAP_CLICK_THRESHOLD_MS}"));
+        return Err(format!(
+            "expected TAP_CLICK_THRESHOLD_MS=250, got {TAP_CLICK_THRESHOLD_MS}"
+        ));
     }
     if INITIAL_VIEW_TIMEOUT.as_secs() == 0 || RESUME_BACKOFF.is_empty() {
         return Err("timeout and resume backoff schedule must be non-empty".to_owned());
@@ -22,7 +25,10 @@ fn tap_pointer_frames_classify_click_threshold_and_validate_against_contract() -
 
     let quick_tap = tap_pointer_frames(12, 8, TAP_CLICK_THRESHOLD_MS - 1);
     if quick_tap.len() != 2 {
-        return Err(format!("expected 2 pointer frames, got {}", quick_tap.len()));
+        return Err(format!(
+            "expected 2 pointer frames, got {}",
+            quick_tap.len()
+        ));
     }
     if quick_tap[0]["event"] != "press" || quick_tap[1]["event"] != "release" {
         return Err("tap must emit press followed by release".to_owned());
@@ -76,7 +82,9 @@ fn parse_view_and_session_updates_handle_views_and_input_refusals() -> Result<()
     let update_view = parse_session_update(&view_frame)
         .map_err(|err| format!("parse_session_update(view) failed: {err}"))?;
     if !matches!(update_view, Some(RemoteSessionUpdate::View(ref v)) if v.sequence == 42) {
-        return Err(format!("expected RemoteSessionUpdate::View(42), got {update_view:?}"));
+        return Err(format!(
+            "expected RemoteSessionUpdate::View(42), got {update_view:?}"
+        ));
     }
 
     // The shell contract now enumerates input_refused event/reason values;

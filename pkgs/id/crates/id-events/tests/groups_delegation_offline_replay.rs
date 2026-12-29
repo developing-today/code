@@ -108,16 +108,42 @@ fn admin_scope_self_grant_and_non_redelegatable_chain_are_refused() {
         add_member("a2", 1, g, 2, Role::Write, &["g"]),
         add_member("a3", 1, g, 3, Role::Write, &["a2"]),
         // Admin is never delegable.
-        grant("bad_admin", 1, g, 2, Role::Admin, true, None, Some(30), &["a3"]),
+        grant(
+            "bad_admin",
+            1,
+            g,
+            2,
+            Role::Admin,
+            true,
+            None,
+            Some(30),
+            &["a3"],
+        ),
         // Self-grant is refused as BadGrantee.
-        grant("bad_self", 1, g, 1, Role::Write, true, None, Some(30), &["a3"]),
+        grant(
+            "bad_self",
+            1,
+            g,
+            1,
+            Role::Write,
+            true,
+            None,
+            Some(30),
+            &["a3"],
+        ),
         // Non-redelegatable grant 1 -> 2, followed by 2 trying to redelegate to 3 => NoChain.
         grant("g12", 1, g, 2, Role::Write, false, None, Some(30), &["a3"]),
         grant("g23", 2, g, 3, Role::Write, false, None, Some(40), &["g12"]),
     ];
     let proj = fold(&events).unwrap();
-    assert_eq!(outcome_of(&proj, "bad_admin"), Outcome::Refused(Refusal::BadScope));
-    assert_eq!(outcome_of(&proj, "bad_self"), Outcome::Refused(Refusal::BadGrantee));
+    assert_eq!(
+        outcome_of(&proj, "bad_admin"),
+        Outcome::Refused(Refusal::BadScope)
+    );
+    assert_eq!(
+        outcome_of(&proj, "bad_self"),
+        Outcome::Refused(Refusal::BadGrantee)
+    );
     assert_eq!(outcome_of(&proj, "g12"), Outcome::Applied);
     assert_eq!(outcome_of(&proj, "g23"), Outcome::Refused(Refusal::NoChain));
 }
@@ -130,13 +156,53 @@ fn bounded_grant_fails_closed_on_untimestamped_and_expired_actions() {
         add_member("a2", 1, g, 2, Role::Write, &["g"]),
         add_member("a3", 1, g, 3, Role::Write, &["a2"]),
         // Bounded redelegatable grant 1 -> 2 expiring at t = 100.
-        grant("g12", 1, g, 2, Role::Write, true, Some(100), Some(50), &["a3"]),
+        grant(
+            "g12",
+            1,
+            g,
+            2,
+            Role::Write,
+            true,
+            Some(100),
+            Some(50),
+            &["a3"],
+        ),
         // Before expiry (t = 99) => Applied.
-        grant("ok_before", 2, g, 3, Role::Write, false, None, Some(99), &["g12"]),
+        grant(
+            "ok_before",
+            2,
+            g,
+            3,
+            Role::Write,
+            false,
+            None,
+            Some(99),
+            &["g12"],
+        ),
         // Exact boundary (t = 100) => Expired => NoChain.
-        grant("refuse_at_bound", 2, g, 3, Role::Write, false, None, Some(100), &["g12"]),
+        grant(
+            "refuse_at_bound",
+            2,
+            g,
+            3,
+            Role::Write,
+            false,
+            None,
+            Some(100),
+            &["g12"],
+        ),
         // Untimestamped action (at = None) fails closed against bounded grant (#14876).
-        grant("refuse_untimestamped", 2, g, 3, Role::Write, false, None, None, &["g12"]),
+        grant(
+            "refuse_untimestamped",
+            2,
+            g,
+            3,
+            Role::Write,
+            false,
+            None,
+            None,
+            &["g12"],
+        ),
     ];
     let proj = fold(&events).unwrap();
     assert_eq!(outcome_of(&proj, "ok_before"), Outcome::Applied);
@@ -275,7 +341,17 @@ fn veto_requires_causal_visibility_and_grantor_or_manager_authority() {
             Some(40),
             Body::Veto { grant: id("g12") },
         ),
-        grant("after_veto", 2, g, 3, Role::Write, false, None, Some(50), &["veto_ok"]),
+        grant(
+            "after_veto",
+            2,
+            g,
+            3,
+            Role::Write,
+            false,
+            None,
+            Some(50),
+            &["veto_ok"],
+        ),
     ];
     let proj = fold(&events).unwrap();
     assert_eq!(
@@ -319,7 +395,17 @@ fn keep_prior_removal_does_not_revive_old_grants_after_re_add() {
         ),
         add_member("readd2", 1, g, 2, Role::Write, &["rm2"]),
         // 2's pre-removal grant g12 must NOT revive after re-add => NoChain.
-        grant("post_readd", 2, g, 3, Role::Write, false, None, Some(60), &["readd2"]),
+        grant(
+            "post_readd",
+            2,
+            g,
+            3,
+            Role::Write,
+            false,
+            None,
+            Some(60),
+            &["readd2"],
+        ),
     ];
     let proj = fold(&events).unwrap();
     assert_eq!(outcome_of(&proj, "rm2"), Outcome::Applied);
@@ -337,7 +423,17 @@ fn delegation_fold_is_order_independent_under_reversed_offline_replay() {
         create_group("g", 1, Policy::default()),
         add_member("a2", 1, g, 2, Role::Write, &["g"]),
         add_member("a3", 1, g, 3, Role::Write, &["a2"]),
-        grant("g12", 1, g, 2, Role::Write, true, Some(500), Some(30), &["a3"]),
+        grant(
+            "g12",
+            1,
+            g,
+            2,
+            Role::Write,
+            true,
+            Some(500),
+            Some(30),
+            &["a3"],
+        ),
         grant("g23", 2, g, 3, Role::Write, false, None, Some(40), &["g12"]),
     ];
     let mut reversed = forward.clone();

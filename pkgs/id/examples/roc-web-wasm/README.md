@@ -93,6 +93,8 @@ Run the selected command from `pkgs/id` in a Linux Fleet checkout.
 ```sh
 bash examples/roc-web-wasm/rebuild-owned.sh core-graph
 bash examples/roc-web-wasm/rebuild-owned.sh checklist
+bash examples/roc-web-wasm/rebuild-owned.sh connect-four
+bash examples/roc-web-wasm/rebuild-owned.sh notes-wall
 bash examples/roc-web-wasm/rebuild-owned.sh asteroids
 bash examples/roc-web-wasm/rebuild-owned.sh space-invaders
 ```
@@ -106,8 +108,9 @@ source revision and printed SHA-256 values with the result.
 The command uses separate source roots and Zig caches. It compiles the
 host with `zig build --release=small` so an absolute checkout path does
 not enter the input object. It warms the second Roc cache deliberately.
-Each app uses `--no-cache` for the final compiler invocation. Both builds
-run the normal optimizer, validation and strict app size budget. The command
+Each app uses `--no-cache` for the final compiler invocation. Connect Four
+uses `-Oz` to stay within its existing size limit. Both builds run the
+app's optimizer, validation and any declared size checks. The command
 compares the full host objects and final modules before copying either file.
 
 This comparison is specific to the release host and toolchain above. The
@@ -137,4 +140,4 @@ eligible to verify an old release.
 Recurring CI checks for `pkgs/id` examples are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
-- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `10`–`360` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`60` min).

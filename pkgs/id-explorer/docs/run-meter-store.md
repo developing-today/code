@@ -27,6 +27,11 @@ through the trusted host. Check the boolean write result separately. A lost
 receipt never changes the runner's decision. Never include paths, free text,
 arguments, payloads, identity labels or trace baggage.
 
+The collector and dashboard share a fixed set of outcomes. A rejected
+limit still counts under a valid budget source. An invalid source cannot
+supply a receipt. Unknown reasons never enter the report. The dashboard
+displays only the corresponding host labels.
+
 Every valid sample is stored at full precision. The default window is 15
 minutes with 512 receipts and 4,096 frame intervals. Hard limits are one day,
 4,096 receipts and 65,536 intervals. Windows exclude their lower bound.
@@ -114,3 +119,93 @@ Each completed sync counts pull calls, actual metadata and payload bytes,
 and the number and size of verified chunks reused locally. This excludes
 transport framing. Failed syncs omit the counters because a reserved pull
 can exceed the bytes that actually arrived.
+
+## Active private backend instances
+
+For a host with private backend custody, opt in per installed slot with
+the `metering` option on `hostedWorld`. The host pins `scope`, `tags`,
+the slot name as `slot`, the manifest `version` and `artifact`, and two
+opaque 256-bit digests as `deployment` and `instance`. Assign a fresh
+instance digest when replacing a slot or its storage. Only an authorized
+host can supply the optional trace `parent`. Keep all of these options,
+the slot roster and the delivery callback outside the player protocol.
+
+Both the world authority and the capacity pool require the `meter` grant.
+The host's `send(site, sample)` schedules delivery to the matching private
+collector and handles any asynchronous work using its runtime's lifetime
+mechanism. Give the collector an independently authenticated source and
+recheck its write and span permissions. Never expose the callback or accept
+source fields from the guest. Do not share the backend scheduler's alarm
+with the durable collector.
+
+For a synchronous host snapshot, use the already admitted world handles
+for this principal and release. Supply the following callback on the
+meter. The clock must agree with the backend clock.
+
+```js
+const activeSites = (scope, tags, through) => worlds.map((world) => world.activeSite(scope, tags, through)).filter(Boolean);
+```
+
+For separate actors, the host must obtain an authorized assignment
+snapshot at the requested cutoff. An unavailable or stale roster fails
+the read. Paused and revoked assignments disappear from both active
+levels. Resuming or installing a new world generation starts a new
+instance series, even if the clock has not advanced. A pool pressure
+pause hides the same generation until capacity recovery. Historical
+samples remain in the app summary until expiry.
+
+A `server` / `turn` span counts one committed executor invocation,
+including a catch-up chunk. Elapsed time is the executor's receipt
+time in milliseconds. For a remote placement, transferred bytes count
+the actual request and response bodies on the private service binding.
+Local invocations omit this counter. The authority check runs before
+execution and again after checkpoint commit. Failed, duplicated or
+uncommitted calls add no successful turn. The capacity ledger remains
+authoritative for all charges, including interrupted work.
+
+### Private service bindings between actors
+
+Use the adapters in [backend/roster.mjs](../src/backend/roster.mjs)
+when the backend authorities and collector have separate SQLite stores.
+Keep the Fetcher bindings private to the trusted hosts. No public worker
+route or guest request selects an authority, a slot or a cutoff.
+
+On each backend host, configure
+`serveWorldRoster({ scope, tags, id, worlds, authenticate, allowed })`.
+Give it a fixed ordered list of admitted world handles. Authenticate the
+calling service using the trusted binding context. Check the current
+roster grant through `allowed(id, scope, tags, through)` on each host.
+Use a distinct opaque 256-bit assignment ID per authority and rotate
+it whenever the assignment or its order changes. The request digest
+and nonce bind a response to a read. Neither conveys permission.
+
+On the collector, configure the matching grant and bind one source per
+authority. Each source supplies the expected deployment digest for each
+slot in the same order. Several slots can share a deployment.
+
+```js
+const activeSites = privateWorldRoster({
+  scope,
+  tags,
+  sources: [{ id, binding, deployments }],
+  allowed,
+  signal,
+});
+const meter = durableRunMeter(ctx, { scope, tags, allowed: meterAllowed, activeSites });
+const report = await meter.views(windowMs);
+```
+
+The collector snapshots its window before starting parallel reads. It
+sends only an assignment digest, a fresh nonce and the collector cutoff.
+Each authority resolves its slots at that cutoff and returns one opaque
+deployment and instance pair per active slot, or null for an inactive
+slot. Across all authorities the maximum is 16 slots. The collector uses
+the configured order even if the responses arrive in a different order.
+
+Caller cancellation, an unavailable authority, a stale cutoff, an
+unexpected deployment, a duplicate pair or a missing slot fails the whole
+read. The default timeout is 1,500 ms and the maximum is 10,000 ms.
+No previous roster is cached. The collector verifies access and retention
+again before returning aggregates. Local SQLite transactions never wait
+on a network reply. A host using the original synchronous roster still
+gets a synchronous result.

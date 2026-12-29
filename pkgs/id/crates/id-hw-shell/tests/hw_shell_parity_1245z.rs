@@ -9,7 +9,9 @@ use serde_json::{Map, json};
 #[test]
 fn hw_shell_capability_statement_and_initial_wake_state() -> Result<(), String> {
     if CONTRACT_NAME != "shell" || CONTRACT_VERSION != 1 {
-        return Err(format!("unexpected HW contract identity {CONTRACT_NAME} v{CONTRACT_VERSION}"));
+        return Err(format!(
+            "unexpected HW contract identity {CONTRACT_NAME} v{CONTRACT_VERSION}"
+        ));
     }
     let stmt = capability_statement();
     if !stmt.is_object() {

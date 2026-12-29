@@ -6746,6 +6746,31 @@ fn test_graph_document_merge_requires_host_pins_and_distinct_modes() {
 }
 
 #[test]
+fn test_graph_document_history_requires_authority_without_creating_a_store() {
+    let root = TempDir::new().unwrap();
+    let help = run_cmd_success_stdout(&["graph", "document-history", "--help"], root.path());
+    for flag in ["--note-owner", "--editor-build", "--authority"] {
+        assert!(help.contains(flag));
+    }
+    let args = [
+        "graph",
+        "--store",
+        "missing",
+        "document-history",
+        "doc",
+        "--note-owner",
+        "key",
+        "--editor-build",
+        "build",
+    ];
+    let missing = run_cmd(&args, root.path());
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("--authority"));
+    assert!(!root.path().join("missing").exists());
+    assert!(!root.path().join(id_core::KEY_FILE).exists());
+}
+
+#[test]
 fn test_graph_fetch_pin_option() {
     let root = TempDir::new().unwrap();
     let help = run_cmd_success_stdout(&["graph", "fetch", "--help"], root.path());
@@ -6816,6 +6841,17 @@ fn test_graph_fork_cli() {
         json!([{"start":1,"end":2,"before":"left\n","after":"right\n"}])
     );
     assert_eq!(diff["leftProof"], a["proof"]);
+    assert_eq!(diff["rightProof"], b["proof"]);
+    // The first of two lines is shared. Identical verified text scores 1.
+    assert_eq!(diff["similarity"], json!(0.5));
+    assert_eq!(fork(&["compare", left, left])["similarity"], json!(1.0));
+    // Identical bytes in an independent descriptor confer no signed lineage.
+    let copy = graph(&["add", "left", "--format", "text"]);
+    assert_ne!(copy.trim(), left);
+    let unknown = fork(&["compare", left, copy.trim()]);
+    assert_eq!(unknown["comparison"], "unknown");
+    assert_eq!(unknown.get("similarity"), Some(&Value::Null));
+    assert_eq!(unknown.get("edits"), Some(&Value::Null));
     assert_eq!(
         fork(&["compare", left, &cid(b"unknown")])["comparison"],
         "unknown"

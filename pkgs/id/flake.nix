@@ -949,33 +949,32 @@
                 buildWebAssets = false;
                 compileRocWorldHost = false;
                 beforeCheck = ''
-                  # The private fork review tests consume the same signed catalog
-                  # implementation as Explorer. Stage its exact import closure
-                  # beside the ID source, keeping unrelated service files out.
-                  mkdir -p ../id-explorer/src
-                  cp ${../id-explorer/src/graph-forks.mjs} ../id-explorer/src/graph-forks.mjs
-                  cp ${../id-explorer/src/graph-names.mjs} ../id-explorer/src/graph-names.mjs
-                  cp ${../id-explorer/src/linked-ids.mjs} ../id-explorer/src/linked-ids.mjs
-                  cp ${../id-explorer/src/namespace-control-signatures.mjs} ../id-explorer/src/namespace-control-signatures.mjs
-                  cp ${../id-explorer/src/namespace-policy.mjs} ../id-explorer/src/namespace-policy.mjs
-                  cp ${../id-explorer/src/namespace-registry.mjs} ../id-explorer/src/namespace-registry.mjs
-                  cp ${../id-explorer/src/namespace-state.mjs} ../id-explorer/src/namespace-state.mjs
                   rm doc
                   mkdir doc
                   cp ${../../doc/kitty-disambiguate-v1-fixtures.json} doc/kitty-disambiguate-v1-fixtures.json
-                  # Collab web tests import the canonical sibling Explorer pack codec
-                  # and fork/registry modules. The ID-only source being unpacked does
-                  # not include them.
-                  mkdir -p ../id-explorer/graph ../id-explorer/src
-                  cp ${../id-explorer/graph/pack.mjs} ../id-explorer/graph/pack.mjs
+                  # Collab web tests and private fork review tests import the
+                  # canonical sibling Explorer pack codec and signed catalog
+                  # modules. Stage the exact import closure beside the ID source,
+                  # keeping unrelated service files out.
+                  mkdir -p ../id-explorer/graph ../id-explorer/player ../id-explorer/src
+                  cp ${../id-explorer/graph/batch.mjs} ../id-explorer/graph/batch.mjs
                   cp ${../id-explorer/graph/blake3.mjs} ../id-explorer/graph/blake3.mjs
+                  cp ${../id-explorer/graph/bundle-manifest.mjs} ../id-explorer/graph/bundle-manifest.mjs
+                  cp ${../id-explorer/graph/cache-summary.mjs} ../id-explorer/graph/cache-summary.mjs
+                  cp ${../id-explorer/graph/chunks.mjs} ../id-explorer/graph/chunks.mjs
+                  cp ${../id-explorer/graph/pack.mjs} ../id-explorer/graph/pack.mjs
+                  cp ${../id-explorer/graph/read-pull.mjs} ../id-explorer/graph/read-pull.mjs
+                  cp ${../id-explorer/player/graph-read.mjs} ../id-explorer/player/graph-read.mjs
+                  cp ${../id-explorer/player/graph-stream.mjs} ../id-explorer/player/graph-stream.mjs
                   cp ${../id-explorer/src/graph-forks.mjs} ../id-explorer/src/graph-forks.mjs
                   cp ${../id-explorer/src/graph-names.mjs} ../id-explorer/src/graph-names.mjs
                   cp ${../id-explorer/src/linked-ids.mjs} ../id-explorer/src/linked-ids.mjs
                   cp ${../id-explorer/src/namespace-control-signatures.mjs} ../id-explorer/src/namespace-control-signatures.mjs
                   cp ${../id-explorer/src/namespace-policy.mjs} ../id-explorer/src/namespace-policy.mjs
+                  cp ${../id-explorer/src/namespace-ranking.mjs} ../id-explorer/src/namespace-ranking.mjs
                   cp ${../id-explorer/src/namespace-registry.mjs} ../id-explorer/src/namespace-registry.mjs
                   cp ${../id-explorer/src/namespace-state.mjs} ../id-explorer/src/namespace-state.mjs
+                  cp ${../id-explorer/src/takedown-policy.mjs} ../id-explorer/src/takedown-policy.mjs
                 '';
               };
               test-web-typecheck = mkCheckWebOnly "test-web-typecheck" "test-web-typecheck";
@@ -1011,12 +1010,15 @@
               };
               # Rebuild all checked-in Roc examples with the pinned compiler, then
               # run the sandbox behavior and fuel-budget tests against them.
+              # Sandbox unit tests share a process-wide compiled-module cache
+              # and include timing-sensitive runtime tests; run serially to
+              # avoid CPU contention and cache eviction (matching rust-counter-wasm).
               roc-examples = mkCheckWith {
                 name = "roc-examples";
                 installWebDeps = false;
                 buildWebAssets = false;
                 checkCommand = ''
-                  cargo test --no-default-features --features sandbox,world --lib sandbox
+                  cargo test --no-default-features --features sandbox,world --lib sandbox -- --test-threads=1
                   cargo test --test toolchain_pin
                   cargo test -p id-worlds --features sandbox-exec --lib host::host_recovery_tests -- --ignored --nocapture
                 '';
@@ -1162,43 +1164,35 @@
                   touch "$out"
                 '';
 
-              # Playwright E2E tests (requires building the binary + browser binaries)
+              # Playwright E2E tests — reuse prebuilt id-web-unchecked and
+              # signedWorldFixture instead of compiling both from scratch.
               test-e2e = pkgs.stdenv.mkDerivation {
                 name = "id-test-e2e";
                 src = ./.;
-                inherit buildInputs;
                 nativeBuildInputs = [
                   rustToolchain
-                  pkgs.pkg-config
-                  pkgs.cmake
                   pkgs.bun
-                  pkgs.rustPlatform.cargoSetupHook
                   # TODO: Switch back to `bunx playwright test` once Bun supports Playwright's
                   # ESM config loader (.esm.preflight virtual imports). Bun's runtime doesn't handle
                   # the Node.js-specific ESM hooks that Playwright uses for TypeScript config loading.
                   # Tracking: https://github.com/oven-sh/bun/pull/28610
                   pkgs.nodejs
                 ];
-                inherit cargoDeps;
-                inherit (opensslEnv) OPENSSL_DIR;
-                inherit (opensslEnv) OPENSSL_LIB_DIR;
-                inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
-                inherit (opensslEnv) PKG_CONFIG_PATH;
-                dontUseCmakeConfigure = true;
 
                 buildPhase = ''
                   export HOME=$(mktemp -d)
-                  export CARGO_HOME=$HOME/.cargo
 
                   ${stageWebDist}
 
-                  # Build the binary with web feature
-                  cargo build --features web
+                  # Reuse the prebuilt web-enabled binary (matches playwright.config.ts).
+                  mkdir -p target/debug
+                  cp "${self.packages.${system}.id-web-unchecked}/bin/id" target/debug/id
+                  chmod +x target/debug/id
                   # Pure test-only fixture CLI contract, independent of browser availability.
                   rustc --edition 2024 --test crates/id-web/examples/support/signed_world_args.rs -o "$TMPDIR/signed-world-args-tests"
                   "$TMPDIR/signed-world-args-tests"
-                  cargo build --locked -p id-web --example signed_world_e2e
-                  export ID_SIGNED_WORLD_E2E_BIN="$(realpath "''${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/signed_world_e2e")"
+                  # Reuse the prebuilt signed_world_e2e fixture binary.
+                  export ID_SIGNED_WORLD_E2E_BIN="${signedWorldFixture}/bin/signed_world_e2e"
                   test -x "$ID_SIGNED_WORLD_E2E_BIN"
 
                   # Install e2e deps from pre-fetched cache (separate from web deps)
@@ -1438,13 +1432,26 @@
                 signed-world-services-contract =
                   assert (import ./nix/tests/signed-world-services-contract.nix).success;
                   pkgs.runCommand "id-signed-world-services-contract" { } "touch $out";
-                nixos-playwright-e2e = pkgs.testers.runNixOSTest (
+                nixos-playwright-e2e-chromium = pkgs.testers.runNixOSTest (
                   import ./nix/tests/playwright-e2e-test.nix {
                     idPackage = idWebNoCheck;
                     inherit e2eTestRunner signedWorldFixture;
                     playwrightBrowsers = pkgs.playwright-driver.browsers;
+                    browser = "chromium";
                   }
                 );
+                nixos-playwright-e2e-firefox = pkgs.testers.runNixOSTest (
+                  import ./nix/tests/playwright-e2e-test.nix {
+                    idPackage = idWebNoCheck;
+                    inherit e2eTestRunner signedWorldFixture;
+                    playwrightBrowsers = pkgs.playwright-driver.browsers;
+                    browser = "firefox";
+                  }
+                );
+                nixos-playwright-e2e = mkCheckAggregate "id-nixos-playwright-e2e" [
+                  "nixos-playwright-e2e-chromium"
+                  "nixos-playwright-e2e-firefox"
+                ];
                 nixos-integration = pkgs.testers.runNixOSTest (
                   import ./nix/tests/integration-test.nix {
                     idPackage = idWebNoCheck;

@@ -15,7 +15,7 @@ import { chromium } from "playwright-core";
 import { canonicalRunJson } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { digest } from "../graph/pack.mjs";
-import { expectations } from "./ordered-read-fixture.mjs";
+import { capacity, expectations } from "./ordered-read-fixture.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
 const [mode, target] = process.argv.slice(2);
@@ -82,34 +82,67 @@ async function inventory(work) {
 }
 
 async function verifyPackedRead(page) {
-  // An authorized host can extract public pack records into the same
-  // partition as the probe. The guest cannot install or select a pack.
-  const outcome = await page.evaluate(async () => {
+  // Resolve the importer from the same installed assets as the player.
+  const outcome = await page.evaluate(async ({ data, ref }) => {
     const { androidGraphReader, androidObjects } = await import("../graph/android-ordered.mjs");
-    const { orderedCache } = await import("../graph/ordered-reads.mjs");
-    const { digest, descriptor, pack, unpack } = await import("../graph/pack.mjs");
-    const { MAX_ANSWER } = await import("./graph-read.mjs");
-    const store = orderedCache(androidObjects(), "anonymous-v1", "public");
-    const bytes = new TextEncoder().encode("packed picture");
-    const file = { label: "sample", format: "text", kind: "file", sources: [],
-      hash: digest(bytes), size: bytes.length };
-    const object = descriptor(file);
-    const parsed = unpack(pack({ objects: new Map([[object, file]]), blobs: new Map([[file.hash, bytes]]) }, true));
-    for (const [ref, blob] of parsed.blobs) await store.set(ref, blob);
-    for (const [ref, file] of parsed.objects) await store.set(ref, { file });
+    const { orderedKey } = await import("../graph/ordered-reads.mjs");
+    const { digest, descriptor, pack } = await import("../graph/pack.mjs");
+    const { browserObjects, MAX_ANSWER } = await import("./graph-read.mjs");
+    const objects = new Map(), blobs = new Map(), cache = androidObjects();
+    function add(bytes) {
+      const file = { label: "sample", format: "bytes", kind: "file", sources: [],
+        hash: digest(bytes), size: bytes.length };
+      const object = descriptor(file);
+      objects.set(object, file);
+      blobs.set(file.hash, bytes);
+      return [object, file.hash];
+    }
+    const picture = add(new TextEncoder().encode("packed picture"));
+    const skipped = add(new TextEncoder().encode("unselected"));
+    const oversized = add(new Uint8Array(MAX_ANSWER + 1));
+    add(new TextEncoder().encode(data));
+    const input = pack({ objects, blobs }, true);
     const get = ref => androidGraphReader()({ ref }).then(answer => answer.data, error => error.code);
-    const result = [await get(object), await get(file.hash)];
-    await store.set(file.hash, new Uint8Array(bytes.length));
-    result.push(await get(object));
-    await store.set(file.hash, null);
-    result.push(await get(object));
-    const oversized = new Uint8Array(MAX_ANSWER + 1);
-    await store.set(digest(oversized), oversized);
-    result.push(await get(digest(oversized)));
+    const read = refs => Promise.all(refs.map(get));
+    const refusal = job => job().then(() => "accepted", err => err.message);
+    const selection = { refs: picture, keep: true, authorize: row => row.scope === "anonymous-v1" &&
+      row.policy === "public" && row.keep && picture.includes(row.ref) };
+    const result = {};
+    result.denied = await refusal(() => cache.importPack(input,
+      { ...selection, authorize: row => row.ref === picture[0] }));
+    result.quota = await refusal(() => androidObjects({ bytes: 400 }).importPack(input, selection));
+    result.large = await refusal(() => cache.importPack(input, { refs: oversized, authorize: () => true }));
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    try { result.hidden = await refusal(() => cache.importPack(input, selection)); }
+    finally { delete document.visibilityState; }
+    result.before = await read(picture);
+    await cache.importPack(input, selection);
+    result.imported = await read(picture);
+    result.skipped = await read([...skipped, ...oversized]);
+    // Inject oversized and corrupt rows beneath the cache. A new reader
+    // must still enforce the scalar limit and verify the bytes on disk.
+    const disk = browserObjects(), key = id => orderedKey("anonymous-v1", "public", id);
+    await disk.set(key(oversized[1]), blobs.get(oversized[1]));
+    result.atRest = await get(oversized[1]);
+    await disk.delete(key(oversized[1]));
+    await disk.set(key(picture[1]), new Uint8Array(blobs.get(picture[1]).length));
+    result.corrupt = await read(picture);
+    for (const id of picture) await cache.remove(id);
+    result.removed = await read(picture);
+
+    // Force the actual ABI guest's next launch to depend on the importer.
+    await cache.remove(ref);
+    result.beforeRestart = await get(ref);
+    await cache.importPack(input, { refs: [ref], authorize: row => row.kind === "bytes" && row.ref === ref });
     return result;
+  }, { data, ref });
+  const missing = ["unavailable", "unavailable"];
+  assert.deepEqual(outcome, {
+    denied: "not authorized", quota: "quota", large: "result_too_large", hidden: "foreground-player-required",
+    before: missing, imported: ["packed picture", "packed picture"], skipped: [...missing, ...missing],
+    atRest: "unavailable", corrupt: missing, removed: missing, beforeRestart: "unavailable",
   });
-  assert.deepEqual(outcome, ["packed picture", "packed picture", "unavailable", "unavailable", "unavailable"]);
-  console.log("PASS Android verified pack, corruption, removal and scalar limit");
+  console.log("PASS Android foreground pack selection, quota, corruption, removal and scalar limit");
 }
 
 async function check(work) {
@@ -148,6 +181,7 @@ async function check(work) {
       page.on("pageerror", error => errors.push(String(error)));
       await page.clock.setFixedTime(new Date(++time));
       await page.goto(home);
+      await page.bringToFront();
       assert.deepEqual(errors, []);
       const ready = () => page.waitForFunction(() => document.body.dataset.state === "ready" &&
         document.querySelector("#records")?.textContent.includes('"steps":1'), null, { timeout: 12_000 })
@@ -170,7 +204,7 @@ async function check(work) {
       // The unmodified player delivers a canonical result to the guest. Its
       // deterministic accumulator must equal a direct ABI run of that event.
       const oracle = await WebWasmApp.instantiate(guest, BigInt(time));
-      const ok = phase !== "cold";
+      const ok = phase !== "cold" && phase !== "removed";
       const value = ok ? { ref, size: content.length, encoding: "utf8", data } : { error: "unavailable" };
       oracle.sendHostEvent(JSON.parse(canonicalRunJson({ cap: "result", id: "draw", ok, value })));
       assert.deepEqual(JSON.parse(await page.locator("#records").textContent()), oracle.records(), phase);
@@ -178,7 +212,7 @@ async function check(work) {
       const answer = await page.evaluate(`(async () => {
         ${harness}
         const host = await import("../graph/android-ordered.mjs");
-        return exercise.probe(host.androidObjects(), ${JSON.stringify(phase)});
+        return exercise.probe(host.androidObjects({ bytes: ${capacity(phase)} }), ${JSON.stringify(phase)});
       })()`);
       assert.deepEqual(answer, expected, phase);
       assert.equal(await page.evaluate(async () => {
@@ -194,7 +228,7 @@ async function check(work) {
       console.log("PASS", phase, "ordered probe and real player graph.get");
     } finally { await context.close(); }
   }
-  for (const file of ["player/player.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs",
+  for (const file of ["player/player.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs", "graph/ordered-cache.mjs",
       "graph/blake3.mjs", "graph/cache-summary.mjs", "player/graph-stream.mjs", "player/apps/" + id + "-web.wasm"])
       assert.ok(served.has(origin + "/try/" + file), file);
   assert.deepEqual(errors, []);
