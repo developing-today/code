@@ -2,23 +2,95 @@
 
 use serde_json::json;
 
-use id_core::id_shape::{ContentId, HashProfile};
+use id_core::id_shape::{ContentId, HashProfile, IdShapeError};
 use id_core::schema_lens::{
-    AddLens, RemoveLens, RenameError, RenameLens, SchemaPlan, SchemaPlanError, SchemaStep,
-    SchemaStepError,
+    AddLens, FieldLensError, PlanWireError, RemoveLens, RenameError, RenameLens, SchemaPlan,
+    SchemaPlanError, SchemaStep, SchemaStepError,
 };
 use id_core::schema_lens_graph::{
     BlobError, GraphError, LensGraph, MAX_HOPS, TranslateError, plan_blob, plan_from_blob,
 };
 
-fn schema(n: u32) -> Result<ContentId, Box<dyn std::error::Error>> {
+/// The schema-lens error types are plain `Debug` enums with no
+/// `std::error::Error` impl, so `?` cannot box them into
+/// `Box<dyn std::error::Error>`. Collect every error these tests can
+/// surface in one local error type instead; assertions are unchanged.
+#[derive(Debug)]
+enum TestError {
+    Graph(GraphError),
+    SchemaPlan(SchemaPlanError),
+    Rename(RenameError),
+    FieldLens(FieldLensError),
+    Translate(TranslateError),
+    PlanWire(PlanWireError),
+    IdShape(IdShapeError),
+    IntOverflow(std::num::TryFromIntError),
+}
+
+impl std::fmt::Display for TestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for TestError {}
+
+impl From<GraphError> for TestError {
+    fn from(e: GraphError) -> Self {
+        Self::Graph(e)
+    }
+}
+
+impl From<SchemaPlanError> for TestError {
+    fn from(e: SchemaPlanError) -> Self {
+        Self::SchemaPlan(e)
+    }
+}
+
+impl From<RenameError> for TestError {
+    fn from(e: RenameError) -> Self {
+        Self::Rename(e)
+    }
+}
+
+impl From<FieldLensError> for TestError {
+    fn from(e: FieldLensError) -> Self {
+        Self::FieldLens(e)
+    }
+}
+
+impl From<TranslateError> for TestError {
+    fn from(e: TranslateError) -> Self {
+        Self::Translate(e)
+    }
+}
+
+impl From<PlanWireError> for TestError {
+    fn from(e: PlanWireError) -> Self {
+        Self::PlanWire(e)
+    }
+}
+
+impl From<IdShapeError> for TestError {
+    fn from(e: IdShapeError) -> Self {
+        Self::IdShape(e)
+    }
+}
+
+impl From<std::num::TryFromIntError> for TestError {
+    fn from(e: std::num::TryFromIntError) -> Self {
+        Self::IntOverflow(e)
+    }
+}
+
+fn schema(n: u32) -> Result<ContentId, TestError> {
     Ok(ContentId::of_bytes(
         HashProfile::RawBlake3_256,
         format!("schema-v{n}").as_bytes(),
     )?)
 }
 
-fn rename_plan(from: &str, to: &str) -> Result<SchemaPlan, Box<dyn std::error::Error>> {
+fn rename_plan(from: &str, to: &str) -> Result<SchemaPlan, TestError> {
     Ok(SchemaPlan::new(vec![SchemaStep::Rename(RenameLens::new(
         from, to,
     )?)])?)
@@ -26,7 +98,7 @@ fn rename_plan(from: &str, to: &str) -> Result<SchemaPlan, Box<dyn std::error::E
 
 #[test]
 fn graph_empty_idempotent_duplicate_and_conflict_invariants()
--> Result<(), Box<dyn std::error::Error>> {
+-> Result<(), TestError> {
     let mut graph = LensGraph::new();
     assert!(graph.is_empty());
     assert_eq!(graph.len(), 0);
@@ -59,7 +131,7 @@ fn graph_empty_idempotent_duplicate_and_conflict_invariants()
 
 #[test]
 fn mixed_forward_and_reverse_chain_round_trips_and_reports_mid_chain_hop_index()
--> Result<(), Box<dyn std::error::Error>> {
+-> Result<(), TestError> {
     let s1 = schema(1)?;
     let s2 = schema(2)?;
     let s3 = schema(3)?;
@@ -117,7 +189,7 @@ fn mixed_forward_and_reverse_chain_round_trips_and_reports_mid_chain_hop_index()
 
 #[test]
 fn bfs_path_is_deterministic_across_insertion_orders_and_enforces_max_hops()
--> Result<(), Box<dyn std::error::Error>> {
+-> Result<(), TestError> {
     assert_eq!(MAX_HOPS, 16);
 
     // Diamond graph: s0 -> s1 -> s3 and s0 -> s2 -> s3; insertion order must not change chosen path.
@@ -176,7 +248,7 @@ fn bfs_path_is_deterministic_across_insertion_orders_and_enforces_max_hops()
 
 #[test]
 fn plan_blob_round_trips_and_rejects_wrong_name_or_corrupt_wire()
--> Result<(), Box<dyn std::error::Error>> {
+-> Result<(), TestError> {
     let plan = rename_plan("old_key", "new_key")?;
     let (hash, bytes) = plan_blob(&plan)?;
     assert_eq!(hash, plan.plan_hash());
