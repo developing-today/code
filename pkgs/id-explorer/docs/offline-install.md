@@ -370,8 +370,11 @@ permit then enables this exact installation. Other releases retain their
 session-only behavior. Keep this authority independent of public archives,
 scores and replay eligibility.
 
-The command player saves each edited snapshot in encrypted browser storage.
-Start resumes the local copy only if the same signed build reproduces it.
+Before changing the local save or queueing an edit, the player asks a
+fresh instance of the signed build to restore, render and reproduce the
+snapshot under its normal limits. If that fails, the previous state and
+pending command stay on screen. A successful edit goes to encrypted
+browser storage. Start checks the saved state again before resuming.
 The existing backup preference defaults to enabled. Pausing stops uploads
 and leaves local saves and queued work intact. A session never receives
 another installation's save. Removing a pin leaves progress intact.

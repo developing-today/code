@@ -39,6 +39,9 @@ export async function startOfflineProgress({ owner,account,key,plan,signal,submi
   const { store,checkpoints } = await browserReconnect({ owner,account,policy,key,signal });
   const host = { owner,policy,account,signal,store,checkpoints,enabled:allowed,
     maxObjectBytes:maxBytes,authorize:allowed,observe,
+    // The verified transfer requires a discrepancy reporter. The queue
+    // quarantines the job. Only its aggregate state belongs in the UI.
+    report:()=>observe({ state:"blocked" }),
     async upload(request,pull,abort) {
       return receiveUpload({ ...host,signal:abort,job:request.job,store:new Map(),
         async commit({ job,base,bytes }) {

@@ -8,6 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { buildOfflineShell,publicOfflineRoots } from "../offline-shell-build.mjs";
+import { validProgress } from "../player/saves.mjs";
+import { saveReopenableProgress } from "../player/isolation/release-player.mjs";
+import { defaultBudget } from "../player/isolation/sandbox.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
 import { offlinePlan } from "../src/offline-install.mjs";
 import { catalogDb } from "./catalog-db.mjs";
@@ -132,6 +135,27 @@ test("signed scope binds ranked versions, each approval and withdrawal belongs t
   assert.deepEqual(after.grant.items.map(item=>item.grant.plan.id),[b.id]);
   assert.deepEqual(after.grant.selections,{ complete:null,popular:null,recommended:[b.id] });
   assert.ok(await crypto.subtle.verify("Ed25519",keyPin,new Uint8Array(after.proof),encode(JSON.stringify(after.grant))));
+});
+
+test("only an exact guest restore can replace a prior save or enqueue an edit",async t=>{
+  const f = await fixture(t);
+  const install = await f.install();
+  await install.advance();
+  await install.advance();
+  const { release } = await install.open();
+  t.after(release.disconnect);
+  const saved = [];
+  const save = (snapshot,guest=release)=>saveReopenableProgress(guest,{ save:value=>saved.push(value) },
+    snapshot,release.current,release.signal);
+  const previous = (await release.run({ actions:[{ op:"snapshot" }] })).results[0];
+  assert.ok(await save(previous));
+  // The storage validator allows this size, but a fresh run cannot
+  // ingest it. The second oracle is a guest silently dropping an edit.
+  const large = "x".repeat(defaultBudget.inputBytes+1);
+  assert.ok(validProgress(f.app,JSON.stringify({ state:large })));
+  assert.equal(await save(large),false);
+  assert.equal(await save("changed",{ run:()=>({ ok:true,results:["view",previous] }) }),false);
+  assert.deepEqual(saved,[previous]);
 });
 
 test("checkpoint grants require the signed installation, account and current policy",async t=>{

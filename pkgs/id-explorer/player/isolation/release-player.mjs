@@ -1,6 +1,17 @@
 // Private, host-owned controls for an admitted text-command release.
 // The named connection rechecks the signed build at every action. The
 // guest supplies text and a snapshot, never HTML, handlers or a transport.
+// Use the exact startup actions under the current guest's normal budget.
+// The storage envelope can fit snapshots the guest cannot restore.
+export async function saveReopenableProgress(release, progress, snapshot, current, signal) {
+  const actions = [{ op:"restore", text:snapshot }, { op:"view" }, { op:"snapshot" }];
+  const check = await release.run({ actions });
+  if (signal.aborted || !current() || !check.ok ||
+      typeof check.results[0] !== "string" || check.results[1] !== snapshot) return false;
+  await progress.save(snapshot, signal);
+  return true;
+}
+
 export function appendReleasePlayer(parent, release, { observe, trackFrames, progress }, current, signal) {
   const doc = parent.ownerDocument;
   const region = doc.createElement("section");
@@ -89,15 +100,24 @@ export function appendReleasePlayer(parent, release, { observe, trackFrames, pro
       if (typeof view !== "string" || typeof next !== "string" || !next.length)
         throw Error("unsupported view");
       if (saved && saved!==next) throw Error("Could not restore this copy");
-      let failed = false;
       if (op && progress) {
-        try { await progress.save(next,signal); } catch { failed = true; }
+        let savedEdit;
+        try { savedEdit = await saveReopenableProgress(release, progress, next, current, signal); }
+        catch {
+          if (!signal.aborted && current())
+            state.textContent = "Could not save this edit. Check storage and other tabs, then retry.";
+          return;
+        }
         if (signal.aborted || !current()) return;
+        if (!savedEdit) {
+          state.textContent = "This edit could not reopen. Your previous state is unchanged. Try a smaller edit.";
+          return;
+        }
       }
       output.textContent = view;
       snapshot = next;
       input.value = "";
-      state.textContent = failed ? "Could not save this edit. Check storage and other tabs before leaving." : "Ready";
+      state.textContent = "Ready";
       start.textContent = "Restart app";
       enable(true);
       if (!op) firstInteractive = performance.now();
