@@ -76,6 +76,8 @@ fn select_reply_answer(messages: &[Value], id: u64) -> Result<Option<Value>, Str
         }
     }
     Ok(answer)
+}
+
 /// Resolver callback used to look up a Bearer token from an [`AuthSource`].
 pub type AuthResolver = Arc<dyn Fn(&AuthSource) -> Option<String> + Send + Sync>;
 
