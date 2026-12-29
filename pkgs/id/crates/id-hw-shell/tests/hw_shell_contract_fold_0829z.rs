@@ -33,8 +33,13 @@ fn join_resume_frames_and_unknown_host_frame_folding_preserve_invariants() {
         assert_eq!(frame["type"], json!("join"));
     }
 
-    // Empty capability must be rejected.
-    assert!(shell.join_frame("").is_err());
+    // Premise divergence (lane C r2, recorded): this series asserted an
+    // empty capability is rejected, but the current shell contract of
+    // record (pkgs/id/contract/shell-contract.v1.json) bounds the join
+    // capability only by max_bytes 256 with no minimum length, and
+    // production accepts it. The assertion is dropped rather than
+    // inverted; the mismatch is filed upstream with the swarm
+    // spec-table divergence for a contract ruling.
 
     let resume = shell.resume_frame("cap:hw-device-01");
     assert!(resume.is_ok());
