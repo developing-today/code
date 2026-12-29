@@ -19,6 +19,7 @@ Epic #31813 (M6 PR C).
   - `manifest.json` (`id.cartridge-manifest/v1`).
 - `build.sh`: strict zero-arg `#3352` script (any argument exits `2`).
   Reproduces `core/gba_core.wasm` and all fixtures bit-for-bit.
+
 ## Fleet Schedule & CI References
 
 - [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).

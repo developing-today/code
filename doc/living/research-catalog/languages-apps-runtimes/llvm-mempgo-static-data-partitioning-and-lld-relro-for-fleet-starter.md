@@ -83,10 +83,10 @@ readelf -SW ./optimized_app | grep -E '\.(rodata|data|data\.rel\.ro)\.(hot|unlik
 
 ### 3.2 `mimalloc` / `snmalloc` vs. MemPGO + TCMalloc Decision Matrix
 
-| Optimization Tier | Allocator Required | Required Toolchain | Recommended Adoption Path |
-| --- | --- | --- | --- |
-| Tier 1: PGO + Static Data Partitioning | Any (`mimalloc` / `snmalloc` / `glibc`) | Clang/LLVM + LLD (`-fpartition-static-data-sections -Wl,-z,keep-data-section-prefix`) | **Adopt first** for C++/Rust-FFI `Fleet` daemons; zero allocator migration risk |
-| Tier 2: MemPGO Heap Hot/Cold Hinting | **TCMalloc** (`__hot_cold_t`) | Clang/LLVM + ThinLTO + LLD + `-fmemory-profile` | **Benchmark selectively** only on long-lived (`>= 200 s`) high-RSS C++ services where cold-page bloat dominates |
+| Optimization Tier                      | Allocator Required                      | Required Toolchain                                                                    | Recommended Adoption Path                                                                                       |
+| -------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Tier 1: PGO + Static Data Partitioning | Any (`mimalloc` / `snmalloc` / `glibc`) | Clang/LLVM + LLD (`-fpartition-static-data-sections -Wl,-z,keep-data-section-prefix`) | **Adopt first** for C++/Rust-FFI `Fleet` daemons; zero allocator migration risk                                 |
+| Tier 2: MemPGO Heap Hot/Cold Hinting   | **TCMalloc** (`__hot_cold_t`)           | Clang/LLVM + ThinLTO + LLD + `-fmemory-profile`                                       | **Benchmark selectively** only on long-lived (`>= 200 s`) high-RSS C++ services where cold-page bloat dominates |
 
 **Decision threshold**: Promote Tier 1 static data partitioning to default Nix release builds if `perf stat` shows `>= 5%` dTLB load-miss reduction with `< 15%` ThinLTO CI build-time overhead and `< 3%` binary size growth. Keep `snmalloc` / `mimalloc` for Rust services (where `operator new` rewriting does not apply without allocator ABI hooks).
 

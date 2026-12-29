@@ -25,12 +25,12 @@ RFC 9945 (BCP 245) establishes a unified moderation framework across all public 
 
 ## 3. Roles, Boundaries, and Out-of-Scope Actions
 
-| Role / Boundary | Responsibility |
-| --- | --- |
-| Forum administrators (WG chairs by default) | Hold primary day-to-day moderation responsibility for their administered fora. |
-| IETF Moderator Team | Establishes public moderation procedures; directly manages plenary fora (IETF discussion, IETF Last Call, plenary chat) and unadministered fora; intervenes when administrators are unresponsive or disruption spans multiple fora. |
-| Spam handling (Section 3.2) | Unsolicited bulk messages and spam are handled under the IESG Spam Statement without requiring extra moderation reporting. |
-| Out of scope (Section 3.1) | Datatracker account removal, restricting in-person/virtual/hybrid meeting participation, content removal or redaction, and non-IETF or private communications. |
+| Role / Boundary                             | Responsibility                                                                                                                                                                                                                      |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Forum administrators (WG chairs by default) | Hold primary day-to-day moderation responsibility for their administered fora.                                                                                                                                                      |
+| IETF Moderator Team                         | Establishes public moderation procedures; directly manages plenary fora (IETF discussion, IETF Last Call, plenary chat) and unadministered fora; intervenes when administrators are unresponsive or disruption spans multiple fora. |
+| Spam handling (Section 3.2)                 | Unsolicited bulk messages and spam are handled under the IESG Spam Statement without requiring extra moderation reporting.                                                                                                          |
+| Out of scope (Section 3.1)                  | Datatracker account removal, restricting in-person/virtual/hybrid meeting participation, content removal or redaction, and non-IETF or private communications.                                                                      |
 
 ## 4. Procedures, Transparency, Appeals, and Reinstatement
 
