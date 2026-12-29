@@ -86,26 +86,32 @@ proptest! {
             prop_assert!(!disabled.contains(peer));
         }
 
-        // Verify duplicate entries are always tagged DuplicateEntry: the
-        // n-th occurrence of a peer (n >= 2) corresponds to the n-th
-        // skipped entry for that peer, in order. (A sequential `find` over
-        // the skipped list returns the FIRST occurrence's own skip — e.g.
-        // NoPolicy for a policy-less peer — not the duplicate's entry:
-        // minimal failing case was two identical policy-less entries.)
-        let mut occurrence: BTreeMap<&str, usize> = BTreeMap::new();
+        // Verify duplicate entries are always tagged DuplicateEntry:
+        // plan() consults its seen-set before policy, so every occurrence
+        // after a peer's first is skipped as DuplicateEntry. The first
+        // occurrence is either eligible (no skip) or skipped with a
+        // policy reason — and this test's policy map is built across ALL
+        // occurrences, so a later occurrence can supply the policy that
+        // makes the first one eligible. Per peer, therefore: the skip
+        // count is k or k-1 for k occurrences; every skip after the
+        // first is DuplicateEntry; and when the first occurrence was
+        // eligible (k-1 skips), the first skip is a duplicate's too.
+        let mut occurrences: BTreeMap<&str, usize> = BTreeMap::new();
         for entry in &remotes {
-            let n = {
-                let count = occurrence.entry(entry.peer_id.as_str()).or_insert(0);
-                *count += 1;
-                *count
-            };
-            if n >= 2 {
-                let nth_skip = p
-                    .skipped
-                    .iter()
-                    .filter(|(id, _)| id == &entry.peer_id)
-                    .nth(n - 1);
-                prop_assert!(matches!(nth_skip, Some((_, SkipReason::DuplicateEntry))));
+            *occurrences.entry(entry.peer_id.as_str()).or_insert(0) += 1;
+        }
+        for (peer, k) in &occurrences {
+            let skips: Vec<&SkipReason> = p
+                .skipped
+                .iter()
+                .filter(|(id, _)| id.as_str() == *peer)
+                .map(|(_, reason)| reason)
+                .collect();
+            prop_assert!(skips.len() == *k || skips.len() + 1 == *k);
+            for (idx, reason) in skips.iter().enumerate() {
+                if idx > 0 || skips.len() + 1 == *k {
+                    prop_assert_eq!(*reason, &SkipReason::DuplicateEntry);
+                }
             }
         }
     }
