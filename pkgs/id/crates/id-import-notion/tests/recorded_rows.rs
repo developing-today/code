@@ -1,3 +1,11 @@
+//! # ABI Boundary Note
+//!
+//! Host-side Rust integration tests exercising Notion row conversion
+//! (`Inventory`, `Manifest`, `convert_database`, `convert_row`) strictly above
+//! the Roc host ABI defined in `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-world/platform.roc`. No C/Wasm FFI symbols or Roc
+//! platform bindings are declared or crossed here.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_import_notion::{

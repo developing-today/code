@@ -6,6 +6,7 @@
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
 > **Status update (2026-12-27, verified at `cd657265c6`)**: Live line numbers and `migration_control.rs` metrics moved since the 2026-12-10 (`82cb70e4a5`) snapshot:
+>
 > - `IDR-01`: `KEY_FILE`, `CLIENT_KEY_FILE`, and `SERVE_LOCK` hold in `pkgs/id/crates/id-core/src/lib.rs`, shifted from lines `142, 148, 154` to `220, 226, 232`.
 > - `IDR-08` drifted: `pkgs/id/crates/id-core/src/migration_control.rs` grew from `1,202` lines / `17` `#[test]` functions to **1,364 lines / 20 `#[test]` functions** (`pkgs/id/src/hosted_migration.rs` remains `949` lines).
 > - `IDR-10`: `pub enum LifecycleState` in `pkgs/id/crates/id-caps/src/declaration.rs` shifted from line `674` to line `709` (`id-directory` still has `17` `pub mod` and `id-groups` still has `3`).

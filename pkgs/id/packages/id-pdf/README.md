@@ -136,8 +136,9 @@ outside the source report the source page count.
 Run the package inline tests and consumer test suite from the repository root:
 
 ```sh
-roc test pkgs/id/packages/id-pdf/package.roc
-roc test pkgs/id/packages/id-pdf/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-pdf/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pdf/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pdf/tests/package.roc
 ```
 
 - [tests/package.roc](tests/package.roc) imports this package via the `pdf` alias (`package [Consumer] { pdf: "../package.roc" }`).

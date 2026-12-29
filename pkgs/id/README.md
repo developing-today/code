@@ -506,6 +506,7 @@ crates/                       # Workspace crates in pkgs/id/Cargo.toml
 ├── id-android-remote/        # Android Iroh remote-drive bridge (non-default)
 ├── id-bevy-bridge/           # Bevy world projection bridge (non-default)
 ├── id-wire/                  # Zero-dependency no_std + alloc WireProfile::Thin postcard-v1 codec (non-default)
+├── id-store-postgres/        # Opt-in V4 Postgres record-store capability profile (non-default)
 └── id-bevy-presenter/        # Bevy 2D presenter-client reference app (non-default)
 
 firmware/                     # ESP32 firmware skeleton (non-default member)

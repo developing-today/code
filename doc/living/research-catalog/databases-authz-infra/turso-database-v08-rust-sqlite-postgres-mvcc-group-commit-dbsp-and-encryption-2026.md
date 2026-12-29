@@ -26,23 +26,26 @@ On the managed cloud side, Turso **removed active database limits on every paid 
 
 ## Architecture & Feature Matrix (Late 2026)
 
-| Capability | Implementation in `tursodatabase/turso` | Status & Caveats |
-| --- | --- | --- |
-| **Multi-Dialect VDBE** | Compiles SQLite (`3.50.4`) and experimental **Postgres** dialect/wire protocol onto one Rust bytecode VM ([tursodatabase/turso](https://github.com/tursodatabase/turso)) | Positions Turso as an embeddable "LLVM of databases" across Rust, Go, JS (`@tursodatabase/database`), Python (`pyturso`), Java/JDBC, .NET, and **WebAssembly** |
-| **MVCC & `v0.8` Group Commit** | `BEGIN CONCURRENT` assigns logical timestamps + read/write sets without upfront locks; `v0.8` amortizes one `fsync` across batched commits ([Sauna Case Study](https://turso.tech/blog/2-million-databases-and-counting-the-architecture-behind-saunas-ai-teammate)) | Default mode remains single-writer (`SQLITE_BUSY` on concurrent writes); MVCC unlocks multi-writer throughput |
-| **Incremental Views & Search** | **DBSP** incremental view maintenance & query subscriptions; **Tantivy** FTS; **`vector32`** (4B/dim) & **`vector64`** (8B/dim) exact vector search | Unifies relational, reactive query subscriptions, FTS, and embeddings inside one embedded file |
-| **Encryption at Rest** | `experimental-encryption` flag with 32-byte hex key protecting DB storage, WAL, and MVCC logical logs ([Turso Manual](https://github.com/tursodatabase/turso/blob/main/docs/manual.md)) | **Caveats**: sync encryption not yet supported; external restore hooks reject built-in encrypted DBs; zero-byte initialization must be serialized |
-| **SQLite Compatibility Gaps** | Documented in [Turso Manual](https://github.com/tursodatabase/turso/blob/main/docs/manual.md) | **Not yet supported** in core manual: triggers, views, savepoints, `VACUUM`, non-UTF-8 encodings (`#5164`), and guaranteed identical query ordering (`#2964`) |
+| Capability                     | Implementation in `tursodatabase/turso`                                                                                                                                                                                                                              | Status & Caveats                                                                                                                                               |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Multi-Dialect VDBE**         | Compiles SQLite (`3.50.4`) and experimental **Postgres** dialect/wire protocol onto one Rust bytecode VM ([tursodatabase/turso](https://github.com/tursodatabase/turso))                                                                                             | Positions Turso as an embeddable "LLVM of databases" across Rust, Go, JS (`@tursodatabase/database`), Python (`pyturso`), Java/JDBC, .NET, and **WebAssembly** |
+| **MVCC & `v0.8` Group Commit** | `BEGIN CONCURRENT` assigns logical timestamps + read/write sets without upfront locks; `v0.8` amortizes one `fsync` across batched commits ([Sauna Case Study](https://turso.tech/blog/2-million-databases-and-counting-the-architecture-behind-saunas-ai-teammate)) | Default mode remains single-writer (`SQLITE_BUSY` on concurrent writes); MVCC unlocks multi-writer throughput                                                  |
+| **Incremental Views & Search** | **DBSP** incremental view maintenance & query subscriptions; **Tantivy** FTS; **`vector32`** (4B/dim) & **`vector64`** (8B/dim) exact vector search                                                                                                                  | Unifies relational, reactive query subscriptions, FTS, and embeddings inside one embedded file                                                                 |
+| **Encryption at Rest**         | `experimental-encryption` flag with 32-byte hex key protecting DB storage, WAL, and MVCC logical logs ([Turso Manual](https://github.com/tursodatabase/turso/blob/main/docs/manual.md))                                                                              | **Caveats**: sync encryption not yet supported; external restore hooks reject built-in encrypted DBs; zero-byte initialization must be serialized              |
+| **SQLite Compatibility Gaps**  | Documented in [Turso Manual](https://github.com/tursodatabase/turso/blob/main/docs/manual.md)                                                                                                                                                                        | **Not yet supported** in core manual: triggers, views, savepoints, `VACUUM`, non-UTF-8 encodings (`#5164`), and guaranteed identical query ordering (`#2964`)  |
 
 ## Failure Modes & Operational Guardrails
+
 - **Encryption + Sync Mismatch**: Built-in local encryption (`experimental-encryption`) does **not** currently cover Turso remote sync; apps needing end-to-end encrypted cloud sync must encrypt payload columns at the application layer or pair with Willow/Subduction.
 - **SQLite Drop-In Audit**: Migrating an existing SQLite schema that relies on `TRIGGER`s, `SAVEPOINT`s, or `VACUUM` will fail until those features land; check `docs/manual.md` before swapping `rusqlite` for `turso`.
 
 ## Concrete Relevance to `id`, `Launchpad`, `Super`, and `Fleet`
+
 - **`id` & `Launchpad` Local-First Storage**: `cargo add turso` (plus Wasm support) gives Rust + browser clients a single pure-Rust SQLite-compatible engine with `BEGIN CONCURRENT` MVCC, Tantivy FTS, and DBSP reactive views—without C SQLite FFI headaches (see [Turso v0.8 MVCC, DBSP & Encryption Eval Starter](./turso-v08-mvcc-dbsp-and-encryption-eval-for-id-and-launchpad-starter.md)).
 - **Database-Per-Tenant Agent State**: With Turso's May 2026 removal of per-database limits, spinning up isolated per-workspace or per-agent SQLite DBs becomes economically viable alongside Cloudflare Durable Objects SQLite.
 
 ## References
+
 - [tursodatabase/turso Repository on GitHub](https://github.com/tursodatabase/turso)
 - [Turso Database Manual (`docs/manual.md`)](https://github.com/tursodatabase/turso/blob/main/docs/manual.md)
 - [2 Million Databases and Counting: Sauna's Architecture on Turso (Nov 2, 2026)](https://turso.tech/blog/2-million-databases-and-counting-the-architecture-behind-saunas-ai-teammate)

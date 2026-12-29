@@ -48,13 +48,13 @@ Verified directly from [`JEP 454`](https://openjdk.org/jeps/454) and [`JEP 472`]
 
 ## 3. History, Tooling (`jextract`) & GraalVM Native Image (`2024`–`2026`)
 
-| Milestone / Tool | Timeline | Technical Shift | Source |
-| :--- | :--- | :--- | :--- |
-| `JEP 454` (JDK 22) | Mar 2024 | Finalized `java.lang.foreign` FFM API after three previews (`JEP 442`) | [JEP 454](https://openjdk.org/jeps/454) |
-| `JEP 472` (JDK 24) | 2025 | Unified JNI + FFM native-access warnings (`--illegal-native-access=warn`), `jnativescan`, and JFR library load/unload events | [JEP 472](https://openjdk.org/jeps/472) |
-| `JDK 25` LTS & GraalVM 25 Native Image | 2025–2026 | FFM downcalls/upcalls enabled by default in GraalVM JDK 25 Native Image (Linux/Windows x64) with `reachability-metadata` / framework build items (e.g., Quarkus `#53423`) | [Quarkus Status](https://status.quarkus.io/), [Grokipedia JNI/FFM Summary](https://grokipedia.com/page/Java_Native_Interface) |
-| `LWJGL 3` FFM Default | Aug 2026 | Switched JDK 25+ default bindings to FFM downcalls/upcalls + GraalVM Native Image compatibility | [LWJGL Releases](https://github.com/LWJGL/lwjgl3/releases) |
-| `jextract` & Integrated Toolchains | 2025–2026 | Standalone OpenJDK `jextract` parses C headers via libclang to emit `MethodHandle`/`MemoryLayout` Java bindings; build tools like Elide (`1.6.2`, Nov 2026) embed `--jextract` directly in `javac` | [Elide Docs](https://elide.help/docs/toolchain/jvm/javac), [HDF5 Audit 2026](https://www.hdfgroup.org/wp-content/uploads/2026/09/HDF5_SHINES_2026_001.pdf) |
+| Milestone / Tool                       | Timeline  | Technical Shift                                                                                                                                                                                    | Source                                                                                                                                                     |
+| :------------------------------------- | :-------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `JEP 454` (JDK 22)                     | Mar 2024  | Finalized `java.lang.foreign` FFM API after three previews (`JEP 442`)                                                                                                                             | [JEP 454](https://openjdk.org/jeps/454)                                                                                                                    |
+| `JEP 472` (JDK 24)                     | 2025      | Unified JNI + FFM native-access warnings (`--illegal-native-access=warn`), `jnativescan`, and JFR library load/unload events                                                                       | [JEP 472](https://openjdk.org/jeps/472)                                                                                                                    |
+| `JDK 25` LTS & GraalVM 25 Native Image | 2025–2026 | FFM downcalls/upcalls enabled by default in GraalVM JDK 25 Native Image (Linux/Windows x64) with `reachability-metadata` / framework build items (e.g., Quarkus `#53423`)                          | [Quarkus Status](https://status.quarkus.io/), [Grokipedia JNI/FFM Summary](https://grokipedia.com/page/Java_Native_Interface)                              |
+| `LWJGL 3` FFM Default                  | Aug 2026  | Switched JDK 25+ default bindings to FFM downcalls/upcalls + GraalVM Native Image compatibility                                                                                                    | [LWJGL Releases](https://github.com/LWJGL/lwjgl3/releases)                                                                                                 |
+| `jextract` & Integrated Toolchains     | 2025–2026 | Standalone OpenJDK `jextract` parses C headers via libclang to emit `MethodHandle`/`MemoryLayout` Java bindings; build tools like Elide (`1.6.2`, Nov 2026) embed `--jextract` directly in `javac` | [Elide Docs](https://elide.help/docs/toolchain/jvm/javac), [HDF5 Audit 2026](https://www.hdfgroup.org/wp-content/uploads/2026/09/HDF5_SHINES_2026_001.pdf) |
 
 ## 4. Benchmarks & Performance Trade-Offs
 
@@ -75,13 +75,13 @@ Verified directly from [`JEP 454`](https://openjdk.org/jeps/454) and [`JEP 472`]
 
 ## 6. Comparative Matrix: FFM vs. JNI (`jni-rs`) vs. `UniFFI` vs. JNA (`2026`)
 
-| Dimension | Project Panama FFM (`JEP 454`) | Raw JNI (`jni-rs` `0.22.5`) | `UniFFI` (`0.32` Kotlin) | JNA |
-| :--- | :--- | :--- | :--- | :--- |
-| **Runtime Support** | Desktop/Server JVM (`JDK 22+` / `25` LTS), GraalVM 25 Native Image | All JVMs **plus Android ART** | Desktop JVM (via JNA/JNI) & **Android ART** | Desktop JVM & Android (slower) |
-| **C/Rust Glue Required** | **Zero** C wrapper (consumes Rust `extern "C"` `.so`/`.dll` + `cbindgen` header via `jextract`) | High (`jni-rs` glue, `AttachGuard`, MUTF-8, pending-exception guards) | Low (generated from Rust proc-macros / UDL) | Zero C glue (reflection/libffi) |
-| **Memory Safety** | Bounds-checked `MemorySegment` + deterministic `Arena` | Manual; UB crashes JVM/ART | Generated FFI buffer serialization | Manual; easy to crash on struct mismatch |
-| **Call Overhead** | Lowest (`~12%` faster than JNI when `static final` cached) | Low (hot-path baseline on Android) | Moderate (buffer copy/serialization) | High (avoid hot loops) |
-| **Native Access Gate** | `--enable-native-access` (`JEP 472`) | `--enable-native-access` on JDK 24+ (`JEP 472`); unrestricted on ART | Inherits JNI/JNA gate on JDK 24+ | Inherits JNI/libffi gate on JDK 24+ |
+| Dimension                | Project Panama FFM (`JEP 454`)                                                                  | Raw JNI (`jni-rs` `0.22.5`)                                           | `UniFFI` (`0.32` Kotlin)                    | JNA                                      |
+| :----------------------- | :---------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------- | :------------------------------------------ | :--------------------------------------- |
+| **Runtime Support**      | Desktop/Server JVM (`JDK 22+` / `25` LTS), GraalVM 25 Native Image                              | All JVMs **plus Android ART**                                         | Desktop JVM (via JNA/JNI) & **Android ART** | Desktop JVM & Android (slower)           |
+| **C/Rust Glue Required** | **Zero** C wrapper (consumes Rust `extern "C"` `.so`/`.dll` + `cbindgen` header via `jextract`) | High (`jni-rs` glue, `AttachGuard`, MUTF-8, pending-exception guards) | Low (generated from Rust proc-macros / UDL) | Zero C glue (reflection/libffi)          |
+| **Memory Safety**        | Bounds-checked `MemorySegment` + deterministic `Arena`                                          | Manual; UB crashes JVM/ART                                            | Generated FFI buffer serialization          | Manual; easy to crash on struct mismatch |
+| **Call Overhead**        | Lowest (`~12%` faster than JNI when `static final` cached)                                      | Low (hot-path baseline on Android)                                    | Moderate (buffer copy/serialization)        | High (avoid hot loops)                   |
+| **Native Access Gate**   | `--enable-native-access` (`JEP 472`)                                                            | `--enable-native-access` on JDK 24+ (`JEP 472`); unrestricted on ART  | Inherits JNI/JNA gate on JDK 24+            | Inherits JNI/libffi gate on JDK 24+      |
 
 ## 7. Cross-Platform, Wasm & Android Implications
 
