@@ -8,7 +8,8 @@ from otel_k8sevents_receiver import parse_duration, validate_deployment
 
 def clean_config():
     return {
-        "replicas": 2, "leader_election": True,
+        "replicas": 2,
+        "leader_election": True,
         "strategy": {"type": "RollingUpdate"},
         "checkpoint": {"storage": True, "access_modes": ["ReadWriteMany"]},
         "receiver": {"dedup_interval": "10m"},
@@ -39,8 +40,7 @@ class K8sEventsReceiverTest(unittest.TestCase):
 
     def test_checkpoint_needs_readwritemany_for_failover(self):
         cfg = clean_config()
-        cfg["checkpoint"] = {"storage": True,
-                             "access_modes": ["ReadWriteOnce"]}
+        cfg["checkpoint"] = {"storage": True, "access_modes": ["ReadWriteOnce"]}
         errors, _ = validate_deployment(cfg)
         self.assertTrue(any("ReadWriteMany" in e for e in errors))
         cfg["checkpoint"] = {"storage": False}

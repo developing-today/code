@@ -10,23 +10,25 @@ mod = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = mod
 _spec.loader.exec_module(mod)
 
-DOC = json.dumps({
-    "linkset": [
-        {
-            "anchor": "https://example.com/",
-            "author": [{"href": "https://example.com/author", "title": "Author"}],
-            "item": [
-                {
-                    "href": "https://example.com/item/1",
-                    "title*": {"language": "de", "value": "Eintrag ü"},
-                    "type": "text/html",
-                    "hreflang": ["de"],
-                }
-            ],
-        },
-        {"service-desc": [{"href": "/openapi.json", "type": "application/json"}]},
-    ]
-})
+DOC = json.dumps(
+    {
+        "linkset": [
+            {
+                "anchor": "https://example.com/",
+                "author": [{"href": "https://example.com/author", "title": "Author"}],
+                "item": [
+                    {
+                        "href": "https://example.com/item/1",
+                        "title*": {"language": "de", "value": "Eintrag ü"},
+                        "type": "text/html",
+                        "hreflang": ["de"],
+                    }
+                ],
+            },
+            {"service-desc": [{"href": "/openapi.json", "type": "application/json"}]},
+        ]
+    }
+)
 
 
 class LinksetJsonTests(unittest.TestCase):
@@ -79,7 +81,7 @@ class LinksetJsonTests(unittest.TestCase):
         self.assertIsNone(contexts[1].anchor)
 
     def test_text_form_rejects_missing_rel_and_unquoted_garbage(self):
-        for bad in ("</a>", "</a>; title=\"x\"", "not-a-link", ""):
+        for bad in ("</a>", '</a>; title="x"', "not-a-link", ""):
             with self.assertRaises(mod.LinksetError, msg=bad):
                 mod.parse_linkset_text(bad)
 
@@ -94,12 +96,12 @@ class ExtValueTests(unittest.TestCase):
 
     def test_invalid_charset_and_encoding_rejected(self):
         for bad in (
-            "KOI8-R''abc",          # unsupported charset
-            "UTF-8'de",             # missing separator
-            "UTF-8'de'bad%2",       # truncated escape
-            "UTF-8'de'bad%zz",      # non-hex escape
-            "UTF-8'de'has space",   # raw space must be encoded
-            "UTF-8'de'%C3%28",      # invalid UTF-8 payload
+            "KOI8-R''abc",  # unsupported charset
+            "UTF-8'de",  # missing separator
+            "UTF-8'de'bad%2",  # truncated escape
+            "UTF-8'de'bad%zz",  # non-hex escape
+            "UTF-8'de'has space",  # raw space must be encoded
+            "UTF-8'de'%C3%28",  # invalid UTF-8 payload
             "UTF-8'not a tag'abc",  # invalid language
         ):
             with self.assertRaises(mod.LinksetError, msg=bad):

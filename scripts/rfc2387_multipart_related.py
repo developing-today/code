@@ -10,14 +10,17 @@ Grounded in doc/20261217220202_research_supplement-rfc2387-mime-multipart-relate
 (batch 21513-b318 Track C, cells C421-C423). Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
 from urllib.parse import unquote
 
-_PARAM_RE = re.compile(r';\s*([A-Za-z0-9!#$&+\-.^_`|~]+)\s*=\s*'
-                       r'("(?:[^"\\]|\\.)*"|[^;]*)')
+_PARAM_RE = re.compile(
+    r";\s*([A-Za-z0-9!#$&+\-.^_`|~]+)\s*=\s*"
+    r'("(?:[^"\\]|\\.)*"|[^;]*)'
+)
 
 
 class MultipartRelatedError(ValueError):
@@ -69,8 +72,7 @@ def parse_content_type(header: str) -> tuple[str, dict[str, str]]:
     return head.strip().lower(), params
 
 
-def resolve_root(content_type_header: str,
-                 parts: list[RelatedPart]) -> RelatedPart:
+def resolve_root(content_type_header: str, parts: list[RelatedPart]) -> RelatedPart:
     """Resolve and validate the root part of a multipart/related body."""
     media, params = parse_content_type(content_type_header)
     if media != "multipart/related":
@@ -80,13 +82,20 @@ def resolve_root(content_type_header: str,
     declared = params.get("type")
     if not declared:
         raise MissingTypeParameter(
-            "multipart/related requires a type parameter (RFC 2387 sec. 3.1)")
+            "multipart/related requires a type parameter (RFC 2387 sec. 3.1)"
+        )
     start = params.get("start")
     if start:
         wanted = normalize_content_id(start)
-        root = next((p for p in parts
-                     if p.content_id is not None
-                     and normalize_content_id(p.content_id) == wanted), None)
+        root = next(
+            (
+                p
+                for p in parts
+                if p.content_id is not None
+                and normalize_content_id(p.content_id) == wanted
+            ),
+            None,
+        )
         if root is None:
             raise RootNotFound(f"start Content-ID {start!r} names no part")
     else:
@@ -94,7 +103,8 @@ def resolve_root(content_type_header: str,
     if _media_type(declared) != _media_type(root.content_type):
         raise RootTypeMismatch(
             f"type parameter {declared!r} does not match root part "
-            f"content type {root.content_type!r}")
+            f"content type {root.content_type!r}"
+        )
     return root
 
 
@@ -102,7 +112,9 @@ def resolve_cid(reference: str, parts: list[RelatedPart]) -> RelatedPart:
     """Resolve a cid: reference with angle-bracket normalization."""
     wanted = normalize_content_id(reference)
     for part in parts:
-        if part.content_id is not None and \
-                normalize_content_id(part.content_id) == wanted:
+        if (
+            part.content_id is not None
+            and normalize_content_id(part.content_id) == wanted
+        ):
             return part
     raise RootNotFound(f"cid reference {reference!r} names no part")

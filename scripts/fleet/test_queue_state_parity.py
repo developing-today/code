@@ -266,6 +266,88 @@ class CompareLeaseIdentityTests(unittest.TestCase):
         with self.assertRaises(parity.ParityError):
             parity.compare_lease_identity([1, "2"], [1])
 
+
+class CompareWorkerIdentityTests(unittest.TestCase):
+    def test_exact_worker_key_membership_accounts_for_row_counts(self):
+        actual = parity.compare_worker_identity(["a", "b", "c"], ["b", "c", "d"])
+        self.assertEqual(
+            actual,
+            {
+                "table": "workers",
+                "key": "worker_id",
+                "d1_rows": 3,
+                "turso_rows": 3,
+                "shared_keys": 2,
+                "d1_only_keys": 1,
+                "turso_only_keys": 1,
+                "values_compared": False,
+            },
+        )
+
+    def test_worker_count_delta_equals_one_sided_key_delta(self):
+        from itertools import combinations
+
+        keys = ("a", "b", "c")
+        subsets = [
+            list(combo)
+            for size in range(len(keys) + 1)
+            for combo in combinations(keys, size)
+        ]
+        for d1_ids in subsets:
+            for turso_ids in subsets:
+                with self.subTest(d1=d1_ids, turso=turso_ids):
+                    result = parity.compare_worker_identity(d1_ids, turso_ids)
+                    self.assertEqual(
+                        result["d1_rows"] - result["turso_rows"],
+                        result["d1_only_keys"] - result["turso_only_keys"],
+                    )
+
+    def test_duplicate_or_invalid_worker_keys_are_rejected(self):
+        with self.assertRaises(parity.ParityError):
+            parity.compare_worker_identity(["a", "a"], ["a"])
+        with self.assertRaises(parity.ParityError):
+            parity.compare_worker_identity([""], [])
+
+    def test_worker_key_parsers_require_nonempty_strings(self):
+        self.assertEqual(parity._worker_ids_from_d1([{"worker_id": "a"}]), ["a"])
+        self.assertEqual(parity._worker_ids_from_turso([["a"]]), ["a"])
+        with self.assertRaises(parity.ParityError):
+            parity._worker_ids_from_d1([{"worker_id": ""}])
+        with self.assertRaises(parity.ParityError):
+            parity._worker_ids_from_turso([[None]])
+
+
+class CompareLaneIdentityTests(unittest.TestCase):
+    def test_exact_lane_key_membership_accounts_for_row_counts(self):
+        actual = parity.compare_lane_identity(["a", "b", "c"], ["b", "c", "d"])
+        self.assertEqual(
+            actual,
+            {
+                "table": "lanes",
+                "key": "lane_id",
+                "d1_rows": 3,
+                "turso_rows": 3,
+                "shared_keys": 2,
+                "d1_only_keys": 1,
+                "turso_only_keys": 1,
+                "values_compared": False,
+            },
+        )
+
+    def test_duplicate_or_invalid_lane_keys_are_rejected(self):
+        with self.assertRaises(parity.ParityError):
+            parity.compare_lane_identity(["a", "a"], ["a"])
+        with self.assertRaises(parity.ParityError):
+            parity.compare_lane_identity([""], [])
+
+    def test_d1_and_turso_lane_key_parsers_require_nonempty_strings(self):
+        self.assertEqual(parity._lane_ids_from_d1([{"lane_id": "a"}]), ["a"])
+        self.assertEqual(parity._lane_ids_from_turso([["a"]]), ["a"])
+        with self.assertRaises(parity.ParityError):
+            parity._lane_ids_from_d1([{"lane_id": ""}])
+        with self.assertRaises(parity.ParityError):
+            parity._lane_ids_from_turso([[None]])
+
     def test_count_sql_is_select_only_and_rejects_untrusted_identifiers(self):
         queries = parity.count_queries(["tasks", "repo_task_lane_ledger"])
         self.assertEqual(len(queries), 1)
@@ -337,7 +419,9 @@ class MainTests(unittest.TestCase):
             parity.D1_TOKEN_SECRET: "D1-PRIVATE-TOKEN",
             parity.TURSO_TOKEN_SECRET: "TURSO-PRIVATE-TOKEN",
         }
-        tables = ["leases", "repo_task_lane_ledger", "tasks"]
+        tables = ["lanes", "leases", "repo_task_lane_ledger", "tasks", "workers"]
+        lane_ids = {"d1": ["lane-a", "lane-b"], "turso": ["lane-b"]}
+        worker_ids = {"d1": ["worker-a", "worker-b"], "turso": ["worker-b", "worker-c"]}
         d1_keys = {
             "leases": [4, 6],
             "repo_task_lane_ledger": [1, 2, 4, 6],
@@ -349,9 +433,11 @@ class MainTests(unittest.TestCase):
             "tasks": [1, 2, 3],
         }
         counts = {
+            "lanes": 2,
             "leases": 2,
             "repo_task_lane_ledger": 4,
             "tasks": 4,
+            "workers": 2,
         }
 
         def secret_get(name):
@@ -388,6 +474,16 @@ class MainTests(unittest.TestCase):
                 if is_d1:
                     return d1_response([{"name": table} for table in tables])
                 return turso_response([[table] for table in tables])
+            if "SELECT lane_id" in sql:
+                keys = lane_ids["d1" if is_d1 else "turso"]
+                if is_d1:
+                    return d1_response([{"lane_id": key} for key in keys])
+                return turso_response([[key] for key in keys])
+            if "SELECT worker_id" in sql:
+                keys = worker_ids["d1" if is_d1 else "turso"]
+                if is_d1:
+                    return d1_response([{"worker_id": key} for key in keys])
+                return turso_response([[key] for key in keys])
             if "AS key" in sql:
                 table = next(table for table in tables if table in sql)
                 keys = (d1_keys if is_d1 else turso_keys)[table]
@@ -444,6 +540,32 @@ class MainTests(unittest.TestCase):
             secret_get=secret_get,
             post=post,
             checked_at="2026-12-14T05:00:00Z",
+        )
+        self.assertEqual(
+            report["lane_identity"],
+            {
+                "table": "lanes",
+                "key": "lane_id",
+                "d1_rows": 2,
+                "turso_rows": 1,
+                "shared_keys": 1,
+                "d1_only_keys": 1,
+                "turso_only_keys": 0,
+                "values_compared": False,
+            },
+        )
+        self.assertEqual(
+            report["worker_identity"],
+            {
+                "table": "workers",
+                "key": "worker_id",
+                "d1_rows": 2,
+                "turso_rows": 2,
+                "shared_keys": 1,
+                "d1_only_keys": 1,
+                "turso_only_keys": 1,
+                "values_compared": False,
+            },
         )
         self.assertEqual(
             report["ledger_identity"],

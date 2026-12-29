@@ -1,4 +1,5 @@
 """RFC 3629 UTF-8 tests (#27318). Oracle: RFC 3629 section 4 table."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -14,13 +15,13 @@ class Rfc3629Test(unittest.TestCase):
         cases = {
             b"\x00": [0x00],
             b"\x7f": [0x7F],
-            b"\xc2\x80": [0x80],          # smallest 2-byte
-            b"\xdf\xbf": [0x7FF],         # largest 2-byte
-            b"\xe0\xa0\x80": [0x800],     # smallest 3-byte
-            b"\xed\x9f\xbf": [0xD7FF],    # just below surrogates
-            b"\xee\x80\x80": [0xE000],    # just above surrogates
+            b"\xc2\x80": [0x80],  # smallest 2-byte
+            b"\xdf\xbf": [0x7FF],  # largest 2-byte
+            b"\xe0\xa0\x80": [0x800],  # smallest 3-byte
+            b"\xed\x9f\xbf": [0xD7FF],  # just below surrogates
+            b"\xee\x80\x80": [0xE000],  # just above surrogates
             b"\xef\xbf\xbf": [0xFFFF],
-            b"\xf0\x90\x80\x80": [0x10000],   # smallest 4-byte
+            b"\xf0\x90\x80\x80": [0x10000],  # smallest 4-byte
             b"\xf4\x8f\xbf\xbf": [0x10FFFF],  # largest valid
             "aé€\U0001f600".encode("utf-8"): [0x61, 0xE9, 0x20AC, 0x1F600],
         }
@@ -29,9 +30,9 @@ class Rfc3629Test(unittest.TestCase):
 
     def test_overlongs_rejected(self):
         for data in (
-            b"\xc0\x80",        # overlong NUL
-            b"\xc1\xbf",        # overlong U+007F
-            b"\xe0\x80\x80",    # E0 with low second byte
+            b"\xc0\x80",  # overlong NUL
+            b"\xc1\xbf",  # overlong U+007F
+            b"\xe0\x80\x80",  # E0 with low second byte
             b"\xe0\x9f\xbf",
             b"\xf0\x80\x80\x80",
             b"\xf0\x8f\xbf\xbf",
@@ -72,8 +73,18 @@ class Rfc3629Test(unittest.TestCase):
         self.assertEqual(ctx.exception.offset, 2)
 
     def test_encode_round_trip_and_refusals(self):
-        for cp in (0x00, 0x7F, 0x80, 0x7FF, 0x800, 0xD7FF, 0xE000,
-                   0xFFFF, 0x10000, 0x10FFFF):
+        for cp in (
+            0x00,
+            0x7F,
+            0x80,
+            0x7FF,
+            0x800,
+            0xD7FF,
+            0xE000,
+            0xFFFF,
+            0x10000,
+            0x10FFFF,
+        ):
             self.assertEqual(mod.validate_utf8(mod.encode_codepoint(cp)), [cp])
         for cp in (-1, 0xD800, 0xDFFF, 0x110000):
             with self.assertRaises(mod.Utf8Error, msg=hex(cp)):

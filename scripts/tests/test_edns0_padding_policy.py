@@ -1,4 +1,5 @@
 """EDNS(0) padding policy tests (#27288)."""
+
 import importlib.util
 import sys
 import unittest

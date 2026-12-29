@@ -174,7 +174,10 @@ mod tests {
         ];
         let found = audit_handler(&h);
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].rule, NegotiationRule::SharedStrongEtagAcrossCodings);
+        assert_eq!(
+            found[0].rule,
+            NegotiationRule::SharedStrongEtagAcrossCodings
+        );
     }
 
     #[test]

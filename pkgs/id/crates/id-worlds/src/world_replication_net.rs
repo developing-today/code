@@ -1607,3 +1607,56 @@ mod tests {
         world.shutdown().await.unwrap();
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn ensure_nonce_accepts_any_nonzero_and_rejects_all_zero(
+            nonce in prop::array::uniform16(any::<u8>()),
+        ) {
+            let is_zero = nonce.iter().all(|b| *b == 0);
+            prop_assert_eq!(ensure_nonce(&nonce).is_err(), is_zero);
+            prop_assert!(ensure_nonce(&[0_u8; 16]).is_err());
+        }
+
+        #[test]
+        fn fresh_session_nonce_is_always_nonzero(_iteration in 0_u8..32) {
+            let nonce = fresh_session_nonce();
+            prop_assert!(ensure_nonce(&nonce).is_ok());
+            prop_assert!(nonce.iter().any(|b| *b != 0));
+        }
+
+        #[test]
+        fn replication_request_deserializes_and_redacts_admin_token_in_debug(
+            world in prop::option::of("[a-z0-9_-]{1,32}"),
+            admin_token in "[A-Za-z0-9]{12,48}",
+            session_nonce in prop::array::uniform16(any::<u8>()),
+        ) {
+            let payload = match &world {
+                Some(name) => serde_json::json!({
+                    "world": name,
+                    "admin_token": admin_token,
+                    "session_nonce": session_nonce,
+                }),
+                None => serde_json::json!({
+                    "admin_token": admin_token,
+                    "session_nonce": session_nonce,
+                }),
+            };
+            let decoded: ReplicationRequest = serde_json::from_value(payload).unwrap();
+            prop_assert_eq!(decoded.world.as_deref(), world.as_deref());
+            prop_assert_eq!(&decoded.admin_token, &admin_token);
+            prop_assert_eq!(decoded.session_nonce, session_nonce);
+
+            let rendered = format!("{decoded:?}");
+            prop_assert!(rendered.contains("[REDACTED]"));
+            prop_assert!(!rendered.contains(&admin_token));
+        }
+    }
+}

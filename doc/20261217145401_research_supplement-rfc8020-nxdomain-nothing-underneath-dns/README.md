@@ -28,3 +28,4 @@ RFC 8020 clarifies the tree semantics of DNS `NXDOMAIN` (RCODE 3): when a DNS re
 - Verify authoritative DNS implementations return `NOERROR`/`NODATA` (never `NXDOMAIN`) for Empty Non-Terminals.
 - Confirm recursive negative-cache lookups check ancestor labels up to the zone boundary and respect RFC 2308 SOA negative TTL caps.
 - Verify CNAME-to-NXDOMAIN responses cache subtree non-existence only for the terminal target name.
+  - S. Bortzmeyer & S. Huque, _NXDOMAIN: There Really Is Nothing Underneath_, IETF Proposed Standard, RFC 8020 (November 2016; updates RFC 1034 and RFC 2308): https://www.rfc-editor.org/info/rfc8020

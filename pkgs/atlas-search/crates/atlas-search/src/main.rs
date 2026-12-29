@@ -35,7 +35,10 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 
 use atlas_core::filters::{Filters, split_csv};
-use atlas_core::shards::{ShardedBackend, TierCeiling, open_from_spec_with_options};
+use atlas_core::shards::{
+    ShardedBackend, TierCeiling, open_content_stores_from_spec, open_from_spec_with_options,
+    open_keyword_stores_from_spec,
+};
 use atlas_core::turso::{TURSO_HOST, resolve_turso_token};
 use atlas_core::{
     AtlasEmbedder, CachingEmbedder, DisclosureContext, Error as CoreError, FeedbackInput,
@@ -474,7 +477,7 @@ struct SearchArgs {
     /// human-readable output instead of JSON
     #[arg(long)]
     text: bool,
-    /// EXPERIMENTAL, off by default: serve the vector branch from the atlas core shard fan-out (dir:<path> or turso[:<org>]); FTS, details and --expand stay on the backend (issue #5755). Skips --via-service.
+    /// EXPERIMENTAL, off by default: serve search from the atlas core shard fan-out (dir:<path> or turso[:<org>]): the vector branch from the scan shards, the keyword branch from the tier keyword stores, and details from the tier content stores (#34290); anything the stores cannot serve stays on the backend. Skips --via-service.
     #[arg(long, env = "ATLAS_SHARDS")]
     shards: Option<String>,
     /// path to the catalog/source-registry database for occurrence attribution (#3125 slice 7): with --shards, occurrence rows resolve their source locators to registered roots (root_id). Requires --shards.
@@ -685,6 +688,12 @@ struct CliEmbedder {
     cell: OnceLock<Result<LoadedEmbedder, String>>,
     model: String,
     embedder: EmbedderChoice,
+    /// The in-shard embedding-cache tier (#34352), injected by
+    /// serve mode when `ATLAS_EMBED_CACHE_IN_SHARD` is set and a
+    /// shard set is configured: the cache built at first use then
+    /// reads/writes query embeddings in the shards themselves.
+    /// `None` (every other path) keeps the §3.1 env behavior.
+    shared_store: Option<std::sync::Arc<dyn atlas_core::embed_cache::SharedEmbeddingStore>>,
 }
 
 impl CliEmbedder {
@@ -693,7 +702,16 @@ impl CliEmbedder {
             cell: OnceLock::new(),
             model,
             embedder,
+            shared_store: None,
         }
+    }
+
+    fn with_shared_store(
+        mut self,
+        store: std::sync::Arc<dyn atlas_core::embed_cache::SharedEmbeddingStore>,
+    ) -> CliEmbedder {
+        self.shared_store = Some(store);
+        self
     }
 
     fn load(&self) -> Result<&LoadedEmbedder, CoreError> {
@@ -712,7 +730,15 @@ impl CliEmbedder {
                     return Ok(LoadedEmbedder::Fixed(FixedEmbedder { raw }));
                 }
                 load_embedder(&self.model, self.embedder).map(|e| {
-                    let cache = QueryEmbeddingCache::from_env(&self.model, fetch_model::MODEL_REV);
+                    let cache = match &self.shared_store {
+                        Some(store) => QueryEmbeddingCache::with_store(
+                            &self.model,
+                            fetch_model::MODEL_REV,
+                            Some(std::sync::Arc::clone(store)),
+                            atlas_core::embed_cache::DEFAULT_MEMORY_CAPACITY,
+                        ),
+                        None => QueryEmbeddingCache::from_env(&self.model, fetch_model::MODEL_REV),
+                    };
                     LoadedEmbedder::Real(Box::new(CachingEmbedder::new(
                         e,
                         std::sync::Arc::new(cache),
@@ -1003,6 +1029,7 @@ fn proto_search_request(args: &SearchArgs) -> SearchRequest {
         page_limit: None,
         context: Some(args.context.clone()),
         corpora: Vec::new(),
+        launchpad_user: None,
     }
 }
 
@@ -1231,6 +1258,22 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
         let mut sharded = ShardedBackend::new(backend, set).with_model_embedder(
             std::sync::Arc::new(MandatedModelEmbedder::new(embedder.clone())),
         );
+        // #34290: attach the tier content stores from the same
+        // spec, successor switch on — hydration is served from
+        // them, not the wrapped monolith — and the tier keyword
+        // stores, which serve the keyword branch.
+        let stores = open_content_stores_from_spec(
+            spec,
+            TierCeiling::from_sensitivity(filters.max_sensitivity),
+        )
+        .map_err(map_err)?;
+        sharded = sharded.with_content_stores(stores, true);
+        let keyword = open_keyword_stores_from_spec(
+            spec,
+            TierCeiling::from_sensitivity(filters.max_sensitivity),
+        )
+        .map_err(map_err)?;
+        sharded = sharded.with_keyword_stores(keyword);
         if let Some(path) = args.source_registry.as_deref() {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             sharded = sharded.with_source_registry(conn);
@@ -1268,6 +1311,7 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
         },
         parameters: parameters_from_args(&args),
         context,
+        launchpad: None,
     };
     // Trace capture (issue #9973): every executed search persists
     // an atlas-query-trace/v1 record and returns its query_id in
@@ -1360,8 +1404,28 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
         }
         None => Box::new(TursoBackend::new(&settings.vec_table).map_err(map_err)?),
     };
+    // In-shard embedding cache (#34352): with the flag set and a
+    // shard spec configured, the shared embedder's cache tier is
+    // the shard set itself. The set is opened once here for the
+    // store and again for the backend below (discovery is cheap
+    // next to a service lifetime); the store's set is a snapshot —
+    // shards promoted later join the cache on the next restart,
+    // while the backend's own set refreshes on its interval.
+    let in_shard = std::env::var("ATLAS_EMBED_CACHE_IN_SHARD")
+        .map(|v| !v.is_empty() && v != "0")
+        .unwrap_or(false);
+    let mut cli_embedder =
+        CliEmbedder::new(atlas_core::DEFAULT_MODEL.to_string(), EmbedderChoice::Auto);
+    if in_shard && let Some(spec) = &settings.shards {
+        let ceiling = serve_discovery_ceiling(&settings.clients);
+        let store_set = open_from_spec_with_options(spec, ceiling, &settings.vec_table, true)
+            .map_err(map_err)?;
+        cli_embedder = cli_embedder.with_shared_store(std::sync::Arc::new(
+            atlas_core::shards::ShardEmbeddingStore::new(store_set),
+        ));
+    }
     let shared = std::sync::Arc::new(server::SharedEmbedder::new(std::sync::Arc::new(
-        CliEmbedder::new(atlas_core::DEFAULT_MODEL.to_string(), EmbedderChoice::Auto),
+        cli_embedder,
     )));
     let state_fn = shared.state_fn();
     // Serve-mode shard fan-out (#6666 slice 1): with a `shards`
@@ -1381,6 +1445,14 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
                 shared.clone(),
             )))
             .with_refresh_options(spec.clone(), ceiling, settings.shard_refresh, true);
+        // #34290: attach the tier content stores from the same
+        // spec, successor switch on — hydration is served from
+        // them, not the wrapped monolith — and the tier keyword
+        // stores, which serve the keyword branch.
+        let stores = open_content_stores_from_spec(spec, ceiling).map_err(map_err)?;
+        backend = backend.with_content_stores(stores, true);
+        let keyword = open_keyword_stores_from_spec(spec, ceiling).map_err(map_err)?;
+        backend = backend.with_keyword_stores(keyword);
         if let Some(path) = &settings.source_registry {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             backend = backend.with_source_registry(conn);

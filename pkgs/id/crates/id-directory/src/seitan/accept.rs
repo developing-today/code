@@ -174,7 +174,7 @@ mod parse_uid_tests {
 
     #[test]
     fn control_char_uid_is_rejected_as_malformed() {
-        let id = InviteId::from_hex("6303ec430123456789abcdef01234567").unwrap();
+        let id = InviteId::from_hex("6303ec430123456789abcdef01234527").unwrap();
         for bad_uid in ["alice\0", "alice\nbob", "alice\r", "alice\u{009b}31m"] {
             let encoded = message(bad_uid, 1, 1_700_000_000_000, &id).unwrap();
             assert_eq!(parse(&encoded), Err(ProofError::Malformed));

@@ -4,19 +4,21 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fds_storage_architecture import (
-    validate_architecture, validate_fencing_event,
+    validate_architecture,
+    validate_fencing_event,
 )
 
 
 def clean_config():
-    nodes = [{"name": f"data{i}", "nic_gbps": 25, "disk_gbps": 20}
-             for i in range(4)]
-    nodes.append({"name": "meta0", "nic_gbps": 25, "disk_gbps": 20,
-                  "metadata": True})
+    nodes = [{"name": f"data{i}", "nic_gbps": 25, "disk_gbps": 20} for i in range(4)]
+    nodes.append({"name": "meta0", "nic_gbps": 25, "disk_gbps": 20, "metadata": True})
     return {
-        "nodes": nodes, "replication": 3,
-        "placement": {"t1": ["data0", "data1", "data2"],
-                      "t2": ["data1", "data2", "data3"]},
+        "nodes": nodes,
+        "replication": 3,
+        "placement": {
+            "t1": ["data0", "data1", "data2"],
+            "t2": ["data1", "data2", "data3"],
+        },
         "fencing": {n["name"]: 1 for n in nodes},
         "fenced": [],
     }

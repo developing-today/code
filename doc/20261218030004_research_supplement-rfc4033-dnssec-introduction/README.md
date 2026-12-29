@@ -38,3 +38,9 @@ RFC 4033 distinguishes between:
 1. **Fail Closed on Bogus Chains**: A validating resolver must return `SERVFAIL` (not raw unverified data) when signature validation fails for a zone with a valid parent `DS` delegation.
 2. **Separate Integrity from Confidentiality**: Pair DNSSEC validation with encrypted transports (DoT/DoH) when query privacy is required, since DNSSEC authenticates RRsets without encrypting wire traffic.
 3. **Time Synchronization Dependency**: Because `RRSIG` records carry inception/expiration timestamps, validating resolvers require reasonably accurate wall-clock time to avoid rejecting valid signatures.
+   | RR Type | Role |
+   | :--- | :--- |
+   | `RRSIG` | Digital signature covering an RRset, including validity inception and expiration timestamps. |
+   | `DNSKEY` | Public key published in a zone to verify `RRSIG` signatures over RRsets in that zone. |
+   | `DS` | Delegation Signer digest published in a **parent** zone linking to a child zone's `DNSKEY`. |
+   | `NSEC` | Next Secure record linking canonical names in a zone and listing existing RR types to authenticate negative answers. |

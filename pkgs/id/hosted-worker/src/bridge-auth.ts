@@ -34,6 +34,9 @@ export const MAX_META_SESSIONS_PER_PREFIX = 32;
  * so an ordinary Bridge batch proof can never be replayed as policy. */
 export type AuthContext = "push" | "pull" | "heads" | "ws" | "export" | "b02-snapshot";
 
+const encoder = new TextEncoder();
+const EMPTY_BODY_HASH_HEX = bytesToHex(blake3(new Uint8Array(0)));
+
 const TEXT_ENCODER = new TextEncoder();
 let cachedEmptyBodyHashHex: string | null = null;
 
@@ -56,12 +59,43 @@ function constantTimeStringEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+const VALID_AUTH_CONTEXTS: ReadonlySet<string> = new Set<AuthContext>([
+  "push",
+  "pull",
+  "heads",
+  "ws",
+  "export",
+  "b02-snapshot",
+]);
+
+const HEX_64_RE = /^[0-9a-fA-F]{64}$/;
+
+function isValidAuthContext(value: unknown): value is AuthContext {
+  return typeof value === "string" && VALID_AUTH_CONTEXTS.has(value);
+}
+
+function isValidBindingId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && !value.includes("\n") && !value.includes("\r");
+}
+
+function isValidNonceHex(value: unknown): value is string {
+  return typeof value === "string" && HEX_64_RE.test(value);
+}
+
 function isValidFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
 const verifiedPeers = new WeakSet<object>();
 const verifiedBatches = new WeakSet<object>();
+
+function isFiniteTimestamp(value: number): boolean {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isValidExpiresAt(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
 
 /** Isolate-scoped operational counters for Bridge authentication paths. */
 export interface BridgeAuthStats {
@@ -148,7 +182,13 @@ export async function restoreVerifiedBridgePeer(
   topic: AuthContext,
   nowMs: number = Date.now(),
 ): Promise<VerifiedBridgePeer | null> {
-  if (!isValidFiniteNumber(nowMs)) {
+  if (
+    !isValidFiniteNumber(nowMs) ||
+    typeof receiptId !== "string" ||
+    receiptId.length === 0 ||
+    !isValidBindingId(bindingId) ||
+    !isValidAuthContext(topic)
+  ) {
     bridgeAuthMetrics.peersRejected++;
     return null;
   }
@@ -171,7 +211,7 @@ export async function restoreVerifiedBridgePeer(
       persisted.bindingId !== bindingId ||
       persisted.peerId !== peerId ||
       persisted.topic !== topic ||
-      typeof persisted.nonce !== "string" ||
+      !isValidNonceHex(persisted.nonce) ||
       typeof persisted.signatureHex !== "string"
     ) {
       bridgeAuthMetrics.peersRejected++;
@@ -297,9 +337,12 @@ export async function verifyProof(
     return null;
   }
   if (
-    typeof record.nonce !== "string" ||
+    !isValidNonceHex(record.nonce) ||
     !isValidFiniteNumber(record.expiresAt) ||
     !isValidFiniteNumber(args.nowMs) ||
+    !isValidBindingId(args.bindingId) ||
+    !isValidAuthContext(args.context) ||
+    !isValidNonceHex(args.nonce) ||
     !constantTimeStringEqual(record.nonce, args.nonce) ||
     args.nowMs > record.expiresAt
   ) {
@@ -351,8 +394,8 @@ export async function verifyProof(
  * presents with it are evidence, never authority — the range
  * exchange re-derives the truth either way. */
 export function issueResumeToken(store: BridgeStore, bindingId: string, nowMs: number): string {
-  if (typeof bindingId !== "string" || bindingId.length === 0) {
-    throw new RangeError("issueResumeToken requires a non-empty bindingId");
+  if (!isValidBindingId(bindingId)) {
+    throw new RangeError("issueResumeToken requires a non-empty single-line bindingId");
   }
   if (!isValidFiniteNumber(nowMs)) {
     throw new RangeError("issueResumeToken requires a finite nowMs timestamp");
@@ -365,7 +408,7 @@ export function issueResumeToken(store: BridgeStore, bindingId: string, nowMs: n
 }
 
 export function checkResumeToken(store: BridgeStore, token: string, bindingId: string, nowMs: number): boolean {
-  if (!isValidFiniteNumber(nowMs)) {
+  if (!isValidFiniteNumber(nowMs) || typeof token !== "string" || token.length === 0 || !isValidBindingId(bindingId)) {
     bridgeAuthMetrics.resumeTokensRejected++;
     return false;
   }
@@ -382,7 +425,7 @@ export function checkResumeToken(store: BridgeStore, token: string, bindingId: s
       bridgeAuthMetrics.resumeTokensRejected++;
       return false;
     }
-    const valid = typeof record.bindingId === "string" && record.bindingId === bindingId;
+    const valid = isValidBindingId(record.bindingId) && constantTimeStringEqual(record.bindingId, bindingId);
     if (valid) {
       bridgeAuthMetrics.resumeTokensValid++;
     } else {

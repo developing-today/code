@@ -48,3 +48,14 @@ While `21513-b7` deepened Smalltalk and Plan 9 from Track A, four other Xerox PA
 - **S3:** Wikipedia, _Cedar (programming language)_ — <https://en.wikipedia.org/wiki/Cedar_(programming_language)>
 - **S4:** Wikipedia, _NoteCards (PARC Hypertext System)_ — <https://en.wikipedia.org/wiki/NoteCards>
 - **S5:** Wikipedia, _Xerox Alto_ — <https://en.wikipedia.org/wiki/Xerox_Alto>
+  | PARC System | Core Pattern | Adopt / Reject for ID |
+  |---|---|---|
+  | Alto (S5) | Local-first workstation + peer LAN services | **Adopt** — mirrors ID Shape A (`iroh` P2P) |
+  | Mesa / Cedar (S2–S3) | Compiled interface contracts + safe/unsafe split | **Adopt** — typed host ABI + capability-confined apps |
+  | Interlisp-D (S1) | First-class command history & live inspection | **Adopt** history/replay; **Reject** opaque mutable `sysout` images |
+  | NoteCards (S4) | Typed nodes, directional typed links, live graph browsers | **Adopt** — foundational UX pattern for ID's graph explorer |
+- **S1:** Interlisp Project, _Medley Interlisp (Interlisp-D Historical & Live Environment)_ — <https://interlisp.org/>
+- **S2:** Wikipedia, _Mesa (programming language)_ — <https://en.wikipedia.org/wiki/Mesa_(programming_language)>
+- **S3:** Wikipedia, _Cedar (programming language)_ — <https://en.wikipedia.org/wiki/Cedar_(programming_language)>
+- **S4:** Wikipedia, _NoteCards (PARC Hypertext System)_ — <https://en.wikipedia.org/wiki/NoteCards>
+- **S5:** Wikipedia, _Xerox Alto_ — <https://en.wikipedia.org/wiki/Xerox_Alto>

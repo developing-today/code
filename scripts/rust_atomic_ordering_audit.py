@@ -26,6 +26,7 @@ is really an atomic.
 Source supplement: research-supplement-rust-atomic-ordering-21513-b239-v1
 Refs #21513, #18437, #20785.
 """
+
 from __future__ import annotations
 
 import os
@@ -34,17 +35,24 @@ import sys
 from dataclasses import dataclass
 
 ORDERINGS = ("Relaxed", "Acquire", "Release", "AcqRel", "SeqCst")
-STRENGTH = {name: i for i, name in enumerate(
-    ("Relaxed", "Acquire", "Release", "AcqRel", "SeqCst"))}
+STRENGTH = {
+    name: i
+    for i, name in enumerate(("Relaxed", "Acquire", "Release", "AcqRel", "SeqCst"))
+}
 STORE_OK = frozenset({"Relaxed", "Release", "SeqCst"})
 LOAD_OK = frozenset({"Relaxed", "Acquire", "SeqCst"})
 FAILURE_OK = frozenset({"Relaxed", "Acquire", "SeqCst"})
 NEEDS_PAIR = frozenset({"Acquire", "Release", "AcqRel", "SeqCst"})
-PAIR_MARKERS = ("paired", "synchronizes", "synchronises",
-                "happens-before", "sync edge", "synchronization edge")
+PAIR_MARKERS = (
+    "paired",
+    "synchronizes",
+    "synchronises",
+    "happens-before",
+    "sync edge",
+    "synchronization edge",
+)
 
-_CALL = re.compile(
-    r"\.(store|load|swap|fetch_\w+|compare_exchange(?:_weak)?)\s*\(")
+_CALL = re.compile(r"\.(store|load|swap|fetch_\w+|compare_exchange(?:_weak)?)\s*\(")
 _ORDERING = re.compile(r"Ordering::(Relaxed|Acquire|Release|AcqRel|SeqCst)")
 
 
@@ -66,12 +74,12 @@ def _call_args(text: str, open_paren: int) -> str:
         elif ch == ")":
             depth -= 1
             if depth == 0:
-                return text[open_paren + 1:i]
-    return text[open_paren + 1:]
+                return text[open_paren + 1 : i]
+    return text[open_paren + 1 :]
 
 
 def _has_pair_comment(lines: list[str], lineno: int) -> bool:
-    window = lines[max(0, lineno - 4):lineno]  # 3 preceding + same line
+    window = lines[max(0, lineno - 4) : lineno]  # 3 preceding + same line
     blob = "\n".join(window).lower()
     return any(marker in blob for marker in PAIR_MARKERS)
 
@@ -87,34 +95,59 @@ def validate_source(text: str) -> list[Finding]:
             continue  # ordering passed via a variable; cannot judge here
         lineno = text.count("\n", 0, match.start()) + 1
         if op == "store" and orderings[0] not in STORE_OK:
-            findings.append(Finding(
-                "error", "store-ordering",
-                f"store with Ordering::{orderings[0]} panics at runtime; "
-                "store takes Relaxed/Release/SeqCst", lineno))
+            findings.append(
+                Finding(
+                    "error",
+                    "store-ordering",
+                    f"store with Ordering::{orderings[0]} panics at runtime; "
+                    "store takes Relaxed/Release/SeqCst",
+                    lineno,
+                )
+            )
         if op == "load" and orderings[0] not in LOAD_OK:
-            findings.append(Finding(
-                "error", "load-ordering",
-                f"load with Ordering::{orderings[0]} panics at runtime; "
-                "load takes Relaxed/Acquire/SeqCst", lineno))
+            findings.append(
+                Finding(
+                    "error",
+                    "load-ordering",
+                    f"load with Ordering::{orderings[0]} panics at runtime; "
+                    "load takes Relaxed/Acquire/SeqCst",
+                    lineno,
+                )
+            )
         if op.startswith("compare_exchange") and len(orderings) >= 2:
             success, failure = orderings[0], orderings[1]
             if failure not in FAILURE_OK:
-                findings.append(Finding(
-                    "error", "failure-ordering",
-                    f"compare_exchange failure Ordering::{failure} is "
-                    "illegal; failure takes Relaxed/Acquire/SeqCst",
-                    lineno))
+                findings.append(
+                    Finding(
+                        "error",
+                        "failure-ordering",
+                        f"compare_exchange failure Ordering::{failure} is "
+                        "illegal; failure takes Relaxed/Acquire/SeqCst",
+                        lineno,
+                    )
+                )
             elif STRENGTH[failure] > STRENGTH[success]:
-                findings.append(Finding(
-                    "error", "failure-stronger-than-success",
-                    f"compare_exchange failure Ordering::{failure} is "
-                    f"stronger than success Ordering::{success}", lineno))
-        if any(o in NEEDS_PAIR for o in orderings) and \
-                not _has_pair_comment(lines, lineno):
-            findings.append(Finding(
-                "warning", "unpaired-ordering",
-                f"{op} with {'/'.join(orderings)} names no paired "
-                "synchronization edge in a nearby comment", lineno))
+                findings.append(
+                    Finding(
+                        "error",
+                        "failure-stronger-than-success",
+                        f"compare_exchange failure Ordering::{failure} is "
+                        f"stronger than success Ordering::{success}",
+                        lineno,
+                    )
+                )
+        if any(o in NEEDS_PAIR for o in orderings) and not _has_pair_comment(
+            lines, lineno
+        ):
+            findings.append(
+                Finding(
+                    "warning",
+                    "unpaired-ordering",
+                    f"{op} with {'/'.join(orderings)} names no paired "
+                    "synchronization edge in a nearby comment",
+                    lineno,
+                )
+            )
     return findings
 
 
@@ -152,8 +185,10 @@ def audit_tree(root: str) -> dict[str, int]:
 def main(argv: list[str]) -> int:
     root = argv[1] if len(argv) > 1 else "pkgs"
     counts = audit_tree(root)
-    print("atomic-ordering audit: " + " ".join(
-        f"{k}={v}" for k, v in sorted(counts.items())))
+    print(
+        "atomic-ordering audit: "
+        + " ".join(f"{k}={v}" for k, v in sorted(counts.items()))
+    )
     return 0
 
 

@@ -31,7 +31,7 @@ fn apply_batch_is_atomic_rejects_empty_and_deduplicates_batch_id() {
         Err(DeletionError::InvalidTransition(_))
     ));
     assert_eq!(sm.state(), &DeletionState::Available);
-    assert!(sm.evidence().is_empty());
+    assert_eq!(sm.evidence(), []);
 
     // Valid batch succeeds and replaying batch_id 2 returns BatchAlreadyApplied.
     let valid = [

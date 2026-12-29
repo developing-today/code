@@ -11,6 +11,7 @@ tokens, stalls, 48h rework), and a verdict that refuses to recommend
 on thin or incomparable batches instead of laundering noise into a
 decision.
 """
+
 import statistics
 
 MIN_DIRECTIONAL = 3
@@ -28,12 +29,12 @@ def validate_batch(tasks):
     for arm, items in sorted(arms.items()):
         if len(items) < MIN_DIRECTIONAL:
             problems.append(
-                f"arm {arm}: {len(items)} tasks < {MIN_DIRECTIONAL} minimum")
+                f"arm {arm}: {len(items)} tasks < {MIN_DIRECTIONAL} minimum"
+            )
         classes = {(t["kind"], t["effort"]) for t in items}
         if len(classes) > 1:
             problems.append(f"arm {arm}: mixed kind/effort {sorted(classes)}")
-    class_sets = [{(t["kind"], t["effort"]) for t in items}
-                  for items in arms.values()]
+    class_sets = [{(t["kind"], t["effort"]) for t in items} for items in arms.values()]
     if len(class_sets) == 2 and class_sets[0] != class_sets[1]:
         problems.append("arms are not comparable: kind/effort differs")
     return problems
@@ -48,10 +49,12 @@ def aggregate_arm(results):
     return {
         "n": n,
         "completion_rate": len(done) / n,
-        "median_wall_s": (statistics.median(r["wall_s"] for r in done)
-                          if done else None),
-        "median_tokens": (statistics.median(r["tokens"] for r in done)
-                          if done else None),
+        "median_wall_s": (
+            statistics.median(r["wall_s"] for r in done) if done else None
+        ),
+        "median_tokens": (
+            statistics.median(r["tokens"] for r in done) if done else None
+        ),
         "stalls_per_task": sum(r["stalls"] for r in results) / n,
         "rework_rate": sum(1 for r in results if r["rework_48h"]) / n,
     }
@@ -60,18 +63,18 @@ def aggregate_arm(results):
 def verdict(candidate, incumbent):
     """candidate/incumbent: aggregate_arm dicts. Never recommends thin."""
     if candidate["n"] < MIN_DIRECTIONAL or incumbent["n"] < MIN_DIRECTIONAL:
-        return {"verdict": "insufficient",
-                "reason": "below directional minimum per arm"}
-    recommendable = (candidate["n"] >= MIN_RECOMMEND
-                     and incumbent["n"] >= MIN_RECOMMEND)
+        return {
+            "verdict": "insufficient",
+            "reason": "below directional minimum per arm",
+        }
+    recommendable = candidate["n"] >= MIN_RECOMMEND and incumbent["n"] >= MIN_RECOMMEND
     wins = 0
     losses = 0
     if candidate["completion_rate"] > incumbent["completion_rate"]:
         wins += 1
     elif candidate["completion_rate"] < incumbent["completion_rate"]:
         losses += 1
-    for key in ("median_wall_s", "median_tokens", "stalls_per_task",
-                "rework_rate"):
+    for key in ("median_wall_s", "median_tokens", "stalls_per_task", "rework_rate"):
         c, i = candidate[key], incumbent[key]
         if c is None or i is None or c == i:
             continue
@@ -80,12 +83,22 @@ def verdict(candidate, incumbent):
         else:
             losses += 1
     if wins > losses:
-        return {"verdict": "candidate" if recommendable else "lean-candidate",
-                "wins": wins, "losses": losses,
-                "recommend": recommendable}
+        return {
+            "verdict": "candidate" if recommendable else "lean-candidate",
+            "wins": wins,
+            "losses": losses,
+            "recommend": recommendable,
+        }
     if losses > wins:
-        return {"verdict": "incumbent" if recommendable else "lean-incumbent",
-                "wins": wins, "losses": losses,
-                "recommend": recommendable}
-    return {"verdict": "inconclusive", "wins": wins, "losses": losses,
-            "recommend": False}
+        return {
+            "verdict": "incumbent" if recommendable else "lean-incumbent",
+            "wins": wins,
+            "losses": losses,
+            "recommend": recommendable,
+        }
+    return {
+        "verdict": "inconclusive",
+        "wins": wins,
+        "losses": losses,
+        "recommend": False,
+    }

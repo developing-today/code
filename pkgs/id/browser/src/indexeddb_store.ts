@@ -220,9 +220,10 @@ function transactionDone(transaction: IDBTransaction): Promise<void> {
  */
 export class IndexedDbStore {
   private db: IDBDatabase;
-  private readonly namespaces: string[];
+  private readonly namespaces: readonly string[];
+  private closed = false;
 
-  private constructor(db: IDBDatabase, namespaces: string[]) {
+  private constructor(db: IDBDatabase, namespaces: readonly string[]) {
     this.db = db;
     this.namespaces = namespaces;
   }
@@ -233,15 +234,16 @@ export class IndexedDbStore {
    * Reopening with a higher version and additional namespaces is
    * the upgrade path; existing stores and records are preserved.
    */
-  static async open(name: string, namespaces: string[], version = 1): Promise<IndexedDbStore> {
-    if (namespaces.includes(META_STORE)) {
+  static async open(name: string, namespaces: readonly string[], version = 1): Promise<IndexedDbStore> {
+    const uniqueNamespaces = [...new Set(namespaces)];
+    if (uniqueNamespaces.includes(META_STORE)) {
       throw new PortRefusal("unsupported-capability", `namespace ${META_STORE} is reserved for operation-ID records`);
     }
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(name, version);
       request.onupgradeneeded = () => {
         const database = request.result;
-        for (const namespace of namespaces) {
+        for (const namespace of uniqueNamespaces) {
           if (!database.objectStoreNames.contains(namespace)) {
             database.createObjectStore(namespace);
           }
@@ -273,7 +275,7 @@ export class IndexedDbStore {
         reject(new Error("IndexedDB open blocked by another connection"));
       };
     });
-    return new IndexedDbStore(db, namespaces);
+    return new IndexedDbStore(db, uniqueNamespaces);
   }
 
   /** Delete a database outright (evaluation cleanup). */
@@ -288,7 +290,18 @@ export class IndexedDbStore {
   }
 
   close(): void {
+    this.closed = true;
     this.db.close();
+  }
+
+  /** Whether `close()` has been called on this adapter instance. */
+  isClosed(): boolean {
+    return this.closed;
+  }
+
+  /** Defensive copy of the namespaces declared when this store was opened. */
+  declaredNamespaces(): string[] {
+    return [...this.namespaces];
   }
 
   private assertNamespace(namespace: string): void {

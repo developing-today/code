@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Standardize Zig `0.17.0` hygiene for Roc platform and `libghostty` builds in `developing-today/code`:
+
 1. **Pin `0.17.0` & Ignore `zig-pkg/`**: Lock Nix devShells to released `0.17.0` (avoiding `0.18-dev` churn), add `zig-pkg/` to `.gitignore`, and document `zig build --fork=...` for local Roc host edits.
 2. **Audit `std.Io` & ELF Linker Output**: Verify new ELF linker output against Android 16 KB `PT_LOAD` alignment and `patchelf` hygiene checks.

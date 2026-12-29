@@ -37,9 +37,14 @@ def audit(tree_paths, manifest=MANIFEST):
             status = "migrated"
         else:
             status = "missing-destination"
-        rows.append({"item": item, "destination": dest,
-                     "status": status,
-                     "retire_outside": status == "migrated"})
+        rows.append(
+            {
+                "item": item,
+                "destination": dest,
+                "status": status,
+                "retire_outside": status == "migrated",
+            }
+        )
     return rows
 
 
@@ -47,8 +52,10 @@ def summary(rows):
     counts = {}
     for r in rows:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
-    blocking = [r["item"] for r in rows
-                if r["status"] == "missing-destination"]
-    return {"counts": counts, "blocking": blocking,
-            "complete": not blocking and all(
-                r["status"] in ("migrated", "archive") for r in rows)}
+    blocking = [r["item"] for r in rows if r["status"] == "missing-destination"]
+    return {
+        "counts": counts,
+        "blocking": blocking,
+        "complete": not blocking
+        and all(r["status"] in ("migrated", "archive") for r in rows),
+    }

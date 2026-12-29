@@ -1,4 +1,5 @@
 """StatefulSet PVC retention policy tests (#27093)."""
+
 import importlib.util
 import sys
 import unittest
@@ -12,8 +13,10 @@ spec.loader.exec_module(mod)
 
 
 def manifest(policy):
-    return {"kind": "StatefulSet",
-            "spec": {"persistentVolumeClaimRetentionPolicy": policy}}
+    return {
+        "kind": "StatefulSet",
+        "spec": {"persistentVolumeClaimRetentionPolicy": policy},
+    }
 
 
 class PvcRetentionTest(unittest.TestCase):
@@ -48,15 +51,17 @@ class PvcRetentionTest(unittest.TestCase):
 
     def test_scale_down_no_orphans_with_delete(self):
         policy = {"whenDeleted": "Retain", "whenScaled": "Delete"}
-        self.assertEqual(mod.simulate_scale(policy, 3, 1),
-                         {"deleted": [1, 2], "orphaned": []})
+        self.assertEqual(
+            mod.simulate_scale(policy, 3, 1), {"deleted": [1, 2], "orphaned": []}
+        )
         retain = {"whenDeleted": "Retain", "whenScaled": "Retain"}
         self.assertEqual(mod.simulate_scale(retain, 3, 1)["orphaned"], [1, 2])
 
     def test_delete_retains_data_pvcs(self):
         policy = {"whenDeleted": "Retain", "whenScaled": "Delete"}
-        self.assertEqual(mod.simulate_delete(policy, 2),
-                         {"deleted": [], "retained": [0, 1]})
+        self.assertEqual(
+            mod.simulate_delete(policy, 2), {"deleted": [], "retained": [0, 1]}
+        )
 
 
 if __name__ == "__main__":

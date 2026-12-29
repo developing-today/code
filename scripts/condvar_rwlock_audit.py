@@ -18,14 +18,14 @@ assesses each listed site; ``--strict`` exits 1 on any bare wait.
 Comments and string literals are blanked before matching. Vendor,
 fixture and build-output trees are excluded.
 """
+
 import re
 import sys
 from pathlib import Path
 
 EXCLUDED_PARTS = {"vendor", "fixtures", "target", "node_modules"}
 
-COMMENT_OR_STRING_RE = re.compile(
-    r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\])*\"", re.DOTALL)
+COMMENT_OR_STRING_RE = re.compile(r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\])*\"", re.DOTALL)
 WAIT_RE = re.compile(r"\.wait\s*\(")
 WAIT_WHILE_RE = re.compile(r"\.wait_while\s*\(")
 WAIT_TIMEOUT_RE = re.compile(r"\.wait_timeout\s*\(")
@@ -35,8 +35,7 @@ LOOP_RE = re.compile(r"\b(?:while|loop)\b")
 
 
 def blank(text):
-    return COMMENT_OR_STRING_RE.sub(
-        lambda m: " " * len(m.group(0)), text)
+    return COMMENT_OR_STRING_RE.sub(lambda m: " " * len(m.group(0)), text)
 
 
 def fn_spans(src):
@@ -56,16 +55,20 @@ def audit_source(path, text):
     for start, end in spans:
         body = src[start:end]
         for m in WAIT_RE.finditer(body):
-            before = body[max(0, m.start() - 600):m.start()]
+            before = body[max(0, m.start() - 600) : m.start()]
             if not LOOP_RE.search(before):
-                findings.append({
-                    "path": str(path), "kind": "bare-wait",
-                    "offset": start + m.start()})
+                findings.append(
+                    {
+                        "path": str(path),
+                        "kind": "bare-wait",
+                        "offset": start + m.start(),
+                    }
+                )
         reads = [m.start() for m in READ_RE.finditer(body)]
-        if len(reads) >= 2 and "drop(" not in body[reads[0]:reads[1]]:
-            findings.append({
-                "path": str(path), "kind": "nested-read",
-                "offset": start + reads[1]})
+        if len(reads) >= 2 and "drop(" not in body[reads[0] : reads[1]]:
+            findings.append(
+                {"path": str(path), "kind": "nested-read", "offset": start + reads[1]}
+            )
     return {
         "findings": findings,
         "wait_while": len(WAIT_WHILE_RE.findall(src)),
@@ -75,8 +78,7 @@ def audit_source(path, text):
 
 
 def audit_tree(root):
-    findings, totals = [], {"wait_while": 0, "wait_timeout": 0,
-                            "wait_total": 0}
+    findings, totals = [], {"wait_while": 0, "wait_timeout": 0, "wait_total": 0}
     for path in sorted(Path(root).rglob("*.rs")):
         if EXCLUDED_PARTS.intersection(path.parts):
             continue
@@ -94,8 +96,7 @@ def audit_tree(root):
 def main(argv):
     strict = "--strict" in argv
     roots = [a for a in argv[1:] if not a.startswith("--")] or ["."]
-    findings, totals = [], {"wait_while": 0, "wait_timeout": 0,
-                            "wait_total": 0}
+    findings, totals = [], {"wait_while": 0, "wait_timeout": 0, "wait_total": 0}
     for root in roots:
         found, counts = audit_tree(root)
         findings.extend(found)
@@ -109,11 +110,15 @@ def main(argv):
     print("count condvar_bare_wait=%d" % len(bare))
     print("count rwlock_nested_read_candidates=%d" % len(nested))
     for f in bare:
-        print("bare-wait %s: Condvar::wait without a predicate loop; "
-              "prefer wait_while (#24736)" % f["path"])
+        print(
+            "bare-wait %s: Condvar::wait without a predicate loop; "
+            "prefer wait_while (#24736)" % f["path"]
+        )
     for f in nested:
-        print("nested-read %s: second RwLock::read() with the first "
-              "guard still live (#24736)" % f["path"])
+        print(
+            "nested-read %s: second RwLock::read() with the first "
+            "guard still live (#24736)" % f["path"]
+        )
     return 1 if strict and bare else 0
 
 

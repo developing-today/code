@@ -5,6 +5,8 @@
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
+> **Status update (`74fbded991`, 2026-12-28 UTC):** Re-audited statically against `74fbded991d9f227185cb30f2213c80dd912d461` (`compiled_by_producer: false`). Both prior drifts (`EXT-02`, `EXT-04`) have been resolved in the book docs: `pkgs/id/book/development/add-a-provider.md:40-41` no longer hardcodes revision 22 and defers to `../concepts/shells.md`, while `pkgs/id/contract/shell-contract.v1.json:4` has advanced to `"revision": 30` (up from `25` at `201fb89c27`); `pkgs/id/book/development/add-a-verb.md:7` now explicitly lists `id-tui-shell` (`crates/id-tui-shell/src/main.rs`) alongside `id-native-shell`, `id-bevy-presenter`, and `id-import-atproto`. `EXT-01` (`examples/roc-world/package.roc`, `apps/qotd/`), `EXT-03` (`provider_file_read_e2e.rs`), `EXT-05` (`id-cli/src/cli/`, `id-cli/src/commands/`), and `EXT-06` (`id-caps/src/cap_class.rs`) still hold.
+
 ## Coverage Statement
 
 - **Audited docs**: `pkgs/id/book/development/app-development.md`, `pkgs/id/book/development/add-a-guest.md`, `pkgs/id/book/development/add-a-provider.md`, `pkgs/id/book/development/add-a-verb.md`

@@ -11,6 +11,7 @@ Comments are stripped string-aware first, so commented-out inputs and
 ``# ?shallow=1"`` trailers never register. Nested ``inputs = { x.follows
 = ...; }`` blocks are read the same as ``inputs.x.follows`` lines.
 """
+
 import re
 import sys
 from pathlib import Path
@@ -23,17 +24,22 @@ def strip_comments(text: str) -> str:
         if in_str:
             out.append(ch)
             if ch == "\\" and i + 1 < len(text):
-                out.append(text[i + 1]); i += 2; continue
+                out.append(text[i + 1])
+                i += 2
+                continue
             if ch == '"':
                 in_str = False
             i += 1
         elif ch == '"':
-            in_str = True; out.append(ch); i += 1
+            in_str = True
+            out.append(ch)
+            i += 1
         elif ch == "#":
             while i < len(text) and text[i] != "\n":
                 i += 1
         else:
-            out.append(ch); i += 1
+            out.append(ch)
+            i += 1
     return "".join(out)
 
 
@@ -48,9 +54,9 @@ def inputs_block(text: str) -> str:
         elif text[i] == "}":
             depth -= 1
             if depth == 0:
-                return text[match.end():i]
+                return text[match.end() : i]
         i += 1
-    return text[match.end():]
+    return text[match.end() :]
 
 
 def declared_inputs(block: str) -> dict[str, str | None]:
@@ -60,7 +66,10 @@ def declared_inputs(block: str) -> dict[str, str | None]:
     for line in block.splitlines():
         stripped = line.strip()
         if depth == 0:
-            m = re.match(r"([A-Za-z0-9_-]+)(?:\.url\s*=\s*\"([^\"]*)\"|\.follows\s*=|\s*=\s*\{)", stripped)
+            m = re.match(
+                r"([A-Za-z0-9_-]+)(?:\.url\s*=\s*\"([^\"]*)\"|\.follows\s*=|\s*=\s*\{)",
+                stripped,
+            )
             if m:
                 current = m.group(1)
                 inputs[current] = m.group(2)
@@ -83,7 +92,9 @@ def follows_targets(block: str) -> list[tuple[str, str]]:
             m = re.match(r"([A-Za-z0-9_-]+)(?:\.url|\.follows|\s*=\s*\{)", stripped)
             if m:
                 current = m.group(1)
-        for m in re.finditer(r"(?:^|\s)(?:inputs\.)?[A-Za-z0-9_-]+\.follows\s*=\s*\"([^\"]*)\"", stripped):
+        for m in re.finditer(
+            r"(?:^|\s)(?:inputs\.)?[A-Za-z0-9_-]+\.follows\s*=\s*\"([^\"]*)\"", stripped
+        ):
             targets.append((current, m.group(1)))
         depth += line.count("{") - line.count("}")
     return targets

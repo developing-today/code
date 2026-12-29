@@ -741,7 +741,12 @@ mod tests {
             .register(
                 "rustfs://cold/shard-a",
                 sha("manifest-a"),
-                &manifest("shard-a", "other-corpus", "code", &[("file-1", 1), ("file-1", 2)]),
+                &manifest(
+                    "shard-a",
+                    "other-corpus",
+                    "code",
+                    &[("file-1", 1), ("file-1", 2)],
+                ),
             )
             .expect_err("corpus drift on same shard_id must fail");
         assert!(err.to_string().contains("shard-a"), "error: {err}");

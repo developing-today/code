@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Plan a low-risk TypeScript `7.0.x` adoption path for web frontends in `developing-today/code`:
+
 1. Benchmark native Go `tsc 7.0.x` in Nix CI (comparing default 4 workers vs. `--singleThreaded` in small runners).
 2. Track `TypeScript 7.1` GA and `typescript-eslint` stable support before retiring any `6.0.x` lint/AST pipeline.

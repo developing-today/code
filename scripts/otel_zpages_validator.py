@@ -78,8 +78,9 @@ def validate_config(config):
     enabled = service.get("extensions") or []
     if zpages_name not in enabled:
         warnings.append(
-            "extension {} defined but not enabled in "
-            "service.extensions".format(zpages_name)
+            "extension {} defined but not enabled in service.extensions".format(
+                zpages_name
+            )
         )
 
     support_bundle = zpages.get("support_bundle") or {}
@@ -158,7 +159,7 @@ def _fix_block_lists(text, root):
             continue
         key = stripped[:-1].strip()
         items = []
-        for follow in lines[index + 1:]:
+        for follow in lines[index + 1 :]:
             follow_stripped = follow.strip()
             if follow_stripped.startswith("- "):
                 items.append(_scalar(follow_stripped[2:]))

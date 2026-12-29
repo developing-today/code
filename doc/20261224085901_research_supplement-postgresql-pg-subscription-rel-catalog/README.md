@@ -12,12 +12,12 @@ The database-specific system catalog `pg_subscription_rel` records the logical r
 
 ## Schema and State Codes
 
-| Column | Type | Role |
-| --- | --- | --- |
-| `srsubid` | `oid` | Reference to the subscription in `pg_subscription.oid`. |
-| `srrelid` | `oid` | Reference to the replicated table or sequence in `pg_class.oid`. |
-| `srsubstate` | `char` | Current synchronization state code for the table or sequence. |
-| `srsublsn` | `pg_lsn` | Remote LSN for state coordination (or publisher sequence page LSN for sequences); null prior to synchronization states. |
+| Column       | Type     | Role                                                                                                                    |
+| ------------ | -------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `srsubid`    | `oid`    | Reference to the subscription in `pg_subscription.oid`.                                                                 |
+| `srrelid`    | `oid`    | Reference to the replicated table or sequence in `pg_class.oid`.                                                        |
+| `srsubstate` | `char`   | Current synchronization state code for the table or sequence.                                                           |
+| `srsublsn`   | `pg_lsn` | Remote LSN for state coordination (or publisher sequence page LSN for sequences); null prior to synchronization states. |
 
 ### `srsubstate` Lifecycle Transitions
 

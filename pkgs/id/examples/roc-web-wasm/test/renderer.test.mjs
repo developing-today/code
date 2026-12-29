@@ -349,15 +349,15 @@ test("renderScreen: real chess-web.wasm renders styled spans, bold white pieces,
   const app = await WebWasmApp.instantiate(await readWasm("chess"), 0n);
   const parsed = parseView(app.view());
   assert.equal(parsed.kind, "screen");
-  assert.equal(parsed.width, 28);
-  assert.equal(parsed.height, 13);
+  assert.equal(parsed.width, 44);
+  assert.equal(parsed.height, 16);
 
   const { container } = makeContainer();
   renderScreen(container, parsed);
 
   const rows = container.querySelectorAll(".screen-row");
-  assert.equal(rows.length, 13);
-  for (let y = 0; y < 13; y++) {
+  assert.equal(rows.length, 16);
+  for (let y = 0; y < 16; y++) {
     assert.equal(rows[y].textContent, parsed.rows[y].padEnd(parsed.width, " "));
   }
 
@@ -382,14 +382,14 @@ test("renderScreen: real checkers-web.wasm renders 26 spans with red, black, and
   const app = await WebWasmApp.instantiate(await readWasm("checkers"), 0n);
   const parsed = parseView(app.view());
   assert.equal(parsed.kind, "screen");
-  assert.equal(parsed.height, 13);
+  assert.equal(parsed.height, 18);
 
   const { container } = makeContainer();
   renderScreen(container, parsed);
 
   const rows = container.querySelectorAll(".screen-row");
-  assert.equal(rows.length, 13);
-  for (let y = 0; y < 13; y++) {
+  assert.equal(rows.length, 18);
+  for (let y = 0; y < 18; y++) {
     assert.equal(rows[y].textContent, parsed.rows[y].padEnd(parsed.width, " "));
   }
 
@@ -402,19 +402,19 @@ test("renderScreen: real checkers-web.wasm renders 26 spans with red, black, and
   assert.ok(allSpans.some((s) => s.style.color === "#ffff00" && s.style.fontWeight === "700"));
 });
 
-test("renderScreen: real space-invaders-web.wasm renders all 4 alien row colors and 22 exact rows", async () => {
+test("renderScreen: real space-invaders-web.wasm renders all 4 alien row colors and 25 exact rows", async () => {
   const app = await WebWasmApp.instantiate(await readWasm("space-invaders"), 0n);
   const parsed = parseView(app.view());
   assert.equal(parsed.kind, "screen");
   assert.equal(parsed.width, 40);
-  assert.equal(parsed.height, 22);
+  assert.equal(parsed.height, 25);
 
   const { container } = makeContainer();
   renderScreen(container, parsed);
 
   const rows = container.querySelectorAll(".screen-row");
-  assert.equal(rows.length, 22);
-  for (let y = 0; y < 22; y++) {
+  assert.equal(rows.length, 25);
+  for (let y = 0; y < 25; y++) {
     assert.equal(rows[y].textContent, parsed.rows[y].padEnd(parsed.width, " "));
   }
 
@@ -967,19 +967,19 @@ test("WasmSessionPool: concurrent live sessions survive backgrounding, cap-gated
   const chessRecordsBefore = pool.getRecordsRaw("sess-chess");
   assert.equal(pool.getRecords("sess-chess").plies, 2);
 
-  // Mount space-invaders (granted time.tick:1000) on page-b
+  // Mount space-invaders (granted time.tick:500) on page-b
   await pool.mount({
     sessionId: "sess-si-ok",
     appId: "space-invaders",
     slotId: "main",
     pageId: "page-b",
     bytes: siBytes,
-    allowedCaps: ["layout.self", "time.tick:1000"],
+    allowedCaps: ["layout.self", "time.tick:500"],
   });
   pool.sendInput("sess-si-ok", 1, "d");
   pool.sendInput("sess-si-ok", 1, " ");
-  pool.sendHostEvent("sess-si-ok", { cap: "time.tick", interval: 1000, now: 1 });
-  pool.sendHostEvent("sess-si-ok", { cap: "time.tick", interval: 1000, now: 2 });
+  pool.sendHostEvent("sess-si-ok", { cap: "time.tick", interval: 500, now: 1 });
+  pool.sendHostEvent("sess-si-ok", { cap: "time.tick", interval: 500, now: 2 });
   assert.equal(pool.getRecords("sess-si-ok").ticks, 2);
 
   // Mount ungranted space-invaders (no time.tick) on page-a
@@ -1990,7 +1990,7 @@ test("<roc-wasm-app>: blocks unsafe URLs, prevents disconnect/destroy-during-loa
     raceEl.setPool(racePool);
     raceEl.setAttribute("app", "space-invaders");
     raceEl.setAttribute("session-id", "race-disconnect");
-    raceEl.setAttribute("caps", "layout.self, time.tick:1000");
+    raceEl.setAttribute("caps", "layout.self, time.tick:500");
     raceEl.setAttribute("auto-tick", "true");
     raceEl.connectedCallback();
     const pending = raceEl.loadUrl("./apps/space-invaders-web.wasm");
@@ -2014,7 +2014,7 @@ test("<roc-wasm-app>: blocks unsafe URLs, prevents disconnect/destroy-during-loa
     dEl.setPool(destroyPool);
     dEl.setAttribute("app", "space-invaders");
     dEl.setAttribute("session-id", "race-destroy");
-    dEl.setAttribute("caps", "layout.self, time.tick:1000");
+    dEl.setAttribute("caps", "layout.self, time.tick:500");
     dEl.setAttribute("auto-tick", "true");
     dEl.connectedCallback();
     const pendingD = dEl.loadUrl("./apps/space-invaders-web.wasm");
@@ -2552,7 +2552,7 @@ test("I2-BUG-04: Dynamic src replaces session cleanly (while same-src reconnect 
       sessionId: "s1",
       appId: "space-invaders",
       bytes: siBytes,
-      allowedCaps: ["layout.self", "time.tick:1000"],
+      allowedCaps: ["layout.self", "time.tick:500"],
     });
     await sidPool.mount({
       sessionId: "s2",
@@ -2566,7 +2566,7 @@ test("I2-BUG-04: Dynamic src replaces session cleanly (while same-src reconnect 
     sidEl.setPool(sidPool);
     sidEl.setAttribute("app", "space-invaders");
     sidEl.setAttribute("session-id", "s1");
-    sidEl.setAttribute("caps", "layout.self, time.tick:1000");
+    sidEl.setAttribute("caps", "layout.self, time.tick:500");
     sidEl.setAttribute("auto-tick", "true");
     sidEl.connectedCallback();
     assert.equal(sidEl.sessionState, "ready");
@@ -3061,4 +3061,116 @@ test("semantic/2: extreme finite meter and sparkline ranges remain usable", () =
   const spark = container.querySelector(".sem-sparkline-glyphs");
   assert.equal(spark.textContent, "▁▅█");
   assert.equal(spark.getAttribute("aria-label"), "Extreme: min -1e308, max 1e308, last 1e308");
+});
+
+// Oracle: a scripted guest changes its clock after input and after a tick.
+// Steering must not postpone the next tick or start a second one.
+function dynamicClock(t) {
+  const timers = new Map(), delivered = [];
+  let subscribe = [];
+  t.mock.method(globalThis, "setInterval", (fire, ms) => {
+    timers.set(fire, ms);
+    return fire;
+  });
+  t.mock.method(globalThis, "clearInterval", fire => timers.delete(fire));
+  const guest = {
+    view: () => "Clock",
+    recordsRaw: () => "{}",
+    wants: () => ({ subscribe }),
+    update() { subscribe = ["time.tick:200", "time.tick:200"]; },
+    sendHostEvent(event) {
+      delivered.push(event.interval);
+      subscribe = event.interval === 200 ? ["time.tick:100"] : [];
+    },
+  };
+  return { guest, timers, delivered, request: values => { subscribe = values; } };
+}
+
+test("dynamic clock follows non-Midway subscriptions in the catalog without restarting on steering", async t => {
+  const { guest, timers, delivered } = dynamicClock(t);
+  const doc = new MockDocument(), elements = new Map();
+  doc.getElementById = id => {
+    if (!elements.has(id)) {
+      const element = doc.createElement("div");
+      element.focus = () => {};
+      elements.set(id, element);
+    }
+    return elements.get(id);
+  };
+  const previous = { document: globalThis.document, window: globalThis.window };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  });
+  globalThis.document = doc;
+  globalThis.window = { location: { hash: "#gravity-slalom" } };
+  t.mock.method(WebWasmApp, "load", async () => guest);
+  await import("../web/app.mjs");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(doc.getElementById("status-line").textContent, /Ready.*Gravity Slalom/);
+  const key = () => doc.getElementById("screen-host").dispatchEvent({ type: "keydown", key: "a" });
+  assert.equal(timers.size, 0);
+  key();
+  const [first] = timers.keys();
+  assert.deepEqual([...timers.values()], [200]);
+  key();
+  assert.deepEqual([...timers.keys()], [first]);
+  first();
+  assert.deepEqual([...timers.values()], [100]);
+  const [second] = timers.keys();
+  doc.getElementById("btn-tick-toggle").click();
+  assert.equal(timers.size, 0);
+  first();
+  second();
+  assert.deepEqual(delivered, [200]);
+  doc.getElementById("btn-tick-toggle").click();
+  assert.deepEqual([...timers.values()], [100]);
+  timers.keys().next().value();
+  assert.equal(timers.size, 0);
+  assert.equal(doc.getElementById("tick-controls").hidden, true);
+  doc.getElementById("btn-tick-step").click();
+  assert.deepEqual(delivered, [200, 100]);
+});
+
+test("dynamic clock in embeds rechecks changed intervals against grants and ends on disconnect", async t => {
+  const { guest, timers, delivered, request } = dynamicClock(t);
+  const registry = new MockCustomElementRegistry();
+  registerRocWasmApp(registry, "roc-wasm-app", createRocWasmAppElementClass(MockElement));
+  const mount = async caps => {
+    const el = new MockDocument(registry).createElement("roc-wasm-app");
+    el.setPool(new WasmSessionPool({ loader: async () => guest }));
+    el.setAttribute("caps", caps);
+    el.setAttribute("auto-tick", "true");
+    el.connectedCallback();
+    assert.ok(await el.loadUrl("./apps/example-web.wasm"));
+    return el;
+  };
+  const el = await mount("layout.self, time.tick:200");
+  assert.equal(timers.size, 0);
+  el.sendInput("go");
+  assert.deepEqual([...timers.values()], [200]);
+  const [first] = timers.keys();
+  el.sendInput("turn");
+  assert.deepEqual([...timers.keys()], [first]);
+  first();
+  assert.equal(timers.size, 0, "the requested 100 ms interval has no grant");
+  el.sendInput("go");
+  assert.deepEqual([...timers.values()], [200]);
+  const [second] = timers.keys();
+  el.disconnectedCallback();
+  assert.equal(timers.size, 0);
+  second();
+  assert.deepEqual(delivered, [200]);
+  el.destroy();
+
+  request(["time.tick:2147483648", "time.tick:200.0"]);
+  const broad = await mount("layout.self, time.tick");
+  assert.equal(timers.size, 0, "overflowing delays cannot become fast intervals");
+  request(Array.from({ length: 10 }, (_, index) => "time.tick:" + (100 + index)));
+  broad.render();
+  assert.deepEqual([...timers.values()], [100, 101, 102, 103, 104, 105, 106, 107]);
+  broad.destroy();
+  assert.equal(timers.size, 0);
 });

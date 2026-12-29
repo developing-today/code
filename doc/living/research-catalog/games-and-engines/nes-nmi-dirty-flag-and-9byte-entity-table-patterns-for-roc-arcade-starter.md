@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Document concrete 8-bit engineering patterns from `llvm-mos` / NES homebrew for ROC Arcade's reference templates:
+
 1. Logic/render dirty-flag separation (pure `step` emits compact VRAM/tile/palette diffs drained at frame boundary).
 2. Compact data-table entity definitions and deterministic dual-LFSR PRNG seeding on first player input frame.

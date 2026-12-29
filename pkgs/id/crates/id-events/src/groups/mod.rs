@@ -52,6 +52,7 @@ pub const DEVICE_REVOKE_KIND: &str = "device.revoke";
 
 /// A grant of a scope from the event's author to another account (design §7.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Delegate {
     /// The account granted the scope.
     #[serde(with = "wire::key")]
@@ -87,6 +88,7 @@ pub enum Role {
 
 /// One signed group event, as the group layer sees it. The caller has verified it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Event {
     /// The event's ID.
     #[serde(with = "wire::hash")]
@@ -112,6 +114,7 @@ pub struct Event {
 
 /// What a group event does.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Body {
     /// Creates a group. Anyone may create one.
     Create(Create),
@@ -145,6 +148,7 @@ pub enum Body {
 
 /// What a device operation does (P8.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum DeviceOp {
     /// Authorizes a device key to act on behalf of the account with the given scope.
     Add {
@@ -164,6 +168,7 @@ pub enum DeviceOp {
 
 /// A group's creation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Create {
     /// The template the group is created from.
     pub template: Template,
@@ -209,6 +214,7 @@ pub enum MemberOp {
 /// Wire form accepted by the event decoder. The optional legacy `successor` is read only when an
 /// event has no `mode`; new events serialize only the concrete mode.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 enum MemberOpWire {
     Add {
         #[serde(with = "wire::key")]
@@ -250,5 +256,86 @@ impl<'de> Deserialize<'de> for MemberOp {
             },
             MemberOpWire::SetRole { member, role } => Self::SetRole { member, role },
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn delegate_round_trips_and_rejects_unknown_field() {
+        let grant = Delegate {
+            grantee: [0x11; 32],
+            scope: Role::Write,
+            can_redelegate: true,
+            expires_at: Some(1_700_000_000),
+        };
+        let mut val = serde_json::to_value(grant).unwrap();
+        let decoded: Delegate = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(decoded, grant);
+
+        val.as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<Delegate>(val).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
+    }
+
+    #[test]
+    fn device_op_round_trips_and_rejects_unknown_field() {
+        let op = DeviceOp::Add {
+            device: [0x22; 32],
+            scope: Role::Read,
+        };
+        let mut val = serde_json::to_value(op).unwrap();
+        let decoded: DeviceOp = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(decoded, op);
+
+        val.get_mut("Add")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<DeviceOp>(val).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
+    }
+
+    #[test]
+    fn member_op_round_trips_and_rejects_unknown_field() {
+        let op = MemberOp::Add {
+            member: [0x33; 32],
+            role: Role::Manage,
+        };
+        let mut val = serde_json::to_value(op).unwrap();
+        let decoded: MemberOp = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(decoded, op);
+
+        val.get_mut("Add")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<MemberOp>(val).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
+    }
+
+    #[test]
+    fn event_create_and_body_reject_unknown_fields() {
+        let event_err = serde_json::from_str::<Event>(r#"{"injected":true}"#).unwrap_err();
+        assert!(
+            event_err.to_string().contains("unknown field"),
+            "{event_err}"
+        );
+
+        let create_err = serde_json::from_str::<Create>(r#"{"injected":true}"#).unwrap_err();
+        assert!(
+            create_err.to_string().contains("unknown field"),
+            "{create_err}"
+        );
+
+        let body_err = serde_json::from_str::<Body>(r#"{"Veto":{"injected":true}}"#).unwrap_err();
+        assert!(body_err.to_string().contains("unknown field"), "{body_err}");
     }
 }

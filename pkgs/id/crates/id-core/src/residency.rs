@@ -61,7 +61,7 @@ pub enum Scope {
 }
 
 /// What one plane permits.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlanePolicy {
     /// Jurisdictions permitted for this plane.
     pub jurisdictions: BTreeSet<Jurisdiction>,
@@ -69,16 +69,6 @@ pub struct PlanePolicy {
     pub evidence_sources: BTreeSet<String>,
     /// Permitted resource identities. Empty permits no resources.
     pub resources: BTreeSet<ResourceId>,
-}
-
-impl Default for PlanePolicy {
-    fn default() -> Self {
-        Self {
-            jurisdictions: BTreeSet::new(),
-            evidence_sources: BTreeSet::new(),
-            resources: BTreeSet::new(),
-        }
-    }
 }
 
 /// Per-plane residency policy. A plane not listed in `planes` permits nothing.
@@ -113,6 +103,7 @@ impl Policy {
     }
 
     /// Add allowed jurisdictions and resource identities for one plane.
+    #[must_use]
     pub fn allow(mut self, plane: Plane, jurisdictions: &[&str], resources: &[&str]) -> Self {
         let p = self.planes.entry(plane).or_default();
         p.jurisdictions
@@ -123,6 +114,7 @@ impl Policy {
     }
 
     /// Add an operator-approved evidence source for a plane.
+    #[must_use]
     pub fn trust_evidence_source(mut self, plane: Plane, source: &str) -> Self {
         self.planes
             .entry(plane)
@@ -208,7 +200,7 @@ pub enum Decision {
 
 impl Decision {
     /// Whether the path is allowed.
-    pub fn is_allow(&self) -> bool {
+    pub const fn is_allow(&self) -> bool {
         matches!(self, Self::Allow)
     }
 }
@@ -307,7 +299,7 @@ mod tests {
     };
 
     fn policy() -> Policy {
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         for pl in Plane::ALL {
             p = p
                 .allow(pl, &["eu"], &["r"])
@@ -473,7 +465,7 @@ mod tests {
         assert!(
             matches!(run(&e, 50, &OK), Decision::Deny(r) if r == vec![DenyReason::OutOfPolicy(Plane::Metadata)])
         );
-        let p = Policy::new(["root".to_string()]).allow(Plane::Storage, &["eu"], &["other"]);
+        let p = Policy::new(["root".to_owned()]).allow(Plane::Storage, &["eu"], &["other"]);
         let mut p2 = p;
         p2.required = [Plane::Storage].into();
         let e = vec![ev(Plane::Storage, "r")];
@@ -492,7 +484,7 @@ mod tests {
 
     #[test]
     fn plane_absent_from_policy_denied() {
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         p.required = [Plane::Storage].into();
         let e = vec![ev(Plane::Storage, "r")];
         assert!(!evaluate(&Scope::Scoped(p), &hops(&e), 50, &OK).is_allow());
@@ -510,7 +502,7 @@ mod tests {
     #[test]
     fn empty_resource_allowlist_denies() {
         let e = vec![ev(Plane::Storage, "r")];
-        let p = Policy::new(["root".to_string()]).allow(Plane::Storage, &["eu"], &[]);
+        let p = Policy::new(["root".to_owned()]).allow(Plane::Storage, &["eu"], &[]);
         let mut p = p;
         p.required = [Plane::Storage].into();
         assert!(!evaluate(&Scope::Scoped(p), &hops(&e), 50, &OK).is_allow());
@@ -561,7 +553,9 @@ pub enum PrivacyClass {
     VerdictOnly,
 }
 
-/// A subject-oriented claim envelope (design §3.1). It wraps — never
+/// A subject-oriented claim envelope (design §3.1).
+///
+/// It wraps — never
 /// changes — the placement [`Evidence`] for the resource/plane the claim
 /// is about, and carries the assurance metadata the placement record
 /// deliberately does not.
@@ -606,7 +600,9 @@ pub struct Declaration {
     pub min_assurance: AssuranceLevel,
 }
 
-/// Why the assurance pre-step rejected a path. A typed reason deliberately
+/// Why the assurance pre-step rejected a path.
+///
+/// A typed reason deliberately
 /// distinct from [`DenyReason`]: an assurance-bar failure is not a
 /// placement failure, and callers must be able to tell them apart (the
 /// remedy differs — supply stronger evidence, not different placement).
@@ -640,11 +636,13 @@ pub enum AssuredDecision {
 
 impl AssuredDecision {
     /// Whether the path is allowed.
-    pub fn is_allow(&self) -> bool {
+    pub const fn is_allow(&self) -> bool {
         matches!(self, Self::Allow)
     }
 }
 
+/// Thin pre-step before [`evaluate`] (design §9).
+///
 /// Thin pre-step before [`evaluate`] (design §9): check the declaration's
 /// assurance bar over the subject evidence offered for its subject, map
 /// the surviving claims to hops, and delegate placement to `evaluate()`
@@ -714,7 +712,7 @@ pub fn evaluate_transport_hops(
 ) -> AssuredDecision {
     let mut transport_declaration = declaration.clone();
     if let Scope::Scoped(policy) = &mut transport_declaration.scope {
-        policy.required = [Plane::Transport].into_iter().collect();
+        policy.required = std::iter::once(Plane::Transport).collect();
     }
     let transport_evidence: Vec<_> = evidence
         .iter()
@@ -740,7 +738,7 @@ mod assurance_tests {
     const OKV: OkVerifier = OkVerifier;
 
     fn policy() -> Policy {
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         for pl in Plane::ALL {
             p = p
                 .allow(pl, &["eu"], &["r"])

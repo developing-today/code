@@ -37,9 +37,9 @@ totals) over generated entry lists.
 
 ## Schedule & CI
 
-- **CI verification:** `.github/workflows/scripts-test.yml` runs
+- **CI verification:** [`.github/workflows/scripts-test.yml`](../../../.github/workflows/scripts-test.yml) runs
   `test_check_tip.py` nightly at `07:17 UTC` (`17 7 * * *`) and on
-  `workflow_dispatch` (`#17716`).
+  `workflow_dispatch` (`#17716`; tracked in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 4).
 - **Census cadence:** The standing quarterly per-repo census (`code#3205`)
   is observe-only and separate from the 4-hourly `git-hygiene-sweep` Muse
-  cron tracked in `doc/fleet-schedule-registry.md`.
+  cron tracked in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).

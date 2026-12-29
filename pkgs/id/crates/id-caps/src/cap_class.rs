@@ -528,6 +528,34 @@ mod tests {
             ("clipboard.write", CLASS_DEVICE_CLIPBOARD_WRITE),
             ("fs.sandbox.read", CLASS_FS_SANDBOX),
             ("fs.sandbox.write", CLASS_FS_SANDBOX),
+            // Fantasy-console and retro-hardware host capabilities (table version 3).
+            ("display.framebuffer", CLASS_DEVICE_SCREEN),
+            ("input.gamepad", CLASS_DEVICE_KEYBOARD),
+            ("input.keypad", CLASS_DEVICE_KEYBOARD),
+            ("input.pointer", CLASS_DEVICE_KEYBOARD),
+            ("input.keyboard", CLASS_DEVICE_KEYBOARD),
+            ("audio.tone", CLASS_DEVICE_SPEAKER),
+            ("audio.beep", CLASS_DEVICE_SPEAKER),
+            ("storage.disk", CLASS_WORLD_STORAGE),
+            ("program.cartridge", CLASS_NONE),
+            ("timer.delay", CLASS_NONE),
+            ("timer.sound", CLASS_NONE),
+            ("netplay.rollback", CLASS_NET_OUT),
+            ("display.text-stream", CLASS_DEVICE_SCREEN),
+            ("display.tile-text", CLASS_DEVICE_SCREEN),
+            ("input.controller", CLASS_DEVICE_KEYBOARD),
+            ("input.keyboard-text", CLASS_DEVICE_KEYBOARD),
+            ("program.bundle", CLASS_NONE),
+            ("program.gba", CLASS_NONE),
+            ("program.rom", CLASS_NONE),
+            ("program.story", CLASS_NONE),
+            ("program.world", CLASS_NONE),
+            ("step.frame", CLASS_NONE),
+            ("step.instruction", CLASS_NONE),
+            ("step.turn", CLASS_NONE),
+            ("storage.memory-card", CLASS_WORLD_STORAGE),
+            ("storage.snapshot", CLASS_WORLD_STORAGE),
+            ("storage.sram", CLASS_WORLD_STORAGE),
         ];
         for (name, class) in expected {
             let manifest = PROVIDER_REGISTRY.get(name).expect(name);
@@ -550,8 +578,8 @@ mod tests {
             .map(|entry| entry.name)
             .collect();
         assert_eq!(fs_sandbox, ["fs.sandbox.read", "fs.sandbox.write"]);
-        // net.out holds http.fetch, http.request and the three raw
-        // socket and three WebSocket providers.
+        // net.out holds http.fetch, http.request, the three raw socket and
+        // three WebSocket providers, and netplay.rollback.
         let net_out: Vec<&str> = CATALOG_ENTRIES
             .iter()
             .filter(|entry| entry.class == CLASS_NET_OUT)
@@ -567,7 +595,8 @@ mod tests {
                 "http.request",
                 "ws.connect",
                 "ws.send",
-                "ws.close"
+                "ws.close",
+                "netplay.rollback"
             ]
         );
     }

@@ -329,6 +329,34 @@ impl TypedCapProfile {
     pub fn optional_clause(&self, id: &str) -> Option<&TypedOptionalClause> {
         self.optional.iter().find(|clause| clause.id == id)
     }
+
+    /// Capability names this profile names (required or optional) that
+    /// `other` does not — the typed form of a profile diff, for review
+    /// surfaces that must show what an update newly asks for (#26114).
+    /// Names compare as [`CapName`], never as raw strings.
+    #[must_use]
+    pub fn names_not_in(&self, other: &Self) -> BTreeSet<CapName> {
+        self.names().difference(&other.names()).copied().collect()
+    }
+
+    /// True when every capability this profile names is also named by
+    /// `other`: an update that stays within an already-granted profile
+    /// needs no new consent for capability names.
+    #[must_use]
+    pub fn is_subset_of(&self, other: &Self) -> bool {
+        self.names().is_subset(&other.names())
+    }
+
+    /// Required names of this profile that `other` does not name at
+    /// all — the subset of [`Self::names_not_in`] that would refuse,
+    /// rather than merely degrade, if ungranted.
+    #[must_use]
+    pub fn required_names_not_in(&self, other: &Self) -> BTreeSet<CapName> {
+        self.required_names()
+            .difference(&other.names())
+            .copied()
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -493,5 +521,38 @@ mod tests {
             Some("no scrollback")
         );
         assert!(profile.optional_clause("missing").is_none());
+    }
+    #[test]
+    fn profile_diff_helpers_compare_typed_names() {
+        let base = TypedCapProfile::from_doc(&doc(
+            CapExpr::atom("time.now"),
+            vec![OptionalClause {
+                id: "history".into(),
+                expr: CapExpr::atom("chat.history"),
+                degrade_note: None,
+            }],
+        ))
+        .unwrap();
+        let widened = TypedCapProfile::from_doc(&doc(
+            CapExpr::AllOf(vec![CapExpr::atom("time.now"), CapExpr::atom("http.fetch")]),
+            vec![OptionalClause {
+                id: "history".into(),
+                expr: CapExpr::atom("chat.history"),
+                degrade_note: None,
+            }],
+        ))
+        .unwrap();
+        let names =
+            |set: BTreeSet<CapName>| set.iter().map(|name| name.as_str()).collect::<Vec<_>>();
+        assert!(base.is_subset_of(&widened));
+        assert!(!widened.is_subset_of(&base));
+        assert_eq!(names(widened.names_not_in(&base)), vec!["http.fetch"]);
+        assert_eq!(
+            names(widened.required_names_not_in(&base)),
+            vec!["http.fetch"]
+        );
+        assert!(base.names_not_in(&widened).is_empty());
+        assert!(base.required_names_not_in(&widened).is_empty());
+        assert!(base.is_subset_of(&base));
     }
 }

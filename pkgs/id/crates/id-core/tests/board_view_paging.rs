@@ -5,6 +5,7 @@
 //! fixture folds at depth 32, a cyclic fixture renders
 //! back-references — and the §7 budget defaults (depth 32, 2,000
 //! nodes, 8 MiB per page).
+//! Host-side Rust graph paging test suite operating above the Wasm32 guest ABI (`pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -186,7 +187,10 @@ fn cyclic_fixture_renders_back_references() {
     let back = &b.children[0];
     assert_eq!(back.back_reference, Some(oid(11)));
     assert_eq!(back.comment.object_id, oid(11));
-    assert!(back.children.is_empty());
+    assert_eq!(
+        back.children,
+        [] as [id_core::graph::board_view::CommentNode; 0]
+    );
 }
 
 #[test]

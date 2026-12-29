@@ -66,6 +66,27 @@ export const DEFAULT_BLOB_COPY_CONCURRENCY = 4;
 /** Upper bound on concurrent blob copies per coordinator invocation. */
 export const MAX_BLOB_COPY_CONCURRENCY = 32;
 
+function validateRunLeaseInputs(run: { owner: string; leaseTtlMs: number }): void {
+  if (typeof run.owner !== "string" || run.owner.trim() === "") {
+    throw new FailClosed(400, "invalid_lease_owner", "migration lease owner must be a non-empty string");
+  }
+  if (!Number.isSafeInteger(run.leaseTtlMs) || run.leaseTtlMs <= 0) {
+    throw new FailClosed(400, "invalid_lease_ttl", "migration leaseTtlMs must be a positive safe integer");
+  }
+}
+
+function resolveBlobCopyConcurrency(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_BLOB_COPY_CONCURRENCY;
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_BLOB_COPY_CONCURRENCY) {
+    throw new FailClosed(
+      400,
+      "invalid_blob_copy_concurrency",
+      `blobCopyConcurrency must be a safe integer between 1 and ${MAX_BLOB_COPY_CONCURRENCY}`,
+    );
+  }
+  return value;
+}
+
 /** Lightweight observability event emitted during a migration run. */
 export interface MigrationProgressEvent {
   phase: "begin" | "freeze" | "snapshot" | "copy_blob" | "import" | "verify" | "switch" | "activate_seal" | "complete";
@@ -364,6 +385,7 @@ export async function abortMigration(
   ports: MigrationPorts,
   run: Omit<MigrationRun, "targetJurisdiction">,
 ): Promise<HostedAccountRecord> {
+  validateRunLeaseInputs(run);
   let lease: MigrationLease = await ports.directory.acquireLease(
     run.subjectKey,
     run.owner,

@@ -30,3 +30,4 @@ A JMAP API request carries an ordered list of method invocations, each represent
 
 - Enforce `server-set` and `immutable` property validation on `Foo/set` handlers and reject unknown capability URIs declared in `using`.
 - Always resolve `#` `ResultReference` pointers strictly against earlier responses in the same request to prevent circular or forward-reference ambiguity.
+  - IETF RFC 8620, _The JSON Meta Application Protocol (JMAP)_ (July 2019): https://www.rfc-editor.org/info/rfc8620/

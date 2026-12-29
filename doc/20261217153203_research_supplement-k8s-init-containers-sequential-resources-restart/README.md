@@ -33,3 +33,5 @@ Because regular init containers run sequentially and terminate before applicatio
 - Ensure every init container script/binary is idempotent across retries and Pod restarts.
 - Check whether a high-memory init container silently raises the Pod's effective scheduling request above the sum of its app containers.
 - Confirm `restartPolicy: Never` Pods (such as Jobs) account for init container failures terminating the Pod rather than retrying indefinitely.
+  - Kubernetes Documentation, _Init Containers_: https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
+  - Kubernetes API Reference, _Pod v1_: https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/

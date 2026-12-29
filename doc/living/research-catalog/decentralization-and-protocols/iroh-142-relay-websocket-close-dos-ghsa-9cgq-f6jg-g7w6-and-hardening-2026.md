@@ -28,7 +28,7 @@ On **November 18, 2026**, n0 published **`GHSA-9cgq-f6jg-g7w6`** (Moderate sever
 
 ## 3. Ecosystem Ripple Effect (Late 2026)
 
-- **Downstream Pin Lag**: Both **`iroh-blobs` `0.104.1`/`0.105.0`** (Nov 4–13, 2026) and **`p2panda` `v0.8.0`** (Nov 10, 2026) bumped `iroh` to **`1.4.1`**—one patch *below* the `1.4.2` fix ([iroh-blobs CHANGELOG.md](https://github.com/n0-computer/iroh-blobs/blob/main/CHANGELOG.md)). Any workspace using `iroh` via transitive crates must explicitly enforce **`iroh >= 1.4.2`** in `Cargo.lock` / `cargo deny`.
+- **Downstream Pin Lag**: Both **`iroh-blobs` `0.104.1`/`0.105.0`** (Nov 4–13, 2026) and **`p2panda` `v0.8.0`** (Nov 10, 2026) bumped `iroh` to **`1.4.1`**—one patch _below_ the `1.4.2` fix ([iroh-blobs CHANGELOG.md](https://github.com/n0-computer/iroh-blobs/blob/main/CHANGELOG.md)). Any workspace using `iroh` via transitive crates must explicitly enforce **`iroh >= 1.4.2`** in `Cargo.lock` / `cargo deny`.
 
 ## 4. Concrete Relevance to `developing-today/code`
 

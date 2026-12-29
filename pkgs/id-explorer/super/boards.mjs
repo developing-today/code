@@ -1,5 +1,46 @@
 import {verifyRun} from './sdk.mjs'
 
+function computeKda(kills,deaths,assists=0) {
+  if (
+    typeof kills!=='number'||!Number.isFinite(kills)||kills<0||
+    typeof deaths!=='number'||!Number.isFinite(deaths)||deaths<0||
+    typeof assists!=='number'||!Number.isFinite(assists)||assists<0
+  ) {
+    throw new RangeError('kills, deaths, and assists must be non-negative finite numbers.')
+  }
+  const value=(kills+assists)/Math.max(1,deaths)
+  return value===0?0:value
+}
+
+function formatMetricValue(value,metricSpec=null) {
+  if (typeof value!=='number'||!Number.isFinite(value)) return '—'
+  const unit=metricSpec?.unit??'points'
+  const rawPrecision=Number.isInteger(metricSpec?.precision)?metricSpec.precision:0
+  const precision=Math.max(0,Math.min(6,rawPrecision))
+  if (unit==='ms') {
+    const absMs=Math.max(0,Math.round(value))
+    if (absMs>=60000) {
+      const mins=Math.floor(absMs/60000)
+      const secs=Math.floor((absMs%60000)/1000)
+      const rem=absMs%1000
+      return `${mins}:${String(secs).padStart(2,'0')}.${String(rem).padStart(3,'0')}`
+    }
+    return `${(absMs/1000).toFixed(3)}s`
+  }
+  if (unit==='pct') return `${value.toFixed(precision||1)}%`
+  if (unit==='ratio') return `${(value*100).toFixed(1)}%`
+  if (unit==='kda') return value.toFixed(precision||2)
+  if (unit==='elo') return String(Math.round(value))
+  if (unit==='frames') return `${Math.round(value)}f`
+  if (unit==='moves') return `${Math.round(value)} moves`
+  if (unit==='points') {
+    return precision>0
+      ? value.toLocaleString('en-US',{minimumFractionDigits:precision,maximumFractionDigits:precision})
+      : Math.round(value).toLocaleString('en-US')
+  }
+  return precision>0?value.toFixed(precision):String(Math.round(value))
+}
+
 // api.local and api.save are scoped by the host's active Launchpad profile.
 // Never use the transient room connection ID as a durable account identity.
 const enabledKey='records.enabled.v1', dataKey='records.personal.v1'
@@ -13,10 +54,14 @@ const stripPoolChars=v=>v.replace(POOL_FAST_STRIP_RE,'').replace(POOL_STRIP_RE,'
 const PROTO_KEYS=new Set(['__proto__','constructor','prototype'])
 const RESERVED_GAME_KEYS=new Set(['__proto__','constructor','prototype','tostring','valueof','hasownproperty'])
 const INVALID_NAME_RE=/[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]/u
-const TRUST_VALUES=new Set(['audited','verified','self_reported','offline'])
+const VERIFIED_TRUST_VALUES=new Set([
+  'audited','verified',
+  'verified_roc','verified_replay','verified_ram_watch','verified_host_abi',
+])
+const TRUST_VALUES=new Set([...VERIFIED_TRUST_VALUES,'self_reported','offline'])
 const PORTRAIT_LIMITS=[36,16,12,12,8,8,10,16]
-function normPoolToken(v) {
-  if (typeof v!=='string') return {norm:'',residualPercent:false}
+function decodePoolCandidate(v) {
+  if (typeof v!=='string') return {text:'',residualPercent:false}
   let s=stripPoolChars(v)
   for (let i=0;i<MAX_PERCENT_DECODE_ROUNDS && s.includes('%');i++) {
     try {
@@ -25,17 +70,35 @@ function normPoolToken(v) {
       s=stripPoolChars(d)
     } catch { break }
   }
-  const residualPercent=s.includes('%')
-  s=s.replace(POOL_SEP_RE,'-').replace(/^-+|-+$/g,'')
+  return {text:s,residualPercent:s.includes('%')}
+}
+function normPoolToken(v) {
+  if (typeof v!=='string') return {norm:'',residualPercent:false}
+  const {text,residualPercent}=decodePoolCandidate(v)
+  const s=text.replace(POOL_SEP_RE,'-').replace(/^-+|-+$/g,'')
   const norm=stripPoolChars(stripPoolChars(s.normalize('NFD')).normalize('NFKC')).trim().toLowerCase().replace(POOL_SEP_RE,'-').replace(/^-+|-+$/g,'')
   return {norm,residualPercent}
 }
 export const isPoolGame=v=>{
   if (typeof v!=='string') return false
   if (typeof v.isWellFormed==='function' && !v.isWellFormed()) return true
-  const {norm,residualPercent}=normPoolToken(v)
+  const {text,residualPercent}=decodePoolCandidate(v)
   if (residualPercent) return true
-  return POOL_IDS.has(norm)||POOL_IDS_FLAT.has(norm.replace(/-/g,''))
+  const {norm}=normPoolToken(text)
+  if (POOL_IDS.has(norm)||POOL_IDS_FLAT.has(norm.replace(/-/g,''))) return true
+  const canonical=stripPoolChars(stripPoolChars(text.normalize('NFD')).normalize('NFKC'))
+  if (/[/:\\]/.test(canonical)) {
+    const parts=canonical.split(/[/:\\]+/).filter(Boolean)
+    for (const seg of parts) {
+      const segNorm=stripPoolChars(stripPoolChars(seg.normalize('NFD')).normalize('NFKC')).trim().toLowerCase().replace(POOL_SEP_RE,'-').replace(/^-+|-+$/g,'')
+      if (POOL_IDS.has(segNorm)||POOL_IDS_FLAT.has(segNorm.replace(/-/g,''))) return true
+    }
+    if (parts.length>=2) {
+      const joined=stripPoolChars(stripPoolChars(parts.slice(1).join('-').normalize('NFD')).normalize('NFKC')).trim().toLowerCase().replace(POOL_SEP_RE,'-').replace(/^-+|-+$/g,'')
+      if (POOL_IDS.has(joined)||POOL_IDS_FLAT.has(joined.replace(/-/g,''))) return true
+    }
+  }
+  return false
 }
 const validPortraitCode=v=>typeof v==='string' && /^p2:[0-9a-z]{8}$/.test(v) &&
   PORTRAIT_LIMITS.every((max,i)=>parseInt(v[i+3],36)<max)
@@ -174,8 +237,8 @@ export function resultArchive({storage, prefix, owner, room='hotel', current, re
     rows:()=>entries().map(e=>e.row).sort((a,b)=>b.started-a.started),
     status(){
       const all=entries(), pending=all.filter(e=>e.pending).length
-      return !page?'Saved on this device. Sign in to back up future rounds.':
-        pending?pending+' pending private backup. Retrying automatically.':'Private backup enabled.'
+      return !page?'Cached locally. Sign in to sync rounds to Cloudflare.':
+        pending?pending+' queued (pending Cloudflare sync). Retrying automatically.':'Synced to Cloudflare.'
     },
     watch(fn){listeners.add(fn);return ()=>listeners.delete(fn)},
     add(row){
@@ -267,26 +330,49 @@ export async function signedStandings(source,envelope,now=Date.now()) {
   if (b.game!==game||b.build!==build||b.mode!==mode||b.season!==season||
       !positive(b.issued)||!positive(b.expires)||b.issued>now||b.expires<=now||
       b.expires-b.issued>300000||!Array.isArray(b.rows)||b.rows.length>100)reject()
+  const rawDir=b.direction??b.sortDirection
+  if (rawDir!==undefined && rawDir!=='asc' && rawDir!=='desc') reject()
+  const direction=rawDir==='asc'?'asc':'desc'
+  if (b.metric!==undefined && !label(b.metric)) reject()
+  const metric=b.metric??null
   const seen=new Set()
-  let prev=Infinity,place=0
+  let prev=direction==='asc'?-Infinity:Infinity,place=0
   const rows=b.rows.map((r,i)=>{
-    if (!r||typeof r!=='object'||!label(r.id)||seen.has(r.id)||!safeScore(r.score)||Object.is(r.score,-0)||r.score>prev||
+    const outOfOrder=direction==='asc' ? r.score<prev : r.score>prev
+    if (!r||typeof r!=='object'||!label(r.id)||seen.has(r.id)||!safeScore(r.score)||Object.is(r.score,-0)||outOfOrder||
         typeof r.name!=='string'||r.name.length>40||!r.name.trim()||
         INVALID_NAME_RE.test(r.name))reject()
     if (Object.hasOwn(r,'avatarP2') && !validPortraitCode(r.avatarP2))reject()
     if (Object.hasOwn(r,'trust') && !TRUST_VALUES.has(r.trust))reject()
+    if (Object.hasOwn(r,'verificationTier') && !TRUST_VALUES.has(r.verificationTier))reject()
     if (Object.hasOwn(r,'nextTickAssisted') && typeof r.nextTickAssisted!=='boolean')reject()
-    if ((r.trust==='verified'||r.trust==='audited') && r.nextTickAssisted===true)reject()
+    if ((VERIFIED_TRUST_VALUES.has(r.trust)||VERIFIED_TRUST_VALUES.has(r.verificationTier)) && r.nextTickAssisted===true)reject()
     seen.add(r.id)
     if (r.score!==prev)place=i+1
     prev=r.score
     const out={place,id:r.id,name:r.name,score:r.score}
     if (Object.hasOwn(r,'avatarP2')) out.avatarP2=r.avatarP2
     if (Object.hasOwn(r,'trust')) out.trust=r.trust
+    if (Object.hasOwn(r,'verificationTier')) out.verificationTier=r.verificationTier
     if (Object.hasOwn(r,'nextTickAssisted')) out.nextTickAssisted=r.nextTickAssisted
+    if (Object.hasOwn(r,'metrics') && r.metrics && typeof r.metrics==='object' && !Array.isArray(r.metrics)) {
+      const cleanMetrics={}
+      for (const [k,v] of Object.entries(r.metrics)) {
+        if (typeof v==='number' && Number.isFinite(v)) cleanMetrics[k]=v
+        else if (typeof v==='string' && v.length<=64) cleanMetrics[k]=v
+      }
+      if (typeof cleanMetrics.kills==='number' && cleanMetrics.kills>=0 &&
+          typeof cleanMetrics.deaths==='number' && cleanMetrics.deaths>=0) {
+        const assists=typeof cleanMetrics.assists==='number' && cleanMetrics.assists>=0 ? cleanMetrics.assists : 0
+        const kda=Math.round(computeKda(cleanMetrics.kills,cleanMetrics.deaths,assists)*100)/100
+        cleanMetrics.kda=kda
+        out.kda=kda
+      }
+      out.metrics=cleanMetrics
+    }
     return out
   })
-  return {game,build,mode,season,rows,expires:b.expires}
+  return {game,build,mode,season,direction,...(metric?{metric}:{}),rows,expires:b.expires}
 }
 
 const MAX_BOARD_BODY_BYTES=65536
@@ -529,12 +615,12 @@ export function boards(api,game,transcript) {
       clear.textContent='Confirm clear'
       clear.className='br-confirm'
       cancel.hidden=false
-      info.textContent='Clear local scores and pending uploads? Existing private backups and replays will remain.'
+      info.textContent='Clear local score cache and pending uploads? Existing Cloudflare records and replays will remain.'
       return
     }
     try {
       info.textContent=stored(api,dataKey,[]) && (!api.results||api.results.clear()) ?
-        'Personal scores cleared on this device. Existing private backups and replays are unchanged.' : 'Could not clear personal scores.'
+        'Local score cache cleared. Cloud records and replays are unchanged.' : 'Could not clear personal scores.'
     } catch { info.textContent='Could not clear personal scores.' }
     render()
   })
@@ -618,9 +704,18 @@ export function boards(api,game,transcript) {
       clearTimeout(timer)
       official.replaceChildren()
       add(official,'h3','Official · '+data.game+' · '+data.mode+' · '+data.season)
+      const unitForMetric=m=>m==='timeMs'||m==='bestLapMs'?'ms':m==='kda'?'kda':m==='elo'?'elo':m==='completionPct'?'pct':m==='winRate'?'ratio':m==='moves'?'moves':'points'
+      const fmtScore=row=>data.metric?formatMetricValue(row.score,{unit:unitForMetric(data.metric)}):String(row.score)
       for(const row of data.rows){
-        const parts=[row.place+'. '+row.name+' · '+row.score]
-        if(row.trust)parts.push(row.trust==='offline'?'offline *':row.trust)
+        const parts=[row.place+'. '+row.name+' · '+fmtScore(row)]
+        const m=row.metrics
+        if(m&&typeof m.kills==='number'&&Number.isFinite(m.kills)&&m.kills>=0&&typeof m.deaths==='number'&&Number.isFinite(m.deaths)&&m.deaths>=0&&(m.assists===undefined||(typeof m.assists==='number'&&Number.isFinite(m.assists)&&m.assists>=0))){
+          const a=typeof m.assists==='number'?m.assists:0
+          const kdaVal=typeof row.kda==='number'&&Number.isFinite(row.kda)&&row.kda>=0?row.kda:Math.round(computeKda(m.kills,m.deaths,a)*100)/100
+          parts.push(`${m.kills}/${m.deaths}/${a} · KDA ${kdaVal.toFixed(2)}`)
+        }
+        const tierVal=row.verificationTier||row.trust
+        if(tierVal)parts.push(tierVal==='offline'?'offline *':tierVal)
         if(row.nextTickAssisted===true)parts.push('step-assisted')
         const line=add(official,'p',parts.join(' · '))
         if(row.avatarP2)line.dataset.avatarP2=row.avatarP2

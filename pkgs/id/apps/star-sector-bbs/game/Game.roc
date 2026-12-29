@@ -53,6 +53,24 @@ CargoHold : {
     equipment : U64,
 }
 
+HintTrade : {
+    good : Str,
+    dest : U64,
+    buy : U64,
+    sell : U64,
+    qty : U64,
+    profit : U64,
+}
+
+HintSell : {
+    good : Str,
+    qty : U64,
+    here : U64,
+    dest : U64,
+    sell : U64,
+    value : U64,
+}
+
 Model : {
     seed : U64,
     day : U64,
@@ -79,6 +97,13 @@ Model : {
     route_target : U64,
     log : List(Str),
     history : List(Str),
+    level : U64,
+    hints_used : U64,
+    hint_debt : U64,
+    base_level : U64,
+    base_hints : U64,
+    base_debt : U64,
+    base_callsign : Str,
 }
 
 Game := {}.{
@@ -119,6 +144,21 @@ sector_count = 12
 contract_goal : U64
 contract_goal = 2500
 
+# Contract deadline: meet the goal by this day or the charter is revoked.
+# This is what makes nextday-spam a loss instead of an interest farm.
+contract_deadline_day : U64
+contract_deadline_day = 14
+
+# Hint economy: capped per contract, flat fee, unpaid part becomes score debt.
+hint_cost : U64
+hint_cost = 50
+
+hint_cap : U64
+hint_cap = 3
+
+max_history : U64
+max_history = 2000
+
 start_credits : U64
 start_credits = 400
 
@@ -129,7 +169,7 @@ treasury_seed_pool : U64
 treasury_seed_pool = 200000
 
 bank_interest_bps : U64
-bank_interest_bps = 200
+bank_interest_bps = 25
 
 max_upgrade_level : U64
 max_upgrade_level = 5
@@ -242,12 +282,12 @@ init_chat = |seed| {
     rate = { window_ms: 1000, max_messages: 10 }
     base = Chat.empty(12, rate)
     s1 = post_seed_msg(base, "stardock-ops", "Terra Stardock [S4]: hull, fuel & upgrades open. Safe flights!", 100)
-    hint = if seed % 2 == 0 {
-        "Ore cheap at Ceres Mine [S2], sells high at Eden Garden [S3]."
+    flavor = if seed % 2 == 0 {
+        "Markets drift daily. Compare port bids before you haul."
     } else {
-        "Equipment spreads hot between Orion Exchange [S10] and Apex [S12]."
+        "Rim lanes shift by seed. Scan before you commit fuel."
     }
-    post_seed_msg(s1, "trader-vega", hint, 200)
+    post_seed_msg(s1, "trader-vega", flavor, 200)
 }
 
 default_callsign : U64 -> Str
@@ -380,9 +420,9 @@ sector_quotes = |seed, day, id| {
                 Sector.Port.Mine => { b: 68, s: 62 }
                 Sector.Port.Garden => { b: 78, s: 72 }
             }
-            ore_p = clamp_spread(q_ore.buy * 5 + d_ore, q_ore.sell * 5 + d_ore)
-            org_p = clamp_spread(q_food.buy * 5 + d_org, q_food.sell * 5 + d_org)
-            eq_p = clamp_spread(eq_base.b + d_eq, eq_base.s + d_eq)
+            ore_p = clamp_spread(q_ore.buy * 5 + d_ore, q_ore.sell * 5 + drift(seed, day, id, 11))
+            org_p = clamp_spread(q_food.buy * 5 + d_org, q_food.sell * 5 + drift(seed, day, id, 12))
+            eq_p = clamp_spread(eq_base.b + d_eq, eq_base.s + drift(seed, day, id, 13))
             { ore_buy: ore_p.buy, ore_sell: ore_p.sell, org_buy: org_p.buy, org_sell: org_p.sell, eq_buy: eq_p.buy, eq_sell: eq_p.sell }
         }
         Err(NotCore) => {
@@ -397,9 +437,9 @@ sector_quotes = |seed, day, id| {
                 11 => { ob: 12, os: 9, fb: 46, fs: 41, eb: 68, es: 62 }
                 _ => { ob: 44, os: 39, fb: 24, fs: 20, eb: 84, es: 78 }
             }
-            ore_p = clamp_spread(raw.ob + d_ore, raw.os + d_ore)
-            org_p = clamp_spread(raw.fb + d_org, raw.fs + d_org)
-            eq_p = clamp_spread(raw.eb + d_eq, raw.es + d_eq)
+            ore_p = clamp_spread(raw.ob + d_ore, raw.os + drift(seed, day, id, 11))
+            org_p = clamp_spread(raw.fb + d_org, raw.fs + drift(seed, day, id, 12))
+            eq_p = clamp_spread(raw.eb + d_eq, raw.es + drift(seed, day, id, 13))
             { ore_buy: ore_p.buy, ore_sell: ore_p.sell, org_buy: org_p.buy, org_sell: org_p.sell, eq_buy: eq_p.buy, eq_sell: eq_p.sell }
         }
     }
@@ -456,6 +496,31 @@ cargo_value = |m| {
 net_worth : Model -> U64
 net_worth = |m|
     pilot_credits(m) + savings_balance(m) + cargo_value(m) + upgrade_equity(m.upgrades)
+
+# Escalation: each won contract raises the goal and tightens the deadline.
+goal_for : U64 -> U64
+goal_for = |level| contract_goal + (if level <= 1 { 0 } else { (level - 1) * 1500 })
+
+deadline_for : U64 -> U64
+deadline_for = |level| {
+    cut = if level <= 1 { 0 } else if level - 1 > 6 { 6 } else { level - 1 }
+    contract_deadline_day - cut
+}
+
+score_of : Model -> U64
+score_of = |m| {
+    worth = net_worth(m)
+    if worth > m.hint_debt { worth - m.hint_debt } else { 0 }
+}
+
+grade_for : Model -> Str
+grade_for = |m|
+    if m.phase == "lost" { "F" }
+    else if !m.contract_met { "-" }
+    else if m.day * 2 <= deadline_for(m.level) and m.hints_used == 0 { "S" }
+    else if m.day * 2 <= deadline_for(m.level) { "A" }
+    else if m.day + 3 <= deadline_for(m.level) { "B" }
+    else { "C" }
 
 rank_for : U64 -> Str
 rank_for = |worth|
@@ -554,17 +619,28 @@ init = |raw_seed| {
         warps: 0,
         contract_met: Bool.False,
         phase: "in_progress",
-        notice: "Docked at Sol Hub [S1]. Reach ${contract_goal.to_str()} CR net worth (or trade endlessly). Type help.",
+        notice: "Docked at Sol Hub [S1]. Reach ${contract_goal.to_str()} CR score by day ${contract_deadline_day.to_str()}. Type help.",
         inspect: "",
         route_target: 0,
         log: ["Day 1: Launched from Sol Hub [S1] with ${start_credits.to_str()} CR."],
         history: [],
+        level: 1,
+        hints_used: 0,
+        hint_debt: 0,
+        base_level: 1,
+        base_hints: 0,
+        base_debt: 0,
+        base_callsign: "",
     }
 }
 
 ## Answer a command in the notice line and close any open report.
 reply : Model, Str -> Model
 reply = |m, notice| { ..m, notice, inspect: "" }
+
+## Reject invalid input loudly, consuming nothing and keeping any open report.
+reject : Model, Str -> Model
+reject = |m, msg| { ..m, notice: "ERROR: ${msg}" }
 
 ## Open a report, such as the map or the market.
 show : Model, Str, Str -> Model
@@ -584,15 +660,15 @@ append_trade = |entries, rec| {
 
 check_contract : Model -> Model
 check_contract = |m| {
-    worth = net_worth(m)
+    worth = score_of(m)
     if m.phase == "lost" {
         m
-    } else if worth >= contract_goal and !m.contract_met {
+    } else if worth >= goal_for(m.level) and !m.contract_met {
         {
             ..m,
             contract_met: Bool.True,
             phase: "won",
-            notice: "${m.notice} CONTRACT MET! Rank: ${rank_for(worth)} (endless trading unlocked).",
+            notice: "${m.notice} CONTRACT MET! Grade ${grade_for({ ..m, contract_met: Bool.True })} Rank: ${rank_for(worth)} (next contract unlocked).",
             log: append_log(m.log, "Day ${m.day.to_str()}: Contract met at ${worth.to_str()} CR (${rank_for(worth)})."),
         }
     } else {
@@ -605,22 +681,38 @@ record_cmd = |m, canonical| { ..m, history: List.append(m.history, canonical), i
 
 require_active : Model -> Try({}, Str)
 require_active = |m|
-    if m.phase == "lost" { Err("Ship disabled! Run reset to start a new voyage.") }
+    if m.phase == "lost" { Err("Ship disabled! Run next or reset to start a new voyage.") }
     else { Ok({}) }
 
 require_turn : Model -> Try({}, Str)
 require_turn = |m|
-    if m.phase == "lost" { Err("Ship disabled! Run reset to start a new voyage.") }
+    if m.phase == "lost" { Err("Ship disabled! Run next or reset to start a new voyage.") }
     else if m.turns_left == 0 { Err("Out of turns for Day ${m.day.to_str()}. Run nextday to refresh.") }
     else { Ok({}) }
+
+# Canonical unsigned integer: digits only, no sign, no leading zeros, bounded.
+parse_canonical_u64 : Str -> Try(U64, [BadNumber])
+parse_canonical_u64 = |raw| {
+    bytes = Str.to_utf8(raw)
+    if List.is_empty(bytes) or List.len(bytes) > 10 or !List.all(bytes, |b| b >= 48 and b <= 57) {
+        Err(BadNumber)
+    } else if List.len(bytes) > 1 and (List.first(bytes) ?? 48) == 48 {
+        Err(BadNumber)
+    } else {
+        match U64.from_str(raw) {
+            Ok(n) => Ok(n)
+            Err(_) => Err(BadNumber)
+        }
+    }
+}
 
 # --- Command handlers --------------------------------------------------------
 
 handle_warp : Model, Str -> Model
 handle_warp = |m, raw_target| match require_turn(m) {
     Err(msg) => reply(m, msg)
-    Ok({}) => match U64.from_str(raw_target) {
-        Err(_) => reply(m, "Usage: warp <sector 1-${sector_count.to_str()}>")
+    Ok({}) => match parse_canonical_u64(raw_target) {
+        Err(_) => reject(m, "Usage: warp <sector 1-${sector_count.to_str()}>")
         Ok(dest) => {
             links = sector_links(m.seed, m.sector)
             fuel_cost = warp_fuel_cost(m.upgrades)
@@ -673,7 +765,7 @@ handle_warp = |m, raw_target| match require_turn(m) {
                     claimed_beacons: beacon_res.claimed,
                     warps: m.warps + 1,
                     phase: next_phase,
-                    notice: if next_phase == "lost" { "${final_note} Hull breached! Run reset." } else { final_note },
+                    notice: if next_phase == "lost" { "${final_note} Hull breached! Run next or reset." } else { final_note },
                     log: append_log(m.log, "Day ${m.day.to_str()}: S${m.sector.to_str()}->S${dest.to_str()} (${def.name}).${dmg_note}"),
                 }
                 synced = match core_port_for(dest) {
@@ -690,15 +782,15 @@ handle_buy : Model, Str, Str -> Model
 handle_buy = |m, raw_good, raw_qty| match require_turn(m) {
     Err(msg) => reply(m, msg)
     Ok({}) => match normalize_good(raw_good) {
-        Err(BadGood) => reply(m, "Unknown commodity '${raw_good}'. Use: ore | organics | equipment")
-        Ok(good) => match U64.from_str(raw_qty) {
-            Err(_) => reply(m, "Usage: buy <ore|organics|equipment> <qty>")
+        Err(BadGood) => reject(m, "Unknown commodity '${raw_good}'. Use: ore | organics | equipment")
+        Ok(good) => match parse_canonical_u64(raw_qty) {
+            Err(_) => reject(m, "Usage: buy <ore|organics|equipment> <qty>")
             Ok(qty) => {
                 cap = cargo_cap(m.upgrades)
                 used = cargo_used(m.cargo)
                 if qty == 0 {
-                    reply(m, "Quantity must be at least 1.")
-                } else if used + qty > cap {
+                    reject(m, "Quantity must be at least 1.")
+                } else if qty > cap or used + qty > cap {
                     free = cap - used
                     reply(m, "Cargo hold too small (${free.to_str()} free of ${cap.to_str()}).")
                 } else {
@@ -738,13 +830,13 @@ handle_sell : Model, Str, Str -> Model
 handle_sell = |m, raw_good, raw_qty| match require_turn(m) {
     Err(msg) => reply(m, msg)
     Ok({}) => match normalize_good(raw_good) {
-        Err(BadGood) => reply(m, "Unknown commodity '${raw_good}'. Use: ore | organics | equipment")
-        Ok(good) => match U64.from_str(raw_qty) {
-            Err(_) => reply(m, "Usage: sell <ore|organics|equipment> <qty>")
+        Err(BadGood) => reject(m, "Unknown commodity '${raw_good}'. Use: ore | organics | equipment")
+        Ok(good) => match parse_canonical_u64(raw_qty) {
+            Err(_) => reject(m, "Usage: sell <ore|organics|equipment> <qty>")
             Ok(qty) => {
                 held = cargo_of(m.cargo, good)
                 if qty == 0 {
-                    reply(m, "Quantity must be at least 1.")
+                    reject(m, "Quantity must be at least 1.")
                 } else if held < qty {
                     reply(m, "Only carrying ${held.to_str()} ${good}.")
                 } else {
@@ -802,13 +894,13 @@ handle_refuel = |m, raw_qty| match require_turn(m) {
         if missing == 0 {
             reply(m, "Fuel tank already full (${m.fuel.to_str()}/${cap.to_str()}).")
         } else {
-            want_res = if raw_qty == "" { Ok(missing) } else { U64.from_str(raw_qty) }
+            want_res = if raw_qty == "" { Ok(missing) } else { parse_canonical_u64(raw_qty) }
             match want_res {
-                Err(_) => reply(m, "Usage: refuel [qty]")
+                Err(_) => reject(m, "Usage: refuel [qty]")
                 Ok(want) => {
                     units = if want > missing { missing } else { want }
                     if units == 0 {
-                        reply(m, "Refuel quantity must be at least 1.")
+                        reject(m, "Refuel quantity must be at least 1.")
                     } else {
                         price = sector_def(m.seed, m.sector).fuel_price
                         cost = units * price
@@ -852,13 +944,13 @@ handle_repair = |m, raw_qty| match require_turn(m) {
         if missing == 0 {
             reply(m, "Hull integrity already 100% (${m.hull.to_str()}/${cap.to_str()}).")
         } else {
-            want_res = if raw_qty == "" { Ok(missing) } else { U64.from_str(raw_qty) }
+            want_res = if raw_qty == "" { Ok(missing) } else { parse_canonical_u64(raw_qty) }
             match want_res {
-                Err(_) => reply(m, "Usage: repair [hp]")
+                Err(_) => reject(m, "Usage: repair [hp]")
                 Ok(want) => {
                     units = if want > missing { missing } else { want }
                     if units == 0 {
-                        reply(m, "Repair amount must be at least 1.")
+                        reject(m, "Repair amount must be at least 1.")
                     } else {
                         # Repair costs 2 CR/HP at Stardock (S4), 3 CR/HP elsewhere.
                         rate = if m.sector == 4 { 2 } else { 3 }
@@ -896,7 +988,7 @@ handle_upgrade = |m, raw_part| match require_turn(m) {
         part = lower_ascii(raw_part)
         lvl = upgrade_level(m.upgrades, part)
         if lvl == 0 {
-            reply(m, "Usage: upgrade <cargo|hull|engine|shields>")
+            reject(m, "Usage: upgrade <cargo|hull|engine|shields>")
         } else if lvl >= max_upgrade_level {
             reply(m, "${part} already at max level ${max_upgrade_level.to_str()}.")
         } else {
@@ -943,15 +1035,15 @@ handle_bank = |m, args| match require_active(m) {
         [] => {
             cash = pilot_credits(m)
             sav = savings_balance(m)
-            reply(m, "Bank: cash ${cash.to_str()} CR | savings ${sav.to_str()} CR | 2%/day interest. Use: bank deposit|withdraw <amt>")
+            reply(m, "Bank: cash ${cash.to_str()} CR | savings ${sav.to_str()} CR | 0.25%/day interest. Use: bank deposit|withdraw <amt>")
         }
         [op_raw, amt_raw] => {
             op = lower_ascii(op_raw)
-            match U64.from_str(amt_raw) {
-                Err(_) => reply(m, "Usage: bank deposit|withdraw <amt>")
+            match parse_canonical_u64(amt_raw) {
+                Err(_) => reject(m, "Usage: bank deposit|withdraw <amt>")
                 Ok(amt) =>
                     if amt == 0 {
-                        reply(m, "Amount must be at least 1 CR.")
+                        reject(m, "Amount must be at least 1 CR.")
                     } else if op == "deposit" {
                         if pilot_credits(m) < amt {
                             reply(m, "Insufficient cash (${pilot_credits(m).to_str()} CR).")
@@ -987,11 +1079,11 @@ handle_bank = |m, args| match require_active(m) {
                             }
                         }
                     } else {
-                        reply(m, "Usage: bank deposit|withdraw <amt>")
+                        reject(m, "Usage: bank deposit|withdraw <amt>")
                     }
             }
         }
-        _ => reply(m, "Usage: bank deposit|withdraw <amt>")
+        _ => reject(m, "Usage: bank deposit|withdraw <amt>")
     }
 }
 
@@ -1018,7 +1110,7 @@ handle_callsign = |m, raw_name| match require_active(m) {
                 ConsecutiveSeparators => "no repeated _ or -"
                 ReservedHandle => "reserved handle"
             }
-            reply(m, "Invalid callsign (${reason}).")
+            reject(m, "Invalid callsign (${reason}).")
         }
     }
 }
@@ -1046,7 +1138,7 @@ handle_say = |m, raw_msg| match require_active(m) {
                 }
                 record_cmd(next, "say ${res.message.body}")
             }
-            Err(EmptyBody) => reply(m, "Usage: say <message>")
+            Err(EmptyBody) => reject(m, "Usage: say <message>")
             Err(BodyTooLong) => reply(m, "Message too long (max 500 bytes).")
             Err(RateLimited) => reply(m, "Comms rate-limited. Wait a turn.")
             Err(_) => reply(m, "Comms transmission failed.")
@@ -1073,25 +1165,238 @@ handle_nextday = |m| match require_active(m) {
                 { bank: m.bank, earned: 0 }
             }
         int_note = if bank_res.earned > 0 { " Bank interest +${bank_res.earned.to_str()} CR." } else { "" }
+        deadline_hit = m.day + 1 > deadline_for(m.level) and !m.contract_met
         next = {
             ..m,
             day: m.day + 1,
             turns_left: turns_per_day,
             bank: bank_res.bank,
-            notice: "Day ${(m.day + 1).to_str()} dawns! Turns refreshed to ${turns_per_day.to_str()}.${int_note} Markets updated.",
+            phase: if deadline_hit { "lost" } else { m.phase },
+            notice: if deadline_hit {
+                "Day ${(m.day + 1).to_str()}: charter revoked - goal ${goal_for(m.level).to_str()} CR not met by day ${deadline_for(m.level).to_str()}. Run next or reset."
+            } else {
+                "Day ${(m.day + 1).to_str()} dawns! Turns refreshed to ${turns_per_day.to_str()}.${int_note} Markets updated. Contract due day ${deadline_for(m.level).to_str()}."
+            },
             log: append_log(m.log, "Day ${(m.day + 1).to_str()}: New day.${int_note}"),
         }
         check_contract(record_cmd(next, "nextday"))
     }
 }
 
+# --- Hint / next contract ----------------------------------------------------
+
+best_neighbor_sell : Model, Str -> { id : U64, sell : U64 }
+best_neighbor_sell = |m, good|
+    List.fold(sector_links(m.seed, m.sector), { id: 0, sell: 0 }, |acc, n| {
+        sp = sell_price(sector_quotes(m.seed, m.day, n), good)
+        if sp > acc.sell { { id: n, sell: sp } } else { acc }
+    })
+
+best_hint_trade : Model -> HintTrade
+best_hint_trade = |m| {
+    q = sector_quotes(m.seed, m.day, m.sector)
+    free = cargo_cap(m.upgrades) - cargo_used(m.cargo)
+    List.fold(["ore", "organics", "equipment"], { good: "", dest: 0, buy: 0, sell: 0, qty: 0, profit: 0 }, |acc, good| {
+        buy_p = buy_price(q, good)
+        best = best_neighbor_sell(m, good)
+        afford = if buy_p == 0 { 0 } else { pilot_credits(m) / buy_p }
+        qty = if afford < free { afford } else { free }
+        profit = if best.sell > buy_p and qty > 0 { (best.sell - buy_p) * qty } else { 0 }
+        if profit > acc.profit {
+            { good, dest: best.id, buy: buy_p, sell: best.sell, qty, profit }
+        } else {
+            acc
+        }
+    })
+}
+
+best_hint_sell : Model -> HintSell
+best_hint_sell = |m| {
+    q = sector_quotes(m.seed, m.day, m.sector)
+    List.fold(["ore", "organics", "equipment"], { good: "", qty: 0, here: 0, dest: 0, sell: 0, value: 0 }, |acc, good| {
+        held = cargo_of(m.cargo, good)
+        here = sell_price(q, good)
+        best = best_neighbor_sell(m, good)
+        top = if best.sell > here { best.sell } else { here }
+        value = held * top
+        if held > 0 and value > acc.value {
+            { good, qty: held, here, dest: best.id, sell: best.sell, value }
+        } else {
+            acc
+        }
+    })
+}
+
+safe_neighbor : Model -> U64
+safe_neighbor = |m|
+    List.fold(sector_links(m.seed, m.sector), 0, |acc, n| {
+        if acc == 0 or (sector_def(m.seed, acc).hazard > 0 and sector_def(m.seed, n).hazard == 0) { n } else { acc }
+    })
+
+next_seed : Model -> U64
+next_seed = |m| (m.seed + 1) % 1000000
+
+hint_text : Model -> Str
+hint_text = |m| {
+    worth = score_of(m)
+    fuel_cost = warp_fuel_cost(m.upgrades)
+    if m.phase == "lost" {
+        "Hint: run next for a new contract on seed ${next_seed(m).to_str()} (or reset this seed)."
+    } else if m.contract_met {
+        "Hint: contract met (${worth.to_str()} CR, grade ${grade_for(m)}). Run next for a harder contract, or keep trading."
+    } else if m.turns_left == 0 {
+        if m.day >= deadline_for(m.level) {
+            "Hint: deadline day ${deadline_for(m.level).to_str()}, out of turns; nextday revokes at ${worth.to_str()}/${goal_for(m.level).to_str()} CR."
+        } else {
+            "Hint: out of turns; run nextday (day ${m.day.to_str()} of ${deadline_for(m.level).to_str()}, ${worth.to_str()}/${goal_for(m.level).to_str()} CR)."
+        }
+    } else if m.hull * 4 <= max_hull(m.upgrades) {
+        rate = if m.sector == 4 { 2 } else { 3 }
+        if pilot_credits(m) >= rate {
+            "Hint: repair now (hull ${m.hull.to_str()}/${max_hull(m.upgrades).to_str()}, ${rate.to_str()} CR/HP here) before another hazard warp."
+        } else {
+            "Hint: hull ${m.hull.to_str()}/${max_hull(m.upgrades).to_str()} critical; sell cargo or withdraw savings for repair."
+        }
+    } else if cargo_used(m.cargo) > 0 {
+        s = best_hint_sell(m)
+        if s.sell > s.here and m.fuel >= fuel_cost {
+            "Hint: warp ${s.dest.to_str()}, then sell ${s.qty.to_str()} ${s.good} @${s.sell.to_str()} CR (+${(s.qty * s.sell).to_str()} CR; here @${s.here.to_str()})."
+        } else if s.sell > s.here {
+            "Hint: refuel, warp ${s.dest.to_str()}, then sell ${s.qty.to_str()} ${s.good} @${s.sell.to_str()} CR (+${(s.qty * s.sell).to_str()} CR; here @${s.here.to_str()})."
+        } else {
+            "Hint: sell ${s.qty.to_str()} ${s.good} @${s.here.to_str()} CR here (+${(s.qty * s.here).to_str()} CR); no adjacent port beats it."
+        }
+    } else if m.fuel < fuel_cost {
+        price = sector_def(m.seed, m.sector).fuel_price
+        "Hint: refuel first (fuel ${m.fuel.to_str()}/${fuel_cost.to_str()} needed to warp, ${price.to_str()} CR/u here), then trade."
+    } else {
+        t = best_hint_trade(m)
+        if t.profit > 0 {
+            "Hint: buy ${t.qty.to_str()} ${t.good} @${t.buy.to_str()} CR here, warp ${t.dest.to_str()}, sell @${t.sell.to_str()} CR (+${t.profit.to_str()} CR before fuel)."
+        } else {
+            dest = safe_neighbor(m)
+            if dest == 0 {
+                "Hint: no adjacent spread pays from S${m.sector.to_str()}; run scan for a better port."
+            } else {
+                "Hint: no adjacent spread pays from S${m.sector.to_str()}; warp ${dest.to_str()} (${sector_def(m.seed, dest).name}), run market."
+            }
+        }
+    }
+}
+
+# Fresh run carrying setup forward. The carried meta becomes the snapshot
+# base (additive ~suffix), so reset/next compact the command tape instead
+# of wiping callsign, level, hint count, or hint debt.
+compact_run : Model, U64, U64, U64, Str -> Model
+compact_run = |m, seed, level, hints, notice| {
+    fresh = init(seed)
+    {
+        ..fresh,
+        callsign: m.callsign,
+        level,
+        hints_used: hints,
+        hint_debt: m.hint_debt,
+        base_level: level,
+        base_hints: hints,
+        base_debt: m.hint_debt,
+        base_callsign: m.callsign,
+        notice,
+    }
+}
+
+handle_reset : Model -> Model
+handle_reset = |m|
+    compact_run(m, m.seed, m.level, m.hints_used, "Reset: fresh ship on seed ${m.seed.to_str()}, level ${m.level.to_str()} goal ${goal_for(m.level).to_str()} CR by day ${deadline_for(m.level).to_str()}. Callsign, hints ${m.hints_used.to_str()}/${hint_cap.to_str()} and hint debt ${m.hint_debt.to_str()} CR kept.")
+
+handle_hint : Model -> Model
+handle_hint = |m|
+    if m.phase == "lost" or m.contract_met {
+        { ..m, notice: hint_text(m) }
+    } else if m.hints_used >= hint_cap {
+        reject(m, "Hint cap reached (${hint_cap.to_str()} per contract). Trade on your own scans.")
+    } else {
+        cash = pilot_credits(m)
+        paid = if cash < hint_cost { cash } else { hint_cost }
+        owed = hint_cost - paid
+        bank_res =
+            if paid > 0 {
+                match Currency.transfer(m.bank, currency_code, acct_pilot, acct_treasury, paid, "hint fee") {
+                    Ok(nb) => nb
+                    Err(_) => m.bank
+                }
+            } else {
+                m.bank
+            }
+        fee_note =
+            if owed == 0 { " (-${hint_cost.to_str()} CR hint fee, hints ${(m.hints_used + 1).to_str()}/${hint_cap.to_str()})" }
+            else { " (hint fee: paid ${paid.to_str()} CR, ${owed.to_str()} CR added to hint debt; hints ${(m.hints_used + 1).to_str()}/${hint_cap.to_str()})" }
+        charged = {
+            ..m,
+            bank: bank_res,
+            hints_used: m.hints_used + 1,
+            hint_debt: m.hint_debt + owed,
+            notice: "${hint_text(m)}${fee_note}",
+        }
+        recorded = record_cmd(charged, "hint")
+        { ..recorded, inspect: m.inspect }
+    }
+
+handle_next : Model -> Model
+handle_next = |m|
+    if m.contract_met or m.phase == "won" {
+        level = m.level + 1
+        compact_run(m, next_seed(m), level, 0, "New contract level ${level.to_str()} on seed ${next_seed(m).to_str()}: reach ${goal_for(level).to_str()} CR score by day ${deadline_for(level).to_str()}. Hint debt ${m.hint_debt.to_str()} CR carried.")
+    } else if m.phase == "lost" {
+        compact_run(m, next_seed(m), m.level, m.hints_used, "Retry level ${m.level.to_str()} on seed ${next_seed(m).to_str()}: reach ${goal_for(m.level).to_str()} CR score by day ${deadline_for(m.level).to_str()}. Hints and hint debt kept.")
+    } else {
+        reject(m, "Next unlocks at ${goal_for(m.level).to_str()} CR score (now ${score_of(m).to_str()} CR); keep trading.")
+    }
+
 # --- Update dispatcher -------------------------------------------------------
+
+# Tabs/CRs are whitespace too; command word and fixed vocabularies are
+# case-insensitive, free text (say) keeps its case.
+normalize_ws : Str -> Str
+normalize_ws = |raw| {
+    bytes = List.map(Str.to_utf8(raw), |b| if b == 9 or b == 13 { 32 } else { b })
+    match Str.from_utf8(bytes) {
+        Ok(t) => t
+        Err(_) => raw
+    }
+}
+
+# Exact argument counts per command; extra words are rejected, never ignored.
+arg_count_ok : Str, U64 -> Bool
+arg_count_ok = |cmd, n| match cmd {
+    "reset" | "hint" | "next" | "records" | "map" | "m" | "scan" | "sc" | "market" | "mkt" | "prices" | "port" | "status" | "st" | "graph" | "help" | "?" | "legend" | "nextday" | "day" => n == 0
+    "warp" | "w" | "jump" | "go" | "route" | "r" | "upgrade" | "up" | "callsign" | "nick" => n == 1
+    "refuel" | "fuel" | "repair" | "rep" => n <= 1
+    "buy" | "b" | "sell" | "s" => n == 2
+    "bank" => n == 0 or n == 2
+    "say" | "chat" => n >= 1
+    _ => Bool.False
+}
+
+usage_for : Str -> Str
+usage_for = |cmd| match cmd {
+    "warp" | "w" | "jump" | "go" => "Usage: warp <sector 1-12>"
+    "buy" | "b" => "Usage: buy <ore|organics|equipment> <qty>"
+    "sell" | "s" => "Usage: sell <ore|organics|equipment> <qty>"
+    "route" | "r" => "Usage: route <sector 1-12>"
+    "refuel" | "fuel" => "Usage: refuel [qty]"
+    "repair" | "rep" => "Usage: repair [hp]"
+    "upgrade" | "up" => "Usage: upgrade <cargo|hull|engine|shields>"
+    "bank" => "Usage: bank [deposit|withdraw <amt>]"
+    "callsign" | "nick" => "Usage: callsign <name>"
+    "say" | "chat" => "Usage: say <message>"
+    _ => "Usage: ${cmd} (no arguments). Type help."
+}
 
 update : Model, U64, Str -> Model
 update = |m, _player, raw_input| {
-    line = Str.trim(raw_input)
+    line = Str.trim(normalize_ws(raw_input))
     if line == "" {
-        m
+        reject(m, "Empty command. Type help.")
     } else {
         parts = List.keep_if(Str.split_on(line, " "), |p| p != "")
         cmd = lower_ascii(List.first(parts) ?? "")
@@ -1100,8 +1405,17 @@ update = |m, _player, raw_input| {
         # compiler does with a function that has one caller, they made 4.6 MB of
         # code in one piece, and the browser ran out of memory on the first command.
         apart = |step| RocApart.run(m.day == 1, m, step)
-        match cmd {
-            "reset" => init(m.seed)
+        known = List.any(["reset", "hint", "next", "records", "map", "m", "scan", "sc", "market", "mkt", "prices", "port", "status", "st", "graph", "help", "?", "legend", "nextday", "day", "warp", "w", "jump", "go", "route", "r", "upgrade", "up", "callsign", "nick", "refuel", "fuel", "repair", "rep", "buy", "b", "sell", "s", "bank", "say", "chat"], |c| c == cmd)
+        if !known {
+            reject(m, "Unknown command '${cmd}'. Type help.")
+        } else if !arg_count_ok(cmd, List.len(args)) {
+            reject(m, usage_for(cmd))
+        } else if List.len(m.history) >= max_history and !List.any(["reset", "records", "map", "m", "scan", "sc", "market", "mkt", "prices", "port", "status", "st", "graph", "help", "?", "legend", "route", "r", "hint", "next"], |c| c == cmd) {
+            reject(m, "Command tape full (${max_history.to_str()}). Run reset for a new voyage.")
+        } else match cmd {
+            "reset" => handle_reset(m)
+            "hint" => handle_hint(m)
+            "next" => handle_next(m)
             "records" => { ..m, inspect: "records" }
             "map" | "m" => show(m, "map", "Star sector map (12 sectors).")
             "scan" | "sc" => show(m, "scan", "Sector S${m.sector.to_str()} long-range scan.")
@@ -1111,11 +1425,11 @@ update = |m, _player, raw_input| {
             "help" | "?" => show(m, "help", "Command reference.")
             "legend" => show(m, "legend", "Map & symbol legend.")
             "route" | "r" => match List.first(args) {
-                Ok(t_str) => match U64.from_str(t_str) {
+                Ok(t_str) => match parse_canonical_u64(t_str) {
                     Ok(t) if t >= 1 and t <= sector_count => { ..m, inspect: "route", route_target: t, notice: "Route plotted to S${t.to_str()}." }
-                    _ => reply(m, "Usage: route <sector 1-${sector_count.to_str()}>")
+                    _ => reject(m, "Usage: route <sector 1-${sector_count.to_str()}>")
                 }
-                Err(_) => reply(m, "Usage: route <sector 1-${sector_count.to_str()}>")
+                Err(_) => reject(m, "Usage: route <sector 1-${sector_count.to_str()}>")
             }
             "warp" | "w" | "jump" | "go" => apart(|x| handle_warp(x, List.first(args) ?? ""))
             "buy" | "b" => apart(|x| handle_buy(x, List.get(args, 0) ?? "", List.get(args, 1) ?? ""))
@@ -1127,7 +1441,7 @@ update = |m, _player, raw_input| {
             "callsign" | "nick" => apart(|x| handle_callsign(x, List.first(args) ?? ""))
             "say" | "chat" => apart(|x| handle_say(x, drop_first_word(line)))
             "nextday" | "day" => apart(|x| handle_nextday(x))
-            _ => reply(m, "Unknown command '${cmd}'. Type help.")
+            _ => reject(m, "Unknown command '${cmd}'. Type help.")
         }
     }
 }
@@ -1190,20 +1504,101 @@ latest_chat_line = |m| {
     }
 }
 
+danger_line : Model -> Str
+danger_line = |m| {
+    def = sector_def(m.seed, m.sector)
+    fuel_parts = if m.fuel <= warp_fuel_cost(m.upgrades) * 2 {
+        ["fuel ${m.fuel.to_str()}/${max_fuel(m.upgrades).to_str()} refuel"]
+    } else {
+        []
+    }
+    hull_parts = if m.hull * 4 <= max_hull(m.upgrades) {
+        List.append(fuel_parts, "hull ${m.hull.to_str()}/${max_hull(m.upgrades).to_str()} repair")
+    } else {
+        fuel_parts
+    }
+    hazard_parts = if def.hazard > 0 {
+        List.append(hull_parts, "S${m.sector.to_str()} hazard ${def.hazard.to_str()} warp out")
+    } else {
+        hull_parts
+    }
+    clock_parts =
+        if m.phase == "lost" { List.append(hazard_parts, "ship lost - next or reset") }
+        else if !m.contract_met and m.day >= deadline_for(m.level) { List.append(hazard_parts, "deadline day ${deadline_for(m.level).to_str()} - score ${score_of(m).to_str()}/${goal_for(m.level).to_str()}") }
+        else if m.turns_left == 0 { List.append(hazard_parts, "out of turns - nextday") }
+        else { hazard_parts }
+    if List.is_empty(clock_parts) { "DANGER: none" } else { "DANGER: ${Str.join_with(clock_parts, "; ")}" }
+}
+
+goal_line : Model -> Str
+goal_line = |m|
+    "GOAL: level ${m.level.to_str()} score ${score_of(m).to_str()}/${goal_for(m.level).to_str()} CR by day ${deadline_for(m.level).to_str()} (day ${m.day.to_str()}) grade ${grade_for(m)} hints ${m.hints_used.to_str()}/${hint_cap.to_str()} debt ${m.hint_debt.to_str()} CR"
+
+# Verbatim state-aware buttons: every label is a typed command that works
+# right now (same commands via text box / Quake terminal). No placeholders,
+# no dead buttons: unaffordable, capped, or turn-blocked actions are omitted.
+button_row : Model -> Str
+button_row = |m| {
+    btns =
+        if m.phase == "lost" {
+            ["next", "reset", "status", "map", "help"]
+        } else {
+            can_act = m.turns_left > 0
+            warp_btns =
+                if can_act and m.fuel >= warp_fuel_cost(m.upgrades) {
+                    List.map(sector_links(m.seed, m.sector), |id| "warp ${id.to_str()}")
+                } else {
+                    []
+                }
+            q = sector_quotes(m.seed, m.day, m.sector)
+            free_hold = cargo_cap(m.upgrades) - cargo_used(m.cargo)
+            trade_btns =
+                if !can_act { [] }
+                else if m.cargo.ore > 0 { ["sell ore ${m.cargo.ore.to_str()}"] }
+                else if m.cargo.organics > 0 { ["sell organics ${m.cargo.organics.to_str()}"] }
+                else if m.cargo.equipment > 0 { ["sell equipment ${m.cargo.equipment.to_str()}"] }
+                else if free_hold > 0 and pilot_credits(m) >= q.ore_buy { ["buy ore 1"] }
+                else if free_hold > 0 and pilot_credits(m) >= q.org_buy { ["buy organics 1"] }
+                else if free_hold > 0 and pilot_credits(m) >= q.eq_buy { ["buy equipment 1"] }
+                else { [] }
+            def = sector_def(m.seed, m.sector)
+            repair_rate = if m.sector == 4 { 2 } else { 3 }
+            service_btns = List.concat(
+                if can_act and m.fuel < max_fuel(m.upgrades) and pilot_credits(m) >= def.fuel_price { ["refuel 1"] } else { [] },
+                List.concat(
+                    if can_act and m.hull < max_hull(m.upgrades) and pilot_credits(m) >= repair_rate { ["repair 1"] } else { [] },
+                    if can_act and m.upgrades.cargo < max_upgrade_level and pilot_credits(m) >= upgrade_cost(m.sector, m.upgrades.cargo, "cargo") { ["upgrade cargo"] } else { [] },
+                ),
+            )
+            hint_btns = if m.contract_met or m.hints_used < hint_cap { ["hint"] } else { [] }
+            day_btns = if m.turns_left == 0 { ["nextday"] } else { [] }
+            end_btns = if m.contract_met { ["next", "reset"] } else { [] }
+            List.concat(warp_btns, List.concat(trade_btns, List.concat(service_btns, List.concat(day_btns, List.concat(["market", "scan", "map", "status"], List.concat(hint_btns, List.concat(["bank", "help"], end_btns)))))))
+        }
+    lines = List.fold(btns, [], |acc, b| match List.last(acc) {
+        Err(_) => ["Buttons: ${b}"]
+        Ok(last) =>
+            if Str.count_utf8_bytes(last) + 3 + Str.count_utf8_bytes(b) <= 76 {
+                List.append(List.take_first(acc, List.len(acc) - 1), "${last} | ${b}")
+            } else {
+                List.append(acc, "Buttons: ${b}")
+            }
+    })
+    Str.join_with(lines, "\n")
+}
+
 default_view : Model -> Str
-default_view = |m| {
-    bar = "CMD: warp <n> | buy/sell <good> <qty> | market | scan | map | route <n>"
-    bar2 = "     refuel | repair | upgrade <part> | bank | say <msg> | nextday | help"
-    Str.join_with([
+default_view = |m|
+    Str.join_with(List.keep_if([
         header_block(m),
         radar_line(m),
         market_table(m),
         latest_chat_line(m),
+        goal_line(m),
+        danger_line(m),
         ">> ${m.notice}",
-        bar,
-        bar2,
-    ], "\n")
-}
+        button_row(m),
+    ], |line| line != ""), "\n")
 
 map_marker : Model, U64 -> Str
 map_marker = |m, id| {
@@ -1227,31 +1622,7 @@ map_view = |m| {
         "",
         "Direct links from S${m.sector.to_str()}: ${Str.join_with(List.map(sector_links(m.seed, m.sector), |n| "S${n.to_str()}"), ", ")}${bonus_note}",
     ], "\n")
-    Str.join_with([header_block(m), chart, ">> ${m.notice}"], "\n")
-}
-
-core_opps_lines : Model -> List(Str)
-core_opps_lines = |m| match Sector.opportunities(m.core_state) {
-    Err(_) => ["Core Star-Sector engine: unavailable"]
-    Ok(opps) =>
-        if List.is_empty(opps) {
-            ["Core Triangle (S1-S3): refuel or clear hold for new Sector.opportunities"]
-        } else {
-            header = "Core Triangle hints (id-star-sector, 6-unit hold):"
-            items = List.map(List.take_first(opps, 4), |o| {
-                dest = match o.destination {
-                    Sector.Port.Hub => "S1 Sol Hub"
-                    Sector.Port.Mine => "S2 Ceres Mine"
-                    Sector.Port.Garden => "S3 Eden Garden"
-                }
-                good = match o.goods {
-                    Sector.Goods.Ore => "ore"
-                    Sector.Goods.Food => "organics"
-                }
-                "  -> ${dest}: ship ${o.units.to_str()} ${good} (core margin +${o.profit.to_str()})"
-            })
-            List.concat([header], items)
-        }
+    Str.join_with([header_block(m), chart, goal_line(m), danger_line(m), ">> ${m.notice}", button_row(m)], "\n")
 }
 
 scan_view : Model -> Str
@@ -1264,36 +1635,21 @@ scan_view = |m| {
         "  S${pad_left(id.to_str(), 2)} [${sector_glyph(d.kind)}] ${RocText.pad_right(d.name, 16)} Ore ${pad_left(q.ore_buy.to_str(), 2)}/${pad_left(q.ore_sell.to_str(), 2)} Org ${pad_left(q.org_buy.to_str(), 2)}/${pad_left(q.org_sell.to_str(), 2)} Eq ${pad_left(q.eq_buy.to_str(), 2)}/${pad_left(q.eq_sell.to_str(), 2)} ${flag}"
     })
     head = ["LONG-RANGE SCAN from S${m.sector.to_str()} (buy/sell CR):", "  Sec    Name              Ore    Org    Eq     State"]
-    all_lines = List.concat(head, List.concat(rows, core_opps_lines(m)))
-    Str.join_with([header_block(m), Str.join_with(all_lines, "\n"), ">> ${m.notice}"], "\n")
+    all_lines = List.concat(head, List.append(rows, "Neighbor bids above are raw quotes; hint (50 CR, max 3) names a move."))
+    Str.join_with([header_block(m), Str.join_with(all_lines, "\n"), goal_line(m), danger_line(m), ">> ${m.notice}", button_row(m)], "\n")
 }
 
 market_view : Model -> Str
-market_view = |m| {
-    q = sector_quotes(m.seed, m.day, m.sector)
-    links = sector_links(m.seed, m.sector)
-    best_line = |good| {
-        buy_p = buy_price(q, good)
-        best = List.fold(links, { id: 0, sell: 0 }, |acc, n| {
-            sp = sell_price(sector_quotes(m.seed, m.day, n), good)
-            if sp > acc.sell { { id: n, sell: sp } } else { acc }
-        })
-        if best.id == 0 {
-            "  ${RocText.pad_right(good, 10)}: no neighbors"
-        } else if best.sell > buy_p {
-            "  ${RocText.pad_right(good, 10)}: buy @${buy_p.to_str()} -> sell S${best.id.to_str()} @${best.sell.to_str()} (+${(best.sell - buy_p).to_str()} CR/u)"
-        } else {
-            "  ${RocText.pad_right(good, 10)}: best nearby sell S${best.id.to_str()} @${best.sell.to_str()} (spread ${(best.sell).to_str()}-${buy_p.to_str()})"
-        }
-    }
-    arb = Str.join_with([
-        "ADJACENT ARBITRAGE:",
-        best_line("ore"),
-        best_line("organics"),
-        best_line("equipment"),
+market_view = |m|
+    Str.join_with([
+        header_block(m),
+        market_table(m),
+        "Scan lists neighbor bids; hint (${hint_cost.to_str()} CR, max ${hint_cap.to_str()}/contract) names a concrete move.",
+        goal_line(m),
+        danger_line(m),
+        ">> ${m.notice}",
+        button_row(m),
     ], "\n")
-    Str.join_with([header_block(m), market_table(m), arb, ">> ${m.notice}"], "\n")
-}
 
 route_view : Model -> Str
 route_view = |m| {
@@ -1307,7 +1663,7 @@ route_view = |m| {
             labels = List.map(path, |id| "S${id.to_str()}(${sector_def(m.seed, id).name})")
             "ROUTE S${m.sector.to_str()} -> S${m.route_target.to_str()}: ${hops.to_str()} hops, ${fuel_needed.to_str()} fuel\n  ${Str.join_with(labels, " -> ")}"
         }
-    Str.join_with([header_block(m), body, ">> ${m.notice}"], "\n")
+    Str.join_with([header_block(m), body, goal_line(m), danger_line(m), ">> ${m.notice}", button_row(m)], "\n")
 }
 
 status_view : Model -> Str
@@ -1331,7 +1687,7 @@ status_view = |m| {
         "SHIP LOG:",
         Str.join_with(List.map(m.log, |l| "  ${l}"), "\n"),
     ], "\n")
-    Str.join_with([header_block(m), spec, ">> ${m.notice}"], "\n")
+    Str.join_with(List.keep_if([header_block(m), spec, goal_line(m), danger_line(m), ">> ${m.notice}", button_row(m)], |line| line != ""), "\n")
 }
 
 help_view : Model -> Str
@@ -1346,12 +1702,15 @@ help_view = |m| {
         "  refuel [qty]        Top up fuel tank (1 turn)",
         "  repair [hp]         Repair hull integrity (1 turn)",
         "  upgrade <part>      Upgrade cargo | hull | engine | shields (1 turn)",
-        "  bank [deposit|withdraw <amt>]  Galactic Bank (2%/day interest)",
+        "  bank [deposit|withdraw <amt>]  Galactic Bank (0.25%/day interest)",
         "  callsign <name>     Change pilot handle (validated via id-social)",
         "  say <msg>           Post to Global subspace comms (id-social Chat)",
-        "  nextday | status | graph | legend | help | records | reset",
+        "  hint                Best move from here (50 CR fee, max 3/contract, debt if broke)",
+        "  next                Won: harder contract. Lost: retry same level, seed+1",
+        "  nextday | status | graph | legend | help | records",
+        "  reset               Fresh ship; keeps callsign, level, hints, hint debt",
     ], "\n")
-    Str.join_with([header_block(m), lines, ">> ${m.notice}"], "\n")
+    Str.join_with([header_block(m), lines, goal_line(m), danger_line(m), ">> ${m.notice}", button_row(m)], "\n")
 }
 
 legend_view : Model -> Str
@@ -1360,14 +1719,14 @@ legend_view = |m| {
         "MAP & SYMBOL LEGEND:",
         "  @   Current ship location",
         "  H   Sol Hub (S1) - Core starport & trade hub (safe)",
-        "  M   Ceres Mine (S2) - Core mining port (cheap ore)",
-        "  G   Eden Garden (S3) - Core agri port (cheap organics/food)",
+        "  M   Ceres Mine (S2) - Core mining port",
+        "  G   Eden Garden (S3) - Core agri port",
         "  D   Terra Stardock (S4) - Discount upgrades & hull repairs",
         "  $   Frontier trade port (Valkyrie, Ironclad, Verdant, Orion)",
-        "  *   Asteroid belt (hazard + salvage beacon, rich ore)",
+        "  *   Asteroid belt (hazard + salvage beacon)",
         "  !   Rival patrol zone (skirmish risk + high beacon bounty)",
     ], "\n")
-    Str.join_with([header_block(m), lines, ">> ${m.notice}"], "\n")
+    Str.join_with([header_block(m), lines, goal_line(m), danger_line(m), ">> ${m.notice}", button_row(m)], "\n")
 }
 
 # --- Graph triples (id.star-sector-bbs/v1:...) -------------------------------
@@ -1419,7 +1778,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 # --- JSON records ------------------------------------------------------------
 
@@ -1442,11 +1801,11 @@ records = |m| {
         Ok(_) => Bool.True
         Err(_) => Bool.False
     }
-    summary = "Star Sector BBS Day ${m.day.to_str()}, ${rank}, ${worth.to_str()} CR net worth"
-    app_result = "{\"app_id\":\"star-sector-bbs\",\"result_kind\":\"score\",\"players\":[\"p1\"],\"score\":${worth.to_str()},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"
+    summary = "Star Sector BBS Day ${m.day.to_str()}, level ${m.level.to_str()}, ${rank}, grade ${grade_for(m)}, ${score_of(m).to_str()} CR score"
+    app_result = "{\"app_id\":\"star-sector-bbs\",\"result_kind\":\"score\",\"players\":[\"p1\"],\"score\":${score_of(m).to_str()},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"
     triples_json = "[${Str.join_with(List.map(graph_triples(m), JsonText.quote), ",")}]"
     chat_count = List.len(Chat.channel_history(m.chat, Global))
-    "{\"app_result\":${app_result},\"conserved\":${bool_str(conserved)},\"market\":${market_json(m)},\"day\":${m.day.to_str()},\"turns_left\":${m.turns_left.to_str()},\"net_worth\":${worth.to_str()},\"credits\":${pilot_credits(m).to_str()},\"savings\":${savings_balance(m).to_str()},\"sector\":${m.sector.to_str()},\"fuel\":${m.fuel.to_str()},\"max_fuel\":${max_fuel(m.upgrades).to_str()},\"hull\":${m.hull.to_str()},\"max_hull\":${max_hull(m.upgrades).to_str()},\"cargo_used\":${cargo_used(m.cargo).to_str()},\"cargo_cap\":${cargo_cap(m.upgrades).to_str()},\"rank\":${JsonText.quote(rank)},\"contract_met\":${bool_str(m.contract_met)},\"callsign\":${JsonText.quote(m.callsign)},\"warps\":${m.warps.to_str()},\"trades\":${List.len(m.trades).to_str()},\"chat_count\":${chat_count.to_str()},\"core_milestone\":${bool_str(Sector.milestone(m.core_state))},\"core_replay_ok\":${bool_str(core_ok)},\"graph_records\":${triples_json}}"
+    "{\"app_result\":${app_result},\"conserved\":${bool_str(conserved)},\"market\":${market_json(m)},\"day\":${m.day.to_str()},\"turns_left\":${m.turns_left.to_str()},\"net_worth\":${worth.to_str()},\"credits\":${pilot_credits(m).to_str()},\"savings\":${savings_balance(m).to_str()},\"sector\":${m.sector.to_str()},\"fuel\":${m.fuel.to_str()},\"max_fuel\":${max_fuel(m.upgrades).to_str()},\"hull\":${m.hull.to_str()},\"max_hull\":${max_hull(m.upgrades).to_str()},\"cargo_used\":${cargo_used(m.cargo).to_str()},\"cargo_cap\":${cargo_cap(m.upgrades).to_str()},\"rank\":${JsonText.quote(rank)},\"contract_met\":${bool_str(m.contract_met)},\"callsign\":${JsonText.quote(m.callsign)},\"warps\":${m.warps.to_str()},\"trades\":${List.len(m.trades).to_str()},\"chat_count\":${chat_count.to_str()},\"core_milestone\":${bool_str(Sector.milestone(m.core_state))},\"core_replay_ok\":${bool_str(core_ok)},\"level\":${m.level.to_str()},\"goal\":${goal_for(m.level).to_str()},\"deadline_day\":${deadline_for(m.level).to_str()},\"score\":${score_of(m).to_str()},\"grade\":${JsonText.quote(grade_for(m))},\"hints_used\":${m.hints_used.to_str()},\"hint_debt\":${m.hint_debt.to_str()},\"graph_records\":${triples_json}}"
 }
 
 # --- Canonical versioned snapshot / restore (SS1:<seed>:<encoded_history>) ---
@@ -1507,10 +1866,23 @@ pct_decode = |s| match pct_decode_bytes(Str.to_utf8(s), 0, []) {
     }
 }
 
+# Legacy form: SS1:<seed>:<cmd>;<cmd>...  After reset/next compaction an
+# additive final segment carries the run base: ~<level>.<hints>.<debt>.<callsign>
+# Legacy snapshots (no ~segment) restore with level-1 defaults.
 snapshot : Model -> Str
 snapshot = |m| {
     encoded = List.map(m.history, pct_encode)
-    "SS1:${m.seed.to_str()}:${Str.join_with(encoded, ";")}"
+    cmds = Str.join_with(encoded, ";")
+    if m.base_callsign == "" {
+        "SS1:${m.seed.to_str()}:${cmds}"
+    } else {
+        meta = "~${m.base_level.to_str()}.${m.base_hints.to_str()}.${m.base_debt.to_str()}.${m.base_callsign}"
+        if cmds == "" {
+            "SS1:${m.seed.to_str()}:${meta}"
+        } else {
+            "SS1:${m.seed.to_str()}:${cmds};${meta}"
+        }
+    }
 }
 
 parse_seed_str : Str -> Try(U64, [BadSeed])
@@ -1526,9 +1898,40 @@ parse_seed_str = |s| {
     }
 }
 
+# Bounded base meta: forged levels/hints/debt/callsigns outside the ranges
+# real play can produce are rejected before any replay.
+parse_base_meta : Str -> Try({ level : U64, hints : U64, debt : U64, callsign : Str }, [BadMeta])
+parse_base_meta = |seg| {
+    body = match Str.from_utf8(List.drop_first(Str.to_utf8(seg), 1)) {
+        Ok(t) => t
+        Err(_) => ""
+    }
+    fields = Str.split_on(body, ".")
+    if List.len(fields) != 4 {
+        Err(BadMeta)
+    } else {
+        level_r = parse_canonical_u64(List.get(fields, 0) ?? "")
+        hints_r = parse_canonical_u64(List.get(fields, 1) ?? "")
+        debt_r = parse_canonical_u64(List.get(fields, 2) ?? "")
+        sign = List.get(fields, 3) ?? ""
+        match (level_r, hints_r, debt_r) {
+            (Ok(level), Ok(hints), Ok(debt)) =>
+                if level < 1 or level > 50 or hints > hint_cap or debt > 100000 {
+                    Err(BadMeta)
+                } else {
+                    match Identity.validate_handle(sign) {
+                        Ok(valid) if valid == sign => Ok({ level, hints, debt, callsign: sign })
+                        _ => Err(BadMeta)
+                    }
+                }
+            _ => Err(BadMeta)
+        }
+    }
+}
+
 restore : Str -> Model
 restore = |s|
-    if !Str.starts_with(s, "SS1:") {
+    if !Str.starts_with(s, "SS1:") or Str.count_utf8_bytes(s) > 1200000 {
         init(0)
     } else {
         rest = match Str.from_utf8(List.drop_first(Str.to_utf8(s), 4)) {
@@ -1543,31 +1946,57 @@ restore = |s|
             tail = Str.join_with(List.drop_first(parts, 1), ":")
             match parse_seed_str(seed_str) {
                 Err(BadSeed) => init(0)
-                Ok(seed) =>
-                    if tail == "" {
-                        rebuilt = init(seed)
-                        if snapshot(rebuilt) == s { rebuilt } else { init(0) }
-                    } else {
-                        raw_cmds = Str.split_on(tail, ";")
-                        decoded = List.fold_until(raw_cmds, Ok([]), |acc, enc| match acc {
-                            Err(e) => Break(Err(e))
-                            Ok(list) =>
-                                if enc == "" { Break(Err(EmptyCmd)) }
-                                else {
-                                    match pct_decode(enc) {
+                Ok(seed) => {
+                    segments = if tail == "" { [] } else { Str.split_on(tail, ";") }
+                    last_seg = List.last(segments) ?? ""
+                    has_meta = Str.starts_with(last_seg, "~")
+                    raw_cmds = if has_meta { List.take_first(segments, List.len(segments) - 1) } else { segments }
+                    meta_r =
+                        if has_meta {
+                            parse_base_meta(last_seg)
+                        } else {
+                            Ok({ level: 1, hints: 0, debt: 0, callsign: "" })
+                        }
+                    match meta_r {
+                        Err(BadMeta) => init(0)
+                        Ok(meta) =>
+                            if List.len(raw_cmds) > 2100 or List.any(raw_cmds, |enc| enc == "" or Str.count_utf8_bytes(enc) > 1600) {
+                                init(0)
+                            } else {
+                                decoded = List.fold_until(raw_cmds, Ok([]), |acc, enc| match acc {
+                                    Err(e) => Break(Err(e))
+                                    Ok(list) => match pct_decode(enc) {
                                         Ok(cmd) => Continue(Ok(List.append(list, cmd)))
                                         Err(_) => Break(Err(BadEscape))
                                     }
+                                })
+                                match decoded {
+                                    Err(_) => init(0)
+                                    Ok(cmds) => {
+                                        base = init(seed)
+                                        start =
+                                            if meta.callsign == "" {
+                                                base
+                                            } else {
+                                                {
+                                                    ..base,
+                                                    callsign: meta.callsign,
+                                                    level: meta.level,
+                                                    hints_used: meta.hints,
+                                                    hint_debt: meta.debt,
+                                                    base_level: meta.level,
+                                                    base_hints: meta.hints,
+                                                    base_debt: meta.debt,
+                                                    base_callsign: meta.callsign,
+                                                }
+                                            }
+                                        replayed = List.fold(cmds, start, |m, cmd| update(m, 1, cmd))
+                                        if snapshot(replayed) == s { replayed } else { init(0) }
+                                    }
                                 }
-                        })
-                        match decoded {
-                            Err(_) => init(0)
-                            Ok(cmds) => {
-                                replayed = List.fold(cmds, init(seed), |m, cmd| update(m, 1, cmd))
-                                if snapshot(replayed) == s { replayed } else { init(0) }
                             }
-                        }
                     }
+                }
             }
         }
     }
@@ -1761,11 +2190,11 @@ expect {
         Currency.conserved(m.bank)
 }
 
-# Oracle 21: Day rollover refreshes turns and pays 2% bank interest from treasury (conserved!).
+# Oracle 21: Day rollover refreshes turns and pays 0.25% bank interest from treasury (conserved!).
 expect {
     m = run_cmds(init(0), ["bank deposit 300", "warp 2", "nextday"])
     m.day == 2 and m.turns_left == turns_per_day and
-        savings_balance(m) == 306 and Currency.conserved(m.bank)
+        savings_balance(m) == 300 and Currency.conserved(m.bank)
 }
 
 # Oracle 22: Exhausting turns blocks turn actions until nextday refreshes them.
@@ -1864,7 +2293,7 @@ expect {
         snapshot(restored) == snap and
         restored.seed == 77 and restored.sector == 2 and
         restored.day == 2 and restored.cargo.ore == 6 and
-        savings_balance(restored) == 153 and
+        savings_balance(restored) == 150 and
         Currency.conserved(restored.bank)
 }
 
@@ -1908,11 +2337,167 @@ expect {
 # Oracle 33: layout and wants obey roc-world interface contracts.
 expect {
     m = init(0)
-    layout(m, 80, 24) == view(m) and Str.contains(wants(m), "\"subscribe\":[]")
+    layout(m, 80, 24) == view(m) and (wants(m) == "{}")
 }
 
-# Oracle 34: reset returns to fresh state with same seed and empty snapshot history.
+# Oracle 34: reset compacts to a fresh ship on the same seed, keeping setup
+# (callsign/level/hints/debt) in the additive snapshot suffix.
 expect {
-    m = run_cmds(init(123), ["warp 2", "buy ore 3", "reset"])
-    snapshot(m) == "SS1:123:" and m.sector == 1 and m.cargo.ore == 0 and pilot_credits(m) == start_credits
+    m = run_cmds(init(123), ["callsign vega-ace", "warp 2", "buy ore 3", "reset"])
+    snapshot(m) == "SS1:123:~1.0.0.vega-ace" and m.sector == 1 and m.cargo.ore == 0 and
+        pilot_credits(m) == start_credits and m.callsign == "vega-ace" and
+        snapshot(restore(snapshot(m))) == snapshot(m)
+}
+
+# 35. Quarter-test regressions: deposit + nextday spam cannot win; the
+# charter deadline revokes instead. Sell drift moves independently.
+expect {
+    m = run_cmds(init(0), List.concat(["bank deposit 400"], List.repeat("nextday", 20)))
+    m.phase == "lost" and net_worth(m) < contract_goal
+}
+expect {
+    q1 = sector_quotes(7, 3, 1)
+    q2 = sector_quotes(7, 4, 1)
+    q1.ore_sell < q1.ore_buy and q2.ore_sell < q2.ore_buy and
+        ((q1.ore_buy - q1.ore_sell) != (q2.ore_buy - q2.ore_sell) or q1.org_sell != q2.org_sell)
+}
+
+# Oracle 36: hint names a concrete affordable trade, charges the 50 CR fee,
+# is recorded on the tape, and preserves inspect/turns/sector.
+expect {
+    m = init(0)
+    h = update(m, 1, "hint")
+    mapped = update(update(m, 1, "map"), 1, "hint")
+    loaded = run_cmds(init(0), ["warp 2", "buy ore 20"])
+    cargo_hint = update(loaded, 1, "hint")
+    Str.contains(h.notice, "Hint: buy 13 ore") and Str.contains(h.notice, "warp 3") and
+        Str.contains(h.notice, "+130 CR") and Str.contains(h.notice, "50 CR hint fee") and
+        snapshot(h) == "SS1:0:hint" and h.hints_used == 1 and
+        h.turns_left == m.turns_left and h.sector == m.sector and
+        pilot_credits(h) == start_credits - hint_cost and mapped.inspect == "map" and
+        Str.contains(cargo_hint.notice, "warp 7") and
+        Str.contains(cargo_hint.notice, "sell 20 ore") and
+        snapshot(cargo_hint) == "SS1:0:warp 2;buy ore 20;hint" and
+        snapshot(restore(snapshot(cargo_hint))) == snapshot(cargo_hint)
+}
+
+# Oracle 37: next is locked before the goal; after a win it escalates to a
+# harder level, after a loss it retries the same level on seed+1.
+expect {
+    locked = update(init(0), 1, "next")
+    won = check_contract({ ..init(41), bank: Currency.mint(init_bank, currency_code, acct_pilot, 2500, "test") ?? init_bank })
+    fresh = update(won, 1, "next")
+    replayed = update(fresh, 1, "warp 2")
+    lost_next = update({ ..init(7), phase: "lost" }, 1, "next")
+    locked.seed == 0 and Str.contains(locked.notice, "unlocks at 2500") and
+        snapshot(locked) == "SS1:0:" and
+        fresh.seed == 42 and fresh.sector == 1 and fresh.day == 1 and fresh.level == 2 and
+        goal_for(fresh.level) == 4000 and deadline_for(fresh.level) == 13 and
+        pilot_credits(fresh) == start_credits and snapshot(fresh) == "SS1:42:~2.0.0.pilot-41" and
+        Str.contains(fresh.notice, "seed 42") and
+        snapshot(restore(snapshot(replayed))) == snapshot(replayed) and
+        lost_next.seed == 8 and lost_next.phase == "in_progress" and lost_next.level == 1
+}
+
+# Oracle 38: verbatim state-aware Buttons row (labels are typed commands),
+# GOAL line, no placeholders, next only once unlocked, lines within 76 cols.
+expect {
+    m = init(0)
+    main_lines = Str.split_on(view(m), "\n")
+    status = view(update(m, 1, "status"))
+    won = check_contract({ ..init(0), bank: Currency.mint(init_bank, currency_code, acct_pilot, 2500, "test") ?? init_bank })
+    Str.contains(view(m), "Buttons: warp 2") and Str.contains(view(m), "| buy ore 1") and
+        Str.contains(view(m), "| hint") and Str.contains(view(m), "GOAL: level 1 score 400/2500") and
+        !Str.contains(view(m), "<n>") and !Str.contains(view(m), "| next") and
+        Str.contains(status, "Buttons: warp 2") and Str.contains(status, "GOAL:") and
+        Str.contains(view(won), "Buttons:") and Str.contains(view(won), "next") and
+        List.all(main_lines, |line| !Str.starts_with(line, "Buttons:") or Str.count_utf8_bytes(line) <= 76)
+}
+
+# Oracle 39: DANGER line always present; flags low fuel, low hull, hazards.
+expect {
+    hurt = { ..init(0), fuel: 3, hull: 20 }
+    hazard = { ..init(0), sector: 6 }
+    Str.contains(view(hurt), "DANGER: fuel 3/30 refuel; hull 20/100 repair") and
+        Str.contains(view(update(hurt, 1, "status")), "DANGER:") and
+        Str.contains(view(hazard), "DANGER: S6 hazard 14 warp out") and
+        Str.contains(view(init(0)), "DANGER: none")
+}
+
+# Oracle 40: full win tape to completion, then next escalates the contract.
+expect {
+    loop = ["warp 2", "buy ore 20", "warp 3", "sell ore 20", "buy organics 20", "warp 1", "sell organics 20"]
+    won = run_cmds(init(0), List.concat(loop, List.concat(loop, ["warp 2", "buy ore 20", "warp 3", "sell ore 20"])))
+    fresh = update(won, 1, "next")
+    won.phase == "won" and won.contract_met and pilot_credits(won) == 2700 and
+        grade_for(won) == "S" and Str.contains(view(won), "Buttons:") and Str.contains(view(won), "next") and
+        fresh.level == 2 and fresh.seed == 1 and fresh.hints_used == 0 and
+        goal_for(fresh.level) == 4000 and deadline_for(fresh.level) == 13 and
+        snapshot(restore(snapshot(fresh))) == snapshot(fresh)
+}
+
+# Oracle 41: full lose tape (deadline) to completion, then next retries.
+expect {
+    lost = run_cmds(init(0), List.repeat("nextday", 14))
+    retry = update(lost, 1, "next")
+    lost.phase == "lost" and lost.day == 15 and grade_for(lost) == "F" and
+        Str.contains(view(lost), "Buttons: next") and
+        retry.phase == "in_progress" and retry.level == 1 and retry.seed == 1 and retry.day == 1
+}
+
+# Oracle 42: hint cap, hint debt when broke, and debt/hints/callsign survive reset.
+expect {
+    capped = run_cmds(init(0), ["hint", "hint", "hint", "hint"])
+    broke = run_cmds(init(0), ["callsign vega-ace", "buy ore 13", "hint"])
+    reset = update(broke, 1, "reset")
+    capped.hints_used == hint_cap and pilot_credits(capped) == start_credits - 3 * hint_cost and
+        List.len(capped.history) == 3 and Str.contains(capped.notice, "ERROR: Hint cap") and
+        pilot_credits(broke) == 0 and broke.hint_debt == 40 and broke.hints_used == 1 and
+        reset.hint_debt == 40 and reset.hints_used == 1 and reset.callsign == "vega-ace" and
+        score_of(reset) == start_credits - 40 and
+        snapshot(reset) == "SS1:0:~1.1.40.vega-ace" and
+        snapshot(restore(snapshot(reset))) == snapshot(reset)
+}
+
+# Oracle 43: invalid input is rejected loudly consuming nothing; case, tabs,
+# and extra whitespace canonicalise; huge quantities cannot overflow.
+expect {
+    m = init(0)
+    extra = update(m, 1, "warp 2 junk")
+    extra_view = update(m, 1, "market junk")
+    extra_reset = update(m, 1, "reset junk")
+    unknown = update(m, 1, "frobnicate")
+    empty = update(m, 1, "   ")
+    leading = update(m, 1, "warp 02")
+    shouted = update(m, 1, "  WARP\t2  ")
+    huge = update(m, 1, "buy ore 9999999999")
+    List.all([extra, extra_view, extra_reset, unknown, empty, leading], |r|
+        Str.starts_with(r.notice, "ERROR:") and r.sector == 1 and
+            r.turns_left == turns_per_day and List.is_empty(r.history)
+    ) and shouted.sector == 2 and huge.cargo.ore == 0 and huge.turns_left == turns_per_day
+}
+
+# Oracle 44: legacy snapshots restore; forged/oversized suffixes are rejected.
+expect {
+    legacy = restore("SS1:0:warp 2;buy ore 5")
+    legacy_fresh = restore("SS1:42:")
+    forged_level = restore("SS1:0:~99.0.0.rookie-pilot")
+    forged_hints = restore("SS1:0:~1.9.0.rookie-pilot")
+    forged_debt = restore("SS1:0:~1.0.999999.rookie-pilot")
+    valid_meta = restore("SS1:5:~2.1.40.vega-ace")
+    oversized = restore("SS1:0:${Str.join_with(List.repeat("nextday", 2101), ";")}")
+    legacy.sector == 2 and legacy.cargo.ore == 5 and legacy.level == 1 and
+        legacy_fresh.seed == 42 and legacy_fresh.level == 1 and
+        snapshot(forged_level) == "SS1:0:" and snapshot(forged_hints) == "SS1:0:" and
+        snapshot(forged_debt) == "SS1:0:" and snapshot(oversized) == "SS1:0:" and
+        valid_meta.level == 2 and valid_meta.hints_used == 1 and valid_meta.hint_debt == 40 and
+        valid_meta.callsign == "vega-ace" and snapshot(valid_meta) == "SS1:5:~2.1.40.vega-ace"
+}
+
+# Oracle 45: seed actually varies topology/callsign; escalation table is sane.
+expect {
+    !has_u64(sector_links(0, 5), 10) and has_u64(sector_links(1, 5), 10) and
+        default_callsign(0) != default_callsign(1) and
+        goal_for(1) == 2500 and goal_for(2) == 4000 and goal_for(3) == 5500 and
+        deadline_for(1) == 14 and deadline_for(2) == 13 and deadline_for(9) == 8
 }

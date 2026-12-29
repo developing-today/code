@@ -15,6 +15,9 @@ export const FLEET_REPOS = new Set([
   "developing-today-forks/opencode",
   "developing-today-forks/openchamber",
   "dezren39/darwin-nix",
+  // Epic #32234: fleet repository is replicated via git.security.cab
+  // and must receive webhook mirroring / rehost sync events.
+  "developing-today/fleet",
 ]);
 
 export interface RunRow {

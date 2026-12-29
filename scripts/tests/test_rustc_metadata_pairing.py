@@ -1,4 +1,5 @@
 """Reproducible-build metadata pairing tests (#27480)."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -10,16 +11,22 @@ spec.loader.exec_module(mod)
 
 
 def invocation(crate, metadata, extra):
-    return ["rustc", "--crate-name", crate,
-            "-C", "metadata=" + metadata,
-            "-C", "extra-filename=" + extra]
+    return [
+        "rustc",
+        "--crate-name",
+        crate,
+        "-C",
+        "metadata=" + metadata,
+        "-C",
+        "extra-filename=" + extra,
+    ]
 
 
 class InvocationTest(unittest.TestCase):
     def test_paired_flags_pass(self):
         self.assertEqual(
-            mod.check_invocation(invocation("serde", "abc123", "-abc123")),
-            [])
+            mod.check_invocation(invocation("serde", "abc123", "-abc123")), []
+        )
 
     def test_joined_flag_form_parsed(self):
         argv = ["rustc", "-Cmetadata=abc", "-Cextra-filename=-abc"]
@@ -31,8 +38,7 @@ class InvocationTest(unittest.TestCase):
         self.assertIn("paired", errors[0])
 
     def test_extra_without_metadata_flagged(self):
-        errors = mod.check_invocation(
-            ["rustc", "-C", "extra-filename=-abc"])
+        errors = mod.check_invocation(["rustc", "-C", "extra-filename=-abc"])
         self.assertEqual(len(errors), 1)
 
     def test_extra_must_carry_metadata(self):
@@ -46,20 +52,22 @@ class InvocationTest(unittest.TestCase):
 
 class GraphTest(unittest.TestCase):
     def test_diamond_distinct_metadata_distinct_extra(self):
-        graph = [invocation("serde", "aaa", "-aaa"),
-                 invocation("serde", "bbb", "-bbb")]
+        graph = [invocation("serde", "aaa", "-aaa"), invocation("serde", "bbb", "-bbb")]
         self.assertEqual(mod.check_graph(graph), [])
 
     def test_diamond_collision_flagged(self):
-        graph = [invocation("serde", "aaa", "-same-aaa"),
-                 invocation("serde", "bbb", "-same-aaa")]
+        graph = [
+            invocation("serde", "aaa", "-same-aaa"),
+            invocation("serde", "bbb", "-same-aaa"),
+        ]
         errors = mod.check_graph(graph)
-        self.assertTrue(any("collision" in e or "carry" in e
-                            for e in errors))
+        self.assertTrue(any("collision" in e or "carry" in e for e in errors))
 
     def test_same_metadata_two_extras_flagged(self):
-        graph = [invocation("serde", "aaa", "-aaa"),
-                 invocation("serde", "aaa", "-x-aaa")]
+        graph = [
+            invocation("serde", "aaa", "-aaa"),
+            invocation("serde", "aaa", "-x-aaa"),
+        ]
         errors = mod.check_graph(graph)
         self.assertTrue(any("two extra-filenames" in e for e in errors))
 
@@ -67,12 +75,18 @@ class GraphTest(unittest.TestCase):
 class DeterministicHashTest(unittest.TestCase):
     def test_order_insensitive_and_repeatable(self):
         a = mod.deterministic_metadata_hash(
-            {"crate": "serde", "features": ["std", "derive"]})
+            {"crate": "serde", "features": ["std", "derive"]}
+        )
         b = mod.deterministic_metadata_hash(
-            {"features": ["std", "derive"], "crate": "serde"})
+            {"features": ["std", "derive"], "crate": "serde"}
+        )
         self.assertEqual(a, b)
-        self.assertEqual(a, mod.deterministic_metadata_hash(
-            {"crate": "serde", "features": ["std", "derive"]}))
+        self.assertEqual(
+            a,
+            mod.deterministic_metadata_hash(
+                {"crate": "serde", "features": ["std", "derive"]}
+            ),
+        )
 
     def test_input_change_changes_hash(self):
         a = mod.deterministic_metadata_hash({"crate": "serde"})

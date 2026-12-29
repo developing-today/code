@@ -51,8 +51,8 @@ proptest! {
         prop_assert!(reg.bind(&id_a, key_a).is_ok());
         prop_assert_eq!(reg.bindings().len(), 1);
         prop_assert_eq!(
-            reg.bindings()[0],
-            SignerBinding {
+            &reg.bindings()[0],
+            &SignerBinding {
                 identity: id_a.clone(),
                 verifying_key: key_a,
             }

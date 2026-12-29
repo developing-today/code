@@ -12,16 +12,16 @@ The database-specific system catalog `pg_partitioned_table` (OID `3350`, indexed
 
 ## Schema Columns
 
-| Column | Type | Description |
-| --- | --- | --- |
-| `partrelid` | `oid` | Primary-key reference to the partitioned table in `pg_class.oid`. |
-| `partstrat` | `char` | Partitioning strategy: `h` (hash), `l` (list), or `r` (range). |
-| `partnatts` | `int2` | Number of columns/expressions in the partition key. |
-| `partdefid` | `oid` | `pg_class.oid` of the default partition, or `0` if none exists. |
-| `partattrs` | `int2vector` | Array of `partnatts` column `attnum` values (`pg_attribute.attnum`); `0` marks an expression key rather than a simple column reference. |
-| `partclass` | `oidvector` | Operator class OID (`pg_opclass.oid`) for each partition key element. |
-| `partcollation` | `oidvector` | Collation OID (`pg_collation.oid`) for each key element, or `0` if non-collatable. |
-| `partexprs` | `pg_node_tree` | `nodeToString()` expression trees for every `0` entry in `partattrs`; `NULL` when all keys are simple columns. |
+| Column          | Type           | Description                                                                                                                             |
+| --------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `partrelid`     | `oid`          | Primary-key reference to the partitioned table in `pg_class.oid`.                                                                       |
+| `partstrat`     | `char`         | Partitioning strategy: `h` (hash), `l` (list), or `r` (range).                                                                          |
+| `partnatts`     | `int2`         | Number of columns/expressions in the partition key.                                                                                     |
+| `partdefid`     | `oid`          | `pg_class.oid` of the default partition, or `0` if none exists.                                                                         |
+| `partattrs`     | `int2vector`   | Array of `partnatts` column `attnum` values (`pg_attribute.attnum`); `0` marks an expression key rather than a simple column reference. |
+| `partclass`     | `oidvector`    | Operator class OID (`pg_opclass.oid`) for each partition key element.                                                                   |
+| `partcollation` | `oidvector`    | Collation OID (`pg_collation.oid`) for each key element, or `0` if non-collatable.                                                      |
+| `partexprs`     | `pg_node_tree` | `nodeToString()` expression trees for every `0` entry in `partattrs`; `NULL` when all keys are simple columns.                          |
 
 ## Relevance to `developing-today/code`
 

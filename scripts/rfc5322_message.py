@@ -177,7 +177,9 @@ def emit_message(headers: list[tuple[str, str]], body: bytes = b"") -> bytes:
             raise MessageError("bare CR/LF in header value to emit")
         if any(ord(c) > 126 and c not in "\t" for c in value):
             raise MessageError("non-ASCII character in header value to emit")
-        line = f"{name}:{value}" if value.startswith((" ", "\t")) else f"{name}: {value}"
+        line = (
+            f"{name}:{value}" if value.startswith((" ", "\t")) else f"{name}: {value}"
+        )
         out_lines.extend(_fold(line))
     for line in body.split(b"\r\n"):
         if len(line) > MAX_LINE:

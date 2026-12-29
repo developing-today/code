@@ -80,7 +80,7 @@ impl CustodyState {
     /// contract; they are pinned character-for-character by the
     /// tests below.
     #[must_use]
-    pub fn as_wire(self) -> &'static str {
+    pub const fn as_wire(self) -> &'static str {
         match self {
             Self::Saved => "saved",
             Self::Pending => "pending",
@@ -106,7 +106,7 @@ impl CustodyState {
     /// not custody, and unknown tags assert nothing this module
     /// recognises — both yield `None`.
     #[must_use]
-    pub fn from_receipt_kind(tag: u8) -> Option<Self> {
+    pub const fn from_receipt_kind(tag: u8) -> Option<Self> {
         match tag {
             TAG_ACCEPTED => Some(Self::Accepted),
             TAG_RETAINED_UNTIL => Some(Self::RetainedUntil),

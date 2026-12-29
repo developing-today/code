@@ -23,3 +23,4 @@ By pairing two clusters that share flat pod-to-pod networking and accessible sto
 
 - **Graduation**: Alpha in Kubernetes v1.26, Beta (default `true`) in v1.27, and Stable/GA in v1.31 (feature gate removed in v1.31 docs).
 - **Metrics**: `kube-state-metrics` exposes `kube_statefulset_ordinals_start` (promoted from `ALPHA` to `STABLE` alongside v1.31 GA) so monitoring and migration automation can track active ordinal slices.
+- Primary Source: Kubernetes Enhancements KEP-3335 (`sig-apps`, `sig-multicluster`, `sig-storage`), _Allow StatefulSet to control start replica ordinal numbering_ (Alpha v1.26, Beta v1.27, Stable v1.31; feature gate `StatefulSetStartOrdinal`).

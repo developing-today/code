@@ -1,4 +1,5 @@
 """Rust API style lint tests (#27241)."""
+
 import importlib.util
 import unittest
 from pathlib import Path

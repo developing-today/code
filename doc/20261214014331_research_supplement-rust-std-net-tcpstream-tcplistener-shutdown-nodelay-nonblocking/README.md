@@ -43,3 +43,8 @@ This supplement synthesizes connection establishment, half-close shutdown, handl
 - [`std::net::TcpStream` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/net/struct.TcpStream.html)
 - [`std::net::TcpListener` -- Rust Standard Library Documentation](https://doc.rust-lang.org/beta/std/net/struct.TcpListener.html)
 - [`library/std/src/net/tcp.rs` -- Rust Standard Library Source](https://doc.rust-lang.org/src/std/net/tcp.rs.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Cross-OS test failures on repeated `shutdown()` | Assuming idempotent `Ok(())` on Linux holds on macOS (which returns `NotConnected`) | Treat `ErrorKind::NotConnected` from redundant `shutdown()` calls as benign, or guard half-close state with an atomic flag |
+  | Unexpected `InvalidInput` errors on zero timeouts | Passing `Duration::ZERO` to `connect_timeout`, `set_read_timeout`, or `set_write_timeout` | Enforce non-zero `Duration` bounds (or `None` for blocking) before configuring socket timeouts |
+  | Surprising cross-thread option mutation after `try_clone()` | Changing `set_nonblocking` or timeouts on one cloned `TcpStream` handle while another thread reads/writes | Configure socket-wide options once before `try_clone()`, or coordinate option updates explicitly |

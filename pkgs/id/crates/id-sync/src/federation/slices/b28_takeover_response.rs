@@ -600,7 +600,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn labels_and_responder_counters() {
+    fn labels_and_responder_counters() -> Result<(), TakeoverError> {
         assert_eq!(Cause::KeyCompromise.label(), "key_compromise");
         assert_eq!(Cause::ServerTakeover.label(), "server_takeover");
         assert_eq!(Cause::Indeterminate.label(), "indeterminate");
@@ -621,17 +621,15 @@ mod tests {
         assert_eq!(resp.server_count(), 1);
         assert!(resp.is_server_enrolled("srv-a"));
 
-        let blast = resp
-            .declare(
-                Declaration {
-                    incident_id: "inc-1".to_owned(),
-                    server: "srv-a".to_owned(),
-                    kind: IncidentKind::ServerTakeover,
-                    suspected_from: 10,
-                },
-                20,
-            )
-            .expect("declare takeover");
+        let blast = resp.declare(
+            Declaration {
+                incident_id: "inc-1".to_owned(),
+                server: "srv-a".to_owned(),
+                kind: IncidentKind::ServerTakeover,
+                suspected_from: 10,
+            },
+            20,
+        )?;
         assert!(blast.is_empty());
         assert_eq!(blast.record_count(), 0);
         assert_eq!(blast.object_count(), 0);
@@ -640,5 +638,6 @@ mod tests {
         assert_eq!(resp.hostile_incident_count(), 1);
         assert!(resp.incident("inc-1").is_some());
         assert!(resp.incident("missing").is_none());
+        Ok(())
     }
 }

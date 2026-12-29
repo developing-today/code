@@ -40,6 +40,15 @@
 //!   are refused when the grant is created, not only in a UI. Each
 //!   allowed access is covered by one grant on its own, so a public grant
 //!   never borrows the scope of a private one (D3.5).
+//!
+//! ## Additional modules
+//!
+//! - [`persist`] (#14790 slice 2b): versioned [`GrantSetSnapshot`] serialization
+//!   and re-validated loading (`GrantSet::to_snapshot` / `GrantSet::from_snapshot`)
+//!   without performing I/O itself (callers persist the snapshot).
+//! - [`publication`] (#5802, #14781): atomic [`Publications::publish`],
+//!   [`Publications::unpublish`], and [`Publications::resolve`] lifecycle tying
+//!   public grants to [`PublicationRecord`] and [`ShareManifest`] entries.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

@@ -1,11 +1,11 @@
 """Cargo -sys linker directive audit tests (#26939)."""
+
 import importlib.util
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "sys_crate_link_audit.py"
-spec = importlib.util.spec_from_file_location(
-    "sys_crate_link_audit", SCRIPT)
+spec = importlib.util.spec_from_file_location("sys_crate_link_audit", SCRIPT)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
@@ -20,21 +20,23 @@ class SysCrateLinkAuditTest(unittest.TestCase):
             [target.'cfg(windows)'.dependencies]
             windows-sys.workspace = true
         """)
-        self.assertEqual(
-            deps, ["libsqlite3-sys", "openssl-sys", "windows-sys"])
+        self.assertEqual(deps, ["libsqlite3-sys", "openssl-sys", "windows-sys"])
 
     def test_link_directives_parsed(self):
-        found = mod.parse_link_directives('''
+        found = mod.parse_link_directives("""
             fn main() {
                 println!("cargo:rustc-link-lib=static=ssl");
                 println!("cargo:rustc-link-search=native=/opt/lib");
                 println!("cargo:rerun-if-changed=build.rs");
             }
-        ''')
-        self.assertEqual(found, [
-            ("rustc-link-lib", "static=ssl"),
-            ("rustc-link-search", "native=/opt/lib"),
-        ])
+        """)
+        self.assertEqual(
+            found,
+            [
+                ("rustc-link-lib", "static=ssl"),
+                ("rustc-link-search", "native=/opt/lib"),
+            ],
+        )
 
     def test_duplicates_found(self):
         directives = [
@@ -42,12 +44,10 @@ class SysCrateLinkAuditTest(unittest.TestCase):
             ("rustc-link-lib", "crypto"),
             ("rustc-link-lib", "ssl"),
         ]
-        self.assertEqual(mod.find_duplicates(directives),
-                         [("rustc-link-lib", "ssl")])
+        self.assertEqual(mod.find_duplicates(directives), [("rustc-link-lib", "ssl")])
 
     def test_no_duplicates(self):
-        self.assertEqual(mod.find_duplicates(
-            [("rustc-link-lib", "ssl")]), [])
+        self.assertEqual(mod.find_duplicates([("rustc-link-lib", "ssl")]), [])
 
     def test_unqualified_link_lib_flagged(self):
         directives = [

@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Adopt proven RetroArch/`rcheevos 12.1` patterns in the ROC Arcade runtime:
+
 1. **Callback-Driven Achievements**: Mirror `rc_client`'s host-callback split (pure trigger VM + pluggable UI/HTTP/container-hash callbacks) so achievements work offline and in Wasm.
 2. **Arcade Shell UX**: Add smart integer scaling, optional single-pass scanline shader, kiosk mode, and confirmation-gated quit/reset hotkeys.

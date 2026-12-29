@@ -18,13 +18,13 @@ On **November 30, 2026**, Microsoft shipped **`mimalloc v3.7.2`** (alongside leg
 
 ## 2. Key `v3.0` → `v3.7.2` Highlights for Multi-Language & DLL Boundaries
 
-| Feature / Fix | Version | Concrete Impact |
-| --- | --- | --- |
-| **Thread-Exit `theap` UAF & Detached Fallback** | `v3.7.2` (`#1518`) | Fixed releasing cached `theap` and use-after-free of deleted default `theap` at thread exit; uses on-demand detached `theap` for allocations occurring *after* `mi_thread_done` |
-| **Callback Lock Reentrancy & Stat-Merge Race** | `v3.7.2` (`#1525`, `#1524`) | Allows lock reentrancy to prevent deadlocks triggered by user callbacks; fixes race on heap stat merging and makes heap visitors robust to concurrent alloc/free |
-| **`MI_ENV_PREFIX` Multi-Instance Isolation** | `v3.7.2` (`#1520`, v1/v2/v3) | Lets multiple statically linked `mimalloc` instances inside one process (e.g., host + native DLL plugin) use distinct environment prefixes without colliding |
-| **C++23 & Sized Realloc ABI** | `v3.7.2` (`#1503`) | Renamed `mi_free_size` → `mi_free_sized` for C++23 parity; added `mi_rezalloc_*` taking `oldsize`/`oldcount` with `_sized` binary-compatible entry points |
-| **DLL Load/Unload, Windows TLS & THP** | `v3.0`–`v3.2` (2026) | Clean DLL load/unload with statically linked `mimalloc`; extended Windows TLS slots `64 → 1088`; `MIMALLOC_ALLOW_THP` enabled by default **except Android** (auto-sets `MIMALLOC_MINIMAL_PURGE_SIZE=2MiB`); separate page metadata by default |
+| Feature / Fix                                   | Version                      | Concrete Impact                                                                                                                                                                                                                               |
+| ----------------------------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Thread-Exit `theap` UAF & Detached Fallback** | `v3.7.2` (`#1518`)           | Fixed releasing cached `theap` and use-after-free of deleted default `theap` at thread exit; uses on-demand detached `theap` for allocations occurring _after_ `mi_thread_done`                                                               |
+| **Callback Lock Reentrancy & Stat-Merge Race**  | `v3.7.2` (`#1525`, `#1524`)  | Allows lock reentrancy to prevent deadlocks triggered by user callbacks; fixes race on heap stat merging and makes heap visitors robust to concurrent alloc/free                                                                              |
+| **`MI_ENV_PREFIX` Multi-Instance Isolation**    | `v3.7.2` (`#1520`, v1/v2/v3) | Lets multiple statically linked `mimalloc` instances inside one process (e.g., host + native DLL plugin) use distinct environment prefixes without colliding                                                                                  |
+| **C++23 & Sized Realloc ABI**                   | `v3.7.2` (`#1503`)           | Renamed `mi_free_size` → `mi_free_sized` for C++23 parity; added `mi_rezalloc_*` taking `oldsize`/`oldcount` with `_sized` binary-compatible entry points                                                                                     |
+| **DLL Load/Unload, Windows TLS & THP**          | `v3.0`–`v3.2` (2026)         | Clean DLL load/unload with statically linked `mimalloc`; extended Windows TLS slots `64 → 1088`; `MIMALLOC_ALLOW_THP` enabled by default **except Android** (auto-sets `MIMALLOC_MINIMAL_PURGE_SIZE=2MiB`); separate page metadata by default |
 
 ## 3. Concrete Relevance to `developing-today/code`
 

@@ -1,4 +1,4 @@
-//! BlockList oracle: topic_tag_blocked and topic_tag_lookup dispatch.
+//! `BlockList` oracle: `topic_tag_blocked` and `topic_tag_lookup` dispatch.
 //!
 //! Refs #10192
 

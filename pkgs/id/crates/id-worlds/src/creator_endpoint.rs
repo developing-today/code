@@ -283,7 +283,7 @@ pub fn serve(
         .cloned()
         .collect();
     let mut totals = DashboardTotals {
-        worlds: worlds.len() as u64,
+        worlds: u64::try_from(worlds.len()).unwrap_or(u64::MAX),
         ..DashboardTotals::default()
     };
     for world in &worlds {
@@ -694,6 +694,244 @@ mod tests {
         let mut value: serde_json::Value = serde_json::from_str(&view.to_json().unwrap()).unwrap();
         value["schema_version"] = serde_json::json!(999);
         assert!(EndpointView::from_json(&value.to_string()).is_none());
+    }
+
+    mod prop_tests {
+        use std::collections::BTreeSet;
+
+        use proptest::prelude::*;
+
+        use super::*;
+        use crate::creator_dashboard::DASHBOARD_SCHEMA_VERSION;
+
+        fn world_id_strategy() -> impl Strategy<Value = String> {
+            "[a-z][a-z0-9-]{0,11}"
+        }
+
+        fn key_hex_strategy() -> impl Strategy<Value = String> {
+            any::<[u8; 32]>().prop_map(|bytes| encode_hex(&bytes))
+        }
+
+        fn make_world(
+            world_id: String,
+            joins_issued: u64,
+            joins_revoked: u64,
+            program_runs: u64,
+            draft_programs: u64,
+            published_programs: u64,
+        ) -> WorldDashboard {
+            WorldDashboard {
+                world_id,
+                journal_bytes: 0,
+                journal_entries: 1,
+                journal_version: MAX_JOURNAL_VERSION,
+                torn_tail: false,
+                joins_issued,
+                joins_revoked,
+                program_runs,
+                active_module: None,
+                draft_programs,
+                published_programs,
+                queue_open: 0,
+                queue_closed: 0,
+                last_activity_ms: None,
+            }
+        }
+
+        fn make_dashboard(
+            author: String,
+            built_at_ms: u64,
+            worlds: Vec<WorldDashboard>,
+        ) -> AuthorDashboard {
+            AuthorDashboard {
+                schema_version: DASHBOARD_SCHEMA_VERSION,
+                author,
+                built_at_ms,
+                worlds,
+                queue: QueueCounts::default(),
+                totals: DashboardTotals::default(),
+            }
+        }
+
+        proptest! {
+            #[test]
+            fn prop_opt_out_list_sorted_unique_idempotent_and_roundtrips(
+                author in key_hex_strategy(),
+                ids in proptest::collection::vec(world_id_strategy(), 0..12),
+                remove_ids in proptest::collection::vec(world_id_strategy(), 0..6),
+            ) {
+                let mut list = OptOutList::new(&author).unwrap();
+                let mut expected = BTreeSet::new();
+                for id in &ids {
+                    list.opt_out(id);
+                    list.opt_out(id);
+                    expected.insert(id.clone());
+                }
+                let expected_vec: Vec<String> = expected.iter().cloned().collect();
+                prop_assert_eq!(&list.worlds, &expected_vec);
+                for id in &expected {
+                    prop_assert!(list.is_opted_out(id));
+                }
+
+                let json = list.to_json().unwrap();
+                prop_assert_eq!(OptOutList::from_json(&json), Some(list.clone()));
+
+                for id in &remove_ids {
+                    list.opt_in(id);
+                    expected.remove(id);
+                }
+                let after_vec: Vec<String> = expected.into_iter().collect();
+                prop_assert_eq!(&list.worlds, &after_vec);
+                for id in &remove_ids {
+                    prop_assert!(!list.is_opted_out(id));
+                }
+            }
+
+            #[test]
+            fn prop_opt_out_new_rejects_malformed_author(bad in "[^0-9a-f]{1,32}|[0-9a-f]{0,63}|[0-9a-f]{65,80}") {
+                let err = OptOutList::new(&bad).unwrap_err();
+                prop_assert!(matches!(err, EndpointError::Unauthenticated));
+            }
+
+            #[test]
+            fn prop_opt_out_and_view_reject_wrong_schema_version(
+                author in key_hex_strategy(),
+                bad_version in any::<u32>().prop_filter("non-current schema", |&v| v != OPT_OUT_SCHEMA_VERSION && v != ENDPOINT_SCHEMA_VERSION),
+            ) {
+                let list = OptOutList::new(&author).unwrap();
+                let mut list_val: serde_json::Value = serde_json::from_str(&list.to_json().unwrap()).unwrap();
+                list_val["schema_version"] = serde_json::json!(bad_version);
+                prop_assert!(OptOutList::from_json(&list_val.to_string()).is_none());
+
+                let dashboard = make_dashboard(author.clone(), 42, Vec::new());
+                let caller = CallerAuth {
+                    author,
+                    role: EndpointRole::Author,
+                };
+                let view = serve(&dashboard, Some(&caller), &list).unwrap();
+                let mut view_val: serde_json::Value = serde_json::from_str(&view.to_json().unwrap()).unwrap();
+                view_val["schema_version"] = serde_json::json!(bad_version);
+                prop_assert!(EndpointView::from_json(&view_val.to_string()).is_none());
+            }
+
+            #[test]
+            fn prop_serve_opt_out_exclusion_and_saturating_totals(
+                author in key_hex_strategy(),
+                built_at_ms in any::<u64>(),
+                rows in proptest::collection::vec(
+                    (
+                        world_id_strategy(),
+                        prop_oneof![0_u64..1000, Just(u64::MAX - 2), Just(u64::MAX)],
+                        prop_oneof![0_u64..1000, Just(u64::MAX - 2), Just(u64::MAX)],
+                        prop_oneof![0_u64..1000, Just(u64::MAX - 2), Just(u64::MAX)],
+                        prop_oneof![0_u64..1000, Just(u64::MAX - 2), Just(u64::MAX)],
+                        prop_oneof![0_u64..1000, Just(u64::MAX - 2), Just(u64::MAX)],
+                        any::<bool>(),
+                    ),
+                    0..8,
+                ),
+            ) {
+                let mut seen = BTreeSet::new();
+                let mut worlds = Vec::new();
+                let mut opted_out = OptOutList::new(&author).unwrap();
+                for (id, ji, jr, pr, dp, pp, hide) in rows {
+                    if !seen.insert(id.clone()) {
+                        continue;
+                    }
+                    if hide {
+                        opted_out.opt_out(&id);
+                    }
+                    worlds.push(make_world(id, ji, jr, pr, dp, pp));
+                }
+                worlds.sort_by(|a, b| a.world_id.cmp(&b.world_id));
+                let dashboard = make_dashboard(author.clone(), built_at_ms, worlds.clone());
+                let caller = CallerAuth {
+                    author: author.clone(),
+                    role: EndpointRole::Author,
+                };
+
+                let view = serve(&dashboard, Some(&caller), &opted_out).unwrap();
+                prop_assert_eq!(view.schema_version, ENDPOINT_SCHEMA_VERSION);
+                prop_assert_eq!(&view.author, &author);
+                prop_assert_eq!(view.built_at_ms, built_at_ms);
+
+                let expected_served: Vec<WorldDashboard> = worlds
+                    .iter()
+                    .filter(|w| !opted_out.is_opted_out(&w.world_id))
+                    .cloned()
+                    .collect();
+                prop_assert_eq!(&view.worlds, &expected_served);
+
+                let expected_ids: Vec<String> = expected_served.iter().map(|w| w.world_id.clone()).collect();
+                prop_assert_eq!(served_world_ids(&dashboard, &opted_out), expected_ids);
+
+                let mut exp_ji = 0_u64;
+                let mut exp_jr = 0_u64;
+                let mut exp_pr = 0_u64;
+                let mut exp_dp = 0_u64;
+                let mut exp_pp = 0_u64;
+                for w in &expected_served {
+                    exp_ji = exp_ji.saturating_add(w.joins_issued);
+                    exp_jr = exp_jr.saturating_add(w.joins_revoked);
+                    exp_pr = exp_pr.saturating_add(w.program_runs);
+                    exp_dp = exp_dp.saturating_add(w.draft_programs);
+                    exp_pp = exp_pp.saturating_add(w.published_programs);
+                }
+                prop_assert_eq!(view.totals.worlds, expected_served.len() as u64);
+                prop_assert_eq!(view.totals.joins_issued, exp_ji);
+                prop_assert_eq!(view.totals.joins_revoked, exp_jr);
+                prop_assert_eq!(view.totals.program_runs, exp_pr);
+                prop_assert_eq!(view.totals.draft_programs, exp_dp);
+                prop_assert_eq!(view.totals.published_programs, exp_pp);
+
+                let encoded = view.to_json().unwrap();
+                prop_assert_eq!(EndpointView::from_json(&encoded), Some(view.clone()));
+
+                for w in &worlds {
+                    let single = serve_world(&dashboard, Some(&caller), &opted_out, &w.world_id);
+                    if opted_out.is_opted_out(&w.world_id) {
+                        prop_assert!(matches!(single, Err(EndpointError::WorldNotServed)));
+                        prop_assert!(view.world(&w.world_id).is_none());
+                    } else {
+                        prop_assert_eq!(single.unwrap(), w.clone());
+                        prop_assert_eq!(view.world(&w.world_id), Some(w));
+                    }
+                }
+                let missing = serve_world(&dashboard, Some(&caller), &opted_out, "nonexistent-world-xyz");
+                prop_assert!(matches!(missing, Err(EndpointError::WorldNotServed)));
+            }
+
+            #[test]
+            fn prop_authorize_refuses_non_author_roles_and_other_authors(
+                owner in key_hex_strategy(),
+                other in key_hex_strategy(),
+                role_idx in 0_u8..3,
+            ) {
+                let dashboard = make_dashboard(owner.clone(), 0, Vec::new());
+                let list = OptOutList::new(&owner).unwrap();
+                prop_assert!(matches!(
+                    serve(&dashboard, None, &list),
+                    Err(EndpointError::Unauthenticated)
+                ));
+                let role = match role_idx {
+                    0 => EndpointRole::Author,
+                    1 => EndpointRole::Moderator,
+                    _ => EndpointRole::Visitor,
+                };
+                let caller = CallerAuth {
+                    author: other.clone(),
+                    role,
+                };
+                let res = serve(&dashboard, Some(&caller), &list);
+                if role != EndpointRole::Author {
+                    prop_assert!(matches!(res, Err(EndpointError::WrongRole { role: r }) if r == role), "expected WrongRole");
+                } else if other != owner {
+                    prop_assert!(matches!(res, Err(EndpointError::NotAuthor)));
+                } else {
+                    prop_assert!(res.is_ok());
+                }
+            }
+        }
     }
 }
 

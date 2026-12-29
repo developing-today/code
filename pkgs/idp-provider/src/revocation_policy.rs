@@ -214,13 +214,14 @@ impl RevocationService {
                 if other == value {
                     continue;
                 }
-                if let Some(rec) = self.tokens.get_mut(other)
-                    && rec.kind == TokenKind::Access
-                    && rec.issued_from.as_deref() == Some(value)
-                    && !rec.revoked
-                {
-                    rec.revoked = true;
-                    cascaded.push(other.clone());
+                if let Some(rec) = self.tokens.get_mut(other) {
+                    if rec.kind == TokenKind::Access
+                        && rec.issued_from.as_deref() == Some(value)
+                        && !rec.revoked
+                    {
+                        rec.revoked = true;
+                        cascaded.push(other.clone());
+                    }
                 }
             }
         }

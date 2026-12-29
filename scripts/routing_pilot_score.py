@@ -32,7 +32,9 @@ def validate_runs(runs: list[PilotRun]) -> list[str]:
     arms = [r.arm for r in runs]
     for arm in ARMS:
         if arms.count(arm) != 1:
-            problems.append(f"arm {arm} must appear exactly once (found {arms.count(arm)})")
+            problems.append(
+                f"arm {arm} must appear exactly once (found {arms.count(arm)})"
+            )
     for run in runs:
         if run.arm not in ARMS:
             problems.append(f"unknown arm: {run.arm!r}")
@@ -56,7 +58,9 @@ def comparison_table(runs: list[PilotRun]) -> str:
     ]
     for arm in ARMS:
         run = by_arm[arm]
-        iterations = str(run.iterations_to_green) if run.iterations_to_green is not None else "-"
+        iterations = (
+            str(run.iterations_to_green) if run.iterations_to_green is not None else "-"
+        )
         lines.append(
             f"| {arm} | {'yes' if run.landed else 'no'} | {iterations} | "
             f"{run.wall_seconds:.0f} | {run.pool_burn_usd:.2f} | {run.quality_note} |"

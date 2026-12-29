@@ -167,6 +167,7 @@ impl SyncSupport for LogSyncOnly {
 
 /// The initiator's first frame: the topic it syncs, and the method it chose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Request {
     /// The group hash whose logs are offered.
     pub topic: Hash,
@@ -360,5 +361,28 @@ mod tests {
         assert!(Answer::Refuse.is_refused());
         assert_eq!(Answer::Refuse.agreed_method(), None);
         assert!(!Answer::Refuse.matches_request(req));
+    }
+
+    #[test]
+    fn request_rejects_unknown_fields() {
+        let req = Request {
+            topic: Hash::digest([3_u8]),
+            method: SyncMethod::Range,
+        };
+        let mut req_val = serde_json::to_value(req).expect("serialize Request");
+        assert_eq!(
+            serde_json::from_value::<Request>(req_val.clone()).expect("roundtrip Request"),
+            req
+        );
+        req_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<Request>(req_val)
+            .expect_err("Request must reject unknown fields");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 }

@@ -16,6 +16,7 @@ use super::{
 
 /// Authority proof supplied for one entry in [`RenewBatchRequest`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum RenewalAuthority {
     /// Direct renewal requested by the lease holder or issuer.
     Direct {
@@ -33,6 +34,7 @@ pub enum RenewalAuthority {
 
 /// One renewal request inside a [`RenewBatchRequest`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RenewEntryRequest {
     /// Target lease identifier.
     pub lease_id: LeaseId,
@@ -44,6 +46,7 @@ pub struct RenewEntryRequest {
 
 /// Bounded batch of renewal requests (`LE.2.2` `LeaseMap::renewAll`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RenewBatchRequest {
     /// Ordered renewal entries (`<= MAX_RENEW_BATCH_SIZE`).
     pub entries: Vec<RenewEntryRequest>,
@@ -79,6 +82,7 @@ pub struct RenewBatchResponse {
 
 /// Lifecycle state reported by [`LeaseStateSnapshot`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum LeaseLifecycleState {
     /// Lease is active and unexpired at the inspected monotonic timestamp.
     Active,
@@ -96,6 +100,7 @@ pub enum LeaseLifecycleState {
 
 /// Read-only snapshot of one tracked lease inside [`LeaseMap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeaseStateSnapshot {
     /// Lease identifier.
     pub lease_id: LeaseId,
@@ -718,7 +723,10 @@ fn plan_delegate_windows(
             });
         } else if pending_digests.insert(digest) {
             let effective_ttl_ms = match parent_deadline {
-                Some(pd) => link.spec.delegate_ttl_ms.min(pd.saturating_sub(now_mono_ms)),
+                Some(pd) => link
+                    .spec
+                    .delegate_ttl_ms
+                    .min(pd.saturating_sub(now_mono_ms)),
                 None => link.spec.delegate_ttl_ms,
             };
             let win = LocalLeaseWindow::new(now_mono_ms, effective_ttl_ms)?;
@@ -791,8 +799,7 @@ mod tests {
         let (tok, _) = map
             .issue(&sample_req(holder_pk), policy, 2, 1_000, &issuer)
             .unwrap();
-        let d1 =
-            LeaseRenewalDelegate::sign_root(&tok, relay_pk, 10_000, 10_000, &holder).unwrap();
+        let d1 = LeaseRenewalDelegate::sign_root(&tok, relay_pk, 10_000, 10_000, &holder).unwrap();
 
         // Simulate a lease whose policy disables renewal (allow_renewal = false)
         // while leaving allow_delegated_renewal = true.
@@ -832,8 +839,7 @@ mod tests {
             .unwrap();
 
         // Anchor parent d1 at t = 1_000 with delegate_ttl_ms = 10_000 -> deadline 11_000.
-        let d1 =
-            LeaseRenewalDelegate::sign_root(&tok, relay1_pk, 20_000, 10_000, &holder).unwrap();
+        let d1 = LeaseRenewalDelegate::sign_root(&tok, relay1_pk, 20_000, 10_000, &holder).unwrap();
         let d1_digest = map
             .register_delegate(std::slice::from_ref(&d1), 1_000)
             .unwrap();
@@ -841,13 +847,98 @@ mod tests {
         // Present child d2 (delegate_ttl_ms = 8_000) at t = 9_000.
         // Without parent-deadline clamping, d2 would be anchored to 17_000 > parent's 11_000.
         let d2 = d1.attenuate(relay2_pk, 10_000, 8_000, 2, &relay1).unwrap();
-        let d2_digest = map
-            .register_delegate(&[d1, d2], 9_000)
-            .unwrap();
+        let d2_digest = map.register_delegate(&[d1, d2], 9_000).unwrap();
 
         let entry = &map.entries[&tok.lease_id()];
         assert_eq!(entry.seen_delegates[&d1_digest].deadline_mono_ms, 11_000);
         assert_eq!(entry.seen_delegates[&d2_digest].deadline_mono_ms, 11_000);
         assert_eq!(entry.seen_delegates[&d2_digest].granted_ttl_ms, 2_000);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    #[test]
+    fn test_renew_batch_and_authority_json_roundtrip_and_rejects_unknown_fields() {
+        let req = RenewBatchRequest {
+            entries: vec![RenewEntryRequest {
+                lease_id: LeaseId([1u8; 16]),
+                requested_ttl_ms: 5_000,
+                authority: RenewalAuthority::Direct {
+                    requester_pk: [2u8; 32],
+                },
+            }],
+        };
+        let value = serde_json::to_value(&req).unwrap();
+        let roundtrip: RenewBatchRequest = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(roundtrip, req);
+
+        let mut outer = value;
+        outer
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<RenewBatchRequest>(outer).unwrap_err();
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
+
+        let mut auth = serde_json::to_value(&req.entries[0].authority).unwrap();
+        auth.as_object_mut()
+            .unwrap()
+            .get_mut("Direct")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err_auth = serde_json::from_value::<RenewalAuthority>(auth).unwrap_err();
+        assert!(
+            err_auth.to_string().contains("unknown field"),
+            "unexpected auth error: {err_auth}"
+        );
+    }
+
+    #[test]
+    fn test_lease_snapshot_and_state_reject_unknown_fields() {
+        let snap = LeaseStateSnapshot {
+            lease_id: LeaseId([9u8; 16]),
+            domain: LeaseDomain::Capability,
+            state: LeaseLifecycleState::Expired { final_epoch: 3 },
+            active_epoch: 3,
+            remaining_ms: 0,
+        };
+        let mut value = serde_json::to_value(&snap).unwrap();
+        let roundtrip: LeaseStateSnapshot = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(roundtrip, snap);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<LeaseStateSnapshot>(value).unwrap_err();
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
+
+        let err_entry =
+            serde_json::from_str::<RenewEntryRequest>(r#"{"injected":true}"#).unwrap_err();
+        assert!(
+            err_entry.to_string().contains("unknown field"),
+            "unexpected entry error: {err_entry}"
+        );
+
+        let err_state = serde_json::from_str::<LeaseLifecycleState>(
+            r#"{"Expired":{"final_epoch":1,"injected":true}}"#,
+        )
+        .unwrap_err();
+        assert!(
+            err_state.to_string().contains("unknown field"),
+            "unexpected state error: {err_state}"
+        );
     }
 }

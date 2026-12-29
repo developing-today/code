@@ -144,11 +144,16 @@ pub enum NamespaceDelegationError {
     Envelope(EnvelopeError),
     /// The record is invalid for the named field.
     Invalid {
+        /// Name of the field the record is invalid for.
         field: &'static str,
+        /// Description of the problem with the field.
         problem: &'static str,
     },
     /// An unknown critical payload field was found.
-    UnknownField { field: String },
+    UnknownField {
+        /// Name of the unknown critical payload field.
+        field: String,
+    },
     /// The payload schema is not supported by this reader.
     UnsupportedSchema(String),
     /// The envelope names another signing domain or context.
@@ -160,7 +165,12 @@ pub enum NamespaceDelegationError {
     /// The envelope predecessor and payload supersedes field differ.
     WrongPredecessor,
     /// The delegation lease has expired at the supplied logical time.
-    Expired { expires_at: u64, now: u64 },
+    Expired {
+        /// The logical time at which the lease expired.
+        expires_at: u64,
+        /// The supplied logical time the lease was checked against.
+        now: u64,
+    },
     /// A renewal must strictly extend the current lease.
     LeaseNotExtended,
     /// Only the verified delegator may renew this delegation.
@@ -234,6 +244,7 @@ impl NamespaceDelegation {
         Ok(delegation)
     }
 
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn validate(&self) -> Result<(), NamespaceDelegationError> {
         let delegate_vk = ed25519_dalek::VerifyingKey::from_bytes(&self.delegate_key)
             .map_err(|_| invalid("delegate_key", "must be a valid Ed25519 public key"))?;
@@ -277,6 +288,7 @@ impl NamespaceDelegation {
     }
 
     /// Canonical CBOR payload bytes, with absent optional fields omitted.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn payload_bytes(&self) -> Result<Vec<u8>, NamespaceDelegationError> {
         self.validate()?;
         let mut fields = vec![
@@ -424,7 +436,7 @@ pub fn open(
     })
 }
 
-fn comparison_token(profile: BindingComparison) -> &'static str {
+const fn comparison_token(profile: BindingComparison) -> &'static str {
     match profile {
         BindingComparison::Exact => "exact",
         BindingComparison::NfkcCaseFold => "nfkc-casefold",
@@ -448,7 +460,7 @@ fn has_component_prefix(prefix: &[String], path: &[String]) -> bool {
 fn text(value: &str) -> Value {
     Value::Text(value.to_owned())
 }
-fn invalid(field: &'static str, problem: &'static str) -> NamespaceDelegationError {
+const fn invalid(field: &'static str, problem: &'static str) -> NamespaceDelegationError {
     NamespaceDelegationError::Invalid { field, problem }
 }
 
@@ -495,6 +507,7 @@ fn string_field<'a>(
         _ => Err(invalid(name, "must be text")),
     }
 }
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn bytes32_field(
     fields: &BTreeMap<&str, &Value>,
     name: &'static str,
@@ -519,13 +532,13 @@ fn envelope_ref_from(value: &Value) -> Result<EnvelopeId, NamespaceDelegationErr
     match Term::from_value(value) {
         Ok(Term::Object(ObjectRef::Envelope(id))) => Ok(id),
         Ok(_)
-        | Err(TermError::Cbor(_))
-        | Err(TermError::Malformed { .. })
-        | Err(TermError::UnknownKind(_))
-        | Err(TermError::UnknownProfile(_))
-        | Err(TermError::TooLarge { .. }) => {
-            Err(invalid("supersedes", "must be a signed-envelope reference"))
-        }
+        | Err(
+            TermError::Cbor(_)
+            | TermError::Malformed { .. }
+            | TermError::UnknownKind(_)
+            | TermError::UnknownProfile(_)
+            | TermError::TooLarge { .. },
+        ) => Err(invalid("supersedes", "must be a signed-envelope reference")),
     }
 }
 
@@ -609,8 +622,8 @@ mod tests {
             None,
         )
         .unwrap();
-        let signed = delegation.sign("delegator", &signer).unwrap();
-        let opened = open(signed.envelope, &ProfileDispatch::default()).unwrap();
+        let signed_delegation = delegation.sign("delegator", &signer).unwrap();
+        let opened = open(signed_delegation.envelope, &ProfileDispatch::default()).unwrap();
         assert_eq!(opened.delegation, delegation);
     }
 }

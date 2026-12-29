@@ -1,3 +1,11 @@
+//! ABI drift-audit note: pure-Rust integration test exercising
+//! `pkgs/id/crates/id-core/src/graph/space_binding.rs` and
+//! `pkgs/id/crates/id-core/src/test_forgeries.rs` with zero FFI exports or host shims.
+//! The authoritative Roc/WASM host ABI contracts live in
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc` (Refs #20792, Refs #20785).
+//!
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::VerifyingKey;
@@ -84,5 +92,8 @@ fn weak_small_order_identity_key_fails_as_invalid_key() {
         Err(SpaceError::InvalidKey)
     );
     let bytes = Id::Array(arr).to_bytes();
-    assert_eq!(SpaceAddress::from_bytes(&bytes), Err(SpaceError::InvalidKey));
+    assert_eq!(
+        SpaceAddress::from_bytes(&bytes),
+        Err(SpaceError::InvalidKey)
+    );
 }

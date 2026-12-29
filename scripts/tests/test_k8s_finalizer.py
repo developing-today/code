@@ -1,4 +1,5 @@
 """Kubernetes finalizer lifecycle tests (#27467)."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -51,10 +52,10 @@ class FinalizerTest(unittest.TestCase):
         obj = mod.FinalizerObject(["example.com/cleanup", "example.com/other"])
         obj.request_delete("2026-12-24T00:00:00Z")
         calls = []
-        self.assertTrue(obj.run_cleanup(
-            "example.com/cleanup", lambda: calls.append(1)))
-        self.assertFalse(obj.run_cleanup(
-            "example.com/cleanup", lambda: calls.append(1)))
+        self.assertTrue(obj.run_cleanup("example.com/cleanup", lambda: calls.append(1)))
+        self.assertFalse(
+            obj.run_cleanup("example.com/cleanup", lambda: calls.append(1))
+        )
         self.assertEqual(calls, [1])
         self.assertEqual(obj.finalizers, ["example.com/other"])
         self.assertFalse(obj.should_be_deleted)

@@ -71,6 +71,10 @@ jobs:
         with:
           api-level: ${{ matrix.api-level }}
           cores: 4
+          # The 16 KB-page image needs more memory than the default AVD
+          # gives; at the default the app's task was closed right after
+          # launch with no crash logged (#29451).
+          ram-size: 4096M
           target: ${{ matrix.target }}
           arch: x86_64
           profile: pixel_7

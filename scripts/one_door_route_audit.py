@@ -27,16 +27,16 @@ def audit_routes(routes):
             errors.append(f"route {idx}: missing name")
             continue
         if name in by_name:
-            errors.append(f"route {name}: duplicate name "
-                          f"(rows {by_name[name]} and {idx})")
+            errors.append(
+                f"route {name}: duplicate name (rows {by_name[name]} and {idx})"
+            )
         else:
             by_name[name] = idx
         if not (route.get("capability") or "").strip():
             errors.append(f"route {name}: missing capability")
         if not (route.get("home") or "").strip():
             errors.append(f"route {name}: missing home (unowned door)")
-    named = {r["name"].strip(): r for r in routes
-             if (r.get("name") or "").strip()}
+    named = {r["name"].strip(): r for r in routes if (r.get("name") or "").strip()}
     # One door per capability, aliases excepted.
     doors = {}
     for name, route in sorted(named.items()):
@@ -46,7 +46,8 @@ def audit_routes(routes):
         if capability in doors:
             errors.append(
                 f"capability {capability}: two doors "
-                f"({doors[capability]} and {name}); declare one an alias")
+                f"({doors[capability]} and {name}); declare one an alias"
+            )
         else:
             doors[capability] = name
     for name, route in sorted(named.items()):
@@ -55,18 +56,18 @@ def audit_routes(routes):
             target = named.get(alias_of)
             if target is None:
                 errors.append(f"route {name}: alias_of unknown {alias_of!r}")
-            elif (target.get("capability") or "").strip() != \
-                    (route.get("capability") or "").strip():
+            elif (target.get("capability") or "").strip() != (
+                route.get("capability") or ""
+            ).strip():
                 errors.append(
-                    f"route {name}: alias_of {alias_of} is a different "
-                    f"capability")
+                    f"route {name}: alias_of {alias_of} is a different capability"
+                )
         fallback = route.get("fallback")
         if fallback:
             if fallback == name:
                 errors.append(f"route {name}: fallback is itself")
             elif fallback not in named:
-                errors.append(
-                    f"route {name}: fallback unknown route {fallback!r}")
+                errors.append(f"route {name}: fallback unknown route {fallback!r}")
     # Fallback cycles: walk each chain with a visited set.
     for name in sorted(named):
         seen = [name]
@@ -76,8 +77,7 @@ def audit_routes(routes):
             if not nxt or nxt not in named:
                 break
             if nxt in seen:
-                errors.append(
-                    "fallback cycle: " + " -> ".join(seen + [nxt]))
+                errors.append("fallback cycle: " + " -> ".join(seen + [nxt]))
                 break
             seen.append(nxt)
             current = nxt

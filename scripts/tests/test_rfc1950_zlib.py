@@ -9,8 +9,12 @@ from rfc1950_zlib import adler32, frame, make_header, parse_header, unframe
 class Rfc1950ZlibTest(unittest.TestCase):
     def test_known_headers_valid(self):
         # RFC 1950 examples: 32K window at each FLEVEL.
-        for cmf, flg, flevel in ((0x78, 0x01, 0), (0x78, 0x5E, 1),
-                                 (0x78, 0x9C, 2), (0x78, 0xDA, 3)):
+        for cmf, flg, flevel in (
+            (0x78, 0x01, 0),
+            (0x78, 0x5E, 1),
+            (0x78, 0x9C, 2),
+            (0x78, 0xDA, 3),
+        ):
             header = parse_header(cmf, flg)
             self.assertEqual(7, header["cinfo"])
             self.assertEqual(32768, header["window_size"])
@@ -42,9 +46,7 @@ class Rfc1950ZlibTest(unittest.TestCase):
         dictionary = b"preset dictionary bytes"
         stream = frame(b"dictionary bytes repeat", dictionary=dictionary)
         self.assertTrue(parse_header(stream[0], stream[1])["fdict"])
-        self.assertEqual(
-            int.from_bytes(stream[2:6], "big"), adler32(dictionary)
-        )
+        self.assertEqual(int.from_bytes(stream[2:6], "big"), adler32(dictionary))
         self.assertEqual(
             b"dictionary bytes repeat", unframe(stream, dictionary=dictionary)
         )

@@ -1,3 +1,5 @@
+//! Hash-profile dispatch and streaming content verification.
+//!
 //! Static/configured hash-profile dispatch and streaming content
 //! verification (slice A9113-profile-dispatch, issue #10198; parent
 //! #9113; design `part-a-addressing/versioned-design.md` section
@@ -55,7 +57,7 @@ impl CompiledVerifier {
 
     /// The profile token this verifier answers to.
     #[must_use]
-    pub fn token(&self) -> &'static str {
+    pub const fn token(&self) -> &'static str {
         self.profile.token()
     }
 
@@ -288,7 +290,7 @@ impl ProfileDispatch {
 
     /// Whether this dispatch configuration admits `profile`.
     #[must_use]
-    pub fn admits(&self, profile: HashProfile) -> bool {
+    pub const fn admits(&self, profile: HashProfile) -> bool {
         self.policy.admits(profile)
     }
 

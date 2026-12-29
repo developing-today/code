@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Capture concrete homelab & `fleet` adoption steps for Omni `1.15.1` + Talos `1.15`:
+
 1. Audit any `omnictl serviceaccount create` scripts for explicit `--role` and strip legacy `cluster.etcd.ca` patches before upgrading.
 2. Evaluate a Kubernetes-less **Host Pool** on Threadripper hardware for Talos VMs + SMART disk monitoring + SideroLink WireGuard PSKs.

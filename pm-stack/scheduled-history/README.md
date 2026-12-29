@@ -110,3 +110,9 @@ python3 test_watchdog.py   # 13 checks
 [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) under
 **Surface 2b**. Update the registry whenever the timer cadence, randomization
 window, or deployment state changes.
+
+Nightly CI exercises `pm-stack/scheduled-history/test_collect.py` (`#10423`)
+and `pm-stack/scheduled-history/test_watchdog.py` (`#17780`) via
+[`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)
+(`17 7 * * *` daily 07:17 UTC + `workflow_dispatch`, job `test`), catalogued
+under **Surface 4** in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).

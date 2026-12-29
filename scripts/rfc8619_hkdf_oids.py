@@ -21,11 +21,12 @@ def check_algorithm_identifier(oid, parameters=ABSENT):
     if oid not in HKDF_OIDS:
         return [f"unknown HKDF OID {oid!r}"]
     if parameters is EXPLICIT_NULL:
-        return [f"{HKDF_OIDS[oid][0]}: parameters must be absent, "
-                "explicit NULL is not permitted (RFC 8619)"]
+        return [
+            f"{HKDF_OIDS[oid][0]}: parameters must be absent, "
+            "explicit NULL is not permitted (RFC 8619)"
+        ]
     if parameters is not ABSENT:
-        return [f"{HKDF_OIDS[oid][0]}: parameters must be absent, "
-                f"got {parameters!r}"]
+        return [f"{HKDF_OIDS[oid][0]}: parameters must be absent, got {parameters!r}"]
     return []
 
 
@@ -38,12 +39,16 @@ def check_security_pairing(oid, security_level_bits):
     """
     if oid not in HKDF_OIDS:
         return [f"unknown HKDF OID {oid!r}"]
-    if (not isinstance(security_level_bits, int)
-            or isinstance(security_level_bits, bool)
-            or security_level_bits <= 0):
+    if (
+        not isinstance(security_level_bits, int)
+        or isinstance(security_level_bits, bool)
+        or security_level_bits <= 0
+    ):
         raise ValueError("security_level_bits must be a positive integer")
     name, hash_bits = HKDF_OIDS[oid]
     if hash_bits < 2 * security_level_bits:
-        return [f"{name} ({hash_bits}-bit hash) is too weak for "
-                f"{security_level_bits}-bit security level"]
+        return [
+            f"{name} ({hash_bits}-bit hash) is too weak for "
+            f"{security_level_bits}-bit security level"
+        ]
     return []
