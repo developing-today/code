@@ -114,8 +114,28 @@ export async function publishedTransfer(request, { origin, host, resolvePublishe
   const grant = await resolvePublished(binding, object);
   request.signal.throwIfAborted();
   check(grant?.binding === binding && grant.object === object && grant.file?.kind === "file" && descriptor(grant.file) === object);
-  const { namespace, file } = grant;
-  const { session, checkCurrent } = host.publicReader({ binding, namespace, object,
-    current: () => !request.signal.aborted && grant.current() === true });
-  return download(host, session, namespace, object, file.label === "id.chunked/v1", checkCurrent, request.signal);
+  const stream = host.publicReader({ binding, namespace: grant.namespace, object,
+    current: () => !request.signal.aborted && grant.current() === true }, request.signal);
+  async function cancel() {
+    try { stream.close(); } finally { await stream.parts.return(); }
+  }
+  try {
+    return new Response(new ReadableStream({
+      async pull(controller) {
+        try {
+          const part = await stream.parts.next();
+          if (part.done) {
+            stream.close();
+            controller.close();
+          } else stream.deliver(part.value, bytes => controller.enqueue(bytes));
+        } catch {
+          try { await cancel(); } finally { controller.error(Error("storage-unavailable")); }
+        }
+      },
+      cancel,
+    }, { highWaterMark: 0 }), { headers });
+  } catch (error) {
+    await cancel();
+    throw error;
+  }
 }

@@ -419,6 +419,7 @@ if (process.env.ID_OWNED_PLAYER) test("signed limits govern the staged Checklist
     { op: "touch", participant: 1, text: "check sample" },
   ] });
   const f = await storageFixture(t, b.db, { bandwidthBytes: 1 << 20 });
+  f.state.classification = "public";
   const user = await session(f, false, b.first.publisher), admin = await session(f, true);
   const { id: account, namespace } = user;
   await b.index.promote(b.first, b.host, null);
@@ -457,7 +458,23 @@ if (process.env.ID_OWNED_PLAYER) test("signed limits govern the staged Checklist
   assert.deepEqual(report.usage, { storedBytes: total, egressBytes: f.state.bytes, pinRequests: 1, replicaRequests: 1 });
   assert.deepEqual((await admin.call("account", account)).usage, report.usage);
   assert.ok(f.state.bytes >= total);
-  t.diagnostic(JSON.stringify({ sha, ...report.usage }));
+  const lookup = await b.index.storageResolver(b.first, b.host,
+    scope => scope.actor === null && scope.action === "serve" && scope.object === b.wasm.id);
+  const projection = f.open(null, {
+    resolvePublished: binding => lookup(null, binding, "serve"),
+    authorizePublic: scope => scope.account === account && scope.namespace === namespace &&
+      scope.binding === b.first.binding && scope.object === b.wasm.id,
+  });
+  const publicPath = origin + "/published/" + b.first.binding + "/";
+  const get = item => projection.fetchPublished(new Request(publicPath + item.id, { credentials: "omit" }));
+  assert.equal((await get(b.source)).status, 404);
+  const binary = await get(b.wasm);
+  assert.equal(binary.status, 200);
+  assert.equal(createHash("sha256").update(new Uint8Array(await binary.arrayBuffer())).digest("hex"), sha);
+  const final = await user.call("namespace", namespace);
+  assert.deepEqual(final.usage, { ...report.usage, egressBytes: report.usage.egressBytes + bytes.length });
+  assert.deepEqual((await admin.call("account", account)).usage, final.usage);
+  t.diagnostic(JSON.stringify({ sha, ...final.usage, anonymousBytes: bytes.length }));
 });
 
 test("published files have anonymous read-only metering, with a separate grant for each member", async t => {
@@ -470,9 +487,9 @@ test("published files have anonymous read-only metering, with a separate grant f
   await b.index.promote(b.first, b.host, null);
   let live = true;
   const lookup = await b.index.storageResolver(b.first, b.host,
-    scope => live && scope.actor === null && scope.action === "serve", { dependencies: [b.art.id] });
+    scope => live && scope.actor === null && scope.action === "serve", { dependencies: [b.art.id, b.source.id] });
   const resolvePublished = (id, object) => lookup(null, id, "serve", object === b.wasm.id ? null : object);
-  const reviewed = new Set([b.art.id]);
+  const reviewed = new Set([b.art.id, b.source.id]);
   const authorizePublic = scope => scope.user === null && scope.action === "serve" &&
     scope.account === account && scope.namespace === namespace &&
     scope.binding === binding && reviewed.has(scope.object);
@@ -503,21 +520,22 @@ test("published files have anonymous read-only metering, with a separate grant f
   assert.equal(delivered.headers.get("content-disposition"), "attachment");
   assert.deepEqual(new Uint8Array(await delivered.arrayBuffer()), b.art.bytes);
   const before = await report();
-  assert.equal(before.usage.egressBytes, f.state.bytes);
-  assert.ok(f.state.bytes >= b.art.bytes.length);
+  assert.equal(before.usage.egressBytes, b.art.bytes.length);
+  assert.equal(f.state.bytes, 0, "a direct attachment needs no internal bundle transfer");
   // The authenticated reader and the anonymous projection share the
   // publisher's actual balance and the same signed policy revision.
   const updated = await admin.call("configure", { account, namespace, version: before.version,
-    limits: { ...defaults, egressBytes: f.state.bytes }, previous: null });
+    limits: { ...defaults, egressBytes: b.art.bytes.length }, previous: null });
   assert.equal((await get(b.art)).status, 404);
   await assert.rejects(user.data.serve(namespace, b.wasm.id));
   assert.deepEqual((await report()).usage, before.usage);
   await admin.call("configure", { account, namespace, version: updated, limits: null, previous: updated });
   reviewed.add(b.wasm.id);
-  f.state.onBytes = () => { live = false; };
-  assert.equal((await get(b.wasm)).status, 404);
-  assert.ok(f.state.bytes > before.usage.egressBytes);
-  assert.equal((await report()).usage.egressBytes, f.state.bytes);
+  const delayed = await get(b.wasm);
+  assert.equal(delayed.status, 200);
+  live = false;
+  await assert.rejects(delayed.arrayBuffer(), /storage-unavailable/);
+  assert.deepEqual((await report()).usage, before.usage);
   live = true;
   const next = await b.issue("3");
   await b.index.promote(next, b.host, binding);
@@ -536,12 +554,27 @@ test("published chunk delivery checks the grant on each pull and never resumes a
   const service = f.open(null, { resolvePublished: () => grant, authorizePublic: () => true });
   const read = (pin = binding) => service.fetchPublished(new Request(origin + "/published/" + pin + "/" + id));
   assert.equal((await read(id)).status, 404);
+  const admin = await session(f, true);
+  const change = (limits, previous) => admin.call("configure", {
+    account: a.id, namespace: a.namespace, version: previous ?? f.initial.id, previous, limits,
+  });
+  const denied = await change({ ...defaults, egressBytes: file.size - 1 }, null);
+  assert.equal((await read()).status, 404, "check capacity before returning headers");
+  const none = await change({ ...defaults, requestsPerMinute: 0 }, denied);
+  assert.equal((await read()).status, 404, "check rate before returning headers");
+  const exact = await change({ ...defaults, egressBytes: file.size }, none);
+  const waiting = await read();
+  assert.equal(waiting.status, 200);
+  assert.equal((await read()).status, 404, "a pending stream holds the full reservation");
+  await waiting.body.cancel();
+  assert.equal((await a.call("account", a.id)).usage.egressBytes, 0);
   const reader = (await read()).body.getReader();
   const part = await reader.read();
   assert.ok(part.value.length > 0 && part.value.length < bytes.length);
   allowed = false;
   await assert.rejects(reader.read(), /storage-unavailable/);
   allowed = true;
+  await change(null, exact);
   const delayed = (await read()).body.getReader();
   a.data.drop(a.namespace, id);
   await store();

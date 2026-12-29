@@ -223,21 +223,17 @@ export function storageHost(storage, { authority, operator, access, actor, autho
     }
   }
 
-  const streams = chunkStorage({ storage, sql, inspect, current, holding, now, usage, allowances,
+  const { openRead, ...streams } = chunkStorage({ storage, sql, inspect, current, holding, now, usage, allowances,
     newId, sink, uploadFile, maxBytes: maxChunkBytes });
   streams.pruneUploads();
-  function publicReader({ binding, namespace, object, current: live }) {
+  function publicReader({ binding, namespace, object, current: live }, signal) {
     check(graph(binding) && typeof live === "function" && typeof authorizePublic === "function");
     const session = Object.freeze({});
     readers.set(session, { binding, namespace, object, current: live });
-    const pin = inspect(session, namespace, object, "serve");
-    const stored = holding(namespace, object);
-    const generation = stored?.generation;
-    check(graph(generation) && stored.classification === "public");
-    return { session, checkCurrent() {
-      current(session, pin);
-      check(holding(namespace, object)?.generation === generation);
-    } };
+    return openRead(session, namespace, object, { signal }, (generation, file) => {
+      check(file.size <= MAX_PACK);
+      return source(generation, file);
+    });
   }
   return Object.freeze({ allowances, store, drop, request, serve, ...streams, publicReader });
 }

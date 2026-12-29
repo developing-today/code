@@ -164,6 +164,8 @@ the same empty 404 before delivery. A failed stream invalidates the read.
 The namespace, stored copy and current classification must all be public.
 The reader pins the exact generation through the last pull. Signed rate
 and egress limits, including active reservations, are shared with the
-publisher's authenticated operations. Aborting a transfer reconciles
+publisher's authenticated operations. Headers reserve the whole payload, including before the first pull.
+Anonymous delivery charges the bytes handed to the HTTP stream once,
+without an intermediate bundle transfer. Aborting a transfer reconciles
 the delivered bytes. Responses are uncached attachments. Verify their
 graph IDs before use. Retrieval grants no execution or mutation rights.
