@@ -65,7 +65,7 @@ proptest! {
         );
         prop_assert_eq!(self_res.unwrap_err(), ConfigError::SelfProbe);
 
-        if interval == 0 || timeout == 0 || ttl == 0 {
+        if timeout == 0 || ttl == 0 {
             let mut other_peers = BTreeMap::new();
             other_peers.insert(format!("{me}-other"), peer_key.verifying_key());
             let zero_cfg = ProbeConfig {

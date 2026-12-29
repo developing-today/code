@@ -28,8 +28,11 @@ impl BridgeHttp for NeverCalledHttp {
 
 fn make_client() -> Result<BridgeHttpClient, TestCaseError> {
     let key = SigningKey::from_bytes(&[7_u8; 32]);
-    BridgeHttpClient::new("https://hosted.example", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", key)
-        .map_err(|err| TestCaseError::fail(format!("BridgeHttpClient::new failed: {err}")))
+    Ok(BridgeHttpClient::new(
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        key,
+        "https://hosted.example",
+    ))
 }
 
 proptest! {

@@ -242,11 +242,11 @@ proptest! {
         .map_err(|err| TestCaseError::fail(format!("arbitrate failed: {err}")))?;
 
         prop_assert_eq!(with_valid.layer, Layer::Pkarr);
-        prop_assert_eq!(with_valid.considered[0], (Layer::Invite, Outcome::Absent));
-        prop_assert_eq!(with_valid.considered[1], (Layer::Pkarr, Outcome::Chosen));
+        prop_assert_eq!(&with_valid.considered[0], &(Layer::Invite, Outcome::Absent));
+        prop_assert_eq!(&with_valid.considered[1], &(Layer::Pkarr, Outcome::Chosen));
         prop_assert_eq!(
-            with_valid.considered[2],
-            (Layer::Registry(reg_key), Outcome::Delisted(reason))
+            &with_valid.considered[2],
+            &(Layer::Registry(reg_key), Outcome::Delisted(reason))
         );
     }
 }

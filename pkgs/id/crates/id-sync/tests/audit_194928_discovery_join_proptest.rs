@@ -78,7 +78,7 @@ fn make_announcement(
 }
 
 fn make_registry(seed: u8) -> SignedRegistryList {
-    let registry =
+    let mut registry =
         Registry::new(SigningKey::from_bytes(&[seed; 32]), "audit registry").unwrap();
     registry.publish(NOW - 10).unwrap()
 }

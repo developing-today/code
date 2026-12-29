@@ -150,7 +150,7 @@ proptest! {
 
         prop_assert_eq!(state.validation_due(now), peers.clone());
         let dyn_topo = state.topology(now);
-        prop_assert_eq!(dyn_topo.unobserved, peers);
+        prop_assert_eq!(dyn_topo.unobserved.clone(), peers);
         prop_assert!(dyn_topo.has_gaps());
 
         state.set_mode(RoutingMode::Static);

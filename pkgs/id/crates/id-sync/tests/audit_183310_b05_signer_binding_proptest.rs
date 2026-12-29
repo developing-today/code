@@ -44,7 +44,7 @@ proptest! {
             conflict,
             BindingError::IdentityMismatch { ref claimed, ref bound_to, .. }
                 if claimed == &id_b && bound_to == &id_a
-        ));
+        ), "expected IdentityMismatch binding conflict");
         prop_assert!(conflict.is_identity_failure());
 
         prop_assert_eq!(reg.bind(&id_a, k2), Ok(()));
@@ -75,13 +75,13 @@ proptest! {
         // Empty registry rejects with UnboundKey (identity failure).
         let mut reg = BindingRegistry::new();
         let unbound = verify_bound_signature(&reg, &id_alice, &vk, &preimage, &sig).unwrap_err();
-        prop_assert!(matches!(unbound, BindingError::UnboundKey { .. }));
+        prop_assert!(matches!(unbound, BindingError::UnboundKey { .. }), "expected UnboundKey");
         prop_assert!(unbound.is_identity_failure());
 
         // Bind to alice: claiming bob fails with IdentityMismatch even with valid signature.
         reg.bind(&id_alice, vk).unwrap();
         let mismatch = verify_bound_signature(&reg, &id_bob, &vk, &preimage, &sig).unwrap_err();
-        prop_assert!(matches!(mismatch, BindingError::IdentityMismatch { .. }));
+        prop_assert!(matches!(mismatch, BindingError::IdentityMismatch { .. }), "expected IdentityMismatch");
         prop_assert!(mismatch.is_identity_failure());
 
         // Claiming alice succeeds and returns fingerprint.
@@ -103,7 +103,7 @@ proptest! {
         author in "[a-f0-9]{8,16}",
         seq in 1u64..=10_000,
         prev in "[a-f0-9]{0,16}",
-        kind in "[a-z]{2,8}\.[a-z]{2,8}",
+        kind in r"[a-z]{2,8}\.[a-z]{2,8}",
         msg in "[a-zA-Z0-9 _-]{0,32}",
         after_item in "[a-f0-9]{4,12}",
     ) {

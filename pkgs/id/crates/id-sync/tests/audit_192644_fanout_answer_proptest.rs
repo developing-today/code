@@ -187,7 +187,7 @@ proptest! {
 
         prop_assert!(!answer.is_local_only());
         prop_assert_eq!(answer.provenance.len(), actions.len().saturating_add(1));
-        prop_assert_eq!(answer.results, expected_results);
+        prop_assert_eq!(answer.results.clone(), expected_results);
         prop_assert_eq!(answer.unanswered_count(), expected_partial_peers.len());
         prop_assert_eq!(answer.unanswered_peers.as_slice(), expected_partial_peers.as_slice());
 

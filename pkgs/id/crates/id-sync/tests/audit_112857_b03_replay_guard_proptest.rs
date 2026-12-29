@@ -36,7 +36,7 @@ proptest! {
         };
         let err = guard.admit(event, now).unwrap_err();
         prop_assert_eq!(
-            err,
+            err.clone(),
             ReplayError::MalformedEnvelope {
                 event_id: [0_u8; 32],
             }
@@ -77,7 +77,7 @@ proptest! {
             let early_now = issued_at - max_future_skew - 1;
             let err = guard.admit(event, early_now).unwrap_err();
             prop_assert_eq!(
-                err,
+                err.clone(),
                 ReplayError::NotYetValid {
                     issued_at,
                     now: early_now,
@@ -100,7 +100,7 @@ proptest! {
         // Identical re-presentation is Replay.
         let rep = guard.admit(event, issued_at).unwrap_err();
         prop_assert_eq!(
-            rep,
+            rep.clone(),
             ReplayError::Replay {
                 event_id,
                 first_seen_at: issued_at,
@@ -116,7 +116,7 @@ proptest! {
         };
         let conflict = guard.admit(conflicting, issued_at).unwrap_err();
         prop_assert_eq!(
-            conflict,
+            conflict.clone(),
             ReplayError::BindingConflict {
                 event_id,
                 first_seen_at: issued_at,
@@ -128,7 +128,7 @@ proptest! {
         let expired_now = issued_at + max_age + 1;
         let exp = guard.admit(event, expired_now).unwrap_err();
         prop_assert_eq!(
-            exp,
+            exp.clone(),
             ReplayError::Expired {
                 issued_at,
                 now: expired_now,
@@ -177,7 +177,7 @@ proptest! {
             issued_at: base_now,
         };
         let sat = guard.admit(overflow_ev, base_now).unwrap_err();
-        prop_assert_eq!(sat, ReplayError::LedgerSaturated { capacity });
+        prop_assert_eq!(sat.clone(), ReplayError::LedgerSaturated { capacity });
         prop_assert_eq!(sat.as_str(), "ledger_saturated");
         prop_assert!(sat.is_capacity_or_clock_fault());
 
@@ -185,7 +185,7 @@ proptest! {
         let regressed_now = base_now - back_step;
         let reg = guard.admit(overflow_ev, regressed_now).unwrap_err();
         prop_assert_eq!(
-            reg,
+            reg.clone(),
             ReplayError::ClockRegressed {
                 highest_now: base_now,
                 now: regressed_now,

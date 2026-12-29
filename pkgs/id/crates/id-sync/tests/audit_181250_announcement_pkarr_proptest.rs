@@ -116,7 +116,7 @@ proptest! {
         let payload = item.to_relay_payload();
         let decoded = PkarrItem::from_relay_payload(&payload)
             .map_err(|err| TestCaseError::fail(format!("from_relay_payload failed: {err}")))?;
-        prop_assert_eq!(decoded, item);
+        prop_assert_eq!(decoded.clone(), item.clone());
         prop_assert!(decoded.verify(&world_id).is_ok());
         prop_assert!(decoded.verify(&other_id).is_err());
 

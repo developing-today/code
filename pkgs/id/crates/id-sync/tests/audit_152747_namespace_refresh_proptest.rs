@@ -111,7 +111,7 @@ proptest! {
     ) {
         let verified = Verified {
             value,
-            granted_at,
+            verified_at: granted_at,
             ttl_ms,
         };
         let Some(answer) = offline_answer(Some(&verified), now) else {

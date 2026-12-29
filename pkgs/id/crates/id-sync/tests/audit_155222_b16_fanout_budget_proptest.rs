@@ -270,7 +270,7 @@ proptest! {
         let child_grant = alloc.allocate("peer-a", child_vec.clone(), 0).unwrap();
         prop_assert_eq!(child_grant.request_id, req_id);
         prop_assert_eq!(child_grant.deadline, deadline);
-        prop_assert_eq!(child_grant.vector, child_vec.clone());
+        prop_assert_eq!(&child_grant.vector, &child_vec);
 
         // Idempotent retry returns exact grant; different vector returns ChildConflict.
         prop_assert_eq!(alloc.allocate("peer-a", child_vec.clone(), 0), Ok(child_grant));

@@ -34,7 +34,7 @@ fn arb_subject() -> impl Strategy<Value = Subject> {
     prop_oneof![
         (
             any::<[u8; 32]>(),
-            prop::option::of("[a-z]{3,10}\.[a-z]{2,6}".prop_map(|h| format!("https://{h}/relay"))),
+            prop::option::of(r"[a-z]{3,10}\.[a-z]{2,6}".prop_map(|h| format!("https://{h}/relay"))),
         )
             .prop_map(|(node_id, relay)| Subject::Endpoint { node_id, relay }),
         any::<[u8; 32]>().prop_map(|content_hash| Subject::Program { content_hash }),

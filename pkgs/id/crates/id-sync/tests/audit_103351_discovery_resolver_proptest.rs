@@ -207,7 +207,8 @@ proptest! {
             NOW,
         )
         .unwrap_err();
-        prop_assert!(format!("{err:#}").contains("no discovery layer served a valid announcement"));
+        let err_text = format!("{err:#}");
+        prop_assert!(err_text.contains("no discovery layer served a valid announcement"));
 
         // The same unlisted announcement succeeds when offered via Invite.
         let res = arbitrate(
@@ -281,17 +282,17 @@ proptest! {
         let registries = [list1, list2];
         let all = search(&registries, "", NOW);
         prop_assert_eq!(all.len(), 2);
-        prop_assert_eq!(all[0].announcement.announcement.name, "Alpha Bay");
+        prop_assert_eq!(all[0].announcement.announcement.name.as_str(), "Alpha Bay");
         prop_assert_eq!(
             all[0].announcement.announcement.seq,
             seq_a1.max(seq_a2)
         );
-        prop_assert_eq!(all[1].announcement.announcement.name, "Beta Cove");
+        prop_assert_eq!(all[1].announcement.announcement.name.as_str(), "Beta Cove");
 
         // Case-insensitive query matches Alpha Bay only.
         let alpha_only = search(&registries, "  aLpHa ", NOW);
         prop_assert_eq!(alpha_only.len(), 1);
-        prop_assert_eq!(alpha_only[0].announcement.announcement.name, "Alpha Bay");
+        prop_assert_eq!(alpha_only[0].announcement.announcement.name.as_str(), "Alpha Bay");
 
         // Occupancy filter keeps only matching entries.
         let filtered = search_filtered(&registries, "", Some(wanted_occ), NOW);

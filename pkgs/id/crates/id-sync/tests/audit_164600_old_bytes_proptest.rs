@@ -32,7 +32,7 @@ proptest! {
         key_bytes in any::<[u8; 32]>(),
         seq in any::<u64>(),
         prev in "[a-f0-9]{0,16}",
-        kind in "[a-z]{1,8}\.[a-z]{1,8}",
+        kind in r"[a-z]{1,8}\.[a-z]{1,8}",
         msg in "[a-zA-Z0-9 _-]{0,48}",
     ) {
         let bytes = sign_legacy_artifact_bytes(key_bytes, seq, &prev, &kind, &msg);

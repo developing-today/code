@@ -45,11 +45,13 @@ proptest! {
 
         // Missing colon or empty name is always rejected.
         prop_assert!(validate(&name).is_err());
-        prop_assert!(validate(&format!("{kind}:")).is_err());
+        let missing_name = format!("{kind}:");
+        prop_assert!(validate(&missing_name).is_err());
 
         // Overlong name (> 64 bytes) is always rejected.
         let padded = format!("{}{overlong_tail}", "a".repeat(64));
-        prop_assert!(validate(&format!("{kind}:{padded}")).is_err());
+        let padded_full = format!("{kind}:{padded}");
+        prop_assert!(validate(&padded_full).is_err());
 
         // Injecting any uppercase or disallowed ASCII char fails validation.
         let poisoned = format!("{kind}:{bad_char}{}", &name[..name.len().min(63)]);
@@ -63,7 +65,8 @@ proptest! {
         }),
         name in arb_valid_name(),
     ) {
-        prop_assert!(validate(&format!("{unknown_kind}:{name}")).is_err());
+        let unknown_entry = format!("{unknown_kind}:{name}");
+        prop_assert!(validate(&unknown_entry).is_err());
     }
 
     #[test]
@@ -78,7 +81,8 @@ proptest! {
             .map(|i| format!("{kind}:svc-{i}"))
             .collect();
         let dir = Directory::new(valid_list.clone()).unwrap();
-        prop_assert!(!format!("{dir:?}").is_empty());
+        let dir_debug = format!("{dir:?}");
+        prop_assert!(!dir_debug.is_empty());
 
         let over_list: Vec<String> = (0..(32 + over_extra))
             .map(|i| format!("{kind}:svc-{i}"))

@@ -106,7 +106,7 @@ proptest! {
         prop_assert!(matches!(
             history[0].current(),
             Some(HistoryState::Listed { announcement_seq: 2, .. })
-        ));
+        ), "expected Listed with announcement_seq 2");
     }
 
     #[test]
@@ -182,7 +182,7 @@ proptest! {
         let cont = signals.continuity(&world_id);
 
         prop_assert_eq!(cont.links.len(), 2);
-        prop_assert_eq!(cont.regressions, vec![2]);
+        prop_assert_eq!(cont.regressions.clone(), vec![2]);
         prop_assert_eq!(cont.span_seconds(), backstep);
         prop_assert_eq!(cont.latest().map(|l| l.seq), Some(2));
     }

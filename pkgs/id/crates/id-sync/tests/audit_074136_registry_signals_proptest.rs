@@ -117,7 +117,7 @@ proptest! {
         let s1 = reg.publish(now - 480).unwrap();
         let s1_again = reg.publish(now - 470).unwrap();
 
-        reg.delist(world_id, reason.clone(), now - 400).unwrap();
+        reg.delist(world_id, &reason, now - 400).unwrap();
         let s2 = reg.publish(now - 390).unwrap();
 
         reg.include(
@@ -141,7 +141,7 @@ proptest! {
                 announcement_seq: 2,
                 ..
             })
-        ));
+        ), "expected Listed with announcement_seq 2");
     }
 
     #[test]
