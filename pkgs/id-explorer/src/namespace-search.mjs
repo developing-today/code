@@ -47,8 +47,10 @@ function request(input, options, scoped = false) {
   return { query, pin: exact };
 }
 
-function context(trust, query, reader, pin) {
-  const policy = trust.policy(reader), weights = query.namespace == null ? trust.weights(reader, query.kind ?? null) : null;
+function context(trust, query, reader, pin, preparedWeights) {
+  const policy = trust.policy(reader), kind = query.kind ?? null;
+  const weights = query.namespace != null ? null :
+    preparedWeights ? preparedWeights(reader, kind) : trust.weights(reader, kind);
   const snapshot = trust.snapshot ? trust.snapshot(reader) : { mode: "live" };
   const ceiling = trust.ceiling(reader);
   check(graphId(policy) && (query.namespace != null || graphId(weights?.version)) && canReadNamespace("public", ceiling) &&
@@ -61,6 +63,26 @@ function context(trust, query, reader, pin) {
   // Capture a private copy before any await. A change to the underlying
   // publication or discovery index will invalidate the entire resolution.
   return structuredClone({ policy, weights, snapshot, ceiling, entries });
+}
+
+// A private host supplies the complete set of discoverable local roots,
+// never a binding or target from the request. Probe the existing composite
+// index once per root, in one statement. The signed record, type, eligibility
+// and full evidence closure still have to pass the ordinary resolver.
+export function localNameIndex(authority, discover) {
+  return (query, reader, pin) => {
+    const roots = discover(query, reader);
+    check(Array.isArray(roots) && roots.length <= 1000 && [...roots].every(graphId) &&
+      new Set(roots).size === roots.length && path(query.name));
+    const selected = query.namespace == null ? roots : roots.filter(id => id === query.namespace);
+    if (!selected.length) return [];
+    if (pin) check(graphId(query.namespace) && graphId(pin.binding));
+    return authority.sql(`SELECT a.namespace,a.path,a.id AS binding FROM json_each(?) AS roots
+      JOIN namespace_actions AS a ON a.seq=(
+        SELECT h.seq FROM namespace_actions AS h WHERE h.namespace=roots.value AND h.path=?
+          ${pin ? "AND h.id=?" : ""} ORDER BY h.rank DESC,h.seq DESC LIMIT 1)
+      ORDER BY a.namespace`, JSON.stringify(selected), query.name, ...(pin ? [pin.binding] : []));
+  };
 }
 
 function local(sql, entry, pin) {
@@ -204,6 +226,20 @@ export class NamespaceSearch {
     return this.#resolve(query, session.id, pin, null, session);
   }
 
+  // Browser global lookup cannot choose a namespace, a pin, a policy or
+  // a reader. Keep the prepared policy local to this request, including
+  // when concurrent readers have different overlays on the same catalog.
+  async resolvePublished(accounts, http, input, catalog, allowed) {
+    const { query } = request(input, {}, true);
+    const session = await socialReader(this.#authority, this.#trust, accounts, http);
+    const guard = () => {
+      session.current();
+      check(allowed(session.id, query) === true, "stale");
+    };
+    const weights = await catalog.prepare(session.id, query.kind ?? null, guard);
+    return this.#resolve(query, session.id, null, null, session, weights);
+  }
+
   // Resolve the chosen home and spelling as well as the binding. Keep the
   // same synchronous name guard through the final evidence release.
   async resolveIn(reference, input, reader, options = {}) {
@@ -219,10 +255,11 @@ export class NamespaceSearch {
     return this.#resolve(Object.freeze({ ...query, namespace }), reader, pin, { root: scope.root, current });
   }
 
-  async #resolve(query, reader, pin, scope = null, session = null) {
+  async #resolve(query, reader, pin, scope = null, session = null, preparedWeights = null) {
     const { sql, atomic } = this.#authority, trust = this.#trust;
     session?.current();
-    const before = context(trust, query, reader, pin);
+    const observe = () => context(trust, query, reader, pin, preparedWeights);
+    const before = observe();
     const provider = session && query.namespace == null ? trust.atlas : undefined;
     const activity = session && query.namespace == null ? trust.publicInteractions : undefined;
     const verified = [];
@@ -249,7 +286,7 @@ export class NamespaceSearch {
     if (provider !== undefined && verified.some(({ facts }) => !facts.mirror && !facts.canonical)) {
       session.current();
       check(before.snapshot.mode === "live" && typeof provider === "function" && trust.atlas === provider &&
-        same(before, context(trust, query, reader, pin)), "stale");
+        same(before, observe()), "stale");
       atlas = await provider(Object.freeze({ reader, name: query.name, policy: before.policy,
         ceiling: before.ceiling, origin: trust.socialOrigin }), session.current);
       check(typeof atlas?.trusted === "function" && typeof atlas.current === "function", "stale");
@@ -292,7 +329,7 @@ export class NamespaceSearch {
     if (activity !== undefined) {
       active();
       const scopes = atomic(() => {
-        check(before.snapshot.mode === "live" && same(before, context(trust, query, reader, pin)), "stale");
+        check(before.snapshot.mode === "live" && same(before, observe()), "stale");
         const offered = [], now = Date.now();
         for (const item of verified) {
           const { facts, base } = item;
@@ -306,7 +343,7 @@ export class NamespaceSearch {
     }
     const admitted = new Set(), reviewed = [], marks = new Map();
     function recheck() {
-      check(same(before, context(trust, query, reader, pin)), "stale");
+      check(same(before, observe()), "stale");
       const release = Date.now();
       // Interaction verification may yield. Recheck excluded candidates
       // too, since their marks and the choice of fallback are observable.
@@ -319,7 +356,7 @@ export class NamespaceSearch {
     // immediately around this synchronous one, with no intervening await.
     active();
     const answer = atomic(() => {
-      check(same(before, context(trust, query, reader, pin)), "stale");
+      check(same(before, observe()), "stale");
       const { policy, weights, snapshot, ceiling } = before;
       const now = Date.now(), candidates = [], canonical = new Set();
       for (const item of verified) {

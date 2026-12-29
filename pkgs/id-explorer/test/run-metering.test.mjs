@@ -534,6 +534,26 @@ test("workerd limits current totals to admitted pairs and keeps app and query hi
 
 // Browser samples use a separate grant. The durable actor owns all tags,
 // persistence, ingestion times and lifetime. This is a private fixture.
+test("the durable listing collector validates signed boot stages independently of worker verification", async t => {
+  const identity = { ...tags, cache: "partial" };
+  const send = await sqliteMeter(t, identity);
+  const mode = { at: null, durable: true, roles: ["write", "listing"],
+    options: { retentionMs: 900_000, capacity: 12, frameCapacity: 8 } };
+  const row = { elapsedMs: 40, partial: false, outcome: "complete", demoPass: "run",
+    bootMs: 28, fetchMs: 12, packVerificationMs: 5, verificationMs: 3, bootPackBytes: 32, cacheHits: 1 };
+  const write = item => send("listing", [identity, item], mode);
+  for (const extra of [{ bootMs: 2 }, { packVerificationMs: -1 }, { packVerificationMs: 30 },
+    { demoPass: "unknown" }, { variantHash: identity.variantHash }, { demo: "private" }])
+    assert.equal(await write({ ...row, ...extra }), false);
+  assert.equal(await write(row), true);
+  const report = await send("report", [], { ...mode, roles: ["aggregate"] });
+  assert.equal(report.demo.run.n, 1);
+  assert.equal(report.demo.run.totals.bootPackBytes, 32);
+  const { receipts } = await send("read", [], { ...mode, roles: ["receipts"] });
+  const [{ at, ...observed }] = receipts;
+  assert.deepEqual(observed, row);
+});
+
 test("listing actor accepts only the admitted epoch and measured fields across restarts", async t => {
   const send = await sqliteMeter(t, tags);
   const options = { retentionMs: 900_000, capacity: 12, frameCapacity: 8 };

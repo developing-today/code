@@ -1,0 +1,27 @@
+# ID Docs-vs-Code Drift Audit: Slice 44 (`id-bevy-bridge` and `id-bevy-presenter` crate module docs)
+
+- **Story:** `developing-today/code#20792` (Refs `#18437`, Epic `#20785`)
+- **Batch:** `20792-b14` (Series 2)
+- **Base SHA:** `5ad5452046ca8044118de13b6a097f211e52209a`
+- **Audited crates:**
+  - `pkgs/id/crates/id-bevy-bridge/` (`Cargo.toml`, `src/lib.rs`, `src/*.rs`)
+  - `pkgs/id/crates/id-bevy-presenter/` (`Cargo.toml`, `src/lib.rs`, `src/*.rs`)
+- **Summary:** 9 claims checked -- 9 holds, 0 drifted, 0 unverifiable.
+
+## Claim Table
+
+| # | Source doc | Claimed behavior / surface | Code / artifact evidence at base SHA | Verdict |
+|---|---|---|---|---|
+| 1 | `id-bevy-bridge/Cargo.toml` | Depends on `bevy_ecs` only (pinned `=0.19.1`), never full `bevy` engine | Verified: `bevy_ecs = "=0.19.1"`, no `bevy` dependency | HOLDS |
+| 2 | `id-bevy-bridge/src/lib.rs` | Exports 7 modules covering Slices 1-3 (`fixture`, `intent`, `map`, `oracle`, `projection`, `schema`, `tail`) | Exact match: `pub mod` declares all 7 modules and no undocumented extras | HOLDS |
+| 3 | `id-bevy-bridge/src/map.rs` & `schema.rs` | `IdEntityMap`, `LocalOnly`, `BridgeSchema`, `DataClass`, `ComponentRule`, `PredicateRule` implement total fail-closed mapping | All symbols present in `src/map.rs` and `src/schema.rs` | HOLDS |
+| 4 | `id-bevy-bridge/src/projection.rs` & `tail.rs` | Atomic `apply_position`, `AppliedPosition`, `JournalSet`, `InputSet`, `LagBudget`, `JournalTail`, `JournalLag`, `JournalHalt` | All symbols present in `src/projection.rs` and `src/tail.rs` | HOLDS |
+| 5 | `id-bevy-bridge/src/oracle.rs` | Replay oracle `check_replay`, `canonical_state`, `CanonicalState`, `Divergence`, exercised by `tests/replay_oracle.rs` | All symbols present in `src/oracle.rs` and `tests/replay_oracle.rs` exists (549 lines) | HOLDS |
+| 6 | `id-bevy-presenter/Cargo.toml` | Layers full `bevy = "0.19"` (`default-features = false`) on top of `id-bevy-bridge` and `id-caps`; binary `id-bevy-presenter` at `src/main.rs` | Verified in `pkgs/id/crates/id-bevy-presenter/Cargo.toml` | HOLDS |
+| 7 | `id-bevy-presenter/src/lib.rs` | Exports 7 modules (`app`, `focus`, `host`, `journal_store`, `provider`, `remote`, `world_host`) plus top-level `Session` and `run_script` | Exact match: all 7 `pub mod` declarations, `pub struct Session`, and `pub fn run_script` exist in `src/lib.rs` | HOLDS |
+| 8 | `id-bevy-presenter/src/provider.rs` | Provider face exposes `Surface`, `device_manifest`, `SurfaceGrants`, `render_granted`, `input_granted`, `audio_granted` | All symbols present in `src/provider.rs` | HOLDS |
+| 9 | `id-bevy-presenter/src/world_host.rs` & `journal_store.rs` | Host posture (Slice 5, `#13706`) exposes `EmbeddedHost`, `HostSettings`, `WorldRules`, `JournalStore`, `JOURNAL_FORMAT`, `DEFAULT_COMPACTION_THRESHOLD` | All symbols present in `src/world_host.rs` and `src/journal_store.rs`, exercised by `tests/world_host_e2e.rs` | HOLDS |
+
+## Drifts to Follow Up
+
+None. All 9 checked claims across `id-bevy-bridge` and `id-bevy-presenter` hold against `HEAD` at `5ad5452046ca8044118de13b6a097f211e52209a`.

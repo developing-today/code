@@ -35,7 +35,7 @@ Run with the [pinned compiler](../../nix/roc-version):
 roc test pkgs/id/packages/id-journal/tests/package.roc
 ```
 
-The consumer oracle exhaustively checks 1,024 byte/cursor combinations plus a
+The [consumer oracle](tests/package.roc) (`Consumer`) exhaustively checks 1,024 byte/cursor combinations plus a
 record codec and immutable cursor behavior. It is also in `scripts/roc-test.sh`.
 
 [Design and remaining scope](../../../../doc/2026-12-11T15-31-00Z_feature_journal_descriptors/2026-12-11T15-31-00Z_feature_journal_descriptors.md).

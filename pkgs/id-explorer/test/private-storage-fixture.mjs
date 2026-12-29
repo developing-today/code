@@ -17,7 +17,7 @@ export function item(size) {
   return { file, bytes, object: descriptor(file) };
 }
 
-export async function storageFixture(t, catalog) {
+export async function storageFixture(t, catalog, { bandwidthBytes = 512 << 10 } = {}) {
   const db = catalogDb();
   t.after(() => db.close());
   const signerKey = await signer(), accounts = new PublisherAccounts(catalog ?? db);
@@ -49,7 +49,7 @@ export async function storageFixture(t, catalog) {
       classification: () => "private", ceiling: () => "private",
       member: (id, group) => state.members.get(group) === id,
       authorize: (id, scope) => !state.withdrawn && (scope.account === id || state.members.get(scope.account) === id),
-      transfer: () => ({ policy, expectedVersion: policy.version, bandwidthBytes: 512 << 10,
+      transfer: () => ({ policy, expectedVersion: policy.version, bandwidthBytes,
         inputs: { parallel: 2, overheadMs: 0, latencyMs: 3, bandwidth: 100,
           load: 0.3, assemblyMs: 2, bundleRatio: 0.9 },
         onBytes(n) { state.bytes += n; state.onBytes?.(); } }),

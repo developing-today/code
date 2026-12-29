@@ -1,5 +1,6 @@
 // #32529–31. Construct once in the account catalog. Nothing in the
 // browser selects an authority, signs as the home or sets a clearance.
+import { AccountAdministration } from "./account-administration.mjs";
 import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 import { CircleActivity } from "./circle-activity.mjs";
 import { PublisherAccounts } from "./identity.mjs";
@@ -16,7 +17,11 @@ const fields = (value, names) => value && typeof value === "object" && !Array.is
 
 // Never dispatch arbitrary method names. In particular, peer ingestion,
 // activity sources and policy queries are not account commands.
-function dispatch(intake, circles, request, op, value) {
+function dispatch(intake, circles, administration, request, { actor, op, value }) {
+  // A direct account session was admitted for actor. A nested command must
+  // name that same actor even if the session changes during revalidation.
+  if (administration && op === "administration" && value?.owner === actor)
+    return administration.handle(request, value);
   if (circles) {
     if (op === "circle-choices") return circles.choices(request, value);
     if (op === "circle-topics") return circles.topics(request, value);
@@ -44,8 +49,10 @@ function dispatch(intake, circles, request, op, value) {
   }
 }
 
-export function createTakedownHost(accounts, { origin, trust, admit, admitPublicLog = null, circleFollows = false }) {
+export function createTakedownHost(accounts, { origin, trust, admit, admitPublicLog = null,
+  circleFollows = false, bindAdministration = null }) {
   if (!(accounts instanceof PublisherAccounts) || typeof admit !== "function" ||
+    (bindAdministration !== null && typeof bindAdministration !== "function") ||
     typeof circleFollows !== "boolean" || (circleFollows &&
       (typeof trust?.canFollow !== "function" || typeof trust?.canReadActivity !== "function")) ||
     (admitPublicLog !== null && (typeof admitPublicLog !== "function" || typeof trust?.publicTarget !== "function")) ||
@@ -70,6 +77,12 @@ export function createTakedownHost(accounts, { origin, trust, admit, admitPublic
   }) : null;
   const intake = new TakedownIntake(bound, trust, circles?.bindings());
   const policy = new TakedownPolicy(accounts.namespaces);
+  // One long-lived writer for both private surfaces and connected leases.
+  // The optional server binding never comes from a request or a UI flag.
+  const cases = Object.freeze({ prepareAccountDisposition: intake.prepareAccountDisposition.bind(intake) });
+  const administration = bindAdministration?.(cases);
+  if (bindAdministration && !AccountAdministration.serves(administration, accounts))
+    throw Error("Mismatched account administration");
   async function handle(request) {
     const url = new URL(request.url);
     if (url.origin !== origin || url.hash) return refuse(404);
@@ -104,7 +117,7 @@ export function createTakedownHost(accounts, { origin, trust, admit, admitPublic
       if (!current()) return refuse(403);
       sessions.set(request, session);
       const result = await (form ? submitTakedownForm(intake, request, packet) :
-        dispatch(intake, circles, request, packet.op, packet.value));
+        dispatch(intake, circles, administration, request, packet));
       return current() ? Response.json(result, { headers }) : refuse(403);
     } catch (error) {
       return refuse(error instanceof BoundedBodyError ? error.status : 403);
@@ -114,8 +127,7 @@ export function createTakedownHost(accounts, { origin, trust, admit, admitPublic
   }
   // Server callbacks only. Neither the account dispatcher nor a public
   // reader can create events, supply message bodies or assert delivery.
-  return Object.freeze({ handle, policy,
-    prepareAccountDisposition: intake.prepareAccountDisposition.bind(intake),
+  return Object.freeze({ handle, policy, ...cases,
     ...(circles && { indexCirclePost: circles.indexPost(intake.notifications) }),
     ...(typeof trust.notificationSource === "function" && { recordSource: ref => intake.notifications.recordSource(ref) }),
   });

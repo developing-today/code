@@ -20,10 +20,15 @@ export async function collectListingRun(ctx, options, observedTags, row) {
     // Reuse runObservation's counter, duration, partial-outcome and payload
     // rules. Rebase the measured durations to zero on one relative clock.
     const receipt = { ...row, source: tags.source };
-    const metrics = { ...row };
+    // A demo pass belongs to the already authorized release. Its tag
+    // projection must never come from the browser's measurement body.
+    const metrics = { ...row, ...tags };
     const startup = { start: 0 };
     if (row.firstInteractiveMs !== undefined) startup.firstInteractive = row.firstInteractiveMs;
-    if (row.fetchMs !== undefined) startup.fetch = { begin: 0, end: row.fetchMs };
+    for (const phase of ["fetch", "boot", "packVerification"]) {
+      const duration = row[phase + "Ms"];
+      if (duration !== undefined) startup[phase] = { begin: 0, end: duration };
+    }
     if (Object.keys(startup).length > 1) metrics.startup = startup;
     if (!matches(row, runObservation(tags, receipt, metrics))) return false;
     const meter = durableRunMeter(ctx, { ...options, tags,
