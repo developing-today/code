@@ -53,10 +53,20 @@ test("an exact private admission uses one port and denies replacement, stale rep
     assert.equal(packet.buildSha256, identity.buildSha256);
     assert.equal(packet.requests[0].key, "time.tick");
     assert.ok(!JSON.stringify(packet).includes(nonce));
-    const choices = [{ action: "once", maxUses: 1 }];
+    const choices = [{ action: "once", maxUses: 1, expires: packet.requests[0].expires }];
     port2.postMessage(JSON.stringify({ id: packet.id, choices }));
     assert.deepEqual(await result, choices);
     assert.equal(f.surface.inert, false);
+    const noStanding = new Promise(resolve => { port2.onmessage = e => resolve(JSON.parse(e.data)); });
+    const restricted = prompt({ ...model, allowStanding: false }, run.signal);
+    const limited = await noStanding;
+    assert.equal(limited.allowStanding, false);
+    port2.postMessage(JSON.stringify({ id: limited.id, choices: [
+      { action: "standing", maxUses: 1, expires: limited.requests[0].expires },
+    ] }));
+    assert.deepEqual(await restricted, [null]);
+    assert.equal(f.surface.inert, false);
+
     const next = new Promise(resolve => { port2.onmessage = e => resolve(JSON.parse(e.data)); });
     const pending = prompt(model, run.signal);
     const again = await next;
