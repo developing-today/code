@@ -26,7 +26,7 @@ fn sanitize_chat_table_preserves_allowed_controls_and_joiners() {
         ("line1\n\tline2", "line1\n\tline2"),
         ("\u{0000}\u{0007}\u{001b}clean\u{007f}", "clean"),
         // Bidi override U+202E and zero-width space U+200B are format chars -> stripped.
-        ("safe\u{202e}text\u{200b}here", "safetext here".replace(' ', "")),
+        ("safe\u{202e}text\u{200b}here", "safetexthere"),
         // ZWNJ (U+200C) and ZWJ (U+200D) are retained.
         ("a\u{200c}b\u{200d}c", "a\u{200c}b\u{200d}c"),
         // Leading/trailing whitespace trimmed after control stripping.
