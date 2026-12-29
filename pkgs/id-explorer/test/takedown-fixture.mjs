@@ -27,11 +27,12 @@ export const submit = (actor, data, overrides) => signControl(actor.keys.private
   at: Date.now(), nonce: crypto.randomUUID(), operation: "request-takedown", data, ...overrides,
 });
 
-export async function fixture(t, { circles = false, accountHost = false, sharedReview = false, outlet, channel } = {}) {
+export async function fixture(t, { circles = false, accountHost = false, sharedReview = false, mail = false, outlet, channel } = {}) {
   const admin = await pair();
   const operator = "u-" + Buffer.from(await crypto.subtle.exportKey("raw", admin.publicKey)).toString("hex");
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
+      import { mailNotifications, mailSource } from "./src/mail/account.mjs";
       import { PublisherAccounts } from "./src/identity.mjs";
       import { CircleActivity } from "./src/circle-activity.mjs";
       import { circleResponse } from "./src/circles.mjs";
@@ -51,11 +52,12 @@ export async function fixture(t, { circles = false, accountHost = false, sharedR
         constructor(state, env) {
           this.accounts = new PublisherAccounts(state.storage);
           this.storage = state.storage;
+          const retained = ${!!mail} ? mailSource(this.accounts) : null;
           const activity = {
             ceiling: () => this.restricted ? "internal" : "private",
             canReadActivity: (actor, ref) => ref !== this.revoked,
             canFollow: (actor, kind, subject) => subject !== proof(98) && subject !== this.unfollowable,
-            reviewSource: ref => this.source?.ref === ref ? this.source : null,
+            reviewSource: ref => retained?.(ref) ?? (this.source?.ref === ref ? this.source : null),
           };
           if (${!!circles && !accountHost}) this.circles = new CircleActivity(this.accounts, activity);
           const trust = {
@@ -137,6 +139,16 @@ export async function fixture(t, { circles = false, accountHost = false, sharedR
             this.host = host("${origin}");
             if (${!!sharedReview}) this.pm = host("https://pm.test");
           } else this.intake = new TakedownIntake(this.accounts, trust);
+          if (retained) {
+            this.mailSource = retained;
+            this.notifyMail = mailNotifications({ accounts: this.accounts, notifications: {
+              recordSource: ref => {
+                const id = this.host.recordSource(ref);
+                if (this.failDelivery) throw Error("notification-refused");
+                return id;
+              },
+            } });
+          }
           this.policy = this.host?.policy ?? new TakedownPolicy(this.accounts.namespaces);
         }
         async fetch(request) {
@@ -256,6 +268,12 @@ export async function fixture(t, { circles = false, accountHost = false, sharedR
               return Response.json(await this.circles.open(request, this.intake.notifications, value));
             else if (op === "refuse-post") this.refusePost = value;
             else if (op === "notifications") return Response.json(await this.intake.notifications.handle(request, value));
+            else if (this.notifyMail && op === "mail-deliver") {
+              this.failDelivery = interrupt === "fail-delivery";
+              try { return Response.json({ id: this.notifyMail(value) }); }
+              finally { this.failDelivery = false; }
+            }
+            else if (this.mailSource && op === "mail-lookup") return Response.json(this.mailSource(value));
             else if (op === "source") {
               this.source = value;
               try {
