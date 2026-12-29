@@ -125,6 +125,11 @@ path available.
   copy opened for that name. **Open offline** repeats the signed checks,
   reports stale permission and offers the isolated command player.
   **Remove offline copy** requires confirmation and leaves saves intact.
+  If catalog access disappears during a download, **Remove incomplete
+  download** offers a separate confirmation without displaying app details.
+  The device rechecks the account, download attempt, missing packs and
+  absence of signed history before releasing that pin. A completed copy
+  or an older pin without an expected pack count needs its catalog back.
 - The private sync controller passes aggregate events to
   `library.syncState`. A review notice preserves local progress. Offline
   play here is a new session with no verified score.
