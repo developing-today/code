@@ -82,7 +82,11 @@ fn ime_text_key_and_surface_grid_framing_enforce_exact_bounds() -> Result<(), St
     }
     let ok_text = text_frame("hello-roc")
         .map_err(|e| format!("non-empty text_frame failed: {e}"))?;
-    if ok_text["type"] != "input" {
+    // Runtime adjudication (lane C r2): production's text_frame emits a
+    // "paste" frame on current main, pinned by text_input.rs's own unit
+    // test against the shell-contract.v1.json paste oracle; this series
+    // expected the older "input" framing.
+    if ok_text["type"] != "paste" {
         return Err(format!("unexpected text_frame payload: {ok_text}"));
     }
 
