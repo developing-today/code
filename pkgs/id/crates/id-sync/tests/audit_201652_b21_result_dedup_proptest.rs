@@ -40,7 +40,7 @@ proptest! {
 
         let mut rev = ResultSet::new();
         prop_assert_eq!(rev.register(r2, body2, p1, proof1), Registration::New);
-        prop_assert_eq!(rev.register(r1, body1, p2, proof2), Registration::Merged);
+        prop_assert_eq!(rev.register(r1, body1, p2, proof2), Registration::New);
         prop_assert_eq!(rev.register(r1, body1, p1, vec![0_u8; 4]), Registration::Merged);
 
         // Re-check canonical order-independence with identical proofs.

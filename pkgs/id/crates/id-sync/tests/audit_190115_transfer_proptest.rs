@@ -58,8 +58,8 @@ proptest! {
 
         let cloned = receipt.clone();
         prop_assert_eq!(cloned.hash, receipt.hash);
-        prop_assert_eq!(cloned.source_name, receipt.source_name);
-        prop_assert_eq!(cloned.dest_name, receipt.dest_name);
+        prop_assert_eq!(&cloned.source_name, &receipt.source_name);
+        prop_assert_eq!(&cloned.dest_name, &receipt.dest_name);
         prop_assert_eq!(cloned.dest, receipt.dest);
         prop_assert_eq!(cloned.outcome(), receipt.outcome());
         prop_assert_eq!(cloned.pushed_bytes(), receipt.pushed_bytes());

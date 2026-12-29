@@ -150,8 +150,10 @@ proptest! {
         prop_assert_eq!(enc1.len(), 52);
 
         let https_url = format!("https://{host}.example.com/pkarr");
-        let sinks = RelaySinks::new([https_url.as_str(), https_url.as_str()]).unwrap();
+        let sinks = RelaySinks::new([https_url.as_str()]).unwrap();
         prop_assert_eq!(sinks.bases().len(), 1);
+        // A base listed twice is refused, not deduplicated.
+        prop_assert!(RelaySinks::new([https_url.as_str(), https_url.as_str()]).is_err());
 
         let http_url = format!("http://{host}.example.com/pkarr");
         prop_assert!(RelaySinks::new([http_url.as_str()]).is_err());

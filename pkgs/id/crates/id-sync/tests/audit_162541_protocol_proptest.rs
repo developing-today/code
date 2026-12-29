@@ -34,11 +34,6 @@ proptest! {
         prefer_name in any::<bool>(),
         k in 0_u32..=32_u32,
     ) {
-        let tags: Vec<TagInfo> = names
-            .iter()
-            .enumerate()
-            .map(|(i, n)| make_tag(n, (i as u8).wrapping_add(1)))
-            .collect();
 
         let mut f_all = RankedFind::new(&query, prefer_name, None, &[])
             .map_err(|err| TestCaseError::fail(format!("RankedFind(None) failed: {err}")))?;
@@ -162,12 +157,14 @@ proptest! {
             RankedFind::new("", true, Some(FindWindow::Last(u32::MAX)), &[])
                 .map_err(|err| TestCaseError::fail(format!("Last(MAX) failed: {err}")))?;
         for i in 0..count {
-            let tag = make_tag(&format!("item-{i:02}"), (i as u8).wrapping_add(1));
+            // TagInfo is not Clone; rebuild the identical tag per finder.
+            let seed = (i as u8).wrapping_add(1);
+            let name = format!("item-{i:02}");
             f_first
-                .push(tag.clone())
+                .push(make_tag(&name, seed))
                 .map_err(|err| TestCaseError::fail(format!("push first failed: {err}")))?;
             f_last
-                .push(tag)
+                .push(make_tag(&name, seed))
                 .map_err(|err| TestCaseError::fail(format!("push last failed: {err}")))?;
         }
         let (t1, r1) = f_first.finish();

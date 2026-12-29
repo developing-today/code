@@ -236,7 +236,7 @@ proptest! {
         prop_assert_eq!(row.attribution[2].0, reg_c);
         prop_assert_eq!(row.attribution[3].0, reg_d);
         prop_assert!(matches!(row.attribution[2].1, Standing::Delisted { .. }), "expected Standing::Delisted");
-        prop_assert_eq!(row.attribution[3].1, Standing::Silent);
+        prop_assert_eq!(&row.attribution[3].1, &Standing::Silent);
     }
 
     #[test]
