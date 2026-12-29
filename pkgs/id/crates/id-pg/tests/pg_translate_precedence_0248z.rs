@@ -52,7 +52,7 @@ fn refusal_precedence_ladder_is_deterministic() -> Result<(), Box<dyn std::error
         filter: Some(FilterExpr::Or(vec![FilterExpr::Leaf(FilterLeaf {
             column: "score".to_owned(),
             op: FilterOp::Like,
-            value: Value::String("%a%".to_owned()),
+            value: Value::Text("%a%".to_owned()),
         })])),
         order: Vec::new(),
         pagination: Pagination::Offset { offset: 10 },
@@ -85,7 +85,7 @@ fn refusal_precedence_ladder_is_deterministic() -> Result<(), Box<dyn std::error
     q.filter = Some(FilterExpr::Leaf(FilterLeaf {
         column: "score".to_owned(),
         op: FilterOp::Like,
-        value: Value::String("%a%".to_owned()),
+        value: Value::Text("%a%".to_owned()),
     }));
     assert_eq!(translator.translate(&q), Err(Refusal::shape(Feature::JoinUnsupported)));
 
@@ -98,7 +98,7 @@ fn refusal_precedence_ladder_is_deterministic() -> Result<(), Box<dyn std::error
     q.filter = Some(FilterExpr::Leaf(FilterLeaf {
         column: "label".to_owned(),
         op: FilterOp::Like,
-        value: Value::String("%a%".to_owned()),
+        value: Value::Text("%a%".to_owned()),
     }));
     assert_eq!(translator.translate(&q), Err(Refusal::shape(Feature::FieldUnsupported)));
 
@@ -106,7 +106,7 @@ fn refusal_precedence_ladder_is_deterministic() -> Result<(), Box<dyn std::error
     q.filter = Some(FilterExpr::Leaf(FilterLeaf {
         column: "score".to_owned(),
         op: FilterOp::Like,
-        value: Value::String("%a%".to_owned()),
+        value: Value::Text("%a%".to_owned()),
     }));
     assert_eq!(
         translator.translate(&q),

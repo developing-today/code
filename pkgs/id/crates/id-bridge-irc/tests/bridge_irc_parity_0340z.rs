@@ -68,6 +68,6 @@ fn bridge_declaration_constants_channel_folding_and_cap_admission() -> TestResul
 
     let operator = OperatorConfig::from_toml(VALID_OPERATOR_TOML)?;
     assert_eq!(operator.network, "parity-net");
-    assert_eq!(operator.speaks_as, "id-bridge");
+    assert_eq!(operator.speaks_as.as_str(), "id-bridge");
     Ok(())
 }

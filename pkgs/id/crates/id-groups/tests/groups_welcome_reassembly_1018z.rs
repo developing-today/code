@@ -121,18 +121,21 @@ fn out_of_sequence_and_cross_welcome_chunks_are_rejected() -> Result<()> {
 
     // Delivering chunk 1 before chunk 0 fails with OutOfSequence.
     let mut re_oob = Reassembly::default();
-    assert_eq!(
+    assert!(matches!(
         re_oob.push(&chunks_a[1]),
         Err(WelcomeError::OutOfSequence {
             expected: 0,
             got: 1,
         })
-    );
+    ));
 
     // Mixing chunk 1 from a different welcome fails with OtherWelcome.
     let mut re_mix = Reassembly::default();
     assert!(re_mix.push(&chunks_a[0])?.is_none());
-    assert_eq!(re_mix.push(&chunks_b[1]), Err(WelcomeError::OtherWelcome));
+    assert!(matches!(
+        re_mix.push(&chunks_b[1]),
+        Err(WelcomeError::OtherWelcome)
+    ));
     Ok(())
 }
 

@@ -104,6 +104,6 @@ fn max_hops_above_hard_limit_is_rejected_on_validate() -> Result<(), Box<dyn Err
     );
     let parsed = ConfigDocument::parse(&over_limit)?;
     let err = parsed.validate();
-    assert!(matches!(err, Err(ConfigError::CeilingExceeded { .. })));
+    assert!(matches!(err, Err(ConfigError::OutOfRange { .. })));
     Ok(())
 }

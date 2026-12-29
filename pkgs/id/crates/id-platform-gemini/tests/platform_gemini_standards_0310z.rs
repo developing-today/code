@@ -44,7 +44,7 @@ fn gemini_wire_framing_sanitizes_crlf_and_preserves_utf8_boundaries() {
     assert!(std::str::from_utf8(&bytes).is_ok());
 
     // Redirect (3x) and error (5x) statuses omit bodies cleanly.
-    for status in [30_u8, 31, 40, 51, 59] {
+    for status in [30_u16, 31, 40, 51, 59] {
         let resp = GeminiResponse {
             status,
             meta: "status-meta".to_owned(),
