@@ -125,7 +125,7 @@ fn evaluate_short_circuits_and_traces_deciding_atom() {
         roles,
         tags,
         members: BTreeSet::new(),
-        scopes: Some(WorldScopes::JOIN | WorldScopes::CHAT),
+        scopes: Some(WorldScopes::JOIN.union(WorldScopes::CHAT)),
     };
 
     // Member role passes, but not(tag("muted")) fails and is reported as deciding atom.

@@ -48,7 +48,7 @@ fn tag_expr(name: &str) -> LockExpr {
 fn decision_deciding_tracks_short_circuit_and_empty_combinators() {
     let mut facts = AdmissionFacts {
         agent: AGENT_A,
-        scopes: Some(WorldScopes::JOIN | WorldScopes::CHAT),
+        scopes: Some(WorldScopes::JOIN.union(WorldScopes::CHAT)),
         ..AdmissionFacts::default()
     };
     facts.roles.insert("member".to_owned());
