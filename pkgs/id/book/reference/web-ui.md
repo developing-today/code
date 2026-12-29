@@ -158,6 +158,43 @@ Two additional sub-routers are merged into `create_router_inner` (`routes.rs`):
    - `GET /api/registry/counters`
 2. **Default `id` Layout View and unified multi-platform APIs (`default_home::default_home_routes()`):** 206 route registrations in total — 43 under `crates/id-web/src/default_home/` (`stream_ui`, `graph`, `surface`, `compute`, `protocols`) plus 163 under `crates/id-web/src/default_home_routes/` (`apps_*`, `caps_preflight`, `hosting_console`, `hosting_pool`, `layout_caps`, `persistence_backup`, `viewers_*`) — covering `GET /default-home`, the global stream, persistent host `SessionPool`, compatibility gateways (`/native`, `/embed`, `/compat/{gopher,gemini}`), capability preflight, backup/restore, and multi-app viewer/protocol helper endpoints.
 
+### Default home and activity stream routes
+
+The `stream_ui` sub-router (`crates/id-web/src/default_home/stream_ui.rs`) exposes 9 route paths (11 method bindings) for the Default `id` Layout View, quote-of-the-day, global activity stream, home sidebar, and recommendation graph:
+
+| Method | Path                         | Purpose                                                                                             |
+| ------ | ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| GET    | `/default-home`              | Render the Default `id` Layout View shell (same handler as non-partial `GET /`).                    |
+| GET    | `/api/qotd`                  | Fetch the current quote-of-the-day payload.                                                         |
+| POST   | `/api/qotd`                  | Update or submit a quote-of-the-day entry.                                                          |
+| GET    | `/api/stream`                | List global activity stream entries.                                                                |
+| POST   | `/api/stream`                | Append a post to the global activity stream (`v2` JSON endpoint).                                   |
+| POST   | `/api/stream/post`           | Submit a global activity stream post (used by the HTML compose form).                               |
+| POST   | `/api/stream/reply`          | Post a reply attached to an existing global activity stream entry.                                  |
+| GET    | `/ws/stream`                 | Upgrade to the live global activity stream WebSocket (specified in [WebSocket protocols](websockets.md)). |
+| GET    | `/api/home/sidebar`          | Fetch sidebar state and summary panels for the Default `id` Layout View.                            |
+| GET    | `/api/recommendations`       | Fetch ranked recommendation items for the home view.                                                |
+| POST   | `/api/recommendations/edges` | Record or update recommendation graph edges.                                                        |
+
+### Hosting console and LAN/pool/custody routes
+
+The `hosting_console` (`crates/id-web/src/default_home_routes/hosting_console.rs`) and `hosting_pool` (`crates/id-web/src/default_home_routes/hosting_pool/mod.rs`) sub-routers expose 12 route paths (12 method bindings) for the semantic HTML5 control panel and ACID-persisted LAN hosting, instance pool scaling, custody sync, and multi-node session APIs:
+
+| Method | Path                               | Purpose                                                                                         |
+| ------ | ---------------------------------- | ----------------------------------------------------------------------------------------------- |
+| GET    | `/hosting-console`                 | Semantic HTML5 control panel for LAN hosting, pool scaling, custody sync, and persistence/backup. |
+| GET    | `/api/hosting/lan/games`           | List registered LAN games and their live player/session counts.                                 |
+| POST   | `/api/hosting/lan/host`            | Register or update a hosted LAN game descriptor.                                                |
+| POST   | `/api/hosting/lan/telemetry`       | Ingest LAN game host telemetry updates.                                                         |
+| GET    | `/api/hosting/pool/instances`      | List managed instance-pool entries and status.                                                  |
+| POST   | `/api/hosting/pool/route`          | Route a player or session request to a pool instance.                                           |
+| POST   | `/api/hosting/pool/scale`          | Apply a manual or policy-driven instance pool scaling adjustment.                               |
+| POST   | `/api/hosting/pool/load`           | Report instance load and active-player metrics to the pool orchestrator.                        |
+| GET    | `/api/hosting/sync/custody`        | Inspect local-first ↔ central hosted graph custody sync state.                                  |
+| POST   | `/api/hosting/sync/trigger`        | Trigger or acknowledge a hosted graph custody sync transition.                                  |
+| POST   | `/api/hosting/multi-node/attest`   | Submit a cross-host Ed25519 host attestation for multi-node trust.                              |
+| GET    | `/api/hosting/multi-node/sessions` | List active cross-host multi-node sessions.                                                     |
+
 ### Instance persistence and `IDBUNDLE/2` backup routes
 
 The `persistence_backup` sub-router (`crates/id-web/src/default_home_routes/persistence_backup/`) exposes 16 route paths (17 method bindings) backed by ACID-persisted `NS_PERSISTENCE_BACKUP` state in `DefaultHomeStore` (in-memory only under `--ephemeral`):
@@ -202,12 +239,14 @@ This surface is merged into the main router whenever the running executable can 
 
 ## WebSocket routes
 
-| Path                  | Protocol                                                |
-| --------------------- | ------------------------------------------------------- |
-| `/ws/collab/{doc_id}` | Collaborative editing, binary MessagePack.              |
-| `/ws/tags`            | Tag-change broadcast, JSON text, server to client only. |
+| Path                  | Protocol                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------- |
+| `/ws/collab/{doc_id}` | Collaborative editing, binary MessagePack.                                                     |
+| `/ws/tags`            | Tag-change broadcast, JSON text, server to client only.                                        |
+| `/ws/world`           | World bridge session frames (default socket path; overridable via `[interfaces.web].socket`).  |
+| `/ws/stream`          | Global activity stream live broadcast and post submission, JSON text.                          |
 
-Both protocols are specified in full in [WebSocket protocols](websockets.md).
+All four `/ws/*` protocols are specified in full in [WebSocket protocols](websockets.md). Per-session app sockets are additionally served at `GET /v1/sessions/{id}/socket` (see the Runs, sessions and app presentation table above).
 
 ## The program-only router
 

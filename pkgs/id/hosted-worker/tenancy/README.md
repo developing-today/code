@@ -75,3 +75,8 @@ are documented in the baseline's header: the active-binding rule is
 a partial unique index (not the sketch's table-level UNIQUE, which
 would break the rebind chain), and the vocabularies the record names
 as closed carry CHECK constraints.
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

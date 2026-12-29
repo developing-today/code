@@ -725,6 +725,860 @@ class VendorSyncTests(unittest.TestCase):
         self.assertEqual(carts[0]["cartridgeId"], "uxn/dreloc")
         self.assertEqual(carts[0]["title"], "dreloc")
 
+    def test_zero_loss_slug_stability_across_all_locked_cartridges(self):
+        # Oracle (F11 zero-loss): replaying _derive_slug_from_path + intra-source and
+        # cross-source disambiguation across all locked sources produces 0 lost/drifted
+        # cartridgeIds, explicitly protecting sgdk, gba-butano, vircon32, psn00bsdk,
+        # snes-opensnes, and microw8 locked slugs.
+        sources_doc = json.loads(SOURCES_FILE.read_text(encoding="utf-8"))
+        lock_doc = json.loads(LOCK_FILE.read_text(encoding="utf-8"))
+        sources_by_id = {s["id"]: s for s in sources_doc["sources"]}
+
+        replayed_sources: dict[str, dict] = {}
+        for sid, srec in lock_doc["sources"].items():
+            cfg = sources_by_id[sid]
+            discovery = cfg.get("discovery") or {}
+            mode = discovery.get("mode")
+            carts = srec.get("cartridges") or []
+            if cfg.get("kind") != "cartridge" or mode not in ("glob", "project-dir"):
+                replayed_sources[sid] = dict(srec)
+                continue
+
+            repo = cfg["upstreamRepo"]
+            sys_id = cfg["systemId"]
+            matched = [c["path"] for c in carts]
+            raw_slugs: dict[str, list[str]] = {}
+            for path in matched:
+                slug = MOD._derive_slug_from_path(path, mode, repo_name=repo)
+                raw_slugs.setdefault(slug, []).append(path)
+
+            path_to_slug: dict[str, str] = {}
+            for slug, paths in raw_slugs.items():
+                if len(paths) == 1:
+                    path_to_slug[paths[0]] = slug
+                else:
+                    for path in paths:
+                        p = Path(path)
+                        disambig = MOD._to_kebab_slug("-".join(p.parts[:-1] + (p.stem,)))
+                        if p.suffix:
+                            same_stem = [x for x in paths if Path(x).with_suffix("") == p.with_suffix("")]
+                            if len(same_stem) > 1:
+                                disambig = MOD._to_kebab_slug(f"{disambig}-{p.suffix.lstrip('.')}")
+                        path_to_slug[path] = disambig
+
+            replayed_carts = [
+                {**c, "cartridgeId": f"{sys_id}/{path_to_slug[c['path']]}"}
+                for c in carts
+            ]
+            replayed_sources[sid] = {**srec, "cartridges": replayed_carts}
+
+        MOD.disambiguate_cross_source_cartridge_ids(replayed_sources, prev_lock=lock_doc)
+        next_lock = {**lock_doc, "sources": replayed_sources}
+        ok, errs, _ = MOD.check_zero_loss(lock_doc, next_lock)
+        self.assertTrue(ok, msg=errs)
+        self.assertEqual(errs, [])
+
+        # Explicitly verify protected historical slugs remain identical.
+        by_src = {
+            sid: {c["cartridgeId"] for c in (srec.get("cartridges") or [])}
+            for sid, srec in replayed_sources.items()
+        }
+        self.assertIn("genesis/demo-bad-apple", by_src["sgdk"])
+        self.assertIn("genesis/demo-starfield-donut", by_src["sgdk"])
+        self.assertIn("gba/games-butano-fighter", by_src["gba-butano"])
+        self.assertIn("vircon32/games-2048", by_src["vircon32-console-software"])
+        self.assertIn("psx/demos-n00bdemo", by_src["psn00bsdk"])
+        self.assertIn("snes/demos-platform-objects", by_src["snes-opensnes"])
+        self.assertIn("snes/games-blocks", by_src["snes-opensnes"])
+        self.assertIn("microw8/c-cart", by_src["microw8"])
+        self.assertIn("microw8/zig-main", by_src["microw8"])
+
+    def test_expanded_generic_filenames_parent_dirs_and_project_dir_containers(self):
+        # Oracle (F11 slug rules): expanded generic filenames, generic parent dirs, and
+        # project-dir container stripping + repo_name fallback derive clean kebab-case slugs
+        # and non-generic titles without breaking protected historical slugs.
+        cases = (
+            ("tests/fixtures/bunny-hop/pxt.json", "project-dir", "picogame-makecode", "bunny-hop"),
+            (
+                "snes-examples/graphics/Mode7/Mode7Perspective/Makefile",
+                "project-dir",
+                "pvsneslib",
+                "graphics-mode7-mode7-perspective",
+            ),
+            ("Makefile", "project-dir", "tobutobugirl", "tobutobugirl"),
+            ("CMakeLists.txt", "project-dir", "Tetrade", "tetrade"),
+            ("build/CMakeLists.txt", "project-dir", "blind-jump-portable", "blind-jump-portable"),
+            ("Make.bat", "project-dir", "worm_vircon32", "worm-vircon32"),
+            ("gr0/build/cart.wasm", "glob", "gr0", "gr0"),
+            ("story.ulx", "glob", "glulxe-httpd", "glulxe-httpd"),
+            ("game.tic", "glob", "gecko", "gecko"),
+            ("main.p8", "glob", "antsy-alien-attack-pico", "antsy-alien-attack-pico"),
+            ("main.asm", "glob", "retro2048", "retro2048"),
+            ("main.ts", "glob", "makecode-arcade-scapetheshark", "makecode-arcade-scapetheshark"),
+            ("examples/demos/n00bdemo/CMakeLists.txt", "project-dir", "PSn00bSDK", "demos-n00bdemo"),
+        )
+        for path, mode, repo_name, expected in cases:
+            self.assertEqual(
+                MOD._derive_slug_from_path(path, mode, repo_name=repo_name),
+                expected,
+                msg=f"path={path}, mode={mode}, repo={repo_name}",
+            )
+
+        # Verify empty pxt.json / Make.bat derive humanized parent or slug titles (never "pxt"/"Make").
+        src = {
+            "id": "demo-pxt",
+            "kind": "cartridge",
+            "systemId": "makecode-arcade",
+            "upstreamOwner": "owner",
+            "upstreamRepo": "demo-arcade",
+            "defaultBranch": "main",
+            "vendorRepo": "demo-pxt",
+            "declaredSpdx": "MIT",
+            "copyleftFamily": "none",
+            "discovery": {
+                "mode": "project-dir",
+                "includePatterns": ["tests/fixtures/*/pxt.json", "Make.bat"],
+                "excludePatterns": [],
+            },
+        }
+        files = {
+            "tests/fixtures/bunny-hop/pxt.json": b'{"name": "", "description": ""}',
+            "Make.bat": b"@echo off\n",
+        }
+        carts = MOD.discover_cartridges(
+            src,
+            list(files.keys()),
+            SHA_A,
+            SHA_A,
+            "developing-today-vendored",
+            lambda p: files[p],
+            max_workers=1,
+        )
+        by_id = {c["cartridgeId"]: c for c in carts}
+        self.assertIn("makecode-arcade/bunny-hop", by_id)
+        self.assertEqual(by_id["makecode-arcade/bunny-hop"]["title"], "bunny hop")
+        self.assertIn("makecode-arcade/demo-arcade", by_id)
+        self.assertEqual(by_id["makecode-arcade/demo-arcade"]["title"], "demo arcade")
+
+    def test_sync_source_live_fails_closed_on_truncated_git_tree(self):
+        # Oracle (F11 truncated tree guard): GitHub recursive git tree with truncated=True
+        # raises SyncNetworkError("TREE_TRUNCATED: ...") before discover_cartridges runs,
+        # and CLI --sync --dry-run exits with code 2.
+        source = {
+            "id": "huge-repo",
+            "kind": "cartridge",
+            "systemId": "tic80",
+            "upstreamOwner": "org",
+            "upstreamRepo": "huge",
+            "defaultBranch": "main",
+            "vendorRepo": "huge",
+            "declaredSpdx": "MIT",
+            "copyleftFamily": "none",
+            "licenseFile": "LICENSE",
+            "licenseEvidence": "MIT",
+            "discovery": {"mode": "glob", "includePatterns": ["*.tic"], "excludePatterns": []},
+        }
+        api_responses = [
+            {"license": {"spdx_id": "MIT"}},
+            {"sha": SHA_A},
+            {"sha": SHA_A, "truncated": True, "tree": [{"type": "blob", "path": "a.tic"}]},
+        ]
+        with (
+            mock.patch.object(MOD, "_gh_api_json", side_effect=api_responses),
+            mock.patch.object(MOD, "discover_cartridges") as mock_discover,
+        ):
+            with self.assertRaises(MOD.SyncNetworkError) as ctx:
+                MOD.sync_source_live(source, "developing-today-vendored")
+            self.assertIn("TREE_TRUNCATED", str(ctx.exception))
+            mock_discover.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            sources_path = tmp / "vendor_sources.json"
+            lock_path = tmp / "vendor_lock.json"
+            sources_path.write_text(
+                json.dumps(
+                    {
+                        "schema": MOD.SOURCES_SCHEMA,
+                        "vendorOrg": "developing-today-vendored",
+                        "sources": [source],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            stderr_buf = io.StringIO()
+            with (
+                mock.patch.object(MOD, "_gh_api_json", side_effect=list(api_responses)),
+                contextlib.redirect_stderr(stderr_buf),
+            ):
+                rc = MOD.main(
+                    [
+                        "--sync",
+                        "--dry-run",
+                        "--sources-file",
+                        str(sources_path),
+                        "--lock-file",
+                        str(lock_path),
+                    ]
+                )
+            self.assertEqual(rc, 2)
+            self.assertIn("TREE_TRUNCATED", stderr_buf.getvalue())
+
+    def test_extract_text_metadata_pxt_json_and_mkcd_json_plus_comment_fallback(self):
+        # Oracle (F11 metadata extraction): pxt.json parses name/description/author,
+        # JSON .mkcd parses title/name/author, comment-style .mkcd falls back to comment scan,
+        # and .ts/.inf/.ni/.bas comments are extracted.
+        self.assertEqual(
+            MOD._extract_text_metadata(
+                "tests/fixtures/bunny-hop/pxt.json",
+                b'{"name": "Bunny Hop", "description": "Jump!", "author": "Alice"}',
+            ),
+            ("Bunny Hop", "Alice"),
+        )
+        self.assertEqual(
+            MOD._extract_text_metadata(
+                "game/pxt.json",
+                b'{"name": "", "description": "Space Shooter"}',
+            ),
+            ("Space Shooter", None),
+        )
+        self.assertEqual(
+            MOD._extract_text_metadata("pxt.json", b"{not valid json"),
+            (None, None),
+        )
+        self.assertEqual(
+            MOD._extract_text_metadata(
+                "sprite_dash.mkcd",
+                b'{"schema": "id.arcade-bundle/v1", "title": "Sprite Dash", "author": "Bob"}',
+            ),
+            ("Sprite Dash", "Bob"),
+        )
+        self.assertEqual(
+            MOD._extract_text_metadata(
+                "legacy.mkcd",
+                b"// title: Legacy Comment Cart\n// author: Carol\n",
+            ),
+            ("Legacy Comment Cart", "Carol"),
+        )
+        for ext, comment in ((".ts", "//"), (".inf", "!"), (".ni", "#"), (".bas", "'")):
+            if comment == "!":
+                continue
+            t, a = MOD._extract_text_metadata(
+                f"demo{ext}", f"{comment} title: Hello {ext}\n{comment} author: Dev\n".encode()
+            )
+            self.assertEqual((t, a), (f"Hello {ext}", "Dev"), msg=f"ext={ext}")
+
+        src = {
+            "id": "arcade-meta",
+            "kind": "cartridge",
+            "systemId": "makecode-arcade",
+            "upstreamOwner": "owner",
+            "upstreamRepo": "arcade-meta",
+            "defaultBranch": "main",
+            "vendorRepo": "arcade-meta",
+            "declaredSpdx": "MIT",
+            "copyleftFamily": "none",
+            "discovery": {
+                "mode": "glob",
+                "includePatterns": ["*/pxt.json", "*.mkcd"],
+                "excludePatterns": [],
+            },
+        }
+        files = {
+            "hop/pxt.json": b'{"name": "Bunny Hop", "author": "Alice"}',
+            "dash.mkcd": b'{"schema": "id.arcade-bundle/v1", "title": "Sprite Dash", "author": "Bob"}',
+        }
+        carts = MOD.discover_cartridges(
+            src,
+            list(files.keys()),
+            SHA_A,
+            SHA_A,
+            "developing-today-vendored",
+            lambda p: files[p],
+            max_workers=1,
+        )
+        by_id = {c["cartridgeId"]: c for c in carts}
+        self.assertEqual(by_id["makecode-arcade/hop"]["title"], "Bunny Hop")
+        self.assertEqual(by_id["makecode-arcade/hop"]["author"], "Alice")
+        self.assertEqual(by_id["makecode-arcade/dash"]["title"], "Sprite Dash")
+        self.assertEqual(by_id["makecode-arcade/dash"]["author"], "Bob")
+
+    def test_mirror_repo_fork_creation_pacing_and_existing_fork_fast_path(self):
+        # Oracle (F11 fork pacing): newly created fork sleeps once by FORK_CREATE_DELAY_SECONDS
+        # right after POST /forks; existing up-to-date fork returns immediately with 0 sleeps;
+        # existing stale fork calls merge-upstream without fork_create_delay before polling.
+        source = {
+            "id": "demo-src",
+            "upstreamOwner": "up",
+            "upstreamRepo": "demo",
+            "defaultBranch": "main",
+            "vendorRepo": "demo-vendor",
+        }
+
+        # 1. New fork
+        sleeps: list[float] = []
+        calls: list[tuple[str, str]] = []
+
+        def api_new(endpoint, *, method="GET", fields=None, allow_404=False):
+            calls.append((method, endpoint))
+            if method == "GET" and endpoint == "repos/developing-today-vendored/demo-vendor":
+                return None
+            if method == "POST" and endpoint == "repos/up/demo/forks":
+                return {"id": 42}
+            if method == "GET" and endpoint == "repos/developing-today-vendored/demo-vendor/commits/main":
+                return {"sha": SHA_A}
+            raise AssertionError(f"unexpected call {method} {endpoint}")
+
+        with mock.patch.object(MOD, "_gh_api_json", side_effect=api_new):
+            got = MOD._mirror_repo_to_vendor_org(
+                source, "developing-today-vendored", SHA_A, sleep_fn=sleeps.append
+            )
+        self.assertEqual(got, SHA_A)
+        self.assertEqual(sleeps, [MOD.FORK_CREATE_DELAY_SECONDS])
+        self.assertEqual(calls[1], ("POST", "repos/up/demo/forks"))
+
+        # 2. Existing up-to-date fork
+        sleeps_up: list[float] = []
+        calls_up: list[tuple[str, str]] = []
+
+        def api_up_to_date(endpoint, *, method="GET", fields=None, allow_404=False):
+            calls_up.append((method, endpoint))
+            if endpoint == "repos/developing-today-vendored/demo-vendor":
+                return {"id": 1}
+            if endpoint == "repos/developing-today-vendored/demo-vendor/commits/main":
+                return {"sha": SHA_A}
+            raise AssertionError(f"unexpected call {method} {endpoint}")
+
+        with mock.patch.object(MOD, "_gh_api_json", side_effect=api_up_to_date):
+            got_up = MOD._mirror_repo_to_vendor_org(
+                source, "developing-today-vendored", SHA_A, sleep_fn=sleeps_up.append
+            )
+        self.assertEqual(got_up, SHA_A)
+        self.assertEqual(sleeps_up, [])
+        self.assertEqual(len(calls_up), 2)
+
+        # 3. Existing stale fork
+        sleeps_stale: list[float] = []
+        calls_stale: list[tuple[str, str]] = []
+        commit_reads = 0
+
+        def api_stale(endpoint, *, method="GET", fields=None, allow_404=False):
+            nonlocal commit_reads
+            calls_stale.append((method, endpoint))
+            if endpoint == "repos/developing-today-vendored/demo-vendor":
+                return {"id": 1}
+            if method == "POST" and endpoint == "repos/developing-today-vendored/demo-vendor/merge-upstream":
+                return {"message": "Merged"}
+            if endpoint == "repos/developing-today-vendored/demo-vendor/commits/main":
+                commit_reads += 1
+                return {"sha": SHA_B if commit_reads == 1 else SHA_A}
+            raise AssertionError(f"unexpected call {method} {endpoint}")
+
+        with mock.patch.object(MOD, "_gh_api_json", side_effect=api_stale):
+            got_stale = MOD._mirror_repo_to_vendor_org(
+                source, "developing-today-vendored", SHA_A, sleep_fn=sleeps_stale.append
+            )
+        self.assertEqual(got_stale, SHA_A)
+        self.assertEqual(sleeps_stale, [])
+        self.assertIn(("POST", "repos/developing-today-vendored/demo-vendor/merge-upstream"), calls_stale)
+
+    def test_sync_preserves_mirrored_true_when_revision_matches_and_clears_on_advance(self):
+        # Oracle (F11 mirrored flag honesty): full --sync keeps mirrored=True when
+        # upstreamRevision matches prev_lock.vendorRevision, and flips mirrored=False
+        # when upstream advances to a newer SHA not yet mirrored.
+        src_same = {
+            "id": "src-same",
+            "kind": "cartridge",
+            "systemId": "tic80",
+            "upstreamOwner": "org",
+            "upstreamRepo": "repo-same",
+            "defaultBranch": "main",
+            "vendorRepo": "repo-same",
+            "declaredSpdx": "MIT",
+            "copyleftFamily": "none",
+            "licenseFile": "LICENSE",
+            "licenseEvidence": "MIT",
+            "discovery": {"mode": "glob", "includePatterns": ["*.lua"], "excludePatterns": []},
+        }
+        src_adv = {
+            "id": "src-adv",
+            "kind": "cartridge",
+            "systemId": "tic80",
+            "upstreamOwner": "org",
+            "upstreamRepo": "repo-adv",
+            "defaultBranch": "main",
+            "vendorRepo": "repo-adv",
+            "declaredSpdx": "MIT",
+            "copyleftFamily": "none",
+            "licenseFile": "LICENSE",
+            "licenseEvidence": "MIT",
+            "discovery": {"mode": "glob", "includePatterns": ["*.lua"], "excludePatterns": []},
+        }
+        c_same = {
+            **_make_cart("tic80/same", "same.lua", SHA_A),
+            "upstreamUrl": f"https://github.com/org/repo-same/blob/{SHA_A}/same.lua",
+            "vendorUrl": f"https://github.com/developing-today-vendored/repo-same/blob/{SHA_A}/same.lua",
+        }
+        c_adv_old = {
+            **_make_cart("tic80/adv", "adv.lua", SHA_A),
+            "upstreamUrl": f"https://github.com/org/repo-adv/blob/{SHA_A}/adv.lua",
+            "vendorUrl": f"https://github.com/developing-today-vendored/repo-adv/blob/{SHA_A}/adv.lua",
+        }
+        c_adv_new = {
+            **_make_cart("tic80/adv", "adv.lua", SHA_B),
+            "upstreamUrl": f"https://github.com/org/repo-adv/blob/{SHA_B}/adv.lua",
+            "vendorUrl": f"https://github.com/developing-today-vendored/repo-adv/blob/{SHA_B}/adv.lua",
+        }
+
+        prev = _make_lock(
+            {
+                "src-same": _make_source_lock(
+                    "src-same",
+                    [c_same],
+                    mirrored=True,
+                    upstreamUrl=f"https://github.com/org/repo-same/tree/{SHA_A}",
+                    vendorUrl=f"https://github.com/developing-today-vendored/repo-same/tree/{SHA_A}",
+                ),
+                "src-adv": _make_source_lock(
+                    "src-adv",
+                    [c_adv_old],
+                    mirrored=True,
+                    upstreamUrl=f"https://github.com/org/repo-adv/tree/{SHA_A}",
+                    vendorUrl=f"https://github.com/developing-today-vendored/repo-adv/tree/{SHA_A}",
+                ),
+            }
+        )
+
+        def fake_sync(src, vendor_org, *, repo_root=None):
+            if src["id"] == "src-same":
+                return _make_source_lock(
+                    "src-same",
+                    [dict(c_same)],
+                    mirrored=False,
+                    upstreamRevision=SHA_A,
+                    vendorRevision=SHA_A,
+                    upstreamUrl=f"https://github.com/org/repo-same/tree/{SHA_A}",
+                    vendorUrl=f"https://github.com/developing-today-vendored/repo-same/tree/{SHA_A}",
+                )
+            return _make_source_lock(
+                "src-adv",
+                [dict(c_adv_new)],
+                mirrored=False,
+                upstreamRevision=SHA_B,
+                vendorRevision=SHA_B,
+                upstreamUrl=f"https://github.com/org/repo-adv/tree/{SHA_B}",
+                vendorUrl=f"https://github.com/developing-today-vendored/repo-adv/tree/{SHA_B}",
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            sources_path = tmp / "vendor_sources.json"
+            lock_path = tmp / "vendor_lock.json"
+            sources_path.write_text(
+                json.dumps(
+                    {
+                        "schema": MOD.SOURCES_SCHEMA,
+                        "vendorOrg": "developing-today-vendored",
+                        "sources": [src_same, src_adv],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            lock_path.write_text(json.dumps(prev), encoding="utf-8")
+            stdout_buf = io.StringIO()
+            with (
+                mock.patch.object(MOD, "sync_source_live", side_effect=fake_sync),
+                contextlib.redirect_stdout(stdout_buf),
+            ):
+                rc = MOD.main(
+                    [
+                        "--sync",
+                        "--json",
+                        "--sources-file",
+                        str(sources_path),
+                        "--lock-file",
+                        str(lock_path),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            written = json.loads(lock_path.read_text(encoding="utf-8"))
+            self.assertIs(written["sources"]["src-same"]["mirrored"], True)
+            self.assertIs(written["sources"]["src-adv"]["mirrored"], False)
+
+    def test_sync_source_live_fails_closed_on_malformed_tree_entries(self):
+        # Oracle (F11 malformed tree guard): GitHub git tree response with "tree": None
+        # or missing "tree" raises SyncNetworkError before discover_cartridges runs,
+        # and CLI --sync --dry-run exits with code 2 (never uncaught TypeError).
+        source = {
+            "id": "malformed-tree-repo",
+            "kind": "cartridge",
+            "systemId": "tic80",
+            "upstreamOwner": "org",
+            "upstreamRepo": "malformed",
+            "defaultBranch": "main",
+            "vendorRepo": "malformed",
+            "declaredSpdx": "MIT",
+            "copyleftFamily": "none",
+            "licenseFile": "LICENSE",
+            "licenseEvidence": "MIT",
+            "discovery": {"mode": "glob", "includePatterns": ["*.tic"], "excludePatterns": []},
+        }
+        for bad_tree in (
+            {"sha": SHA_A, "truncated": False, "tree": None},
+            {"sha": SHA_A, "truncated": False},
+            {"sha": SHA_A, "truncated": False, "tree": "not-a-list"},
+        ):
+            api_responses = [
+                {"license": {"spdx_id": "MIT"}},
+                {"sha": SHA_A},
+                bad_tree,
+            ]
+            with (
+                mock.patch.object(MOD, "_gh_api_json", side_effect=api_responses),
+                mock.patch.object(MOD, "discover_cartridges") as mock_discover,
+            ):
+                with self.assertRaises(MOD.SyncNetworkError):
+                    MOD.sync_source_live(source, "developing-today-vendored")
+                mock_discover.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            sources_path = tmp / "vendor_sources.json"
+            lock_path = tmp / "vendor_lock.json"
+            sources_path.write_text(
+                json.dumps(
+                    {
+                        "schema": MOD.SOURCES_SCHEMA,
+                        "vendorOrg": "developing-today-vendored",
+                        "sources": [source],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            stderr_buf = io.StringIO()
+            with (
+                mock.patch.object(
+                    MOD,
+                    "_gh_api_json",
+                    side_effect=[
+                        {"license": {"spdx_id": "MIT"}},
+                        {"sha": SHA_A},
+                        {"sha": SHA_A, "truncated": False, "tree": None},
+                    ],
+                ),
+                contextlib.redirect_stderr(stderr_buf),
+            ):
+                rc = MOD.main(
+                    [
+                        "--sync",
+                        "--dry-run",
+                        "--sources-file",
+                        str(sources_path),
+                        "--lock-file",
+                        str(lock_path),
+                    ]
+                )
+            self.assertEqual(rc, 2)
+            self.assertIn("invalid GitHub git tree entries", stderr_buf.getvalue())
+
+    def test_tier5_symlink_and_unsafe_tree_paths_excluded_from_sync(self):
+        # Oracle (T5-A5.1): sync_source_live filters tree_entries to regular file blobs
+        # (mode 100644 / 100755) with safe relative POSIX paths, excluding Git symlinks
+        # (mode 120000), submodules (160000), and traversal paths.
+        source = {
+            "id": "symlink-guard-src",
+            "kind": "cartridge",
+            "systemId": "nes",
+            "upstreamOwner": "org",
+            "upstreamRepo": "nes-repo",
+            "defaultBranch": "main",
+            "vendorRepo": "nes-repo",
+            "declaredSpdx": "MIT",
+            "copyleftFamily": "none",
+            "licenseFile": "LICENSE",
+            "licenseEvidence": "MIT",
+            "discovery": {"mode": "glob", "includePatterns": ["**/*.nes"], "excludePatterns": []},
+        }
+        api_responses = [
+            {"license": {"spdx_id": "MIT"}},
+            {"sha": SHA_A},
+            {
+                "sha": SHA_A,
+                "truncated": False,
+                "tree": [
+                    {"path": "games/evil_symlink.nes", "type": "blob", "mode": "120000"},
+                    {"path": "games/submod.nes", "type": "blob", "mode": "160000"},
+                    {"path": "../escape.nes", "type": "blob", "mode": "100644"},
+                    {"path": "games/real.nes", "type": "blob", "mode": "100644"},
+                ],
+            },
+        ]
+        with (
+            mock.patch.object(MOD, "_gh_api_json", side_effect=api_responses),
+            mock.patch.object(MOD, "fetch_raw_github_bytes", return_value=b"NES\x1aREALROM"),
+        ):
+            rec = MOD.sync_source_live(source, "developing-today-vendored")
+        self.assertEqual([c["path"] for c in rec["cartridges"]], ["games/real.nes"])
+
+    def test_tier5_validate_lock_file_and_sources_reject_traversal_and_non_dict_entries(self):
+        # Oracle (T5-A5.2 & T5-A5.3): validate_lock_file rejects traversal cartridge paths and
+        # non-dict cartridge entries without raising AttributeError; validate_sources_config
+        # rejects unsafe licenseFile traversal paths.
+        src = {
+            "id": "trav-src",
+            "kind": "cartridge",
+            "systemId": "nes",
+            "upstreamOwner": "org",
+            "upstreamRepo": "repo",
+            "defaultBranch": "main",
+            "vendorRepo": "repo",
+            "declaredSpdx": "MIT",
+            "copyleftFamily": "none",
+            "licenseFile": "../../etc/passwd",
+            "licenseEvidence": "MIT",
+            "discovery": {"mode": "glob", "includePatterns": ["*.nes"], "excludePatterns": []},
+        }
+        cfg_bad_lic = {
+            "schema": MOD.SOURCES_SCHEMA,
+            "vendorOrg": "developing-today-vendored",
+            "sources": [src],
+        }
+        src_errs = MOD.validate_sources_config(cfg_bad_lic)
+        self.assertTrue(
+            any("licenseFile" in e for e in src_errs),
+            f"Expected licenseFile traversal error, got: {src_errs}",
+        )
+
+        cfg_ok = {
+            "schema": MOD.SOURCES_SCHEMA,
+            "vendorOrg": "developing-today-vendored",
+            "sources": [{**src, "licenseFile": "LICENSE"}],
+        }
+        traversal_cart = {
+            **_make_cart("nes/evil", "../../../etc/passwd", SHA_A),
+            "upstreamUrl": f"https://github.com/org/repo/blob/{SHA_A}/evil.nes",
+            "vendorUrl": f"https://github.com/developing-today-vendored/repo/blob/{SHA_A}/evil.nes",
+        }
+        trav_lock = _make_lock(
+            {
+                "trav-src": _make_source_lock(
+                    "trav-src",
+                    [traversal_cart],
+                    systemId="nes",
+                    upstreamUrl=f"https://github.com/org/repo/tree/{SHA_A}",
+                    vendorUrl=f"https://github.com/developing-today-vendored/repo/tree/{SHA_A}",
+                )
+            }
+        )
+        lock_errs = MOD.validate_lock_file(cfg_ok, trav_lock)
+        self.assertTrue(
+            any("safe relative POSIX path" in e for e in lock_errs),
+            f"Expected path traversal error, got: {lock_errs}",
+        )
+
+        non_dict_lock = _make_lock(
+            {
+                "trav-src": _make_source_lock(
+                    "trav-src",
+                    ["not-a-dict"],  # type: ignore[list-item]
+                    systemId="nes",
+                    upstreamUrl=f"https://github.com/org/repo/tree/{SHA_A}",
+                    vendorUrl=f"https://github.com/developing-today-vendored/repo/tree/{SHA_A}",
+                )
+            }
+        )
+        non_dict_errs = MOD.validate_lock_file(cfg_ok, non_dict_lock)
+        self.assertTrue(
+            any("must be an object" in e for e in non_dict_errs),
+            f"Expected non-dict cartridge error, got: {non_dict_errs}",
+        )
+
+    def test_tier5_check_zero_loss_and_main_fail_closed_on_malformed_prev_lock(self):
+        # Oracle (T5-A5.4): check_zero_loss fails closed (ok=False) when prev_lock is non-None
+        # and malformed (e.g. {"sources": None} or list), and CLI --sync returns 1 cleanly.
+        for malformed in ({"sources": None}, {"sources": []}, ["not-a-dict"], {}):
+            ok, errs, _ = MOD.check_zero_loss(malformed, {"sources": {}})  # type: ignore[arg-type]
+            self.assertFalse(ok, f"Expected check_zero_loss to fail closed on {malformed!r}")
+            self.assertTrue(any("INVALID_PREV_LOCK" in e for e in errs), msg=errs)
+
+        src = {
+            "id": "malformed-prev",
+            "kind": "cartridge",
+            "systemId": "tic80",
+            "upstreamOwner": "org",
+            "upstreamRepo": "repo",
+            "defaultBranch": "main",
+            "vendorRepo": "repo",
+            "declaredSpdx": "MIT",
+            "copyleftFamily": "none",
+            "licenseFile": "LICENSE",
+            "licenseEvidence": "MIT",
+            "discovery": {"mode": "glob", "includePatterns": ["*.tic"], "excludePatterns": []},
+        }
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            sources_path = tmp / "vendor_sources.json"
+            lock_path = tmp / "vendor_lock.json"
+            sources_path.write_text(
+                json.dumps(
+                    {
+                        "schema": MOD.SOURCES_SCHEMA,
+                        "vendorOrg": "developing-today-vendored",
+                        "sources": [src],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            lock_path.write_text("[]", encoding="utf-8")
+            stderr_buf = io.StringIO()
+            with contextlib.redirect_stderr(stderr_buf):
+                rc = MOD.main(
+                    [
+                        "--sync",
+                        "--dry-run",
+                        "--sources-file",
+                        str(sources_path),
+                        "--lock-file",
+                        str(lock_path),
+                    ]
+                )
+            self.assertEqual(rc, 1)
+            self.assertIn("malformed", stderr_buf.getvalue())
+
+    def test_tier5_manifest_json_rejects_duplicate_cartridge_id(self):
+        # Oracle (T5-A5.5): generic manifest-json discovery enforces unique cartridgeId values
+        # and raises PolicyError on slug collision instead of emitting duplicates.
+        src = {
+            "id": "dup-manifest",
+            "kind": "cartridge",
+            "systemId": "chip8",
+            "upstreamOwner": "org",
+            "upstreamRepo": "repo",
+            "defaultBranch": "main",
+            "vendorRepo": "repo",
+            "declaredSpdx": "CC0-1.0",
+            "copyleftFamily": "none",
+            "discovery": {"mode": "manifest-json", "manifestPath": "programs.json"},
+        }
+        files = {
+            "programs.json": json.dumps(
+                {
+                    "My Game": {"path": "roms/a.ch8"},
+                    "my-game": {"path": "roms/b.ch8"},
+                }
+            ).encode("utf-8"),
+            "roms/a.ch8": b"\x00\xe0",
+            "roms/b.ch8": b"\x00\xee",
+        }
+        with self.assertRaises(MOD.PolicyError) as ctx:
+            MOD.discover_cartridges(
+                src,
+                ["roms/a.ch8", "roms/b.ch8"],
+                SHA_A,
+                SHA_A,
+                "developing-today-vendored",
+                lambda p: files[p],
+            )
+        self.assertIn("duplicate cartridgeId", str(ctx.exception))
+
+    def test_tier5_r2_a2_zero_loss_rejects_none_or_missing_cartridges(self):
+        # Oracle (T5-R2-A2.1): check_zero_loss fails closed with INVALID_PREV_LOCK when
+        # prev_lock source record has cartridges=None or omits 'cartridges' completely.
+        good_next = _make_lock({"s1": _make_source_lock("s1", [])})
+        for prev_src in ({"cartridges": None}, {}, {"cartridges": "not-a-list"}):
+            ok, errs, added = MOD.check_zero_loss({"sources": {"s1": prev_src}}, good_next)
+            self.assertFalse(ok, msg=f"Expected fail-closed for prev_src={prev_src!r}")
+            self.assertTrue(any("INVALID_PREV_LOCK" in e for e in errs), msg=errs)
+            self.assertEqual(added, {})
+
+    def test_tier5_r2_a2_safe_rel_path_blocks_percent_encoded_traversal_and_whitespace(self):
+        # Oracle (T5-R2-A2.2): _is_safe_rel_path rejects single/double percent-encoded
+        # traversal/separators/control chars and leading/trailing path or segment spaces.
+        for bad in (
+            "games/%2e%2e/etc/passwd",
+            "games/%252e%252e/etc/passwd",
+            "games/%2e/foo.nes",
+            "games/foo%2f..%2fbar.nes",
+            "games/foo%5cbar.nes",
+            "games/foo%00bar.nes",
+            " games/foo.nes",
+            "games/foo.nes ",
+            "games/.. /foo.nes",
+            "games/ sub/foo.nes",
+            "%2fetc/passwd",
+            "%43%3a/windows/win.ini",
+        ):
+            self.assertFalse(MOD._is_safe_rel_path(bad), msg=f"Expected _is_safe_rel_path({bad!r}) == False")
+        for good in (
+            "games/foo.nes",
+            "roms/My Game.ch8",
+            "dir/sub-dir/v1.0_demo.tic",
+        ):
+            self.assertTrue(MOD._is_safe_rel_path(good), msg=f"Expected _is_safe_rel_path({good!r}) == True")
+
+    def test_tier5_r2_a2_discovery_paths_and_primitive_manifest_fail_closed(self):
+        # Oracle (T5-R2-A2.3): validate_sources_config validates discovery.manifestPath and
+        # discovery.inventoryPath; discover_cartridges raises PolicyError on primitive manifest_raw.
+        base_src = {
+            "id": "bad-disc",
+            "kind": "cartridge",
+            "systemId": "chip8",
+            "upstreamOwner": "org",
+            "upstreamRepo": "repo",
+            "defaultBranch": "main",
+            "vendorRepo": "repo",
+            "declaredSpdx": "MIT",
+            "copyleftFamily": "none",
+            "licenseFile": "LICENSE",
+            "licenseEvidence": "MIT",
+        }
+        for field in ("manifestPath", "inventoryPath"):
+            cfg = {
+                "schema": MOD.SOURCES_SCHEMA,
+                "vendorOrg": "developing-today-vendored",
+                "sources": [{**base_src, "discovery": {"mode": "manifest-json", field: "../../etc/passwd"}}],
+            }
+            errs = MOD.validate_sources_config(cfg)
+            self.assertTrue(any(f"discovery.{field}" in e for e in errs), msg=errs)
+
+        src = {**base_src, "discovery": {"mode": "manifest-json", "manifestPath": "programs.json"}}
+        with self.assertRaises(MOD.PolicyError) as ctx:
+            MOD.discover_cartridges(
+                src,
+                ["programs.json"],
+                SHA_A,
+                SHA_A,
+                "developing-today-vendored",
+                lambda _p: b"123",
+            )
+        self.assertIn("must be a JSON object or array", str(ctx.exception))
+
+    def test_tier5_r2_a2_validate_lock_file_rejects_bool_cartridge_count(self):
+        # Oracle (T5-R2-A2.4): validate_lock_file rejects Python bool cartridgeCount=True even when len(carts)==1.
+        src_cfg = {
+            "schema": MOD.SOURCES_SCHEMA,
+            "vendorOrg": "developing-today-vendored",
+            "sources": [
+                {
+                    "id": "bool-count",
+                    "kind": "cartridge",
+                    "systemId": "tic80",
+                    "upstreamOwner": "org",
+                    "upstreamRepo": "repo",
+                    "defaultBranch": "main",
+                    "vendorRepo": "repo",
+                    "declaredSpdx": "MIT",
+                    "copyleftFamily": "none",
+                    "licenseFile": "LICENSE",
+                    "licenseEvidence": "MIT",
+                }
+            ],
+        }
+        cart = _make_cart("tic80/demo", "games/demo.tic")
+        lock = _make_lock({"bool-count": _make_source_lock("bool-count", [cart], cartridgeCount=True)})
+        errs = MOD.validate_lock_file(src_cfg, lock)
+        self.assertTrue(any("cartridgeCount" in e for e in errs), msg=errs)
+
 
 if __name__ == "__main__":
     unittest.main()

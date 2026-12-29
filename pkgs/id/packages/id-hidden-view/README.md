@@ -61,10 +61,24 @@ below 16 bytes), and `HiddenView.reveal_all(commitments, payloads, hash)`
 verifies every seat in order (returning `Err(RevealMismatch)` on a
 count mismatch or any failing seat without partial reveals).
 
+## Testing
+
+Run the external consumer test suite from the repository root with the pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-hidden-view/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[HiddenView]` (`0` inline `expect` assertions in [HiddenView.roc](HiddenView.roc)).
+- [tests/package.roc](tests/package.roc) imports this package via the `hidden` alias and runs [tests/Consumer.roc](tests/Consumer.roc) (`27` `expect` assertions).
+
 ## Scheduled CI coverage
 
 Nightly CI checks [`HiddenView.roc`](HiddenView.roc) (`commit_checked_all :` witness,
 #26103) in [`scripts-test.yml`](../../../../.github/workflows/scripts-test.yml)
 (scheduled daily at `17 7 * * *` UTC plus `workflow_dispatch`, tracked in
 [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
-Local package tests run via `roc test` against [`tests/package.roc`](tests/package.roc) (exposing `Consumer`).
+Package-wide `pkgs/id` validation runs in:
+
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — `id`, daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (`5`–`60` minute per-job timeouts).
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — `id roc game`, daily at `07:17 UTC` (`17 7 * * *`), plus `workflow_dispatch` (`5`–`180` minute per-job timeouts).

@@ -456,6 +456,12 @@ export function validateLiko12CoreWasm(
 }
 
 function compileCoreModule(rawCoreBytes) {
+  if (rawCoreBytes instanceof WebAssembly.Module) {
+    if (WebAssembly.Module.imports(rawCoreBytes).length !== 0) {
+      return { ok: false, code: "imports_forbidden", reason: "LIKO-12 core WASM must have zero imports" };
+    }
+    return { ok: true, mod: rawCoreBytes, digest: null };
+  }
   const valid = validateLiko12CoreWasm(rawCoreBytes);
   if (!valid.ok) return valid;
   const cached = _moduleCache.get(valid.digest);
@@ -615,6 +621,123 @@ function decodeLk12StateToJson(bytes) {
     heap,
     userGlobals,
   };
+}
+
+const FORBIDDEN_VAR_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const EMPTY_FROZEN_VARS = Object.freeze({});
+
+function freezeVariableTree(root) {
+  if (root === null || typeof root !== "object") return root;
+  const stack = [root];
+  const seen = new Set();
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (cur === null || typeof cur !== "object" || seen.has(cur)) continue;
+    seen.add(cur);
+    if (Array.isArray(cur)) {
+      for (let i = 0; i < cur.length; i++) {
+        const el = cur[i];
+        if (el !== null && typeof el === "object" && !seen.has(el)) {
+          stack.push(el);
+        }
+      }
+    } else {
+      const keys = Object.keys(cur);
+      for (let i = 0; i < keys.length; i++) {
+        const v = cur[keys[i]];
+        if (v !== null && typeof v === "object" && !seen.has(v)) {
+          stack.push(v);
+        }
+      }
+    }
+    Object.freeze(cur);
+  }
+  return root;
+}
+
+function extractLk12Variables(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 16 + FB_PIXELS + STORAGE_BYTES + 64) return EMPTY_FROZEN_VARS;
+  if (bytes[0] !== 0x4c || bytes[1] !== 0x4b || bytes[2] !== 0x31 || bytes[3] !== 0x32) return EMPTY_FROZEN_VARS;
+  const audioCount = dv.getUint16(14, true);
+  let pos = 16 + FB_PIXELS + STORAGE_BYTES + 64 + audioCount * 8;
+  if (pos + 24 > bytes.length) return EMPTY_FROZEN_VARS;
+  const readU32 = () => { const v = dv.getUint32(pos, true); pos += 4; return v; };
+  const readStr = () => { const len = readU32(); const s = _utf8Dec.decode(bytes.subarray(pos, pos + len)); pos += len; return s; };
+  const readVal = () => {
+    const tag = bytes[pos++];
+    switch (tag) {
+      case 0: return { t: "nil" };
+      case 1: return { t: "bool", v: bytes[pos++] !== 0 };
+      case 2: { const v = dv.getFloat64(pos, true); pos += 8; return { t: "num", v }; }
+      case 3: return { t: "str", v: readStr() };
+      case 4: return { t: "ref", id: readU32() };
+      case 5: { pos += 1; return { t: "stdlib" }; }
+      case 6: { readU32(); return { t: "fn" }; }
+      default: return { t: "nil" };
+    }
+  };
+  /* funcCount */ readU32();
+  const tblN = readU32();
+  /* envN */ readU32();
+  /* clsN */ readU32();
+  const userGN = readU32();
+  const delGN = readU32();
+
+  const userGlobals = [];
+  for (let i = 0; i < userGN; i++) userGlobals.push([readStr(), readVal()]);
+  for (let i = 0; i < delGN; i++) { const len = readU32(); pos += len; }
+  const heap = [];
+  for (let i = 0; i < tblN; i++) {
+    const ec = readU32();
+    const entries = [];
+    for (let j = 0; j < ec; j++) entries.push([readVal(), readVal()]);
+    heap.push(entries);
+  }
+  const resolveVal = (v, depth, seen) => {
+    if (!v || typeof v !== "object") return undefined;
+    if (v.t === "nil") return null;
+    if (v.t === "bool" || v.t === "str") return v.v;
+    if (v.t === "num") return Number.isFinite(v.v) ? (Object.is(v.v, -0) ? 0 : v.v) : null;
+    if (v.t === "ref") {
+      const idx = v.id;
+      if (depth >= 3 || !Number.isInteger(idx) || idx < 0 || idx >= heap.length || seen.has(idx)) {
+        return undefined;
+      }
+      seen.add(idx);
+      const obj = Object.create(null);
+      for (const [tk, tv] of heap[idx]) {
+        const rk = tk && (tk.t === "str" || tk.t === "num") ? String(tk.v) : null;
+        if (!rk || FORBIDDEN_VAR_KEYS.has(rk)) continue;
+        const rv = resolveVal(tv, depth + 1, seen);
+        if (rv !== undefined) obj[rk] = rv;
+      }
+      seen.delete(idx);
+      return obj;
+    }
+    return undefined;
+  };
+  const out = {};
+  const seen = new Set();
+  for (const [name, val] of userGlobals) {
+    if (typeof name !== "string" || FORBIDDEN_VAR_KEYS.has(name)) continue;
+    const rv = resolveVal(val, 0, seen);
+    if (rv !== undefined) out[name] = rv;
+  }
+  return freezeVariableTree(out);
+}
+
+function lookupVariablePath(vars, path) {
+  if (!vars || typeof path !== "string" || path.length === 0) return undefined;
+  const parts = path.split(".");
+  let cur = vars;
+  for (const seg of parts) {
+    if (!seg || FORBIDDEN_VAR_KEYS.has(seg)) return undefined;
+    if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
+    if (!Object.prototype.hasOwnProperty.call(cur, seg)) return undefined;
+    cur = cur[seg];
+  }
+  return cur;
 }
 
 function validateAndEncodeJsonToLk12(s, funcCount) {
@@ -919,7 +1042,12 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
   if (!descRes.ok) throw new Error(`invalid LIKO-12 descriptor: ${descRes.errors.join("; ")}`);
   const descriptor = descRes.value;
 
-  let coreWasmBytes = secondaryOpts.coreWasmBytes || primaryOpts.coreWasmBytes || null;
+  let coreWasmBytes =
+    secondaryOpts.coreWasmModule ||
+    primaryOpts.coreWasmModule ||
+    secondaryOpts.coreWasmBytes ||
+    primaryOpts.coreWasmBytes ||
+    null;
   let coreMod = null;
   let core = null;
 
@@ -934,11 +1062,14 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
   let abiMs = 0;
   let budgetMisses = 0;
   let lastErrorCode = null;
+  let varCacheGen = 0;
+  let cachedVarsGen = -1;
+  let cachedVars = null;
 
   function ensureCoreModule(overrideBytes) {
     const raw = overrideBytes || coreWasmBytes;
     if (!raw) {
-      return { ok: false, code: "missing_core_wasm", reason: "LIKO-12 adapter requires coreWasmBytes (zero JS VM fallback)" };
+      return { ok: false, code: "missing_core_wasm", reason: "LIKO-12 adapter requires coreWasmBytes or coreWasmModule (zero JS VM fallback)" };
     }
     const res = compileCoreModule(raw);
     if (!res.ok) return res;
@@ -1054,7 +1185,7 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
         return { ok: false, code: "invalid_input", reason: "expected Uint8Array or ArrayBuffer" };
       }
       const copy = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes.slice(0));
-      const res = loadIntoFreshCore(copy, meta.coreWasmBytes || null);
+      const res = loadIntoFreshCore(copy, meta.coreWasmModule || meta.coreWasmBytes || null);
       loadMs = nowMs() - t0;
       if (!res.ok) {
         lastErrorCode = res.code;
@@ -1071,6 +1202,7 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
       abiMs = 0;
       budgetMisses = 0;
       lastErrorCode = null;
+      varCacheGen += 1;
       return { ok: true, sha256: loadedSha256, cartId: loadedCartId };
     },
     runFrame() {
@@ -1079,9 +1211,13 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
         const ex = core.exports;
         return { ok: true, ran: false, paused: true, frameCount: ex.liko12_get_frame_count(), frameDirty: ex.liko12_get_frame_dirty() !== 0 };
       }
+      varCacheGen += 1;
       return runOneFrame();
     },
-    step: runOneFrame,
+    step() {
+      varCacheGen += 1;
+      return runOneFrame();
+    },
     tickTimer() {
       if (!loaded || !core) return { ok: false, frameCount: 0 };
       return { ok: true, paused, frameCount: core.exports.liko12_get_frame_count() };
@@ -1130,6 +1266,7 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
       core = res.core;
       paused = false;
       lastErrorCode = null;
+      varCacheGen += 1;
       return { ok: true, sha256: loadedSha256 };
     },
     eject() {
@@ -1145,6 +1282,8 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
       abiMs = 0;
       budgetMisses = 0;
       lastErrorCode = null;
+      varCacheGen += 1;
+      cachedVars = null;
     },
     snapshot() {
       if (!loaded || !core) return { ok: false, code: "not_loaded", reason: "no active cartridge to snapshot" };
@@ -1219,6 +1358,7 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
       }
       paused = p.paused;
       lastErrorCode = null;
+      varCacheGen += 1;
       return { ok: true };
     },
     getDiagnostics() {
@@ -1258,6 +1398,37 @@ export function createLiko12Adapter(options = {}, extraOpts = undefined) {
       return new Uint8Array(core.memory.buffer, ex.liko12_get_storage_ptr(), ex.liko12_get_storage_len()).slice();
     },
     getAudioEvents: readAudioEventsFromCore,
+    getVariables() {
+      if (!loaded || !core) return EMPTY_FROZEN_VARS;
+      if (cachedVars && cachedVarsGen === varCacheGen) return cachedVars;
+      try {
+        const ex = core.exports;
+        const len = ex.liko12_save_state();
+        if (len === 0) return EMPTY_FROZEN_VARS;
+        const bin = new Uint8Array(core.memory.buffer, ex.liko12_get_state_ptr(), len);
+        cachedVars = extractLk12Variables(bin);
+        cachedVarsGen = varCacheGen;
+        return cachedVars;
+      } catch {
+        return EMPTY_FROZEN_VARS;
+      }
+    },
+    readVariable(path) {
+      if (!loaded || !core) return undefined;
+      if (!cachedVars || cachedVarsGen !== varCacheGen) {
+        try {
+          const ex = core.exports;
+          const len = ex.liko12_save_state();
+          if (len === 0) return undefined;
+          const bin = new Uint8Array(core.memory.buffer, ex.liko12_get_state_ptr(), len);
+          cachedVars = extractLk12Variables(bin);
+          cachedVarsGen = varCacheGen;
+        } catch {
+          return undefined;
+        }
+      }
+      return lookupVariablePath(cachedVars, path);
+    },
     getDebugState() {
       if (!loaded || !core) {
         return {

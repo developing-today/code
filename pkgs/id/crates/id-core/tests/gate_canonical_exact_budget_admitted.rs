@@ -1,4 +1,11 @@
 //! Exact payload budget boundary oracle for `AdmissionGate::admit_canonical` (#10192).
+//!
+//! ABI boundary note (Refs #20792, #20785): Host-side Rust integration test
+//! exercising `id_core::admission_gate::AdmissionGate::admit_canonical`
+//! payload budget boundaries. Exposes no `extern "C"` FFI symbols or Wasm32
+//! guest ABI shims; operates strictly above
+//! `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-world/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

@@ -17,6 +17,7 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
+import { createTelemetryCollector } from "../vm-telemetry.mjs";
 import {
   BUILTIN_SYSTEMS,
   assertDescriptorForSystem,
@@ -72,6 +73,7 @@ export const WASM4_ALLOWED_FUNC_IMPORTS = Object.freeze(
     "tracef",
   ])
 );
+export const WASM4_OPTIONAL_TELEMETRY_IMPORT = "id_telemetry_v1";
 
 export const WASM4_BUTTON = Object.freeze({
   BUTTON_1: 1,
@@ -331,7 +333,10 @@ export function validateWasm4Binary(
 
         if (kind === 0) {
           // Function import
-          if (!WASM4_ALLOWED_FUNC_IMPORTS.has(fieldRes.value)) {
+          if (
+            !WASM4_ALLOWED_FUNC_IMPORTS.has(fieldRes.value) &&
+            fieldRes.value !== WASM4_OPTIONAL_TELEMETRY_IMPORT
+          ) {
             return {
               ok: false,
               code: "disallowed_import",
@@ -852,7 +857,12 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
         sawMemory = true;
         continue;
       }
-      if (imp.kind === "function" && WASM4_ALLOWED_FUNC_IMPORTS.has(imp.name)) continue;
+      if (
+        imp.kind === "function" &&
+        (WASM4_ALLOWED_FUNC_IMPORTS.has(imp.name) || imp.name === WASM4_OPTIONAL_TELEMETRY_IMPORT)
+      ) {
+        continue;
+      }
       lastErrorCode = "disallowed_import";
       return {
         ok: false,
@@ -860,6 +870,12 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
         reason: `disallowed import '${imp.module}.${imp.name}' (${imp.kind})`,
       };
     }
+    const wantsTelemetry = runtimeImports.some(
+      (imp) =>
+        imp.module === "env" &&
+        imp.kind === "function" &&
+        imp.name === WASM4_OPTIONAL_TELEMETRY_IMPORT,
+    );
 
     const exports = WebAssembly.Module.exports(mod);
     const hasStart = exports.some((e) => e.name === "start" && e.kind === "function");
@@ -876,6 +892,7 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
     // Build all next runtime state in local staging so a trapping start()
     // or instantiation failure leaves any previously loaded cartridge intact.
     const nextMemory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
+    const telemetry = createTelemetryCollector();
     const nextState = {
       memory: nextMemory,
       memBytes: new Uint8Array(nextMemory.buffer),
@@ -886,9 +903,21 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
       prevPalette: new Uint32Array(4),
       audioEvents: [],
       traceEntries: [],
+      telemetry,
       frameCount: 0,
     };
     const nextEnv = createRuntimeEnv(nextState);
+    if (wantsTelemetry) {
+      nextEnv.imports.env[WASM4_OPTIONAL_TELEMETRY_IMPORT] = (
+        kindCode,
+        boardId,
+        valueLo,
+        valueHi = 0,
+        aux1 = 0,
+      ) => {
+        telemetry.pushAbiCall(nextState.frameCount, kindCode, boardId, valueLo, valueHi, aux1, 0, 0);
+      };
+    }
     nextEnv.initDefaultRegisters();
 
     try {
@@ -1217,6 +1246,8 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
         activeState ? activeState.audioEvents.map((ev) => Object.freeze({ ...ev })) : []
       ),
     getTraceEntries: () => Object.freeze(activeState ? [...activeState.traceEntries] : []),
+    getTelemetryEvents: () =>
+      activeState && activeState.telemetry ? activeState.telemetry.list() : Object.freeze([]),
     getDiskBuffer: () =>
       activeState ? new Uint8Array(activeState.disk) : new Uint8Array(DISK_BYTES),
     getDebugState() {

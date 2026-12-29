@@ -37,7 +37,7 @@ permissions:
 jobs:
   vendor-sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
       VENDOR_MODE: ${{ github.event_name == 'schedule' && 'mirror-and-sync' || inputs.mode }}

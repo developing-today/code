@@ -25,7 +25,7 @@ const app = `
   const life = new AbortController();
   window.exitReview = () => life.abort();
   const host = {
-    principal: () => config.principal,
+    principal: () => config.principal, mailEvidence: config.mailEvidence,
     topics: config.topics, circleFollows: config.circles,
     reportTargets: config.reportTargets,
     sign: event => window.signEvent(event),
@@ -98,7 +98,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     page.on("pageerror", error => errors.push(error.message));
     const principal = { actor: user.actor, era: user.era, namespace: user.id };
     await page.exposeFunction("hostConfig", () => ({ principal, circles: !!activity,
-      accountTransport: !!kit?.accountRequest,
+      accountTransport: !!kit?.accountRequest, mailEvidence: kit?.mailEvidence === true,
       reportTargets: kit?.reportTargets, deliveryPeers: kit?.deliveryPeers, stageMetrics: kit?.stageMetrics,
       topics: activity?.topics ?? (user === a ? topics : []),
       administration: user === (kit?.operator ?? operator) }));
@@ -145,9 +145,8 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
             origin: headers.origin, "content-type": headers["content-type"],
           },
         });
-        return route.fulfill({ status: result.status, body: await result.text(), headers: {
-          "content-type": result.headers.get("content-type"), "cache-control": result.headers.get("cache-control"),
-        } });
+        return route.fulfill({ status: result.status, body: Buffer.from(await result.arrayBuffer()),
+          headers: Object.fromEntries(result.headers) });
       }
       const response = responses.get(req.url());
       if (!response || route.request().method() !== "GET") {
@@ -732,6 +731,54 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await ready(pm);
     assert.equal(await transfer(pm).count(), 0);
     await Promise.all([pm.close(), id.close()]);
+  });
+
+  await t.test("private email review downloads exact opaque bytes and abandons revoked reads", async t => {
+    // Oracle: one retained notice on both origins. Display only the summary
+    // and release only the exact requested bytes from the authorized handler.
+    const kit = await fixture(t, { accountHost: true, sharedReview: true, mail: true, mailReview: true });
+    const { operator, send } = kit;
+    const reviewer = await kit.login(operator.keys, "https://pm.test");
+    const receipt = { source: "retained-delivery", kind: "dmca-email", ref: proof(82),
+      classification: "private", at: Date.now() - 1000 };
+    assert.ok((await send(operator, "mail-deliver", receipt)).id);
+    const id = await surface(operator, "id", "/account", true, undefined, null, { ...kit, mailEvidence: true });
+    const pm = await surface(reviewer, "pm", "/account", false, undefined, null,
+      { ...kit, operator: reviewer, mailEvidence: true });
+    const downloads = [];
+    id.on("download", file => downloads.push(file));
+    await button(id, "Priority review").tap();
+    await ready(id);
+    assert.deepEqual(await send(operator, "mail-calls"), []);
+    for (const page of [pm, id]) {
+      await button(page, "Open priority review").click();
+      await status(page, "Showing the retained delivery.");
+      await page.getByText("2 bytes · 1 extracted part", { exact: true }).waitFor();
+      const text = await page.getByRole("region", { name: "Review", exact: true }).innerText();
+      for (const hidden of [operator.actor, receipt.ref, "dmca@", "private"]) assert.ok(!text.includes(hidden));
+      assert.equal(await page.locator(".review-detail a, .review-detail img, .review-detail iframe").count(), 0);
+    }
+    await assertFits(id);
+    assert.ok((await send(operator, "mail-calls")).every(row => row.part === "summary"));
+    for (const [title, name, bytes] of [["Download original email", "original-email.bin", [41, 42]],
+      ["Download part 1", "email-part-1.bin", [82]]]) {
+      const [file] = await Promise.all([id.waitForEvent("download"), button(id, title).tap()]);
+      assert.equal(file.suggestedFilename(), name);
+      assert.deepEqual(await readFile(await file.path()), Buffer.from(bytes));
+      await status(id, "Download requested.");
+    }
+    await send(operator, "mail-mode", "active");
+    await button(id, "Download part 1").tap();
+    await status(id, "Could not confirm");
+    assert.equal(downloads.length, 2);
+    assert.equal(await id.getByRole("heading", { name: "Retained email" }).count(), 0);
+    await send(operator, "mail-mode", "normal");
+    await send(operator, "revoke", receipt.ref);
+    const prior = (await send(operator, "mail-calls")).length;
+    await button(pm, "Download original email").click();
+    await status(pm, "Could not confirm");
+    assert.equal((await send(operator, "mail-calls")).length, prior);
+    await Promise.all([id.close(), pm.close()]);
   });
 
   await t.test("priority review shares receipt state, pages independently and rechecks access", async () => {

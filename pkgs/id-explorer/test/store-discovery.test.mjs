@@ -824,4 +824,150 @@ test("oracle: zero inline <style> tags or runtime <style> injection across store
   }
 });
 
+test("oracle (M2 F7/F8): kind=cartridge backed by registered VM is leaderboard-eligible, all non-Pool apps expose selfReportedLookup, and Pool cartridges stay hard-excluded", async () => {
+  const zmCart = discoverApp({
+    id: "zork-mini-cart",
+    name: "Zork Mini",
+    title: "Zork Mini",
+    kind: "cartridge",
+    programKind: "cartridge",
+    systemId: "zmachine",
+    profileId: "zmachine-v3",
+    spdx: "MIT",
+  });
+  assert.equal(zmCart.leaderboardSupport.excluded, false);
+  assert.equal(zmCart.leaderboardSupport.eligible, true);
+  assert.equal(zmCart.leaderboardSupport.reason, null);
+  assert.equal(zmCart.leaderboardSupport.selfReportedLookup, true);
+  assert.equal(zmCart.leaderboardSupport.defaultFilter, "verified_tier");
+  assert.deepEqual(zmCart.leaderboardSupport.verificationTiers, [
+    "verified_replay",
+    "verified_ram_watch",
+    "verified_host_abi",
+    "self_reported",
+  ]);
+  assert.ok(zmCart.leaderboardSupport.boards.includes("main"));
+  assert.ok(zmCart.leaderboardSupport.boards.includes("min-moves"));
+  assert.equal(zmCart.runSupport.hasSnapshotRestore, true);
+  assert.equal(discovery.isReplayCapable(zmCart), true);
 
+  const nesCart = discoverApp({
+    id: "falling-nes-cart",
+    name: "Falling NES",
+    title: "Falling NES",
+    kind: "cartridge",
+    systemId: "nes",
+  });
+  assert.equal(nesCart.leaderboardSupport.eligible, true);
+  assert.equal(nesCart.leaderboardSupport.reason, null);
+  assert.equal(nesCart.leaderboardSupport.selfReportedLookup, true);
+
+  // Unknown cartridge system without watch/replay/ABI stays ineligible for verified boards but still allows opt-in self-reported lookup.
+  const unknownCart = discoverApp({
+    id: "mystery-cart",
+    name: "Mystery Cart",
+    title: "Mystery Cart",
+    kind: "cartridge",
+    systemId: "nonexistent-vm-99",
+  });
+  assert.equal(unknownCart.leaderboardSupport.excluded, false);
+  assert.equal(unknownCart.leaderboardSupport.eligible, false);
+  assert.equal(unknownCart.leaderboardSupport.reason, "unsupported_cartridge_system");
+  assert.equal(unknownCart.leaderboardSupport.selfReportedLookup, true);
+  assert.deepEqual(unknownCart.leaderboardSupport.verificationTiers, ["self_reported"]);
+
+  // Non-scored web-app / utility stays ineligible for verified boards but still exposes selfReportedLookup: true.
+  const utilityApp = discoverApp({
+    id: "scratchpad-tool",
+    name: "Scratchpad",
+    title: "Scratchpad",
+    kind: "app",
+    programKind: "web-app",
+  });
+  assert.equal(utilityApp.leaderboardSupport.excluded, false);
+  assert.equal(utilityApp.leaderboardSupport.eligible, false);
+  assert.equal(utilityApp.leaderboardSupport.selfReportedLookup, true);
+  assert.deepEqual(utilityApp.leaderboardSupport.verificationTiers, ["self_reported"]);
+
+  // Pool cartridge is hard-excluded everywhere.
+  const poolCart = discoverApp({
+    id: "pool",
+    name: "Pool Cart",
+    title: "Pool Cart",
+    kind: "cartridge",
+    systemId: "nes",
+    hasRamWatch: true,
+    hasReplaySupport: true,
+  });
+  assert.equal(poolCart.leaderboardSupport.excluded, true);
+  assert.equal(poolCart.leaderboardSupport.eligible, false);
+  assert.equal(poolCart.leaderboardSupport.reason, "pool_has_no_score");
+  assert.equal(poolCart.leaderboardSupport.selfReportedLookup, false);
+  assert.deepEqual(poolCart.leaderboardSupport.verificationTiers, []);
+  assert.deepEqual(poolCart.leaderboardSupport.boards, []);
+
+  // Store manifest() rejects Pool smuggling selfReportedLookup: true.
+  assert.throws(
+    () =>
+      manifest({
+        namespace: "g-test",
+        id: "super-backroom-pool",
+        name: "Super Backroom Pool",
+        description: "Ambient fixture",
+        kind: "app",
+        platforms: ["Web"],
+        version: "1",
+        topology: "local",
+        primaryGenre: "arcade",
+        leaderboardSupport: { selfReportedLookup: true },
+      }),
+    (err) => err?.status === 400 && /Pool tables have no ranked leaderboard/i.test(String(err?.message ?? "")),
+  );
+
+  // H4: slash-scoped Pool cartridge IDs are hard-excluded, while genesis/basics-pools remains allowed.
+  assert.equal(isLeaderboardExcluded("nes/pool"), true);
+  assert.equal(isLeaderboardExcluded("zmachine/super-backroom-pool"), true);
+  assert.equal(isLeaderboardExcluded("genesis/basics-pools"), false);
+
+  for (const [id, name, systemId] of [
+    ["nes/pool", "NES Pool", "nes"],
+    ["zmachine/super-backroom-pool", "Zork Pool", "zmachine"],
+  ]) {
+    const res = discoverApp({ id, name, title: name, kind: "cartridge", systemId, hasRamWatch: true, hasReplaySupport: true });
+    assert.equal(res.leaderboardSupport.excluded, true, `${id}.excluded`);
+    assert.equal(res.leaderboardSupport.reason, "pool_has_no_score", `${id}.reason`);
+    assert.equal(res.leaderboardSupport.eligible, false, `${id}.eligible`);
+    assert.equal(res.leaderboardSupport.selfReportedLookup, false, `${id}.selfReportedLookup`);
+    assert.deepEqual(res.leaderboardSupport.boards, [], `${id}.boards`);
+  }
+
+  const basicsPools = discoverApp({
+    id: "genesis/basics-pools",
+    name: "Basics Pools",
+    title: "Basics Pools",
+    kind: "cartridge",
+    systemId: "genesis",
+  });
+  assert.equal(basicsPools.leaderboardSupport.excluded, false);
+  assert.equal(basicsPools.leaderboardSupport.eligible, true);
+  assert.equal(basicsPools.leaderboardSupport.selfReportedLookup, true);
+
+  assert.throws(
+    () =>
+      manifest({
+        namespace: "g-test",
+        id: "nes/pool",
+        name: "NES Pool",
+        description: "Pool cartridge",
+        kind: "cartridge",
+        systemId: "nes",
+        spdx: "MIT",
+        platforms: ["Web"],
+        version: "1",
+        topology: "local",
+        primaryGenre: "arcade",
+        leaderboardSupport: { eligible: true },
+      }),
+    (err) => err?.status === 400 && /Pool tables have no ranked leaderboard/i.test(String(err?.message ?? "")),
+  );
+});

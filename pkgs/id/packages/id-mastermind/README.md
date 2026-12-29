@@ -21,20 +21,16 @@ authorization boundary.
 
 ## Testing
 
-```sh
-cd pkgs/id/packages/id-mastermind
-roc test tests/package.roc
-```
-
-Or from the repository root:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-mastermind/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-mastermind/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-mastermind/tests/package.roc
 ```
 
-- [package.roc](package.roc) exports `[Mastermind]` with zero package dependencies.
+- [package.roc](package.roc) exports `[Mastermind]` with zero package dependencies and `9` inline `expect` assertions in [Mastermind.roc](Mastermind.roc).
 - [tests/package.roc](tests/package.roc) imports this package via the `puzzle` alias (`package [Consumer] { puzzle: "../package.roc" }`).
-- [tests/Consumer.roc](tests/Consumer.roc) covers the exported API with 5 `expect` assertions.
+- [tests/Consumer.roc](tests/Consumer.roc) covers the exported API with `5` `expect` assertions (`14` total across package and consumer tests).
 - Companion consumer app: [mastermind](../../apps/mastermind/README.md).
 
 ## Scheduled CI & Fleet Registry

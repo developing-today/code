@@ -162,6 +162,11 @@ All recurring timers and hosted workflows for `github-backup` are tracked in
   - [`.github/workflows/github-backup-tests.yml`](../../.github/workflows/github-backup-tests.yml) (`47 4 * * *` UTC)
   - [`.github/workflows/github-backup-hosted-freshness.yml`](../../.github/workflows/github-backup-hosted-freshness.yml) (`17 5 * * *` UTC)
   - [`.github/workflows/github-backup-hosted-watchdog.yml`](../../.github/workflows/github-backup-hosted-watchdog.yml) (`23 */6 * * *` UTC)
+  - [`.github/workflows/github-backup-archive-developing-today.yml`](../../.github/workflows/github-backup-archive-developing-today.yml) (`47 5 * * 1` UTC — weekly Monday archive caller for `developing-today`, schedule managed via `infra/github-backup/schedules.json` and `bin/manager_apply.py`, `#34346`)
+  - [`.github/workflows/github-backup-manager.yml`](../../.github/workflows/github-backup-manager.yml) (`23 7 * * 1` UTC — weekly Monday fleet-network check running `bin/manager_check.py`, `#34346`)
+- **Manual Actions workflows (`workflow_dispatch` only, unscheduled):**
+  - [`.github/workflows/github-backup-cold-bundle-drive-repair.yml`](../../.github/workflows/github-backup-cold-bundle-drive-repair.yml) (one-off historical Code bundle gap repair on Drive)
+  - [`.github/workflows/github-backup-rehost-sync.yml`](../../.github/workflows/github-backup-rehost-sync.yml) (coalesced single-repo rehost sync, `#32234`)
 
 Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) in the same pass whenever any unit cadence, Home Manager
 wiring, or workflow schedule changes.

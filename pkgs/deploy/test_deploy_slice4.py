@@ -268,7 +268,29 @@ class PlanTests(SandboxCase):
 
 
 class ActivationTests(SandboxCase):
+    def test_manifest_replacement_failure_preserves_previous_document(self):
+        previous = {"other": {"profile": "/other/profile", "units": ["other.service"]}}
+        deploy.write_sandbox_manifest(previous, self.state)
+        real_replace = deploy.os.replace
+        deploy.os.replace = lambda *_args: (_ for _ in ()).throw(
+            OSError("replace failed")
+        )
+        try:
+            with self.assertRaisesRegex(OSError, "replace failed"):
+                deploy.write_sandbox_manifest({}, self.state)
+        finally:
+            deploy.os.replace = real_replace
+        self.assertEqual(deploy.read_sandbox_manifest(self.state), previous)
+        leftovers = [
+            name
+            for name in os.listdir(self.state)
+            if name.startswith("sandbox-manifest.json.tmp-")
+        ]
+        self.assertEqual(leftovers, [])
+
     def test_deploy_success_links_units_and_records_manifest(self):
+        unrelated = {"other": {"profile": "/other/profile", "units": ["other.service"]}}
+        deploy.write_sandbox_manifest(unrelated, self.state)
         with FakeEffects() as fx:
             code, lines = self.do_deploy(self.art1)
         self.assertEqual(code, 0, lines)
@@ -280,6 +302,7 @@ class ActivationTests(SandboxCase):
             self.assertTrue(os.path.exists(dest), filename)
         # manifest records the profile LINK, not a generation dir
         targets = deploy.read_sandbox_manifest(self.state)
+        self.assertEqual(targets["other"], unrelated["other"])
         entry = targets["quota-recorder"]
         self.assertEqual(
             entry["profile"], deploy.profile_link("quota-recorder", self.base)
@@ -344,13 +367,37 @@ class ActivationTests(SandboxCase):
         with FakeEffects():
             self.assertEqual(self.do_deploy(self.art1)[0], 0)
         with FakeEffects(fail_enables=1) as fx:
-            code, lines = self.do_deploy(self.art2)
+            code, lines = deploy.execute_deploy_sandbox(
+                "quota-recorder",
+                dict(DAEMON_DEFN, package=self.art2),
+                self.entries(),
+                base=self.base,
+                state=self.state,
+                units_dir=self.units,
+                actor="test",
+            )
         self.assertEqual(code, 1)
         self.assertIn("flipped back to generation 1", lines[-1])
         self.assertEqual(self.current_artifact(), os.path.realpath(self.art1))
         current, _prev = deploy.current_previous(self.entries())
         self.assertEqual(current["generation"], 1)
         self.assertEqual(self.entries()[-1]["action"], "deploy_failed")
+        targets = deploy.read_sandbox_manifest(self.state)
+        self.assertEqual(
+            targets["quota-recorder"]["units"],
+            ["quota-recorder.service", "quota-recorder.timer"],
+        )
+        for filename in ("quota-recorder.service", "quota-recorder.timer"):
+            dest = os.path.join(self.units, filename)
+            self.assertTrue(os.path.islink(dest), filename)
+            self.assertIn(
+                os.path.join(".generations", "quota-recorder", "1"),
+                os.path.realpath(dest),
+            )
+        code, lines = deploy.restore_sandbox(
+            base=self.base, state=self.state, units_dir=self.units
+        )
+        self.assertEqual(code, 0, lines)
         # flip-back re-enabled the timer after the failed enable
         self.assertEqual(fx.systemctl_steps().count("enable"), 2)
 
@@ -367,6 +414,33 @@ class ActivationTests(SandboxCase):
         )
         current, _prev = deploy.current_previous(self.entries())
         self.assertIsNone(current)
+        self.assertEqual(deploy.read_sandbox_manifest(self.state), {})
+        code, lines = deploy.restore_sandbox(
+            base=self.base, state=self.state, units_dir=self.units
+        )
+        self.assertEqual(code, 0, lines)
+        self.assertIn("nothing to do", lines[0])
+
+    def test_staged_activation_is_completed_by_deploy_restore(self):
+        link = deploy.install_generation("quota-recorder", self.art1, 1, self.base)
+        unit_files = deploy.write_sandbox_units(
+            "quota-recorder", self.defn(self.art1), 1, self.base
+        )
+        deploy.stage_sandbox_target(
+            "quota-recorder", unit_files, base=self.base, explicit_state=self.state
+        )
+        with FakeEffects():
+            code, lines = deploy.restore_sandbox(
+                base=self.base, state=self.state, units_dir=self.units
+            )
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(
+            deploy.read_sandbox_manifest_document(self.state)["pending"], None
+        )
+        self.assertEqual(
+            deploy.read_sandbox_manifest(self.state)["quota-recorder"]["profile"],
+            link,
+        )
 
 
 class RestoreTests(SandboxCase):
@@ -469,6 +543,37 @@ class RestoreScriptTests(SandboxCase):
         )
         steps = [c[1] for c in commands if c[0] == "systemctl"]
         self.assertEqual(steps, ["daemon-reload", "enable", "is-active"])
+
+    def test_main_completes_staged_activation_after_restart_boundary(self):
+        deploy.install_generation("other", self.art1, 1, self.base)
+        other_units = deploy.write_sandbox_units(
+            "other", self.defn(self.art1), 1, self.base
+        )
+        unrelated = {
+            "other": {
+                "profile": deploy.profile_link("other", self.base),
+                "units": other_units,
+            }
+        }
+        deploy.write_sandbox_manifest(unrelated, self.state)
+        deploy.install_generation("quota-recorder", self.art1, 1, self.base)
+        unit_files = deploy.write_sandbox_units(
+            "quota-recorder", self.defn(self.art1), 1, self.base
+        )
+        deploy.stage_sandbox_target(
+            "quota-recorder", unit_files, base=self.base, explicit_state=self.state
+        )
+        real_run_cmd = restore.run_cmd
+        restore.run_cmd = lambda _argv: (0, "", "")
+        try:
+            code = restore.main(["--state-dir", self.state, "--unit-dir", self.units])
+        finally:
+            restore.run_cmd = real_run_cmd
+        self.assertEqual(code, 0)
+        document = deploy.read_sandbox_manifest_document(self.state)
+        self.assertIsNone(document["pending"])
+        self.assertEqual(document["targets"]["other"], unrelated["other"])
+        self.assertEqual(document["targets"]["quota-recorder"]["units"], unit_files)
 
     def test_main_without_manifest_is_a_noop(self):
         code = restore.main(["--state-dir", self.state, "--unit-dir", self.units])

@@ -18,6 +18,8 @@ membership, trivia, and public ranking are not included; the companion `roc-stdi
 
 ## Public API (`Daily`)
 
+Exported by [`package.roc`](package.roc) (`package [Daily] {}`) from [`Daily.roc`](Daily.roc):
+
 - **Types**:
   - `Mark := [Exact, Present, Absent]`
   - `Status := [Playing, Won, Lost]`
@@ -39,7 +41,7 @@ Run with the repository-pinned Roc compiler:
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-daily-lexicon/tests/package.roc
 ```
 
-The [consumer test manifest](tests/package.roc) exposes `Consumer`.
+The [package manifest](package.roc) has 0 inline `expect` checks, and the [consumer test manifest](tests/package.roc) (`lex: "../package.roc"`) exposes [`tests/Consumer.roc`](tests/Consumer.roc) (10 `expect`s).
 
 ## Scheduled CI & Fleet Registry
 

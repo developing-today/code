@@ -115,6 +115,8 @@ passively in `records` JSON rather than requested via `wants`) and contains
 [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/rune-caverns/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/rune-caverns/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/rune-caverns/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/rune-caverns/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/rune-caverns/web/main.roc
@@ -152,5 +154,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/stdio/build.sh
 
 ## Scheduled CI coverage
 
-Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-and checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).
+- [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) —
+  authoritative inventory of scheduled CI workflows and cron cadences.
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) —
+  nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) —
+  nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).

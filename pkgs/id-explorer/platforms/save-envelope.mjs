@@ -739,3 +739,862 @@ export function createMemorySaveStore({ maxEntries = 128 } = {}) {
     size: () => map.size,
   });
 }
+
+// ============================================================================
+// Option 4: Isolated Local Personal Bests (`id.vm-pb/v1`)
+// Strictly decoupled from `id.vm-save/v1` save-state keys so restoring an older
+// save never wipes personal bests. Enforces `trust === "self_reported"`.
+// ============================================================================
+
+export const PERSONAL_BEST_SCHEMA = "id.vm-pb/v1";
+
+const PB_TRUST = "self_reported";
+const PB_BOARD_ID_RE = /^[a-z0-9][a-z0-9:._-]{0,127}$/i;
+const PB_METRIC_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+const MAX_PB_RECORDS = 256;
+const MAX_PB_TIEBREAKERS = 8;
+
+const PB_RECORD_ALLOWED_KEYS = new Set([
+  "boardId",
+  "metric",
+  "sort",
+  "value",
+  "trust",
+  "label",
+  "levelId",
+  "tieBreakers",
+  "metrics",
+  "combat",
+  "note",
+  "recordedAt",
+  "replayRef",
+]);
+
+const PB_COMBAT_ALLOWED_KEYS = new Set([
+  "wins",
+  "losses",
+  "draws",
+  "kills",
+  "deaths",
+  "assists",
+  "kda",
+  "elo",
+  "winRate",
+]);
+
+const PB_TIEBREAKER_ALLOWED_KEYS = new Set(["key", "metric", "value", "sort"]);
+
+function pbCompositeKey(boardId, levelId) {
+  return `${boardId}\u0000${levelId ?? ""}`;
+}
+
+function comparePbRecordOrder(a, b) {
+  if (a.boardId < b.boardId) return -1;
+  if (a.boardId > b.boardId) return 1;
+  const al = a.levelId ?? "";
+  const bl = b.levelId ?? "";
+  if (al < bl) return -1;
+  if (al > bl) return 1;
+  return 0;
+}
+
+/**
+ * Deterministic isolated personal-best storage key:
+ * `id:pb:v1:<systemId>:<profileId>:<cartDigestSha256>`.
+ * Accepts either `{ systemId, profileId, cartDigestSha256 }` (or `sha256`)
+ * or positional `(systemId, profileId, cartDigestSha256)`.
+ */
+export function buildPersonalBestKey(systemIdOrOpts, profileId, cartDigestSha256) {
+  let sysId = systemIdOrOpts;
+  let profId = profileId;
+  let digest = cartDigestSha256;
+
+  if (
+    typeof systemIdOrOpts === "object" &&
+    systemIdOrOpts !== null &&
+    profileId === undefined &&
+    cartDigestSha256 === undefined
+  ) {
+    let plain = false;
+    try {
+      plain =
+        !Array.isArray(systemIdOrOpts) &&
+        !ArrayBuffer.isView(systemIdOrOpts) &&
+        Object.getPrototypeOf(systemIdOrOpts) === Object.prototype;
+    } catch {
+      throw new Error("Invalid personal-best key options object");
+    }
+    if (!plain) {
+      throw new Error("Invalid personal-best key options: expected plain object");
+    }
+    try {
+      for (const dk of DANGEROUS_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(systemIdOrOpts, dk)) {
+          throw new Error(`Invalid personal-best key options: forbidden key '${dk}'`);
+        }
+      }
+      sysId = systemIdOrOpts.systemId;
+      profId = systemIdOrOpts.profileId;
+      const rawCartDigest = systemIdOrOpts.cartDigestSha256;
+      const rawSha = systemIdOrOpts.sha256;
+      if (rawCartDigest !== undefined && rawSha !== undefined && rawCartDigest !== rawSha) {
+        throw new Error("Invalid personal-best key options: cartDigestSha256 and sha256 disagree");
+      }
+      digest = rawCartDigest !== undefined ? rawCartDigest : rawSha;
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("Invalid personal-best key options:")) {
+        throw err;
+      }
+      throw new Error("Invalid personal-best key options: getter threw");
+    }
+  }
+
+  if (typeof sysId !== "string" || !KEBAB_RE.test(sysId)) {
+    throw new Error(`Invalid systemId for personal-best key: ${formatSafeValue(sysId)}`);
+  }
+  if (typeof profId !== "string" || !KEBAB_RE.test(profId)) {
+    throw new Error(`Invalid profileId for personal-best key: ${formatSafeValue(profId)}`);
+  }
+  if (typeof digest !== "string" || !SHA256_RE.test(digest)) {
+    throw new Error(`Invalid sha256 digest for personal-best key: ${formatSafeValue(digest)}`);
+  }
+  return `id:pb:v1:${sysId}:${profId}:${digest}`;
+}
+
+function normalizePbCombat(raw) {
+  if (!isPlainRecord(raw)) {
+    return { ok: false, code: "invalid_pb_combat", reason: "combat must be a plain object" };
+  }
+  const out = {};
+  for (const key of Object.keys(raw)) {
+    if (!PB_COMBAT_ALLOWED_KEYS.has(key)) {
+      return { ok: false, code: "invalid_pb_combat", reason: `unsupported combat field '${key}'` };
+    }
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (typeof v !== "number" || !Number.isFinite(v)) {
+      return { ok: false, code: "invalid_pb_combat", reason: `combat.${key} must be a finite number` };
+    }
+    if (key === "wins" || key === "losses" || key === "draws" || key === "kills" || key === "deaths" || key === "assists") {
+      if (!Number.isSafeInteger(v) || v < 0) {
+        return { ok: false, code: "invalid_pb_combat", reason: `combat.${key} must be a non-negative integer` };
+      }
+    } else if (key === "winRate") {
+      if (v < 0 || v > 1) {
+        return { ok: false, code: "invalid_pb_combat", reason: "combat.winRate must be in [0, 1]" };
+      }
+    } else if (key === "kda") {
+      if (v < 0) {
+        return { ok: false, code: "invalid_pb_combat", reason: "combat.kda must be non-negative" };
+      }
+    }
+    out[key] = Object.is(v, -0) ? 0 : v;
+  }
+  if (
+    out.kda === undefined &&
+    (out.kills !== undefined || out.deaths !== undefined || out.assists !== undefined)
+  ) {
+    const k = out.kills ?? 0;
+    const a = out.assists ?? 0;
+    const d = Math.max(1, out.deaths ?? 0);
+    out.kda = Math.round(((k + a) / d) * 1000) / 1000;
+  }
+  return { ok: true, value: out };
+}
+
+const MAX_PB_METRICS_KEYS = 32;
+const MAX_PB_METRIC_KEY_LEN = 64;
+const MAX_PB_METRIC_STR_LEN = 256;
+const MAX_PB_METRICS_TOTAL_CHARS = 4096;
+const MAX_PB_ENVELOPE_CHARS = 262_144;
+
+function checkPbEnvelopeSizeBudget(envelopeObj) {
+  let serialized;
+  try {
+    serialized = JSON.stringify(envelopeObj);
+  } catch {
+    return {
+      ok: false,
+      code: "payload_too_large",
+      reason: "personal-best envelope could not be serialized within size budget",
+    };
+  }
+  if (typeof serialized !== "string" || serialized.length > MAX_PB_ENVELOPE_CHARS) {
+    return {
+      ok: false,
+      code: "payload_too_large",
+      reason: `personal-best envelope exceeds maximum serialized size (${MAX_PB_ENVELOPE_CHARS} chars)`,
+    };
+  }
+  return { ok: true };
+}
+
+function normalizePbMetrics(raw) {
+  if (!isPlainRecord(raw)) {
+    return { ok: false, code: "invalid_pb_metrics", reason: "metrics must be a plain object" };
+  }
+  const keys = Object.keys(raw);
+  if (keys.length > MAX_PB_METRICS_KEYS) {
+    return {
+      ok: false,
+      code: "invalid_pb_metrics",
+      reason: `metrics exceeds maximum key count (${MAX_PB_METRICS_KEYS})`,
+    };
+  }
+  const out = {};
+  let totalChars = 0;
+  const chargeChars = (delta) => {
+    totalChars += delta;
+    return totalChars <= MAX_PB_METRICS_TOTAL_CHARS;
+  };
+  for (const key of keys) {
+    if (DANGEROUS_KEYS.has(key)) {
+      return { ok: false, code: "invalid_pb_metrics", reason: `forbidden metrics key '${key}'` };
+    }
+    if (key.length === 0 || key.length > MAX_PB_METRIC_KEY_LEN) {
+      return {
+        ok: false,
+        code: "invalid_pb_metrics",
+        reason: `metrics key length must be between 1 and ${MAX_PB_METRIC_KEY_LEN}`,
+      };
+    }
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (!chargeChars(key.length + 4)) {
+      return {
+        ok: false,
+        code: "invalid_pb_metrics",
+        reason: `metrics exceeds maximum cumulative size (${MAX_PB_METRICS_TOTAL_CHARS} chars)`,
+      };
+    }
+    if (typeof v === "string") {
+      if (v.length > MAX_PB_METRIC_STR_LEN) {
+        return {
+          ok: false,
+          code: "invalid_pb_metrics",
+          reason: `metrics.${key} string exceeds ${MAX_PB_METRIC_STR_LEN} characters`,
+        };
+      }
+      if (!chargeChars(v.length + 2)) {
+        return {
+          ok: false,
+          code: "invalid_pb_metrics",
+          reason: `metrics exceeds maximum cumulative size (${MAX_PB_METRICS_TOTAL_CHARS} chars)`,
+        };
+      }
+      out[key] = v;
+    } else if (v === null || typeof v === "boolean") {
+      if (!chargeChars(5)) {
+        return {
+          ok: false,
+          code: "invalid_pb_metrics",
+          reason: `metrics exceeds maximum cumulative size (${MAX_PB_METRICS_TOTAL_CHARS} chars)`,
+        };
+      }
+      out[key] = v;
+    } else if (typeof v === "number") {
+      if (!Number.isFinite(v)) {
+        return { ok: false, code: "invalid_pb_metrics", reason: `metrics.${key} must be finite` };
+      }
+      const normNum = Object.is(v, -0) ? 0 : v;
+      if (!chargeChars(String(normNum).length)) {
+        return {
+          ok: false,
+          code: "invalid_pb_metrics",
+          reason: `metrics exceeds maximum cumulative size (${MAX_PB_METRICS_TOTAL_CHARS} chars)`,
+        };
+      }
+      out[key] = normNum;
+    } else if (Array.isArray(v)) {
+      if (v.length > 256) {
+        return { ok: false, code: "invalid_pb_metrics", reason: `metrics.${key} array exceeds 256 entries` };
+      }
+      if (!chargeChars(2)) {
+        return {
+          ok: false,
+          code: "invalid_pb_metrics",
+          reason: `metrics exceeds maximum cumulative size (${MAX_PB_METRICS_TOTAL_CHARS} chars)`,
+        };
+      }
+      const arr = [];
+      for (let i = 0; i < v.length; i++) {
+        const el = v[i];
+        if (typeof el === "number") {
+          if (!Number.isFinite(el)) {
+            return { ok: false, code: "invalid_pb_metrics", reason: `metrics.${key}[${i}] must be finite` };
+          }
+          const normEl = Object.is(el, -0) ? 0 : el;
+          if (!chargeChars(String(normEl).length + 1)) {
+            return {
+              ok: false,
+              code: "invalid_pb_metrics",
+              reason: `metrics exceeds maximum cumulative size (${MAX_PB_METRICS_TOTAL_CHARS} chars)`,
+            };
+          }
+          arr.push(normEl);
+        } else if (typeof el === "string") {
+          if (el.length > MAX_PB_METRIC_STR_LEN) {
+            return {
+              ok: false,
+              code: "invalid_pb_metrics",
+              reason: `metrics.${key}[${i}] string exceeds ${MAX_PB_METRIC_STR_LEN} characters`,
+            };
+          }
+          if (!chargeChars(el.length + 3)) {
+            return {
+              ok: false,
+              code: "invalid_pb_metrics",
+              reason: `metrics exceeds maximum cumulative size (${MAX_PB_METRICS_TOTAL_CHARS} chars)`,
+            };
+          }
+          arr.push(el);
+        } else if (typeof el === "boolean" || el === null) {
+          if (!chargeChars(6)) {
+            return {
+              ok: false,
+              code: "invalid_pb_metrics",
+              reason: `metrics exceeds maximum cumulative size (${MAX_PB_METRICS_TOTAL_CHARS} chars)`,
+            };
+          }
+          arr.push(el);
+        } else {
+          return { ok: false, code: "invalid_pb_metrics", reason: `metrics.${key}[${i}] must be primitive` };
+        }
+      }
+      out[key] = arr;
+    } else {
+      return { ok: false, code: "invalid_pb_metrics", reason: `metrics.${key} must be primitive or primitive array` };
+    }
+  }
+  return { ok: true, value: out };
+}
+
+function normalizePbRecord(snap, { allowDefaults = false } = {}) {
+  if (!isPlainRecord(snap)) {
+    return { ok: false, code: "invalid_pb_record", reason: "personal best record must be a plain object" };
+  }
+  for (const key of Object.keys(snap)) {
+    if (!PB_RECORD_ALLOWED_KEYS.has(key)) {
+      return { ok: false, code: "invalid_pb_record", reason: `unknown personal best record field '${key}'` };
+    }
+  }
+
+  if (typeof snap.boardId !== "string" || !PB_BOARD_ID_RE.test(snap.boardId)) {
+    return { ok: false, code: "invalid_board_id", reason: `invalid boardId: ${formatSafeValue(snap.boardId)}` };
+  }
+  if (typeof snap.metric !== "string" || !PB_METRIC_RE.test(snap.metric)) {
+    return { ok: false, code: "invalid_metric", reason: `invalid metric: ${formatSafeValue(snap.metric)}` };
+  }
+
+  const rawSort = snap.sort === undefined && allowDefaults ? "desc" : snap.sort;
+  if (rawSort !== "desc" && rawSort !== "asc") {
+    return { ok: false, code: "invalid_sort", reason: `sort must be 'desc' or 'asc' (got ${formatSafeValue(rawSort)})` };
+  }
+
+  if (typeof snap.value !== "number" || !Number.isFinite(snap.value)) {
+    return { ok: false, code: "invalid_value", reason: `value must be a finite number (got ${formatSafeValue(snap.value)})` };
+  }
+
+  const rawTrust = snap.trust === undefined && allowDefaults ? PB_TRUST : snap.trust;
+  if (rawTrust !== PB_TRUST) {
+    return {
+      ok: false,
+      code: "invalid_trust",
+      reason: `local personal bests require trust === '${PB_TRUST}' (got ${formatSafeValue(rawTrust)})`,
+    };
+  }
+
+  const rawRecordedAt = snap.recordedAt === undefined && allowDefaults ? 0 : snap.recordedAt;
+  if (!Number.isSafeInteger(rawRecordedAt) || rawRecordedAt < 0) {
+    return {
+      ok: false,
+      code: "invalid_recorded_at",
+      reason: `recordedAt must be a non-negative safe integer (got ${formatSafeValue(rawRecordedAt)})`,
+    };
+  }
+
+  const out = {
+    boardId: snap.boardId,
+    metric: snap.metric,
+    sort: rawSort,
+    value: Object.is(snap.value, -0) ? 0 : snap.value,
+    trust: PB_TRUST,
+    recordedAt: rawRecordedAt,
+  };
+
+  if (snap.label !== undefined) {
+    if (typeof snap.label !== "string" || snap.label.trim().length === 0 || snap.label.length > 128) {
+      return { ok: false, code: "invalid_label", reason: "label must be a non-empty string (<= 128 chars)" };
+    }
+    out.label = snap.label;
+  }
+
+  if (snap.levelId !== undefined) {
+    if (typeof snap.levelId !== "string" || snap.levelId.trim().length === 0 || snap.levelId.length > 128) {
+      return { ok: false, code: "invalid_level_id", reason: "levelId must be a non-empty string (<= 128 chars)" };
+    }
+    out.levelId = snap.levelId;
+  }
+
+  if (snap.note !== undefined) {
+    if (typeof snap.note !== "string" || snap.note.length > 256) {
+      return { ok: false, code: "invalid_note", reason: "note must be a string (<= 256 chars)" };
+    }
+    out.note = snap.note;
+  }
+
+  if (snap.replayRef !== undefined) {
+    if (typeof snap.replayRef !== "string" || snap.replayRef.trim().length === 0 || snap.replayRef.length > 256) {
+      return { ok: false, code: "invalid_replay_ref", reason: "replayRef must be a non-empty string (<= 256 chars)" };
+    }
+    out.replayRef = snap.replayRef;
+  }
+
+  if (snap.tieBreakers !== undefined) {
+    if (!Array.isArray(snap.tieBreakers) || snap.tieBreakers.length > MAX_PB_TIEBREAKERS) {
+      return {
+        ok: false,
+        code: "invalid_tiebreakers",
+        reason: `tieBreakers must be an array with at most ${MAX_PB_TIEBREAKERS} entries`,
+      };
+    }
+    const tbOut = [];
+    for (let i = 0; i < snap.tieBreakers.length; i++) {
+      const tb = snap.tieBreakers[i];
+      if (!isPlainRecord(tb)) {
+        return { ok: false, code: "invalid_tiebreakers", reason: `tieBreakers[${i}] must be a plain object` };
+      }
+      for (const k of Object.keys(tb)) {
+        if (!PB_TIEBREAKER_ALLOWED_KEYS.has(k)) {
+          return {
+            ok: false,
+            code: "invalid_tiebreakers",
+            reason: `tieBreakers[${i}] contains unsupported field '${k}'`,
+          };
+        }
+      }
+      if (tb.key !== undefined && tb.metric !== undefined && tb.key !== tb.metric) {
+        return {
+          ok: false,
+          code: "invalid_tiebreakers",
+          reason: `tieBreakers[${i}].key disagrees with tieBreakers[${i}].metric`,
+        };
+      }
+      const tbKey = tb.key !== undefined ? tb.key : tb.metric;
+      if (typeof tbKey !== "string" || !PB_METRIC_RE.test(tbKey)) {
+        return { ok: false, code: "invalid_tiebreakers", reason: `tieBreakers[${i}].key is invalid` };
+      }
+      if (typeof tb.value !== "number" || !Number.isFinite(tb.value)) {
+        return { ok: false, code: "invalid_tiebreakers", reason: `tieBreakers[${i}].value must be finite` };
+      }
+      const tbSort = tb.sort === undefined ? "desc" : tb.sort;
+      if (tbSort !== "asc" && tbSort !== "desc") {
+        return { ok: false, code: "invalid_tiebreakers", reason: `tieBreakers[${i}].sort must be 'asc' or 'desc'` };
+      }
+      tbOut.push({ key: tbKey, value: Object.is(tb.value, -0) ? 0 : tb.value, sort: tbSort });
+    }
+    out.tieBreakers = tbOut;
+  }
+
+  if (snap.metrics !== undefined) {
+    const mRes = normalizePbMetrics(snap.metrics);
+    if (!mRes.ok) return mRes;
+    out.metrics = mRes.value;
+  }
+
+  if (snap.combat !== undefined) {
+    const cRes = normalizePbCombat(snap.combat);
+    if (!cRes.ok) return cRes;
+    out.combat = cRes.value;
+  }
+
+  return { ok: true, value: out };
+}
+
+function isStrictlyBetterPb(incoming, existing) {
+  if (incoming.value !== existing.value) {
+    return existing.sort === "asc"
+      ? incoming.value < existing.value
+      : incoming.value > existing.value;
+  }
+  const inTB = incoming.tieBreakers || [];
+  const exTB = existing.tieBreakers || [];
+  if (inTB.length !== exTB.length) return false;
+  for (let i = 0; i < exTB.length; i++) {
+    if (inTB[i].key !== exTB[i].key || inTB[i].sort !== exTB[i].sort) {
+      return false;
+    }
+    if (inTB[i].value !== exTB[i].value) {
+      return exTB[i].sort === "asc"
+        ? inTB[i].value < exTB[i].value
+        : inTB[i].value > exTB[i].value;
+    }
+  }
+  return false;
+}
+
+/**
+ * Create a deep-frozen `id.vm-pb/v1` personal-best envelope.
+ */
+export function createPersonalBestEnvelope({
+  systemId,
+  profileId,
+  cartId,
+  sha256,
+  records = [],
+  updatedAt = 0,
+}) {
+  buildPersonalBestKey({ systemId, profileId, cartDigestSha256: sha256 });
+  if (typeof cartId !== "string" || cartId.trim().length === 0 || cartId.length > 256) {
+    throw new Error(`Invalid cartId for personal-best envelope: ${formatSafeValue(cartId)}`);
+  }
+  if (!Number.isSafeInteger(updatedAt) || updatedAt < 0) {
+    throw new Error(`Invalid updatedAt for personal-best envelope: ${formatSafeValue(updatedAt)}`);
+  }
+  const recSnap = snapshotSaveValue(records);
+  if (!recSnap.ok) {
+    if (recSnap.code === "payload_too_complex") {
+      throw new RangeError(recSnap.reason);
+    }
+    throw new Error(`Invalid personal-best records: ${recSnap.reason}`);
+  }
+  if (!Array.isArray(recSnap.value)) {
+    throw new Error("Invalid personal-best records: expected array");
+  }
+  if (recSnap.value.length > MAX_PB_RECORDS) {
+    throw new RangeError(`Personal-best records exceed limit (${MAX_PB_RECORDS})`);
+  }
+
+  const normalized = [];
+  const seenKeys = new Set();
+  for (let i = 0; i < recSnap.value.length; i++) {
+    const r = normalizePbRecord(recSnap.value[i], { allowDefaults: true });
+    if (!r.ok) {
+      throw new Error(`Invalid personal-best record[${i}] (${r.code}): ${r.reason}`);
+    }
+    const ck = pbCompositeKey(r.value.boardId, r.value.levelId);
+    if (seenKeys.has(ck)) {
+      throw new Error(`Duplicate personal-best board entry '${r.value.boardId}'`);
+    }
+    seenKeys.add(ck);
+    normalized.push(r.value);
+  }
+  normalized.sort(comparePbRecordOrder);
+
+  const envelope = {
+    schema: PERSONAL_BEST_SCHEMA,
+    systemId,
+    profileId,
+    cartId,
+    sha256,
+    updatedAt,
+    records: normalized,
+  };
+  const budget = checkPbEnvelopeSizeBudget(envelope);
+  if (!budget.ok) {
+    throw new RangeError(budget.reason);
+  }
+
+  return deepFreeze(envelope);
+}
+
+/**
+ * Validate an `id.vm-pb/v1` personal-best envelope with single-read TOCTOU safety.
+ * Never mutates inputs and never throws on malformed/hostile objects.
+ */
+export function validatePersonalBestEnvelope(blob, expected = {}) {
+  let expectedSnap = {};
+  if (expected !== undefined && expected !== null) {
+    if (typeof expected !== "object") {
+      return { ok: false, code: "invalid_expected", reason: "expected identity must be an object" };
+    }
+    const expRes = snapshotSaveValue(expected);
+    if (!expRes.ok || !isPlainRecord(expRes.value)) {
+      return { ok: false, code: "invalid_expected", reason: "expected identity must be a plain object" };
+    }
+    expectedSnap = expRes.value;
+  }
+
+  const snapRes = snapshotSaveValue(blob);
+  if (!snapRes.ok) {
+    return snapRes;
+  }
+  const snap = snapRes.value;
+  if (!isPlainRecord(snap)) {
+    return { ok: false, code: "invalid_envelope", reason: "personal-best envelope must be a plain object" };
+  }
+  if (snap.schema !== PERSONAL_BEST_SCHEMA) {
+    return {
+      ok: false,
+      code: "schema_mismatch",
+      reason: `expected schema '${PERSONAL_BEST_SCHEMA}', got '${formatSafeValue(snap.schema)}'`,
+    };
+  }
+  if (typeof snap.systemId !== "string" || !KEBAB_RE.test(snap.systemId)) {
+    return { ok: false, code: "invalid_system_id", reason: `invalid systemId '${formatSafeValue(snap.systemId)}'` };
+  }
+  if (typeof snap.profileId !== "string" || !KEBAB_RE.test(snap.profileId)) {
+    return { ok: false, code: "invalid_profile_id", reason: `invalid profileId '${formatSafeValue(snap.profileId)}'` };
+  }
+  if (typeof snap.cartId !== "string" || snap.cartId.trim().length === 0 || snap.cartId.length > 256) {
+    return { ok: false, code: "invalid_cart_id", reason: "cartId must be a non-empty string (<= 256 chars)" };
+  }
+  if (typeof snap.sha256 !== "string" || !SHA256_RE.test(snap.sha256)) {
+    return { ok: false, code: "invalid_sha256", reason: "sha256 must be 64 lowercase hex chars" };
+  }
+  if (!Number.isSafeInteger(snap.updatedAt) || snap.updatedAt < 0) {
+    return { ok: false, code: "invalid_updated_at", reason: "updatedAt must be a non-negative safe integer" };
+  }
+  if (!Array.isArray(snap.records)) {
+    return { ok: false, code: "invalid_pb_records", reason: "records must be an array" };
+  }
+  if (snap.records.length > MAX_PB_RECORDS) {
+    return { ok: false, code: "too_many_pb_records", reason: `records exceed limit (${MAX_PB_RECORDS})` };
+  }
+
+  const normalized = [];
+  const seenKeys = new Set();
+  for (let i = 0; i < snap.records.length; i++) {
+    const r = normalizePbRecord(snap.records[i], { allowDefaults: false });
+    if (!r.ok) {
+      return r;
+    }
+    const ck = pbCompositeKey(r.value.boardId, r.value.levelId);
+    if (seenKeys.has(ck)) {
+      return {
+        ok: false,
+        code: "duplicate_pb_board",
+        reason: `duplicate personal-best record for board '${r.value.boardId}'`,
+      };
+    }
+    seenKeys.add(ck);
+    normalized.push(r.value);
+  }
+  normalized.sort(comparePbRecordOrder);
+
+  if (expectedSnap.systemId !== undefined && snap.systemId !== expectedSnap.systemId) {
+    return {
+      ok: false,
+      code: "system_mismatch",
+      reason: `personal-best belongs to system '${snap.systemId}', not '${formatSafeValue(expectedSnap.systemId)}'`,
+    };
+  }
+  if (expectedSnap.profileId !== undefined && snap.profileId !== expectedSnap.profileId) {
+    return {
+      ok: false,
+      code: "profile_mismatch",
+      reason: `personal-best belongs to profile '${snap.profileId}', not '${formatSafeValue(expectedSnap.profileId)}'`,
+    };
+  }
+  if (
+    expectedSnap.sha256 !== undefined &&
+    expectedSnap.cartDigestSha256 !== undefined &&
+    expectedSnap.sha256 !== expectedSnap.cartDigestSha256
+  ) {
+    return {
+      ok: false,
+      code: "digest_mismatch",
+      reason: `expected sha256 '${formatSafeValue(expectedSnap.sha256)}' disagrees with expected cartDigestSha256 '${formatSafeValue(expectedSnap.cartDigestSha256)}'`,
+    };
+  }
+  const expectedDigest =
+    expectedSnap.sha256 !== undefined
+      ? expectedSnap.sha256
+      : expectedSnap.cartDigestSha256;
+  if (expectedDigest !== undefined && snap.sha256 !== expectedDigest) {
+    return {
+      ok: false,
+      code: "digest_mismatch",
+      reason: `personal-best belongs to cartridge digest '${snap.sha256}', not '${formatSafeValue(expectedDigest)}'`,
+    };
+  }
+  if (expectedSnap.cartId !== undefined && snap.cartId !== expectedSnap.cartId) {
+    return {
+      ok: false,
+      code: "cart_mismatch",
+      reason: `personal-best belongs to cartId '${snap.cartId}', not '${formatSafeValue(expectedSnap.cartId)}'`,
+    };
+  }
+
+  const outEnvelope = {
+    schema: PERSONAL_BEST_SCHEMA,
+    systemId: snap.systemId,
+    profileId: snap.profileId,
+    cartId: snap.cartId,
+    sha256: snap.sha256,
+    updatedAt: snap.updatedAt,
+    records: normalized,
+  };
+  const budget = checkPbEnvelopeSizeBudget(outEnvelope);
+  if (!budget.ok) {
+    return budget;
+  }
+
+  return {
+    ok: true,
+    value: deepFreeze(outEnvelope),
+  };
+}
+
+/**
+ * Pure non-mutating personal-best upsert for `(boardId, levelId ?? null)`.
+ * Preserves existing PB if incoming record is not strictly better, enforces
+ * `trust === "self_reported"` and matching sort direction.
+ */
+export function upsertPersonalBestRecord(envelope, record) {
+  const validated = validatePersonalBestEnvelope(envelope);
+  if (!validated.ok) return validated;
+
+  const recSnap = snapshotSaveValue(record);
+  if (!recSnap.ok) return recSnap;
+  const norm = normalizePbRecord(recSnap.value, { allowDefaults: true });
+  if (!norm.ok) return norm;
+
+  const env = validated.value;
+  const incoming = norm.value;
+  const targetKey = pbCompositeKey(incoming.boardId, incoming.levelId);
+  const existingIdx = env.records.findIndex(
+    (r) => pbCompositeKey(r.boardId, r.levelId) === targetKey,
+  );
+
+  if (existingIdx >= 0) {
+    const existing = env.records[existingIdx];
+    if (existing.sort !== incoming.sort) {
+      return {
+        ok: false,
+        code: "sort_direction_mismatch",
+        reason: `board '${incoming.boardId}' uses sort '${existing.sort}', cannot upsert '${incoming.sort}'`,
+      };
+    }
+    if (existing.metric !== incoming.metric) {
+      return {
+        ok: false,
+        code: "metric_mismatch",
+        reason: `board '${incoming.boardId}' uses metric '${existing.metric}', cannot upsert '${incoming.metric}'`,
+      };
+    }
+    const exTB = existing.tieBreakers || [];
+    const inTB = incoming.tieBreakers || [];
+    if (exTB.length !== inTB.length) {
+      return {
+        ok: false,
+        code: "tiebreaker_mismatch",
+        reason: `board '${incoming.boardId}' expects ${exTB.length} tieBreaker(s), got ${inTB.length}`,
+      };
+    }
+    for (let i = 0; i < exTB.length; i++) {
+      if (exTB[i].key !== inTB[i].key || exTB[i].sort !== inTB[i].sort) {
+        return {
+          ok: false,
+          code: "tiebreaker_mismatch",
+          reason: `board '${incoming.boardId}' tieBreakers[${i}] expects (${exTB[i].key}, ${exTB[i].sort}), got (${inTB[i].key}, ${inTB[i].sort})`,
+        };
+      }
+    }
+    if (!isStrictlyBetterPb(incoming, existing)) {
+      return {
+        ok: true,
+        improved: false,
+        previous: existing,
+        record: existing,
+        envelope: env,
+      };
+    }
+    const nextRecords = env.records.slice();
+    nextRecords[existingIdx] = incoming;
+    nextRecords.sort(comparePbRecordOrder);
+    const candidateEnv = {
+      schema: PERSONAL_BEST_SCHEMA,
+      systemId: env.systemId,
+      profileId: env.profileId,
+      cartId: env.cartId,
+      sha256: env.sha256,
+      updatedAt: Math.max(env.updatedAt, incoming.recordedAt),
+      records: nextRecords,
+    };
+    const budget = checkPbEnvelopeSizeBudget(candidateEnv);
+    if (!budget.ok) return budget;
+    const nextEnv = deepFreeze(candidateEnv);
+    return {
+      ok: true,
+      improved: true,
+      previous: existing,
+      record: deepFreeze(incoming),
+      envelope: nextEnv,
+    };
+  }
+
+  if (env.records.length >= MAX_PB_RECORDS) {
+    return {
+      ok: false,
+      code: "too_many_pb_records",
+      reason: `personal-best envelope reached limit (${MAX_PB_RECORDS})`,
+    };
+  }
+  const nextRecords = [...env.records, incoming];
+  nextRecords.sort(comparePbRecordOrder);
+  const candidateEnv = {
+    schema: PERSONAL_BEST_SCHEMA,
+    systemId: env.systemId,
+    profileId: env.profileId,
+    cartId: env.cartId,
+    sha256: env.sha256,
+    updatedAt: Math.max(env.updatedAt, incoming.recordedAt),
+    records: nextRecords,
+  };
+  const budget = checkPbEnvelopeSizeBudget(candidateEnv);
+  if (!budget.ok) return budget;
+  const nextEnv = deepFreeze(candidateEnv);
+  return {
+    ok: true,
+    improved: true,
+    previous: null,
+    record: deepFreeze(incoming),
+    envelope: nextEnv,
+  };
+}
+
+/**
+ * Bounded in-memory personal-best store strictly isolated from `createMemorySaveStore`.
+ */
+export function createMemoryPersonalBestStore({ maxEntries = 128 } = {}) {
+  if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
+    throw new RangeError("maxEntries must be a positive safe integer");
+  }
+  const map = new Map();
+  return Object.freeze({
+    put(envelope) {
+      const valid = validatePersonalBestEnvelope(envelope);
+      if (!valid.ok) return valid;
+      const snap = valid.value;
+      const key = buildPersonalBestKey(snap.systemId, snap.profileId, snap.sha256);
+      if (!map.has(key) && map.size >= maxEntries) {
+        return {
+          ok: false,
+          code: "store_full",
+          reason: `personal-best store reached limit (${maxEntries})`,
+        };
+      }
+      map.set(key, snap);
+      return { ok: true, key };
+    },
+    get(systemId, profileId, sha256) {
+      const key = buildPersonalBestKey(systemId, profileId, sha256);
+      if (!map.has(key)) return null;
+      const cloned = snapshotSaveValue(map.get(key));
+      if (!cloned.ok) return null;
+      return deepFreeze(cloned.value);
+    },
+    has(systemId, profileId, sha256) {
+      const key = buildPersonalBestKey(systemId, profileId, sha256);
+      return map.has(key);
+    },
+    delete(systemId, profileId, sha256) {
+      const key = buildPersonalBestKey(systemId, profileId, sha256);
+      return map.delete(key);
+    },
+    keys: () => Object.freeze([...map.keys()].sort()),
+    size: () => map.size,
+  });
+}
+

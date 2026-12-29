@@ -34,7 +34,7 @@ import sys
 import time
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from urllib.request import Request, urlopen
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -79,11 +79,101 @@ GENERIC_FILENAMES = frozenset(
         "make.sh",
         "makefile",
         "cmakelists.txt",
+        # Round 5 additions (0 regressions across all 759 locked IDs):
+        "pxt.json",
+        "main.ts",
+        "main.py",
+        "game.py",
+        "game.tic",
+        "game.lk12",
+        "main.p8",
+        "main.asm",
+        "story.ulx",
+        "story.ni",
+        "make.bat",
+        "cart.wasm",
+        "build.zig",
+        "cargo.toml",
     }
 )
 
+# Generic filenames whose stem is omitted when a non-generic parent directory
+# already identifies the cartridge. Note: cart.c / main.zig intentionally stay
+# excluded so existing locked IDs microw8/c-cart and microw8/zig-main never drift.
+OMIT_STEM_GENERIC_FILENAMES = frozenset(
+    {
+        "rom.bin",
+        "output.rom",
+        "output.ulx",
+        "cart.p8",
+        "game.p8",
+        "pxt.json",
+        "main.ts",
+        "main.py",
+        "game.py",
+        "game.tic",
+        "game.lk12",
+        "main.p8",
+        "main.asm",
+        "story.ulx",
+        "story.ni",
+        "make.bat",
+        "cart.wasm",
+        "build.zig",
+        "cargo.toml",
+    }
+)
+
+# Note: "demo" and singular "game" are intentionally omitted because sgdk locks
+# genesis/demo-bad-apple, genesis/demo-starfield-donut, and genesis/game-*.
 GENERIC_PARENT_DIRS = frozenset(
-    {"sample", "examples", "out", "release", "bin", "src", "dist"}
+    {
+        "sample",
+        "examples",
+        "out",
+        "release",
+        "bin",
+        "src",
+        "dist",
+        "build",
+        "roms",
+        "rom",
+        "carts",
+        "cart",
+        "games",
+        "stories",
+        "tests",
+        "testdata",
+        "fixtures",
+        "web",
+        "releases",
+    }
+)
+
+# Leading container dirs stripped in project-dir mode.
+# "games" is intentionally excluded (gba-butano & vircon32-console-software lock */games-*).
+PROJECT_DIR_LEADING_CONTAINERS = frozenset(
+    {
+        "examples",
+        "samples",
+        "sample",
+        "demos",
+        "snes-examples",
+        "tests",
+        "fixtures",
+        "build",
+    }
+)
+
+# Only tests/fixtures strip consecutively (e.g. tests/fixtures/<game>/pxt.json);
+# examples/demos/* and examples/games/* stay single-stripped to preserve psn00bsdk & snes-opensnes.
+PROJECT_DIR_REPEATABLE_CONTAINERS = frozenset({"tests", "fixtures"})
+
+FORK_CREATE_DELAY_SECONDS = 1.0
+
+_REPO_EXT_SUFFIX_RE = re.compile(
+    r"\.(?:rom|ulx|p8|tic|nes|gb|gbc|gba|zzt|ch8|wasm|uw8|v32|lk12|nx|com|sfc|smc|md|bin|exe|z64|mkcd)$",
+    re.IGNORECASE,
 )
 
 
@@ -179,9 +269,72 @@ def _matches_any(path: str, patterns: list[str]) -> bool:
     return any(match_glob(path, pat) for pat in patterns)
 
 
+def _extract_json_metadata(path: str, data: bytes) -> dict[str, str]:
+    """Best-effort JSON metadata extraction for MakeCode Arcade pxt.json and .mkcd bundles."""
+    p = Path(path)
+    name_lower = p.name.lower()
+    ext = p.suffix.lower()
+    if name_lower != "pxt.json" and ext != ".mkcd":
+        return {}
+    if not data or len(data) > 524_288:
+        return {}
+    if ext == ".mkcd" and not data.lstrip().startswith(b"{"):
+        return {}
+    try:
+        obj = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return {}
+    if not isinstance(obj, dict):
+        return {}
+
+    def _clean_str(val: Any, *, max_len: int = 240) -> str | None:
+        if not isinstance(val, str):
+            return None
+        collapsed = re.sub(r"\s+", " ", val).strip()
+        if not collapsed:
+            return None
+        return collapsed[:max_len]
+
+    meta: dict[str, str] = {}
+    if name_lower == "pxt.json":
+        raw_name = _clean_str(obj.get("name"))
+        if raw_name and raw_name.lower() == "untitled":
+            raw_name = None
+        raw_desc = _clean_str(obj.get("description"))
+        raw_author = _clean_str(obj.get("author"))
+        title = raw_name or raw_desc
+        if title:
+            meta["title"] = title
+        if raw_desc:
+            meta["description"] = raw_desc
+        if raw_author:
+            meta["author"] = raw_author
+    else:
+        raw_title = _clean_str(obj.get("title")) or _clean_str(obj.get("name"))
+        raw_desc = _clean_str(obj.get("description"))
+        raw_author = _clean_str(obj.get("author"))
+        if raw_title:
+            meta["title"] = raw_title
+        if raw_desc:
+            meta["description"] = raw_desc
+        if raw_author:
+            meta["author"] = raw_author
+    return meta
+
+
 def _extract_text_metadata(path: str, data: bytes) -> tuple[str | None, str | None]:
-    """Best-effort title & author extraction from cartridge source headers."""
-    ext = Path(path).suffix.lower()
+    """Best-effort title & author extraction from cartridge source headers or JSON manifests."""
+    p = Path(path)
+    name_lower = p.name.lower()
+    ext = p.suffix.lower()
+
+    if name_lower == "pxt.json" or ext == ".mkcd":
+        json_meta = _extract_json_metadata(path, data)
+        if name_lower == "pxt.json":
+            return json_meta.get("title"), json_meta.get("author")
+        if json_meta.get("title") or json_meta.get("author"):
+            return json_meta.get("title"), json_meta.get("author")
+
     if ext not in (
         ".lua",
         ".fnl",
@@ -198,6 +351,10 @@ def _extract_text_metadata(path: str, data: bytes) -> tuple[str | None, str | No
         ".6502",
         ".8o",
         ".mkcd",
+        ".ts",
+        ".inf",
+        ".ni",
+        ".bas",
     ):
         return None, None
     try:
@@ -217,6 +374,10 @@ def _extract_text_metadata(path: str, data: bytes) -> tuple[str | None, str | No
     return title, author
 
 
+def _slug_from_repo_name(repo_name: str) -> str:
+    return _to_kebab_slug(_REPO_EXT_SUFFIX_RE.sub("", repo_name))
+
+
 def _derive_slug_from_path(path: str, mode: str, repo_name: str | None = None) -> str:
     """Derive a clean kebab-case cartridge slug from a repo-relative path."""
     p = Path(path)
@@ -226,10 +387,17 @@ def _derive_slug_from_path(path: str, mode: str, repo_name: str | None = None) -
     if mode == "project-dir":
         if p.suffix.lower() == ".v32":
             return _to_kebab_slug(p.stem)
-        # Strip filename (Make.sh, Makefile, CMakeLists.txt) and leading category container
+        # Strip filename (Make.sh, Make.bat, Makefile, CMakeLists.txt, pxt.json)
+        # and leading category container.
         dir_parts = parts[:-1]
-        if dir_parts and dir_parts[0].lower() in ("examples", "samples", "sample"):
+        if dir_parts and dir_parts[0].lower() in PROJECT_DIR_LEADING_CONTAINERS:
+            stripped = dir_parts[0].lower()
             dir_parts = dir_parts[1:]
+            if stripped in PROJECT_DIR_REPEATABLE_CONTAINERS:
+                while dir_parts and dir_parts[0].lower() in PROJECT_DIR_REPEATABLE_CONTAINERS:
+                    dir_parts = dir_parts[1:]
+        if not dir_parts and repo_name:
+            return _slug_from_repo_name(repo_name)
         return _to_kebab_slug("-".join(dir_parts))
 
     if name_lower in GENERIC_FILENAMES:
@@ -239,14 +407,8 @@ def _derive_slug_from_path(path: str, mode: str, repo_name: str | None = None) -
             if seg.lower() not in GENERIC_PARENT_DIRS
         ]
         if not dir_parts and repo_name:
-            base = re.sub(
-                r"\.(?:rom|ulx|p8|tic|nes|gb|gbc|gba|zzt|ch8|wasm|uw8|v32|lk12|nx|com|sfc|smc|md|bin|exe|z64)$",
-                "",
-                repo_name,
-                flags=re.IGNORECASE,
-            )
-            return _to_kebab_slug(base)
-        if name_lower not in ("rom.bin", "output.rom", "output.ulx", "cart.p8", "game.p8"):
+            return _slug_from_repo_name(repo_name)
+        if name_lower not in OMIT_STEM_GENERIC_FILENAMES:
             dir_parts.append(p.stem)
         return _to_kebab_slug("-".join(dir_parts))
 
@@ -340,6 +502,10 @@ def discover_cartridges(
     if mode == "manifest-json":
         inv_rel = discovery.get("inventoryPath")
         if inv_rel:
+            if not _is_safe_rel_path(inv_rel):
+                raise PolicyError(
+                    f"source {source['id']!r}: inventoryPath {inv_rel!r} must be a safe relative POSIX path"
+                )
             resolved_root = repo_root.resolve()
             inv_path = (resolved_root / inv_rel).resolve()
             try:
@@ -413,29 +579,46 @@ def discover_cartridges(
 
         # Generic manifest-json (no local inventoryPath)
         manifest_path = discovery.get("manifestPath", "programs.json")
+        if not _is_safe_rel_path(manifest_path):
+            raise PolicyError(
+                f"source {source['id']!r}: manifestPath {manifest_path!r} must be a safe relative POSIX path"
+            )
         manifest_raw = json.loads(fetch_bytes_fn(manifest_path).decode("utf-8"))
+        if not isinstance(manifest_raw, (dict, list)):
+            raise PolicyError(
+                f"source {source['id']!r}: manifest {manifest_path!r} must be a JSON object or array, "
+                f"got {type(manifest_raw).__name__}"
+            )
         entries_iter = (
             list(manifest_raw.items())
             if isinstance(manifest_raw, dict)
             else [(str(i), v) for i, v in enumerate(manifest_raw)]
         )
         items = []
+        seen_manifest_ids: dict[str, str] = {}
         for key, meta in entries_iter:
             if not isinstance(meta, dict):
                 continue
             rel_path = meta.get("path") or f"roms/{key}.ch8"
-            if rel_path not in tree_paths:
+            if not _is_safe_rel_path(rel_path) or rel_path not in tree_paths:
                 continue
             spdx = meta.get("spdx") or default_spdx
             parse_spdx_expression(spdx)
             raw = fetch_bytes_fn(rel_path)
             digest = hashlib.sha256(raw).hexdigest()
             slug = _to_kebab_slug(key)
+            cid = f"{source_system_id}/{slug}"
+            if cid in seen_manifest_ids:
+                raise PolicyError(
+                    f"source {source['id']!r}: duplicate cartridgeId {cid!r} in manifest-json for "
+                    f"{seen_manifest_ids[cid]!r} and {rel_path!r}"
+                )
+            seen_manifest_ids[cid] = rel_path
             authors = meta.get("authors")
             author = ", ".join(authors) if isinstance(authors, list) and authors else (meta.get("author") or owner)
             items.append(
                 {
-                    "cartridgeId": f"{source_system_id}/{slug}",
+                    "cartridgeId": cid,
                     "path": rel_path,
                     "title": meta.get("title") or _humanize_title(key),
                     "author": str(author),
@@ -649,6 +832,45 @@ def disambiguate_cross_source_cartridge_ids(
     return renames
 
 
+def _is_safe_rel_path(raw: Any) -> bool:
+    """Return True iff raw is a clean relative POSIX path (no traversal, percent-encoded traversal, whitespace padding, absolute, drive, backslash, or control chars)."""
+    if not isinstance(raw, str) or not raw or raw != raw.strip():
+        return False
+    if raw.startswith("/") or "\\" in raw or any(ord(c) < 0x20 or ord(c) == 0x7F for c in raw):
+        return False
+    if re.match(r"^[A-Za-z]:", raw):
+        return False
+    parts = raw.split("/")
+    for seg in parts:
+        if not seg or seg != seg.strip() or seg in (".", ".."):
+            return False
+        decoded = seg
+        for _ in range(2):
+            decoded = unquote(decoded)
+            if (
+                not decoded
+                or decoded != decoded.strip()
+                or decoded.strip() in ("", ".", "..")
+                or "/" in decoded
+                or "\\" in decoded
+                or any(ord(c) < 0x20 or ord(c) == 0x7F for c in decoded)
+            ):
+                return False
+    decoded_whole = raw
+    for _ in range(2):
+        decoded_whole = unquote(decoded_whole)
+        if (
+            not decoded_whole
+            or decoded_whole != decoded_whole.strip()
+            or decoded_whole.startswith("/")
+            or "\\" in decoded_whole
+            or re.match(r"^[A-Za-z]:", decoded_whole)
+            or any(ord(c) < 0x20 or ord(c) == 0x7F for c in decoded_whole)
+        ):
+            return False
+    return True
+
+
 def check_zero_loss(
     prev_lock: dict[str, Any] | None,
     next_lock: dict[str, Any],
@@ -658,14 +880,23 @@ def check_zero_loss(
     """Fail-closed monotonic zero-loss regression guard.
 
     Returns (ok, errors, added_counts). Fails if any previously tracked source
-    or any previously tracked cartridgeId is missing in next_lock.
+    or any previously tracked cartridgeId is missing in next_lock, or if an
+    existing prev_lock is malformed.
     """
-    if not prev_lock or not isinstance(prev_lock.get("sources"), dict):
+    if prev_lock is None:
         added = {
             sid: len(srec.get("cartridges") or [])
-            for sid, srec in next_lock.get("sources", {}).items()
+            for sid, srec in (next_lock.get("sources") or {}).items()
+            if isinstance(srec, dict)
         }
         return True, [], added
+
+    if not isinstance(prev_lock, dict) or not isinstance(prev_lock.get("sources"), dict):
+        return (
+            False,
+            ["INVALID_PREV_LOCK: existing lock file is malformed (expected object with dict 'sources')"],
+            {},
+        )
 
     errors: list[str] = []
     added_counts: dict[str, int] = {}
@@ -675,11 +906,25 @@ def check_zero_loss(
     for sid, prev_src in sorted(prev_sources.items()):
         if checked_source_ids is not None and sid not in checked_source_ids:
             continue
-        if sid not in next_sources:
+        if not isinstance(prev_src, dict):
+            errors.append(f"INVALID_PREV_LOCK: source {sid!r} record is not an object")
+            continue
+        if sid not in next_sources or not isinstance(next_sources[sid], dict):
             errors.append(f"REGRESSION_SOURCE_REMOVED: source {sid!r} is missing from new lock")
             continue
-        prev_ids = {c["cartridgeId"] for c in (prev_src.get("cartridges") or [])}
-        next_ids = {c["cartridgeId"] for c in (next_sources[sid].get("cartridges") or [])}
+        prev_carts = prev_src.get("cartridges")
+        if not isinstance(prev_carts, list) or any(
+            not isinstance(c, dict) or not isinstance(c.get("cartridgeId"), str)
+            for c in prev_carts
+        ):
+            errors.append(f"INVALID_PREV_LOCK: source {sid!r} cartridges list is malformed")
+            continue
+        prev_ids = {c["cartridgeId"] for c in prev_carts}
+        next_ids = {
+            c["cartridgeId"]
+            for c in (next_sources[sid].get("cartridges") or [])
+            if isinstance(c, dict) and isinstance(c.get("cartridgeId"), str)
+        }
         lost = sorted(prev_ids - next_ids)
         if lost:
             errors.append(
@@ -728,6 +973,21 @@ def validate_sources_config(data: Any) -> list[str]:
         for f in ("systemId", "upstreamOwner", "upstreamRepo", "defaultBranch", "vendorRepo", "licenseFile", "licenseEvidence"):
             if not isinstance(src.get(f), str) or not src[f].strip():
                 errors.append(f"{sid}: field {f!r} must be a non-empty string")
+        lic_file = src.get("licenseFile")
+        if isinstance(lic_file, str) and lic_file.strip() and not _is_safe_rel_path(lic_file):
+            errors.append(f"{sid}: field 'licenseFile' must be a safe relative POSIX path, got {lic_file!r}")
+        discovery = src.get("discovery")
+        if discovery is not None:
+            if not isinstance(discovery, dict):
+                errors.append(f"{sid}: field 'discovery' must be an object")
+            else:
+                for path_key in ("manifestPath", "inventoryPath"):
+                    if path_key in discovery and discovery[path_key] is not None:
+                        path_val = discovery[path_key]
+                        if not _is_safe_rel_path(path_val):
+                            errors.append(
+                                f"{sid}: discovery.{path_key} must be a safe relative POSIX path, got {path_val!r}"
+                            )
         for ident_field in ("upstreamOwner", "upstreamRepo", "vendorRepo"):
             val = src.get(ident_field)
             if isinstance(val, str) and (
@@ -853,11 +1113,15 @@ def validate_lock_file(
         if not isinstance(carts, list):
             errors.append(f"{sid}: cartridges must be a list")
             continue
-        if rec.get("cartridgeCount") != len(carts):
-            errors.append(f"{sid}: cartridgeCount {rec.get('cartridgeCount')} != {len(carts)}")
+        count = rec.get("cartridgeCount")
+        if not isinstance(count, int) or isinstance(count, bool) or count != len(carts):
+            errors.append(f"{sid}: cartridgeCount {count!r} != {len(carts)}")
 
         seen_cart_ids: set[str] = set()
-        for c in carts:
+        for c_idx, c in enumerate(carts):
+            if not isinstance(c, dict):
+                errors.append(f"{sid}: cartridges[{c_idx}] must be an object")
+                continue
             cid = c.get("cartridgeId", "")
             if not isinstance(cid, str) or not CARTRIDGE_ID_RE.match(cid):
                 errors.append(f"{sid}: invalid cartridgeId {cid!r}")
@@ -871,6 +1135,8 @@ def validate_lock_file(
             else:
                 global_seen_cart_ids[cid] = sid
             seen_cart_ids.add(cid)
+            if not _is_safe_rel_path(c.get("path")):
+                errors.append(f"{sid}/{cid}: path must be a safe relative POSIX path, got {c.get('path')!r}")
             if not isinstance(c.get("sha256"), str) or not SHA256_RE.match(c["sha256"]):
                 errors.append(f"{sid}/{cid}: sha256 must be 64-char lowercase hex")
             if c.get("licenseState") not in SHIPPABLE_LICENSE_STATES:
@@ -897,6 +1163,9 @@ def _mirror_repo_to_vendor_org(
     source: dict[str, Any],
     vendor_org: str,
     upstream_sha: str,
+    *,
+    fork_create_delay: float = FORK_CREATE_DELAY_SECONDS,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> str:
     """Create or sync a fork in developing-today-vendored and verify the 40-char HEAD SHA."""
     owner = source["upstreamOwner"]
@@ -915,23 +1184,26 @@ def _mirror_repo_to_vendor_org(
                 "default_branch_only": True,
             },
         )
+        if fork_create_delay > 0:
+            sleep_fn(fork_create_delay)
     else:
-        # Check if already at upstream_sha; if not, merge-upstream.
+        # Check if already at upstream_sha; if so return immediately, else merge-upstream.
         cur_commit = _gh_api_json(
             f"repos/{vendor_org}/{vendor_repo}/commits/{branch}",
             allow_404=True,
         )
         cur_sha = cur_commit.get("sha") if isinstance(cur_commit, dict) else None
-        if cur_sha != upstream_sha:
-            try:
-                _gh_api_json(
-                    f"repos/{vendor_org}/{vendor_repo}/merge-upstream",
-                    method="POST",
-                    fields={"branch": branch},
-                )
-            except SyncNetworkError:
-                # Re-check below; if still mismatched we will fail closed.
-                pass
+        if cur_sha == upstream_sha:
+            return cur_sha
+        try:
+            _gh_api_json(
+                f"repos/{vendor_org}/{vendor_repo}/merge-upstream",
+                method="POST",
+                fields={"branch": branch},
+            )
+        except SyncNetworkError:
+            # Re-check below; if still mismatched we will fail closed.
+            pass
 
     # Poll until the fork's default branch commit is visible and matches upstream_sha.
     last_sha: str | None = None
@@ -944,7 +1216,7 @@ def _mirror_repo_to_vendor_org(
             last_sha = commit_obj["sha"]
             if last_sha == upstream_sha:
                 return last_sha
-        time.sleep(min(1.0 + attempt * 0.5, 4.0))
+        sleep_fn(min(1.0 + attempt * 0.5, 4.0))
 
     raise SyncNetworkError(
         f"Mirror {vendor_org}/{vendor_repo}@{branch} did not converge to upstream SHA "
@@ -986,11 +1258,29 @@ def sync_source_live(
     cartridges: list[dict[str, Any]] = []
     if source.get("kind") == "cartridge" and source.get("discovery"):
         tree_obj = _gh_api_json(f"repos/{owner}/{repo}/git/trees/{upstream_sha}?recursive=1")
-        tree_entries = tree_obj.get("tree", []) if isinstance(tree_obj, dict) else []
+        if not isinstance(tree_obj, dict):
+            raise SyncNetworkError(
+                f"source {source['id']!r}: invalid GitHub git tree response for {owner}/{repo}@{upstream_sha}"
+            )
+        if tree_obj.get("truncated"):
+            raise SyncNetworkError(
+                f"TREE_TRUNCATED: source {source['id']!r} ({owner}/{repo}@{upstream_sha}) "
+                "returned a truncated recursive git tree; refusing partial cartridge discovery"
+            )
+        tree_entries = tree_obj.get("tree")
+        if not isinstance(tree_entries, list):
+            raise SyncNetworkError(
+                f"source {source['id']!r}: invalid GitHub git tree entries for {owner}/{repo}@{upstream_sha}"
+            )
         tree_paths = [
             e["path"]
             for e in tree_entries
-            if isinstance(e, dict) and e.get("type") == "blob" and isinstance(e.get("path"), str)
+            if (
+                isinstance(e, dict)
+                and e.get("type") == "blob"
+                and e.get("mode", "100644") in ("100644", "100755")
+                and _is_safe_rel_path(e.get("path"))
+            )
         ]
         cartridges = discover_cartridges(
             source,
@@ -1148,19 +1438,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     # --sync or --mirror
+    if prev_lock is not None and (not isinstance(prev_lock, dict) or not isinstance(prev_lock.get("sources"), dict)):
+        print(
+            f"FAIL existing lock file {args.lock_file} is malformed (expected object with dict 'sources')",
+            file=sys.stderr,
+        )
+        return 1
     vendor_org = sources_cfg["vendorOrg"]
     target_sources = [by_id[args.source]] if args.source else all_sources
-    next_sources: dict[str, Any] = (
-        dict(prev_lock.get("sources", {}))
-        if (args.source and isinstance(prev_lock, dict))
-        else {}
-    )
+    prev_sources_map = prev_lock["sources"] if isinstance(prev_lock, dict) else {}
+    next_sources: dict[str, Any] = dict(prev_sources_map) if args.source else {}
 
     try:
         for src in target_sources:
             rec = sync_source_live(src, vendor_org, repo_root=REPO_ROOT)
-            if prev_lock and src["id"] in prev_lock.get("sources", {}):
-                prev_rec = prev_lock["sources"][src["id"]]
+            prev_rec = prev_sources_map.get(src["id"])
+            if isinstance(prev_rec, dict):
                 if (
                     prev_rec.get("mirrored") is True
                     and prev_rec.get("vendorRevision") == rec["upstreamRevision"]
