@@ -44,13 +44,13 @@ A snapshot holds the seed, the guesses, whether the player resigned, the hint an
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From the repository root:
 
 ```sh
-roc test apps/mastermind/core/main.roc
-bash apps/mastermind/program/build.sh
-bash apps/mastermind/web/build.sh
-bash apps/mastermind/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/mastermind/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/mastermind/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/mastermind/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/mastermind/stdio/build.sh
 ```
 
 The layout follows the other games here: the game lives in `core/App.roc`, and the `program/`, `web/` and `stdio/` adapters each wrap it.
