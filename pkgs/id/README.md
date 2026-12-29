@@ -321,7 +321,7 @@ it is — a valid world capability, minted by the host's admin with
 | `walk`          |                                | The #9106 walking skeleton, driven by hand                     |
 | `host`          |                                | Host mode: run a data root of worlds and operate it            |
 | `mcp`           |                                | Serve ID's general MCP gateway over stdio                      |
-| `group`         |                                | Groups: create, policy, add, remove, roles, join               |
+| `group`         |                                | Groups: create, policy, add, remove, roles, list               |
 | `delegate`      |                                | Grant a delegate a scope in a group                            |
 | `revoke`        |                                | Revoke a delegation by its grant event ID                      |
 | `doc`           |                                | Publish documents; list events/frontier/history                |

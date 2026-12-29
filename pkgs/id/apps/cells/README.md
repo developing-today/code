@@ -60,19 +60,28 @@ preserved; records carry mode/level/status/score/edits/goal additively.
 - `roc-stdio` line target: `stdio/main.roc` (`bash stdio/build.sh` → `stdio/cells-stdio`)
 - Additional declared `app.toml` host targets (via line/semantic adapters): `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
-## Manifest Contract (`app.toml`)
+## Manifest & Platforms
 
-- **App ID / Version**: `cells` (`0.1.0`), genres `indie`, `strategy` (`primary_genre = "indie"`)
-- **Program Entry**: `[program] kind = "roc-world"`, `source = "program/"`
-- **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/cells"`, `wasm_bundle = "web/cells-web.wasm"`
-- **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & Input**: `default_surface = "screen"`, `line_mode = true`
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []`
+Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Game.roc):
 
-## Verification
+- **Identity & metadata:** `id = "cells"`, `name = "Cells"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`
+- **Program entrypoint:** `[program]` `kind = "roc-world"`, `source = "program/"`
+- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/cells"`, `wasm_bundle = "web/cells-web.wasm"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & I/O:** `default_surface = "screen"`, `line_mode = true`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:1304` sets `wants = |_model| "{}"`)
 
-- Pure tests: `roc test game/main.roc`
-- Type checks: `roc check program/main.roc`, `roc check web/main.roc`, `roc check stdio/main.roc`
+Run unit tests, type checks, and host builds from the repository root inside the pinned `pkgs/id` Nix shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/cells/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cells/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cells/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cells/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/cells/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cells/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cells/stdio/build.sh
+```
 
 ## Host ABI & Platform Contracts
 
