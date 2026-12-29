@@ -94,10 +94,10 @@ its own iroh (or paired-node) transport.
   single-room occupancy, clean unsubscribe, and canonical
   postcard-v1 thin wire bounds.
 
-Run inside the pkgs/id dev shell:
+Run from the repository root with the pinned `pkgs/id` dev shell:
 
 ```sh
-cargo test -p id-hw-shell
+nix develop ./pkgs/id --command cargo test --manifest-path pkgs/id/Cargo.toml -p id-hw-shell
 ```
 
 ## Nightly CI schedule
