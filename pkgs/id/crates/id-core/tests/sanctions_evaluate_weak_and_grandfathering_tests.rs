@@ -1,3 +1,8 @@
+//! ABI boundary note: this host-side Rust integration test exercises
+//! `id_core::sanctions::evaluate` (`SanctionsBoundary`, `ListVersion`, `DecisionOutcome`)
+//! strictly above the Plaza guest ABI v1 boundary (`pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`); it declares no FFI exports or Roc shims.
+
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
