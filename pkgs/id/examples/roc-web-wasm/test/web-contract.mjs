@@ -17,6 +17,9 @@
 //
 // Apps whose bundle is missing are skipped and counted. With --report the
 // failures are printed but the exit code stays 0, for a first census.
+//
+// ABI contract: exercises ../ABI.md (`web_*` v1, `web_abi_version() -> 1`)
+// via ../web/runtime.mjs (`WebWasmApp`), distinct from ../../roc-world/ABI.md.
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";

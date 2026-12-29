@@ -5,6 +5,9 @@
 # for one build, and a row "<app-id> <bytes> # reason" in
 # wasm-size-budgets.txt beside this file gives one app a reviewed override.
 # A bundle over its ceiling fails the build with the app, size and ceiling.
+# With ID_WASM_BUDGET_WARN=1, which the Launchpad release sets, a bundle up
+# to twice its ceiling only warns, so one grown app cannot stop every app's
+# release. Past twice the ceiling it still fails.
 # Applies to import-free Wasm32 guest bundles targeting Plaza ABI v1
 # (`roc-world/ABI.md`, 16 `plaza_*` exports) or `roc-web-wasm/ABI.md`
 # (14 `web_*` exports); native `x64musl` stdio builds (`roc-stdio/platform.roc`)
@@ -42,6 +45,10 @@ wasm_size_budget() {
   fi
   size=$(wc -c <"$file")
   size=${size//[[:space:]]/}
+  if ((size > ceiling)) && [[ ${ID_WASM_BUDGET_WARN:-} == 1 ]] && ((size <= 2 * ceiling)); then
+    printf 'WASM size budget warning: %s is %d bytes, over its %d-byte ceiling (%s)\n' "$app" "$size" "$ceiling" "$source" >&2
+    return 0
+  fi
   if ((size > ceiling)); then
     printf 'WASM size budget exceeded: %s is %d bytes, over its %d-byte ceiling (%s)\n' "$app" "$size" "$ceiling" "$source" >&2
     return 1

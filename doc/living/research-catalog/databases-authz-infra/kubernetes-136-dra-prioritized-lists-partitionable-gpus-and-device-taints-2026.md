@@ -18,15 +18,15 @@ Released in **spring 2026** (detailed by the Kubernetes DRA team on **May 7, 202
 
 ## 2. Feature Matrix & Operational Mechanics
 
-| DRA Feature (v1.36) | Graduation | Mechanism & Problem Solved |
-| --- | --- | --- |
-| **Prioritized List** | **Stable** | Lets Pods express ordered hardware fallbacks (e.g., H100 → A100) evaluated natively by `kube-scheduler` instead of hardcoding a single GPU SKU |
-| **Extended Resource Support** | **Beta** | Bridges legacy Pod `resources.limits` extended-resource requests onto DRA drivers so cluster operators can migrate infrastructure before rewriting app manifests |
-| **Partitionable Devices** | **Beta** | Dynamically carves physical accelerators into logical slices (such as NVIDIA MIG instances) on demand to pack multiple Pods safely onto one GPU |
-| **Device Taints & Tolerations** | **Beta** | Taints individual faulty or team-reserved accelerators *without* tainting the entire Kubernetes Node—preventing healthy sibling GPUs from being stranded |
-| **Device Binding Conditions** | **Beta** | Delays committing a Pod to a Node until external/attachable resources (e.g., FPGAs, fabric-attached GPUs) report ready, avoiding premature scheduling failures |
-| **Resource Health Status** | **Beta** | Surfaces human-readable device failure/degradation messages directly in `Pod.status` for controllers and operators |
-| **Workload `ResourceClaim` (`PodGroup`)** | **Alpha** | Associates `ResourceClaims` / `ResourceClaimTemplates` with `PodGroups` to eliminate per-claim Pod count bottlenecks for gang-scheduled AI/ML workloads |
+| DRA Feature (v1.36)                       | Graduation | Mechanism & Problem Solved                                                                                                                                       |
+| ----------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Prioritized List**                      | **Stable** | Lets Pods express ordered hardware fallbacks (e.g., H100 → A100) evaluated natively by `kube-scheduler` instead of hardcoding a single GPU SKU                   |
+| **Extended Resource Support**             | **Beta**   | Bridges legacy Pod `resources.limits` extended-resource requests onto DRA drivers so cluster operators can migrate infrastructure before rewriting app manifests |
+| **Partitionable Devices**                 | **Beta**   | Dynamically carves physical accelerators into logical slices (such as NVIDIA MIG instances) on demand to pack multiple Pods safely onto one GPU                  |
+| **Device Taints & Tolerations**           | **Beta**   | Taints individual faulty or team-reserved accelerators _without_ tainting the entire Kubernetes Node—preventing healthy sibling GPUs from being stranded         |
+| **Device Binding Conditions**             | **Beta**   | Delays committing a Pod to a Node until external/attachable resources (e.g., FPGAs, fabric-attached GPUs) report ready, avoiding premature scheduling failures   |
+| **Resource Health Status**                | **Beta**   | Surfaces human-readable device failure/degradation messages directly in `Pod.status` for controllers and operators                                               |
+| **Workload `ResourceClaim` (`PodGroup`)** | **Alpha**  | Associates `ResourceClaims` / `ResourceClaimTemplates` with `PodGroups` to eliminate per-claim Pod count bottlenecks for gang-scheduled AI/ML workloads          |
 
 ## 3. Failure Modes & Trade-Offs
 

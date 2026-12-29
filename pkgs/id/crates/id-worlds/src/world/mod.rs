@@ -137,9 +137,12 @@ pub use release_change::{
     classify_release_change, plan_downgrade,
 };
 pub use replica::{
-    ReplicaCursor, ReplicaFreshness, ReplicaRestore, parse_replica_journal,
-    restore_replica_entries, restore_replica_entries_with_runtime, restore_replica_journal,
-    restore_replica_journal_with_runtime, serve_replica,
+    PROMOTION_POLICY_NEVER_PROMOTE, PromotionPolicy, ReplicaCursor, ReplicaFreshness, ReplicaLag,
+    ReplicaLagState, ReplicaRestore, ReplicaStaleness, ReplicaStatus, WriterHead,
+    inspect_replica_cursor, parse_replica_journal, restore_replica_entries,
+    restore_replica_entries_with_runtime, restore_replica_journal,
+    restore_replica_journal_with_runtime, serve_replica, serve_replica_with_admission,
+    serve_replica_with_status,
 };
 pub use replication::{
     AcceptedFrame, MAX_REPLICATION_FRAME_BYTES, MAX_REPLICATION_PAYLOAD_BYTES, REPLICATION_DOMAIN,

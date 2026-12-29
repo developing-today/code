@@ -1,4 +1,5 @@
 """HTTP 408 retry policy tests (#25960)."""
+
 import importlib.util
 import sys
 import unittest
@@ -40,7 +41,9 @@ class Http408RetryTest(unittest.TestCase):
         self.assertEqual(d["action"], "no-retry")
 
     def test_attempt_budget_and_non_408(self):
-        self.assertEqual(mod.retry_decision(408, {}, R("GET", attempt=3))["action"], "no-retry")
+        self.assertEqual(
+            mod.retry_decision(408, {}, R("GET", attempt=3))["action"], "no-retry"
+        )
         self.assertEqual(mod.retry_decision(503, {}, R("GET"))["action"], "no-retry")
 
     def test_retry_after_parsed_and_clamped(self):

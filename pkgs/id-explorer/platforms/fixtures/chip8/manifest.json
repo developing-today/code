@@ -1,0 +1,68 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "chip8/base-smoke",
+    "systemId": "chip8",
+    "profileId": "chip8",
+    "title": "Base CHIP-8 Smoke",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "96c546d1ecc50776a5634562392eb94fec3f1cad888a124103b54fc3f83d44dc",
+    "sizeBytes": 24,
+    "description": "Original clean-room base CHIP-8 64x32 smoke ROM exercising sprite draw, timers, and deterministic state snapshots.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/chip8-archive.json",
+    "quirks": {
+      "file": "base_smoke.ch8"
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/chip8/cart/base-smoke/?sha256=96c546d1ecc5"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "superchip/schip-hires-smoke",
+    "systemId": "superchip",
+    "profileId": "superchip",
+    "title": "Super-CHIP Hi-Res Smoke",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "8103f921655679445dbed529497ee0860a61402b60b90941b77385e8c4bebec7",
+    "sizeBytes": 72,
+    "description": "Original clean-room Super-CHIP 128x64 hi-res smoke ROM exercising 00FF hires mode, 16x16 DXY0 sprite draw, scroll opcodes, and RPL flags.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/chip8-archive.json",
+    "quirks": {
+      "file": "schip_hires_smoke.ch8",
+      "hires": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/superchip/cart/schip-hires-smoke/?sha256=8103f9216556"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "xochip/xochip-dualplane-smoke",
+    "systemId": "xochip",
+    "profileId": "xochip",
+    "title": "XO-CHIP Dual-Plane Smoke",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "ddb438fde099c682ba34022286db39b13911db28a2a38d4dfa9be550e87d7762",
+    "sizeBytes": 46,
+    "description": "Original clean-room XO-CHIP 128x64 2bpp dual-plane smoke ROM exercising plane selection, 16-bit I load, and 4-color rendering.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/chip8-archive.json",
+    "quirks": {
+      "file": "xochip_dualplane_smoke.ch8",
+      "hires": true,
+      "planes": 2
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/xochip/cart/xochip-dualplane-smoke/?sha256=ddb438fde099"
+  }
+]

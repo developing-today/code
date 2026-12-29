@@ -6,6 +6,7 @@ stack traces. Copy make_problem() as the single error serializer.
 Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import json
@@ -23,9 +24,16 @@ def _clean_detail(detail: str | None) -> str | None:
     return "\n".join(kept).strip() or None
 
 
-def make_problem(status: int, title: str, *, detail: str | None = None,
-                 type_uri: str = "about:blank", instance: str | None = None,
-                 errors: list[dict] | None = None, **extensions) -> dict:
+def make_problem(
+    status: int,
+    title: str,
+    *,
+    detail: str | None = None,
+    type_uri: str = "about:blank",
+    instance: str | None = None,
+    errors: list[dict] | None = None,
+    **extensions,
+) -> dict:
     if not 400 <= status <= 599:
         raise ValueError("Problem Details here cover 4xx/5xx only")
     if not title:
@@ -55,5 +63,8 @@ def make_problem(status: int, title: str, *, detail: str | None = None,
 
 def to_response(status: int, title: str, **kwargs) -> tuple[int, str, str]:
     """Return (status, content_type, body) ready for any HTTP framework."""
-    return status, CONTENT_TYPE, json.dumps(
-        make_problem(status, title, **kwargs), separators=(",", ":"))
+    return (
+        status,
+        CONTENT_TYPE,
+        json.dumps(make_problem(status, title, **kwargs), separators=(",", ":")),
+    )

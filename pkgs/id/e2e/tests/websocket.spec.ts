@@ -694,6 +694,8 @@ test.describe("Multi-User Collab", () => {
   });
 
   test("bidirectional editing works", async ({ browser, baseURL }) => {
+    // setupCollabPair + multi-step 20s sync waits can exceed the 30s global timeout.
+    test.setTimeout(60_000);
     const { context1, context2, page1, page2 } = await setupCollabPair(browser, baseURL!);
 
     try {
@@ -719,14 +721,18 @@ test.describe("Multi-User Collab", () => {
       await page2.waitForTimeout(200);
       await page2.keyboard.type(" BBB", { delay: 100 });
 
+      // Verify User 2's own editor received the full input before asserting
+      // remote sync, so a dropped keystroke is distinguishable from a WS drop.
+      await expect(editor2).toContainText("BBB", { timeout: 10_000 });
+
       // Both should see content from both users
       await expect(editor1).toContainText("AAA", { timeout: 20_000 });
       await expect(editor1).toContainText("BBB", { timeout: 20_000 });
       await expect(editor2).toContainText("AAA", { timeout: 20_000 });
       await expect(editor2).toContainText("BBB", { timeout: 20_000 });
     } finally {
-      await context1.close();
-      await context2.close();
+      await context1.close().catch(() => {});
+      await context2.close().catch(() => {});
     }
   });
 
@@ -823,17 +829,21 @@ test.describe("Name-First URL Scheme", () => {
     await expect(page.locator("#editor-container")).toBeVisible({ timeout: 10_000 });
   });
 
-  test("/view/{name} redirects to /edit/{name}", async ({ page, baseURL }) => {
+  test("/view/{name} keeps the read-only preview separate from the editor", async ({ page, baseURL }) => {
     const fileName = `view-test-${Date.now()}.txt`;
-    // Create file first
     const createResp = await page.request.post(`${baseURL}/api/new`, {
       data: { name: fileName },
     });
     expect(createResp.ok()).toBeTruthy();
 
-    // Navigate to /view/{name} — should redirect to /edit/{name}
-    await page.goto(`/view/${encodeURIComponent(fileName)}`);
-    await page.waitForURL(/\/edit\//, { timeout: 10_000 });
-    expect(page.url()).toContain(`/edit/${encodeURIComponent(fileName)}`);
+    // Match the server's read_only_view_renders_plain_text_without_the_editor contract.
+    const path = `/view/${encodeURIComponent(fileName)}`;
+    const response = await page.goto(path);
+    expect(response?.status()).toBe(200);
+    expect(response?.request().redirectedFrom()).toBeNull();
+    await expect(page).toHaveURL(path);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(fileName);
+    await expect(page.locator("main pre")).toHaveCount(1);
+    await expect(page.locator("#editor-container, form, script")).toHaveCount(0);
   });
 });

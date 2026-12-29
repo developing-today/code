@@ -10,6 +10,11 @@
 //! - `RoomListing::retain_live` exact boundary pruning (`expires_at > at`).
 //! - `RankedFind` window validation (`> MAX_FIND_ROWS` rejected), `Count`/`First`/`Last`
 //!   total consistency, and local exclusion filtering.
+//!
+//! ABI drift audit (`2026-12-26T07:31:48Z`): Rust-only `dht::directory` / `protocol::ranked`
+//! property test suite with no C FFI exports or Roc host shims; verified free of drift against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
 
 use id_sync::dht::directory::{Directory, Hint, RoomListing, validate};
 use id_sync::protocol::ranked::{FindWindow, MAX_FIND_ROWS, RankedFind};

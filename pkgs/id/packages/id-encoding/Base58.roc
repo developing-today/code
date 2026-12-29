@@ -32,6 +32,25 @@ Base58 := {}.{
     ## Runs in O(n) without performing big-integer base conversion.
     is_valid : Str -> Bool
     is_valid = |text| List.all(Str.to_utf8(text), |c| decode_digit(c) < 58)
+
+    ## True when a single ASCII byte belongs to the Bitcoin Base58 alphabet.
+    is_valid_char : U8 -> Bool
+    is_valid_char = |c| decode_digit(c) < 58
+
+    ## Canonical 58-character Bitcoin Base58 alphabet string.
+    alphabet_str : Str
+    alphabet_str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+    ## Count leading `'1'` characters (which encode leading zero bytes).
+    leading_zeros : Str -> U64
+    leading_zeros = |text| leading(Str.to_utf8(text), 49, 0)
+
+    ## Decode Base58 text into a UTF-8 string using lossy replacement for invalid UTF-8 bytes.
+    decode_str_lossy : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    decode_str_lossy = |text| match decode(text) {
+        Ok(bytes) => Ok(Str.from_utf8_lossy(bytes))
+        Err(reason) => Err(reason)
+    }
 }
 
 ## O(1) ASCII range lookup for the Bitcoin Base58 alphabet; returns 58 if invalid.
@@ -113,3 +132,13 @@ expect !Base58.is_valid("Cn0eVZg")
 expect !Base58.is_valid("1O")
 expect !Base58.is_valid("1I")
 expect !Base58.is_valid("1l")
+expect Str.count_utf8_bytes(Base58.alphabet_str) == 58
+expect Base58.is_valid_char(49) == Bool.True
+expect Base58.is_valid_char(48) == Bool.False
+expect Base58.is_valid_char(79) == Bool.False
+expect Base58.is_valid_char(73) == Bool.False
+expect Base58.is_valid_char(108) == Bool.False
+expect Base58.leading_zeros("111abc") == 3
+expect Base58.leading_zeros("abc") == 0
+expect Base58.decode_str_lossy("Cn8eVZg") == Ok("hello")
+expect Base58.decode_str_lossy("Cn0eVZg") == Err(InvalidChar(2))

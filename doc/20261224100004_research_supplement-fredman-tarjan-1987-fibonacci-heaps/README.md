@@ -3,12 +3,12 @@
 - **Track / Cells**: Track A (`A829-A831`)
 - **Batch**: `21513-b626`
 - **Primary Sources**:
-  - [Michael L. Fredman and Robert E. Tarjan, "Fibonacci Heaps and Their Uses in Improved Network Optimization Algorithms", *Journal of the ACM*, July 1987, DOI: 10.1145/28869.28874](https://collaborate.princeton.edu/en/publications/fibonacci-heaps-and-their-uses-in-improved-network-optimization-a-2/)
+  - [Michael L. Fredman and Robert E. Tarjan, "Fibonacci Heaps and Their Uses in Improved Network Optimization Algorithms", _Journal of the ACM_, July 1987, DOI: 10.1145/28869.28874](https://collaborate.princeton.edu/en/publications/fibonacci-heaps-and-their-uses-in-improved-network-optimization-a-2/)
   - [Fredman & Tarjan (1987) Paper PDF](https://web.eecs.umich.edu/~pettie/matching/Fredman-Tarjan-Fibonacci-Heaps.pdf)
 
 ## Overview
 
-Published in *Journal of the ACM* (July 1987, developed in 1984), Michael L. Fredman and Robert E. Tarjan introduced **Fibonacci heaps** (F-heaps), extending binomial queues into a lazy collection of item-disjoint heap-ordered trees. Each node tracks a parent pointer, a pointer to one child, its rank (number of children), and participates in a circular doubly linked sibling list.
+Published in _Journal of the ACM_ (July 1987, developed in 1984), Michael L. Fredman and Robert E. Tarjan introduced **Fibonacci heaps** (F-heaps), extending binomial queues into a lazy collection of item-disjoint heap-ordered trees. Each node tracks a parent pointer, a pointer to one child, its rank (number of children), and participates in a circular doubly linked sibling list.
 
 ## Amortized Complexity and Core Properties
 

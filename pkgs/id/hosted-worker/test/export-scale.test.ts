@@ -26,10 +26,10 @@ async function buildHeldChain(count: number): Promise<HeldEvent[]> {
     });
     backlink = signed.idBytes;
     out.push({
-      id: signed.idHex,
+      id: signed.id,
       author: signed.authorHex,
       seq,
-      bytes: signed.envelopeBytes,
+      bytes: signed.bytes,
     });
   }
   return out;

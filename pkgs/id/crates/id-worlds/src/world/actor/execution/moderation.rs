@@ -433,7 +433,8 @@ mod tests {
                 what in "[a-z ]{1,40}",
             ) {
                 let mask = GovernanceScopes::all_recognized().bits();
-                let held = GovernanceScopes::from_bits(held_bits & mask).unwrap();
+                let held = GovernanceScopes::from_bits(held_bits & mask)
+                    .ok_or_else(|| TestCaseError::fail("masked held bits must be recognized"))?;
                 let msg = governance_refusal(held, GovernanceScopes::MODERATION, &what);
                 prop_assert_eq!(msg, format!("only an admin or a moderator {what}"));
             }
@@ -445,8 +446,10 @@ mod tests {
                 what in "[a-z ]{1,40}",
             ) {
                 let mask = known_mask();
-                let held = GovernanceScopes::from_bits(held_bits & mask).unwrap();
-                let action = GovernanceScopes::from_bits(action_bits & mask).unwrap();
+                let held = GovernanceScopes::from_bits(held_bits & mask)
+                    .ok_or_else(|| TestCaseError::fail("masked held bits must be recognized"))?;
+                let action = GovernanceScopes::from_bits(action_bits & mask)
+                    .ok_or_else(|| TestCaseError::fail("masked action bits must be recognized"))?;
                 prop_assume!(action != GovernanceScopes::MODERATION);
 
                 let missing_bits = action.bits() & !held.bits();

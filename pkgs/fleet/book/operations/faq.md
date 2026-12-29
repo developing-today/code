@@ -16,7 +16,7 @@ The report header identifies the source file, when its paginated issue collectio
 
 **The broker is down — what do I do?**
 
-First, find out _which_ broker and _which layer_: `fleet agent doctor` for the seat, `fleet queue health` for the queue, `GET /health` for the secrets-broker. On a sandbox seat, the heal chain rebuilds the stack in order (tailscaled → relay → session broker → secrets broker → gh) on a roughly five-minute cycle. On the laptop, systemd owns the brokers — check the unit, and redeploy through the profile if the generation is bad. If the _queue_-broker is unreachable for a work verb, the client switches to the GitHub fallback with exit 6 rather than failing outright. See [Health checks and the heal stack](health-and-healing.md).
+First, find out _which_ broker and _which layer_: `fleet agent doctor` for the seat, `fleet queue health` for the queue, `GET /health` for the secrets-broker. On a sandbox seat, the heal chain rebuilds the stack in order (tailscaled → relay → session broker → secrets broker → gh) on a roughly five-minute cycle. On the laptop, systemd owns the brokers — check the unit, and redeploy through the profile if the generation is bad. If the _queue_-broker is unreachable for a work verb, the client switches to the GitHub fallback with exit 6 rather than failing outright. See [Health checks and the heal stack](health-and-healing.md) (and `doc/fleet-schedule-registry.md` for the central inventory of laptop systemd timers and scheduled workflows).
 
 **Where do secrets come from?**
 
@@ -24,7 +24,7 @@ By name, never by value in files or commands. The resolution path is the secrets
 
 **Why did placement pick Blacksmith?**
 
-Placement is a tiered cascade over the surfaces in `fleet-surfaces.json`: free GitHub-hosted Actions capacity first (Tier 1, least-loaded owner first), then Blacksmith (Tier 2) within its monthly budget — Blacksmith is a budgeted fallback, not a default, and a dispatch can require explicit allowance for paid capacity. A `--followup` dispatch sticks to the previous session's surface when that surface still has capacity and its owner's queued count is below the sticky threshold (2 on every shipped surface). See also: why did placement pick _anything_ — it picks from live capacity and local session history, per owner, not per repository whim.
+It no longer can: Blacksmith was disabled on 2026-12-28 (backed out org-wide) — the cascade's Tier 2 is commented out, the surface ships as status `disabled`, and the coordinator refuses Blacksmith claims. Before the disable, placement was a tiered cascade over the surfaces in `fleet-surfaces.json`: free GitHub-hosted Actions capacity first (Tier 1, least-loaded owner first), then Blacksmith (Tier 2) within its monthly budget — a budgeted fallback, not a default, with explicit allowance required for paid capacity. A `--followup` dispatch sticks to the previous session's surface when that surface still has capacity and its owner's queued count is below the sticky threshold (2 on every shipped surface). See also: why did placement pick _anything_ — it picks from live capacity and local session history, per owner, not per repository whim.
 
 **What is an `fp_` handle?**
 

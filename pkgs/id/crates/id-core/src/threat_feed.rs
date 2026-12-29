@@ -371,7 +371,7 @@ impl Subject {
         }
     }
 
-    fn kind(&self) -> &str {
+    const fn kind(&self) -> &str {
         match self {
             Self::Domain(_) => "domain",
             Self::ContentHash(_) => "content-hash",
@@ -640,7 +640,9 @@ impl Entry {
 
 /// The convergence oracle (§1.2): BLAKE3 over the sorted entry ids of an
 /// effective set, each prefixed by nothing and laid end to end after a
-/// domain string. Two subscribers at the same head compute the same hash.
+/// domain string.
+///
+/// Two subscribers at the same head compute the same hash.
 #[must_use]
 pub fn set_hash<'a>(ids: impl IntoIterator<Item = &'a EntryId>) -> [u8; 32] {
     let sorted: BTreeSet<&EntryId> = ids.into_iter().collect();
@@ -687,7 +689,7 @@ impl FeedParams {
     ///
     /// [`FeedError::Protocol`] for a newer protocol, or
     /// [`FeedError::Params`] naming the rule broken.
-    pub fn check(&self) -> Result<(), FeedError> {
+    pub const fn check(&self) -> Result<(), FeedError> {
         if self.protocol > PROTOCOL_VERSION {
             return Err(FeedError::Protocol(self.protocol));
         }
@@ -1162,7 +1164,7 @@ fn parse_hex32(text: &str) -> Option<[u8; 32]> {
         return None;
     }
     let mut out = [0_u8; 32];
-    for (slot, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+    for (slot, pair) in out.iter_mut().zip(bytes.as_chunks::<2>().0) {
         let high = hex_digit(*pair.first()?)?;
         let low = hex_digit(*pair.get(1)?)?;
         *slot = (high << 4) | low;

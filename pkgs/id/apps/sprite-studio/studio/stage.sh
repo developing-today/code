@@ -18,4 +18,6 @@ cp "$catalog/catalog.json" "$dest/assets/"
 cp "$catalog/tiny-town/"{town.png,License.txt} "$dest/assets/tiny-town/"
 node_modules/.bin/esbuild "$src/studio.mjs" --bundle --format=esm --outfile="$dest/studio.mjs"
 node_modules/.bin/esbuild graph/pilot.mjs --bundle --format=esm --outfile="$dest/pilot.mjs"
-sed 's|fetch("./auth"|fetch("/try/store/auth"|' store/account.mjs >"$dest/account.mjs"
+# A plain copy resolves account's sibling imports inside sprites/, where
+# the device and pairing modules do not exist. Keep absolute store URLs.
+node_modules/.bin/esbuild store/account.mjs --bundle --format=esm --external:'/try/*' --outfile="$dest/account.mjs"

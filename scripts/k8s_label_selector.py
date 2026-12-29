@@ -14,6 +14,7 @@ Grounded in doc/20261217202803_research_supplement-k8s-labels-selectors-equality
 (batch 21513-b314 Track F, cells F415-F417). Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import re
@@ -44,7 +45,9 @@ def validate_label_key(key: object) -> list[str]:
         if prefix in RESERVED_PREFIXES or prefix.endswith(
             tuple("." + p for p in RESERVED_PREFIXES)
         ):
-            errors.append(f"label key prefix is reserved for Kubernetes core: {prefix!r}")
+            errors.append(
+                f"label key prefix is reserved for Kubernetes core: {prefix!r}"
+            )
     else:
         name = parts[0]
     if not name or len(name) > 63:

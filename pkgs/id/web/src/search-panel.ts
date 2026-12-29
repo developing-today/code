@@ -193,8 +193,10 @@ function setupPanelEvents(): void {
   const view = panelState.view;
   if (!view) return;
 
+  // Leave candidate selection and confirmation to the input method in all three key handlers.
   // Tab cycles within the panel and Escape closes it from any control (#26284).
   panelEl.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (e.isComposing) return;
     if (e.key === "Tab") {
       trapPanelTab(panelEl, e);
     } else if (e.key === "Escape") {
@@ -209,6 +211,7 @@ function setupPanelEvents(): void {
 
   // Enter / ArrowDown = next, Shift+Enter / ArrowUp = prev
   searchInput.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (e.isComposing) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       findNext(view.state, view.dispatch, view);
@@ -235,6 +238,7 @@ function setupPanelEvents(): void {
   if (replaceInput) {
     replaceInput.addEventListener("input", () => syncQuery(view));
     replaceInput.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === "Enter") {
         e.preventDefault();
         replaceNext(view.state, view.dispatch, view);
@@ -304,9 +308,12 @@ function openPanel(view: EditorView, showReplace: boolean): void {
     const selectedText = view.state.doc.textBetween(from, to);
     if (selectedText.length > 0 && !selectedText.includes("\n")) {
       panelState.searchInput.value = selectedText;
-      syncQuery(view);
     }
   }
+
+  // Closing clears highlights but leaves the fields intact. Restore the
+  // visible query and recount against edits made while the panel was closed.
+  syncQuery(view);
 
   // Focus and select all
   panelState.searchInput?.focus();

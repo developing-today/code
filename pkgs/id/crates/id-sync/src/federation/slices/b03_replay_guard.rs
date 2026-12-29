@@ -407,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_guard_capacity_and_membership_observability() {
+    fn replay_guard_capacity_and_membership_observability() -> Result<(), &'static str> {
         let window = FreshnessWindow {
             max_age: 60,
             max_future_skew: 5,
@@ -429,16 +429,23 @@ mod tests {
         assert_eq!(guard.remaining_capacity(), 0);
         assert!(guard.is_saturated());
 
-        let sat = guard.admit(evt(3, 30, 105), 105).unwrap_err();
+        let Err(sat) = guard.admit(evt(3, 30, 105), 105) else {
+            return Err("accepted a new event despite a saturated ledger");
+        };
         assert_eq!(sat.as_str(), "ledger_saturated");
         assert!(sat.is_capacity_or_clock_fault());
 
-        let rep = guard.admit(evt(1, 10, 100), 105).unwrap_err();
+        let Err(rep) = guard.admit(evt(1, 10, 100), 105) else {
+            return Err("accepted a replay");
+        };
         assert_eq!(rep.as_str(), "replay");
         assert!(!rep.is_capacity_or_clock_fault());
 
-        let reg = guard.admit(evt(4, 40, 104), 104).unwrap_err();
+        let Err(reg) = guard.admit(evt(4, 40, 104), 104) else {
+            return Err("accepted a regressed clock");
+        };
         assert_eq!(reg.as_str(), "clock_regressed");
         assert!(reg.is_capacity_or_clock_fault());
+        Ok(())
     }
 }

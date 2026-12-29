@@ -69,3 +69,10 @@ Primary references:
 3. **Verify CSRF Middleware Against Chosen Policy**: Confirm that server-side
    CSRF checks handle `Origin` and `Sec-Fetch-Site` cleanly under the deployed
    `Referrer-Policy` for both HTML form posts and `fetch()` calls.
+   | Policy Directive | Same-Origin | Cross-Origin (HTTPS -> HTTPS) | Cross-Origin Downgrade (HTTPS -> HTTP) |
+   | --- | --- | --- | --- |
+   | **`no-referrer`** | Omitted | Omitted | Omitted |
+   | **`same-origin`** | Full URL | Omitted | Omitted |
+   | **`strict-origin`** | Origin only | Origin only | Omitted |
+   | **`strict-origin-when-cross-origin`** (modern browser default) | Full URL | Origin only | Omitted |
+   | **`no-referrer-when-downgrade`** | Full URL | Full URL | Omitted |

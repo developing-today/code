@@ -68,3 +68,8 @@ The sample is intentionally unsigned. Kinds are run, artifact, receipt and encry
 - #28059 Integrate public verification services with versioned deployment, trust and interoperability checks
 
 Related work includes #27664, #27951, #27962 and #28005.
+
+## Implementation surface (`src/score-verifier.mjs` & `player/replays/evidence.mjs`)
+
+- `src/score-verifier.mjs` re-exports `terminalPoints` from `player/club/app-services.mjs` and exports `scoreGame(id)` (`id === "pacifism" || hasSoloBoard(id)`), `inspectMockedEffects(frames)`, `beginWitness(now)`, `advanceWitness(previous, token, frames, now, start)`, and `verifyScore(bundle, env, context = null)`.
+- `player/replays/evidence.mjs` exports `verifiedEnvelope({ id, bytes }, key, inspect)`, `openEvidence(selected, key, inspect, fetchById)`, and `openPeerFiles(files, publicKey, inspect)`.

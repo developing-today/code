@@ -2,9 +2,7 @@
   "allow_destroy": false,
   "changes": [
     {
-      "actions": [
-        "create"
-      ],
+      "actions": ["create"],
       "address": "cloudflare_r2_custom_domain.pki_primary",
       "classification": "create",
       "importing": false,

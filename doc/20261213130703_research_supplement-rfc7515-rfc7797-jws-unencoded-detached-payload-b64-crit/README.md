@@ -47,3 +47,8 @@ Standard RFC 7515 JWS signs `BASE64URL(protected) || '.' || BASE64URL(payload)`.
 
 - [RFC 7797: JSON Web Signature (JWS) Unencoded Payload Option -- RFC Editor](https://www.rfc-editor.org/info/rfc7797/)
 - [RFC 7797 Reference -- joserfc / Authlib](https://jose.authlib.org/en/rfc/7797/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Signing-input confusion by legacy JWS verifiers | Emitting `"b64": false` without listing `"b64"` in `"crit"` | Require `"b64"` in `"crit"` on both producer and verifier; reject tokens with `"b64": false` missing from `"crit"` before signature checks |
+  | Delimiter collision in Compact Serialization | Attaching an unencoded payload containing `.` (`0x2E`) in Compact Serialization | Use detached payloads (omitting the middle segment: `<protected>..<signature>`) or JSON Serialization for arbitrary binary/dot-containing payloads |
+  | Dynamic `b64` ambiguity across endpoints | Allowing the same endpoint to accept both `b64: true` and `b64: false` interchangeably | Pin `b64` mode per application profile / endpoint contract |

@@ -29,3 +29,4 @@ Chubby exposes a strict Unix-like tree of files and directories (e.g., `/ls/foo/
 ## 4. Spec-Gen and Verification Implications
 
 - Coordination-service specs modeled on Chubby should enforce whole-file atomic updates, monotonic instance/generation counters for fencing stale writers, explicit master-failover rescan events, and strict separation between coarse-grained leader-lease coordination and fine-grained data-plane locking.
+- **Primary Reference**: Mike Burrows, _The Chubby lock service for loosely-coupled distributed systems_, USENIX OSDI 2006 (`https://research.google.com/archive/chubby-osdi06.pdf`).

@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Adopt three high-leverage TIC-80 `v1.2`–`v1.4.1` patterns in the ROC Arcade web player:
+
 1. **Zero-Toggle WebGPU / WebGL2 Player**: Auto-select the WebGPU host bundle when `navigator.gpu` is available and silently fall back to WebGL2 otherwise.
 2. **Memory-Mapped PCM Ring & Per-Game PWA**: Expose a fixed-rate RAM-poked PCM buffer across the Wasm ABI and generate per-cartridge iOS/Android PWA manifests with game-specific cover icons.

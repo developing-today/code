@@ -43,3 +43,8 @@ When a `rustup` proxy (`cargo`, `rustc`, etc.) runs, it selects the active toolc
 ## 5. Sources
 
 - [Overrides -- The rustup book](https://rust-lang.github.io/rustup/overrides.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | CI or local developer silently builds with wrong Rust version despite repo `rust-toolchain.toml` | `RUSTUP_TOOLCHAIN` exported in shell/CI environment or a stale `rustup override` set in the repo root | Audit CI runners so `RUSTUP_TOOLCHAIN` is unset when using `rust-toolchain.toml` and verify active toolchain with `rustup show` |
+  | Missing `clippy`/`rustfmt` or cross-target silently ignored in `rust-toolchain.toml` | Combining `path = "..."` with `components`, `targets`, or `profile` directives | Use `channel` (never `path`) in committed `rust-toolchain.toml` files when declaring required `components`, `targets`, or `profile` |
+  | Monorepo subdirectory unexpectedly switches toolchains | A nested `rust-toolchain.toml` closer to `cwd` overrides a repo-root `rustup override` | Keep a single canonical `rust-toolchain.toml` at the workspace root unless sub-crates intentionally require distinct pinned channels |

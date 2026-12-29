@@ -1,4 +1,5 @@
 """ClusterTrustBundle migration tests (#27162)."""
+
 import importlib.util
 import sys
 import unittest
@@ -30,8 +31,11 @@ class ClusterTrustBundleTest(unittest.TestCase):
         self.assertEqual(mod.check_bundle(BUNDLE), [])
 
     def test_empty_pem_rejected(self):
-        bad = {"apiVersion": mod.API_VERSION, "kind": "ClusterTrustBundle",
-               "spec": {"trustAnchors": "  "}}
+        bad = {
+            "apiVersion": mod.API_VERSION,
+            "kind": "ClusterTrustBundle",
+            "spec": {"trustAnchors": "  "},
+        }
         self.assertTrue(any("PEM" in f for f in mod.check_bundle(bad)))
         self.assertEqual(mod.pem_anchor_count(""), 0)
         self.assertEqual(mod.pem_anchor_count(PEM), 1)
@@ -45,11 +49,20 @@ class ClusterTrustBundleTest(unittest.TestCase):
         self.assertTrue(mod.check_projected_volume({"projected": {"sources": []}}))
 
     def test_rbac_separation(self):
-        mixed = [{"subject": "sa", "verbs": ["attest", "get"],
-                  "signerName": "example.com/ca"}]
+        mixed = [
+            {
+                "subject": "sa",
+                "verbs": ["attest", "get"],
+                "signerName": "example.com/ca",
+            }
+        ]
         self.assertTrue(any("separate" in f for f in mod.check_rbac_separation(mixed)))
         separate = [
-            {"subject": "attester", "verbs": ["attest"], "signerName": "example.com/ca"},
+            {
+                "subject": "attester",
+                "verbs": ["attest"],
+                "signerName": "example.com/ca",
+            },
             {"subject": "reader", "verbs": ["get", "list", "watch"]},
         ]
         self.assertEqual(mod.check_rbac_separation(separate), [])

@@ -210,9 +210,13 @@
 .bh-panel .bh-card > button:last-child {
   margin-top: auto;
 }
-.bh-panel button:enabled:hover,
 .bh-panel button:enabled:active {
   filter: brightness(1.13);
+}
+@media (hover: hover) {
+  .bh-panel button:enabled:hover {
+    filter: brightness(1.13);
+  }
 }
 .bh-panel :is(button, summary):focus-visible {
   outline: 3px solid #fac267;
@@ -223,4 +227,15 @@
 }
 .bh-panel .bh-foot button {
   flex: 1 1 118px;
+}
+@media (max-width: 540px) {
+  .bh-panel {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .bh-panel button {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
 }

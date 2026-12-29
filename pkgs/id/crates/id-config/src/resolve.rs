@@ -46,6 +46,24 @@ pub struct ResolutionInput {
     pub authority_sync_scopes: Vec<SyncScope>,
 }
 
+impl ResolutionInput {
+    /// Number of optional scope override layers (`tenant`, `peer`, `link`,
+    /// `storage`, `operation`) populated in this input.
+    #[must_use]
+    pub fn active_override_count(&self) -> usize {
+        [
+            self.tenant.is_some(),
+            self.peer.is_some(),
+            self.link.is_some(),
+            self.storage.is_some(),
+            self.operation.is_some(),
+        ]
+        .into_iter()
+        .filter(|present| *present)
+        .count()
+    }
+}
+
 /// The deterministic result of layered resolution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedLayers {
@@ -55,6 +73,24 @@ pub struct ResolvedLayers {
     pub ceilings: Ceilings,
     /// Source of each resolved behavior field.
     pub provenance: BTreeMap<String, String>,
+}
+
+impl ResolvedLayers {
+    /// Returns the provenance source recorded for `field`, if present.
+    #[must_use]
+    pub fn source_of(&self, field: &str) -> Option<&str> {
+        self.provenance.get(field).map(String::as_str)
+    }
+
+    /// Number of resolved behavior fields whose winning source came from an
+    /// explicit scope override (`override:*`).
+    #[must_use]
+    pub fn overridden_field_count(&self) -> usize {
+        self.provenance
+            .values()
+            .filter(|source| source.starts_with("override:"))
+            .count()
+    }
 }
 
 /// Why layered resolution failed.
@@ -100,6 +136,21 @@ pub enum ResolveError {
     /// No authority scopes were supplied.
     #[error("authority must allow at least one sync scope")]
     EmptyAuthority,
+}
+
+impl ResolveError {
+    /// Stable machine-readable error code for structured diagnostics and
+    /// metrics.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::EmptyScope => "empty_scope",
+            Self::CeilingWidened { .. } => "ceiling_widened",
+            Self::ResourceExceeded { .. } => "resource_exceeded",
+            Self::AuthorityExceeded { .. } => "authority_exceeded",
+            Self::EmptyAuthority => "empty_authority",
+        }
+    }
 }
 
 /// Resolve layered behavior in the fixed precedence order.
@@ -285,4 +336,102 @@ fn check_narrowing(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn sample_ceilings() -> Ceilings {
+        Ceilings {
+            max_hops: 4,
+            max_bytes: 1_048_576,
+            max_time_ms: 5_000,
+            max_fan_out: 16,
+        }
+    }
+
+    fn empty_behavior() -> Behavior {
+        Behavior {
+            max_hops: None,
+            sync_scope: None,
+            tier: None,
+        }
+    }
+
+    #[test]
+    fn resolve_error_codes_are_stable_and_distinct() {
+        let errors = [
+            (ResolveError::EmptyScope, "empty_scope"),
+            (
+                ResolveError::CeilingWidened {
+                    scope: "tenant".to_owned(),
+                    field: "max_hops",
+                    attempted: 8,
+                    ceiling: 4,
+                },
+                "ceiling_widened",
+            ),
+            (
+                ResolveError::ResourceExceeded {
+                    scope: "override:op".to_owned(),
+                    field: "max_hops",
+                    value: 6,
+                    ceiling: 4,
+                },
+                "resource_exceeded",
+            ),
+            (
+                ResolveError::AuthorityExceeded {
+                    scope: "override:op".to_owned(),
+                    field: "sync_scope",
+                    value: SyncScope::Metadata,
+                },
+                "authority_exceeded",
+            ),
+            (ResolveError::EmptyAuthority, "empty_authority"),
+        ];
+        for (err, expected) in errors {
+            assert_eq!(err.code(), expected);
+        }
+    }
+
+    #[test]
+    fn resolution_input_counts_populated_override_layers() {
+        let mut input = ResolutionInput {
+            deployment: empty_behavior(),
+            mode: Mode::SingleNode,
+            tenant: None,
+            peer: None,
+            link: None,
+            storage: None,
+            operation: None,
+            resource_ceiling: sample_ceilings(),
+            authority_sync_scopes: vec![SyncScope::Metadata],
+        };
+        assert_eq!(input.active_override_count(), 0);
+
+        let override_layer = LayerOverride {
+            name: "tenant-a".to_owned(),
+            behavior: Behavior {
+                max_hops: Some(2),
+                sync_scope: None,
+                tier: None,
+            },
+            ceilings: CeilingOverride::default(),
+        };
+        input.tenant = Some(override_layer.clone());
+        input.operation = Some(LayerOverride {
+            name: "op-fast".to_owned(),
+            behavior: empty_behavior(),
+            ceilings: CeilingOverride::default(),
+        });
+        assert_eq!(input.active_override_count(), 2);
+
+        let resolved = resolve(&input).unwrap();
+        assert_eq!(resolved.source_of("max_hops"), Some("override:tenant-a"));
+        assert_eq!(resolved.source_of("missing_field"), None);
+        assert_eq!(resolved.overridden_field_count(), 1);
+    }
 }

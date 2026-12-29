@@ -135,12 +135,35 @@ try{
     await child.locator('#step').tap()
   }
   const before=await state()
-  for(const [width,height] of [[390,844],[740,320]]){
+  for(const [width,height] of [[320,568],[390,844],[740,320]]){
     await page.setViewportSize({width,height})
     await page.waitForTimeout(180)
     const rect=await iframe.boundingBox()
-    assert.ok(rect.width>=width-1&&rect.height>=height-46,JSON.stringify(rect))
-    assert.equal(await page.locator('#content a').count(),0)
+    // Viewport oracle: a full-height iframe shifted down by even one row of
+    // chrome clips its bottom controls. Check all four edges and hit testing.
+    assert.ok(Math.abs(rect.x)<=1&&Math.abs(rect.y)<=1&&
+      Math.abs(rect.x+rect.width-width)<=1&&Math.abs(rect.y+rect.height-height)<=1,JSON.stringify(rect))
+    assert.equal(await iframe.evaluate(el=>document.elementFromPoint(innerWidth/2,innerHeight-2)===el),true)
+    assert.equal(await page.locator('#content a, #content > button').count(),0)
+    const menu=page.locator('.cabinet-tools')
+    const chat=page.getByRole('button',{name:'Cabinet chat',exact:true})
+    const scores=page.locator('.cabinet-scores-toggle')
+    assert.equal(await chat.isVisible(),false)
+    await menu.tap()
+    await chat.waitFor()
+    await page.getByRole('button',{name:/ forums$/i}).waitFor()
+    assert.equal(await page.locator('#panel > header').evaluate(el=>el.scrollWidth<=el.clientWidth),true)
+    await scores.tap()
+    const drawer=page.locator('.cabinet-scores')
+    await drawer.waitFor()
+    assert.ok((await page.locator('#exit').boundingBox()).y+44<=(await drawer.boundingBox()).y)
+    // Dismiss one layer at a time without unmounting or reloading the game.
+    await page.keyboard.press('Escape')
+    await drawer.waitFor({state:'detached'})
+    assert.equal(await scores.evaluate(el=>el===document.activeElement),true)
+    await page.keyboard.press('Escape')
+    assert.equal(await menu.getAttribute('aria-expanded'),'false')
+    assert.equal(await iframe.isVisible(),true)
     if(player){
       assert.equal(await child.locator('#session-tabs:visible,#midway:visible,#player-card:visible').count(),0)
       await capture('bricks-'+width)
@@ -148,6 +171,7 @@ try{
   }
   await page.locator('#exit').tap()
   await motion('idle')
+  assert.equal(await page.locator('#panel > header button').count(),1)
   assert.deepEqual((await state()).slice(0,2),before.slice(0,2))
   assert.equal(await page.evaluate(()=>document.activeElement.id),'world')
   assert.deepEqual(errors,[])

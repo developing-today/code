@@ -10,10 +10,12 @@ def deployment(constraints, labels=None):
     return {
         "kind": "Deployment",
         "metadata": {"name": "web"},
-        "spec": {"template": {
-            "metadata": {"labels": labels or {"app": "web"}},
-            "spec": {"topologySpreadConstraints": constraints},
-        }},
+        "spec": {
+            "template": {
+                "metadata": {"labels": labels or {"app": "web"}},
+                "spec": {"topologySpreadConstraints": constraints},
+            }
+        },
     }
 
 
@@ -33,8 +35,7 @@ def codes(findings):
 
 class TopologySpreadLintTest(unittest.TestCase):
     def test_good_constraint_passes_even_with_tainted_pools(self):
-        findings = lint.validate([deployment([dict(GOOD)])],
-                                 tainted_node_pools=True)
+        findings = lint.validate([deployment([dict(GOOD)])], tainted_node_pools=True)
         self.assertEqual(findings, [])
 
     def test_missing_pod_template_hash(self):
@@ -50,46 +51,56 @@ class TopologySpreadLintTest(unittest.TestCase):
                 del bad["nodeTaintsPolicy"]
             else:
                 bad["nodeTaintsPolicy"] = policy
-            findings = lint.validate([deployment([bad])],
-                                     tainted_node_pools=True)
-            self.assertIn("node-taints-policy-not-honor",
-                          codes(findings), policy)
+            findings = lint.validate([deployment([bad])], tainted_node_pools=True)
+            self.assertIn("node-taints-policy-not-honor", codes(findings), policy)
             # Without tainted pools the same manifest is fine.
             findings = lint.validate([deployment([bad])])
-            self.assertNotIn("node-taints-policy-not-honor",
-                             codes(findings), policy)
+            self.assertNotIn("node-taints-policy-not-honor", codes(findings), policy)
 
     def test_min_domains_requires_do_not_schedule(self):
-        bad = dict(GOOD, whenUnsatisfiable="ScheduleAnyway",
-                   minDomains=3)
-        self.assertIn("min-domains-ignored",
-                      codes(lint.validate([deployment([bad])])))
+        bad = dict(GOOD, whenUnsatisfiable="ScheduleAnyway", minDomains=3)
+        self.assertIn("min-domains-ignored", codes(lint.validate([deployment([bad])])))
         good = dict(GOOD, minDomains=3)
         self.assertEqual(lint.validate([deployment([good])]), [])
 
     def test_structural_errors(self):
-        bad = {"maxSkew": 0, "whenUnsatisfiable": "Whatever",
-               "nodeTaintsPolicy": "Shrug",
-               "nodeAffinityPolicy": "Meh"}
+        bad = {
+            "maxSkew": 0,
+            "whenUnsatisfiable": "Whatever",
+            "nodeTaintsPolicy": "Shrug",
+            "nodeAffinityPolicy": "Meh",
+        }
         found = codes(lint.validate([deployment([bad])]))
-        self.assertTrue({
-            "missing-topology-key", "bad-max-skew",
-            "bad-when-unsatisfiable", "bad-node-taints-policy",
-            "bad-node-affinity-policy",
-            "missing-pod-template-hash"} <= found)
+        self.assertTrue(
+            {
+                "missing-topology-key",
+                "bad-max-skew",
+                "bad-when-unsatisfiable",
+                "bad-node-taints-policy",
+                "bad-node-affinity-policy",
+                "missing-pod-template-hash",
+            }
+            <= found
+        )
 
     def test_match_label_keys_overlap_and_selector_miss(self):
         bad = dict(GOOD, matchLabelKeys=["pod-template-hash", "app"])
-        self.assertIn("match-label-keys-overlap-selector",
-                      codes(lint.validate([deployment([bad])])))
+        self.assertIn(
+            "match-label-keys-overlap-selector",
+            codes(lint.validate([deployment([bad])])),
+        )
         bad = dict(GOOD, labelSelector={"matchLabels": {"app": "api"}})
-        self.assertIn("selector-misses-template",
-                      codes(lint.validate([deployment([bad])])))
+        self.assertIn(
+            "selector-misses-template", codes(lint.validate([deployment([bad])]))
+        )
 
     def test_duplicate_constraint_warns_and_non_workloads_skipped(self):
         findings = lint.validate(
-            [deployment([dict(GOOD), dict(GOOD)]),
-             {"kind": "ConfigMap", "metadata": {"name": "x"}}])
+            [
+                deployment([dict(GOOD), dict(GOOD)]),
+                {"kind": "ConfigMap", "metadata": {"name": "x"}},
+            ]
+        )
         self.assertIn("duplicate-constraint", codes(findings))
         self.assertEqual(lint.errors(findings), [])
 

@@ -10,6 +10,7 @@ precondition, not a follow-up.  Provisioning itself stays with the
 umbrella (the tenancy is externally blocked); this module only
 judges a recorded state.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -37,9 +38,14 @@ def verdict(state: CloudState) -> dict:
         return {
             "status": "refused",
             "reason": "PAYG enabled without quotas and budget alert guardrails",
-            "missing": [m for m, ok in
-                        (("quotas", state.quotas_set),
-                         ("budget-alert", state.budget_alert_set)) if not ok],
+            "missing": [
+                m
+                for m, ok in (
+                    ("quotas", state.quotas_set),
+                    ("budget-alert", state.budget_alert_set),
+                )
+                if not ok
+            ],
         }
     if state.tenancy_status != "live":
         if not state.blocker_next_step:
@@ -53,22 +59,33 @@ def verdict(state: CloudState) -> dict:
             "reason": f"tenancy {state.tenancy_status}; next: {state.blocker_next_step}",
             "missing": ["live-tenancy"],
         }
-    for name, ok in (("quotas", state.quotas_set),
-                     ("budget-alert", state.budget_alert_set),
-                     ("api-keys", state.api_keys_ready)):
+    for name, ok in (
+        ("quotas", state.quotas_set),
+        ("budget-alert", state.budget_alert_set),
+        ("api-keys", state.api_keys_ready),
+    ):
         if not ok:
             missing.append(name)
     if missing:
-        return {"status": "not-ready", "reason": "guardrails incomplete",
-                "missing": missing}
+        return {
+            "status": "not-ready",
+            "reason": "guardrails incomplete",
+            "missing": missing,
+        }
     if state.witness_nodes == 0:
-        return {"status": "ready-to-provision",
-                "reason": "tenancy live with guardrails; free fleet not yet up",
-                "missing": ["witness-nodes"]}
+        return {
+            "status": "ready-to-provision",
+            "reason": "tenancy live with guardrails; free fleet not yet up",
+            "missing": ["witness-nodes"],
+        }
     if not state.egress_patterns_documented:
-        return {"status": "provisioned-undocumented",
-                "reason": "fleet up; egress-offload patterns not documented",
-                "missing": ["egress-patterns"]}
-    return {"status": "complete",
-            "reason": "tenancy live, guardrails set, fleet up, egress documented",
-            "missing": []}
+        return {
+            "status": "provisioned-undocumented",
+            "reason": "fleet up; egress-offload patterns not documented",
+            "missing": ["egress-patterns"],
+        }
+    return {
+        "status": "complete",
+        "reason": "tenancy live, guardrails set, fleet up, egress documented",
+        "missing": [],
+    }

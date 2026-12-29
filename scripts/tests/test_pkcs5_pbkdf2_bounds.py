@@ -1,4 +1,5 @@
 """PKCS #5 PBKDF2 bounds tests (#27429). Oracle: RFC 8018 + policy."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -30,10 +31,12 @@ class BoundsTest(unittest.TestCase):
             mod.validate_untrusted_decode("pbkdf2", mod.ITERATION_CEILING + 1)
 
     def test_errors_distinguishable(self):
-        self.assertFalse(issubclass(mod.LegacyAlgorithmRejected,
-                                    mod.IterationBoundViolation))
-        self.assertFalse(issubclass(mod.IterationBoundViolation,
-                                    mod.LegacyAlgorithmRejected))
+        self.assertFalse(
+            issubclass(mod.LegacyAlgorithmRejected, mod.IterationBoundViolation)
+        )
+        self.assertFalse(
+            issubclass(mod.IterationBoundViolation, mod.LegacyAlgorithmRejected)
+        )
 
     def test_legacy_decode_warns_not_breaks(self):
         warnings = mod.validate_untrusted_decode("pbes1", 1000)
@@ -46,19 +49,18 @@ class BoundsTest(unittest.TestCase):
             mod.validate_untrusted_decode("pbkdf2", 0)
 
     def test_subfloor_decode_warns(self):
-        warnings = mod.validate_untrusted_decode(
-            "pbkdf2", mod.ITERATION_FLOOR - 1)
+        warnings = mod.validate_untrusted_decode("pbkdf2", mod.ITERATION_FLOOR - 1)
         self.assertEqual(len(warnings), 1)
-        self.assertEqual(mod.validate_untrusted_decode(
-            "pbkdf2", mod.ITERATION_FLOOR), ())
+        self.assertEqual(
+            mod.validate_untrusted_decode("pbkdf2", mod.ITERATION_FLOOR), ()
+        )
 
     def test_derive_new_enforces_and_derives(self):
         with self.assertRaises(mod.IterationBoundViolation):
             mod.derive_new(b"pw", b"salt", mod.ITERATION_FLOOR - 1)
         derived = mod.derive_new(b"pw", b"salt", mod.ITERATION_FLOOR)
         self.assertEqual(len(derived), 32)
-        self.assertEqual(
-            derived, mod.derive_new(b"pw", b"salt", mod.ITERATION_FLOOR))
+        self.assertEqual(derived, mod.derive_new(b"pw", b"salt", mod.ITERATION_FLOOR))
 
 
 if __name__ == "__main__":

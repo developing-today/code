@@ -8,8 +8,8 @@
 //! cell through `send_tap`, and reads the answering view, which shows
 //! the move, through `next_view`. The session's frames
 //! are the bridge's own recording of that run (with the join
-//! capability redacted; it is a secret), never a hand-written
-//! transcript. The test asserts the recording is byte-identical to
+//! capability redacted and the synthetic form token normalized),
+//! never a hand-written transcript. The test asserts the recording is byte-identical to
 //! the committed session and that the suite passes on it: every frame
 //! inside the shell contract, every sent frame inside the capability
 //! statement's `sends`, and every workflow frame exercised.
@@ -20,21 +20,26 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use id_android_remote::{join_world_session, text_input};
+use id_android_remote::form::{FormTracker, form_result_frame};
+use id_android_remote::{RemoteSessionUpdate, join_world_session, text_input};
 use id_worlds::shell_contract::{
     CapabilityStatement, SessionSource, ShellContract, ShellSuite, SuiteEntry, check_suite,
 };
-use id_worlds::world::{WorldCore, WorldHandle, WorldLimits, WorldScopes};
+use id_worlds::world::{
+    EmptyWorldProgram, Participant, WorldCore, WorldEvent, WorldEventKind, WorldHandle,
+    WorldLimits, WorldProgram, WorldScopes,
+};
 use id_worlds::world_net::{WORLD_ALPN, WorldProtocol};
 use id_worlds::world_session::{WorldService, module_hash};
 use iroh::endpoint::{RelayMode, presets};
 use iroh::protocol::Router;
 use iroh::{Endpoint, EndpointAddr, TransportAddr};
 use iroh_blobs::store::mem::MemStore;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-const TIC_TAC_TOE: &[u8] = include_bytes!("../../../apps/tic-tac-toe/program/tic-tac-toe.wasm");
+const TIC_TAC_TOE: &[u8] = include_bytes!("../../../tests/fixtures/tic-tac-toe-v1.wasm");
 const TIMEOUT: Duration = Duration::from_secs(30);
+const FORM_TRIGGER: &str = "open form";
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -82,10 +87,79 @@ async fn loopback_endpoint() -> Endpoint {
         .expect("bind loopback Iroh endpoint")
 }
 
+/// A second, in-memory fixture program presents a single name field.
+#[derive(Default)]
+struct SuiteForm {
+    requested: bool,
+    token: Option<String>,
+}
+
+fn form(token: Option<&str>) -> Value {
+    let mut doc = json!({
+        "version": 1,
+        "form_id": "android-suite-form",
+        "title": "Name for this inspection",
+        "fields": [
+            {"kind": "text", "id": "name", "label": "Name", "required": true, "max_length": 32},
+        ],
+        "actions": [{"id": "send", "label": "Send"}],
+    });
+    if let Some(token) = token {
+        doc["kind"] = json!("form");
+        doc["presentation_token"] = json!(token);
+    }
+    doc
+}
+
+impl WorldProgram for SuiteForm {
+    fn wants(&mut self) -> anyhow::Result<Option<String>> {
+        if self.requested {
+            return Ok(None);
+        }
+        self.requested = true;
+        Ok(Some(
+            json!({"requests": [{
+                "id": "suite-form",
+                "cap": "form.present",
+                "args": {"form_id": "android-suite-form", "form": form(None)},
+            }]})
+            .to_string(),
+        ))
+    }
+
+    fn update(&mut self, event: &WorldEvent) -> anyhow::Result<()> {
+        if let WorldEventKind::System { event } = &event.kind {
+            let value: Value = serde_json::from_str(event)?;
+            if value["cap"] == "result" && value["id"] == "suite-form" && value["ok"] == true {
+                self.token = value["value"]["presentation_token"]
+                    .as_str()
+                    .map(str::to_owned);
+            }
+        }
+        Ok(())
+    }
+
+    fn view(&mut self, _viewer: &Participant) -> anyhow::Result<Option<String>> {
+        Ok(self
+            .token
+            .as_deref()
+            .map(|token| form(Some(token)).to_string()))
+    }
+}
+
 /// Drive the app's actual join and view path over a loopback host and
 /// return the session the bridge recorded.
 async fn record_live_session() -> String {
-    let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+    // Only this isolated fixture host grants its synthetic form capability.
+    let limits = WorldLimits {
+        grant_on_use: true,
+        ..WorldLimits::default()
+    };
+    let world = WorldHandle::spawn_with_device_manifest(
+        WorldCore::new("lobby", limits).unwrap(),
+        Box::<EmptyWorldProgram>::default(),
+        Some(WorldHandle::host_device_manifest()),
+    );
     let service = WorldService::new(world.clone(), Some("admin".to_owned()))
         .with_blob_store(MemStore::new().into());
     service
@@ -158,7 +232,122 @@ async fn record_live_session() -> String {
         matches!(&typed, id_android_remote::RemoteSessionUpdate::View(view) if view.data == answered.data),
         "the host answers with a view of the same board, got {typed:?}"
     );
-    let recorded = session.recorded_session_jsonl();
+    // The phone chats (#30232) and asks for the world's records (#30665);
+    // the host's event and records reply are recorded.
+    session
+        .send_queued_frame(&id_android_remote::chat::chat_frame("hello from android").unwrap())
+        .await
+        .expect("chat relayed to the host");
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            if let id_android_remote::RemoteSessionUpdate::Event(frame) =
+                session.next_update().await.unwrap()
+                && frame["event"]["kind"]["kind"] == "chat"
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the chat line comes back as an event before the deadline");
+    session
+        .send_records_query(capability.expose(), None, None)
+        .await
+        .expect("records query relayed to the host");
+    tokio::time::timeout(TIMEOUT, async {
+        loop {
+            if let id_android_remote::RemoteSessionUpdate::Records(_) =
+                session.next_update().await.unwrap()
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the host answers the records query before the deadline");
+    // Keep the same joined bridge and its earlier tap, resize, paste, chat
+    // and records frames. Change only the local fixture's program.
+    world
+        .install_program(
+            module_hash(b"android-suite-form"),
+            7,
+            Box::<SuiteForm>::default(),
+        )
+        .await
+        .expect("install the synthetic form program");
+    session
+        .send_text_input_frame(&text_input::text_frame(FORM_TRIGGER).unwrap())
+        .await
+        .expect("request the fixture form");
+    let tracker = FormTracker::default();
+    let active = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            if let RemoteSessionUpdate::View(view) = session.next_update().await.unwrap()
+                && let Some(active) = tracker.active(view.surface.as_ref())
+            {
+                return active;
+            }
+        }
+    })
+    .await
+    .expect("the bridge receives the presented form before the deadline");
+    let token = active
+        .form
+        .presentation_token
+        .clone()
+        .expect("live form token");
+    let values = json!({"name": "Synthetic tester"})
+        .as_object()
+        .unwrap()
+        .clone();
+    let answer = form_result_frame(&active.form, "send", values).expect("valid synthetic answer");
+    assert_eq!(
+        session.send_queued_frame(&answer).await.unwrap(),
+        "form_result"
+    );
+    let status = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            match session.next_update().await.unwrap() {
+                RemoteSessionUpdate::FormStatus(status) => return status,
+                RemoteSessionUpdate::InputRefused(_) => panic!("synthetic form was refused"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the host acknowledges the synthetic form before the deadline");
+    assert!(status.ok, "synthetic form was not accepted");
+
+    // Retain the structurally valid fixture link between presentation and
+    // answer, but never publish the live ephemeral token or join capability.
+    // The trigger's redundant input echo can arrive before or after form
+    // status. Keep the client paste, presented form, answer and status;
+    // exclude only the synthetic echo whose timing is not part of this
+    // workflow (the first 18 frames already exercise input events).
+    let trigger_data = json!(FORM_TRIGGER.as_bytes());
+    let mut recorded = String::new();
+    for entry in session.recorded_frames() {
+        let frame = &entry["frame"];
+        let kind = &frame["event"]["kind"];
+        if entry["from"] == "server"
+            && frame["type"] == "event"
+            && kind["kind"] == "input"
+            && kind["data"] == trigger_data
+        {
+            continue;
+        }
+        recorded.push_str(&entry.to_string());
+        recorded.push('\n');
+    }
+    let recorded = recorded.replace(&token, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    assert!(
+        !recorded.contains(capability.expose()),
+        "live join capability was not redacted"
+    );
+    assert!(
+        !recorded.contains(&token),
+        "live form token was not redacted"
+    );
     if let Some(path) = std::env::var_os("ID_ANDROID_SESSION_WRITE") {
         // Regenerate the committed session after a deliberate change.
         std::fs::write(path, &recorded).unwrap();
@@ -210,14 +399,14 @@ async fn suite_passes_on_the_android_entry() {
         "android suite verdict: {:?}",
         verdicts[0].failures
     );
-    assert_eq!(verdicts[0].frames, 13);
+    assert_eq!(verdicts[0].frames, 24);
 }
 
 #[tokio::test]
 async fn suite_fails_when_the_statement_claims_a_message_the_session_lacks() {
     let mut statement = statement();
-    statement.sends.insert("chat".to_owned());
-    statement.workflow.push("chat".to_owned());
+    statement.sends.insert("document".to_owned());
+    statement.workflow.push("document".to_owned());
     let committed = std::fs::read_to_string(contract_dir().join("sessions/android.jsonl")).unwrap();
     let contract = ShellContract::embedded().unwrap();
     let verdicts = check_suite(
@@ -230,13 +419,13 @@ async fn suite_fails_when_the_statement_claims_a_message_the_session_lacks() {
     );
     assert!(
         !verdicts[0].passed(),
-        "a statement claiming `chat` must fail: the recorded session never sends it"
+        "a statement claiming `document` must fail: the recorded session never sends it"
     );
     assert!(
         verdicts[0]
             .failures
             .iter()
-            .any(|failure| failure.contains("chat")),
+            .any(|failure| failure.contains("document")),
         "the failure names the unexercised claim: {:?}",
         verdicts[0].failures
     );

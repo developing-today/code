@@ -14,7 +14,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::error::{Error, Result};
 use crate::manifest::{Semantics, generic_list_filter};
-use crate::types::{Stmt, Value};
+use crate::types::{Row, Stmt, Value, parse_json_list};
 
 /// The sensitivity ladder, least to most restricted (Python
 /// `SENS_ORDER`). A ceiling admits its own level and everything
@@ -559,6 +559,36 @@ pub fn survivor_dist_stmt(vec_table: &str, qvec_json: &str, survivors: &[i64]) -
     )
 }
 
+/// Exact distances for shard index-branch survivors (#32979). The
+/// shard form of [`survivor_dist_stmt`]: it joins the shard's
+/// `chunks` table so the published-sensitivity filter is enforced
+/// in the statement, exactly as the shard scan statement enforces
+/// it — shard hits carry no sensitivity for a later filter stage.
+pub fn shard_survivor_dist_stmt(
+    vec_table: &str,
+    filters: &Filters,
+    qvec_json: &str,
+    survivors: &[i64],
+    pool: usize,
+) -> Stmt {
+    let allowed = filters.allowed_published_sens();
+    let mut args = vec![Value::text(qvec_json)];
+    args.extend(survivors.iter().map(|i| Value::Integer(*i)));
+    args.extend(allowed.iter().map(|s| Value::text(*s)));
+    args.push(Value::Integer(pool as i64));
+    Stmt::new(
+        format!(
+            "SELECT v.chunk_id AS cid, vector_distance_cos(v.vec, vector32(?)) AS dist \
+             FROM {vec_table} v JOIN chunks c ON c.id = v.chunk_id \
+             WHERE v.chunk_id IN ({}) AND c.sensitivity IN ({}) \
+             ORDER BY dist ASC LIMIT ?",
+            placeholders(survivors.len()),
+            placeholders(allowed.len())
+        ),
+        args,
+    )
+}
+
 /// The Python's `details_sql` with the placeholder list expanded.
 pub fn details_sql(shape: BackendShape, n_ids: usize) -> String {
     format!(
@@ -577,6 +607,48 @@ pub fn details_sql(shape: BackendShape, n_ids: usize) -> String {
         shape.sens_join,
         placeholders(n_ids)
     )
+}
+
+/// The Launchpad owner read (#30921): the `owner` generic-label
+/// values of each chunk's session, for the boundary pass's
+/// own-data class. New SQL with no Python parity surface (the
+/// Launchpad scope postdates the port); the dimension name is a
+/// bound parameter, never interpolated.
+pub fn owners_stmt(ids: &[i64]) -> Stmt {
+    let mut args = vec![Value::text(crate::launchpad::OWNER_DIMENSION)];
+    args.extend(ids.iter().map(|i| Value::Integer(*i)));
+    Stmt::new(
+        format!(
+            "SELECT c.id AS chunk_id, g.values_json AS owners_json \
+             FROM chunks c JOIN messages m ON m.id = c.message_id \
+             JOIN {} g ON g.session_id = m.session_id AND g.dimension = ? \
+             WHERE c.id IN ({})",
+            crate::manifest::GENERIC_LABELS_TABLE,
+            placeholders(ids.len())
+        ),
+        args,
+    )
+}
+
+/// Parse [`owners_stmt`] rows into chunk id -> owner identities.
+/// Label JSON that does not decode reads as no owners (the
+/// Python's `parse_json_list` rule), never as an error: a chunk
+/// whose owner stamp cannot be decoded is ownerless, fail closed.
+pub fn owners_from_rows(rows: &[Row]) -> std::collections::HashMap<i64, Vec<String>> {
+    let mut out = std::collections::HashMap::new();
+    for r in rows {
+        let Some(chunk_id) = r.get_i64("chunk_id") else {
+            continue;
+        };
+        let owners: Vec<String> = parse_json_list(r.get_text("owners_json"))
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        if !owners.is_empty() {
+            out.insert(chunk_id, owners);
+        }
+    }
+    out
 }
 
 pub const NEIGHBORS_SQL: &str = "SELECT id, chunk_idx, text FROM chunks \

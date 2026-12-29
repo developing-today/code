@@ -131,8 +131,10 @@ fn row_text(
     screen
         .cells
         .get(start..end)
-        .map(|slice| slice.iter().map(|cell| cell.symbol.as_str()).collect())
-        .unwrap_or_default()
+        .unwrap_or(&[])
+        .iter()
+        .map(|cell| cell.symbol.as_str())
+        .collect()
 }
 
 /// The `region_changed` changes between the screen an agent session
@@ -653,6 +655,69 @@ mod tests {
                 surface.cells.truncate(2);
                 let _ = row_text(&surface, row, from, to);
             }
+        }
+    }
+}
+#[cfg(test)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn row_text_never_panics_on_arbitrary_bounds(
+            row in any::<u16>(),
+            from in any::<u16>(),
+            to in any::<u16>(),
+            width in 0usize..=16,
+            height in 0usize..=8,
+        ) {
+            let cells = (0..width.saturating_mul(height))
+                .map(|_| crate::world_presentation::ScreenCell {
+                    symbol: "a".to_owned(),
+                    fg: 0,
+                    bg: 0,
+                    bold: false,
+                    columns: 1,
+                    token: None,
+                })
+                .collect();
+            if let Ok(screen) = crate::world_presentation::ScreenSurface::from_cells(width, height, cells) {
+                let text = row_text(&screen, row, from, to);
+                if from > to || usize::from(row) >= height || usize::from(to) > width {
+                    // Out-of-bounds or inverted ranges return empty or bounded slice safely without panic.
+                    prop_assert!(text.len() <= width.saturating_mul(height));
+                } else {
+                    prop_assert_eq!(text.len(), usize::from(to - from));
+                }
+            }
+        }
+
+        #[test]
+        fn normalize_paste_accepts_printable_ascii_and_normalizes_crlf(
+            text in "[ -~\t\r\n]{0,512}",
+        ) {
+            let res = normalize_paste(&text);
+            prop_assert!(res.is_ok());
+            if let Ok(bytes) = res {
+                prop_assert!(!bytes.contains(&b'\r'));
+                prop_assert!(bytes.len() <= 4096);
+                let expected = text.replace("\r\n", "\n").replace('\r', "\n");
+                prop_assert_eq!(bytes, expected.into_bytes());
+            }
+        }
+
+        #[test]
+        fn normalize_paste_rejects_disallowed_control_chars_and_oversize(
+            prefix in "[ -~]{0,32}",
+            ctrl in prop::sample::select(vec!['\x00', '\x07', '\x08', '\x1b', '\x7f']),
+            suffix in "[ -~]{0,32}",
+        ) {
+            let bad = format!("{prefix}{ctrl}{suffix}");
+            prop_assert!(normalize_paste(&bad).is_err());
+
+            let oversized = "x".repeat(4097);
+            prop_assert!(normalize_paste(&oversized).is_err());
         }
     }
 }

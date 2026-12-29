@@ -37,14 +37,14 @@ def _unb64(text):
 
 def fingerprint(sort, filters):
     """Stable fingerprint binding a cursor to one list query shape."""
-    canonical = json.dumps({"sort": sort, "filters": filters},
-                           sort_keys=True, separators=(",", ":"))
+    canonical = json.dumps(
+        {"sort": sort, "filters": filters}, sort_keys=True, separators=(",", ":")
+    )
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 
 def encode_cursor(last_key, sort, filters, secret):
-    payload = {"v": 1, "fp": fingerprint(sort, filters),
-               "last": list(last_key)}
+    payload = {"v": 1, "fp": fingerprint(sort, filters), "last": list(last_key)}
     body = _b64(json.dumps(payload, separators=(",", ":")).encode())
     sig = _b64(hmac.new(secret, body.encode(), hashlib.sha256).digest())
     return f"{body}.{sig}"
@@ -53,8 +53,7 @@ def encode_cursor(last_key, sort, filters, secret):
 def decode_cursor(cursor, sort, filters, secret):
     try:
         body, sig = cursor.split(".", 1)
-        expected = _b64(hmac.new(secret, body.encode(),
-                                 hashlib.sha256).digest())
+        expected = _b64(hmac.new(secret, body.encode(), hashlib.sha256).digest())
         if not hmac.compare_digest(sig, expected):
             raise CursorError("cursor signature mismatch")
         payload = json.loads(_unb64(body))
@@ -89,23 +88,32 @@ def paginate(items, sort, filters, secret, cursor=None, limit=None):
         last = decode_cursor(cursor, sort, filters, secret)
         while start < len(items) and tuple(items[start]["key"]) <= last:
             start += 1
-    page = items[start:start + limit]
+    page = items[start : start + limit]
     has_more = start + limit < len(items)
-    next_cursor = (encode_cursor(page[-1]["key"], sort, filters, secret)
-                   if has_more and page else None)
+    next_cursor = (
+        encode_cursor(page[-1]["key"], sort, filters, secret)
+        if has_more and page
+        else None
+    )
     return page, next_cursor, has_more
 
 
-def link_header(base_url, next_cursor=None, prev_cursor=None,
-                first_cursor=None, last_cursor=None):
+def link_header(
+    base_url, next_cursor=None, prev_cursor=None, first_cursor=None, last_cursor=None
+):
     """RFC 8288 Link header value for a paginated list response."""
     parts = []
-    for rel, cursor in (("next", next_cursor), ("prev", prev_cursor),
-                        ("first", first_cursor), ("last", last_cursor)):
+    for rel, cursor in (
+        ("next", next_cursor),
+        ("prev", prev_cursor),
+        ("first", first_cursor),
+        ("last", last_cursor),
+    ):
         if cursor:
             sep = "&" if "?" in base_url else "?"
             parts.append(
-                f'<{base_url}{sep}cursor={quote(cursor, safe="")}>; rel="{rel}"')
+                f'<{base_url}{sep}cursor={quote(cursor, safe="")}>; rel="{rel}"'
+            )
     return ", ".join(parts)
 
 
@@ -138,10 +146,13 @@ def negotiate_accept(header, available):
     best = None
     for index, candidate in enumerate(available):
         cand = candidate.lower()
-        matched = [(q, spec) for media, q, spec in ranges
-                   if media == "*/*" or media == cand
-                   or (media.endswith("/*")
-                       and cand.split("/", 1)[0] == media[:-2])]
+        matched = [
+            (q, spec)
+            for media, q, spec in ranges
+            if media == "*/*"
+            or media == cand
+            or (media.endswith("/*") and cand.split("/", 1)[0] == media[:-2])
+        ]
         if not matched:
             continue
         # Most specific matching range decides the effective q (RFC 9110).
@@ -158,7 +169,9 @@ if __name__ == "__main__":
     secret = b"demo-secret"
     rows = [{"key": (i,), "id": i} for i in range(5)]
     page, nxt, more = paginate(rows, "id", {}, secret, limit=2)
-    print([r["id"] for r in page], more,
-          link_header("/api/files", next_cursor=nxt))
-    print(negotiate_accept("text/html, application/json;q=0.9",
-                           ["application/json", "text/html"]))
+    print([r["id"] for r in page], more, link_header("/api/files", next_cursor=nxt))
+    print(
+        negotiate_accept(
+            "text/html, application/json;q=0.9", ["application/json", "text/html"]
+        )
+    )

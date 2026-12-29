@@ -38,3 +38,4 @@ RFC 4254 specifies the `ssh-connection` protocol layered over the SSH Transport 
   2. Verify sender pauses `CHANNEL_DATA` when remaining peer window reaches `0` and resumes only after `CHANNEL_WINDOW_ADJUST`.
   3. Verify `CHANNEL_EOF` neither decrements the receive window nor closes the reverse data stream, and `CHANNEL_CLOSE` triggers a symmetric `CHANNEL_CLOSE` before channel-ID reuse.
   4. Verify `GLOBAL_REQUEST` replies (`REQUEST_SUCCESS` / `REQUEST_FAILURE`) are emitted in strict request order when `want reply == true`.
+- **Primary Source**: T. Ylonen and C. Lonvick (Ed.), _The Secure Shell (SSH) Connection Protocol_, RFC 4254, January 2006 -- https://www.rfc-editor.org/rfc/rfc4254

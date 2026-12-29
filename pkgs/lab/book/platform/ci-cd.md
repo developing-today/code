@@ -37,15 +37,17 @@ worker; that tension is
 
 ## What CI does with Nix
 
-- `nix-ci.yml` — a nightly full `nix flake check` plus an
-  advisory `host-eval`, explicitly **not** a merge gate (per
+- `nix-ci.yml` — a nightly (`17 8 * * *` UTC + `workflow_dispatch`,
+  `doc/fleet-schedule-registry.md` Surface 4) full `nix flake check`
+  plus an advisory `host-eval`, explicitly **not** a merge gate (per
   `.github/ci-policy.md` and #3039).
 - `deploy-flake-checks.yml` and `flake-inputs-update.yml`.
 - `mcpx-nixbuild.yml`.
 - `container-images.yml` — `nix build` of the container packages,
   publishing to GHCR on push to main; see
   [Containers and Docker images](containers-and-images.md).
-- `id-check.yml` — the project check suite on the pattern above.
+- `id-check.yml` — the project check suite on the pattern above
+  (nightly `41 8 * * *` UTC + `workflow_dispatch`, Surface 4).
 
 The governing policy is nightly-on-main: CI is post-merge
 evidence, and merges never wait for it.
@@ -73,9 +75,10 @@ path.
 The current tree shows the follow-through in progress: many
 worker publish, promote and deploy workflows now exist —
 desktop-commander, id-mail, mcpx, message-bridge, pkarr,
-pm-console-edge, queue-transport-alert, voice-line. The two
-records are not the same statement, and the book does not merge
-them.
+pm-console-edge, voice-line (`queue-transport-alert` was
+subsequently retired on 2026-11-27 under #16242, with its probe
+folded into `pm-console-edge`). The two records are not the same
+statement, and the book does not merge them.
 
 ## Releases
 

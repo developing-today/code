@@ -93,8 +93,10 @@ dialog.id-skins::backdrop {
   cursor: pointer;
   touch-action: manipulation;
 }
-.id-skins button:enabled:hover {
-  border-color: var(--skin-lit);
+@media (hover: hover) {
+  .id-skins button:enabled:hover {
+    border-color: var(--skin-lit);
+  }
 }
 .id-skins button:focus-visible,
 .id-skins .skin-search:focus-visible,

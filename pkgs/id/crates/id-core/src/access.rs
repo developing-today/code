@@ -208,6 +208,7 @@ pub fn blobs_events(policy: AccessPolicy) -> EventSender {
 /// Build a blobs event handler for an ungated server: writes follow
 /// `policy`, local readers bypass transfer budgets, and every other
 /// outgoing chunk is charged to the peer windows in `budgets`.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 pub fn blobs_events_with_range_budgets(
     policy: AccessPolicy,
     budgets: BudgetPolicy,

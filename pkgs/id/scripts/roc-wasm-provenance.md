@@ -28,19 +28,24 @@ exit with status `0`.
   with mode `0o700` (removed on failure so partial bundles are never left
   behind). `--wasm-memory`, when supplied, must be a positive decimal integer
   without leading zeros in `1..4294967296` bytes (4 GiB).
-- `check <bundle>` — validates `provenance.json` and `module.wasm` against the
-  active compiler pin in `pkgs/id/nix/roc-version` and the resolved Roc
-  entrypoint.
+- `check <bundle> [--source <entry>] [--json]` — validates `provenance.json`
+  (schema `2` or legacy schema `1`) and `module.wasm` against the active
+  compiler pin in `pkgs/id/nix/roc-version` and the resolved Roc entrypoint.
+  Passing `--source <entry>` also verifies the receipt's recorded `"source"`
+  entry basename (a regular `.roc` file) and SHA-256 against `<entry>`, failing
+  closed on schema `1` receipts because they do not record a source entry.
 
-For automation, `check <bundle> --json` writes the validated schema-1 receipt
-as one JSON line only after every check passes. A failure still returns status
-`1` and reports its reason on stderr with no stdout. Without `--json`,
-the success message remains human-readable. JSON output is not an attestation.
+For automation, `check <bundle> [--source <entry>] --json` writes the validated
+receipt (schema `2`, or legacy schema `1`) as one JSON line only after every
+check passes. A failure still returns status `1` and reports its reason on
+stderr with no stdout. Without `--json`, the success message remains
+human-readable. JSON output is not an attestation.
 
 The expected compiler version pin is read from `pkgs/id/nix/roc-version`.
 Version checks enforce a 15-second timeout and `roc build` enforces a
 240-second timeout; the compiler binary's SHA-256 is re-checked after both
-`roc version` and `roc build` to reject mid-run replacement.
+`roc version` and `roc build`, and the `.roc` source entry's SHA-256 is
+re-checked after `roc build`, to reject mid-run replacement or edits.
 
 ## Receipt schema and guarantees
 
@@ -48,14 +53,18 @@ Version checks enforce a 15-second timeout and `roc build` enforces a
 `module.wasm` (verified to be a regular, non-symlink file starting with the
 core WebAssembly v1 magic/version header `\x00asm\x01\x00\x00\x00`) and a
 structured `provenance.json` (regular, non-symlink file capped at 4,096 bytes)
-with exact schema `1`:
+with exact schema `2` (#26108):
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "compiler": {
     "version": "<pkgs/id/nix/roc-version>",
     "entrypoint_sha256": "<64 lowercase hex chars>"
+  },
+  "source": {
+    "name": "<entry>.roc",
+    "sha256": "<64 lowercase hex chars>"
   },
   "artifact": {
     "name": "module.wasm",
@@ -63,6 +72,9 @@ with exact schema `1`:
   }
 }
 ```
+
+Legacy schema `1` receipts (which omit the `"source"` object) remain accepted
+by `check <bundle>` unless `--source <entry>` is passed.
 
 If the resolved command is a launcher (including the repository's Nix wrapper),
 its `entrypoint_sha256` covers the launcher, not anything it executes. To bind
@@ -76,6 +88,28 @@ The checker rejects duplicate or unknown receipt fields, oversized receipts
 artifact label before asking the compiler for its version. It does not execute
 or validate the Wasm beyond checking its header and digest. Use a private parent
 directory you control for the output bundle.
+
+## Host ABI & Platform Contracts
+
+- **Target Wasm32 platforms:** `scripts/roc_wasm_provenance.py build` compiles
+  `.roc` entrypoints with `--target=wasm32` for guests targeting
+  [`examples/roc-world/platform.roc`](../examples/roc-world/platform.roc) (16
+  `plaza_*` exports + linear `memory`, 8 callbacks, including
+  `plaza_abi_version`, `plaza_compiler_dialect_version`, and
+  `plaza_state_codec_version`; see
+  [`examples/roc-world/ABI.md`](../examples/roc-world/ABI.md)),
+  [`examples/roc-world/platform-pure.roc`](../examples/roc-world/platform-pure.roc)
+  (15 `plaza_*` exports, 7 callbacks, omitting `plaza_wants`), or
+  [`examples/roc-web-wasm/platform.roc`](../examples/roc-web-wasm/platform.roc)
+  (14 `web_*` exports + linear `memory`, 8 callbacks; see
+  [`examples/roc-web-wasm/ABI.md`](../examples/roc-web-wasm/ABI.md)).
+- **Scope boundary:** Distinct from native `x64musl` 3-callback stdio builds
+  ([`examples/roc-stdio/platform.roc`](../examples/roc-stdio/platform.roc),
+  [`examples/roc-stdio/README.md`](../examples/roc-stdio/README.md)); the
+  checker verifies only the core WebAssembly v1 header and SHA-256 digests and
+  does not inspect runtime `wants` capability negotiation
+  ([`WANTS_PROTOCOL.md`](../crates/id-caps/WANTS_PROTOCOL.md),
+  [`ABI.md#capability-protocol`](../examples/roc-world/ABI.md#capability-protocol)).
 
 A receipt records this invocation and checks for drift; it is **not** signed,
 does not authenticate the build host or compiler distribution, and does not

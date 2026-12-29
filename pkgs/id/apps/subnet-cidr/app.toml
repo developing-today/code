@@ -5,6 +5,8 @@ version = "0.1.0"
 description = "Work out IPv4 networks, masks and host counts, split and aggregate CIDR blocks, and expand, compress and size IPv6 prefixes with exact integer math."
 primary_genre = "calculator"
 genres = ["calculator", "everyday-tool"]
+topics = ["networking", "dev"]
+tags = ["ipv4", "ipv6", "cidr", "subnets"]
 
 [program]
 kind = "roc-world"

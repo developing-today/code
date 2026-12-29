@@ -123,9 +123,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"verified: {args.domain} nameservers = {got}")
             return 0
         time.sleep(20)
-    print(
-        f"timeout: read-back {got} != requested {want}", file=sys.stderr
-    )
+    print(f"timeout: read-back {got} != requested {want}", file=sys.stderr)
     return 1
 
 

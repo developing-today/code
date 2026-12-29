@@ -108,6 +108,7 @@ key() { printf '%s' "$1" | tr '/:' '__'; }
 cmd="${1:-}"
 shift || true
 case "$cmd" in
+  listremotes) printf 'backupdrive:\ndrive:\n' ;;
   copyto) cp "$1" "$store/$(key "$2")" ;;
   cat)
     f="$store/$(key "$1")"
@@ -214,7 +215,7 @@ no_upload() { # $1 scenario name
 copied_both() { # $1 scenario name — copyto recorded for BOTH offsite legs
   local log="$TMP_ROOT/$1/rclone-calls.log"
   [[ -f $log ]] || return 1
-  grep -qE '^copyto .*/dashboard-2026-10-28\.tar\.zst r2bak:.*/dashboard-2026-10-28\.tar\.zst$' "$log" &&
+  grep -qE '^copyto .*/dashboard-2026-10-28\.tar\.zst backupdrive:.*/dashboard-2026-10-28\.tar\.zst$' "$log" &&
     grep -qE '^copyto .*/dashboard-2026-10-28\.tar\.zst drive:.*/dashboard-2026-10-28\.tar\.zst$' "$log"
 }
 

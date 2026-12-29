@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 5506 -- Reduced-Size RTCP
 
 - **Batch / Cells**: `21513-b636` (Track B: `B841-B843`)
-- **Primary Source**: I. Johansson and M. Westerlund, *Support for Reduced-Size Real-Time Transport Control Protocol (RTCP): Opportunities and Consequences*, IETF RFC 5506 (Proposed Standard, April 2009, DOI `10.17487/RFC5506`) -- https://www.rfc-editor.org/info/rfc5506/
+- **Primary Source**: I. Johansson and M. Westerlund, _Support for Reduced-Size Real-Time Transport Control Protocol (RTCP): Opportunities and Consequences_, IETF RFC 5506 (Proposed Standard, April 2009, DOI `10.17487/RFC5506`) -- https://www.rfc-editor.org/info/rfc5506/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Protocol Motivation and Scope

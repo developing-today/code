@@ -7,8 +7,8 @@ always has an entry point and an entry point is never left undeclared:
 
 - roc-web-wasm <-> web/main.roc, with web/build.sh, [interfaces.web] and
   platforms.wasm_bundle = "web/<id>-web.wasm";
-- roc-stdio <-> stdio/main.roc;
-- roc-world <-> program/main.roc;
+- roc-stdio <-> stdio/main.roc, with stdio/build.sh;
+- roc-world <-> program/main.roc, with program/build.sh;
 - a line or page surface (roc-html, roc-gopher, roc-gemini, roc-telnet,
   roc-ssh) is served from the world program, so it needs roc-world;
 - a pure app that needs neither a clock nor other players and runs as a
@@ -68,6 +68,15 @@ def app_errors(app_dir: Path) -> list[str]:
             errors.append(f"{app_id}: platforms.wasm_bundle should be {expected!r}, "
                           f"not {platforms.get('wasm_bundle')!r}")
 
+    # A declared stdio or world target is only real once it can be built:
+    # the nightly world contract and the stdio smokes build through these.
+    # UNBUILT names the few targets the pinned compiler cannot build yet.
+    for platform, folder in (("roc-stdio", "stdio"), ("roc-world", "program")):
+        has_entry = (app_dir / folder / "main.roc").is_file()
+        known = (app_id, folder) in UNBUILT
+        if platform in supported and has_entry and not known and not (app_dir / folder / "build.sh").is_file():
+            errors.append(f"{app_id}: declares {platform} but has no {folder}/build.sh")
+
     line = [surface for surface in LINE_SURFACES if surface in supported]
     if line and "roc-world" not in supported:
         errors.append(f"{app_id}: declares {', '.join(line)} without roc-world, which serves them")
@@ -79,6 +88,14 @@ def app_errors(app_dir: Path) -> list[str]:
         if missing:
             errors.append(f"{app_id}: pure world app is missing {', '.join(missing)}")
     return errors
+
+
+# Targets the pinned Roc nightly cannot build yet (#32247): Guildhall
+# Frontier's world program stalls LLVM, and the dev backend emits one
+# function past WebAssembly's size limit. Take it off with its build.sh.
+UNBUILT = {
+    ("guildhall-frontier", "program"),
+}
 
 
 def check(apps_dir: Path) -> tuple[int, list[str]]:

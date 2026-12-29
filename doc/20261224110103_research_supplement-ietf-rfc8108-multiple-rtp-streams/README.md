@@ -18,12 +18,12 @@ RFC 8108 updates RFC 3550 and RFC 4585 to define unambiguous RTCP scheduling, ag
 
 ## 2. RTCP Scheduling, Aggregation, and Feedback Rules (Section 5)
 
-| Area | Normative Clarification in RFC 8108 |
-| --- | --- |
-| Per-SSRC Reporting | By default under RFC 3550, every active SSRC runs its own RTCP reporting state machine and sends Sender/Receiver Reports (SR/RR). |
+| Area                        | Normative Clarification in RFC 8108                                                                                                                                                                                              |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Per-SSRC Reporting          | By default under RFC 3550, every active SSRC runs its own RTCP reporting state machine and sends Sender/Receiver Reports (SR/RR).                                                                                                |
 | Compound Packet Aggregation | Multi-SSRC endpoints may aggregate RTCP packets from multiple local SSRCs into a single compound UDP datagram, provided `AVG_RTCP_SIZE` and scheduling timers are maintained carefully so RTCP bandwidth share is not distorted. |
-| AVPF/SAVPF Feedback SSRC | Clarifies which local SSRC should populate the feedback sender SSRC field and how early/immediate feedback scheduling interacts across co-located SSRCs. |
-| Redundant Reception Reports | Identifies the quadratic RTCP reporting overhead when many co-located SSRCs report on every peer SSRC (later optimized by RTCP Reporting Groups in RFC 8861). |
+| AVPF/SAVPF Feedback SSRC    | Clarifies which local SSRC should populate the feedback sender SSRC field and how early/immediate feedback scheduling interacts across co-located SSRCs.                                                                         |
+| Redundant Reception Reports | Identifies the quadratic RTCP reporting overhead when many co-located SSRCs report on every peer SSRC (later optimized by RTCP Reporting Groups in RFC 8861).                                                                    |
 
 ## 3. Dynamic SSRC Lifecycle and Premature Timeout Hazards (Sections 6-7)
 

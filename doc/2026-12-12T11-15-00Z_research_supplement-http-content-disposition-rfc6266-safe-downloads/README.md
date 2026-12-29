@@ -61,3 +61,9 @@ attachment` + `X-Content-Type-Options: nosniff`**: Never serve user-supplied
 3. **Never Trust Inbound `Content-Disposition` Filenames on Disk**: When
    downloading remote files in services or CLIs, extract only a validated
    basename and write into a dedicated staging directory.
+   | Directive / Parameter | RFC 6266 Semantics | Interoperability & Safety Rule |
+   | --- | --- | --- |
+   | **`inline`** | Default presentation; browser attempts to display the payload in-page | Never use for untrusted user uploads (especially HTML, SVG, XML, PDF) on the primary application origin |
+   | **`attachment`** | Signals the user agent to save the payload locally rather than rendering it inline | Pair with `X-Content-Type-Options: nosniff` and an explicit `Content-Type` |
+   | **`filename="ascii.pdf"`** | ASCII fallback filename parameter (quoted string) | Strip quotes, CR/LF control characters, and directory separators (`/`, `\`) before formatting |
+   attachment`+`X-Content-Type-Options: nosniff`**: Never serve user-supplied

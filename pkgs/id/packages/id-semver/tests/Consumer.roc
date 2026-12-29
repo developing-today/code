@@ -181,3 +181,23 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    candidates = ["1.0.0-alpha.1", "1.0.0+build.a", "1.0.0+build.b", "0.9.9", "1.0.0-rc.1"]
+    match (
+        Semver.highest(candidates),
+        Semver.lowest(candidates),
+        Semver.highest([]),
+        Semver.lowest(["1.0.0", "01.0.0"]),
+        Semver.highest(List.repeat("1.0.0", 257)),
+    ) {
+        (
+            Ok("1.0.0+build.a"),
+            Ok("0.9.9"),
+            Err(Semver.ListFailure.EmptyList),
+            Err(Semver.ListFailure.InvalidVersionAt(1)),
+            Err(Semver.ListFailure.TooManyVersions),
+        ) => Bool.True
+        _ => Bool.False
+    }
+}

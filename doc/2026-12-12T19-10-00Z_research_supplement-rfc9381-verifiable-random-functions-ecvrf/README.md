@@ -60,3 +60,9 @@ DNSSEC NSEC5, leader election, and tamper-evident randomness beacons.
   https://www.rfc-editor.org/info/rfc9381/
 - NCC Group -- Rigging the Vote: Uniqueness in Verifiable Random Functions (May 2023):
   https://www.nccgroup.com/research/rigging-the-vote-uniqueness-in-verifiable-random-functions/
+  | Property | Security Guarantee | Implementation Requirement |
+  | --- | --- | --- |
+  | **Uniqueness** | For any fixed `PK` and `alpha`, at most one valid `beta` exists -- the key holder cannot "reroll" outputs | Bind `Gamma` into the challenge hash `c = Hash(Y, H, Gamma, U, V)` and enable `validate_key = TRUE` in `ECVRF_verify` for _full uniqueness_ under malicious keys |
+  | **Collision Resistance** | Computationally infeasible to find distinct inputs `alpha_1 != alpha_2` mapping to the same `beta` | Full collision resistance requires `validate_key = TRUE` during verification |
+  | **Pseudorandomness** | Without `pi` (and without `SK`), `beta` is indistinguishable from uniform random even given outputs on other inputs | Use high-entropy key generation and RFC 9380 hash-to-curve suites (`ECVRF-EDWARDS25519-SHA512-ELL2`, `ECVRF-P256-SHA256-SSWU`) for constant-time `encode_to_curve` |
+  proof `pi` is _not_ designed to hide the input `alpha`. Anyone knowing `PK`

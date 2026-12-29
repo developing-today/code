@@ -305,10 +305,14 @@ defineSuperCase(
     await j.page.keyboard.press("x");
     await j.page.locator("#panel[open] .freight").waitFor({ state: "visible" });
 
-    const title = (await j.page.locator("#title").textContent()) || "";
-    ctx.assert.equal(title, "FREIGHT  /  0. 0.");
-    const titleIris = title.match(/\d+\. \d+\./)?.[0] || "";
-    if (titleIris) j.seenIrisLabels.add(titleIris);
+    const map = j.page.locator("#panel .freight");
+    const mapAtOrigin = {
+      heading: await j.page.locator("#title").textContent(),
+      x: await map.getByLabel("X", { exact: true }).inputValue(),
+      y: await map.getByLabel("Y", { exact: true }).inputValue(),
+      searchVisible: await map.getByRole("searchbox", { name: "Find" }).isVisible(),
+      canvasVisible: await map.getByLabel("Cabinet and visitor positions").isVisible(),
+    };
     const receipt = await waitForFreightMsg(j, freightStart);
     ctx.assert.ok(receipt, "Expected server freight receipt on first pillar open");
     ctx.assert.equal(receipt.greeting, "INITIALIZED");
@@ -317,7 +321,18 @@ defineSuperCase(
     ctx.assert.equal(status, "INITIALIZED");
     j.banners.push(status);
 
-    ctx.assertOracle("ORA-WAREHOUSE-TUBE", { banner: status, irisLabel: titleIris });
+    // The Map heading is a coordinate pair; the Iris label belongs
+    // to an actual stop row. Temporarily bookmark the origin to read it.
+    const bookmark = map.getByRole("button", { name: "Bookmark", exact: true });
+    ctx.assert.equal((await bookmark.textContent())?.trim(), "☆");
+    await bookmark.click();
+    const row = map.locator("nav").getByRole("button", { name: "★ 0. 0.", exact: true });
+    await row.waitFor({ state: "visible" });
+    const irisLabel = (await row.textContent()).trim().replace(/^★\s+/, "");
+    j.seenIrisLabels.add(irisLabel);
+    await bookmark.click();
+    ctx.assert.equal((await bookmark.textContent())?.trim(), "☆");
+    ctx.assertOracle("ORA-WAREHOUSE-TUBE", { banner: status, mapAtOrigin, irisLabel });
     ctx.assertOracle("ORA-FLOORPLAN-TOPO", { irisLabels: [...j.seenIrisLabels] });
   },
 );
@@ -338,19 +353,30 @@ defineSuperCase(
     await map.locator("nav button").filter({ hasText: "Rally" }).first().click();
     ctx.assert.equal((await map.getByRole("status").textContent())?.trim(), "Rally");
 
+    const x = await map.getByLabel("X", { exact: true }).inputValue();
+    const y = await map.getByLabel("Y", { exact: true }).inputValue();
+    const coordinate = `${x},${y}`;
     const copyBtn = map.getByRole("button", { name: "Copy", exact: true });
     await copyBtn.click();
-    await map.getByRole("status").filter({ hasText: /^COPIED$|^\d+,\d+$/ }).waitFor({ state: "visible" });
-    const copyText = (await map.getByRole("status").textContent())?.trim() || "";
-    ctx.assert.equal(copyText === "COPIED" || /^\d+,\d+$/.test(copyText), true);
-
+    await j.page.waitForFunction((expected) => {
+      const status = document.querySelector('.freight [role="status"]')?.textContent?.trim();
+      return status === "COPIED" || status === expected;
+    }, coordinate);
+    const copyText = (await map.getByRole("status").textContent())?.trim();
+    ctx.assert.equal(copyText === "COPIED" || copyText === coordinate, true);
+    if (copyText === "COPIED") {
+      ctx.assert.equal(await j.page.evaluate(() => navigator.clipboard.readText()), coordinate);
+    }
     const bookmarkBtn = map.getByRole("button", { name: "Bookmark", exact: true });
     ctx.assert.equal((await bookmarkBtn.textContent())?.trim(), "☆");
     await bookmarkBtn.click();
     ctx.assert.equal((await bookmarkBtn.textContent())?.trim(), "★");
-    const panelTitle = (await j.page.locator("#title").textContent()) || "";
-    const parsedIris = panelTitle.match(/\d+\. \d+\./)?.[0] || "";
-    ctx.assertOracle("ORA-WAREHOUSE-TUBE", { irisLabel: parsedIris });
+    const address = (await map.getByRole("status").textContent())?.trim();
+    ctx.assert.ok(address, "A bookmark reports the selected address");
+    await map.getByRole("searchbox", { name: "Find" }).fill("");
+    const bookmarkRow = map.locator("nav").getByRole("button", { name: `★ ${address}`, exact: true });
+    await bookmarkRow.waitFor({ state: "visible" });
+    ctx.assertOracle("ORA-WAREHOUSE-TUBE", { viewportEntities: await map.locator("nav button").count() });
   },
 );
 
@@ -604,7 +630,7 @@ defineSuperCase(
     tier: 4,
     milestone: "m4",
     oracle: ["ORA-WAREHOUSE-TUBE"],
-    title: "Return iris 150. 0. denies unvisited walk-in (4,0) and returns player to registered 0. 0.",
+    title: "Return iris 150. 0. denies unvisited walk-in (4,0) and returns player to registered 0,0",
   },
   async (ctx) => {
     const j = await ensureJourney();
@@ -622,13 +648,20 @@ defineSuperCase(
     ctx.assert.equal(deniedText, "NOT FOUND");
     ctx.assertOracle("ORA-WAREHOUSE-TUBE", { returningToUnvisitedWalkin: true, returnAllowed: !/not found/i.test(deniedText) });
 
-    const navEntries = map.locator("nav button");
-    ctx.assert.equal(await navEntries.count(), 1);
-    ctx.assert.match((await navEntries.first().textContent()) || "", /0\. 0\./);
-    await navEntries.first().click();
+    const nav = map.locator("nav");
+    ctx.assert.equal(await nav.locator("button").count(), 1);
+    // A registered walk-in on this return list uses comma notation,
+    // unlike the dotted Iris we physically entered above.
+    await nav.getByRole("button", { name: "↩ 0,0", exact: true }).click();
+    ctx.assert.equal(await map.getByLabel("X", { exact: true }).inputValue(), "0");
+    ctx.assert.equal(await map.getByLabel("Y", { exact: true }).inputValue(), "0");
     await map.getByRole("button", { name: "Go", exact: true }).click();
 
-    await j.page.locator("#hint").filter({ hasText: "Tube" }).waitFor({ state: "visible", timeout: 15000 });
+    await j.page.waitForFunction(() => {
+      const position = document.querySelector("#world")?.dataset;
+      const hint = document.querySelector("#hint")?.textContent;
+      return position?.x === "0" && position?.y === "0" && hint?.includes("Tube");
+    }, null, { timeout: 15000 });
     const home = await getPos(j.page);
     ctx.assert.equal(home.x, 0);
     ctx.assert.equal(home.y, 0);

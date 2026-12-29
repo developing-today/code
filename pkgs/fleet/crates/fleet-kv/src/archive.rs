@@ -570,8 +570,9 @@ pub fn fetch(
         }
         let namespace = central::string(&row[0]);
         let key = central::string(&row[1]);
-        crate::validate_namespace(&namespace)
-            .map_err(|_| CentralError::Store(format!("archive row has malformed namespace '{namespace}'")))?;
+        crate::validate_namespace(&namespace).map_err(|_| {
+            CentralError::Store(format!("archive row has malformed namespace '{namespace}'"))
+        })?;
         crate::validate_key(&key)
             .map_err(|_| CentralError::Store(format!("archive row has malformed key '{key}'")))?;
         if !seen_keys.insert((namespace.clone(), key.clone())) {
@@ -614,8 +615,14 @@ pub fn fetch(
         let (blob_scope_id, blob_registry_id) =
             if matches!(state, ArchivedState::Blob(_)) && row.len() >= 12 {
                 (
-                    row[10].as_str().filter(|s| !s.is_empty()).map(str::to_string),
-                    row[11].as_str().filter(|s| !s.is_empty()).map(str::to_string),
+                    row[10]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                    row[11]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
                 )
             } else {
                 (None, None)

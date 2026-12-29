@@ -1,3 +1,9 @@
+# ABI.md drift-audit note (2026-12-27, Refs #20792, Refs #20785):
+# Stdio app entrypoint binding `pkgs/id/examples/roc-stdio/platform.roc`.
+# Verified exact 3-callback signature match (`init : U64 -> Model`,
+# `update : Model, Str -> Model`, `view : Model -> Str`) against the
+# `x64musl` stdio ABI (`roc_init`, `roc_update`, `roc_view`); zero ABI drift.
+
 app [program] {
     pf: platform "../../../examples/roc-stdio/platform.roc",
     game: "../game/main.roc",

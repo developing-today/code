@@ -85,7 +85,7 @@ export function createProductionEnablement(plan: unknown, modes: readonly string
   const enablement: ProductionEnablement = Object.freeze({
     jurisdiction: plan.jurisdiction,
     durableObjectBinding: plan.durableObjectBinding,
-    bucket: plan.bucket,
+    bucket: Object.freeze({ ...plan.bucket }),
     modes: Object.freeze(orderModes(modes as HostedProductionMode[])),
   });
   issuedEnablements.add(enablement);
@@ -180,4 +180,34 @@ export function requireAllProductionModes(enablement: unknown, modes: readonly s
     active = requireProductionEnablement(enablement, mode);
   }
   return active!;
+}
+
+export type EnablementCheckReason = "enabled" | "production_disabled" | "mode_not_enabled";
+
+export interface EnablementModeCheck {
+  readonly mode: HostedProductionMode;
+  readonly allowed: boolean;
+  readonly reason: EnablementCheckReason;
+}
+
+/** Non-throwing, fail-closed readiness probe matching `requireProductionEnablement`
+ *  authority semantics. Forged look-alike objects always report `production_disabled`. */
+export function evaluateProductionMode(enablement: unknown, mode: HostedProductionMode): EnablementModeCheck {
+  if (!isProductionEnablement(enablement)) {
+    return Object.freeze({ mode, allowed: false, reason: "production_disabled" });
+  }
+  if (!enablement.modes.includes(mode)) {
+    return Object.freeze({ mode, allowed: false, reason: "mode_not_enabled" });
+  }
+  return Object.freeze({ mode, allowed: true, reason: "enabled" });
+}
+
+/** Non-throwing readiness matrix for every mode in `HOSTED_PRODUCTION_MODES` in canonical order. */
+export function evaluateAllProductionModes(enablement: unknown): readonly EnablementModeCheck[] {
+  return Object.freeze(HOSTED_PRODUCTION_MODES.map((mode) => evaluateProductionMode(enablement, mode)));
+}
+
+/** Fast non-throwing check for whether an issued enablement authorizes at least one production mode. */
+export function hasAnyProductionMode(enablement: unknown): boolean {
+  return isProductionEnablement(enablement) && enablement.modes.length > 0;
 }

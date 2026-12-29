@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "gb",
+  "component": "clean-room-gb-gbc-sm83-wasm-core-adapter-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/LIJI32/SameBoy",
+  "revision": "ea667ad79aa28409f034b1fd6da7304e1844750d",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room MIT Zig 0.16.0 wasm32-freestanding Game Boy (DMG) and Game Boy Color (CGB) implementation (pkgs/id-explorer/platforms/fixtures/gb/core/gb_core.zig), adapter (pkgs/id-explorer/platforms/adapters/gb.mjs), and original homebrew SM83 ROM fixtures (pkgs/id-explorer/platforms/fixtures/gb/) matching repository NOTICE. M0 license audit reference: LIJI32/SameBoy @ ea667ad79aa28409f034b1fd6da7304e1844750d is Expat/MIT licensed excluding BOTH iOS/ AND HexFiend/ directories (noting issue #31717 prose only mentioned iOS/). No SameBoy code is vendored. Firmware-free post-boot hardware register initialization with zero proprietary Nintendo boot ROM bytes, zero Nintendo header logo bitmap bytes, zero commercial ROMs, and zero GPL/LGPL/NC dependencies.",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

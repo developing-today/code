@@ -25,6 +25,7 @@ Lexical, not a parser: line/block comments are stripped (string
 literals are kept, the ABI names live in them). Vendor, fixture and
 build-output trees are excluded.
 """
+
 import re
 import sys
 from pathlib import Path
@@ -34,14 +35,15 @@ EXCLUDED_PARTS = {"vendor", "fixtures", "target", "node_modules"}
 COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 DEF_RE = re.compile(
     r'(?:unsafe\s+)?extern\s+"(C-unwind|C)"\s+fn\s+([A-Za-z_][A-Za-z0-9_]*)'
-    r"\s*(?:<[^>]*>)?\s*\(")
+    r"\s*(?:<[^>]*>)?\s*\("
+)
 BLOCK_RE = re.compile(r'(?:unsafe\s+)?extern\s+"(C-unwind|C)"\s*\{')
 DECL_RE = re.compile(r"fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(")
-CALLBACK_RE = re.compile(
-    r'(?:unsafe\s+)?extern\s+"(C-unwind|C)"\s+fn\s*\(')
+CALLBACK_RE = re.compile(r'(?:unsafe\s+)?extern\s+"(C-unwind|C)"\s+fn\s*\(')
 PANIC_RE = re.compile(
     r"\bpanic!\s*\(|\.unwrap\s*\(|\.expect\s*\(|\bunreachable!\s*\("
-    r"|\btodo!\s*\(|\bunimplemented!\s*\(")
+    r"|\btodo!\s*\(|\bunimplemented!\s*\("
+)
 
 
 def strip_comments(text):
@@ -57,7 +59,7 @@ def brace_body(text, open_index):
         elif text[i] == "}":
             depth -= 1
             if depth == 0:
-                return text[open_index:i + 1]
+                return text[open_index : i + 1]
     return text[open_index:]
 
 
@@ -70,11 +72,15 @@ def audit_source(path, text):
         body = brace_body(src, m.end() - 1)
         block_spans.append((m.start(), m.start() + len(body)))
         for d in DECL_RE.finditer(body):
-            sites.append({
-                "path": str(path), "kind": "declaration",
-                "abi": m.group(1), "name": d.group(1),
-                "unguarded": False,
-            })
+            sites.append(
+                {
+                    "path": str(path),
+                    "kind": "declaration",
+                    "abi": m.group(1),
+                    "name": d.group(1),
+                    "unguarded": False,
+                }
+            )
     for m in DEF_RE.finditer(src):
         if any(start <= m.start() < end for start, end in block_spans):
             continue
@@ -86,18 +92,27 @@ def audit_source(path, text):
         unguarded = (
             m.group(1) == "C"
             and PANIC_RE.search(body) is not None
-            and "catch_unwind" not in body)
-        sites.append({
-            "path": str(path), "kind": "definition",
-            "abi": m.group(1), "name": m.group(2),
-            "unguarded": unguarded,
-        })
+            and "catch_unwind" not in body
+        )
+        sites.append(
+            {
+                "path": str(path),
+                "kind": "definition",
+                "abi": m.group(1),
+                "name": m.group(2),
+                "unguarded": unguarded,
+            }
+        )
     for m in CALLBACK_RE.finditer(src):
-        sites.append({
-            "path": str(path), "kind": "callback-type",
-            "abi": m.group(1), "name": "",
-            "unguarded": False,
-        })
+        sites.append(
+            {
+                "path": str(path),
+                "kind": "callback-type",
+                "abi": m.group(1),
+                "name": "",
+                "unguarded": False,
+            }
+        )
     return sites
 
 
@@ -125,17 +140,22 @@ def main(argv):
     callbacks = [s for s in sites if s["kind"] == "callback-type"]
     unguarded = [s for s in defs if s["unguarded"]]
     print("count ffi_definitions=%d" % len(defs))
-    print("count ffi_definitions_c_unwind=%d"
-          % sum(1 for s in defs if s["abi"] == "C-unwind"))
+    print(
+        "count ffi_definitions_c_unwind=%d"
+        % sum(1 for s in defs if s["abi"] == "C-unwind")
+    )
     print("count ffi_declarations=%d" % len(decls))
-    print("count ffi_declarations_c_unwind=%d"
-          % sum(1 for s in decls if s["abi"] == "C-unwind"))
+    print(
+        "count ffi_declarations_c_unwind=%d"
+        % sum(1 for s in decls if s["abi"] == "C-unwind")
+    )
     print("count ffi_callback_types=%d" % len(callbacks))
     print("count ffi_unguarded_definitions=%d" % len(unguarded))
     for s in unguarded:
-        print("unguarded %s: extern \"C\" fn %s may panic across the "
-              "FFI boundary without catch_unwind (#26942)"
-              % (s["path"], s["name"]))
+        print(
+            'unguarded %s: extern "C" fn %s may panic across the '
+            "FFI boundary without catch_unwind (#26942)" % (s["path"], s["name"])
+        )
     return 1 if strict and unguarded else 0
 
 

@@ -214,9 +214,9 @@ mod tests {
 
         #[test]
         fn proptest_challenge_put_get_roundtrip_and_token_binding(
-            tx_prep in any::<u32>(),
-            tx_put in any::<u32>(),
-            tx_get in any::<u32>(),
+            tx_prep in any::<u64>(),
+            tx_put in any::<u64>(),
+            tx_get in any::<u64>(),
             port in 1024u16..=65000,
             flip_byte in 0usize..32,
         ) {
@@ -270,11 +270,12 @@ mod tests {
 
                 // Exact source + token stores the record once; replay fails.
                 let stored = index.answer(from, &good_put);
-                prop_assert!(matches!(
+                let stored_matches = matches!(
                     stored,
                     Some(Proto::Response(Response::V1(ResponseV1::Stored { tx, addr })))
                         if tx == tx_put && addr == from
-                ));
+                );
+                prop_assert!(stored_matches);
                 prop_assert!(index.answer(from, &good_put).is_none());
 
                 // Get returns the exact stored signed record bytes.

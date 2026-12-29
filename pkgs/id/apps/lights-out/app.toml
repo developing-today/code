@@ -3,8 +3,8 @@ id = "lights-out"
 name = "Lights Out"
 version = "0.1.0"
 description = "5x5 Lights Out: pressing a light toggles it and its neighbours. Seeded deals made by pressing a random set of cells from all-off, so every deal is solvable, with a press counter and a par toggle."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

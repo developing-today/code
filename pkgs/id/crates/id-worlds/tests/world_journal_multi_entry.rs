@@ -1,3 +1,8 @@
+//! ABI.md drift audit (2026-12-27T00:05:09Z, base `2662b5814ea5`, Refs #20792, Refs #20785):
+//! Audited line-by-line against `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`; pure safe Rust `WorldJournalAdmission`
+//! multi-entry test with zero FFI exports, `unsafe` blocks, or Roc host ABI drift.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};

@@ -356,17 +356,35 @@ fn mixed_port_capabilities_are_refused_without_a_partial_grant() {
                 granted: vec![own],
             }),
         );
-        let requested = PORT_CONTRACT_VERSION - 1;
+        // Empty discovery is not an implicit grant of advertised capabilities.
         assert_eq!(
             adapter.negotiate(&OperationRequest {
-                required_capabilities: vec![own],
-                protocol_version: requested,
+                required_capabilities: vec![],
+                protocol_version: PORT_CONTRACT_VERSION,
             }),
-            Err(PortError::VersionMismatch {
-                declared: PORT_CONTRACT_VERSION,
-                requested
+            Ok(NegotiatedProfile {
+                kind,
+                contract_version: PORT_CONTRACT_VERSION,
+                granted: vec![],
             }),
         );
+
+        // Reject an incompatible contract before interpreting any capabilities.
+        for requested in [PORT_CONTRACT_VERSION - 1, PORT_CONTRACT_VERSION + 1] {
+            for required_capabilities in [vec![], vec![own], vec![own, foreign], vec![foreign, own]]
+            {
+                assert_eq!(
+                    adapter.negotiate(&OperationRequest {
+                        required_capabilities,
+                        protocol_version: requested,
+                    }),
+                    Err(PortError::VersionMismatch {
+                        declared: PORT_CONTRACT_VERSION,
+                        requested,
+                    }),
+                );
+            }
+        }
     }
 }
 

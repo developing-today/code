@@ -603,7 +603,13 @@ PY
     return 0
   fi
 
-  if ! gzip -6 -f "${db_file}"; then
+  local db_bytes db_sha256
+  db_bytes="$(stat -c %s "${db_file}")" || return 1
+  db_sha256="$(sha256sum "${db_file}")" || return 1
+  db_sha256="${db_sha256%% *}"
+  echo "turso export: ${name}: rebuilt db bytes=${db_bytes} sha256=${db_sha256}"
+
+  if ! gzip -6 -n -f "${db_file}"; then
     echo "turso export: ERROR: ${name}: gzip failed" >&2
     return 1
   fi

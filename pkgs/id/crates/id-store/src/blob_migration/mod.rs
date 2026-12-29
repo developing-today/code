@@ -28,6 +28,7 @@ use crate::blob_object_store::{
 use crate::graph_gc::{BlobObjectId, PartitionGcBarrier};
 
 mod codec;
+pub mod scheduler;
 mod types;
 
 pub use types::{

@@ -18,14 +18,17 @@ class JsonSeqTest(unittest.TestCase):
         self.assertEqual(seq.MEDIA_TYPE, "application/json-seq")
 
     def test_truncated_final_frame_attempted(self):
-        data = seq.encode_stream([{"a": 1}]) + b"\x1e{\"b\": 2}"
+        data = seq.encode_stream([{"a": 1}]) + b'\x1e{"b": 2}'
         records, errors = seq.parse_stream(data)
         self.assertEqual(records, [{"a": 1}, {"b": 2}])
         self.assertEqual(errors, [])
 
     def test_corrupt_middle_isolated_and_resyncs(self):
-        frames = [seq.encode_record({"n": 1}), b"\x1e{bad json\n",
-                  seq.encode_record({"n": 3})]
+        frames = [
+            seq.encode_record({"n": 1}),
+            b"\x1e{bad json\n",
+            seq.encode_record({"n": 3}),
+        ]
         records, errors = seq.parse_stream(b"".join(frames))
         self.assertEqual(records, [{"n": 1}, {"n": 3}])
         self.assertEqual(len(errors), 1)
@@ -44,8 +47,9 @@ class JsonSeqTest(unittest.TestCase):
         result = seq.truncation_isolation(values, corrupt_index=2)
         self.assertTrue(result["json_seq_isolated"])
         self.assertEqual(result["json_seq_errors"], 1)
-        self.assertEqual(result["json_seq_recovered"],
-                         [{"n": 0}, {"n": 1}, {"n": 3}, {"n": 4}])
+        self.assertEqual(
+            result["json_seq_recovered"], [{"n": 0}, {"n": 1}, {"n": 3}, {"n": 4}]
+        )
         # NDJSON also isolates a cleanly truncated line; the framing
         # advantage shows when sync is lost (next test).
         self.assertTrue(result["ndjson_isolated"])

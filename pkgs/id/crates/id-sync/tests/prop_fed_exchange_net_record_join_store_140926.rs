@@ -8,6 +8,10 @@ use id_sync::federation::record_store::{VersionRecord, decode_envelope, encode_e
 use id_sync::federation::slices::b32_ingest_gate::{IngressPath, sign_envelope};
 use proptest::prelude::*;
 
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
@@ -26,7 +30,7 @@ proptest! {
         let env = sign_envelope(&key, "signer-a", "scope-a", &payload, event_id, issued_at);
 
         let encoded_env = encode_envelope(&env);
-        let decoded_env = decode_envelope(&encoded_env).expect("envelope decodes");
+        let decoded_env = decode_envelope(&encoded_env).map_err(failed("envelope decodes"))?;
         prop_assert_eq!(&decoded_env, &env);
         if !encoded_env.is_empty() {
             prop_assert!(decode_envelope(&encoded_env[..encoded_env.len() - 1]).is_err());
@@ -40,7 +44,7 @@ proptest! {
             admitted_at,
         };
         let encoded_rec = rec.encode();
-        let decoded_rec = VersionRecord::decode(&encoded_rec).expect("version record decodes");
+        let decoded_rec = VersionRecord::decode(&encoded_rec).map_err(failed("version record decodes"))?;
         prop_assert_eq!(&decoded_rec, &rec);
         prop_assert!(VersionRecord::decode(&encoded_rec[..encoded_rec.len() - 1]).is_err());
     }

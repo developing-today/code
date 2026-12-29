@@ -7,7 +7,7 @@
 - **Parent Epics**: `Refs #20785`, `Refs #28437`
 - **Related**:
   - [Cycle-Accurate Software Emulation vs. FPGA Hardware Preservation (Starter)](./cycle-accurate-emulation-vs-fpga-preservation-starter.md)
-  - [MAME 0.285–0.289, FBNeo & Fightcade Preservation](./mame-0285-to-0289-fbneo-fightcade-arcade-preservation-2026.md) _(in b038)_
+  - [MAME 0.285–0.289, FBNeo & Fightcade Preservation](./mame-0285-to-0289-and-fbneo-fightcade-2026-cpp20-lua-plugins-chd-preservation-and-ggpo-arcade-netplay-2026.md)
 
 ## 1. Executive Summary & Scope
 

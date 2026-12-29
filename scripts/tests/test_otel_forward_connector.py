@@ -1,4 +1,5 @@
 """OTel forwardconnector topology tests (#27143)."""
+
 import importlib.util
 import sys
 import unittest
@@ -12,8 +13,11 @@ spec.loader.exec_module(mod)
 
 
 def pipe(signal, receivers=(), exporters=()):
-    return {"signal": signal, "receivers": list(receivers),
-            "exporters": list(exporters)}
+    return {
+        "signal": signal,
+        "receivers": list(receivers),
+        "exporters": list(exporters),
+    }
 
 
 class ForwardConnectorTest(unittest.TestCase):
@@ -25,8 +29,7 @@ class ForwardConnectorTest(unittest.TestCase):
         }
         # No connectors entry at all: missing config is not flagged.
         self.assertEqual(mod.validate_topology(pipelines, {}), [])
-        self.assertEqual(
-            mod.validate_topology(pipelines, {"forward": None}), [])
+        self.assertEqual(mod.validate_topology(pipelines, {"forward": None}), [])
 
     def test_fan_in_accepted(self):
         pipelines = {
@@ -41,8 +44,7 @@ class ForwardConnectorTest(unittest.TestCase):
             "logs/in": pipe("logs", ["filelog"], ["forward"]),
             "logs/out": pipe("logs", ["forward"], ["otlp"]),
         }
-        violations = mod.validate_topology(
-            pipelines, {"forward": {"timeout": "5s"}})
+        violations = mod.validate_topology(pipelines, {"forward": {"timeout": "5s"}})
         self.assertTrue(any("zero-configuration" in v for v in violations))
 
     def test_cross_signal_rejected(self):
@@ -56,8 +58,7 @@ class ForwardConnectorTest(unittest.TestCase):
     def test_dangling_forward_rejected(self):
         pipelines = {"traces/in": pipe("traces", ["otlp"], ["forward"])}
         violations = mod.validate_topology(pipelines, {})
-        self.assertTrue(any("exporter in one pipeline" in v
-                            for v in violations))
+        self.assertTrue(any("exporter in one pipeline" in v for v in violations))
 
     def test_cycle_rejected(self):
         pipelines = {

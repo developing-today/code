@@ -311,7 +311,7 @@ proptest! {
         prop_assert!(signed.is_some());
         if let Some(ann) = signed {
             let res = verify_listing(&ann, None, source, expires_at + past);
-            prop_assert!(matches!(res, Err(ListingRefusal::Announcement(_))));
+            prop_assert!(matches!(res, Err(ListingRefusal::Announcement(_))), "expected Err(ListingRefusal::Announcement)");
             if let Err(err) = res {
                 prop_assert_eq!(err.code(), "listing.announcement");
             }
@@ -337,4 +337,38 @@ proptest! {
             codes.push(code);
         }
     }
+}
+
+fn arb_occupancy() -> impl Strategy<Value = Occupancy> {
+    prop_oneof![
+        Just(Occupancy::HasRoom),
+        Just(Occupancy::NearFull),
+        Just(Occupancy::Full),
+    ]
+}
+
+fn build_signed(
+    key: &SigningKey,
+    subject: Subject,
+    visibility: Visibility,
+    occupancy: Occupancy,
+    issued_at: u64,
+    lifetime: u64,
+    seq: u64,
+    facts_hash: Option<[u8; 32]>,
+) -> Option<SignedAnnouncement> {
+    let ann = Announcement {
+        world_id: key.verifying_key().to_bytes(),
+        name: String::from("Listing Prop"),
+        description: String::from("property test listing"),
+        subject,
+        occupancy,
+        tags: Vec::new(),
+        visibility,
+        issued_at,
+        expires_at: issued_at.saturating_add(lifetime),
+        seq,
+        facts_hash,
+    };
+    SignedAnnouncement::sign(key, ann).ok()
 }

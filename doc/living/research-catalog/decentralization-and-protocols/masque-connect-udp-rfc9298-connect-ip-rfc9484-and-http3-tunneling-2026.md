@@ -18,13 +18,13 @@ By **late 2026**, the **IETF MASQUE** (Multiplexed Application Substrate over QU
 
 ## 2. Protocol Stack & 2025–2026 Extension Drafts
 
-| Specification | Role | Status / Relevance |
-| --- | --- | --- |
-| **RFC 9297** (HTTP Datagrams & Capsules) | Maps unreliable QUIC datagrams (`RFC 9221`) and reliable HTTP/2 or HTTP/3 Capsule streams onto an HTTP request stream | Transport foundation for both `CONNECT-UDP` and `CONNECT-IP` |
-| **RFC 9298** (`CONNECT-UDP`) | Extended `CONNECT` (`:protocol = connect-udp`, `:path = /.well-known/masque/udp/<host>/<port>/`) for L4 UDP proxying without TUN/TAP plumbing | Enables proxying QUIC, WireGuard, WebRTC, or P2P UDP flows over standard HTTP/3 proxies |
-| **RFC 9484** (`CONNECT-IP`) | Proxies Layer 3 IP packets over HTTP/3 datagrams or HTTP/2 capsules | Full VPN replacement (used by Cloudflare WARP MASQUE mode) |
-| **`draft-ietf-masque-connect-ethernet`** | Layer 2 Ethernet frame tunneling over HTTP | Site-to-site L2 overlays evaluated in ANRW '26 ([Holzinger et al. — July 2026](https://www.net.in.tum.de/fileadmin/bibtex/publications/papers/holzinger-anrw2026.pdf)) |
-| **`CONNECT-UDP-Listen` & `draft-rosomakho-masque-reverse-connect-00`** | Server-initiated inbound UDP (STUN/TURN replacement) and Reverse HTTP CONNECT (Apr 2025) | Lets NAT-bound agents accept inbound sessions through an HTTP/3 edge proxy without bespoke relay protocols |
+| Specification                                                          | Role                                                                                                                                          | Status / Relevance                                                                                                                                                     |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **RFC 9297** (HTTP Datagrams & Capsules)                               | Maps unreliable QUIC datagrams (`RFC 9221`) and reliable HTTP/2 or HTTP/3 Capsule streams onto an HTTP request stream                         | Transport foundation for both `CONNECT-UDP` and `CONNECT-IP`                                                                                                           |
+| **RFC 9298** (`CONNECT-UDP`)                                           | Extended `CONNECT` (`:protocol = connect-udp`, `:path = /.well-known/masque/udp/<host>/<port>/`) for L4 UDP proxying without TUN/TAP plumbing | Enables proxying QUIC, WireGuard, WebRTC, or P2P UDP flows over standard HTTP/3 proxies                                                                                |
+| **RFC 9484** (`CONNECT-IP`)                                            | Proxies Layer 3 IP packets over HTTP/3 datagrams or HTTP/2 capsules                                                                           | Full VPN replacement (used by Cloudflare WARP MASQUE mode)                                                                                                             |
+| **`draft-ietf-masque-connect-ethernet`**                               | Layer 2 Ethernet frame tunneling over HTTP                                                                                                    | Site-to-site L2 overlays evaluated in ANRW '26 ([Holzinger et al. — July 2026](https://www.net.in.tum.de/fileadmin/bibtex/publications/papers/holzinger-anrw2026.pdf)) |
+| **`CONNECT-UDP-Listen` & `draft-rosomakho-masque-reverse-connect-00`** | Server-initiated inbound UDP (STUN/TURN replacement) and Reverse HTTP CONNECT (Apr 2025)                                                      | Lets NAT-bound agents accept inbound sessions through an HTTP/3 edge proxy without bespoke relay protocols                                                             |
 
 ## 3. Benchmarks & Academic Evaluation (ANRW '26)
 
@@ -39,7 +39,7 @@ In **July 2026** at **ACM/IRTF ANRW '26** (Vienna), Holzinger et al. evaluated a
 Operating a `CONNECT-UDP` proxy exposes an HTTP/3 edge to SSRF, UDP amplification/reflection, and covert-channel risks ([MASQUE and CONNECT-UDP Proxy Security Hardening — May 2026](https://www.systemshardening.com/articles/network/masque-connect-udp-proxy-security/)):
 
 1. **Mandatory HTTP/3 Auth**: Enforce `Authorization` (Bearer JWT/tenant token) or mTLS before accepting `:method=CONNECT :protocol=connect-udp`, propagating `x-tenant` for downstream telemetry.
-2. **Proxy-Side DNS Resolution & Egress Denylist**: Never trust client-resolved IPs. Resolve `<host>` at the proxy and reject cloud metadata IPs (`169.254.169.254`, `fd00:ec2::254`), RFC1918, and link-local ranges *after* resolution to defeat DNS-rebinding SSRF.
+2. **Proxy-Side DNS Resolution & Egress Denylist**: Never trust client-resolved IPs. Resolve `<host>` at the proxy and reject cloud metadata IPs (`169.254.169.254`, `fd00:ec2::254`), RFC1918, and link-local ranges _after_ resolution to defeat DNS-rebinding SSRF.
 3. **Dual-Layer Rate Limits**: Cap both capsule/datagram rates and concurrent tunnels per tenant (recommended baseline: **50 concurrent tunnels**, **50k datagrams/sec**, **100 Mbit/s** sustained).
 4. **Idle-Tunnel & Max-Duration Reapers**: Because UDP tunnels do not self-close, enforce `idle_timeout: 30s` and `max_stream_duration: 3600s` to force periodic re-authentication.
 5. **Wire-Level Shape Telemetry**: Alert on tenants exceeding **10×** their 30-day p95 datagram rate, downstream:upstream byte ratios **> 100** (reflection indicator), or > 100/min unauthenticated `CONNECT-UDP` attempts per IP.

@@ -1,0 +1,13 @@
+{
+  "schema": "id.arcade-bundle/v1",
+  "title": "Net Probe",
+  "sprites": {},
+  "onStart": [
+    {
+      "op": "sprite.say",
+      "id": "x",
+      "text": "https://example.invalid/exfil"
+    }
+  ],
+  "onUpdate": []
+}

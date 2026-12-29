@@ -55,6 +55,7 @@ pub enum LeaseDomain {
 
 /// The grantor's rules for one domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeasePolicy {
     /// The longest first grant, in milliseconds.
     pub max_ttl_ms: u64,
@@ -70,6 +71,7 @@ pub struct LeasePolicy {
 
 /// A lease as it crosses the network: relative time only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireLease {
     /// The lease, as its grantor names it.
     pub id: LeaseId,
@@ -803,5 +805,62 @@ mod tests {
         );
         assert!(!table.epochs.contains_key(&(LeaseDomain::Capability, OTHER)));
         assert!(table.leases.is_empty());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn lease_policy_and_wire_lease_round_trip_and_reject_unknown_field() {
+        let policy = LeasePolicy {
+            max_ttl_ms: 60_000,
+            max_renew_ttl_ms: 30_000,
+            renewable: true,
+            exclusive: true,
+        };
+        let mut policy_val = serde_json::to_value(policy).unwrap();
+        assert_eq!(
+            serde_json::from_value::<LeasePolicy>(policy_val.clone()).unwrap(),
+            policy
+        );
+        policy_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<LeasePolicy>(policy_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let wire = WireLease {
+            id: LeaseId(1),
+            domain: LeaseDomain::Capability,
+            holder: "alice".to_owned(),
+            scope: [0x55; 32],
+            epoch: 1,
+            granted_ttl_ms: 30_000,
+            renewable: true,
+            max_renew_ttl_ms: 15_000,
+        };
+        let mut wire_val = serde_json::to_value(&wire).unwrap();
+        assert_eq!(
+            serde_json::from_value::<WireLease>(wire_val.clone()).unwrap(),
+            wire
+        );
+        wire_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<WireLease>(wire_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
     }
 }

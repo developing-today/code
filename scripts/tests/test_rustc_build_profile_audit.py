@@ -23,32 +23,40 @@ class ValidateProfileTest(unittest.TestCase):
         self.assertEqual([], validate_profile("x86_64-unknown-linux-gnu", []))
 
     def test_soft_float_hard_float_contradictions(self):
-        self.assertTrue(validate_profile(
-            "armv7-unknown-linux-gnueabi",
-            ["-C", "soft-float=y", "-C", "target-feature=+hard-float"],
-        ))
-        self.assertTrue(validate_profile(
-            "armv7-unknown-linux-gnueabihf", ["-Csoft-float=y"]
-        ))
-        self.assertEqual([], validate_profile(
-            "armv7-unknown-linux-gnueabi",
-            ["-Csoft-float=y", "-Cfloat-abi=soft"],
-        ))
+        self.assertTrue(
+            validate_profile(
+                "armv7-unknown-linux-gnueabi",
+                ["-C", "soft-float=y", "-C", "target-feature=+hard-float"],
+            )
+        )
+        self.assertTrue(
+            validate_profile("armv7-unknown-linux-gnueabihf", ["-Csoft-float=y"])
+        )
+        self.assertEqual(
+            [],
+            validate_profile(
+                "armv7-unknown-linux-gnueabi",
+                ["-Csoft-float=y", "-Cfloat-abi=soft"],
+            ),
+        )
 
     def test_no_prepopulate_passes_diagnostic_only(self):
-        self.assertTrue(validate_profile(
-            "x86_64-unknown-linux-gnu", ["-Cno-prepopulate-passes"]
-        ))
-        self.assertEqual([], validate_profile(
-            "x86_64-unknown-linux-gnu",
-            ["-Cno-prepopulate-passes"],
-            purpose="diagnostic-ir",
-        ))
+        self.assertTrue(
+            validate_profile("x86_64-unknown-linux-gnu", ["-Cno-prepopulate-passes"])
+        )
+        self.assertEqual(
+            [],
+            validate_profile(
+                "x86_64-unknown-linux-gnu",
+                ["-Cno-prepopulate-passes"],
+                purpose="diagnostic-ir",
+            ),
+        )
 
     def test_unrecognised_values_rejected(self):
-        self.assertTrue(validate_profile(
-            "x86_64-unknown-none-kernel", ["-Cno-redzone=maybe"]
-        ))
+        self.assertTrue(
+            validate_profile("x86_64-unknown-none-kernel", ["-Cno-redzone=maybe"])
+        )
 
 
 class AuditTest(unittest.TestCase):
@@ -62,12 +70,14 @@ class AuditTest(unittest.TestCase):
             return audit(root)
 
     def test_prepopulate_in_config_flagged_doc_and_marker_exempt(self):
-        findings = self.run_audit({
-            "config.toml": 'rustflags = ["-Cno-prepopulate-passes"]\n',
-            "doc/note.toml": 'rustflags = ["-Cno-prepopulate-passes"]\n',
-            "ok.toml": 'rustflags = ["-Cno-prepopulate-passes"] '
-                       '# build-profile-audit: allow diagnostic\n',
-        })
+        findings = self.run_audit(
+            {
+                "config.toml": 'rustflags = ["-Cno-prepopulate-passes"]\n',
+                "doc/note.toml": 'rustflags = ["-Cno-prepopulate-passes"]\n',
+                "ok.toml": 'rustflags = ["-Cno-prepopulate-passes"] '
+                "# build-profile-audit: allow diagnostic\n",
+            }
+        )
         self.assertEqual(1, len(findings))
         self.assertIn("config.toml:1", findings[0])
 

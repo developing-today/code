@@ -30,7 +30,12 @@ Pure, zero-dependency JSON checking and pretty printing (RFC 8259) for Roc apps 
 
 It checks and reformats tokens without building a value tree, so numbers and strings keep their exact spelling and nothing is rounded. Run the expects with `roc test packages/id-json/package.roc`.
 
-The consumer witness (`roc test packages/id-json/tests/package.roc`) checks
-that decoded strings and object keys combine UTF-16 escape pairs, while
-formatting still preserves the original escape spelling. Lone surrogates
-decode to U+FFFD.
+Run `roc test packages/id-json/tests/package.roc` for `Consumer` and
+`JsonBoundary1629z`. The tests check that decoded strings and object keys
+combine UTF-16 escape pairs while formatting preserves the original escape
+spelling and lone surrogates decode to U+FFFD.
+## Schedule & CI Governance
+
+- Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

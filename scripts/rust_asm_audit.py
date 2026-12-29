@@ -17,14 +17,30 @@ This is a lexical audit, not a parser: it finds ``asm!(...)`` /
 literals and comments are honoured) and inspects the operand/option
 surface. It deliberately errs toward flagging only shapes it can see.
 """
+
 import re
 
 # Register classes are not explicit registers; anything quoted that is not
 # one of these names an explicit register (e.g. "rax", "xmm0", "r8").
 REGISTER_CLASSES = {
-    "reg", "reg_byte", "reg_abcd", "xmm_reg", "ymm_reg", "zmm_reg",
-    "kreg", "tmm_reg", "x87_reg", "mmx_reg", "freg", "vreg", "sreg",
-    "dreg", "qreg", "wreg", "breg", "hreg",
+    "reg",
+    "reg_byte",
+    "reg_abcd",
+    "xmm_reg",
+    "ymm_reg",
+    "zmm_reg",
+    "kreg",
+    "tmm_reg",
+    "x87_reg",
+    "mmx_reg",
+    "freg",
+    "vreg",
+    "sreg",
+    "dreg",
+    "qreg",
+    "wreg",
+    "breg",
+    "hreg",
 }
 
 OUTPUT_DIRECTIONS = ("out", "lateout", "inout", "inlateout")
@@ -33,15 +49,55 @@ ALL_DIRECTIONS = ("in",) + OUTPUT_DIRECTIONS + ("const", "sym")
 # Mnemonics that modify architecture status flags (x86 EFLAGS / AArch64
 # NZCV) or, for syscall/sysenter, clobber flags as part of the ABI.
 FLAG_INSTRUCTIONS = {
-    "add", "adc", "sub", "sbb", "cmp", "test", "and", "or", "xor",
-    "inc", "dec", "neg", "shl", "shr", "sar", "rol", "ror", "mul",
-    "imul", "div", "idiv", "bt", "bts", "btr", "bsf", "bsr", "popcnt",
-    "syscall", "sysenter", "adds", "subs", "ands", "cmn", "tst",
+    "add",
+    "adc",
+    "sub",
+    "sbb",
+    "cmp",
+    "test",
+    "and",
+    "or",
+    "xor",
+    "inc",
+    "dec",
+    "neg",
+    "shl",
+    "shr",
+    "sar",
+    "rol",
+    "ror",
+    "mul",
+    "imul",
+    "div",
+    "idiv",
+    "bt",
+    "bts",
+    "btr",
+    "bsf",
+    "bsr",
+    "popcnt",
+    "syscall",
+    "sysenter",
+    "adds",
+    "subs",
+    "ands",
+    "cmn",
+    "tst",
 }
 # Instructions that push/pop or otherwise write the stack / red zone.
 STACK_INSTRUCTIONS = {
-    "push", "pop", "call", "ret", "enter", "leave", "pushf", "popf",
-    "pushfq", "popfq", "bl", "blr",
+    "push",
+    "pop",
+    "call",
+    "ret",
+    "enter",
+    "leave",
+    "pushf",
+    "popf",
+    "pushfq",
+    "popfq",
+    "bl",
+    "blr",
 }
 
 
@@ -64,7 +120,7 @@ def _balanced(text, start):
         elif ch == ")":
             depth -= 1
             if depth == 0:
-                return text[start + 1:i], i
+                return text[start + 1 : i], i
         i += 1
     raise ValueError("unbalanced parentheses in asm! invocation")
 
@@ -78,7 +134,7 @@ def _split_top_level(body):
             j = i + 1
             while j < len(body) and body[j] != '"':
                 j += 2 if body[j] == "\\" else 1
-            cur.append(body[i:j + 1])
+            cur.append(body[i : j + 1])
             i = j + 1
             continue
         if ch in "([{":
@@ -105,8 +161,7 @@ def _template_mnemonics(parts):
             for insn in re.split(r"[;\n]", literal):
                 insn = insn.strip().strip("{}").strip()
                 # Skip labels and operand placeholders.
-                m = re.match(r"(?:[A-Za-z_.$][\w.$]*:\s*)?([a-z][a-z0-9.]*)",
-                             insn)
+                m = re.match(r"(?:[A-Za-z_.$][\w.$]*:\s*)?([a-z][a-z0-9.]*)", insn)
                 if m and not insn.startswith("{"):
                     mnemonics.append(m.group(1).split(".")[0])
     return mnemonics
@@ -125,8 +180,7 @@ def audit_asm(body):
     for part in parts:
         m = re.match(r"options\s*\((.*)\)\s*$", part, re.S)
         if m:
-            options.update(o.strip() for o in m.group(1).split(",")
-                           if o.strip())
+            options.update(o.strip() for o in m.group(1).split(",") if o.strip())
             continue
         if re.match(r"clobber_abi\s*\(", part):
             has_clobber_abi = True
@@ -134,13 +188,17 @@ def audit_asm(body):
         # Operand: [name =] direction(spec) expr  |  direction(spec) => _
         m = re.match(
             r"(?:[A-Za-z_]\w*\s*=\s*)?(inlateout|lateout|inout|out|in|"
-            r"const|sym)\s*\(\s*\"([^\"]*)\"\s*\)", part)
+            r"const|sym)\s*\(\s*\"([^\"]*)\"\s*\)",
+            part,
+        )
         if m:
             operands.append((m.group(1), m.group(2)))
             continue
         m = re.match(
             r"(?:[A-Za-z_]\w*\s*=\s*)?(inlateout|lateout|inout|out|in|"
-            r"const|sym)\b", part)
+            r"const|sym)\b",
+            part,
+        )
         if m:
             operands.append((m.group(1), None))
             continue
@@ -151,41 +209,44 @@ def audit_asm(body):
     if "pure" in options and not ({"nomem", "readonly"} & options):
         violations.append(
             "pure requires nomem or readonly (outputs must not depend "
-            "on undeclared memory)")
+            "on undeclared memory)"
+        )
     if "pure" in options and "noreturn" in options:
         violations.append("pure and noreturn are contradictory")
     outputs = [o for o in operands if o[0] in OUTPUT_DIRECTIONS]
     if "noreturn" in options and outputs:
         violations.append(
             "noreturn asm! cannot have output operands: "
-            + ", ".join(d for d, _ in outputs))
+            + ", ".join(d for d, _ in outputs)
+        )
     if "raw" in options and operands:
         violations.append(
             "raw asm! forbids operands (template is not interpolated): "
-            + ", ".join(d for d, _ in operands))
+            + ", ".join(d for d, _ in operands)
+        )
     if has_clobber_abi:
         for direction, spec in outputs:
             if spec is None or spec in REGISTER_CLASSES:
                 violations.append(
                     "clobber_abi requires explicit output registers; "
-                    f"{direction} uses {spec or 'no register spec'}")
+                    f"{direction} uses {spec or 'no register spec'}"
+                )
     mnemonics = _template_mnemonics(template_parts)
     if "preserves_flags" in options:
         bad = sorted({m for m in mnemonics if m in FLAG_INSTRUCTIONS})
         if bad:
             violations.append(
-                "preserves_flags with flag-modifying instruction(s): "
-                + ", ".join(bad))
+                "preserves_flags with flag-modifying instruction(s): " + ", ".join(bad)
+            )
     if "nostack" in options:
         bad = sorted({m for m in mnemonics if m in STACK_INSTRUCTIONS})
         if bad:
             violations.append(
-                "nostack with stack-mutating instruction(s): "
-                + ", ".join(bad))
+                "nostack with stack-mutating instruction(s): " + ", ".join(bad)
+            )
         for part in template_parts:
             if re.search(r"\bsub\s+(rsp|sp)\b", part):
-                violations.append(
-                    "nostack with explicit stack-pointer adjustment")
+                violations.append("nostack with explicit stack-pointer adjustment")
                 break
     return violations
 

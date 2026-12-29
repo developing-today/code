@@ -11,6 +11,7 @@ Grounded in doc/20261217203304_research_supplement-rfc3394-aes-key-wrap-kek-inte
 (batch 21513-b315 Track B, cells B418-B420). Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import hmac
@@ -50,19 +51,37 @@ def _build_sboxes() -> tuple[list[int], list[int]]:
 
 
 _SBOX, _INV_SBOX = _build_sboxes()
-_RCON = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36,
-         0x6C, 0xD8, 0xAB, 0x4D]
+_RCON = [
+    0x01,
+    0x02,
+    0x04,
+    0x08,
+    0x10,
+    0x20,
+    0x40,
+    0x80,
+    0x1B,
+    0x36,
+    0x6C,
+    0xD8,
+    0xAB,
+    0x4D,
+]
 
 
 def _expand_key(key: bytes) -> list[list[int]]:
     nk = len(key) // 4
     nr = nk + 6
-    words = [list(key[i:i + 4]) for i in range(0, len(key), 4)]
+    words = [list(key[i : i + 4]) for i in range(0, len(key), 4)]
     for i in range(nk, 4 * (nr + 1)):
         temp = list(words[i - 1])
         if i % nk == 0:
-            temp = [_SBOX[temp[1]] ^ _RCON[i // nk - 1],
-                    _SBOX[temp[2]], _SBOX[temp[3]], _SBOX[temp[0]]]
+            temp = [
+                _SBOX[temp[1]] ^ _RCON[i // nk - 1],
+                _SBOX[temp[2]],
+                _SBOX[temp[3]],
+                _SBOX[temp[0]],
+            ]
         elif nk > 6 and i % nk == 4:
             temp = [_SBOX[b] for b in temp]
         words.append([words[i - nk][j] ^ temp[j] for j in range(4)])
@@ -87,9 +106,11 @@ def _mix_columns(state: list[list[int]], inverse: bool) -> None:
         col = [state[r][c] for r in range(4)]
         for r in range(4):
             state[r][c] = (
-                _gf_mul(col[r], coeffs[0]) ^ _gf_mul(col[(r + 1) % 4], coeffs[1])
+                _gf_mul(col[r], coeffs[0])
+                ^ _gf_mul(col[(r + 1) % 4], coeffs[1])
                 ^ _gf_mul(col[(r + 2) % 4], coeffs[2])
-                ^ _gf_mul(col[(r + 3) % 4], coeffs[3]))
+                ^ _gf_mul(col[(r + 3) % 4], coeffs[3])
+            )
 
 
 def _aes_block(key: bytes, block: bytes, decrypt: bool) -> bytes:
@@ -129,7 +150,7 @@ def wrap(kek: bytes, plaintext: bytes) -> bytes:
         raise ValueError("plaintext must be >=16 bytes, multiple of 8")
     n = len(plaintext) // _SEMI
     a = _IV
-    r = [plaintext[i * _SEMI:(i + 1) * _SEMI] for i in range(n)]
+    r = [plaintext[i * _SEMI : (i + 1) * _SEMI] for i in range(n)]
     for j in range(6):
         for i in range(n):
             b = _aes_block(kek, a + r[i], False)
@@ -146,7 +167,7 @@ def unwrap(kek: bytes, ciphertext: bytes) -> bytes:
     n = len(ciphertext) // _SEMI - 1
     work = bytearray(ciphertext)
     a = bytes(work[:8])
-    r = [bytes(work[(i + 1) * _SEMI:(i + 2) * _SEMI]) for i in range(n)]
+    r = [bytes(work[(i + 1) * _SEMI : (i + 2) * _SEMI]) for i in range(n)]
     for j in range(5, -1, -1):
         for i in range(n - 1, -1, -1):
             t = n * j + i + 1

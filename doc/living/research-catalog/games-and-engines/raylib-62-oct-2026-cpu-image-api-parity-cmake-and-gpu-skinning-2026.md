@@ -18,11 +18,11 @@ Released on **October 15, 2026** (commit `0256645`), **raylib `6.2`** began as a
 
 ## 2. Release Progression (`5.5` → `6.0` → `6.2`)
 
-| Release | Date | Scale & Headline Changes | Relevance to ROC Arcade (`#28437`) |
-| --- | --- | --- | --- |
-| **raylib `5.5`** | Nov 18, 2024 | 580 API functions; batching normals, clipboard image reading, CRC32/MD5/SHA1 helpers | Baseline stable C99 API |
+| Release          | Date         | Scale & Headline Changes                                                                                                                                                                                                                       | Relevance to ROC Arcade (`#28437`)                                                                   |
+| ---------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| **raylib `5.5`** | Nov 18, 2024 | 580 API functions; batching normals, clipboard image reading, CRC32/MD5/SHA1 helpers                                                                                                                                                           | Baseline stable C99 API                                                                              |
 | **raylib `6.0`** | Apr 23, 2026 | 600 API functions (+2,000 commits); redesigned `Model`/`ModelSkeleton`/`ModelAnimation` with optimized **GPU skinning**; redesigned **`config.h`** allowing CLI feature stripping (`-DSUPPORT_FILEFORMAT_OBJ=0`, disabling `rmodels`/`raudio`) | Lets Nix/Zig/C hosts strip unused 3D/audio decoders cleanly at compile time for tiny arcade runtimes |
-| **raylib `6.2`** | Oct 15, 2026 | **619 API functions** (+500 commits); **CPU `Image` drawing API aligned 1:1 with GPU Screen/`Texture` drawing API** (matching parameter order across `rshapes`, `DrawPixel()`, etc.); CMake fixes | Directly unlocks deterministic CPU headless golden-frame testing alongside GPU presentation |
+| **raylib `6.2`** | Oct 15, 2026 | **619 API functions** (+500 commits); **CPU `Image` drawing API aligned 1:1 with GPU Screen/`Texture` drawing API** (matching parameter order across `rshapes`, `DrawPixel()`, etc.); CMake fixes                                              | Directly unlocks deterministic CPU headless golden-frame testing alongside GPU presentation          |
 
 ## 3. Trade-Offs, Failure Modes & Cross-Platform Implications
 

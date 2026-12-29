@@ -10,6 +10,7 @@ use_dpop_nonce challenge-retry decision. Signature verification itself
 needs the JWK's algorithm implementation and is out of scope here; a
 proof that fails these checks must be rejected before/without it.
 """
+
 from __future__ import annotations
 
 import base64
@@ -19,8 +20,16 @@ import re
 from urllib.parse import urlsplit
 
 ALLOWED_ALGS = {
-    "ES256", "ES384", "ES512", "EdDSA",
-    "RS256", "RS384", "RS512", "PS256", "PS384", "PS512",
+    "ES256",
+    "ES384",
+    "ES512",
+    "EdDSA",
+    "RS256",
+    "RS384",
+    "RS512",
+    "PS256",
+    "PS384",
+    "PS512",
 }
 PRIVATE_JWK_PARAMS = {"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
 # RFC 7638 required members per kty, in lexicographic order.

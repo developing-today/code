@@ -376,7 +376,12 @@ mod tests {
         let outcomes = map.renew_all(u64::MAX - 10, 100);
         assert_eq!(
             outcomes,
-            vec![(9, RenewOutcome::Renewed { expires_at: u64::MAX })]
+            vec![(
+                9,
+                RenewOutcome::Renewed {
+                    expires_at: u64::MAX
+                }
+            )]
         );
     }
 }

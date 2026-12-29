@@ -8,14 +8,15 @@ Hello!
 
 ## Root symlinks
 
-The repo root carries a small set of convenience symlinks into `lib/`, `doc/`
-and `pkgs/`. The rebuild entry points are `./rebuild`, `./rebuild-simple` and
-`./rebuild-offline`; `./s` is the simple rebuild the `switch` recipe in
-`root.just` runs. Prefix stubs — partial command names such as `./reb` or
-`./offl`, kept only for tab completion — were removed in #12668, because a
-mistyped one-letter command at the root could start a full NixOS rebuild with
-no confirmation. Do not add a new root symlink without a reason: record it
-here or in the PR that adds the link.
+The repo root carries many convenience and compatibility symlinks into `lib/`,
+`doc/` and `pkgs/`. The canonical rebuild entry points are `./rebuild`,
+`./rebuild-simple` and `./rebuild-offline`; `./s` is the simple rebuild the
+`switch` recipe in `root.just` runs. Other root aliases remain for compatibility.
+Prefix stubs — partial command names such as `./reb` or `./offl`, kept only for
+tab completion — were removed in #12668, because a mistyped one-letter command
+at the root could start a full NixOS rebuild with no confirmation. Do not add a
+new root symlink without a reason: record it here or in the PR that adds the
+link.
 
 ## Contributing Information
 

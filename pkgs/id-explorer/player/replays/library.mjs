@@ -82,7 +82,7 @@ async function start() {
   document.querySelector("#public-key").textContent = key.publicKey;
   showRoutes(key.publicKey);
   status.textContent = profile?.id ? "Signed in. Deposits are public and permanent."
-    : "Browsing public replays. Sign in to deposit a copy.";
+    : "Browsing public replays. Sign in to sync your runs automatically.";
   mountReplayLibrary(document.querySelector("#objects"), {
     initialId: new URL(location.href).searchParams.get("id"),
     viewerId: profile?.id ?? null, pins: [key.publicKey], inspect,

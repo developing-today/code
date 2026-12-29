@@ -5,6 +5,12 @@
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
+> **Status update (2026-12-27, verified at `cd657265c6`)**: Core wire constants and store paths hold, with line shifts and an expanded archive-path rule since the 2026-12-10 (`82cb70e4a5`) snapshot:
+>
+> - Holding constants shifted in line number: `META_ALPN = b"/iroh-meta/3"` at `pkgs/id/crates/id-sync/src/protocol.rs:770` (was `:698`, `SYF-01`), `ENVELOPE_ALPN = b"/id-envelope/1"` at `pkgs/id/crates/id-sync/src/envelope_net.rs:35` (was `:31`, `SYF-03`), `id world replica --world` default `"lobby"` at `pkgs/id/crates/id-cli/src/cli/world.rs:1206` (was `:995`, `SYF-06`), and `STORE_PATH = ".iroh-store"` at `pkgs/id/crates/id-store/src/store.rs:75` (was `:60`, `SYF-07`).
+> - `SYF-12` expanded: `archive_tag_timestamp` (`pkgs/id/crates/id-sync/src/fileops.rs:201`; `ReservedArchiveName` at `:84`) now matches both `{stem}.archive.{digits}` and directory-form `.archive/{digits}/{rest}` (tested in `archive_tag_timestamp_directory_form` at `fileops.rs:988-998`).
+> - Removed a corrupted 2-space-indented duplicate copy of the Claim Verification Matrix that had been appended under `## Notes`.
+
 ## Coverage Statement
 
 - **Audited docs**: `pkgs/id/book/concepts/sync.md`, `pkgs/id/book/concepts/file-core.md`

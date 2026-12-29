@@ -24,11 +24,11 @@ By late **2026**, **RetroAchievements' `rcheevos`** C library reached **`12.1`**
 
 ## 3. Display, Input & Cloud Sync Takeaways for Modern Arcade Frontends
 
-| Subsystem | Recent RetroArch Capability | Design Lesson for ROC Arcade |
-| --- | --- | --- |
+| Subsystem                  | Recent RetroArch Capability                                                                                                                                                                                                                                 | Design Lesson for ROC Arcade                                                                                          |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | **HDR & CRT Presentation** | `scRGB` (HDR16), RGB-max inverse tone mapping, multi-mode HDR Expand Gamut, **fast HDR single-pass scanline simulation**, smart integer scaling with title-safe area ([RetroArch CHANGES.md](https://github.com/libretro/RetroArch/blob/master/CHANGES.md)) | Single-pass HDR scanlines preserve CRT brightness without multi-pass shader overhead on integrated GPUs and handhelds |
-| **Cloud Save Sync** | `--cloudsync` CLI sync-and-exit, explicit **conflict resolution options**, Linux default cloud sync, iCloud Drive backend ([RetroArch CHANGES.md](https://github.com/libretro/RetroArch/blob/master/CHANGES.md)) | Always expose headless CLI save-sync + explicit conflict prompts before overwriting high-score/save files |
-| **Input & Safety** | Physical-identifier autoconfig matching, gyro/accelerometer axis remapping, confirmation prompts on reset/close-content hotkeys, kiosk mode hiding Settings ([RetroArch CHANGES.md](https://github.com/libretro/RetroArch/blob/master/CHANGES.md)) | Confirmation-gate destructive hotkeys and support kiosk mode for living-room/cabinet arcade setups |
+| **Cloud Save Sync**        | `--cloudsync` CLI sync-and-exit, explicit **conflict resolution options**, Linux default cloud sync, iCloud Drive backend ([RetroArch CHANGES.md](https://github.com/libretro/RetroArch/blob/master/CHANGES.md))                                            | Always expose headless CLI save-sync + explicit conflict prompts before overwriting high-score/save files             |
+| **Input & Safety**         | Physical-identifier autoconfig matching, gyro/accelerometer axis remapping, confirmation prompts on reset/close-content hotkeys, kiosk mode hiding Settings ([RetroArch CHANGES.md](https://github.com/libretro/RetroArch/blob/master/CHANGES.md))          | Confirmation-gate destructive hotkeys and support kiosk mode for living-room/cabinet arcade setups                    |
 
 ## 4. Cross-Platform, Wasm & Android Implications
 

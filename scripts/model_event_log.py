@@ -99,7 +99,11 @@ class EventLog:
     def history(self, model: str, benchmark: str) -> list[MeasurementEvent]:
         """Full comparable history for a model/benchmark, oldest first."""
         return sorted(
-            (e for e in self._events.values() if e.model == model and e.benchmark == benchmark),
+            (
+                e
+                for e in self._events.values()
+                if e.model == model and e.benchmark == benchmark
+            ),
             key=lambda e: e.ingested_at,
         )
 
@@ -115,7 +119,9 @@ class EventLog:
         return [n for n in self._notes if n.model == model]
 
 
-def price_for(bands: list[PriceBand], model: str, context_tokens: int) -> PriceBand | None:
+def price_for(
+    bands: list[PriceBand], model: str, context_tokens: int
+) -> PriceBand | None:
     """The band covering a context size; overlapping bands are a data error."""
     matches = [
         b
@@ -125,5 +131,7 @@ def price_for(bands: list[PriceBand], model: str, context_tokens: int) -> PriceB
         and (b.context_max is None or context_tokens <= b.context_max)
     ]
     if len(matches) > 1:
-        raise ValueError(f"overlapping price bands for {model!r} at {context_tokens} tokens")
+        raise ValueError(
+            f"overlapping price bands for {model!r} at {context_tokens} tokens"
+        )
     return matches[0] if matches else None

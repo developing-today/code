@@ -31,3 +31,13 @@ Kubernetes adds a dedicated `type: DisruptionTarget` entry to `pod.status.condit
 1. **Match `DisruptionTarget` in `Job.spec.podFailurePolicy`** so voluntary drains and scheduler preemptions do not burn retry budgets and fail long-running batch jobs prematurely.
 2. **Monitor `pod.status.conditions` rather than only `pod.status.reason == "Evicted"`** when tracking cluster-wide evictions, since Eviction API drains set `DisruptionTarget` (`EvictionByEvictionAPI`) without populating `pod.status.reason`.
 3. **Pair PDBs with `AlwaysAllow` unhealthy Pod eviction policy** during node drains so misbehaving pods do not block cluster upgrades indefinitely.
+
+- Kubernetes Documentation, _Pod Conditions_ (`DisruptionTarget`), https://kubernetes.io/docs/concepts/workloads/pods/pod-condition/
+- Kubernetes Documentation, _Disruptions_, https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
+  | `reason` Value | Emitting Component | Trigger Condition |
+  | --- | --- | --- |
+  | `PreemptionByScheduler` | `kube-scheduler` | Pod is being preempted to make room for a higher-priority Pod. |
+  | `DeletionByTaintManager` | Taint Manager (`kube-controller-manager`) | Pod is being deleted due to a `NoExecute` node taint it does not tolerate. |
+  | `EvictionByEvictionAPI` | Eviction API (`kubectl drain`, PDB-aware tools) | Pod has been marked for graceful eviction via the Kubernetes Eviction API. |
+  | `DeletionByPodGC` | Pod Garbage Collector (`PodGC`) | Pod is bound to a Node that no longer exists and is being cleaned up (and marked failed if non-terminal). |
+  | `TerminationByKubelet` | `kubelet` | Pod was terminated by kubelet due to node-pressure eviction, graceful node shutdown, or preemption for system-critical Pods. |

@@ -17,6 +17,7 @@ Prints one line per site plus a summary count per category.
 Exit 0 always: this is an audit, not a gate, because legacy serde /
 stored spellings are deliberately preserved during migration.
 """
+
 import os
 import re
 import sys

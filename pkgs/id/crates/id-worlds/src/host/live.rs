@@ -221,12 +221,13 @@ pub async fn open_in_root(root: &Path, name: &str) -> Result<(WorldService, Open
 // Both standalone replay and supervisor transitions use the catalog's label,
 // never a request or the journal sidecar. The journal rechecks under its lock
 // before reading/recovering bytes or opening ancillary world stores.
-pub(super) async fn open_in_root_with_jurisdiction(
+pub(crate) async fn open_in_root_with_jurisdiction(
     root: &Path,
     name: &str,
     jurisdiction: Option<&str>,
 ) -> Result<(WorldService, OpenReport)> {
     validate_name(name)?;
+    crate::host_replica::check_no_replica_collision_for_dir(root, name)?;
     let dir = root.join(name);
     anyhow::ensure!(dir.is_dir(), "no world named {name:?} in this data root");
     let (world_limits, runtime_limits) = host_limits();
@@ -418,7 +419,7 @@ pub(super) async fn snapshot_live_world_with_dir_sync(
     if !is_due(policy, previous.as_ref(), now_secs) {
         return Ok(());
     }
-    let dir = world_snapshot_dir(snapshot_root, name);
+    let dir = world_snapshot_dir(snapshot_root, name)?;
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("creating snapshot directory {}", dir.display()))?;
     let taking = dir.join(format!(".{now_secs:020}.taking"));
@@ -499,12 +500,13 @@ pub fn snapshot_settings_body(
         .get(name)
         .with_context(|| format!("no world {name:?} in this data root"))?;
     let sets = list_sets(&snapshot_root, name)?;
+    let dir = world_snapshot_dir(&snapshot_root, name)?;
     Ok(serde_json::json!({
         "world": name,
         "state": record.state,
         "policy": file.snapshot_policy(name),
         "own_policy": record.snapshots.is_some(),
-        "dir": world_snapshot_dir(&snapshot_root, name),
+        "dir": dir,
         "sets": sets,
     }))
 }
@@ -527,7 +529,7 @@ pub const HOST_KEY_NAME: &str = "host.key";
 /// contract below. An operator who means to replace a world archives
 /// or deletes it first (deletion leaves the tombstone, which then
 /// refuses stale exports on its own terms) and imports after.
-pub(super) async fn restore_export_dir(
+pub(crate) async fn restore_export_dir(
     root: &Path,
     file: &HostFile,
     path: &Path,
@@ -535,6 +537,7 @@ pub(super) async fn restore_export_dir(
 ) -> Result<ExportManifest> {
     let manifest = read_export_manifest(path).await?;
     validate_name(&manifest.world)?;
+    crate::host_replica::check_no_replica_collision(root, &manifest.world, Some(&manifest.world))?;
     if file.worlds.contains_key(&manifest.world) {
         bail!(
             "world {:?} is already in this data root: archive or move it before restoring",

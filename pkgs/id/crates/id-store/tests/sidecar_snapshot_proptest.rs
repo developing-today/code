@@ -2,6 +2,12 @@
 //! Property-based tests for `id_store::sidecar_snapshot` view encoding, signed
 //! envelope/head round-trips, tamper detection, label bounds, and CAS head
 //! advancement including `u64::MAX` overflow rejection (#10242, #9114, #4405).
+//!
+//! ABI drift audit (2026-12-25): pure Rust property and unit tests for
+//! `id_store::sidecar_snapshot`; no FFI exports or Roc platform ABI surface
+//! (verified against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`).
 
 use std::collections::BTreeMap;
 

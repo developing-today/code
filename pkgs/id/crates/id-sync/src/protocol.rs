@@ -33,7 +33,7 @@
 //!
 //! # Usage Example
 //!
-//! ```rust,ignore
+//! ```text
 //! use id_sync::protocol::{MetaRequest, MetaResponse};
 //!
 //! // Create a request to find files matching "config"

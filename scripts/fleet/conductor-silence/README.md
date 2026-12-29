@@ -95,12 +95,12 @@ closure of #16840. No live dispatch or identity check is performed.
 
 ## Wiring
 
-The shipped systemd user timer (`systemd/conductor-silence.timer`:
+The shipped systemd user timer ([`systemd/conductor-silence.timer`](systemd/conductor-silence.timer):
 `OnBootSec=5m`, `OnUnitActiveSec=30m`, `RandomizedDelaySec=30s`) runs
 the probe every 30 minutes, so a silence surfaces within ~2.5h
 (threshold + one tick) instead of 33h. It was installed on the laptop
 on 2026-11-26 (PR #15161, apply mode; registered in
-`doc/fleet-schedule-registry.md` Surface 2b). Re-installing or
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 2b). Re-installing or
 installing on a fresh host is
 `cp systemd/conductor-silence.{service,timer} ~/.config/systemd/user/`
 plus `systemctl --user enable --now conductor-silence.timer`, and
@@ -170,3 +170,8 @@ python3 -I -m unittest discover -s scripts/fleet/conductor-silence -p test_check
 This fixture-only local check was explicitly permitted for this slice;
 no heavy build, remote test, live API read, schedule change, or runtime
 mutation was performed.
+
+In CI, `test_check_conductor.py` runs nightly inside
+[`.github/workflows/scripts-test.yml`](../../../.github/workflows/scripts-test.yml)
+(`17 7 * * *` UTC + `workflow_dispatch`, `#17716`; tracked in
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 4).

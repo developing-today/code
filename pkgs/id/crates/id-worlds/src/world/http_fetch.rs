@@ -68,7 +68,8 @@ fn client() -> &'static reqwest::blocking::Client {
 ///
 /// A [`CapError`] naming the failure: `fetch_timeout`,
 /// `fetch_failed`, `response_too_large`, `too_many_redirects`,
-/// or `host_not_allowed` for a redirect off the list.
+/// `host_not_allowed` for a redirect off the list, or
+/// `redirect_downgrade` for a redirect from https to http.
 pub(crate) fn fetch(
     url: &str,
     allowed_hosts: &BTreeSet<String>,
@@ -162,6 +163,14 @@ fn validate_redirect_target(
         .map_err(|_| CapError::bad_args_with("host_not_allowed"))?;
     validate_http_fetch_url(next.as_str())
         .map_err(|_| CapError::bad_args_with("host_not_allowed"))?;
+    // A redirect may not take a fetch from https down to http: the
+    // allowlist admits both schemes on a host's default port, so
+    // without this check an on-list host could strip the transport's
+    // protection mid-chain (the same rule as
+    // `id_caps::fetch_policy::RedirectChain`, IDEA-0619).
+    if current.scheme() == "https" && next.scheme() == "http" {
+        return Err(CapError::bad_args_with("redirect_downgrade"));
+    }
     if !allowed_hosts
         .iter()
         .any(|listed| http_fetch_entry_admits(listed, next.as_str()))
@@ -211,6 +220,22 @@ mod proptest_tests {
             let next = validate_redirect_target(&current, &location, &allowed).unwrap();
             prop_assert_eq!(next.host_str(), Some("example.com"));
             prop_assert_eq!(next.path(), location.as_str());
+        }
+
+        #[test]
+        fn prop_validate_redirect_refuses_an_https_to_http_downgrade(
+            segment in "[a-z0-9_-]{1,24}",
+        ) {
+            let current = reqwest::Url::parse("https://example.com/start").unwrap();
+            let allowed = BTreeSet::from(["example.com".to_owned()]);
+            let location = format!("http://example.com/{segment}");
+            let err = validate_redirect_target(&current, &location, &allowed).unwrap_err();
+            prop_assert_eq!(err, CapError::bad_args_with("redirect_downgrade"));
+            // http to http, and http up to https, are unaffected.
+            let plain = reqwest::Url::parse("http://example.com/start").unwrap();
+            prop_assert!(validate_redirect_target(&plain, &location, &allowed).is_ok());
+            let upgrade = format!("https://example.com/{segment}");
+            prop_assert!(validate_redirect_target(&plain, &upgrade, &allowed).is_ok());
         }
 
         #[test]

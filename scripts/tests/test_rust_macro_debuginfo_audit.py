@@ -24,9 +24,7 @@ class MacroAuditTests(unittest.TestCase):
             "#[collapse_debuginfo(internal)]\nmacro_rules! a { () => {} }\n"
         )
         self.assertTrue(ok[0]["collapse_debuginfo"])
-        bad = audit_text(
-            "#[collapse_debuginfo(no)]\nmacro_rules! b { () => {} }\n"
-        )
+        bad = audit_text("#[collapse_debuginfo(no)]\nmacro_rules! b { () => {} }\n")
         self.assertFalse(bad[0]["collapse_debuginfo"])
 
     def test_exported_macro_classified(self):

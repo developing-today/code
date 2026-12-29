@@ -28,7 +28,7 @@ pub mod tracking;
 
 /// Evidence a named witness considered when issuing a decision.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WitnessEvidence {
     /// Both player claims and both submitted logs were available.
     Complete {
@@ -50,6 +50,7 @@ pub enum WitnessEvidence {
 
 /// A witness's signed decision for one agreement and pinned logic version.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WitnessDecision {
     pub version: u8,
     pub agreement: Hash,
@@ -72,6 +73,7 @@ impl WitnessDecision {
 
 /// A signed objection. It appends evidence and never edits the target object.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Objection {
     pub version: u8,
     pub target: Hash,
@@ -384,5 +386,52 @@ mod tests {
             ..agreement
         };
         assert!(!policy.counts(&wrong_logic, V1MatchState::Final));
+    }
+
+    #[test]
+    fn v1_decision_evidence_and_objection_reject_unknown_fields() {
+        let decision = WitnessDecision {
+            version: VERSION,
+            agreement: Hash::digest(b"agreement"),
+            logic_hash: Hash::digest(b"logic"),
+            outcome: "draw".to_owned(),
+            evidence: WitnessEvidence::Complete {
+                claim_a: Hash::digest(b"claim-a"),
+                claim_b: Hash::digest(b"claim-b"),
+                log_hash_a: Hash::digest(b"log-a"),
+                log_hash_b: Hash::digest(b"log-b"),
+            },
+        };
+        let mut dec_val: serde_json::Value = serde_json::to_value(&decision).unwrap();
+        dec_val
+            .as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        let dec_bytes = serde_json::to_vec(&dec_val).unwrap();
+        assert!(WitnessDecision::from_body(&dec_bytes).is_err());
+
+        let mut ev_val: serde_json::Value = serde_json::to_value(&decision).unwrap();
+        ev_val
+            .get_mut("evidence")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".to_owned(), serde_json::json!(1));
+        let ev_bytes = serde_json::to_vec(&ev_val).unwrap();
+        assert!(WitnessDecision::from_body(&ev_bytes).is_err());
+
+        let objection = Objection {
+            version: VERSION,
+            target: Hash::digest(b"decision"),
+            grounds: "mismatch".to_owned(),
+            author_frontier: vec![Hash::digest(b"head")],
+        };
+        let mut obj_val: serde_json::Value = serde_json::to_value(&objection).unwrap();
+        obj_val
+            .as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!("x"));
+        let obj_bytes = serde_json::to_vec(&obj_val).unwrap();
+        assert!(Objection::from_body(&obj_bytes).is_err());
     }
 }

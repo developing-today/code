@@ -257,3 +257,140 @@ impl WorldActor {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn test_actor(world_id: &str) -> WorldActor {
+        let core = WorldCore::new(world_id, WorldLimits::default()).unwrap();
+        WorldActor::for_test(core, Box::<EmptyWorldProgram>::default(), None)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(48))]
+
+        #[test]
+        fn prop_portal_send_precheck_enforces_writability_and_grant_state(
+            target in "[a-z][a-z0-9-]{0,12}",
+            bytes in 0_usize..32_768,
+            read_only in any::<bool>(),
+            storage_failed in any::<bool>(),
+            grant_mode in 0_u8..3,
+        ) {
+            let mut actor = test_actor("alpha");
+            actor.read_only = read_only;
+            actor.storage_failed = storage_failed;
+            match grant_mode {
+                1 => actor.core.portal_grants.grant(&target),
+                2 => {
+                    actor.core.portal_grants.grant(&target);
+                    actor.core.portal_grants.revoke(&target);
+                }
+                _ => {}
+            }
+
+            let res = actor.portal_send_precheck(&target, bytes);
+            if read_only || storage_failed {
+                prop_assert!(matches!(res, Err(PortalSendError::Unavailable(_))));
+            } else {
+                match grant_mode {
+                    0 => prop_assert_eq!(
+                        res,
+                        Err(PortalSendError::Refused(PortalRefusal::SenderNotGranted {
+                            peer: target,
+                        }))
+                    ),
+                    1 => prop_assert_eq!(res, Ok(())),
+                    _ => prop_assert_eq!(
+                        res,
+                        Err(PortalSendError::Refused(PortalRefusal::SenderRevoked {
+                            peer: target,
+                        }))
+                    ),
+                }
+            }
+        }
+
+        #[test]
+        fn prop_portal_send_admit_enforces_mutual_grants_and_size_bounds(
+            target in "[a-z][a-z0-9-]{1,10}",
+            payload in "[a-zA-Z0-9 ]{0,256}",
+            peer_grants_us in any::<bool>(),
+        ) {
+            prop_assume!(target != "alpha");
+            let mut actor = test_actor("alpha");
+            actor.core.portal_grants.grant(&target);
+
+            let mut peer_book = PortalGrants::new();
+            if peer_grants_us {
+                peer_book.grant("alpha");
+            }
+
+            let res = actor.portal_send_admit(&target, &peer_book, &payload);
+            if peer_grants_us {
+                prop_assert_eq!(res, Ok("alpha".to_owned()));
+            } else {
+                prop_assert_eq!(
+                    res,
+                    Err(PortalSendError::Refused(PortalRefusal::PeerNotGranted {
+                        peer: "alpha".to_owned(),
+                    }))
+                );
+            }
+        }
+
+        #[test]
+        fn prop_portal_send_admit_rejects_oversized_raw_or_escaped_envelope(
+            target in "[a-z][a-z0-9-]{1,10}",
+            extra in 1_usize..64,
+        ) {
+            prop_assume!(target != "alpha");
+            let mut actor = test_actor("alpha");
+            actor.core.portal_grants.grant(&target);
+            let mut peer_book = PortalGrants::new();
+            peer_book.grant("alpha");
+
+            let oversized_raw = "a".repeat(id_caps::portal::MAX_PORTAL_MESSAGE_BYTES + extra);
+            let raw_res = actor.portal_send_admit(&target, &peer_book, &oversized_raw);
+            prop_assert!(matches!(
+                raw_res,
+                Err(PortalSendError::Refused(PortalRefusal::MessageTooLarge { .. }))
+            ), "expected MessageTooLarge");
+
+            // Control chars escape to 6 bytes each (`\u0001`), pushing a <=16 KiB raw message past MAX_EVENT_BYTES.
+            let escaping_len = id_caps::portal::MAX_PORTAL_MESSAGE_BYTES;
+            let escaping_msg = "\x01".repeat(escaping_len);
+            if portal_message_event("alpha", &escaping_msg).len() > crate::world_caps::MAX_EVENT_BYTES {
+                let env_res = actor.portal_send_admit(&target, &peer_book, &escaping_msg);
+                prop_assert!(matches!(
+                    env_res,
+                    Err(PortalSendError::Refused(PortalRefusal::MessageTooLarge { max, .. }))
+                        if max == crate::world_caps::MAX_EVENT_BYTES
+                ), "expected MessageTooLarge at MAX_EVENT_BYTES");
+            }
+        }
+
+        #[test]
+        fn prop_portal_send_record_maps_none_to_ok_and_some_to_refused(
+            target in "[a-z][a-z0-9-]{0,12}",
+            bytes in 0_usize..16_384,
+            has_refusal in any::<bool>(),
+        ) {
+            let actor = test_actor("alpha");
+            if has_refusal {
+                let refusal = PortalRefusal::PeerNotGranted {
+                    peer: target.clone(),
+                };
+                prop_assert_eq!(
+                    actor.portal_send_record(&target, bytes, Some(refusal.clone())),
+                    Err(PortalSendError::Refused(refusal))
+                );
+            } else {
+                prop_assert_eq!(actor.portal_send_record(&target, bytes, None), Ok(()));
+            }
+        }
+    }
+}

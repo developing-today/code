@@ -1,5 +1,10 @@
 //! Integration tests pinning `FeedLedger::{latest, since}` forward delta paging
 //! and `FeedCursor::{from_bytes, as_bytes}`.
+//!
+//! ABI.md drift audit (20261228-031324, base `12400e873ebd`, Refs #20792, Refs #20785):
+//! Verified pure safe Rust with zero `unsafe` blocks, zero `extern "C"` or
+//! `#[no_mangle]` FFI exports, and zero Roc host ABI shims; no drift against
+//! `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -27,7 +32,7 @@ fn latest_and_since_deliver_deltas_within_pinned_cutoff() {
 
     // No new entries yet -> empty delta, identical cursor.
     let (c_same, empty) = ledger.since(&key, wrapped.as_bytes(), 500).unwrap();
-    assert!(empty.is_empty());
+    assert_eq!(empty, [] as [id_core::graph::feed_cursor::FeedEntry; 0]);
     assert_eq!(c_same, cursor);
 
     // Append one entry within cutoff (seq 3) and one beyond cutoff (seq 9).
@@ -42,5 +47,5 @@ fn latest_and_since_deliver_deltas_within_pinned_cutoff() {
     assert_eq!(delta, vec![e2]);
 
     let (_, tail) = ledger.since(&key, c_next.as_bytes(), 500).unwrap();
-    assert!(tail.is_empty());
+    assert_eq!(tail, [] as [id_core::graph::feed_cursor::FeedEntry; 0]);
 }

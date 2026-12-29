@@ -1,7 +1,7 @@
 # William Pugh (1990): Skip Lists -- A Probabilistic Alternative to Balanced Trees
 
 - **Batch / Cell**: `21513-b631` / Track A (`A835-A837`)
-- **Primary Citation**: William Pugh, "Skip Lists: A Probabilistic Alternative to Balanced Trees," *Communications of the ACM*, Vol. 33, No. 6, pp. 668-676, June 1990 ([OpenAlex Skip Lists Index](https://openalex.org/keywords/skip-lists); [Racket Data Library Reference](https://www-old.cs.utah.edu/plt/snapshots/current/doc/data/skip-list.html?hq=H%3A&fam=Racket))
+- **Primary Citation**: William Pugh, "Skip Lists: A Probabilistic Alternative to Balanced Trees," _Communications of the ACM_, Vol. 33, No. 6, pp. 668-676, June 1990 ([OpenAlex Skip Lists Index](https://openalex.org/keywords/skip-lists); [Racket Data Library Reference](https://www-old.cs.utah.edu/plt/snapshots/current/doc/data/skip-list.html?hq=H%3A&fam=Racket))
 - **Scope**: Additive research supplement (`Refs #21513`, `Refs #18437`, `Refs #20785`)
 
 ## 1. Core Architecture
@@ -14,12 +14,12 @@ Balanced binary search trees (AVL, red-black) maintain worst-case $O(\log n)$ he
 
 ## 2. Complexity and Parameter $p$ Trade-Offs
 
-| Metric | Bound / Behavior |
-| --- | --- |
-| Expected Search / Insert / Delete | $O(\log n)$ with high probability (independent of input key insertion order) |
-| Worst-Case Time | $O(n)$ (exponentially unlikely for valid independent coin flips) |
-| Expected Forward Pointers per Node | $\frac{1}{1 - p}$ (2 pointers at $p = 1/2$; 1.33 pointers at $p = 1/4$) |
-| Space vs. Comparisons | Choosing $p = 1/4$ reduces pointer memory overhead and often improves cache/comparison constants relative to $p = 1/2$ |
+| Metric                             | Bound / Behavior                                                                                                       |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Expected Search / Insert / Delete  | $O(\log n)$ with high probability (independent of input key insertion order)                                           |
+| Worst-Case Time                    | $O(n)$ (exponentially unlikely for valid independent coin flips)                                                       |
+| Expected Forward Pointers per Node | $\frac{1}{1 - p}$ (2 pointers at $p = 1/2$; 1.33 pointers at $p = 1/4$)                                                |
+| Space vs. Comparisons              | Choosing $p = 1/4$ reduces pointer memory overhead and often improves cache/comparison constants relative to $p = 1/2$ |
 
 ## 3. Systems Engineering Advantages and Caveats
 

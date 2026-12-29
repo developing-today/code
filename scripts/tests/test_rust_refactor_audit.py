@@ -22,10 +22,14 @@ class ScanTextTests(unittest.TestCase):
         self.assertEqual([h[0] for h in hits], ["manual_cstr"])
 
     def test_runtime_cstring_is_not_a_candidate(self):
-        self.assertEqual(scan_text("let c = CString::new(path.as_os_str().as_bytes());"), [])
+        self.assertEqual(
+            scan_text("let c = CString::new(path.as_os_str().as_bytes());"), []
+        )
 
     def test_detects_crate_limit_attrs(self):
-        hits = scan_text("#![recursion_limit = \"256\"]\n#![type_length_limit = \"2097152\"]")
+        hits = scan_text(
+            '#![recursion_limit = "256"]\n#![type_length_limit = "2097152"]'
+        )
         self.assertEqual([h[0] for h in hits], ["crate_limit_attr", "crate_limit_attr"])
 
     def test_limit_method_names_are_clean(self):
@@ -37,11 +41,11 @@ class ScanTreeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             (root / "src").mkdir()
-            (root / "src" / "lib.rs").write_text('cfg_if! { if #[cfg(unix)] {} }')
+            (root / "src" / "lib.rs").write_text("cfg_if! { if #[cfg(unix)] {} }")
             (root / "doc").mkdir()
-            (root / "doc" / "x.rs").write_text('cfg_if! { if #[cfg(unix)] {} }')
+            (root / "doc" / "x.rs").write_text("cfg_if! { if #[cfg(unix)] {} }")
             (root / "target").mkdir()
-            (root / "target" / "y.rs").write_text('cfg_if! { if #[cfg(unix)] {} }')
+            (root / "target" / "y.rs").write_text("cfg_if! { if #[cfg(unix)] {} }")
             results = scan_tree(root)
             self.assertEqual(len(results), 1)
             self.assertEqual(results[0][1], "src/lib.rs")

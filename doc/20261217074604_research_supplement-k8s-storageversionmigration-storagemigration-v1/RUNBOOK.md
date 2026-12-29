@@ -60,8 +60,8 @@ metadata:
   name: migrate-<resource>-<yyyymmdd>
 spec:
   resource:
-    group: example.com   # "" for core resources
-    resource: widgets    # plural name
+    group: example.com # "" for core resources
+    resource: widgets # plural name
 ```
 
 Then wait for the terminal condition instead of polling by eye:
@@ -101,7 +101,7 @@ kubectl wait --for=condition=Succeeded \
   Keep a checklist of migrated resources in the rotation change;
   "the migration ran" for one resource says nothing about others.
 - Spot-check one known object with `kubectl get <resource> <name>
-  -o yaml` and confirm it round-trips at the new version.
+-o yaml` and confirm it round-trips at the new version.
 
 ## Cleanup and downgrade hygiene
 

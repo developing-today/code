@@ -185,6 +185,28 @@ fn opt_str(row: &Json, pointer: &str) -> String {
         .to_string()
 }
 
+/// Both GitHub writers use the exact login provided by the API. Keep
+/// managed-user underscores and app suffixes verbatim. A deleted user's
+/// shared ghost account cannot identify the original author.
+pub(crate) fn author_labels(login: &str) -> BTreeMap<String, Vec<String>> {
+    let name = login.strip_suffix("[bot]").unwrap_or(login);
+    if name.is_empty()
+        || name.len() > 39
+        || login.eq_ignore_ascii_case("ghost")
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        || !name.as_bytes()[0].is_ascii_alphanumeric()
+        || !name.as_bytes()[name.len() - 1].is_ascii_alphanumeric()
+    {
+        return BTreeMap::new();
+    }
+    BTreeMap::from([(
+        crate::launchpad::OWNER_DIMENSION.to_owned(),
+        vec![login.to_owned()],
+    )])
+}
+
 /// An issue or PR as the issues endpoint returns it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IssueObject {
@@ -225,7 +247,10 @@ pub fn parse_issue(row: &Json) -> Result<IssueObject> {
 pub struct CommitObject {
     pub sha: String,
     pub message: String,
+    /// Git display name retained in the indexed text and content address.
     pub author: String,
+    /// Linked GitHub account, empty when GitHub supplies no attribution.
+    pub author_login: String,
     pub date: String,
 }
 
@@ -235,6 +260,7 @@ pub fn parse_commit(row: &Json) -> Result<CommitObject> {
         sha: str_field(row, "sha", "commit row")?.to_string(),
         message: opt_str(row, "/commit/message"),
         author: opt_str(row, "/commit/author/name"),
+        author_login: opt_str(row, "/author/login"),
         date: opt_str(row, "/commit/author/date"),
     })
 }
@@ -382,14 +408,26 @@ fn text_facts(source_ref: String, text: &str, terminal: bool) -> CandidateFacts 
     }
 }
 
+// Keep labels beside the exact source and address across plan resume
+// and request serialization. Only the sweep's accepted-item callback
+// may consume them, after checking the actual landed set.
+fn with_author(mut facts: CandidateFacts, login: &str) -> CandidateFacts {
+    use crate::sweep::{FilterOutcome, filter_candidate};
+    if filter_candidate(CLASS, &facts, &HashSet::new()) == FilterOutcome::Accept {
+        facts.generic_labels = author_labels(login);
+    }
+    facts
+}
+
 /// Sweep facts for an issue or PR: final once closed, held while open.
 #[must_use]
 pub fn issue_facts(repo: &str, issue: &IssueObject) -> CandidateFacts {
-    text_facts(
+    let facts = text_facts(
         issue_ref(repo, issue),
         &issue_text(repo, issue),
         !issue.open,
-    )
+    );
+    with_author(facts, &issue.author)
 }
 
 /// Sweep facts for a default-branch commit (always final).
@@ -401,7 +439,7 @@ pub fn commit_facts(repo: &str, commit: &CommitObject) -> CandidateFacts {
         true,
     );
     facts.has_substance = !commit.message.trim().is_empty();
-    facts
+    with_author(facts, &commit.author_login)
 }
 
 /// What the fetcher learned about one file's content.
@@ -642,6 +680,26 @@ pub fn plan_repo(
         plan.candidates.push(commit_facts(repo, commit));
         plan.counts.commits += 1;
     }
+    // Pagination can repeat an object. Two observations of a commit
+    // can share an address even when the linked login changed, since
+    // the account link is separate from Git's immutable content.
+    // Preserve the sweep decisions but never pick an owner by order.
+    let mut seen = HashSet::new();
+    let mut repeated = HashSet::new();
+    for facts in &plan.candidates {
+        if !seen.insert(facts.source_ref.as_str()) {
+            repeated.insert(facts.source_ref.clone());
+        }
+    }
+    if !repeated.is_empty() {
+        for facts in &mut plan.candidates {
+            if repeated.contains(&facts.source_ref) {
+                facts
+                    .generic_labels
+                    .remove(crate::launchpad::OWNER_DIMENSION);
+            }
+        }
+    }
     if let Some(head) = commits.first() {
         plan.proposed.commit_head = Some(head.sha.clone());
     }
@@ -847,6 +905,48 @@ mod tests {
             plan.candidates[0].source_ref,
             "github:developing-today/code/blob/t2/a.rs"
         );
+    }
+
+    #[test]
+    fn owner_uses_only_the_structured_login_and_preserves_the_indexed_text() {
+        let mut pr = issue(8, true, "closed", "2026-12-03T00:00:00Z", "author: Mallory");
+        pr.author = "Case-Sensitive".into();
+        let facts = issue_facts(REPO, &pr);
+        assert_eq!(facts.generic_labels["owner"], ["Case-Sensitive"]);
+        pr.author.clear();
+        assert!(issue_facts(REPO, &pr).generic_labels.is_empty());
+
+        let mut row = json!({
+            "sha": "abc",
+            "commit": {"message": "author: Mallory", "author": {"name": "GitName"}},
+            "committer": {"login": "Committer"},
+            "author": null,
+        });
+        let unlinked = parse_commit(&row).expect("unlinked author");
+        let before = commit_facts(REPO, &unlinked);
+        assert!(before.generic_labels.is_empty());
+        assert!(
+            serde_json::to_value(&before)
+                .expect("candidate")
+                .get("generic_labels")
+                .is_none()
+        );
+        row["author"] = json!({"login": "Linked_Login"});
+        let linked = parse_commit(&row).expect("linked author");
+        let after = commit_facts(REPO, &linked);
+        assert_eq!(after.generic_labels["owner"], ["Linked_Login"]);
+        assert_eq!(commit_text(REPO, &linked), commit_text(REPO, &unlinked));
+        assert_eq!(before.content_address, after.content_address);
+        assert_eq!(before.bytes, after.bytes);
+        let plan = plan_repo(REPO, &RepoCursor::default(), &[], &[unlinked, linked], None);
+        assert_eq!(plan.candidates.len(), 2);
+        assert!(plan.candidates.iter().all(|c| c.generic_labels.is_empty()));
+
+        let mut held = issue(9, false, "closed", "2026-12-03T00:00:00Z", "done");
+        held.body = "token = ghp_abcdefghijklmnopqrstuvwxyz0123456789".into();
+        let facts = issue_facts(REPO, &held);
+        assert!(facts.secret_tier);
+        assert!(facts.generic_labels.is_empty());
     }
 
     #[test]

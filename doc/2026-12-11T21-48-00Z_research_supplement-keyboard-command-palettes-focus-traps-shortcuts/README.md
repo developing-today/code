@@ -57,3 +57,9 @@ The W3C ARIA Modal Dialog pattern requires trapping `Tab` / `Shift+Tab` inside t
 3. [MDN: `KeyboardEvent.code` Reference](https://developer.mozilla.org/en-US/docs/Web/API/KeyboardEvent/code)
 4. [W3C WAI-ARIA Dialog (Modal) Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)
 5. [cmdk Command Menu Repository](https://github.com/pacocoursey/cmdk)
+   | Interaction Pattern | Recommended Default for ID | Guardrail |
+   | :--- | :--- | :--- |
+   | Global command palette | `Cmd+K` (macOS) / `Ctrl+K` (Windows/Linux) backed by native `<dialog>` | Always show direct shortcut hints and restore prior focus on close |
+   | Modal / drawer focus | Use `<dialog>.showModal()` or `inert` on background container | Never rely on brittle `z-index: 9999` overlays without focus trapping |
+   | Shortcut matching | Match `event.key` for mnemonic commands; guard `event.isComposing` | Ignore bare-key shortcuts inside text inputs and editable docs |
+   | Browser coexistence | Avoid hijacking tab/window/navigation browser shortcuts | Provide an in-app `?` shortcut cheat sheet generated from one central keymap |

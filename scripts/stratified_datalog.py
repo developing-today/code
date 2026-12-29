@@ -64,14 +64,14 @@ def _validate(rules, base):
                 positive_vars.update(t for t in atom.terms if _is_var(t))
         for term in rule.head.terms:
             if _is_var(term) and term not in positive_vars:
-                raise DatalogError(
-                    f"unsafe head variable {term} in {rule.head.pred}")
+                raise DatalogError(f"unsafe head variable {term} in {rule.head.pred}")
         for atom in rule.body:
             if atom.negated:
                 for term in atom.terms:
                     if _is_var(term) and term not in positive_vars:
                         raise DatalogError(
-                            f"unsafe negated variable {term} in {atom.pred}")
+                            f"unsafe negated variable {term} in {atom.pred}"
+                        )
     arities = {}
     for pred, tuples in base.items():
         for tup in tuples:
@@ -165,12 +165,10 @@ def evaluate(base, rules, caps=Caps()):
                         for tup in relations[atom.pred]:
                             steps += 1
                             if steps > caps.max_steps:
-                                raise DatalogCapExceeded(
-                                    "max_steps", caps.max_steps)
+                                raise DatalogCapExceeded("max_steps", caps.max_steps)
                             merged = _match(atom, tup, binding)
                             if merged is not None:
-                                nxt.append(
-                                    (merged, max(d, depth[(atom.pred, tup)])))
+                                nxt.append((merged, max(d, depth[(atom.pred, tup)])))
                     bindings = nxt
                     if not bindings:
                         break
@@ -178,16 +176,16 @@ def evaluate(base, rules, caps=Caps()):
                     blocked = False
                     for atom in negatives:
                         probe = tuple(
-                            binding[t] if _is_var(t) else t
-                            for t in atom.terms)
+                            binding[t] if _is_var(t) else t for t in atom.terms
+                        )
                         if probe in relations[atom.pred]:
                             blocked = True
                             break
                     if blocked:
                         continue
                     head_tup = tuple(
-                        binding[t] if _is_var(t) else t
-                        for t in rule.head.terms)
+                        binding[t] if _is_var(t) else t for t in rule.head.terms
+                    )
                     key = (rule.head.pred, head_tup)
                     if head_tup in relations[rule.head.pred]:
                         continue
@@ -196,7 +194,8 @@ def evaluate(base, rules, caps=Caps()):
                     derived += 1
                     if derived > caps.max_derived_tuples:
                         raise DatalogCapExceeded(
-                            "max_derived_tuples", caps.max_derived_tuples)
+                            "max_derived_tuples", caps.max_derived_tuples
+                        )
                     relations[rule.head.pred].add(head_tup)
                     depth[key] = d + 1
                     changed = True
@@ -208,8 +207,10 @@ if __name__ == "__main__":
     demo_base = {"edge": {("a", "b"), ("b", "c")}}
     demo_rules = [
         Rule(Atom("reach", ("?x", "?y")), (Atom("edge", ("?x", "?y")),)),
-        Rule(Atom("reach", ("?x", "?z")),
-             (Atom("edge", ("?x", "?y")), Atom("reach", ("?y", "?z")))),
+        Rule(
+            Atom("reach", ("?x", "?z")),
+            (Atom("edge", ("?x", "?y")), Atom("reach", ("?y", "?z"))),
+        ),
     ]
     result, info = evaluate(demo_base, demo_rules)
     print(sorted(result["reach"]), info)

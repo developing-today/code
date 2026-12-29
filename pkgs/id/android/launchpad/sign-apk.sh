@@ -25,11 +25,21 @@ fail() {
   printf 'Launchpad signing failed. %s\n' "$1" >&2
   exit 1
 }
-[[ -s $input && ! -e $output && ! -L $output ]] || fail 'Require an unsigned input and a fresh output path.'
+[[ -f $input && -s $input && ! -e $output && ! -L $output ]] || fail 'Require a non-empty unsigned input file and a fresh output path.'
+out_dir=$(dirname -- "$output")
+[[ -d $out_dir && -w $out_dir ]] || fail 'Output parent directory must exist and be writable.'
 tools=${ANDROID_BUILD_TOOLS:?Set ANDROID_BUILD_TOOLS to the SDK build-tools directory.}
-signer=("$tools/apksigner")
+[[ -d $tools ]] || fail 'ANDROID_BUILD_TOOLS must point to an existing directory.'
+for req_tool in aapt zipalign; do
+  [[ -x "$tools/$req_tool" ]] || fail "Missing required Android build tool: $req_tool"
+done
 if [[ -f $tools/lib/apksigner.jar ]]; then
+  command -v java >/dev/null 2>&1 || fail 'java is required to run apksigner.jar.'
   signer=(java -jar "$tools/lib/apksigner.jar")
+elif [[ -x $tools/apksigner ]]; then
+  signer=("$tools/apksigner")
+else
+  fail 'Missing required Android build tool: apksigner'
 fi
 fingerprint=aff403ebe31a9f6955fbaeee8511e2921923d8fb
 umask 077
@@ -43,7 +53,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-staging=$(mktemp -d "$(dirname "$output")/.launchpad-sign.XXXXXXXX")
+staging=$(mktemp -d "$out_dir/.launchpad-sign.XXXXXXXX")
 check_apk() {
   "$tools/aapt" dump badging "$1" >"$staging/manifest"
   grep -Fq "package: name='$expected' " "$staging/manifest" || fail 'Unexpected Android package.'

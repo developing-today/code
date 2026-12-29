@@ -2,7 +2,7 @@
 id = "reversi"
 name = "Reversi"
 version = "0.1.0"
-description = "A two-player Roc world Reversi game."
+description = "Reversi vs a CPU rival that searches deeper every round, or two-player hotseat."
 primary_genre = "board"
 genres = ["board", "strategy"]
 

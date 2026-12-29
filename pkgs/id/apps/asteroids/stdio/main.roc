@@ -6,6 +6,10 @@ app [program] {
 
 import game.Game
 import lib.RocText
+# ABI drift audit (2026-12-26T04:04:50Z): verified `program = { init, update, view }`
+# (`init : U64 -> Model`, `update : Model, Str -> Model`, `view : Model -> Str`)
+# matches the 3-callback native stdio ABI in `pkgs/id/examples/roc-stdio/platform.roc`,
+# distinct from `pkgs/id/examples/roc-world/ABI.md` and `pkgs/id/examples/roc-web-wasm/ABI.md`.
 
 Model : { game : Game.State, reply : Str }
 

@@ -17,14 +17,14 @@ In **2026**, **WebTransport over HTTP/3** crossed from Chrome-only experiment to
 
 ## 2. Protocol Comparison & Standards Maturity (Late 2026)
 
-| Dimension | WebTransport + WebCodecs | WHIP (`RFC 9725`) / WebRTC | Media over QUIC (`MOQT`) |
-| --- | --- | --- | --- |
-| **Standards Status (Nov 2026)** | W3C WD (Mar 2026); `draft-ietf-webtrans-http3-17` & `http2-16` | **RFC 9725** Proposed Standard (Mar 2025); WHEP in IESG review | `draft-ietf-moq-transport-22`/`23` (WG draft; 11-vendor NAB 2026 interop) |
-| **Underlying Transport** | HTTP/3 (`RFC 9114`) + QUIC (`RFC 9000`) + Datagrams (`RFC 9221`) | HTTP/1.1 or HTTP/2 signaling + ICE + DTLS-SRTP + UDP | Raw QUIC (native) or WebTransport (browser) |
-| **Steady-State Latency** | ~65 ms (custom framing) | ~95 ms | ~80 ms (with CDN-style relay fan-out) |
-| **Session Setup & Mobility** | 1 RTT (0-RTT possible); QUIC Wi-Fi→cellular migration | 1–3 RTT (ICE checks); renegotiates on network switch | 1 RTT; QUIC connection migration |
-| **UDP/443 Blocked Fallback** | HTTP/2 over TCP fallback loses unreliable datagrams | Built-in TURN-over-TCP fallback | Inherits carrier (requires WS/WHIP/LL-HLS fallback) |
-| **Best Fit in 2026** | Custom client-server byte/frame pipe you control | Production sub-second browser ingest today | Sub-second CDN-scale pub/sub (2026 pilot, 2027 production) |
+| Dimension                       | WebTransport + WebCodecs                                         | WHIP (`RFC 9725`) / WebRTC                                     | Media over QUIC (`MOQT`)                                                  |
+| ------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| **Standards Status (Nov 2026)** | W3C WD (Mar 2026); `draft-ietf-webtrans-http3-17` & `http2-16`   | **RFC 9725** Proposed Standard (Mar 2025); WHEP in IESG review | `draft-ietf-moq-transport-22`/`23` (WG draft; 11-vendor NAB 2026 interop) |
+| **Underlying Transport**        | HTTP/3 (`RFC 9114`) + QUIC (`RFC 9000`) + Datagrams (`RFC 9221`) | HTTP/1.1 or HTTP/2 signaling + ICE + DTLS-SRTP + UDP           | Raw QUIC (native) or WebTransport (browser)                               |
+| **Steady-State Latency**        | ~65 ms (custom framing)                                          | ~95 ms                                                         | ~80 ms (with CDN-style relay fan-out)                                     |
+| **Session Setup & Mobility**    | 1 RTT (0-RTT possible); QUIC Wi-Fi→cellular migration            | 1–3 RTT (ICE checks); renegotiates on network switch           | 1 RTT; QUIC connection migration                                          |
+| **UDP/443 Blocked Fallback**    | HTTP/2 over TCP fallback loses unreliable datagrams              | Built-in TURN-over-TCP fallback                                | Inherits carrier (requires WS/WHIP/LL-HLS fallback)                       |
+| **Best Fit in 2026**            | Custom client-server byte/frame pipe you control                 | Production sub-second browser ingest today                     | Sub-second CDN-scale pub/sub (2026 pilot, 2027 production)                |
 
 ## 3. Architecture & Operational Trade-Offs
 

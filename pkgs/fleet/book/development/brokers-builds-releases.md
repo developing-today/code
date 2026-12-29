@@ -60,3 +60,12 @@ Git anchoring, repo-health membership, Codespaces initialization and organizatio
 | `muse-esp32-screen`, `opencode-auto-continue`, `opencode-muse`     | Display/browser twin, OpenCode continuation plugin and Muse provider plugin. A Fleet protocol consumer or effective plugin installation requires separate evidence.                                     |
 
 The pinned README still described twelve members. Its seven requested write grants also differed from the devcontainer's eleven. Use a manifest-to-table comparison for membership and a separate declaration-to-permission comparison for Codespaces. Neither comparison authorizes changing the grants. Resolve the member's actual identity and check consumers before removing a gitlink. [Upstream README](https://github.com/dezren39/fleet/blob/45ad3e42cc09167eca5173359698f05a2927f078/README.md) · [Execution record](https://github.com/developing-today/code/issues/2230) · [Migration record](https://github.com/developing-today/code/pull/5454)
+
+## Schedule registry
+
+Scheduled release-train workflows (including `fleet-static-release.yml`,
+`41 5 * * *` daily at 05:41 UTC on Surface 4) and host `systemd` timers
+(Surface 2) are tracked in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md).
+Keep that registry synchronized in the same pass when release or maintenance
+schedules change.

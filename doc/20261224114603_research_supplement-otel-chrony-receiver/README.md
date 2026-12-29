@@ -11,13 +11,13 @@ Clock skew across distributed database nodes, consensus clusters, and TLS/JWT va
 
 ## 2. Default vs. Optional Metrics and Attributes
 
-| Metric | Default State | Semantics |
-| --- | --- | --- |
-| `ntp.time.correction` | Enabled by default | Seconds difference between the local system clock and the reference clock |
-| `ntp.skew` | Enabled by default | Estimated error bound on the clock frequency |
-| `ntp.frequency.offset` | Optional (`enabled: true`) | Uncorrected clock drift rate in parts per million (ppm) |
-| `ntp.stratum` | Optional (`enabled: true`) | Number of NTP hops from the stratum-1 reference clock |
-| `ntp.time.root_delay` | Optional (`enabled: true`) | Total network path delay to the stratum-1 reference system |
+| Metric                 | Default State              | Semantics                                                                 |
+| ---------------------- | -------------------------- | ------------------------------------------------------------------------- |
+| `ntp.time.correction`  | Enabled by default         | Seconds difference between the local system clock and the reference clock |
+| `ntp.skew`             | Enabled by default         | Estimated error bound on the clock frequency                              |
+| `ntp.frequency.offset` | Optional (`enabled: true`) | Uncorrected clock drift rate in parts per million (ppm)                   |
+| `ntp.stratum`          | Optional (`enabled: true`) | Number of NTP hops from the stratum-1 reference clock                     |
+| `ntp.time.root_delay`  | Optional (`enabled: true`) | Total network path delay to the stratum-1 reference system                |
 
 All metrics carry the recommended `leap.status` attribute with string values `normal`, `insert_second`, `delete_second`, or `unsynchronised`.
 

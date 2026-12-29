@@ -2,26 +2,27 @@
 
 Pure civil-date calculation and local event data. No timezone conversion, alarms, persistence, or network access are provided by the package.
 
-| Module          | Contract                                                                                                                           |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `Recurrence`    | Validate civil dates and preview weekly or monthly occurrences.                                                                    |
-| `Daily`         | Preview bounded daily intervals, COUNT/UNTIL, and exclusions. See [Daily](DAILY.md) for inclusive window semantics.                |
-| `Weekly`        | Preview selected weekdays in Monday-based interval weeks. See [Weekly and monthly intervals](INTERVALS.md).                        |
-| `Monthly`       | Preview intervals anchored to the start day, with explicit short-month handling. See [Weekly and monthly intervals](INTERVALS.md). |
-| `Yearly`        | Preview civil yearly intervals with explicit leap-day handling. See [Yearly](YEARLY.md).                                           |
-| `DateSet`       | Combine materialized civil dates and additions, deduplicate, and apply exclusions. No recurrence or iCalendar parsing is implied.  |
-| `CivilDay`      | Convert civil-day indexes, shift days or months, and build week/month display grids across Gregorian years 1–9999.                 |
-| `Journal`       | Replay typed edits into event state.                                                                                               |
-| `Agenda`        | Derive dated entries from journal state over a caller-specified window.                                                            |
-| `AgendaText`    | Format agenda results as text.                                                                                                     |
-| `EditText`      | Parse text commands into typed journal edits.                                                                                      |
-| `Anniversary`   | Calculate civil anniversaries.                                                                                                     |
-| `Icalendar`     | Export and parse the supported all-day iCalendar profile; export VTODO tasks. Exports use caller-supplied timestamps and IDs.      |
-| `Merge`         | Reconcile three snapshots of a single event.                                                                                       |
-| `BatchMerge`    | Reconcile three bounded event snapshots by ID.                                                                                     |
-| `Portable`      | Export and restore supported single-day, nonrecurring iCalendar events, not their edit history.                                    |
-| `ImportPreview` | Inspect proposed imports without applying them.                                                                                    |
-| `ImportAccept`  | Return updated state with explicitly selected portable additions; perform no write.                                                |
+| Module                   | Contract                                                                                                                                                                                |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Recurrence`             | Validate civil dates and preview weekly or monthly occurrences.                                                                                                                         |
+| `Daily`                  | Preview bounded daily intervals, COUNT/UNTIL, and exclusions. See [Daily](DAILY.md) for inclusive window semantics.                                                                     |
+| `Weekly`                 | Preview selected weekdays in Monday-based interval weeks. See [Weekly and monthly intervals](INTERVALS.md).                                                                             |
+| `Monthly`                | Preview intervals anchored to the start day, with explicit short-month handling. See [Weekly and monthly intervals](INTERVALS.md).                                                      |
+| `Yearly`                 | Preview civil yearly intervals with explicit leap-day handling. See [Yearly](YEARLY.md).                                                                                                |
+| `DateSet`                | Combine materialized civil dates and additions, deduplicate, and apply exclusions. No recurrence or iCalendar parsing is implied.                                                       |
+| `CivilDay`               | Convert civil-day indexes, shift days or months, and build week/month display grids across Gregorian years 1–9999.                                                                      |
+| `Ordinal` _(unexported)_ | Present on disk (`Ordinal.roc`) for checked zero-based civil-day ordinals (`0001-01-01`..=`9999-12-31`), year-start ordinals, and bounds validation; not yet exported in `package.roc`. |
+| `Journal`                | Replay typed edits into event state.                                                                                                                                                    |
+| `Agenda`                 | Derive dated entries from journal state over a caller-specified window.                                                                                                                 |
+| `AgendaText`             | Format agenda results as text.                                                                                                                                                          |
+| `EditText`               | Parse text commands into typed journal edits.                                                                                                                                           |
+| `Anniversary`            | Calculate civil anniversaries.                                                                                                                                                          |
+| `Icalendar`              | Export and parse the supported all-day iCalendar profile; export VTODO tasks. Exports use caller-supplied timestamps and IDs.                                                           |
+| `Merge`                  | Reconcile three snapshots of a single event.                                                                                                                                            |
+| `BatchMerge`             | Reconcile three bounded event snapshots by ID.                                                                                                                                          |
+| `Portable`               | Export and restore supported single-day, nonrecurring iCalendar events, not their edit history.                                                                                         |
+| `ImportPreview`          | Inspect proposed imports without applying them.                                                                                                                                         |
+| `ImportAccept`           | Return updated state with explicitly selected portable additions; perform no write.                                                                                                     |
 
 The [manifest](package.roc) declares no package dependencies; this code performs no host effects.
 
@@ -127,3 +128,56 @@ order with exclusion-wins semantics and a 366-date cap per input list:
 - `DateSet.in_range(dates, start, end)` filters and orders distinct valid
   dates within the inclusive `[start, end]` civil range
   (`Try(List(Recurrence.Date), [InvalidDate, InvertedRange])`).
+
+## Core recurrence, anniversary, and journal helpers
+
+The package also exports the following top-level entry points across its core
+modules (see `DAILY.md`, `YEARLY.md`, and `INTERVALS.md` for `Daily`, `Monthly`,
+and `Yearly` interval helpers):
+
+- `Ordinal` _(internal on disk, not yet exported in `package.roc`)_ defines `Ordinal.date_at(index)` (`Recurrence.Date`, for a validated ordinal), `Ordinal.max_index` (`9999-12-31`),
+  `Ordinal.is_valid_index(index)` (`Bool`), `Ordinal.checked_date_at(index)`
+  (`Try(Recurrence.Date, [Outside])`), `Ordinal.from_date(date)`
+  (`Try(U64, [InvalidDate])`), and `Ordinal.year_start(year)`
+  (`Try(U64, [InvalidYear])`, January 1 ordinal for years `1..=9999`).
+- Interval window queries: `Daily.first_in_window(rule, from, through)`
+  (`Try(FirstMatch, Failure)`), `Daily.count_in_window(rule, from, through, limit)`
+  (`Try(U64, Failure)` for `limit` in `1..=366`), and `next_on_or_after(rule, from, through)`
+  (`Try(Next, Failure)`) on `Weekly`, `Monthly`, and `Yearly`.
+- `Recurrence.is_valid_date(date)` (`Bool`) validates a civil date without
+  selecting a recurrence rule; `Recurrence.occurs_on(date, rule)` (`Bool`)
+  reports whether a valid civil date itself matches `rule`; and
+  `Recurrence.next_weekly(after, weekdays)` (`Try(Date, WeeklyFailure)`)
+  returns the first selected weekday strictly after `after`.
+- `Anniversary.is_valid_rule(rule)` (`Bool`) validates a month/day pair
+  (including Feb 29); `Anniversary.on_year(year, rule)`
+  (`Try(Recurrence.Date, Failure)`) returns the observed civil date in year
+  `1..=9999` (returning `Err(NoLaterDate)` for `LeapDayOnly` on a non-leap
+  year); `Anniversary.occurs_on(today, rule)` (`Try(Bool, Failure)`) reports
+  whether `today` is an observed occurrence; and
+  `Anniversary.days_until(today, rule)` (`Try(U64, Failure)`) returns the
+  non-negative civil-day countdown until the next occurrence.
+- `Journal.empty` (`State`) is the initial empty journal state, and
+  `Journal.replay(edits)` (`Try(State, ReplayFailure)`) rebuilds state from
+  sequence zero, returning the first refusal at its one-based edit position
+  rather than skipping it or applying the tail.
+- `Agenda.between(state, after, through, limit)` (`Try(Page, Failure)`)
+  projects up to `limit` (`1..=366`) journal occurrences in the `[after,
+through]` window, and `AgendaText.render(page)` (`Str`) formats an
+  `Agenda.Page` as stable plain text.
+- `Icalendar.export_tasks(stamp, tasks)` (`Try(Str, TaskFailure)`) emits an
+  RFC 5545 snapshot of visible, reconciled tasks using the caller-supplied
+  UTC export stamp without inferring completion dates.
+- `Merge.reconcile(base, left, right)` (`Try(Snapshot, Conflict)`) performs
+  pure three-way reconciliation for a single event ID, and
+  `BatchMerge.reconcile(base, left, right)`
+  (`Try(List(Journal.Event), Failure)`) reconciles bounded snapshots (at most
+  128 events each) in lexical UTF-8 ID order.
+- `ImportAccept.accept(current, wire, selected)` (`Try(Applied, Failure)`)
+  accepts explicitly selected portable calendar additions against a fresh
+  wire preview without mutating `current`.
+
+## Package export boundary and test entry list
+
+- **Exposed package modules (`package.roc`)**: `package [Recurrence, Daily, Yearly, Monthly, Weekly, Journal, Agenda, AgendaText, EditText, Anniversary, Icalendar, Merge, BatchMerge, Portable, ImportPreview, ImportAccept, DateSet, CivilDay] {}` (`Ordinal.roc` remains unexported on disk).
+- [Consumer tests](tests/package.roc) include `CivilDayBoundary1820z`, `DateSet2320z` and `Ordinal0808z`. The latter checks Gregorian cycles through `CivilDay` and `Recurrence`. Direct checks of private ordinal helpers live in `Ordinal.roc`.

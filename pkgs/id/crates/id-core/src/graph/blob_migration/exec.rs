@@ -1,5 +1,10 @@
 //! Deterministic execution and cryptographic verification of signed
 //! [`BlobMigrationPlan`]s emitting `id/succeeds` lineage (`IDEA-0654`, `IDEA-0450`).
+//!
+//! ABI drift audit (`2026-12-26T05:05:17Z`): pure Rust blob-migration execution and
+//! verification module with no C FFI exports or Roc host shims; verified free of drift
+//! against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
 
 use std::collections::BTreeSet;
 use std::fmt;

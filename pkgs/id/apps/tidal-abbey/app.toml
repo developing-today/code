@@ -3,8 +3,8 @@ id = "tidal-abbey"
 name = "Tidal Abbey"
 version = "0.1.0"
 description = "Find the pearls, ring three bells and escape the rising tide through a series of flooded cloisters."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "adventure"
+genres = ["adventure", "puzzle"]
 
 [program]
 kind = "roc-world"

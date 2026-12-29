@@ -28,6 +28,7 @@ permissions:
 jobs:
   probe:
     name: probe dispatch.security.cab from outside
+    if: github.repository == 'developing-today/code' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

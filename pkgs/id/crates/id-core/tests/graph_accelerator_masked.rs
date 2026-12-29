@@ -1,4 +1,4 @@
-//! Capability-masked GraphAcceleratorPort reference implementation (#21500).
+//! Capability-masked `GraphAcceleratorPort` reference implementation (#21500).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

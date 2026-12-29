@@ -65,3 +65,48 @@ test("oracle: public name follows the ID, only its viewer can read or change a p
   await call(a,set("",null));
   assert.deepEqual(await read(b),{id:a,alias:"",hue:null});
 });
+
+test("oracle: multi-line profile description normalizes CRLF, enforces 1000-char/bidi rules, preserves when omitted, clears on empty, and fits with 4096-byte RGB avatar under 16384 bytes",async t=>{
+  const db=catalogDb();
+  t.after(db.close);
+  const call=(actor,data)=>{
+    const body=JSON.stringify(data);
+    return peopleResponse(new Request(base+"/try/community/profiles",{method:"POST",body,
+      headers:{origin:base,"content-type":"application/json","content-length":String(Buffer.byteLength(body))}}),
+      db,{actor:async()=>actor?{id:actor}:{guest:true}},()=>true);
+  };
+  const read=async viewer=>(await (await call(viewer,{op:"lookup",ids:[a]})).json()).people[0];
+
+  // Reject >1000 chars, bidi controls, and stray control chars (LF allowed).
+  assert.equal((await call(a,{op:"profile",owner:a,alias:"Moss",hue:12,description:"x".repeat(1001)})).status,400);
+  assert.equal((await call(a,{op:"profile",owner:a,alias:"Moss",hue:12,description:"bad\u202ebidi"})).status,400);
+  assert.equal((await call(a,{op:"profile",owner:a,alias:"Moss",hue:12,description:"bad\u0007bell"})).status,400);
+  for(const ch of ["\u200B","\u2060","\uFEFF","\u2028","\u2029"]){
+    assert.equal((await call(a,{op:"profile",owner:a,alias:"Moss",hue:12,description:"bad"+ch+"char"})).status,400);
+  }
+  assert.equal((await call(a,{op:"profile",owner:a,alias:"Moss",hue:12,description:123})).status,400);
+
+  // Accept 1000 chars and normalize CRLF -> LF, trim outer whitespace.
+  const exact1000="z".repeat(1000);
+  assert.equal((await call(a,{op:"profile",owner:a,alias:"Moss",hue:12,description:"  line 1\r\nline 2  "})).status,200);
+  assert.equal((await read(b)).description,"line 1\nline 2");
+  // Omitting description preserves existing value.
+  assert.equal((await call(a,{op:"profile",owner:a,alias:"Moss 2",hue:15})).status,200);
+  assert.equal((await read(b)).description,"line 1\nline 2");
+
+  // Combined max payload with 4096-byte RGB avatar and 1000-char description succeeds under 16384 bytes.
+  const maxAvatar=Buffer.alloc(3072,127).toString("base64"); // 4096 base64 chars
+  assert.equal(maxAvatar.length,4096);
+  const combo={op:"profile",owner:a,alias:"Moss 2",hue:15,avatar:maxAvatar,about:"a".repeat(180),description:exact1000};
+  assert.ok(Buffer.byteLength(JSON.stringify(combo))<16384);
+  assert.equal((await call(a,combo)).status,200);
+  const saved=await read(b);
+  assert.equal(saved.description,exact1000);
+  assert.equal(saved.avatar,maxAvatar);
+
+  // Clearing description removes it from returned object so exact deepEqual matches legacy shape.
+  assert.equal((await call(a,{op:"profile",owner:a,alias:"Moss 2",hue:15,avatar:"",about:"",description:""})).status,200);
+  const cleared=await read(b);
+  assert.equal("description" in cleared,false);
+  assert.deepEqual(cleared,{id:a,alias:"Moss 2",hue:15});
+});

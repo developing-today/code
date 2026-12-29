@@ -6,11 +6,11 @@ and landed with the flip. This root pair is the whole registrar-side
 mechanism of the developing.today / developing-today.com Cloudflare
 cutover, in both directions:
 
-| Step | Root | What it does |
-| --- | --- | --- |
-| Flip (or roll back) | `porkbun-ns/` | Sets both domains' nameservers at Porkbun via the Porkbun API (`updateNs` + `getNs` read-back), to the Cloudflare pair or back to the Porkbun pair, selected by `-var target=`. |
-| DS removal (or restore) | `porkbun-ns/` | Deletes developing.today's pre-flip DS record (key tag 2371) via `update_ds.py` when `-var today_ds=absent`; returning it to `"present"` destroys that resource and its destroy provisioner re-creates the DS. |
-| Gate | `cloudflare-gate/` | Reads both Cloudflare zones and fails its apply until both report `status = "active"`. Post-flip applies (infra/cloudflare incl. `workers.tf` and the PKI R2 custom domain) wait on this gate. |
+| Step                    | Root               | What it does                                                                                                                                                                                                   |
+| ----------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Flip (or roll back)     | `porkbun-ns/`      | Sets both domains' nameservers at Porkbun via the Porkbun API (`updateNs` + `getNs` read-back), to the Cloudflare pair or back to the Porkbun pair, selected by `-var target=`.                                |
+| DS removal (or restore) | `porkbun-ns/`      | Deletes developing.today's pre-flip DS record (key tag 2371) via `update_ds.py` when `-var today_ds=absent`; returning it to `"present"` destroys that resource and its destroy provisioner re-creates the DS. |
+| Gate                    | `cloudflare-gate/` | Reads both Cloudflare zones and fails its apply until both report `status = "active"`. Post-flip applies (infra/cloudflare incl. `workers.tf` and the PKI R2 custom domain) wait on this gate.                 |
 
 Why not a provider resource for the Porkbun half: the
 `cullenmcdermott/porkbun` provider used by `infra/dns` (v0.3.0, the

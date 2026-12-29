@@ -1,0 +1,97 @@
+{
+  "issue": 22330,
+  "kind": "synthetic-design-fixture",
+  "policy": "Handoffs point to task records. Only a separate, authorized world-board action may change task state; a reference never transfers authority.",
+  "cases": [
+    {
+      "name": "lead-points-to-task",
+      "action": "handoff",
+      "fromRole": "coordinator",
+      "toRole": "reader",
+      "stageBefore": "open",
+      "sameWorld": true,
+      "receivingRoleAllowsClaim": false,
+      "expected": {
+        "taskReference": true,
+        "roleChanged": false,
+        "stageAfter": "open",
+        "admittedBoardAction": false
+      }
+    },
+    {
+      "name": "peer-points-to-task",
+      "action": "handoff",
+      "fromRole": "worker",
+      "toRole": "worker",
+      "stageBefore": "open",
+      "sameWorld": true,
+      "receivingRoleAllowsClaim": true,
+      "expected": {
+        "taskReference": true,
+        "roleChanged": false,
+        "stageAfter": "open",
+        "admittedBoardAction": false
+      }
+    },
+    {
+      "name": "reader-cannot-claim",
+      "action": "claim",
+      "fromRole": "coordinator",
+      "toRole": "reader",
+      "stageBefore": "open",
+      "sameWorld": true,
+      "receivingRoleAllowsClaim": false,
+      "expected": {
+        "taskReference": true,
+        "roleChanged": false,
+        "stageAfter": "open",
+        "admittedBoardAction": false
+      }
+    },
+    {
+      "name": "worker-claims-under-own-role",
+      "action": "claim",
+      "fromRole": "reader",
+      "toRole": "worker",
+      "stageBefore": "open",
+      "sameWorld": true,
+      "receivingRoleAllowsClaim": true,
+      "expected": {
+        "taskReference": true,
+        "roleChanged": false,
+        "stageAfter": "claimed",
+        "admittedBoardAction": true
+      }
+    },
+    {
+      "name": "closed-task-is-not-reopened-by-a-claim",
+      "action": "claim",
+      "fromRole": "coordinator",
+      "toRole": "worker",
+      "stageBefore": "closed",
+      "sameWorld": true,
+      "receivingRoleAllowsClaim": true,
+      "expected": {
+        "taskReference": true,
+        "roleChanged": false,
+        "stageAfter": "closed",
+        "admittedBoardAction": false
+      }
+    },
+    {
+      "name": "foreign-world-reference-is-not-local-admission",
+      "action": "claim",
+      "fromRole": "worker",
+      "toRole": "worker",
+      "stageBefore": "open",
+      "sameWorld": false,
+      "receivingRoleAllowsClaim": true,
+      "expected": {
+        "taskReference": true,
+        "roleChanged": false,
+        "stageAfter": "open",
+        "admittedBoardAction": false
+      }
+    }
+  ]
+}

@@ -46,3 +46,8 @@ This supplement synthesizes [RFC 8879: TLS Certificate Compression](https://www.
 
 - [RFC 8879: TLS Certificate Compression -- RFC Editor](https://www.rfc-editor.org/info/rfc8879/)
 - [draft-ietf-tls-certificate-compression -- IETF Datatracker](https://datatracker.ietf.org/doc/html/draft-ietf-tls-certificate-compression-05)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Memory exhaustion / decompression bomb on TLS handshake | Peer sends tiny compressed payload expanding past declared `uncompressed_length` or local max | Enforce strict streaming decompression caps matching `min(uncompressed_length, max_cert_msg_bytes)` and abort immediately on overshoot |
+  | Handshake latency regression from large PQ/X.509 chains | Uncompressed certificate chains exceed initial congestion window (`IW10` / QUIC 3x anti-amplification) | Enable `brotli(2)` or `zstd(3)` via `compress_certificate` for TLS 1.3 endpoints serving multi-cert or post-quantum chains |
+  | Certificate length fingerprinting | Padding policy assumes fixed uncompressed cert sizes while compression is active | Apply TLS 1.3 record padding _after_ compression or disable certificate compression where length hiding is required |

@@ -41,7 +41,7 @@ def parse_profiles(text: str) -> dict[str, dict[str, str]]:
         match = SECTION_RE.match(stripped)
         if match:
             name = match.group(1).strip()
-            current = name[len("profile."):] if name.startswith("profile.") else None
+            current = name[len("profile.") :] if name.startswith("profile.") else None
             if current is not None:
                 profiles.setdefault(current, {})
             continue

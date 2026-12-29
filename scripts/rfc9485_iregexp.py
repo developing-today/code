@@ -10,6 +10,7 @@ word boundaries (\\b, \\B), lazy quantifiers, and unknown escapes.
 Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import re
@@ -57,7 +58,7 @@ class _Parser:
         if ch and ch in "?*+":
             self.take()
         elif ch == "{":
-            match = re.match(r"\{(\d+)(,(\d*))?\}", self.text[self.pos:])
+            match = re.match(r"\{(\d+)(,(\d*))?\}", self.text[self.pos :])
             if not match:
                 raise IRegexpError("malformed {n,m} quantifier")
             lo = int(match.group(1))
@@ -136,7 +137,7 @@ def to_python_pattern(pattern: str) -> str:
     while i < len(pattern):
         ch = pattern[i]
         if ch == "\\":
-            out.append(pattern[i:i + 2])
+            out.append(pattern[i : i + 2])
             i += 2
             continue
         if ch == "[":

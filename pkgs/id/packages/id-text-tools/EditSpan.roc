@@ -11,6 +11,18 @@ EditSpan := {}.{
     is_empty : Span -> Bool
     is_empty = |span| span.start == span.old_end and span.start == span.new_end
 
+    ## Number of UTF-8 bytes removed from the original string by `span`.
+    deleted_bytes : Span -> U64
+    deleted_bytes = |span| if span.old_end >= span.start { span.old_end - span.start } else { 0 }
+
+    ## Number of UTF-8 bytes inserted from the updated string by `span`.
+    inserted_bytes : Span -> U64
+    inserted_bytes = |span| if span.new_end >= span.start { span.new_end - span.start } else { 0 }
+
+    ## Signed byte-length change (`inserted_bytes - deleted_bytes`) for `span`.
+    net_byte_delta : Span -> I64
+    net_byte_delta = |span| U64.to_i64_wrap(inserted_bytes(span)) - U64.to_i64_wrap(deleted_bytes(span))
+
     ## Check whether `offset` is a valid UTF-8 scalar boundary within `text`.
     ## Returns `Ok(Bool.False)` for out-of-range offsets or continuation bytes.
     is_boundary : Str, U64 -> Try(Bool, Failure)
@@ -413,4 +425,17 @@ expect match (
     (Ok(undo), Err(EditSpan.ReplaceFailure.InvalidRange), Err(EditSpan.ReplaceFailure.InvalidRange)) =>
         undo.start == 1 and undo.old_end == 5 and undo.new_end == 3
     _ => Bool.False
+}
+
+expect match EditSpan.between("hello", "hello") {
+    Ok(span) => EditSpan.is_empty(span) and EditSpan.deleted_bytes(span) == 0 and EditSpan.inserted_bytes(span) == 0 and EditSpan.net_byte_delta(span) == 0
+    Err(_) => Bool.False
+}
+expect match EditSpan.between("hello world", "hello Roc world") {
+    Ok(span) => !EditSpan.is_empty(span) and EditSpan.deleted_bytes(span) == 0 and EditSpan.inserted_bytes(span) == 4 and EditSpan.net_byte_delta(span) == 4
+    Err(_) => Bool.False
+}
+expect match EditSpan.between("abcdef", "af") {
+    Ok(span) => EditSpan.deleted_bytes(span) == 4 and EditSpan.inserted_bytes(span) == 0 and EditSpan.net_byte_delta(span) == -4
+    Err(_) => Bool.False
 }

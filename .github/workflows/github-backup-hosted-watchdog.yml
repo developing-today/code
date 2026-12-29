@@ -5,8 +5,8 @@ name: github-backup hosted watchdog
 # The probe (github-backup-hosted-freshness.yml) alerts on stale
 # copies, but a probe that silently stops running files nothing.
 # This watchdog runs infra/github-backup/bin/hosted_watchdog.py on
-# its own schedule: it reads the probe's heartbeat object from R2 —
-# Cloudflare's failure domain, published by the probe workflow
+# its own schedule: it reads the probe's heartbeat object from Drive —
+# Google's failure domain, published by the probe workflow
 # after every run — and judges its age against the probe's 26h
 # cadence SLO. It never reads the probe workflow's job status, so
 # a dropped schedule, a disabled workflow, or runs that die before
@@ -50,7 +50,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install rclone (R2 heartbeat read)
+      - name: Install rclone (Drive heartbeat read)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq rclone
@@ -58,6 +58,10 @@ jobs:
       - name: Judge the probe heartbeat
         env:
           GH_TOKEN: ${{ github.token }}
+          BACKUP_DRIVE_CLIENT_ID: ${{ secrets.BACKUP_DRIVE_CLIENT_ID }}
+          BACKUP_DRIVE_CLIENT_SECRET: ${{ secrets.BACKUP_DRIVE_CLIENT_SECRET }}
+          BACKUP_DRIVE_REFRESH_TOKEN: ${{ secrets.BACKUP_DRIVE_REFRESH_TOKEN }}
+          # Temporary read-only fallback when the Drive object is absent.
           # rclone's r2bak remote, configured purely from the
           # environment (no config file is written).
           RCLONE_CONFIG_R2BAK_TYPE: s3
@@ -71,9 +75,11 @@ jobs:
           RCLONE_CONFIG_R2BAK_REGION: auto
           RCLONE_CONFIG_R2BAK_NO_CHECK_BUCKET: "true"
         run: |
+          set -euo pipefail
+          source infra/github-backup/bin/setup_backup_drive_rclone.sh
           set +e
           python3 infra/github-backup/bin/hosted_watchdog.py \
-            --run-id "${{ github.run_id }}" --apply \
+            --run-id "${{ github.run_id }}" --r2-fallback --apply \
             | tee hosted-watchdog-readout.json
           exit_code=${PIPESTATUS[0]}
           cat hosted-watchdog-readout.json >> "$GITHUB_STEP_SUMMARY"

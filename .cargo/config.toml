@@ -1,25 +1,7 @@
 # Shared Cargo configuration (#27013).
 #
-# This file intentionally sets no build/linker values of its own: the
-# repository previously had no root .cargo/config.toml, so there were no
-# shared settings to preserve, and inventing linker flags here would change
-# every build. Its one job is to pull in an optional developer-local
-# override file so machine-specific settings never get committed:
-#
-#   .cargo/local.toml   (gitignored; create it yourself, see below)
-#
-# Example .cargo/local.toml:
-#
-#   [build]
-#   jobs = 4
-#   # rustflags = ["-C", "link-arg=-fuse-ld=mold"]
-#
-#   [env]
-#   MY_LOCAL_FLAG = "1"
-#
-# A clean checkout without .cargo/local.toml builds exactly as before
-# (the include is optional). No developer-local paths belong in this file.
-include = [{ path = "local.toml", optional = true }]
+# Shared network resilience defaults for Cargo (#26947). Machine-specific
+# overrides belong in the user's CARGO_HOME/config.toml, not in this file.
 
 # CI network resilience baseline (#26947). Inventory 2026-12-24: the
 # only other config is pkgs/id/.cargo/config.toml (build/alias/env/

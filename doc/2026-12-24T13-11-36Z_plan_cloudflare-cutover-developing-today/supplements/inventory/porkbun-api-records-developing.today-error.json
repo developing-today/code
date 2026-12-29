@@ -1,1 +1,13 @@
-{"status":"ERROR","message":"This API key is restricted to specific domains and `developing.today` is not one of them. It may be used on: security.cab. Do not retry: use a key for this domain, or ask the account holder to add it to this key at https:\/\/porkbun.com\/account\/api","code":"DOMAIN_NOT_ALLOWED","allowedDomains":["security.cab"],"next_action":{"type":"fix_request","hint":"This API key is restricted to specific domains. Add this domain to the key's Allowed domains, or use an unrestricted key.","retryable":false,"url":"https:\/\/porkbun.com\/account\/api"},"requestId":"01a2a81a-6aee-7ab7-8aba-b9a31f60c681"}
+{
+  "status": "ERROR",
+  "message": "This API key is restricted to specific domains and `developing.today` is not one of them. It may be used on: security.cab. Do not retry: use a key for this domain, or ask the account holder to add it to this key at https:\/\/porkbun.com\/account\/api",
+  "code": "DOMAIN_NOT_ALLOWED",
+  "allowedDomains": ["security.cab"],
+  "next_action": {
+    "type": "fix_request",
+    "hint": "This API key is restricted to specific domains. Add this domain to the key's Allowed domains, or use an unrestricted key.",
+    "retryable": false,
+    "url": "https:\/\/porkbun.com\/account\/api"
+  },
+  "requestId": "01a2a81a-6aee-7ab7-8aba-b9a31f60c681"
+}

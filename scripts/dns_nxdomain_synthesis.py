@@ -60,19 +60,31 @@ class Zone:
         qtype = str(qtype).upper()
         kind = self.classify(qname)
         if kind == "nxdomain":
-            return {"rcode": "NXDOMAIN", "nodata": False,
-                    "nxdomain_name": qname, "cname_chain": []}
+            return {
+                "rcode": "NXDOMAIN",
+                "nodata": False,
+                "nxdomain_name": qname,
+                "cname_chain": [],
+            }
         if kind == "ent":
-            return {"rcode": "NOERROR", "nodata": True,
-                    "nxdomain_name": None, "cname_chain": []}
+            return {
+                "rcode": "NOERROR",
+                "nodata": True,
+                "nxdomain_name": None,
+                "cname_chain": [],
+            }
         types = self.records[qname]
         if "CNAME" in types and qtype != "CNAME":
             target = _norm((cname_targets or {})[qname])
             followed = self.answer(target, qtype, cname_targets)
             followed["cname_chain"] = [qname] + followed["cname_chain"]
             return followed
-        return {"rcode": "NOERROR", "nodata": qtype not in types,
-                "nxdomain_name": None, "cname_chain": []}
+        return {
+            "rcode": "NOERROR",
+            "nodata": qtype not in types,
+            "nxdomain_name": None,
+            "cname_chain": [],
+        }
 
 
 def can_synthesize_nxdomain(cached_nxdomain, qname):

@@ -45,7 +45,8 @@ test("#28023: Pacifism disables Pause/Step after game over and adds space in Tex
   assert.match(player, /const gameOver = \(id === "pacifism" \|\| id === "asteroids"\) && document\.body\.hasAttribute\("data-flight-over"\);/);
   assert.match(player, /\$\("pause"\)\.disabled = gameOver;/);
   assert.match(player, /\$\("pause"\)\.textContent = gameOver \? "Game over"/);
-  assert.match(pacifismRoc, /"PACIFISM \[\$\{model\.mode\}\] SCORE /);
+  // The HUD now leads with the quarter; its title still stands apart from the score.
+  assert.match(pacifismRoc, /hud = "Q\$\{[^"]*\} \$\{title\} \$\{model\.score\.to_str\(\)\}/);
 });
 
 test("#28027: Connect Four uses 1-7 single-row labels, browser playhouse hint drops terminal B auto, and Chess clarifies 2P toggle", () => {

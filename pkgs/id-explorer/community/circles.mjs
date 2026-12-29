@@ -81,7 +81,7 @@ export function groupPanel(peopleEnabled = () => false, people) {
   const status = el("p", "", {role:"status"});
   const body = el("fieldset",null,{"aria-label":"Group conversations"});
   const login = el("a","Sign in at Launchpad",{
-    href:"/try/store/?signin=1",target:"_blank",rel:"noopener noreferrer",
+    href:"/try/store/?signin=1",
   });
   login.hidden = true;
   panel.append(el("summary","Groups · members only"),

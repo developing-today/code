@@ -31,3 +31,7 @@ Both tag `52` (IPv4) and tag `54` (IPv6) support three distinct forms, disambigu
 
 - RFC 9164: CBOR Tags for IPv4 and IPv6 Addresses and Prefixes: https://www.rfc-editor.org/info/rfc9164/
 - IANA CBOR Tags Registry (Tags 52, 54, 260, 261): https://www.iana.org/assignments/cbor-tags
+  | Form | CBOR Structure | Example (Diagnostic Notation) | Semantics |
+  | --- | --- | --- | --- |
+  | **Address Format** | Single byte string (4 bytes for IPv4, 16 bytes for IPv6) | `54(h'20010db81234deedbeefcafefacefeed')` | Single IP address; implies `/32` (IPv4) or `/128` (IPv6) where a prefix is expected. |
+  | **Prefix Format** | 2-element array: `[prefix_len, truncated_bytes]` | `54([48, h'20010db81234'])` | CIDR prefix; unsigned integer length comes **first** and trailing zero bytes are omitted from the byte string. |

@@ -11,6 +11,7 @@
 //!   produce partial imports.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +72,7 @@ pub enum IdBundleError {
 
 /// One content-addressed entry inside an [`IdBundleV1`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IdBundleEntry {
     /// Confined relative entry name (no leading `/`, no `..`).
     pub name: String,
@@ -84,6 +86,7 @@ pub struct IdBundleEntry {
 
 /// Complete, self-verifying `IDBUNDLE` v1 sneakernet archive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IdBundleV1 {
     /// Magic format tag (`"IDBUNDLE/1"`).
     pub magic: String,
@@ -337,6 +340,7 @@ impl<W: std::io::Write> IdBundleV2Writer<W> {
     /// Returns an error if it reaches EOF before `length` bytes. Any bytes
     /// after that length remain unread. Entry names use the same path safety
     /// rules as `IDBUNDLE/1`.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn add_entry<R: std::io::Read>(
         &mut self,
         name: &str,
@@ -364,7 +368,7 @@ impl<W: std::io::Write> IdBundleV2Writer<W> {
 
         let mut remaining = length;
         let mut hasher = blake3::Hasher::new();
-        let mut buffer = [0_u8; 64 * 1024];
+        let mut buffer = vec![0_u8; 64 * 1024];
         while remaining > 0 {
             let limit = usize::try_from(remaining.min(buffer.len() as u64))
                 .map_err(|_| IdBundleError::DecodeError("entry chunk length overflow".into()))?;
@@ -392,6 +396,7 @@ impl<W: std::io::Write> IdBundleV2Writer<W> {
     }
 
     /// Append the trailing offset index and integrity footer, returning the sink.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn finish(mut self) -> Result<W, IdBundleError> {
         let mut index = Vec::new();
         index.extend_from_slice(IDBUNDLE_V2_INDEX_MAGIC);
@@ -432,7 +437,7 @@ impl<W: std::io::Write> IdBundleV2Writer<W> {
 fn hex_bytes(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        out.push_str(&format!("{byte:02x}"));
+        let _ = write!(out, "{byte:02x}");
     }
     out
 }
@@ -485,6 +490,7 @@ fn read_exact_or_decode<R: std::io::Read>(
 /// footer, malformed or digest-mismatched index, unsafe or duplicate
 /// entry names, framing/index disagreement, entry digest mismatch, or an
 /// underlying I/O failure.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
     mut source: R,
 ) -> Result<Vec<IdBundleV2VerifiedEntry>, IdBundleError> {
@@ -637,7 +643,7 @@ pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
     let mut verified = Vec::with_capacity(index_entries.len());
     let mut names = std::collections::BTreeSet::new();
     let mut expected_offset = IDBUNDLE_V2_PREFIX.len() as u64;
-    let mut buffer = [0_u8; 64 * 1024];
+    let mut buffer = vec![0_u8; 64 * 1024];
     for entry in &index_entries {
         if !is_safe_entry_name(&entry.name) {
             return Err(IdBundleError::UnsafeEntryName(entry.name.clone()));
@@ -768,6 +774,7 @@ pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
 /// Returns the archive verification error, [`IdBundleError::EntryNotFound`]
 /// when `name` is absent, or an I/O/integrity error while copying the selected
 /// entry.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 pub fn copy_verified_idbundle_v2_entry<R, W>(
     mut source: R,
     name: &str,
@@ -802,11 +809,10 @@ where
             .try_into()
             .map_err(|_| IdBundleError::DecodeError("entry name length".into()))?,
     ) as usize;
-    let media_type_len = u32::from_le_bytes(
-        lens[4..8]
-            .try_into()
-            .map_err(|_| IdBundleError::DecodeError("entry media type length".into()))?,
-    ) as u64;
+    let media_type_len =
+        u64::from(u32::from_le_bytes(lens[4..8].try_into().map_err(|_| {
+            IdBundleError::DecodeError("entry media type length".into())
+        })?));
     let framed_length = u64::from_le_bytes(
         lens[8..16]
             .try_into()
@@ -836,7 +842,7 @@ where
 
     let mut remaining = entry.length;
     let mut hasher = blake3::Hasher::new();
-    let mut buffer = [0_u8; 64 * 1024];
+    let mut buffer = vec![0_u8; 64 * 1024];
     while remaining > 0 {
         let limit = usize::try_from(remaining.min(buffer.len() as u64))
             .map_err(|_| IdBundleError::DecodeError("entry chunk length overflow".into()))?;
@@ -860,7 +866,7 @@ where
     if actual != entry.blake3 {
         return Err(IdBundleError::EntryDigestMismatch {
             name: entry.name.clone(),
-            expected: entry.blake3.clone(),
+            expected: entry.blake3,
             actual,
         });
     }
@@ -896,8 +902,10 @@ mod tests {
             .unwrap();
         let footer_start = encoded.len() - IDBUNDLE_V2_FOOTER_MAGIC.len();
         let index_len_start = footer_start - 8;
-        let index_len =
-            u64::from_le_bytes(encoded[index_len_start..footer_start].try_into().unwrap()) as usize;
+        let index_len = usize::try_from(u64::from_le_bytes(
+            encoded[index_len_start..footer_start].try_into().unwrap(),
+        ))
+        .unwrap();
         assert_eq!(index_start, footer_start - 8 - 32 - index_len);
         let index = &encoded[index_start..index_start + index_len];
         assert_eq!(u32::from_le_bytes(index[4..8].try_into().unwrap()), 1);
@@ -1107,7 +1115,7 @@ mod tests {
             copy_verified_idbundle_v2_entry(Cursor::new(&encoded), "missing.txt", &mut restored,),
             Err(IdBundleError::EntryNotFound("missing.txt".into()))
         );
-        assert!(restored.is_empty());
+        assert_eq!(restored, [] as [u8; 0]);
     }
 
     #[test]
@@ -1281,5 +1289,25 @@ mod tests {
             ),
             Err(IdBundleError::DecodeError(_))
         ));
+    }
+
+    #[test]
+    fn from_bytes_verified_rejects_unknown_fields_in_envelope_and_entry() {
+        let bundle = IdBundleV1::pack(
+            "world-1",
+            "alice",
+            vec![("a.txt".into(), "text/plain".into(), b"hello".to_vec())],
+        )
+        .unwrap();
+        let encoded = bundle.to_bytes().unwrap();
+
+        let mut extra_envelope = br#"{"unhashed_extra":"smuggled","#.to_vec();
+        extra_envelope.extend_from_slice(&encoded[1..]);
+        let err = IdBundleV1::from_bytes_verified(&extra_envelope).unwrap_err();
+        assert!(matches!(err, IdBundleError::DecodeError(_)), "{err:?}");
+
+        let bad_entry =
+            r#"{"name":"a.txt","media_type":"text/plain","blake3":"00","bytes":[],"extra":1}"#;
+        assert!(serde_json::from_str::<IdBundleEntry>(bad_entry).is_err());
     }
 }

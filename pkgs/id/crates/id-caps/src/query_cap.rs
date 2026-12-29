@@ -47,6 +47,9 @@ use id_core::graph::cursor::Frontier;
 use id_core::graph::query::{
     GraphReadPolicy, Profile, Query, QueryError, QueryPage, Snapshot, run,
 };
+use id_core::graph::query_budget::{
+    BudgetedError, BudgetedSession, ExhaustionJournal, QueryBudget,
+};
 use id_core::signed_envelope::LogicalGraphId;
 
 use crate::query_policy::ClassifiedQueryContext;
@@ -504,6 +507,97 @@ pub fn serve(
     Ok(run(query, snapshot, &cap.policy(), profile)?)
 }
 
+const CAP_ID_DOMAIN: &[u8] = b"id/query-cap-id/v1\0";
+
+impl QueryCap {
+    /// A stable id for this cap: the capability a [`QueryBudget`] is
+    /// charged to and its exhaustion records name. Two caps differing in
+    /// any field, an attenuated expiry included, have different ids.
+    #[must_use]
+    pub fn id(&self) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(CAP_ID_DOMAIN);
+        hasher.update(self.graph.as_bytes());
+        hasher.update(&self.query_digest);
+        hasher.update(&self.frontier_pin.0);
+        hasher.update(&self.expires_at.to_le_bytes());
+        *hasher.finalize().as_bytes()
+    }
+}
+
+/// A budget account for reads under `cap` (IDEA-0541, #22865).
+#[must_use]
+pub fn budget_session(cap: &QueryCap, budget: QueryBudget) -> BudgetedSession {
+    BudgetedSession::new(cap.id(), budget)
+}
+
+/// Why [`serve_budgeted`] returned no page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BudgetedServeError {
+    /// The cap refused the read before the engine or the budget was touched.
+    Cap(ServeError),
+    /// The budget refused or ran out; an exhaustion is journaled.
+    Budget(BudgetedError),
+}
+
+impl fmt::Display for BudgetedServeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cap(error) => write!(f, "{error}"),
+            Self::Budget(BudgetedError::InvalidBudget) => {
+                write!(f, "the query budget allows nothing")
+            }
+            Self::Budget(BudgetedError::Query(error)) => write!(f, "{error}"),
+            Self::Budget(BudgetedError::Exhausted(record)) => write!(
+                f,
+                "query budget exhausted: {} {} of {}",
+                record.dimension.name(),
+                record.used,
+                record.limit
+            ),
+        }
+    }
+}
+
+impl std::error::Error for BudgetedServeError {}
+
+/// Serve the read `cap` names under its declared budget.
+///
+/// The cap checks of [`serve`] run first, then the page runs through
+/// `session` (made with [`budget_session`]), which narrows the engine's
+/// limits to what is left of the budget and journals any exhaustion in
+/// `journal`.
+///
+/// # Errors
+///
+/// [`BudgetedServeError::Cap`] for an expired cap or a digest or frontier
+/// mismatch, or [`BudgetedServeError::Budget`] for the budget's refusal or
+/// the engine's own.
+#[allow(clippy::too_many_arguments)]
+pub fn serve_budgeted(
+    cap: &QueryCap,
+    query: &Query,
+    snapshot: &Snapshot,
+    profile: &Profile,
+    now: u64,
+    session: &mut BudgetedSession,
+    clock: &mut dyn FnMut() -> u64,
+    journal: &mut ExhaustionJournal,
+) -> Result<QueryPage, BudgetedServeError> {
+    if cap.is_expired(now) {
+        return Err(BudgetedServeError::Cap(ServeError::Expired));
+    }
+    if query.digest() != cap.query_digest {
+        return Err(BudgetedServeError::Cap(ServeError::DigestMismatch));
+    }
+    if snapshot.graph_frontier(&cap.graph) != cap.frontier_pin {
+        return Err(BudgetedServeError::Cap(ServeError::FrontierMismatch));
+    }
+    session
+        .run_page(query, snapshot, &cap.policy(), profile, clock, journal)
+        .map_err(BudgetedServeError::Budget)
+}
+
 /// Serve a query cap under server-resolved graph classifications.
 ///
 /// The cap remains the graph authority; `context` can only narrow that
@@ -677,6 +771,69 @@ mod tests {
         // policy never visits it, so exactly one row comes back.
         assert_eq!(page.rows.len(), 1);
         assert!(page.complete);
+    }
+
+    #[test]
+    fn budgeted_serve_charges_the_cap_and_journals_exhaustion() {
+        let snapshot = snapshot();
+        let query = query_for(7);
+        let cap = cap_for(&snapshot, &query, 1_000);
+        let budget = QueryBudget {
+            max_scanned: 1_000,
+            max_rows: 100,
+            max_pages: 1,
+            max_elapsed_ms: 1_000,
+        };
+        let mut session = budget_session(&cap, budget);
+        let mut journal = ExhaustionJournal::new();
+        let mut clock = || 0_u64;
+        let page = serve_budgeted(
+            &cap,
+            &query,
+            &snapshot,
+            &Profile::INITIAL,
+            500,
+            &mut session,
+            &mut clock,
+            &mut journal,
+        )
+        .unwrap();
+        assert_eq!(page.rows.len(), 1);
+
+        let Err(BudgetedServeError::Budget(BudgetedError::Exhausted(record))) = serve_budgeted(
+            &cap,
+            &query,
+            &snapshot,
+            &Profile::INITIAL,
+            500,
+            &mut session,
+            &mut clock,
+            &mut journal,
+        ) else {
+            panic!("a one-page budget refuses the second page");
+        };
+        assert_eq!(record.capability, cap.id());
+        assert_eq!(record.query, query.digest());
+        assert_eq!(journal.appended(), 1);
+
+        // Cap checks come first: an expired cap is refused without touching
+        // the budget or the journal.
+        let mut fresh = budget_session(&cap, budget);
+        assert_eq!(
+            serve_budgeted(
+                &cap,
+                &query,
+                &snapshot,
+                &Profile::INITIAL,
+                1_000,
+                &mut fresh,
+                &mut clock,
+                &mut journal,
+            ),
+            Err(BudgetedServeError::Cap(ServeError::Expired))
+        );
+        assert_eq!(journal.appended(), 1);
+        assert_ne!(cap.id(), cap.attenuate(900).unwrap().id());
     }
 
     #[test]

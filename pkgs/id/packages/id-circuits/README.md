@@ -87,3 +87,12 @@ available energy. These small integers illustrate the model only.
 - **`Runtime`** (`Runtime.roc`):
   - Nominal types: `Failure` (`EnergyOutOfRange`, `LoadOutOfRange`, `FractionOutOfRange`, `DurationOutOfRange`), `RemainingFailure` (`EnergyOutOfRange`, `LoadOutOfRange`, `FractionOutOfRange`, `DurationOutOfRange`, `InsufficientEnergy`), `LoadSegment` (`{ duration_min : U64, load_mw : U64 }`), `SequenceFailure` (`TooManySegments`, `EnergyOutOfRange`, `FractionOutOfRange`, `SegmentFailed(U64, RemainingFailure)`).
   - Functions: `minutes`, `energy_for`, `load_for`, `remaining_energy`, `remaining_after`.
+
+## Testing
+
+```sh
+cd pkgs/id/packages/id-circuits
+roc test tests/package.roc
+```
+
+The [consumer suite](tests/package.roc) exposes 2 test modules (`Consumer` and `RuntimeConsumer`).

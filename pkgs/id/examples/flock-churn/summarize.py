@@ -1,4 +1,7 @@
 """Summarize the benchmark stream on stdin. No command line arguments."""
+# Pure-Python NDJSON benchmark summarizer over stdin; invokes no Wasm32 guest
+# ABI exports (`../roc-web-wasm/ABI.md`, `../roc-world/ABI.md`) or stdio
+# callbacks (`../roc-stdio/platform.roc`) directly.
 
 from collections import defaultdict
 import json

@@ -7,8 +7,10 @@ const sample={format:"id.activity/v1",id:"timers",version:"2",state:"plain",play
 const decode=value=>decodeActivity(JSON.stringify({...sample,...value}),meta,4);
 test("restore checks package identity, seat bounds and declared alarm capability",()=>{
   assert.deepEqual(decode({}),sample);
+  assert.equal(decode({toolCommand:"cidr 192.0.2.129/26"}).toolCommand,"cidr 192.0.2.129/26");
   for (const invalid of [{id:"vault"},{version:1},{state:""},{state:"{}"},{seats:[1,1]},
-    {player:9},{alarms:[["late",0]]},{seed:"0x40"},{alarms:Array(257).fill(["a",5])}])
+    {player:9},{alarms:[["late",0]]},{seed:"0x40"},{alarms:Array(257).fill(["a",5])},
+    {toolCommand:42},{toolCommand:"x".repeat(16385)}])
     assert.throws(()=>decode(invalid));
   assert.throws(()=>decodeActivity(JSON.stringify(sample),{...meta,permissions:[]},4));
 });
@@ -45,6 +47,19 @@ test("overflow and large sessions publish only committed bodies, prune replaced 
   a.remove();
   assert.equal(bodies.size,0);
   assert.equal(await open().read(),null);
+});
+test("a device draft cannot open or prune a signed-in profile's large recovery body",async()=>{
+  const {open,local,body,bodies}=memory();
+  const owner="u-"+"a".repeat(64);
+  const saved=deviceSlot("vault/"+owner,()=>local,body);
+  await saved.read();
+  await saved.write("x".repeat(100000));
+  const slot=open();
+  local.setItem(slot.key,local.getItem(saved.key));
+  await assert.rejects(slot.read(),/Cannot reopen/);
+  slot.remove();
+  assert.equal(bodies.size,1);
+  assert.equal(await saved.read(),"x".repeat(100000));
 });
 test("a slow write cannot resurrect a reset or discard the most recent copy",async()=>{
   const {open,bodies}=memory(), a=open(), b=open();

@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Apply two concrete Playdate 2025–2026 lessons to the ROC Arcade shell:
+
 1. Build folder/collection indexing (Catalog, Recent, Sideloaded, Custom) and storage quotas from v1 so 100–1,000+ cartridges never require a launcher rewrite.
 2. Never pin short-lived TLS certs in standalone launchers; verify cartridges by content hash (BLAKE3/Ed25519) and guarantee 100% offline launch.

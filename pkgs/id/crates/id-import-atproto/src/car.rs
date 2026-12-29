@@ -102,6 +102,24 @@ impl CarArchive {
             .map(|(_, b)| b.as_slice())
     }
 
+    /// Number of blocks in the archive.
+    #[must_use]
+    pub const fn block_count(&self) -> usize {
+        self.blocks.len()
+    }
+
+    /// True when the archive contains no blocks.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.blocks.is_empty()
+    }
+
+    /// Total payload byte count across all blocks in the archive.
+    #[must_use]
+    pub fn total_block_bytes(&self) -> usize {
+        self.blocks.iter().map(|(_, block)| block.len()).sum()
+    }
+
     /// All blocks as a CID → bytes map (later duplicates win, matching
     /// content-addressing: duplicates with the same CID are the same
     /// block or a forgery the ingest hash check will catch).
@@ -130,7 +148,17 @@ impl CarArchive {
         let header_bytes = header
             .encode_canonical()
             .map_err(|e| Error::Car(format!("cannot encode CAR header: {e}")))?;
-        let mut out = Vec::new();
+        // Pre-allocate for varint length prefixes (up to 10 bytes each),
+        // 36-byte CIDv1 headers, and all block payloads to avoid repeated
+        // reallocations on large repo exports.
+        let blocks_cap = blocks.iter().fold(0usize, |acc, (_, block)| {
+            acc.saturating_add(46).saturating_add(block.len())
+        });
+        let mut out = Vec::with_capacity(
+            10usize
+                .saturating_add(header_bytes.len())
+                .saturating_add(blocks_cap),
+        );
         crate::cid::write_varint(&mut out, header_bytes.len() as u64);
         out.extend_from_slice(&header_bytes);
         for (cid, block) in blocks {
@@ -180,5 +208,42 @@ mod tests {
         crate::cid::write_varint(&mut v2, header_bytes.len() as u64);
         v2.extend_from_slice(&header_bytes);
         assert!(CarArchive::read(&v2).is_err());
+    }
+
+    /// Oracle: empty and populated CAR archives report accurate block
+    /// count, emptiness, and total payload bytes after round-tripping.
+    #[test]
+    fn car_metrics_and_empty_archive_roundtrip() {
+        let empty_bytes = CarArchive::write(&[], &[]).unwrap();
+        let empty = CarArchive::read(&empty_bytes).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(empty.block_count(), 0);
+        assert_eq!(empty.total_block_bytes(), 0);
+
+        let a = Cid::for_bytes(b"alpha");
+        let b = Cid::for_bytes(b"beta-block");
+        let bytes = CarArchive::write(&[a], &[(a, b"alpha".to_vec()), (b, b"beta-block".to_vec())])
+            .unwrap();
+        let car = CarArchive::read(&bytes).unwrap();
+        assert!(!car.is_empty());
+        assert_eq!(car.block_count(), 2);
+        assert_eq!(
+            car.total_block_bytes(),
+            b"alpha".len() + b"beta-block".len()
+        );
+    }
+
+    /// Oracle: `block_map` keeps the later block when a CAR contains
+    /// duplicate entries for the same CID.
+    #[test]
+    fn car_block_map_later_duplicate_wins() {
+        let a = Cid::for_bytes(b"canonical");
+        let bytes =
+            CarArchive::write(&[a], &[(a, b"first".to_vec()), (a, b"second".to_vec())]).unwrap();
+        let car = CarArchive::read(&bytes).unwrap();
+        assert_eq!(car.block_count(), 2);
+        let map = car.block_map();
+        assert_eq!(map.len(), 1);
+        assert_eq!(map.get(&a).copied(), Some(b"second".as_slice()));
     }
 }

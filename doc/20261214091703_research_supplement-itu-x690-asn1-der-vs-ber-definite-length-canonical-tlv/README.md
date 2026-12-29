@@ -47,3 +47,8 @@ Accepting permissive BER where strict DER is required causes well-known cryptogr
 
 - [ITU-T Recommendation X.690: ASN.1 Encoding Rules (BER, CER, DER)](https://www.itu.int/rec/T-REC-X.690)
 - [ITU-T X.690 Recommendation Summary (ISO/IEC 8825-1)](https://www.itu.int/itu-t/recommendations/rec.aspx?rec=4447&lang=en)
+  | Rule Set | Length Encoding | Constructed Strings | Canonical / Unique Bytes | Primary Use |
+  | --- | --- | --- | --- | --- |
+  | **BER** | Short definite, long definite (not required to be minimal), or indefinite (`0x80` .. `0x00 0x00`) | Allowed (chunked) | No (many valid encodings per value) | Legacy protocols (LDAP, SNMP) |
+  | **CER** | Indefinite length for constructed types; definite for primitive | Required for strings > 1000 octets | Yes (streaming-friendly) | Large streaming signed payloads |
+  | **DER** | **Minimal definite length only** (indefinite length forbidden) | Forbidden for bit/octet/character strings (must be primitive) | Yes (unique byte string per value) | X.509 certificates, CRLs, OCSP, PKCS#7/CMS, ECDSA signatures |

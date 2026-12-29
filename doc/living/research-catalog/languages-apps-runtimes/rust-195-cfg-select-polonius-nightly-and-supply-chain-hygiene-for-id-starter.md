@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Apply 2026 Rust ergonomics and supply-chain lessons across `developing-today/code`:
+
 1. **Replace `cfg-if` with `cfg_select!`**: Audit platform-conditional Rust crates and migrate to built-in `cfg_select!` (`1.95+`) to trim transitive dependencies.
 2. **Harden Dependency Gates**: Enforce Cargo publish-age cooldowns and `cargo-deny` advisories in CI following the 2026 crates.io security updates.

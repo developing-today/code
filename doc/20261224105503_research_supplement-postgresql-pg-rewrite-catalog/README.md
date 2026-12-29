@@ -9,16 +9,16 @@
 
 Every row in `pg_rewrite` represents a rewrite rule attached to a relation in `pg_class`:
 
-| Column | Type | Semantics |
-| --- | --- | --- |
-| `oid` | `oid` | Row identifier |
-| `rulename` | `name` | Rule name (unique per relation; views use `_RETURN`) |
-| `ev_class` | `oid` | References `pg_class.oid` -- the table or view this rule applies to |
-| `ev_type` | `char` | Event type: `'1'` = `SELECT`, `'2'` = `UPDATE`, `'3'` = `INSERT`, `'4'` = `DELETE` |
-| `ev_enabled` | `char` | Controls firing under `session_replication_role`: `'O'` (origin/local), `'D'` (disabled), `'R'` (replica), `'A'` (always) |
-| `is_instead` | `bool` | `true` if the rule is an `INSTEAD` rule (replaces the original query); `false` for `ALSO` rules |
-| `ev_qual` | `pg_node_tree` | Serialized expression tree (`nodeToString()`) for the rule's `WHERE` qualifying condition |
-| `ev_action` | `pg_node_tree` | Serialized query tree (`nodeToString()`) for the rule's rewrite action(s) |
+| Column       | Type           | Semantics                                                                                                                 |
+| ------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `oid`        | `oid`          | Row identifier                                                                                                            |
+| `rulename`   | `name`         | Rule name (unique per relation; views use `_RETURN`)                                                                      |
+| `ev_class`   | `oid`          | References `pg_class.oid` -- the table or view this rule applies to                                                       |
+| `ev_type`    | `char`         | Event type: `'1'` = `SELECT`, `'2'` = `UPDATE`, `'3'` = `INSERT`, `'4'` = `DELETE`                                        |
+| `ev_enabled` | `char`         | Controls firing under `session_replication_role`: `'O'` (origin/local), `'D'` (disabled), `'R'` (replica), `'A'` (always) |
+| `is_instead` | `bool`         | `true` if the rule is an `INSTEAD` rule (replaces the original query); `false` for `ALSO` rules                           |
+| `ev_qual`    | `pg_node_tree` | Serialized expression tree (`nodeToString()`) for the rule's `WHERE` qualifying condition                                 |
+| `ev_action`  | `pg_node_tree` | Serialized query tree (`nodeToString()`) for the rule's rewrite action(s)                                                 |
 
 ## 2. Key Invariants and Replication Semantics
 

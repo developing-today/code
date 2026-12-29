@@ -37,6 +37,8 @@ The shell contract (`contract/shell-contract.v1.json`, version 1, revision 17, f
 | SSH exec       | command `id-world/1` (`crates/id-worlds/src/world_ssh.rs`) | u32 big-endian length prefix                                                               | one SSH channel          | shipped server and client (`id world join --via ssh`) |
 | HTTPS fallback | `POST /id/session/{id}`, `GET /id/session/{id}/stream`     | length-prefixed binary batch up; JSON `{"frames":[…]}` down                                | **none held**            | partial (below); not in the contract's transport list |
 
+> **Status update (`92c41d8f`, 2026-12-28 UTC):** `pkgs/id/contract/shell-contract.v1.json` is now version `1`, revision `30` (`max_frame_bytes: 1048576`) and declares **four** transports: `iroh`, `websocket`, `ssh-exec`, and `https`. Held HTTPS sessions (`POST /id/session/{id}`, `GET /id/session/{id}/stream`, `DELETE /id/session/{id}`) were added to the contract in revision 18 (#18618). The table above preserves the historical revision 17 survey snapshot.
+
 The CLI's world client knows only iroh and SSH (`WorldVia` in `crates/id-cli/src/cli/world.rs`). There is no stdio carrier.
 
 ## The audit, protocol by protocol
@@ -85,21 +87,23 @@ Absent. No GraphQL server or client crate appears in any `Cargo.toml` or `packag
 
 ### The long tail
 
-| Transport                             | State at `222aabceb2`                                                  | Where                                                                               |
-| ------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| iroh relays                           | shipped; n0 public relays by default                                   | `crates/id-core/src/connectivity.rs`; chained relay ALPN `/id-chained-relay/1`      |
-| SSH                                   | shipped server and client                                              | `world_ssh.rs`, `world_ssh/client.rs`                                               |
-| Telnet                                | shipped server                                                         | `world_telnet.rs`, wired in `crates/id-cli/src/commands/serve/protocols.rs`         |
-| Gopher, Gemini, semantic HTML         | shipped servers; Gemini client used only in tests                      | `crates/id-platform-gopher`, `crates/id-platform-gemini`, `crates/id-platform-html` |
-| SMTP                                  | shipped client to a loopback relay                                     | `crates/id-directory/src/directory_mail.rs`                                         |
-| ATProto                               | shipped read-only HTTP ingest; the caller supplies any firehose socket | `crates/id-import-atproto`                                                          |
-| MQTT                                  | proof of concept against an in-memory broker                           | `src/device_bridge.rs`                                                              |
-| MCP                                   | translator and policy library; no server, no transport                 | `crates/id-caps/src/mcp_bridge.rs`; `book/reference/mcp.md`                         |
-| IRC, Zulip, Slack, Discord            | demo HTTP routes and a trait; no wire client                           | `crates/id-worlds/src/multi_transport.rs`                                           |
-| Sneakernet bundles                    | HTTP pack and import routes                                            | `multi_transport.rs` policy                                                         |
-| Tor, Noise, Veilid, ActivityPub, NATS | not in code                                                            | `doc/2026-11-24T01-04-53Z_design_multi-transport-reach/`                            |
+| Transport                       | State at `222aabceb2`                                                  | Where                                                                               |
+| ------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| iroh relays                     | shipped; n0 public relays by default                                   | `crates/id-core/src/connectivity.rs`; chained relay ALPN `/id-chained-relay/1`      |
+| SSH                             | shipped server and client                                              | `world_ssh.rs`, `world_ssh/client.rs`                                               |
+| Telnet                          | shipped server                                                         | `world_telnet.rs`, wired in `crates/id-cli/src/commands/serve/protocols.rs`         |
+| Gopher, Gemini, semantic HTML   | shipped servers; Gemini client used only in tests                      | `crates/id-platform-gopher`, `crates/id-platform-gemini`, `crates/id-platform-html` |
+| SMTP                            | shipped client to a loopback relay                                     | `crates/id-directory/src/directory_mail.rs`                                         |
+| ATProto                         | shipped read-only HTTP ingest; the caller supplies any firehose socket | `crates/id-import-atproto`                                                          |
+| MQTT                            | proof of concept against an in-memory broker                           | `src/device_bridge.rs`                                                              |
+| MCP                             | translator and policy library; no server, no transport                 | `crates/id-caps/src/mcp_bridge.rs`; `book/reference/mcp.md`                         |
+| IRC                             | reference bridge core (`line` + `bridge`); opens no socket/store yet   | `crates/id-bridge-irc` (#18845 slice 3); `crates/id-worlds/src/multi_transport.rs`  |
+| Zulip, Slack, Discord           | demo HTTP routes and a trait; no wire client                           | `crates/id-worlds/src/multi_transport.rs`                                           |
+| Sneakernet bundles              | HTTP pack and import routes                                            | `multi_transport.rs` policy                                                         |
+| NATS                            | in-memory JetStream-shaped `MessageStreamPort` contract proof only     | `crates/id-transport-nats` (#10215 slice 9110-08; no NATS client/socket)            |
+| Tor, Noise, Veilid, ActivityPub | not in code                                                            | `doc/2026-11-24T01-04-53Z_design_multi-transport-reach/`                            |
 
-The production `id serve` router registers these iroh ALPNs: `/iroh-meta/3`, iroh-blobs, iroh-gossip, iroh-docs, `/id-range-sync/1`, `/id-world/1`, `/id-world-replication/1`, `/id-envelope/1`, `/id-artifact-push/1`, `/id-artifact-pull/1`, `/id-ssh-tunnel/1`, `/id-program-registry/1` and `/id-chained-relay/1` (`crates/id-cli/src/commands/serve.rs`). `/id-sync/1` has a client dial in `crates/id-sync/src/log_sync.rs` but its accept side is registered only in that file's tests.
+The production `id serve` router registers these iroh ALPNs: `/iroh-meta/3`, iroh-blobs, iroh-gossip, iroh-docs, `/id-journal-gossip/1` (`JOURNAL_GOSSIP_ALPN` in `crates/id-sync/src/journal_gossip_net.rs`, when `--journal-gossip-store` and `--journal-gossip-journal` are configured; #27653, #32369, #32387), `/id-range-sync/1`, `/id-world/1`, `/id-world-replication/1`, `/id-envelope/1`, `/id-artifact-push/1`, `/id-artifact-pull/1`, `/id-ssh-tunnel/1`, `/id-program-registry/1` and `/id-chained-relay/1` (`crates/id-cli/src/commands/serve.rs`). Outside the `id serve` router, `id-sync` also defines `/id-sync/1` and `/id-sync/2` (`crates/id-sync/src/log_sync.rs`, where the accept side is registered only in tests) and `/id-fed-exchange/1` (`crates/id-sync/src/federation/exchange_net.rs`).
 
 ## What an outside agent meets today
 

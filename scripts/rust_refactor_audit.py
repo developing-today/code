@@ -15,6 +15,7 @@ Scans .rs files (excluding doc/, target/ and .git/) for:
 Prints one line per site plus a summary count per category. Exit 0 always:
 this is an audit, not a gate.
 """
+
 import os
 import re
 import sys

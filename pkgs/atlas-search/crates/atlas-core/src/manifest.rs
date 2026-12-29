@@ -212,6 +212,13 @@ impl Manifest {
     pub fn validate(&self) -> Result<()> {
         let mut seen: Vec<&str> = Vec::new();
         for d in &self.dimensions {
+            if d.name == crate::launchpad::OWNER_DIMENSION
+                && d != &crate::launchpad::owner_dimension()
+            {
+                return Err(Error::fatal(
+                    "classification manifest: owner must be a generic_list with exact semantics and no label column",
+                ));
+            }
             if in_sensitivity_namespace(&d.name) {
                 return Err(Error::fatal(format!(
                     "classification manifest: dimension '{}' is in the sensitivity namespace — \

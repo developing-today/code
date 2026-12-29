@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Prototype a WASI `0.3.1` plugin boundary for `id` and `fleet`:
+
 1. **`wasi:http/middleware` Composition**: Chain a Rust and JS/TS (`jco`) HTTP middleware component using native `async func` and `stream<u8>` bodies with `future` trailers.
 2. **Migration Guardrails**: Audit `wasi:random` callers for `max-len` short-read looping and verify `map<K, V>` codegen parity across guest toolchains.

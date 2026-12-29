@@ -9,6 +9,7 @@ dependency tables. Oracle: The Cargo Book, "Specifying Dependencies"
 caret requirement. Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import re
@@ -28,7 +29,9 @@ def _pad(parts: tuple[int, ...]) -> tuple[int, int, int]:
     return (parts + (0, 0, 0))[:3]  # type: ignore[return-value]
 
 
-def expand_requirement(req: str) -> tuple[tuple[int, int, int], tuple[int, int, int] | None]:
+def expand_requirement(
+    req: str,
+) -> tuple[tuple[int, int, int], tuple[int, int, int] | None]:
     """Return (lower inclusive, upper exclusive or None) for one requirement.
 
     Supports caret (explicit or bare), tilde, exact (=), and wildcard
@@ -50,7 +53,7 @@ def expand_requirement(req: str) -> tuple[tuple[int, int, int], tuple[int, int, 
     op, rest = "^", text
     for prefix in ("^", "~", "="):
         if text.startswith(prefix):
-            op, rest = prefix, text[len(prefix):]
+            op, rest = prefix, text[len(prefix) :]
             break
     else:
         if text[0] in "<>":

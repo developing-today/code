@@ -54,9 +54,7 @@ def validate_link_attr(text, *, target_os=None, target_family=None):
     if not name and "wasm_import_module" not in attrs:
         errors.append("link attribute requires a non-empty name")
     if name.startswith(("+", "-")):
-        errors.append(
-            "modifiers belong in modifiers=..., not prefixed onto name"
-        )
+        errors.append("modifiers belong in modifiers=..., not prefixed onto name")
     kind = attrs.get("kind")
     if kind is not None and kind not in _KINDS:
         errors.append(f"kind must be one of {sorted(_KINDS)}: {kind!r}")

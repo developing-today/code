@@ -51,10 +51,36 @@ META_QTYPES = frozenset(
 
 _KNOWN_QTYPES = META_QTYPES | frozenset(
     {
-        "A", "AAAA", "NS", "CNAME", "SOA", "PTR", "MX", "TXT", "SRV",
-        "CAA", "HTTPS", "SVCB", "TLSA", "SSHFP", "DNSKEY", "RRSIG",
-        "NAPTR", "CERT", "DNAME", "OPENPGPKEY", "CSYNC", "ZONEMD",
-        "SMIMEA", "URI", "RP", "HINFO", "LOC", "KX", "SRV", "AFSDB",
+        "A",
+        "AAAA",
+        "NS",
+        "CNAME",
+        "SOA",
+        "PTR",
+        "MX",
+        "TXT",
+        "SRV",
+        "CAA",
+        "HTTPS",
+        "SVCB",
+        "TLSA",
+        "SSHFP",
+        "DNSKEY",
+        "RRSIG",
+        "NAPTR",
+        "CERT",
+        "DNAME",
+        "OPENPGPKEY",
+        "CSYNC",
+        "ZONEMD",
+        "SMIMEA",
+        "URI",
+        "RP",
+        "HINFO",
+        "LOC",
+        "KX",
+        "SRV",
+        "AFSDB",
     }
 )
 
@@ -118,7 +144,7 @@ def plan_queries(
         cut_labels = _labels(cut)
         if (
             len(cut_labels) < len(labels)
-            and labels[len(labels) - len(cut_labels):] == cut_labels
+            and labels[len(labels) - len(cut_labels) :] == cut_labels
             and len(cut_labels) > cut_len
         ):
             cut_len = len(cut_labels)
@@ -135,9 +161,9 @@ def plan_queries(
     if len(reveal) > max_iterations:
         # Collapse: keep the last max_iterations reveals; the first
         # query jumps straight to the longest collapsed suffix.
-        reveal = reveal[len(reveal) - max_iterations:]
+        reveal = reveal[len(reveal) - max_iterations :]
     queries = [
-        Query(_fqdn(labels[len(labels) - n:]), intermediate_qtype, final=False)
+        Query(_fqdn(labels[len(labels) - n :]), intermediate_qtype, final=False)
         for n in reveal
     ]
     queries.append(Query(_fqdn(labels), qtype, final=True))

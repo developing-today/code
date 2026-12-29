@@ -31,9 +31,7 @@ class DoctestHygieneTests(unittest.TestCase):
         self.assertEqual(records[0]["violations"], [])
 
     def test_global_state_without_standalone_flagged(self):
-        records = audit_text(
-            doc("```rust", 'std::env::set_var("K", "V");', "```")
-        )
+        records = audit_text(doc("```rust", 'std::env::set_var("K", "V");', "```"))
         self.assertTrue(records[0]["violations"])
 
     def test_global_state_with_standalone_clean(self):

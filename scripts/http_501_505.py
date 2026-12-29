@@ -12,10 +12,19 @@ from __future__ import annotations
 
 import re
 
-KNOWN_METHODS = frozenset({
-    "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS",
-    "TRACE", "PATCH",
-})
+KNOWN_METHODS = frozenset(
+    {
+        "GET",
+        "HEAD",
+        "POST",
+        "PUT",
+        "DELETE",
+        "CONNECT",
+        "OPTIONS",
+        "TRACE",
+        "PATCH",
+    }
+)
 HEURISTIC_CACHEABLE = frozenset(
     {200, 203, 204, 206, 300, 301, 308, 404, 405, 410, 414, 501}
 )
@@ -24,8 +33,9 @@ _TOKEN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 _VERSION = re.compile(r"^HTTP/(\d+)\.(\d+)$")
 
 
-def classify_method(method: str, implemented: set[str],
-                    allowed: set[str]) -> dict | None:
+def classify_method(
+    method: str, implemented: set[str], allowed: set[str]
+) -> dict | None:
     """None if dispatchable, else the error response description."""
     if not _TOKEN.match(method or ""):
         return {"status": 400, "reason": "method is not a valid token"}

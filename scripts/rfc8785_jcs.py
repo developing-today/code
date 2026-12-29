@@ -7,6 +7,7 @@ becomes 1e+23), minimal string escaping, no whitespace. The same vectors
 must hold in JS, Python, and Rust. Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import json
@@ -48,7 +49,11 @@ def canonicalize(value) -> str:
         return "[" + ",".join(canonicalize(item) for item in value) + "]"
     if isinstance(value, dict):
         keys = sorted(value, key=lambda k: k.encode("utf-16-be"))
-        return "{" + ",".join(
-            canonicalize(key) + ":" + canonicalize(value[key]) for key in keys
-        ) + "}"
+        return (
+            "{"
+            + ",".join(
+                canonicalize(key) + ":" + canonicalize(value[key]) for key in keys
+            )
+            + "}"
+        )
     raise TypeError(f"not a JSON value: {type(value).__name__}")

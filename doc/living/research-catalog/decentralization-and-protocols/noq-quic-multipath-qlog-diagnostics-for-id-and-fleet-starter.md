@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Instrument `id` and `fleet` Iroh endpoints with `noq` multipath observability:
+
 1. **Opt-In QLog Capture**: Emit `noq` multipath QLog traces on demand to inspect relay-to-direct transitions and congestion behavior in `qvis`.
 2. **Single-Router ALPN Multiplexing**: Share one `Endpoint` + `Router` across `iroh-blobs` and `id` RPC ALPNs to amortize hole-punching and keep relay fallback warm.

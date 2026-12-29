@@ -73,6 +73,9 @@ The root package's feature table is the authority:
   the durable Postgres adapter for `id-currency-registry`. It is off by
   default so ordinary `id` builds keep Postgres out of their dependency
   graph, and it adds no CLI surface.
+- `postgres-profile` (`dep:id-store-postgres`) opts in to the V4 Postgres
+  record-store capability profile (#10175). Deployment config selects this
+  feature; ordinary builds omit the profile.
 
 ### The `--no-default-features` trap (disagreement CLI-2, resolved)
 

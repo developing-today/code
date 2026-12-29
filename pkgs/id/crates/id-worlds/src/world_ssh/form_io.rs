@@ -427,7 +427,8 @@ mod tests {
             let mut after_cr = false;
             let mut echo_pending = Vec::new();
             let progress = consume_form_input(&mut backlog, &mut line, &mut after_cr, &mut echo_pending);
-            prop_assert!(matches!(progress, FormInputProgress::Invalid { .. }));
+            let invalid = matches!(progress, FormInputProgress::Invalid { .. });
+            prop_assert!(invalid, "non-terminating ASCII controls must invalidate form input");
             prop_assert!(line.is_empty());
             prop_assert!(echo_pending.is_empty());
         }
@@ -439,7 +440,8 @@ mod tests {
             let mut after_cr = false;
             let mut echo_pending = Vec::new();
             let progress = consume_form_input(&mut backlog, &mut line, &mut after_cr, &mut echo_pending);
-            prop_assert!(matches!(progress, FormInputProgress::Invalid { .. }));
+            let invalid = matches!(progress, FormInputProgress::Invalid { .. });
+            prop_assert!(invalid, "oversized form input must be invalid");
             prop_assert!(line.is_empty());
             prop_assert!(echo_pending.is_empty());
         }

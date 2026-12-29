@@ -96,7 +96,7 @@ pub fn delegation_board(name: &str) -> BoardDefinition {
 
 /// Who a task is assigned to.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Assignee {
     /// Any agent holding this role.
     Role {
@@ -153,6 +153,7 @@ impl Assignee {
 
 /// One task's assignment: world state next to the board item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Assignment {
     /// Who it is assigned to.
     pub assignee: Assignee,
@@ -218,6 +219,7 @@ impl From<SurfaceError> for DelegationError {
 /// One audited delegation act: it names the actor, the assigner, the
 /// assignee and the task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DelegationEvent {
     /// One of the `EVENT_TASK_*` kinds.
     pub kind: String,
@@ -1409,5 +1411,90 @@ mod tests {
             Err(DelegationError::NotPermitted)
         );
         assert_eq!(l1.spend_at(T0 + 4), Quota::zero());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn assignee_and_delegation_event_round_trip_and_reject_unknown_field() {
+        let role_assignee = Assignee::Role {
+            role: "participant".to_owned(),
+        };
+        let mut role_val = serde_json::to_value(&role_assignee).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Assignee>(role_val.clone()).unwrap(),
+            role_assignee
+        );
+        role_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<Assignee>(role_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let agent_assignee = Assignee::Agent {
+            agent: "aa".to_owned(),
+            role: "participant".to_owned(),
+        };
+        let mut agent_val = serde_json::to_value(&agent_assignee).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Assignee>(agent_val.clone()).unwrap(),
+            agent_assignee
+        );
+        agent_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<Assignee>(agent_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let assignment_err =
+            serde_json::from_str::<Assignment>(r#"{"injected":true}"#).unwrap_err();
+        assert!(
+            assignment_err.to_string().contains("unknown field"),
+            "{assignment_err}"
+        );
+
+        let event = DelegationEvent {
+            kind: "task.assign".to_owned(),
+            world: "w1".to_owned(),
+            board: "b1".to_owned(),
+            item: Some(1),
+            actor: "owner".to_owned(),
+            assigner: Some("owner".to_owned()),
+            assignee: Some("role:participant".to_owned()),
+            claimant: None,
+            charged: Quota::zero(),
+            outcome: "executed".to_owned(),
+            note: None,
+            at: 1_700_000_000,
+        };
+        let mut event_val = serde_json::to_value(&event).unwrap();
+        assert_eq!(
+            serde_json::from_value::<DelegationEvent>(event_val.clone()).unwrap(),
+            event
+        );
+        event_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<DelegationEvent>(event_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
     }
 }

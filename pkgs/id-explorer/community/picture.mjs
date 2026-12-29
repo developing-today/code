@@ -251,7 +251,7 @@ export function openPicture(root, image, {signal, href, id, attach, local=false}
   stage.onpointerdown=e=>{
     if (busy || e.button!==0 || fingers.size>=2) return;
     e.preventDefault();
-    stage.setPointerCapture(e.pointerId);
+    try { stage.setPointerCapture?.(e.pointerId); } catch {}
     const p=point(e);
     fingers.set(e.pointerId,p);
     if (fingers.size===2) {

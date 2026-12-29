@@ -1,3 +1,8 @@
+//! ABI.md drift audit (Run 117, 2026-12-27T02:03:55Z, base_sha 0be9176594cd): pure safe Rust
+//! property-based test suite (`profile_negotiation`, `rich_profile`, `server_profile`)
+//! with zero `unsafe` blocks, FFI exports, or Roc host shims; zero drift against
+//! `pkgs/id/examples/roc-world/ABI.md` and `pkgs/id/examples/roc-web-wasm/ABI.md`.
+//! Refs #20792, Refs #20785
 //! Cross-module property-based tests for `id-sync` wire profile modules:
 //! `profile_negotiation`, `rich_profile`, and `server_profile`.
 //!

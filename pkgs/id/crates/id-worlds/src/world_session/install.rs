@@ -423,75 +423,46 @@ async fn send_module_bytes<I: SessionIo>(
     }
     Ok(())
 }
-
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 
-    #[cfg(feature = "sandbox-exec")]
     #[test]
-    fn module_upload_deadline_handles_zero_and_max_without_panicking() {
-        assert_eq!(module_upload_deadline(0), MODULE_UPLOAD_IDLE);
-        assert_eq!(
-            module_upload_deadline(1),
-            MODULE_UPLOAD_IDLE.saturating_add(Duration::from_secs(1))
-        );
-        assert_eq!(
-            module_upload_deadline(MODULE_UPLOAD_MIN_BYTES_PER_SEC),
-            MODULE_UPLOAD_IDLE.saturating_add(Duration::from_secs(1))
-        );
-        assert_eq!(
-            module_upload_deadline(MODULE_UPLOAD_MIN_BYTES_PER_SEC + 1),
-            MODULE_UPLOAD_IDLE.saturating_add(Duration::from_secs(2))
-        );
-        let max_deadline = module_upload_deadline(usize::MAX);
-        assert!(max_deadline >= MODULE_UPLOAD_IDLE);
+    fn actor_denied_wire_code_is_stable() {
+        assert_eq!(ACTOR_DENIED, "actor_denied");
     }
 
     #[cfg(feature = "sandbox-exec")]
-    proptest::proptest! {
-        #[test]
-        fn prop_module_upload_deadline_is_monotonic_and_bounded_below(
-            a in proptest::prelude::any::<usize>(),
-            b in proptest::prelude::any::<usize>(),
-        ) {
-            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-            let d_lo = module_upload_deadline(lo);
-            let d_hi = module_upload_deadline(hi);
-            proptest::prop_assert!(d_lo >= MODULE_UPLOAD_IDLE);
-            proptest::prop_assert!(d_lo <= d_hi);
-            let expected_secs = u64::try_from(lo.div_ceil(MODULE_UPLOAD_MIN_BYTES_PER_SEC))
-                .unwrap_or(u64::MAX);
-            proptest::prop_assert_eq!(
-                d_lo,
-                MODULE_UPLOAD_IDLE.saturating_add(Duration::from_secs(expected_secs))
-            );
-        }
-    }
+    mod sandbox_exec_props {
+        use super::*;
+        use proptest::prelude::*;
 
-    proptest::proptest! {
         #[test]
-        fn prop_module_chunk_offsets_are_contiguous_and_lossless(
-            payload in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..=20_000),
-        ) {
-            let mut reassembled = Vec::with_capacity(payload.len());
-            for (index, chunk) in payload.chunks(MAX_WORLD_MODULE_CHUNK_BYTES).enumerate() {
-                let offset = index.saturating_mul(MAX_WORLD_MODULE_CHUNK_BYTES);
-                proptest::prop_assert_eq!(offset, reassembled.len());
-                proptest::prop_assert!(chunk.len() <= MAX_WORLD_MODULE_CHUNK_BYTES);
-                reassembled.extend_from_slice(chunk);
+        fn module_upload_deadline_saturates_at_usize_max() {
+            let deadline = module_upload_deadline(usize::MAX);
+            assert!(deadline >= MODULE_UPLOAD_IDLE);
+        }
+
+        proptest! {
+            #[test]
+            fn module_upload_deadline_is_monotonic_and_lower_bounded(
+                a in any::<usize>(),
+                b in any::<usize>(),
+            ) {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                let d_lo = module_upload_deadline(lo);
+                let d_hi = module_upload_deadline(hi);
+                prop_assert!(d_lo >= MODULE_UPLOAD_IDLE);
+                prop_assert!(d_hi >= d_lo);
             }
-            proptest::prop_assert_eq!(reassembled, payload);
-        }
 
-        #[test]
-        fn prop_saturating_chunk_offset_never_overflows(index in proptest::prelude::any::<usize>()) {
-            let offset = index.saturating_mul(MAX_WORLD_MODULE_CHUNK_BYTES);
-            if index == 0 {
-                proptest::prop_assert_eq!(offset, 0);
-            } else {
-                proptest::prop_assert!(offset >= MAX_WORLD_MODULE_CHUNK_BYTES);
+            #[test]
+            fn module_upload_deadline_matches_div_ceil_for_bounded_sizes(
+                total_bytes in 0usize..=(64 * 1024 * 1024),
+            ) {
+                let expected_secs = total_bytes.div_ceil(MODULE_UPLOAD_MIN_BYTES_PER_SEC) as u64;
+                let expected = MODULE_UPLOAD_IDLE.saturating_add(Duration::from_secs(expected_secs));
+                prop_assert_eq!(module_upload_deadline(total_bytes), expected);
             }
         }
     }

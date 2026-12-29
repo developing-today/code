@@ -86,9 +86,11 @@ type Task struct {
 	timer      *time.Timer
 	// cancelTimer bounds the in-memory cooperative-cancellation window. The
 	// cancelling mark and timer are deliberately not persisted or exposed.
-	cancelTimer *time.Timer
-	cancelling  bool
-	OnCancel    func(ctx context.Context, reason string) `json:"-"`
+	cancelTimer    *time.Timer
+	cancelDeadline time.Time
+	cancelReason   string
+	cancelling     bool
+	OnCancel       func(ctx context.Context, reason string) `json:"-"`
 }
 
 func deadline(terminalAt, lastTouched time.Time, ttl, maxAge time.Duration) time.Time {
@@ -1001,13 +1003,37 @@ func (s *Store) finish(t *Task, result any, fault *Fault) bool {
 		s.mu.Unlock()
 		return false // the first terminal recording under the lock wins
 	}
+	now := time.Now()
 	wasCancelling := t.cancelling
+	if wasCancelling && !now.Before(t.cancelDeadline) {
+		// The timer callback can be delayed while this completion goroutine
+		// is runnable. Enforce the configured grace deadline here too, so
+		// scheduler timing cannot let work that finished after the window
+		// replace the cancellation outcome.
+		t.cancelling = false
+		if t.cancelTimer != nil {
+			t.cancelTimer.Stop()
+			t.cancelTimer = nil
+		}
+		t.cancelDeadline = time.Time{}
+		t.Status, t.StatusMessage = Cancelled, t.cancelReason
+		t.cancelReason = ""
+		t.LastUpdatedAt = now
+		t.InputRequests = nil
+		s.armRetentionLocked(t)
+		s.saveTaskLocked(t)
+		s.mu.Unlock()
+		s.logTerminal(t)
+		return true
+	}
 	t.cancelling = false
 	if t.cancelTimer != nil {
 		t.cancelTimer.Stop()
 		t.cancelTimer = nil
 	}
-	t.LastUpdatedAt = time.Now()
+	t.cancelDeadline = time.Time{}
+	t.cancelReason = ""
+	t.LastUpdatedAt = now
 	t.InputRequests = nil
 	if fault != nil {
 		t.Status, t.fault = Failed, fault
@@ -1201,6 +1227,8 @@ func (s *Store) CancelWithReason(id string, reason string) (Task, bool) {
 		if grace <= 0 {
 			grace = DefaultCancelGrace
 		}
+		t.cancelDeadline = time.Now().Add(grace)
+		t.cancelReason = reason
 		t.cancelTimer = time.AfterFunc(grace, func() {
 			s.expireCancellation(t, reason)
 		})
@@ -1251,6 +1279,8 @@ func (s *Store) CancelImmediate(id string, reason string) (Task, bool) {
 			t.cancelTimer = nil
 		}
 		t.cancelling = false
+		t.cancelDeadline = time.Time{}
+		t.cancelReason = ""
 		t.Status, t.LastUpdatedAt = Cancelled, time.Now()
 		if t.StatusMessage == "" && reason != "" {
 			t.StatusMessage = reason
@@ -1315,6 +1345,8 @@ func (s *Store) expireCancellation(t *Task, reason string) {
 	}
 	t.cancelling = false
 	t.cancelTimer = nil
+	t.cancelDeadline = time.Time{}
+	t.cancelReason = ""
 	t.Status, t.LastUpdatedAt = Cancelled, time.Now()
 	if t.StatusMessage == "" && reason != "" {
 		t.StatusMessage = reason

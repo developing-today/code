@@ -31,6 +31,9 @@ public class OfflineAssetsTest {
             assertEquals("try/player/" + asset, OfflineAssets.resolve(ROOT + asset, false, IDS));
             assertNull(OfflineAssets.resolve(ROOT + asset, true, IDS));
         }
+        assertEquals("try/player/touch/view.mjs", OfflineAssets.resolve(ROOT + "touch/view.mjs", false, IDS));
+        assertNull(OfflineAssets.resolve(ROOT + "touch/view.mjs", true, IDS));
+        assertNull(OfflineAssets.resolve(ROOT + "touch/../view.mjs", false, IDS));
         String target = "https://appassets.androidplatform.net/try/community/target.mjs";
         assertEquals("try/community/target.mjs", OfflineAssets.resolve(target, false, IDS));
         assertNull(OfflineAssets.resolve(target, true, IDS));

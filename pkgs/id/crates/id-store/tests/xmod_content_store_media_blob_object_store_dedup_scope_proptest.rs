@@ -273,10 +273,20 @@ proptest! {
             let store = ContentStore::new(mem.blobs().clone(), cfg);
 
             let cid = raw_content_id(&payload);
-            prop_assert_eq!(store.contains(&cid).await.ok(), Some(false));
-            prop_assert_eq!(store.get(&cid).await.ok(), Some(None));
+            // The iroh-blobs MemStore already holds the empty blob, so the
+            // empty payload starts present; every other payload starts absent.
+            let initially_present = payload.is_empty();
+            prop_assert_eq!(
+                store.contains(&cid).await.ok(),
+                Some(initially_present)
+            );
+            prop_assert_eq!(
+                store.get(&cid).await.ok(),
+                Some(initially_present.then(Vec::new))
+            );
 
-            // First ingest commits and reports newly_stored = true.
+            // First ingest commits; newly_stored is false only for the
+            // already-present empty blob (see Ingested::newly_stored).
             let first = store
                 .ingest(&cid, payload_len, Cursor::new(payload.as_slice()))
                 .await;
@@ -284,7 +294,7 @@ proptest! {
             if let Ok(ing) = first {
                 prop_assert_eq!(ing.id, cid);
                 prop_assert_eq!(ing.bytes, payload_len);
-                prop_assert!(ing.newly_stored, "assertion failed");
+                prop_assert_eq!(ing.newly_stored, !initially_present);
             }
 
             // Second ingest deduplicates (newly_stored = false).

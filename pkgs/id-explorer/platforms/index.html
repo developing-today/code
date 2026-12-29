@@ -2,18 +2,27 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>ID platforms</title>
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>ID platforms &amp; runtimes</title>
+    <link rel="icon" type="image/svg+xml" href="/try/store/icon.svg" />
     <link rel="stylesheet" href="./platform.css" />
     <script type="module" src="./platform.mjs"></script>
   </head>
   <body>
-    <main>
-      <nav aria-label="Launchpad">
-        <a href="/try/store/">Back to Launchpad</a>
-      </nav>
-      <small id="target">Launchpad</small>
-      <h1 id="title">Opening platform…</h1>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <main id="main-content" tabindex="-1">
+      <header>
+        <nav aria-label="Launchpad">
+          <a href="/try/store/">Back to Launchpad</a>
+          <a href="/try/super/">Super</a>
+        </nav>
+        <small id="target">Launchpad</small>
+      </header>
+      <h1 id="title">Opening preview…</h1>
+      <p id="classification" class="classification" hidden></p>
       <p id="instructions"></p>
       <section id="stage" aria-label="Interactive example">
         <canvas

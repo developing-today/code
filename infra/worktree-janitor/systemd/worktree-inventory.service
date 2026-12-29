@@ -1,0 +1,6 @@
+[Unit]
+Description=Whole-machine worktree + data-store inventory (report-only companion to the worktree janitor, #6884)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/worktree-inventory

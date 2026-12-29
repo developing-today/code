@@ -10,6 +10,12 @@ export const REQUIRED_SECRET_BINDINGS = [
   "ACCESS_CLIENT_SECRET",
   "MACHINE_BEARER",
 ];
+// Staged hosted gateway bindings (#32235, #32388); promote into
+// REQUIRED_SECRET_BINDINGS once populated in GitHub mcpx-production.
+export const OPTIONAL_SECRET_BINDINGS = [
+  "FLEET_HOSTED_BASE",
+  "FLEET_HOSTED_SERVICE_TOKEN",
+];
 
 const VERSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

@@ -136,7 +136,7 @@ impl PopulationPolicy {
 
 /// Why a key could not take a standing place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "refusal", rename_all = "snake_case")]
+#[serde(tag = "refusal", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PopulationRefusal {
     /// The role already holds its cap of standing members.
     CapReached {
@@ -161,6 +161,7 @@ impl std::error::Error for PopulationRefusal {}
 
 /// Who stands in the world under each role.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StandingPopulation {
     members: BTreeMap<String, BTreeSet<String>>,
 }
@@ -273,6 +274,7 @@ impl StandingPopulation {
 
 /// What a visitor sees when a role's event budget is spent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExhaustionNotice {
     /// The role whose budget is spent.
     pub role: String,
@@ -314,6 +316,7 @@ impl Charge {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WindowUse {
     window_start_secs: u64,
     used: u32,
@@ -321,6 +324,7 @@ struct WindowUse {
 
 /// Per-role surface-event counters over fixed windows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EventMeter {
     windows: BTreeMap<String, WindowUse>,
 }
@@ -655,5 +659,71 @@ mod tests {
         assert!(meter.charge(&pol, "visitor", 61).is_allowed());
         assert_eq!(meter.prune_expired(&PopulationPolicy::default(), 62), 1);
         assert_eq!(meter.tracked_roles(), 0);
+    }
+
+    #[test]
+    fn population_budget_state_and_notices_reject_unknown_fields() {
+        let refusal = PopulationRefusal::CapReached {
+            role: "visitor".to_owned(),
+            cap: 2,
+        };
+        let mut ref_val = serde_json::to_value(&refusal).unwrap();
+        assert_eq!(
+            serde_json::from_value::<PopulationRefusal>(ref_val.clone()).unwrap(),
+            refusal
+        );
+        ref_val
+            .as_object_mut()
+            .unwrap()
+            .insert("waived".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<PopulationRefusal>(ref_val).is_err());
+
+        let pop = StandingPopulation::new();
+        let mut pop_val = serde_json::to_value(&pop).unwrap();
+        assert_eq!(
+            serde_json::from_value::<StandingPopulation>(pop_val.clone()).unwrap(),
+            pop
+        );
+        pop_val
+            .as_object_mut()
+            .unwrap()
+            .insert("bypass_cap".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<StandingPopulation>(pop_val).is_err());
+
+        let notice = ExhaustionNotice {
+            role: "visitor".to_owned(),
+            used: 3,
+            limit: 3,
+            resets_at_secs: 60,
+        };
+        let mut notice_val = serde_json::to_value(&notice).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ExhaustionNotice>(notice_val.clone()).unwrap(),
+            notice
+        );
+        notice_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".to_owned(), serde_json::json!(1));
+        assert!(serde_json::from_value::<ExhaustionNotice>(notice_val).is_err());
+
+        let charge = Charge::Exhausted(notice);
+        let charge_val = serde_json::to_value(&charge).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Charge>(charge_val).unwrap(),
+            charge
+        );
+
+        let meter = EventMeter::new();
+        let mut meter_val = serde_json::to_value(&meter).unwrap();
+        assert_eq!(
+            serde_json::from_value::<EventMeter>(meter_val.clone()).unwrap(),
+            meter
+        );
+        meter_val
+            .as_object_mut()
+            .unwrap()
+            .insert("unlimited_override".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<EventMeter>(meter_val).is_err());
     }
 }

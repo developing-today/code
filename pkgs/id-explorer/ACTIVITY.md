@@ -141,3 +141,8 @@ pages are checked in each range. The 25-item warm queries including a
 lookahead measured 0.120–0.175 ms p95 across filters and directions. The
 test excludes network time, live D1, authentication, payloads and concurrent
 load. Size windows against measured real records and deployment quotas.
+
+## Implementation surface
+
+- **`history-snapshot.mjs`**: Exports `anchorSql(db, first, last, { prune = false } = {})`, `snapshot(db, first, last, write)`, and `parseArgs(argv)`. The CLI enforces `Usage: node history-snapshot.mjs GRAPH.sqlite FIRST LAST OUTPUT.sql [--emit-anchor-sql ANCHOR.sql [--prune-sealed]]`, validates positive integer sequence bounds (`/^[1-9][0-9]*$/`, throwing `"Expected a positive, inclusive sequence range"` otherwise), rejects `--prune-sealed` without `--emit-anchor-sql` (`"--prune-sealed needs --emit-anchor-sql"`), throws `"Incomplete event range"` or `"Gap in event sequence"` if any event is missing, and unlinks `OUTPUT.sql` if export fails.
+- **`test/measure-feeds.mjs`**: Accepts `--rows` (default `"100000"`, positive integer), `--shard-size` (default `"25000"`, positive integer), and `--shards` (default `"0"`, non-negative integer for explicit shard count), reporting `"Usage error: ..."` on invalid arguments.

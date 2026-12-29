@@ -25,11 +25,11 @@ on:
 permissions:
   contents: read
 
-# Push-to-main runs each get their own group (keyed by run_id), so a
-# later merge can never cancel -- or displace a pending -- verification
-# run for an earlier merge: every merged tree gets its own completed
-# run. Pull-request runs keep sharing a per-ref group, so a new push
-# to a PR still supersedes its stale run (#392).
+# Runs are triggered only by the nightly schedule (`17 7 * * *` UTC)
+# and `workflow_dispatch` (no `push` or `pull_request` triggers; see
+# .github/ci-policy.md). The shared ref-keyed concurrency expression
+# below is retained from the repo template (#392) so overlapping runs
+# on the same ref supersede stale in-progress executions.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true

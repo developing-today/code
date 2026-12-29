@@ -46,7 +46,9 @@ class SetReceiver:
         self._seen: set[tuple[str, str]] = set()
         self.accepted: list[tuple[str, str]] = []
 
-    def receive(self, content_type: str | None, claims: dict) -> tuple[int, bytes, bool]:
+    def receive(
+        self, content_type: str | None, claims: dict
+    ) -> tuple[int, bytes, bool]:
         """Return (status, body, was_duplicate) for one pushed SET."""
         if not content_type_ok(content_type):
             return 400, b"unsupported content type", False
@@ -82,9 +84,13 @@ def check_receiver_config(config: dict) -> list[str]:
 
 def main(argv: list[str]) -> int:
     receiver = SetReceiver()
-    status, body, _ = receiver.receive(SET_CONTENT_TYPE, {"iss": "https://idp.example", "jti": "1"})
+    status, body, _ = receiver.receive(
+        SET_CONTENT_TYPE, {"iss": "https://idp.example", "jti": "1"}
+    )
     print(f"first delivery: status={status} body={body!r}")
-    status, body, dup = receiver.receive(SET_CONTENT_TYPE, {"iss": "https://idp.example", "jti": "1"})
+    status, body, dup = receiver.receive(
+        SET_CONTENT_TYPE, {"iss": "https://idp.example", "jti": "1"}
+    )
     print(f"retry: status={status} duplicate={dup} accepted={len(receiver.accepted)}")
     return 0
 

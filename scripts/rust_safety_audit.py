@@ -26,6 +26,7 @@ Lexical, not a parser: comments and string literals are blanked
 before pattern matching (justification comments are read from the
 raw text). Vendor and fixture trees are excluded.
 """
+
 import re
 import sys
 from pathlib import Path
@@ -33,12 +34,12 @@ from pathlib import Path
 EXCLUDED_PARTS = {"vendor", "fixtures", "target", "node_modules"}
 
 PIN_RE = re.compile(r"Pin::new_unchecked|map_unchecked_mut")
-PIN_JUSTIFY_RE = re.compile(
-    r"SAFETY:.*(unpin|drop|packed|pin)", re.IGNORECASE)
+PIN_JUSTIFY_RE = re.compile(r"SAFETY:.*(unpin|drop|packed|pin)", re.IGNORECASE)
 ASSERT_RE = re.compile(r"AssertUnwindSafe\s*\(")
 ASSERT_MARKER_RE = re.compile(r"UnwindSafe justification\b")
 DISCRIMINANT_TRANSMUTE_RE = re.compile(
-    r"transmute[^\n;]*Discriminant|Discriminant[^\n;]*transmute")
+    r"transmute[^\n;]*Discriminant|Discriminant[^\n;]*transmute"
+)
 SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
 RESOLVER_RE = re.compile(r'^\s*resolver\s*=\s*"([0-9]+)"')
 
@@ -77,8 +78,11 @@ def _blank_comments_and_strings(text):
 
 def _is_test_path(path):
     parts = path.parts
-    return ("tests" in parts or path.name.endswith("_tests.rs")
-            or path.name.startswith("test_"))
+    return (
+        "tests" in parts
+        or path.name.endswith("_tests.rs")
+        or path.name.startswith("test_")
+    )
 
 
 def audit_rust_source(relpath, text):
@@ -90,23 +94,29 @@ def audit_rust_source(relpath, text):
     for idx, line in enumerate(code_lines):
         lineno = idx + 1
         if PIN_RE.search(line):
-            window = "\n".join(raw_lines[max(0, idx - 8):idx + 1])
+            window = "\n".join(raw_lines[max(0, idx - 8) : idx + 1])
             if not PIN_JUSTIFY_RE.search(window):
                 violations.append(
                     f"{relpath}:{lineno}: manual pin projection without "
                     "a SAFETY: comment naming Unpin/Drop/packed "
-                    "invariants (#26482)")
-        if (ASSERT_RE.search(line) and not _is_test_path(relpath)
-                and not line.lstrip().startswith("use ")):
-            window = "\n".join(raw_lines[max(0, idx - 8):idx + 1])
+                    "invariants (#26482)"
+                )
+        if (
+            ASSERT_RE.search(line)
+            and not _is_test_path(relpath)
+            and not line.lstrip().startswith("use ")
+        ):
+            window = "\n".join(raw_lines[max(0, idx - 8) : idx + 1])
             if not file_justified and not ASSERT_MARKER_RE.search(window):
                 violations.append(
                     f"{relpath}:{lineno}: AssertUnwindSafe without an "
-                    "'UnwindSafe justification:' comment (#25959)")
+                    "'UnwindSafe justification:' comment (#25959)"
+                )
         if DISCRIMINANT_TRANSMUTE_RE.search(line):
             violations.append(
                 f"{relpath}:{lineno}: Discriminant<T> transmutation "
-                "is forbidden; compare with == (#25883)")
+                "is forbidden; compare with == (#25883)"
+            )
     return violations
 
 
@@ -131,11 +141,13 @@ def audit_cargo_toml(relpath, text):
         if resolver not in ("2", "3"):
             violations.append(
                 f"{relpath}: virtual workspace must declare "
-                'resolver = "2" or "3" (#26478)')
+                'resolver = "2" or "3" (#26478)'
+            )
         elif resolver == "3":
             warnings.append(
-                f"{relpath}: resolver = \"3\" requires Rust 1.84+; "
-                "check MSRV/lockfile drift (#26478)")
+                f'{relpath}: resolver = "3" requires Rust 1.84+; '
+                "check MSRV/lockfile drift (#26478)"
+            )
     return violations, warnings
 
 
@@ -153,14 +165,16 @@ def audit_tree(root):
             continue
         counts["rs"] += 1
         violations += audit_rust_source(
-            rel, path.read_text(encoding="utf-8", errors="replace"))
+            rel, path.read_text(encoding="utf-8", errors="replace")
+        )
     for path in sorted(pkgs.rglob("Cargo.toml")):
         rel = path.relative_to(root)
         if _excluded(rel):
             continue
         counts["cargo"] += 1
         found, warned = audit_cargo_toml(
-            rel, path.read_text(encoding="utf-8", errors="replace"))
+            rel, path.read_text(encoding="utf-8", errors="replace")
+        )
         violations += found
         warnings += warned
     return violations, warnings, counts
@@ -173,9 +187,11 @@ def main(argv):
         print(f"warning: {warning}")
     for violation in violations:
         print(violation)
-    print(f"rust-safety-audit: {counts['rs']} .rs files, "
-          f"{counts['cargo']} Cargo.toml files, "
-          f"{len(violations)} violations, {len(warnings)} warnings")
+    print(
+        f"rust-safety-audit: {counts['rs']} .rs files, "
+        f"{counts['cargo']} Cargo.toml files, "
+        f"{len(violations)} violations, {len(warnings)} warnings"
+    )
     return 1 if violations else 0
 
 

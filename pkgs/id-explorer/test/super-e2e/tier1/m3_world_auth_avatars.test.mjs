@@ -2784,6 +2784,8 @@ defineSuperCase(
       let fallbackOk = false;
       await withPage({}, async ({ page, pageErrors, consoleErrors }) => {
         await page.addInitScript(() => {
+          // Stay a guest: a first visit otherwise signs in with a device ID.
+          localStorage.setItem("id.launchpad.signed-out/v1", "yes");
           localStorage.setItem(
             "super.guest.wardrobe.v1",
             JSON.stringify({ theme: "missing_event_theme", stamps: [], sewn: [] }),
@@ -2805,6 +2807,8 @@ defineSuperCase(
 
       await withPage({}, async ({ page, pageErrors, consoleErrors }) => {
         await page.addInitScript(() => {
+          // Stay a guest: a first visit otherwise signs in with a device ID.
+          localStorage.setItem("id.launchpad.signed-out/v1", "yes");
           localStorage.setItem(
             "super.guest.wardrobe.v1",
             JSON.stringify({ theme: "frost", stamps: [], sewn: [] }),

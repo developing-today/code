@@ -31,8 +31,32 @@ export default defineConfig({
   timeout: 45_000,
   projects: [
     // Match the default Nix E2E policy: Chromium crashes in the build sandbox.
-    ...(!process.env.NIX_BUILD_TOP ? [{ name: "chromium", use: { ...devices["Desktop Chrome"], baseURL } }] : []),
-    { name: "firefox", use: { ...devices["Desktop Firefox"], baseURL } },
+    // In VM mode, non-loopback plain-HTTP origins are not secure contexts by
+    // default, which hides crypto.subtle needed for release verification.
+    ...(!process.env.NIX_BUILD_TOP
+      ? [
+          {
+            name: "chromium",
+            use: {
+              ...devices["Desktop Chrome"],
+              baseURL,
+              ...(vmBaseURL
+                ? { launchOptions: { args: [`--unsafely-treat-insecure-origin-as-secure=${baseURL}`] } }
+                : {}),
+            },
+          },
+        ]
+      : []),
+    {
+      name: "firefox",
+      use: {
+        ...devices["Desktop Firefox"],
+        baseURL,
+        ...(vmBaseURL
+          ? { launchOptions: { firefoxUserPrefs: { "dom.securecontext.allowlist": new URL(baseURL).hostname } } }
+          : {}),
+      },
+    },
   ],
   webServer: vmBaseURL
     ? undefined

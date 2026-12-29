@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {paint, reachPreview, voyageScenes, worldAt, viewport, beacon, distance, bearing, hulls} from "../reach/sea.mjs";
+import {paint, reachPreview, voyageScenes, worldAt, chartTarget, viewport, beacon, distance, bearing, hulls} from "../reach/sea.mjs";
 
 const me=Object.freeze({id:"000000000000001a",x:4095,y:0,h:1,c:0});
 const peer=Object.freeze({id:"0000000000000001",x:5,y:4094,h:3,c:5});
@@ -151,3 +151,35 @@ test("oracle: three distinct, repeatable store scenes work without layout or a l
   for (const invalid of [-1,3,NaN]) assert.equal(reachPreview({},invalid),null);
   assert.equal(reachPreview({getContext:()=>null}),null);
 });
+
+test("oracle: chartTarget maps sector clicks accurately, clamps edges, and returns null on zero-dim or non-finite input",()=>{
+  const rect={left:10,top:20,width:256,height:256};
+  // Sector origin (128, 64)
+  assert.deepEqual(chartTarget(rect,10,20,135,70),{x:128,y:64});
+  assert.deepEqual(chartTarget(rect,10+128,20+64,135,70),{x:160,y:80});
+  // Clamps out-of-bounds clicks to [0, 63] within the sector
+  assert.deepEqual(chartTarget(rect,-100,-200,135,70),{x:128,y:64});
+  assert.deepEqual(chartTarget(rect,999,999,135,70),{x:191,y:127});
+  // Zero-dim, negative-dim, missing rect, or non-finite coords return null (never NaN)
+  for (const badRect of [
+    null,
+    undefined,
+    {left:10,top:20,width:0,height:256},
+    {left:10,top:20,width:256,height:0},
+    {left:10,top:20,width:-10,height:256},
+    {left:10,top:20,width:NaN,height:256},
+    {left:NaN,top:20,width:256,height:256},
+  ]) {
+    assert.equal(chartTarget(badRect,50,50,135,70),null);
+  }
+  assert.equal(chartTarget(rect,NaN,50,135,70),null);
+  assert.equal(chartTarget(rect,50,Infinity,135,70),null);
+  assert.equal(chartTarget(rect,50,50,NaN,70),null);
+
+  const {canvas}=fake(400,300);
+  assert.equal(worldAt(canvas,{x:NaN,y:10},200,200),null);
+  assert.equal(worldAt(canvas,{x:10,y:Infinity},200,200),null);
+  assert.equal(worldAt(canvas,{x:-Infinity,y:10},200,200),null);
+});
+
+

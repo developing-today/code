@@ -59,18 +59,34 @@ trap 'rm -rf "$stage"' EXIT
 cp -r "$pkg"/. "$stage"/
 chmod -R u+w "$stage"
 cd "$stage"
-wrangler_bin="$(command -v wrangler)"
+cf_bin="$(command -v cf)"
 curl_bin="$(command -v curl)"
 output_file="${GITHUB_OUTPUT:-$stage/github-output}"
 version_pattern='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 
-deployment_list="$("$wrangler_bin" deployments list 2>/dev/null)" || {
+deployment_list="$("$cf_bin" workers deployments list --worker "$worker" 2>/dev/null)" || {
   echo "d1-gateway deploy: cannot read the current deployment; refusing to deploy" >&2
   exit 1
 }
-previous="$(printf '%s\n' "$deployment_list" |
-  grep -oE "$version_pattern" |
-  head -n 1 || true)"
+# cf prints the deployments JSON and then a trailing `result_info:`
+# human line; strip everything from that line on before parsing. The
+# current version is the one at 100% in the newest deployment (the
+# nix-cache parity pattern the shared release script also uses).
+deployment_json="$(printf '%s\n' "$deployment_list" | awk '/^result_info:/{exit} {print}')"
+previous="$(printf '%s' "$deployment_json" | jq -r '
+  (.deployments // []) | sort_by(.created_on // "") | last
+  | (.versions // []) | map(select(.percentage == 100)) | .[0].version_id // empty
+' 2>/dev/null || true)"
+
+# cf workers deployments create replaces wrangler versions deploy:
+# one call per traffic split. cf has no --message on deployments
+# create, so the stage/promote annotations the wrangler flow carried
+# are dropped; the split itself is identical.
+deploy_split() {
+  local versions_json
+  versions_json="$(printf '%s\n' "$@" | jq -R 'split("@") | {version_id: .[0], percentage: (.[1] | tonumber)}' | jq -sc '.')"
+  "$cf_bin" workers deployments create --worker "$worker" --strategy percentage --versions "$versions_json"
+}
 
 if [[ $operation == "rollback" ]]; then
   if [[ -z $previous ]]; then
@@ -81,8 +97,7 @@ if [[ $operation == "rollback" ]]; then
     echo "d1-gateway already serves version $rollback"
     exit 0
   fi
-  if ! "$wrangler_bin" versions deploy "${previous}@100" "${rollback}@0" --yes \
-    --message "stage d1-gateway rollback candidate $rollback at 0 percent"; then
+  if ! deploy_split "${previous}@100" "${rollback}@0"; then
     echo "d1-gateway deploy: could not stage rollback candidate; previous version remains serving" >&2
     exit 1
   fi
@@ -99,14 +114,12 @@ if [[ $operation == "rollback" ]]; then
     sleep 5
   done
   if [[ $healthy != true ]]; then
-    "$wrangler_bin" versions deploy "${previous}@100" --yes \
-      --message "restore d1-gateway previous version after rollback gate failure" || true
+    deploy_split "${previous}@100" || true
     echo "d1-gateway deploy: rollback candidate did not report its version id; previous version restored" >&2
     exit 1
   fi
-  if ! "$wrangler_bin" versions deploy "${rollback}@100" --yes --message "rollback d1-gateway to $rollback"; then
-    "$wrangler_bin" versions deploy "${previous}@100" --yes \
-      --message "restore d1-gateway previous version after promotion failure" || true
+  if ! deploy_split "${rollback}@100"; then
+    deploy_split "${previous}@100" || true
     echo "d1-gateway deploy: rollback promotion failed; previous version restored" >&2
     exit 1
   fi
@@ -121,8 +134,7 @@ if [[ $operation == "rollback" ]]; then
     sleep 5
   done
   if [[ $healthy != true ]]; then
-    "$wrangler_bin" versions deploy "${previous}@100" --yes \
-      --message "restore d1-gateway previous version after rollback verification failure" || true
+    deploy_split "${previous}@100" || true
     echo "d1-gateway deploy: rollback version failed its health check; previous version restored" >&2
     exit 1
   fi
@@ -132,18 +144,18 @@ if [[ $operation == "rollback" ]]; then
 fi
 
 if [[ -n $previous ]]; then
-  bash "$repo_root/.github/scripts/cf-worker-version-release.sh" \
+  GITHUB_SHA="$sha" bash "$repo_root/.github/scripts/cf-worker-version-release.sh" \
     --worker "$worker" \
     --commit "$sha" \
     --health-url "$version_url" \
-    --wrangler-bin "$wrangler_bin" \
+    --cf-bin "$cf_bin" \
     --curl-bin "$curl_bin" \
     --github-output "$output_file"
   exit 0
 fi
 
-echo "d1-gateway does not exist yet; creating it with wrangler deploy" >&2
-bootstrap_output="$("$wrangler_bin" deploy --var "VERSION:$sha" --message "bootstrap d1-gateway $sha" 2>&1)" || {
+echo "d1-gateway does not exist yet; creating it with cf deploy" >&2
+bootstrap_output="$(GITHUB_SHA="$sha" "$cf_bin" deploy --message "bootstrap d1-gateway $sha" 2>&1)" || {
   echo "d1-gateway deploy: bootstrap failed" >&2
   exit 1
 }

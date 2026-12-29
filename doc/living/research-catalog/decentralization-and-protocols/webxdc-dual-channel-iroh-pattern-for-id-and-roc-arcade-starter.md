@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Apply WebXDC's thin host-API split to `id` collaborative rooms and ROC Arcade multiplayer:
+
 1. **Durable vs. Ephemeral Planes**: Keep offline-first state sync separate from lazy, forward-secret Iroh realtime channels.
 2. **Broadcast Privacy Gate**: Require explicit user opt-in (or relay-only mode) before opening subscriber-to-subscriber Iroh swarms in public/broadcast rooms.

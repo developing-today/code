@@ -30,6 +30,7 @@ pub enum ParticipantRole {
 /// Authenticated single-writer spillover cursor proof bound via
 /// [`SignedCursorAuthenticator`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SpillCursorProof {
     /// Spillover peer host identity.
     pub holder: String,
@@ -1052,5 +1053,30 @@ mod proptests {
             let decoded: SpillCursorProof = serde_json::from_str(&encoded).unwrap();
             prop_assert_eq!(decoded, item);
         }
+    }
+
+    #[test]
+    fn spill_cursor_proof_rejects_unknown_fields() {
+        let proof = SpillCursorProof {
+            holder: "instance-a".to_owned(),
+            epoch: 3,
+            replayed_position: 42,
+            proof: vec![0xAB, 0xCD],
+        };
+        let mut value = serde_json::to_value(&proof).expect("serialize SpillCursorProof");
+        let roundtrip: SpillCursorProof =
+            serde_json::from_value(value.clone()).expect("roundtrip SpillCursorProof");
+        assert_eq!(roundtrip, proof);
+
+        value
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<SpillCursorProof>(value)
+            .expect_err("unknown field must be rejected");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 }

@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "nes",
+  "component": "clean-room-nes-6502-wasm-core-adapter-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/lukexor/tetanes",
+  "revision": "9f18232fc64a756aacb2ef6b75e0d9ea97434431",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room MIT Zig 0.16.0 wasm32-freestanding implementation matching repo NOTICE (pkgs/id-explorer/platforms/fixtures/nes/core/nes_core.zig, pkgs/id-explorer/platforms/adapters/nes.mjs, and original assembled homebrew fixtures under pkgs/id-explorer/platforms/fixtures/nes/). References lukexor/tetanes (tetanes-core MIT OR Apache-2.0 @ 9f18232fc64a756aacb2ef6b75e0d9ea97434431, audited in M0 — vendored/ AppImage binaries and desktop GUI crate excluded; tetanes-core wasm32 web-sys dependency noted as reason clean-room import-free WASM core was chosen for headless Wasmtime/Plaza ABI v1 parity). Zero GPL/LGPL/AGPL/NC code, zero proprietary BIOS/firmware, zero commercial ROMs.",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

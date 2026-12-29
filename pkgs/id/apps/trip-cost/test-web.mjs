@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/trip-cost-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 const decimal = n => (n / 100n) + "." + String(n % 100n).padStart(2, "0");
@@ -30,7 +32,7 @@ for (const distance of [1n, 100n, 33233n, 9999999n]) {
         }
         assert.equal(sum, total, command);
         assert.equal(count, people, command);
-        assert.equal(app.snapshot(), command);
+        assert.equal(snapshotBody(app.snapshot()), command);
         const before = app.records();
         app.update(1, "reset");
         app.restore(command);

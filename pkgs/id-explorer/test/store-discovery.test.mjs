@@ -165,7 +165,7 @@ test("oracle: every checked-in app.toml agrees 100% with roc-kit.py matrix acros
   assert.equal(byId.get("territory").runSupport.resultKind, "match");
   assert.equal(byId.get("default-view").runSupport.hasAppResult, false);
   assert.equal(byId.get("phpbb").runSupport.hasAppResult, false);
-  assert.deepEqual(byId.get("meeting-planner").hosts.stdio.cliCommands, ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve"]);
+  assert.deepEqual(byId.get("meeting-planner").hosts.stdio.cliCommands, ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve", "arcade"]);
   assert.equal(byId.get("atlas-notes").runSupport.hasSnapshotRestore, false);
   assert.equal(byId.get("meeting-planner").runSupport.hasSnapshotRestore, false);
   assert.equal(byId.get("bill-split").surface, "semantic");
@@ -241,8 +241,64 @@ test("oracle: discoverCatalog preserves 286 manifests and classifies non-package
 
   const webWasm = byId.get("web-wasm");
   assert.equal(webWasm.kind, "platform");
+  assert.equal(webWasm.runtimeKind, "id-roc-platform");
+  assert.equal(webWasm.rocAppPlatform, true);
   assert.equal(webWasm.runSupport.hasSeed, false);
   assert.equal(webWasm.runSupport.hasSnapshotRestore, false);
+
+  const expectedRocPlatforms = [
+    "web-wasm",
+    "roc-world",
+    "roc-world-pure",
+    "roc-stdio",
+    "roc-html",
+    "roc-gopher",
+    "roc-gemini",
+    "roc-telnet",
+    "roc-ssh",
+  ];
+  const actualRocPlatforms = full.apps
+    .filter((entry) => entry.kind === "platform" || entry.rocAppPlatform === true)
+    .map((entry) => entry.id)
+    .sort();
+  assert.deepEqual(actualRocPlatforms, [...expectedRocPlatforms].sort());
+
+  for (const realPlatformId of expectedRocPlatforms) {
+    const plat = byId.get(realPlatformId);
+    assert.ok(plat, `missing ${realPlatformId}`);
+    assert.equal(plat.kind, "platform", realPlatformId);
+    assert.equal(plat.runtimeKind, "id-roc-platform", realPlatformId);
+    assert.equal(plat.rocAppPlatform, true, realPlatformId);
+  }
+  for (const machineId of ["chip-8", "wasm-4"]) {
+    const machine = byId.get(machineId);
+    assert.ok(machine, `missing ${machineId}`);
+    assert.equal(machine.kind, "cartridge-machine", machineId);
+    assert.equal(machine.programKind, "cartridge-machine", machineId);
+    assert.equal(machine.runtimeKind, "cartridge-machine", machineId);
+    assert.equal(machine.rocAppPlatform, false, machineId);
+    assert.equal(machine.hosts.world.status, "unsupported", machineId);
+    assert.equal(machine.leaderboardSupport.eligible, false, machineId);
+    assert.equal(machine.leaderboardSupport.reason, "cartridge_machine", machineId);
+    assert.notEqual(machine.primaryGenre, "platform", machineId);
+  }
+  for (const [fixtureId, expectedRole] of [
+    ["flock-roc", undefined],
+    ["rust-world", "guest-sdk"],
+    ["zig-sdk", "guest-sdk"],
+    ["roc-egui", "desktop-preview"],
+    ["roc-iced", "desktop-preview"],
+  ]) {
+    const fixture = byId.get(fixtureId);
+    assert.ok(fixture, `missing ${fixtureId}`);
+    assert.equal(fixture.kind, "fixture-subset", fixtureId);
+    assert.equal(fixture.programKind, "fixture-subset", fixtureId);
+    assert.equal(fixture.runtimeKind, "fixture-subset", fixtureId);
+    assert.equal(fixture.previewRole, expectedRole, fixtureId);
+    assert.equal(fixture.rocAppPlatform, false, fixtureId);
+    assert.equal(fixture.leaderboardSupport.reason, "fixture_subset", fixtureId);
+    assert.notEqual(fixture.primaryGenre, "platform", fixtureId);
+  }
 
   const poolFixture = byId.get("super-backroom-pool");
   assert.equal(poolFixture.hosts.world.status, "unsupported");
@@ -262,6 +318,16 @@ test("oracle (MBT): 1,000-step ?discovery=1 state-machine driver preserves model
   assert.equal(initLegacy.listings.some(x => x.id === "super-backroom-pool"), false);
   assert.equal(initLegacy.listings.some(x => x.id === "eights"), true);
   const baselineIds = new Set(initLegacy.listings.map(x => x.id));
+
+  // Give the discovery model enough upload starts for the entire trace.
+  // This uses the same admin operation as the community curation UI.
+  const allowance = await storeResponse(new Request("https://id.test/try/store/api", {
+    method: "POST",
+    headers: { origin: "https://id.test", "content-type": "application/json" },
+    body: JSON.stringify({ op: "set_allowance", namespace: actor.id,
+      limits: { apps: 64, storageBytes: 128 * 1048576, uploadsPerMinute: 1000 } }),
+  }), db, admin);
+  assert.equal(allowance.status, 200);
 
   // Reference model tracking published releases, hidden state, and custom aliases.
   const modelReleases = new Map(); // id -> { name, hidden, poolExcluded }
@@ -359,9 +425,16 @@ test("oracle (MBT): 1,000-step ?discovery=1 state-machine driver preserves model
       assert.equal(res.status, 200);
       const legacy = await res.json();
       assert.equal(legacy.listings.some(x => x.id === "super-backroom-pool"), false);
-      assert.equal(legacy.listings.some(x => Object.hasOwn(x, "runSupport") || Object.hasOwn(x, "hosts")), false);
+      assert.equal(
+        legacy.listings.some(
+          x => Object.hasOwn(x, "runSupport") || (Object.hasOwn(x, "hosts") && !Array.isArray(x.hosts)),
+        ),
+        false,
+      );
       for (const [id, info] of modelReleases) {
-        assert.equal(legacy.listings.some(x => x.id === id), !info.hidden);
+        const found = legacy.listings.find(x => x.id === id);
+        assert.equal(Boolean(found), !info.hidden);
+        if (found) assert.equal(Object.hasOwn(found, "hosts"), false, `published release ${id} must not forge hosts`);
       }
       for (const [alias, targetId] of modelAliases) {
         const info = modelReleases.get(targetId);
@@ -608,7 +681,7 @@ test("oracle: mood filter chips, Store-to-Super deep links, replay links, and ra
   );
   assert.equal(discovery.superDeepLink({ ...calcTool, namespace: "id", launch: "/try/player/?app=bill-split" }), "");
   assert.equal(discovery.superDeepLink({ id: "super", namespace: "id", kind: "app", launch: "/try/super/" }), "");
-  assert.equal(discovery.superDeepLink({ id: "ext-app", namespace: "u-abc", kind: "app", launch: "https://example.com" }), "");
+  assert.equal(discovery.superDeepLink({ id: "ext-app", namespace: "u-abc", kind: "app", launch: "https://example.com" }), "/try/super/?goto=ext-app");
   assert.equal(discovery.superDeepLink({ id: "web-wasm", namespace: "id", kind: "platform", launch: "/try/" }), "");
 
   assert.equal(
@@ -751,4 +824,150 @@ test("oracle: zero inline <style> tags or runtime <style> injection across store
   }
 });
 
+test("oracle (M2 F7/F8): kind=cartridge backed by registered VM is leaderboard-eligible, all non-Pool apps expose selfReportedLookup, and Pool cartridges stay hard-excluded", async () => {
+  const zmCart = discoverApp({
+    id: "zork-mini-cart",
+    name: "Zork Mini",
+    title: "Zork Mini",
+    kind: "cartridge",
+    programKind: "cartridge",
+    systemId: "zmachine",
+    profileId: "zmachine-v3",
+    spdx: "MIT",
+  });
+  assert.equal(zmCart.leaderboardSupport.excluded, false);
+  assert.equal(zmCart.leaderboardSupport.eligible, true);
+  assert.equal(zmCart.leaderboardSupport.reason, null);
+  assert.equal(zmCart.leaderboardSupport.selfReportedLookup, true);
+  assert.equal(zmCart.leaderboardSupport.defaultFilter, "verified_tier");
+  assert.deepEqual(zmCart.leaderboardSupport.verificationTiers, [
+    "verified_replay",
+    "verified_ram_watch",
+    "verified_host_abi",
+    "self_reported",
+  ]);
+  assert.ok(zmCart.leaderboardSupport.boards.includes("main"));
+  assert.ok(zmCart.leaderboardSupport.boards.includes("min-moves"));
+  assert.equal(zmCart.runSupport.hasSnapshotRestore, true);
+  assert.equal(discovery.isReplayCapable(zmCart), true);
 
+  const nesCart = discoverApp({
+    id: "falling-nes-cart",
+    name: "Falling NES",
+    title: "Falling NES",
+    kind: "cartridge",
+    systemId: "nes",
+  });
+  assert.equal(nesCart.leaderboardSupport.eligible, true);
+  assert.equal(nesCart.leaderboardSupport.reason, null);
+  assert.equal(nesCart.leaderboardSupport.selfReportedLookup, true);
+
+  // Unknown cartridge system without watch/replay/ABI stays ineligible for verified boards but still allows opt-in self-reported lookup.
+  const unknownCart = discoverApp({
+    id: "mystery-cart",
+    name: "Mystery Cart",
+    title: "Mystery Cart",
+    kind: "cartridge",
+    systemId: "nonexistent-vm-99",
+  });
+  assert.equal(unknownCart.leaderboardSupport.excluded, false);
+  assert.equal(unknownCart.leaderboardSupport.eligible, false);
+  assert.equal(unknownCart.leaderboardSupport.reason, "unsupported_cartridge_system");
+  assert.equal(unknownCart.leaderboardSupport.selfReportedLookup, true);
+  assert.deepEqual(unknownCart.leaderboardSupport.verificationTiers, ["self_reported"]);
+
+  // Non-scored web-app / utility stays ineligible for verified boards but still exposes selfReportedLookup: true.
+  const utilityApp = discoverApp({
+    id: "scratchpad-tool",
+    name: "Scratchpad",
+    title: "Scratchpad",
+    kind: "app",
+    programKind: "web-app",
+  });
+  assert.equal(utilityApp.leaderboardSupport.excluded, false);
+  assert.equal(utilityApp.leaderboardSupport.eligible, false);
+  assert.equal(utilityApp.leaderboardSupport.selfReportedLookup, true);
+  assert.deepEqual(utilityApp.leaderboardSupport.verificationTiers, ["self_reported"]);
+
+  // Pool cartridge is hard-excluded everywhere.
+  const poolCart = discoverApp({
+    id: "pool",
+    name: "Pool Cart",
+    title: "Pool Cart",
+    kind: "cartridge",
+    systemId: "nes",
+    hasRamWatch: true,
+    hasReplaySupport: true,
+  });
+  assert.equal(poolCart.leaderboardSupport.excluded, true);
+  assert.equal(poolCart.leaderboardSupport.eligible, false);
+  assert.equal(poolCart.leaderboardSupport.reason, "pool_has_no_score");
+  assert.equal(poolCart.leaderboardSupport.selfReportedLookup, false);
+  assert.deepEqual(poolCart.leaderboardSupport.verificationTiers, []);
+  assert.deepEqual(poolCart.leaderboardSupport.boards, []);
+
+  // Store manifest() rejects Pool smuggling selfReportedLookup: true.
+  assert.throws(
+    () =>
+      manifest({
+        namespace: "g-test",
+        id: "super-backroom-pool",
+        name: "Super Backroom Pool",
+        description: "Ambient fixture",
+        kind: "app",
+        platforms: ["Web"],
+        version: "1",
+        topology: "local",
+        primaryGenre: "arcade",
+        leaderboardSupport: { selfReportedLookup: true },
+      }),
+    (err) => err?.status === 400 && /Pool tables have no ranked leaderboard/i.test(String(err?.message ?? "")),
+  );
+
+  // H4: slash-scoped Pool cartridge IDs are hard-excluded, while genesis/basics-pools remains allowed.
+  assert.equal(isLeaderboardExcluded("nes/pool"), true);
+  assert.equal(isLeaderboardExcluded("zmachine/super-backroom-pool"), true);
+  assert.equal(isLeaderboardExcluded("genesis/basics-pools"), false);
+
+  for (const [id, name, systemId] of [
+    ["nes/pool", "NES Pool", "nes"],
+    ["zmachine/super-backroom-pool", "Zork Pool", "zmachine"],
+  ]) {
+    const res = discoverApp({ id, name, title: name, kind: "cartridge", systemId, hasRamWatch: true, hasReplaySupport: true });
+    assert.equal(res.leaderboardSupport.excluded, true, `${id}.excluded`);
+    assert.equal(res.leaderboardSupport.reason, "pool_has_no_score", `${id}.reason`);
+    assert.equal(res.leaderboardSupport.eligible, false, `${id}.eligible`);
+    assert.equal(res.leaderboardSupport.selfReportedLookup, false, `${id}.selfReportedLookup`);
+    assert.deepEqual(res.leaderboardSupport.boards, [], `${id}.boards`);
+  }
+
+  const basicsPools = discoverApp({
+    id: "genesis/basics-pools",
+    name: "Basics Pools",
+    title: "Basics Pools",
+    kind: "cartridge",
+    systemId: "genesis",
+  });
+  assert.equal(basicsPools.leaderboardSupport.excluded, false);
+  assert.equal(basicsPools.leaderboardSupport.eligible, true);
+  assert.equal(basicsPools.leaderboardSupport.selfReportedLookup, true);
+
+  assert.throws(
+    () =>
+      manifest({
+        namespace: "g-test",
+        id: "nes/pool",
+        name: "NES Pool",
+        description: "Pool cartridge",
+        kind: "cartridge",
+        systemId: "nes",
+        spdx: "MIT",
+        platforms: ["Web"],
+        version: "1",
+        topology: "local",
+        primaryGenre: "arcade",
+        leaderboardSupport: { eligible: true },
+      }),
+    (err) => err?.status === 400 && /Pool tables have no ranked leaderboard/i.test(String(err?.message ?? "")),
+  );
+});

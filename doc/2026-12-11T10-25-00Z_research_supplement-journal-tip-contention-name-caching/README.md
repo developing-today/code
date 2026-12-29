@@ -54,3 +54,16 @@ When a popular world link is shared publicly, thousands of clients simultaneousl
 - **S4:** Go Standard Extended Library, _`golang.org/x/sync/singleflight` (Duplicate Function Call Suppression)_ — <https://pkg.go.dev/golang.org/x/sync/singleflight>
 - **S5:** IETF, _RFC 2308: Negative Caching of DNS Queries (DNS NCACHE)_ — <https://www.rfc-editor.org/info/rfc2308/>
 - **S6:** IETF, _RFC 8767: Serving Stale Data to Improve DNS Resiliency_ — <https://www.rfc-editor.org/info/rfc8767/>
+- **Serve-stale on upstream failure (RFC 8767, source S6):** When a cached name's TTL expires while the upstream DHT/DNS/authority is unreachable or slow, serve the expired signed record temporarily (bounded by a stale-grace window, e.g., hours to days) while refreshing asynchronously in the background. Because ID namespace records carry cryptographic signatures and explicit expiry/epoch metadata, clients can distinguish _freshly verified_ from _stale-served_ records transparently.
+  | Scaling Cliff | Failure Mode | Mitigation Pattern | Expected Effect |
+  |---|---|---|---|
+  | Cliff 2: Single-tip CAS retries | High abort/retry rate at >50 writers/s | Hub group-commit batching (S1–S2) | Amortizes `fsync` & signing across 1–5 ms batches |
+  | Cliff 2: Cross-room serialization | Unrelated rooms blocking each other | Per-subspace/per-author causal DAG (S3) | Eliminates false contention; preserves P2P offline merges |
+  | Cliff 4: Flash-crowd thundering herd | 1,000 concurrent identical lookups | In-flight `singleflight` coalescing (S4) | Caps upstream fan-out to 1 query per hot key |
+  | Cliff 4: Missing-name flood / outage | Cache bypass on 404s or upstream stall | Negative caching (S5) + serve-stale (S6) | Protects backend during scans and transient partitions |
+- **S1:** SQLite Documentation, _Write-Ahead Logging (WAL)_ — <https://www.sqlite.org/wal.html>
+- **S2:** Diego Ongaro & John Ousterhout, _The Raft Consensus Algorithm_ — <https://raft.github.io/>
+- **S3:** Automerge Documentation, _Local-First Causal Hash-DAG Architecture_ — <https://automerge.org/docs/hello/>
+- **S4:** Go Standard Extended Library, _`golang.org/x/sync/singleflight` (Duplicate Function Call Suppression)_ — <https://pkg.go.dev/golang.org/x/sync/singleflight>
+- **S5:** IETF, _RFC 2308: Negative Caching of DNS Queries (DNS NCACHE)_ — <https://www.rfc-editor.org/info/rfc2308/>
+- **S6:** IETF, _RFC 8767: Serving Stale Data to Improve DNS Resiliency_ — <https://www.rfc-editor.org/info/rfc8767/>

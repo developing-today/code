@@ -18,14 +18,14 @@ Two late-2026 releases materially sharpen Talos Linux's cryptographic and compli
 
 ## 2. Talos Linux 1.15 Cryptographic & Post-Quantum Matrix
 
-| Component | Pre-Talos 1.15 | Talos 1.15 (New Configs) | Existing Cluster Rotation | PQ / CNSA Posture |
-| --- | --- | --- | --- | --- |
-| **TLS Key Exchange (Talos API & K8s)** | `X25519 + ML-KEM-768` (default since `1.10`) | Same | Automatic via Go TLS | Hybrid PQ on by default (mitigates HNDL; CNSA 2.0 asks for `ML-KEM-1024`) |
-| **Talos API CA (`apid`, `trustd`, `talosconfig`)** | `Ed25519` | `P-384` default (`#15211`); opt-in `ML-DSA` via `--with-pqc` (`#15182`) | `talosctl rotate-ca` (`P-384`) or `--with-pqc` (`ML-DSA`) | `ML-DSA-65` in standard `talosctl`; `ML-DSA-87` (CNSA 2.0) only in Talos Enterprise FIPS builds |
-| **Kubernetes CA** | `P-256` | `P-384` (`SHA-384`, `#15192`) | `talosctl rotate-ca` | Matches CNSA 1.0 interim floor; not PQ yet |
-| **etcd CA** | `P-256` | `P-384` (`#15192`) | `talosctl rotate-ca --etcd` | Matches CNSA 1.0; not PQ yet |
-| **Aggregator CA** | `P-256` | `P-384` (`#15192`) | **Not rotated** by `talosctl rotate-ca` | Gap for upgraded clusters requiring full P-384 parity |
-| **KubeSpan & SideroLink** | KubeSpan PSK (cluster secret); SideroLink no PSK | KubeSpan PSK + **SideroLink PSK** (when server supplies one) | Automatic when configured | Symmetric-key PQ defense-in-depth layer |
+| Component                                          | Pre-Talos 1.15                                   | Talos 1.15 (New Configs)                                                | Existing Cluster Rotation                                 | PQ / CNSA Posture                                                                               |
+| -------------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| **TLS Key Exchange (Talos API & K8s)**             | `X25519 + ML-KEM-768` (default since `1.10`)     | Same                                                                    | Automatic via Go TLS                                      | Hybrid PQ on by default (mitigates HNDL; CNSA 2.0 asks for `ML-KEM-1024`)                       |
+| **Talos API CA (`apid`, `trustd`, `talosconfig`)** | `Ed25519`                                        | `P-384` default (`#15211`); opt-in `ML-DSA` via `--with-pqc` (`#15182`) | `talosctl rotate-ca` (`P-384`) or `--with-pqc` (`ML-DSA`) | `ML-DSA-65` in standard `talosctl`; `ML-DSA-87` (CNSA 2.0) only in Talos Enterprise FIPS builds |
+| **Kubernetes CA**                                  | `P-256`                                          | `P-384` (`SHA-384`, `#15192`)                                           | `talosctl rotate-ca`                                      | Matches CNSA 1.0 interim floor; not PQ yet                                                      |
+| **etcd CA**                                        | `P-256`                                          | `P-384` (`#15192`)                                                      | `talosctl rotate-ca --etcd`                               | Matches CNSA 1.0; not PQ yet                                                                    |
+| **Aggregator CA**                                  | `P-256`                                          | `P-384` (`#15192`)                                                      | **Not rotated** by `talosctl rotate-ca`                   | Gap for upgraded clusters requiring full P-384 parity                                           |
+| **KubeSpan & SideroLink**                          | KubeSpan PSK (cluster secret); SideroLink no PSK | KubeSpan PSK + **SideroLink PSK** (when server supplies one)            | Automatic when configured                                 | Symmetric-key PQ defense-in-depth layer                                                         |
 
 Source: [NSA Post-Quantum Advisory: Kubernetes on Talos Linux 1.15](https://www.siderolabs.com/blog/nsa-post-quantum-advisory-kubernetes-talos-linux).
 

@@ -4,6 +4,10 @@
 //! lifetime bounds, and expiry; `verify_factory_discreetness` and `sense_key_projection`
 //! fail-closed impurity checks; and `SignedPlatformPerformanceEvidence` signature,
 //! host/fixture matching, and sampling-floor budget verdicts.
+//!
+//! ABI drift audit (`2026-12-26T03:19:32Z`): Rust-only property test suite with no C FFI
+//! exports or Roc host shims; verified free of drift against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

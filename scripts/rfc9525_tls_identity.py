@@ -14,6 +14,7 @@ Rules implemented, per RFC 9525 (service identity in TLS):
 - IP identities match iPAddress SANs by value (IPv4/IPv6 normalized),
   never by dNSName text.
 """
+
 import ipaddress
 import re
 import sys
@@ -23,7 +24,8 @@ CN_FALLBACK = re.compile(
     r"(common_?name|commonName)\b[^\n]{0,80}"
     r"(fallback|fall_?back|if[^\n]{0,40}san|match|verify|hostname)"
     r"|(verify|hostname|match)[^\n]{0,80}\b(common_?name|commonName)\b",
-    re.IGNORECASE)
+    re.IGNORECASE,
+)
 
 
 def _dns_labels(name):
@@ -75,8 +77,8 @@ def audit_source(path, source):
         if CN_FALLBACK.search(line):
             errors.append(
                 "%s:%d: possible CN fallback in TLS identity "
-                "verification; RFC 9525 requires SAN-only (#26563)"
-                % (path, number))
+                "verification; RFC 9525 requires SAN-only (#26563)" % (path, number)
+            )
     return errors
 
 
@@ -89,17 +91,19 @@ def audit_tree(root):
             if "target" in path.parts or "node_modules" in path.parts:
                 continue
             files += 1
-            errors.extend(audit_source(
-                path,
-                path.read_text(encoding="utf-8", errors="replace")))
+            errors.extend(
+                audit_source(path, path.read_text(encoding="utf-8", errors="replace"))
+            )
     return files, errors
 
 
 def main(argv):
     root = argv[1] if len(argv) > 1 else "."
     files, errors = audit_tree(root)
-    print("rfc9525-audit: %d source files scanned, %d CN-fallback "
-          "patterns" % (files, len(errors)))
+    print(
+        "rfc9525-audit: %d source files scanned, %d CN-fallback "
+        "patterns" % (files, len(errors))
+    )
     for error in errors:
         print("ERROR " + error)
     return 1 if errors else 0

@@ -1,5 +1,6 @@
 """RFC 5322 message tests (#27330). Oracle: RFC 5322 sections 2.1.1,
 2.2.3, 2.3 and 3.6.2."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -16,9 +17,7 @@ def msg(*header_lines, body=b"hello"):
 
 class Rfc5322Test(unittest.TestCase):
     def test_valid_single_author(self):
-        parsed = mod.validate_message(
-            msg(b"From: a@example.com", b"Subject: hi")
-        )
+        parsed = mod.validate_message(msg(b"From: a@example.com", b"Subject: hi"))
         self.assertEqual(parsed["body"], b"hello")
         self.assertEqual(parsed["warnings"], [])
 
@@ -81,9 +80,7 @@ class Rfc5322Test(unittest.TestCase):
                 mod.validate_message(bad)
 
     def test_mailbox_counting_ignores_quoted_commas(self):
-        self.assertEqual(
-            mod.count_mailboxes('"Last, First" <a@example.com>'), 1
-        )
+        self.assertEqual(mod.count_mailboxes('"Last, First" <a@example.com>'), 1)
         self.assertEqual(
             mod.count_mailboxes("a@example.com (comment, here), b@example.com"),
             2,
@@ -108,9 +105,7 @@ class Rfc5322Test(unittest.TestCase):
         with self.assertRaises(mod.MessageError):
             mod.emit_message([("From", "a@example.com\nBcc: x@example.com")])
         with self.assertRaises(mod.MessageError):
-            mod.emit_message(
-                [("From", "a@example.com"), ("X-Long", "x" * 2000)]
-            )
+            mod.emit_message([("From", "a@example.com"), ("X-Long", "x" * 2000)])
 
 
 if __name__ == "__main__":

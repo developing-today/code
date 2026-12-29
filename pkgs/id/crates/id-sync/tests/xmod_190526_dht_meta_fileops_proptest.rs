@@ -16,11 +16,11 @@ use id_sync::protocol::MetaResponse;
 const VALID_KINDS: [&str; 6] = ["room", "server", "peer", "presence", "board", "replay"];
 
 fn valid_selector_name() -> impl Strategy<Value = String> {
-    prop::string::string_regex("[a-z0-9_-]{1,64}").expect("valid regex")
+    "[a-z0-9_-]{1,64}"
 }
 
 fn safe_segment() -> impl Strategy<Value = String> {
-    prop::string::string_regex("[a-zA-Z0-9_-]{1,16}").expect("valid regex")
+    "[a-zA-Z0-9_-]{1,16}"
 }
 
 proptest! {
@@ -28,7 +28,7 @@ proptest! {
     fn dht_directory_validate_and_policy_invariants(
         kind_idx in 0usize..6,
         name in valid_selector_name(),
-        bad_upper in prop::string::string_regex("[A-Z]{1,8}").expect("valid regex"),
+        bad_upper in "[A-Z]{1,8}",
         worlds in prop::collection::vec(safe_segment(), 0..8),
     ) {
         prop_assert_eq!(ALPN, b"/id/public-services/1");
@@ -81,7 +81,7 @@ proptest! {
         let err = expect_ok(MetaResponse::Error {
             message: message.clone(),
         })
-        .expect_err("Error variant must map to Err");
+        .err().ok_or_else(|| TestCaseError::fail("Error variant must map to Err"))?;
         prop_assert_eq!(err.to_string(), message);
 
         prop_assert!(matches!(
@@ -106,7 +106,7 @@ proptest! {
     fn fileops_validate_name_archive_timestamp_and_blob_missing(
         segments in prop::collection::vec(safe_segment(), 1..4),
         ts in any::<u64>(),
-        non_digit_suffix in prop::string::string_regex("[a-zA-Z_-]{1,8}").expect("valid regex"),
+        non_digit_suffix in "[a-zA-Z_-]{1,8}",
         prefix in "[^\\r\\n]{0,20}",
         suffix in "[^\\r\\n]{0,20}",
     ) {

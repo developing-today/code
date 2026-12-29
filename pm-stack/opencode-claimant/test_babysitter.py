@@ -221,15 +221,25 @@ class TestVerdicts(unittest.TestCase):
         self.assertEqual(v["binding"]["repo"], "developing-today/code")
 
     def test_error_outcome_with_unreadable_activity_is_unclassified(self):
-        # #16214 (#16066 design part 4): fail closed - a bound
+        # #16214 (#16066 design part 4, #1187 criterion 5): fail closed - a bound
         # session with a stored error outcome whose activity is
         # unreadable (active_ids is None) must not be verdicted
-        # error-stopped; it is named unclassified instead.
+        # error-stopped; it is named unclassified with its queue
+        # binding identity so the task remains auditable.
         s = session("ses_a", idle=NOW, outcome="error")
         bound = binding(repo="developing-today/code")
         record, _ = round_of([s], bindings={"ses_a": bound}, active_ids=None)
         self.assertNotIn("ses_a", record["verdicts"])
         self.assertEqual([u["session_id"] for u in record["unclassified"]], ["ses_a"])
+        self.assertEqual(
+            record["unclassified"][0]["binding"],
+            {
+                "task_id": 101,
+                "queue": "repo-health-code-pilot",
+                "issue_number": 4242,
+                "repo": "developing-today/code",
+            },
+        )
 
     def test_active_session_with_error_outcome_progresses(self):
         # #16214: the same stored error outcome on a session that

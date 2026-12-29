@@ -42,3 +42,8 @@ This supplement synthesizes `networking.k8s.io/v1` `Ingress` path matching (`pat
 
 - [Ingress -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/services-networking/ingress/)
 - [Ingress (`networking.k8s.io/v1`) -- Kubernetes API Reference](https://kubernetes.io/docs/reference/kubernetes-api/networking/ingress-v1/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Silent routing divergence when switching Ingress controllers | Relying on `pathType: ImplementationSpecific` whose semantics vary across controllers | Prefer `pathType: Prefix` or `Exact` for portable routing; document controller assumptions whenever `ImplementationSpecific` is required |
+  | Ambiguous controller ownership during multi-controller migrations | Mixing the deprecated `kubernetes.io/ingress.class` annotation with `spec.ingressClassName` | Standardize on `spec.ingressClassName` and explicit `IngressClass` objects across all `networking.k8s.io/v1` manifests |
+  | Unexpected 404s on partial segment prefixes | Assuming `Prefix: /api` matches `/apiv2` as a raw string prefix | Remember `Prefix` matches whole `/`-delimited path elements; add separate rules for distinct top-level segments |

@@ -9,6 +9,7 @@ must therefore (a) not flag its missing config block, (b) reject any
 config supplied for it, (c) reject cross-signal wiring, and (d) still
 catch cycles and dangling connector references.
 """
+
 SIGNALS = ("traces", "metrics", "logs", "profiles")
 FORWARD = "forward"
 
@@ -26,7 +27,8 @@ def validate_topology(pipelines: dict, connectors: dict) -> list[str]:
         if _connector_type(name) == FORWARD and config:
             violations.append(
                 f"connector {name!r}: forward is zero-configuration; "
-                "remove its config block")
+                "remove its config block"
+            )
     # signal(s) each connector is exported from / received into
     exported_from: dict[str, set] = {}
     received_into: dict[str, set] = {}
@@ -52,11 +54,13 @@ def validate_topology(pipelines: dict, connectors: dict) -> list[str]:
                 violations.append(
                     f"connector {ref!r}: forward is same-signal only; "
                     f"exported from {sorted(out_signals)} but received "
-                    f"into {sorted(in_signals)}")
+                    f"into {sorted(in_signals)}"
+                )
             if not out_signals or not in_signals:
                 violations.append(
                     f"connector {ref!r}: forward must appear as an "
-                    "exporter in one pipeline and a receiver in another")
+                    "exporter in one pipeline and a receiver in another"
+                )
     # cycle detection over pipeline -> pipeline edges via connectors
     for src, pipe in pipelines.items():
         for ref in pipe.get("exporters", []):
@@ -70,7 +74,8 @@ def validate_topology(pipelines: dict, connectors: dict) -> list[str]:
             return
         if node in visiting:
             violations.append(
-                "pipeline cycle via connectors: " + " -> ".join(trail + [node]))
+                "pipeline cycle via connectors: " + " -> ".join(trail + [node])
+            )
             return
         visiting.add(node)
         for nxt in sorted(edges.get(node, ())):

@@ -3,8 +3,8 @@ id = "tunnel-digger"
 name = "Tunnel Digger"
 version = "0.1.0"
 description = "Dig through soil, pump up the burrowers that chase you through your tunnels, and drop apples on them for chain bonuses. Three seeded levels on a 16 by 12 field; every action is one tick, and the host clock ticks while you wait."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "arcade"
+genres = ["arcade", "action", "maze"]
 
 [program]
 kind = "roc-world"

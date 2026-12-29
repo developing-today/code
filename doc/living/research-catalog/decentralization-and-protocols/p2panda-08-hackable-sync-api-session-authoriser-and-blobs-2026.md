@@ -18,14 +18,14 @@ On **November 10, 2026**, **`p2panda` `v0.8.0`** landed a major modular-sync mil
 
 ## 2. Architecture & Crate Map (Late 2026)
 
-| Crate / Binding | Responsibility | Late-2026 Status |
-| --- | --- | --- |
-| **`p2panda-net`** | Data-type-agnostic P2P networking, discovery, gossip, and local-first sync | Upgraded to `iroh v1.4.1` + `iroh-gossip v0.102.0` (`#1565`); added **Sync session authoriser** (blocklists); builds endpoints with `iroh`'s `Minimal` preset (no public DNS/DHT address publishing) |
-| **`p2panda-sync`** | Local-first sync for append-only logs + traits for custom sync protocols | `v0.8.0` introduced the **Hackable Sync API** for custom application reconciliation |
-| **`p2panda-blobs`** | Efficient transfer and storage of large files | Dedicated blob crate alongside append-only log sync |
-| **`p2panda-spaces` & `p2panda-encryption`** | Multi-device group encryption with post-compromise security and optional forward secrecy | `v0.8.0` patched **`RUSTSEC-2026-0387`**; deterministic `Rng` wiring landed Dec 2026 for fuzzing/simulation |
-| **`p2panda-auth` & `p2panda-discovery`** | Fine-grained per-member group permissions and confidential topic/node discovery | Decoupled from transport; supports non-internet transports (BLE, LoRa, packet radio) via `p2panda-core` |
-| **`p2panda-ffi` & `p2panda-gobject`** | Experimental cross-language bindings (Node.js, Python, Go via **UniFFI**; GLib/GObject) | Experimental; wraps the high-level `p2panda` API rather than low-level crate traits |
+| Crate / Binding                             | Responsibility                                                                           | Late-2026 Status                                                                                                                                                                                     |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`p2panda-net`**                           | Data-type-agnostic P2P networking, discovery, gossip, and local-first sync               | Upgraded to `iroh v1.4.1` + `iroh-gossip v0.102.0` (`#1565`); added **Sync session authoriser** (blocklists); builds endpoints with `iroh`'s `Minimal` preset (no public DNS/DHT address publishing) |
+| **`p2panda-sync`**                          | Local-first sync for append-only logs + traits for custom sync protocols                 | `v0.8.0` introduced the **Hackable Sync API** for custom application reconciliation                                                                                                                  |
+| **`p2panda-blobs`**                         | Efficient transfer and storage of large files                                            | Dedicated blob crate alongside append-only log sync                                                                                                                                                  |
+| **`p2panda-spaces` & `p2panda-encryption`** | Multi-device group encryption with post-compromise security and optional forward secrecy | `v0.8.0` patched **`RUSTSEC-2026-0387`**; deterministic `Rng` wiring landed Dec 2026 for fuzzing/simulation                                                                                          |
+| **`p2panda-auth` & `p2panda-discovery`**    | Fine-grained per-member group permissions and confidential topic/node discovery          | Decoupled from transport; supports non-internet transports (BLE, LoRa, packet radio) via `p2panda-core`                                                                                              |
+| **`p2panda-ffi` & `p2panda-gobject`**       | Experimental cross-language bindings (Node.js, Python, Go via **UniFFI**; GLib/GObject)  | Experimental; wraps the high-level `p2panda` API rather than low-level crate traits                                                                                                                  |
 
 ## 3. Real-World Android Field Lessons (`diaswarm`, 2026)
 

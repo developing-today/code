@@ -76,3 +76,18 @@ The view is a portable screen: a multi-player grid with box borders, one
 distinct colour per seat, an inverted cursor, a free-cell count, and a
 scoreboard line per seat. SSH and the browser render the same validated cell
 grid; the guest never emits escape sequences or markup.
+
+## Host ABI & Platform Contract
+
+- Targets the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1: `init`, `update`,
+  `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) specified in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) via
+  [`../roc-world/platform.roc`](../roc-world/platform.roc).
+- Capability protocol: `wants` (`main.roc:118-119`) emits
+  `{"v":1,"subscribe":["players"],"requests":[]}` under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../roc-world/ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol).
+- Distinct from the Web Wasm contract in
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_*`, v1) and the
+  native `x64musl` 3-callback stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).

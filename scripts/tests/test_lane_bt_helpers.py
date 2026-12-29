@@ -1,4 +1,5 @@
 """Lane BT helper tests (#5065 #4921 #5715 #22117)."""
+
 import importlib.util
 import json
 import unittest
@@ -24,12 +25,19 @@ POOL = {"provider": "p", "model": "m", "used_percent": 10, "state": "open"}
 
 def record(step=2):
     return emit.build_record(
-        session_id="s1", location="laptop", verdict="stalled",
+        session_id="s1",
+        location="laptop",
+        verdict="stalled",
         first_seen_at="2026-12-24T10:00:00Z",
-        last_activity_at="2026-12-24T10:47:30Z", pool=POOL,
-        nudges_used_today=1, ladder_step_reached=step,
-        action_taken="nudged", recommended_next="park",
-        evidence=["https://example.invalid/e"], issue=5065)
+        last_activity_at="2026-12-24T10:47:30Z",
+        pool=POOL,
+        nudges_used_today=1,
+        ladder_step_reached=step,
+        action_taken="nudged",
+        recommended_next="park",
+        evidence=["https://example.invalid/e"],
+        issue=5065,
+    )
 
 
 class EmitTest(unittest.TestCase):
@@ -46,11 +54,18 @@ class EmitTest(unittest.TestCase):
     def test_bad_verdict_and_pool_refused(self):
         with self.assertRaises(ValueError):
             emit.build_record(
-                session_id="s", location="x", verdict="sleepy",
+                session_id="s",
+                location="x",
+                verdict="sleepy",
                 first_seen_at="2026-12-24T10:00:00Z",
-                last_activity_at="2026-12-24T10:01:00Z", pool=POOL,
-                nudges_used_today=0, ladder_step_reached=2,
-                action_taken="a", recommended_next="b", evidence=[])
+                last_activity_at="2026-12-24T10:01:00Z",
+                pool=POOL,
+                nudges_used_today=0,
+                ladder_step_reached=2,
+                action_taken="a",
+                recommended_next="b",
+                evidence=[],
+            )
 
     def test_channels(self):
         self.assertIn("```json", emit.render_report(record()))
@@ -82,9 +97,13 @@ class TwoReadsTest(unittest.TestCase):
 class FreshnessTest(unittest.TestCase):
     def notice(self, generation="g1", durable=True):
         return fresh.build_notice(
-            source="orchestration-pass", scope="code", reason="committed",
-            generation=generation, committed_at="2026-12-24T10:00:00Z",
-            durable_commit=durable)
+            source="orchestration-pass",
+            scope="code",
+            reason="committed",
+            generation=generation,
+            committed_at="2026-12-24T10:00:00Z",
+            durable_commit=durable,
+        )
 
     def test_no_notice_before_durable_commit(self):
         with self.assertRaises(ValueError):
@@ -99,15 +118,25 @@ class FreshnessTest(unittest.TestCase):
     def test_credential_material_refused(self):
         with self.assertRaises(ValueError):
             fresh.build_notice(
-                source="x", scope="code", reason="token=abc",
-                generation="g", committed_at="2026-12-24T10:00:00Z",
-                durable_commit=True)
+                source="x",
+                scope="code",
+                reason="token=abc",
+                generation="g",
+                committed_at="2026-12-24T10:00:00Z",
+                durable_commit=True,
+            )
 
 
 class CatalogueTest(unittest.TestCase):
     def test_clean_rows_pass(self):
-        rows = [{"surface": "cli", "name": "id claim set",
-                 "evidence": "doc", "source_url": "https://example.invalid"}]
+        rows = [
+            {
+                "surface": "cli",
+                "name": "id claim set",
+                "evidence": "doc",
+                "source_url": "https://example.invalid",
+            }
+        ]
         self.assertEqual(catalogue.check_rows(rows), [])
 
     def test_duplicate_unclassified_missing_evidence(self):
@@ -120,8 +149,7 @@ class CatalogueTest(unittest.TestCase):
         self.assertEqual(len(errors), 3)
 
     def test_unverified_distinct_from_support_verdicts(self):
-        rows = [{"surface": "web", "name": "x", "evidence": "e",
-                 "support": "probably"}]
+        rows = [{"surface": "web", "name": "x", "evidence": "e", "support": "probably"}]
         self.assertEqual(len(catalogue.check_rows(rows)), 1)
         rows[0]["support"] = "unverified"
         self.assertEqual(catalogue.check_rows(rows), [])

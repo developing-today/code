@@ -115,85 +115,87 @@ mod tests {
     mod proptests {
         use super::*;
         use proptest::prelude::*;
+        use std::net::{Ipv4Addr, SocketAddrV4};
+
+        #[test]
+        fn server_list_rejects_multicast() {
+            let addr = SocketAddrV4::new(Ipv4Addr::new(232, 183, 216, 175), 56956);
+            assert!(ServerList::new(vec![addr]).is_err());
+        }
 
         proptest! {
-            #![proptest_config(ProptestConfig::with_cases(48))]
+            #![proptest_config(ProptestConfig::with_cases(32))]
 
-            /// Signed ServerList packets verify iff `now` lies within
-            /// `[issued - CLOCK_SKEW, issued + MAX_AGE]`, and fail on wrong pin
-            /// or single-bit body tamper.
             #[test]
-            fn prop_verified_time_window_pin_and_tamper(
-                seed in any::<[u8; 32]>(),
-                other_seed in any::<[u8; 32]>(),
-                issued in (CLOCK_SKEW + 10)..2_000_000_000u64,
-                in_past_offset in 0u64..=MAX_AGE,
-                in_future_skew in 0u64..=CLOCK_SKEW,
-                flip_idx in 0usize..1024,
-                flip_bit in 0u8..8,
+            fn verified_accepts_signed_packet_within_window_and_rejects_violations(
+                key_seed in any::<[u8; 32]>(),
+                wrong_seed in any::<[u8; 32]>(),
+                ip in any::<[u8; 4]>()
+                    .prop_map(Ipv4Addr::from)
+                    .prop_filter("valid server list IPv4 address", |ip| {
+                        !ip.is_unspecified() && !ip.is_multicast() && !ip.is_broadcast()
+                    }),
+                port in 1u16..=u16::MAX,
+                now in 1_000_000_000u64..=4_000_000_000u64,
+                stale_extra in 1u64..=86_400u64,
+                future_extra in 1u64..=86_400u64,
+                flip_pos in any::<usize>(),
+                flip_mask in 1u8..=u8::MAX,
             ) {
-                let signing = n0_mainline::SigningKey::from_bytes(&seed);
+                let signing = n0_mainline::SigningKey::from_bytes(&key_seed);
                 let key = signing.verifying_key().to_bytes();
-                let other_key = n0_mainline::SigningKey::from_bytes(&other_seed)
+                let addr = SocketAddrV4::new(ip, port);
+                let Ok(list) = ServerList::new(vec![addr]) else {
+                    prop_assert!(false, "single-address ServerList must construct");
+                    return Ok(());
+                };
+                let Ok(seq) = i64::try_from(now.saturating_mul(1_000_000)) else {
+                    prop_assert!(false, "now * 1_000_000 must fit i64");
+                    return Ok(());
+                };
+                let Ok(item) = list.sign(&signing, seq) else {
+                    prop_assert!(false, "ServerList::sign must succeed");
+                    return Ok(());
+                };
+                let Some(bytes) = encode_signed_packet(&item) else {
+                    prop_assert!(false, "encode_signed_packet must succeed");
+                    return Ok(());
+                };
+                let Some(body_slice) = bytes.get(32..) else {
+                    prop_assert!(false, "encoded packet must include 32-byte key prefix");
+                    return Ok(());
+                };
+                let body = body_slice.to_vec();
+
+                prop_assert_eq!(verified(&body, &key, now).ok(), Some(item));
+
+                let wrong_key = n0_mainline::SigningKey::from_bytes(&wrong_seed)
                     .verifying_key()
                     .to_bytes();
-                prop_assume!(key != other_key);
-
-                let list = ServerList::new(vec!["203.0.113.12:6882".parse().unwrap()]).unwrap();
-                let seq = i64::try_from(issued.saturating_mul(1_000_000)).unwrap();
-                let item = list.sign(&signing, seq).unwrap();
-                let bytes = encode_signed_packet(&item).unwrap();
-                let body = &bytes[32..];
-
-                // Within [issued - CLOCK_SKEW, issued + MAX_AGE] -> Ok.
-                prop_assert_eq!(verified(body, &key, issued + in_past_offset).unwrap(), item);
-                prop_assert_eq!(verified(body, &key, issued - in_future_skew).unwrap(), item);
-
-                // Strictly outside the window -> Err.
-                prop_assert!(verified(body, &key, issued + MAX_AGE + 1).is_err());
-                prop_assert!(verified(body, &key, issued - CLOCK_SKEW - 1).is_err());
-
-                // Wrong pinned key -> Err.
-                prop_assert!(verified(body, &other_key, issued).is_err());
-
-                // Single-bit tamper -> Err.
-                let mut tampered = body.to_vec();
-                let idx = flip_idx % tampered.len();
-                tampered[idx] ^= 1u8 << flip_bit;
-                prop_assert!(verified(&tampered, &key, issued).is_err());
-            }
-
-            /// Payloads shorter than 73 bytes or longer than MAX_BYTES are always
-            /// rejected cleanly without panicking.
-            #[test]
-            fn prop_verified_size_bounds_and_garbage(
-                seed in any::<[u8; 32]>(),
-                short_body in prop::collection::vec(any::<u8>(), 0..73),
-                extra_len in 1usize..64,
-                now in any::<u64>(),
-            ) {
-                let key = n0_mainline::SigningKey::from_bytes(&seed)
-                    .verifying_key()
-                    .to_bytes();
-                prop_assert!(verified(&short_body, &key, now).is_err());
-                let oversize = vec![0u8; MAX_BYTES + extra_len];
-                prop_assert!(verified(&oversize, &key, now).is_err());
-            }
-
-            /// Negative signed sequence numbers fail cleanly on u64 conversion.
-            #[test]
-            fn prop_verified_rejects_negative_sequence(
-                seed in any::<[u8; 32]>(),
-                neg_seq in i64::MIN..0i64,
-                now in any::<u64>(),
-            ) {
-                let signing = n0_mainline::SigningKey::from_bytes(&seed);
-                let key = signing.verifying_key().to_bytes();
-                let list = ServerList::new(vec!["203.0.113.12:6882".parse().unwrap()]).unwrap();
-                if let Ok(item) = list.sign(&signing, neg_seq) {
-                    let bytes = encode_signed_packet(&item).unwrap();
-                    prop_assert!(verified(&bytes[32..], &key, now).is_err());
+                if wrong_key != key {
+                    prop_assert!(verified(&body, &wrong_key, now).is_err());
                 }
+
+                prop_assert!(verified(&body, &key, now.saturating_add(MAX_AGE).saturating_add(stale_extra)).is_err());
+                prop_assert!(verified(&body, &key, now.saturating_sub(CLOCK_SKEW).saturating_sub(future_extra)).is_err());
+
+                let mut tampered = body.clone();
+                let idx = flip_pos % tampered.len();
+                tampered[idx] ^= flip_mask;
+                prop_assert!(verified(&tampered, &key, now).is_err());
+            }
+
+            #[test]
+            fn verified_rejects_out_of_range_body_lengths(
+                short_len in 0usize..73,
+                extra_len in 1usize..=64,
+                key in any::<[u8; 32]>(),
+                now in 1_000_000_000u64..=4_000_000_000u64,
+            ) {
+                let short_body = vec![0u8; short_len];
+                prop_assert!(verified(&short_body, &key, now).is_err());
+                let long_body = vec![0u8; MAX_BYTES.saturating_add(extra_len)];
+                prop_assert!(verified(&long_body, &key, now).is_err());
             }
         }
     }

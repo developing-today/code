@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Benchmark `p2panda` modular crates as a reference or optional component alongside `id`'s Iroh stack:
+
 1. **Group Encryption Comparison**: Compare `p2panda-spaces` / `p2panda-encryption` (post-compromise security + optional forward secrecy) and `p2panda-auth` against Keyhive and OpenMLS for multi-device `id` workspaces.
 2. **Constrained-Link Prototyping**: Evaluate `p2panda-core` CBOR/Ed25519/BLAKE3 framing and `p2panda-ffi` (UniFFI) for Android/BLE or LoRa local sync experiments.

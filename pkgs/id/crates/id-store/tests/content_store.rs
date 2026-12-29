@@ -20,6 +20,14 @@
 //! `super::content_id`, so `content_id` is included at this crate root
 //! under that name, and its own `crate::id_shape` resolves to the
 //! exported `id_core::id_shape` through the re-export below.
+//!
+//! # ABI Boundary Note
+//!
+//! Host-side Rust model tests exercising `content_store` and `content_id`
+//! over in-memory and Iroh blob backends strictly above the Roc host ABI
+//! defined in `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-world/platform.roc`. No C/Wasm FFI symbols or Roc
+//! platform bindings are declared or crossed here.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 // Test backends implement an async trait over synchronous maps.

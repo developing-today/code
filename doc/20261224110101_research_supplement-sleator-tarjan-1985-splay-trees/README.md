@@ -1,7 +1,7 @@
 # Sleator & Tarjan (1985): Self-Adjusting Binary Search Trees (Splay Trees)
 
 - **Batch / Cell**: `21513-b629` / Track A (`A832-A834`)
-- **Primary Source**: Daniel Dominic Sleator and Robert Endre Tarjan, "Self-Adjusting Binary Search Trees," *Journal of the ACM*, Vol. 32, No. 3, pp. 652-686, July 1985 ([ACM Turing Award Bibliography](https://amturing.acm.org/bib/tarjan_1092048.cfm); [Semantic Scholar](https://www.semanticscholar.org/paper/Self-adjusting-binary-search-trees-Sleator-Tarjan/bb3c073053d93d6abfef9a9c76ec2c5d7f09c313))
+- **Primary Source**: Daniel Dominic Sleator and Robert Endre Tarjan, "Self-Adjusting Binary Search Trees," _Journal of the ACM_, Vol. 32, No. 3, pp. 652-686, July 1985 ([ACM Turing Award Bibliography](https://amturing.acm.org/bib/tarjan_1092048.cfm); [Semantic Scholar](https://www.semanticscholar.org/paper/Self-adjusting-binary-search-trees-Sleator-Tarjan/bb3c073053d93d6abfef9a9c76ec2c5d7f09c313))
 - **Scope**: Additive research supplement (`Refs #21513`, `Refs #18437`, `Refs #20785`)
 
 ## 1. Core Idea and Structural Simplicity
@@ -10,11 +10,11 @@ Classical balanced binary search trees (such as AVL trees and red-black trees) m
 
 Splaying a target node `x` moves `x` to the root via a sequence of double-step rotations that roughly halve the depth of every node along the access path:
 
-| Rotation Step | Configuration | Effect |
-| --- | --- | --- |
-| **Zig** | `x` is a child of the root | Single rotation bringing `x` to the root (terminating step) |
-| **Zig-Zig** | `x` and its parent `p` are both left children (or both right children) | Rotate `p` above grandparent `g`, then rotate `x` above `p` (distinct from naive move-to-root single rotations) |
-| **Zig-Zag** | `x` is a right child of a left child `p` (or left child of a right child) | Rotate `x` above `p`, then rotate `x` above `g` |
+| Rotation Step | Configuration                                                             | Effect                                                                                                          |
+| ------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **Zig**       | `x` is a child of the root                                                | Single rotation bringing `x` to the root (terminating step)                                                     |
+| **Zig-Zig**   | `x` and its parent `p` are both left children (or both right children)    | Rotate `p` above grandparent `g`, then rotate `x` above `p` (distinct from naive move-to-root single rotations) |
+| **Zig-Zag**   | `x` is a right child of a left child `p` (or left child of a right child) | Rotate `x` above `p`, then rotate `x` above `g`                                                                 |
 
 ## 2. Potential-Function Amortized Analysis
 

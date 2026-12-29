@@ -16,11 +16,11 @@ KEP-6003 complements KEP-4951 (per-HPA configurable tolerance) by introducing a 
 
 ## 2. Workqueue Deduplication and Noisy-Neighbor Risks
 
-| Operational Aspect | Design Behavior in KEP-6003 |
-| --- | --- |
-| Workqueue Deduplication | The HPA controller workqueue keeps at most **one pending entry per HPA**, ensuring a fast-syncing HPA cannot accumulate a growing backlog of duplicate queue items if reconciliation lags. |
+| Operational Aspect         | Design Behavior in KEP-6003                                                                                                                                                                  |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workqueue Deduplication    | The HPA controller workqueue keeps at most **one pending entry per HPA**, ensuring a fast-syncing HPA cannot accumulate a growing backlog of duplicate queue items if reconciliation lags.   |
 | Cross-HPA Queue Contention | If many HPAs configure very short sync periods, worker saturation can delay reconciliation for all other HPAs on the controller, including those using the default cluster-wide sync period. |
-| Observability Signals | Cluster operators must monitor HPA controller workqueue depth, queue wait latency, and external/custom metrics API QPS when enabling short per-HPA sync periods. |
+| Observability Signals      | Cluster operators must monitor HPA controller workqueue depth, queue wait latency, and external/custom metrics API QPS when enabling short per-HPA sync periods.                             |
 
 ## 3. Audit and Governance Checklist
 

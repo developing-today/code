@@ -56,6 +56,7 @@ pub type Id32 = [u8; 32];
 
 /// What the history keeps about one peer on one topic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PeerSyncRecord {
     /// When the last session completed, in Unix milliseconds.
     pub last_completed_ms: u64,
@@ -90,6 +91,7 @@ pub struct SyncHistory {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Persisted {
     version: u8,
     rows: Vec<(Id32, Id32, PeerSyncRecord)>,
@@ -387,5 +389,25 @@ mod tests {
             SyncHistory::from_bytes(&future),
             Err(SyncHistoryError::UnsupportedVersion(9))
         );
+    }
+
+    #[test]
+    fn serde_json_rejects_unknown_fields_on_sync_history_types() {
+        let record_extra = r#"{
+            "last_completed_ms": 1000,
+            "last_exchanged": 4,
+            "rate_per_hour_scaled": null,
+            "local_since": 0,
+            "last_method": "Bloom",
+            "extra_field": true
+        }"#;
+        assert!(serde_json::from_str::<PeerSyncRecord>(record_extra).is_err());
+
+        let persisted_extra = r#"{
+            "version": 1,
+            "rows": [],
+            "injected_peer": "bad"
+        }"#;
+        assert!(serde_json::from_str::<Persisted>(persisted_extra).is_err());
     }
 }

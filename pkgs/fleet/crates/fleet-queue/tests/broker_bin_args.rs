@@ -2,6 +2,24 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Resolves the `queue-broker` binary under test (#24851): a runtime
+/// `CARGO_BIN_EXE_queue-broker` (set when the test package has been
+/// relocated) wins over the compile-time path Cargo baked in.
+fn queue_broker_bin() -> std::path::PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_queue-broker")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_queue-broker")))
+}
+
+/// Resolves the `secrets-broker` binary under test (#24851): a runtime
+/// `CARGO_BIN_EXE_secrets-broker` (set when the test package has been
+/// relocated) wins over the compile-time path Cargo baked in.
+fn secrets_broker_bin() -> std::path::PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_secrets-broker")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_secrets-broker")))
+}
+
 fn empty_home(binary: &str) -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -15,7 +33,7 @@ fn empty_home(binary: &str) -> PathBuf {
     home
 }
 
-fn run(binary_path: &str, home: &std::path::Path, args: &[&str]) -> Output {
+fn run(binary_path: &std::path::Path, home: &std::path::Path, args: &[&str]) -> Output {
     Command::new(binary_path)
         .args(args)
         .env("HOME", home)
@@ -23,7 +41,7 @@ fn run(binary_path: &str, home: &std::path::Path, args: &[&str]) -> Output {
         .expect("run standalone broker")
 }
 
-fn assert_argv_contract(binary: &str, binary_path: &str) {
+fn assert_argv_contract(binary: &str, binary_path: &std::path::Path) {
     let home = empty_home(binary);
 
     for flag in ["--help", "-h"] {
@@ -56,10 +74,10 @@ fn assert_argv_contract(binary: &str, binary_path: &str) {
 
 #[test]
 fn queue_broker_checks_arguments_before_startup() {
-    assert_argv_contract("queue-broker", env!("CARGO_BIN_EXE_queue-broker"));
+    assert_argv_contract("queue-broker", &queue_broker_bin());
 }
 
 #[test]
 fn secrets_broker_checks_arguments_before_startup() {
-    assert_argv_contract("secrets-broker", env!("CARGO_BIN_EXE_secrets-broker"));
+    assert_argv_contract("secrets-broker", &secrets_broker_bin());
 }

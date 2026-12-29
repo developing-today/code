@@ -1,3 +1,5 @@
+//! Port contracts: the common interface for storage, stream and transport adapters.
+//!
 //! Port contracts: the common interface every storage, stream and
 //! transport adapter in the ID/Atlas program advertises against
 //! (slice 9110-02, #10160; settled design: crosscut versioned-design,
@@ -23,7 +25,9 @@ use std::fmt;
 pub const PORT_CONTRACT_VERSION: u32 = 2;
 
 /// A capability identifier, namespaced by port family
-/// (for example `stream.ordered`). Capabilities are additive: an
+/// (for example `stream.ordered`).
+///
+/// Capabilities are additive: an
 /// adapter may advertise new optional capabilities under the same
 /// contract version; a semantics-changing requirement needs a new
 /// contract version and explicit negotiation.
@@ -168,7 +172,7 @@ impl PortDescriptor {
 
     /// Total number of required and optional capabilities advertised.
     #[must_use]
-    pub fn capability_count(&self) -> usize {
+    pub const fn capability_count(&self) -> usize {
         self.required_capabilities.len() + self.optional_capabilities.len()
     }
 }
@@ -257,18 +261,20 @@ impl NegotiatedProfile {
 
     /// Number of capabilities granted for this negotiated profile.
     #[must_use]
-    pub fn granted_count(&self) -> usize {
+    pub const fn granted_count(&self) -> usize {
         self.granted.len()
     }
 
     /// Whether zero capabilities were requested and granted.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.granted.is_empty()
     }
 }
 
-/// Typed port errors. Capability and limit failures are structured
+/// Typed port errors.
+///
+/// Capability and limit failures are structured
 /// values, never stringly-typed log lines, so callers can react
 /// programmatically (choose another adapter, narrow the operation,
 /// or refuse) instead of guessing.
@@ -381,7 +387,9 @@ impl PortError {
 
 impl std::error::Error for PortError {}
 
-/// Negotiate an operation against a port descriptor. Succeeds only
+/// Negotiate an operation against a port descriptor.
+///
+/// Succeeds only
 /// when the version matches and every required capability is
 /// advertised; the granted profile contains exactly the required
 /// capabilities the adapter declared — no more, so an ordered
@@ -471,6 +479,7 @@ pub struct StreamRecord {
 }
 
 /// Message-stream port: append/read/ack over an ordered log.
+///
 /// Reading does not advance a consumer; only `ack` does, so
 /// unacknowledged records are redelivered — at-least-once delivery
 /// with consumer-side deduplication by operation/idempotency key.

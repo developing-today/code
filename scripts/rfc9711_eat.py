@@ -49,12 +49,34 @@ class SignatureError(EatError):
 
 # CWT claims (RFC 8392) and EAT claims (RFC 9711 section 4 registry).
 CLAIM_NAMES = {
-    1: "iss", 2: "sub", 3: "aud", 4: "exp", 5: "nbf", 6: "iat", 7: "cti",
-    10: "nonce", 11: "ueid", 12: "sueids", 13: "oemid", 14: "hwmodel",
-    15: "hwversion", 16: "uptime", 17: "oemboot", 18: "dbgstat",
-    19: "location", 20: "eat_profile", 21: "submods", 22: "bootcount",
-    23: "bootseed", 24: "dloas", 25: "swname", 26: "swversion",
-    27: "manifests", 28: "measurements", 29: "measres", 30: "intuse",
+    1: "iss",
+    2: "sub",
+    3: "aud",
+    4: "exp",
+    5: "nbf",
+    6: "iat",
+    7: "cti",
+    10: "nonce",
+    11: "ueid",
+    12: "sueids",
+    13: "oemid",
+    14: "hwmodel",
+    15: "hwversion",
+    16: "uptime",
+    17: "oemboot",
+    18: "dbgstat",
+    19: "location",
+    20: "eat_profile",
+    21: "submods",
+    22: "bootcount",
+    23: "bootseed",
+    24: "dloas",
+    25: "swname",
+    26: "swversion",
+    27: "manifests",
+    28: "measurements",
+    29: "measres",
+    30: "intuse",
 }
 _TEXT_CLAIMS = {1, 2, 3, 14, 15, 20, 25, 26}
 _INT_CLAIMS = {4, 5, 6, 16, 18, 22, 30}
@@ -120,8 +142,10 @@ def _check_claim_type(key: int, value: object) -> None:
         for sub_name, sub_claims in value.items():
             if not isinstance(sub_name, str) or not isinstance(sub_claims, dict):
                 raise EatError("submods entries map text names to claim maps")
-            validate_claims(sub_claims, EVIDENCE_PROFILE.__class__(
-                name="submod", allow_extension_claims=True))
+            validate_claims(
+                sub_claims,
+                EVIDENCE_PROFILE.__class__(name="submod", allow_extension_claims=True),
+            )
     elif key == 29:  # measres: array of [name, result, ...] entries
         if not isinstance(value, list) or not value:
             raise EatError("measres must be a non-empty array")
@@ -153,9 +177,7 @@ def validate_claims(claims: dict, profile: VerifierProfile) -> dict:
             raise EatError(f"unknown EAT claim key {key} not allowed by profile")
     missing = profile.required_claims - set(claims)
     if missing:
-        names = ", ".join(
-            f"{CLAIM_NAMES.get(k, k)} ({k})" for k in sorted(missing)
-        )
+        names = ", ".join(f"{CLAIM_NAMES.get(k, k)} ({k})" for k in sorted(missing))
         raise EatError(f"{profile.name} profile requires claim(s): {names}")
     if profile.allowed_intuse is not None and 30 in claims:
         if claims[30] not in profile.allowed_intuse:

@@ -728,6 +728,17 @@ impl AdminHistoryBudget {
 mod records_budget;
 use records_budget::RecordsBudget;
 
+/// One frame from a world host, as [`WorldClient::recv_host_frame`]
+/// reads it (#32055).
+#[derive(Debug)]
+pub enum HostFrame {
+    /// A text frame, decoded as JSON.
+    Json(serde_json::Value),
+    /// A binary frame's payload, without its marker byte: on this
+    /// transport, a negotiated MessagePack screen patch.
+    Binary(Vec<u8>),
+}
+
 /// A client-side world connection (one session).
 #[derive(Debug)]
 pub struct WorldClient {
@@ -1579,6 +1590,27 @@ impl WorldClient {
             .map(|(frame, _)| frame))
     }
 
+    /// Receive one frame, text or binary; `None` when the host ended the
+    /// session (#32055). A shell that offered `screen_msgpack` reads its
+    /// frames here, since the host may then send a screen patch as a
+    /// binary frame, which [`Self::recv_json`] cannot decode.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a malformed text frame or a stream error.
+    pub async fn recv_host_frame(&mut self) -> Result<Option<HostFrame>> {
+        match read_frame(&mut self.recv).await? {
+            Some(body) => match crate::frames::unmark_binary_frame(&body) {
+                Some(payload) => Ok(Some(HostFrame::Binary(payload.to_vec()))),
+                None => Ok(Some(HostFrame::Json(
+                    id_core::json_unique::from_slice_without_duplicate_keys(&body)
+                        .context("decode frame")?,
+                ))),
+            },
+            None => Ok(None),
+        }
+    }
+
     /// Receive one JSON frame and report its complete serialized wire size,
     /// including the four-byte length prefix.
     async fn recv_json_with_frame_bytes(&mut self) -> Result<Option<(serde_json::Value, usize)>> {
@@ -1797,7 +1829,7 @@ impl WorldClient {
     /// issue #6633 need frames no real host will send. Validation is strict
     /// in the same way for every field — a present field with the wrong
     /// shape is corruption or version skew and errors, never a default.
-    fn parse_module_info_reply(reply: &serde_json::Value) -> Result<WorldModuleInfo> {
+    pub fn parse_module_info_reply(reply: &serde_json::Value) -> Result<WorldModuleInfo> {
         match reply["type"].as_str() {
             Some("module_info") => {
                 let world_id = reply["world_id"]

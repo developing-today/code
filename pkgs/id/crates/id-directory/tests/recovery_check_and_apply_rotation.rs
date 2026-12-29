@@ -1,3 +1,10 @@
+//! ABI boundary note (Refs #20792, #20785):
+//! Host-side Rust integration tests for `id_directory::recovery`
+//! (`check_rotation`, `apply_rotation`, `RotationCheck`, `Seen`) and
+//! `id_directory::recovery_flow`. Exposes no `extern "C"` FFI symbols or
+//! Wasm32 guest ABI shims; operates strictly above the Roc guest/host
+//! boundary documented in `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-world/platform.roc`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::{BTreeMap, BTreeSet};

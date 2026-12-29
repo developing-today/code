@@ -16,17 +16,14 @@ package today.developing.id.launchpad;
 public final class TiltNavigation implements TiltSensor.Listener {
     /** The logical action a gesture produces. */
     public enum Action { LEFT, RIGHT }
-
     /** Receives the logical actions; the caller maps them to its existing actions. */
     public interface Navigator {
         void navigate(Action action);
     }
-
     /** Supplies the current display rotation in degrees: 0, 90, 180 or 270. */
     public interface Rotation {
         int degrees();
     }
-
     /**
      * Provisional Launchpad thresholds: a deliberate wrist flick passes 1.5 rad/s
      * while holding a phone to read stays well under 0.35 rad/s. At
@@ -37,7 +34,6 @@ public final class TiltNavigation implements TiltSensor.Listener {
     public static final double DEFAULT_TRIGGER_RAD_S = 1.5;
     public static final double DEFAULT_NEUTRAL_RAD_S = 0.35;
     public static final long DEFAULT_MAX_GAP_US = 200_000L;
-
     private final double triggerRadS;
     private final double neutralRadS;
     private final long maxGapUs;
@@ -46,7 +42,6 @@ public final class TiltNavigation implements TiltSensor.Listener {
     private long lastTime = -1;
     private int lastAngle = -1;
     private boolean armed;
-
     public TiltNavigation(double triggerRadS, double neutralRadS, long maxGapUs,
             Rotation rotation, Navigator navigator) {
         if (Double.isNaN(triggerRadS) || Double.isInfinite(triggerRadS)
@@ -61,34 +56,30 @@ public final class TiltNavigation implements TiltSensor.Listener {
         this.rotation = rotation;
         this.navigator = navigator;
     }
-
     /** Creates a {@link TiltNavigation} using the provisional Launchpad defaults. */
     public static TiltNavigation withDefaults(Rotation rotation, Navigator navigator) {
         return new TiltNavigation(DEFAULT_TRIGGER_RAD_S, DEFAULT_NEUTRAL_RAD_S, DEFAULT_MAX_GAP_US,
                 rotation, navigator);
     }
-
     public double triggerRadS() { return triggerRadS; }
-
     public double neutralRadS() { return neutralRadS; }
-
     public long maxGapUs() { return maxGapUs; }
-
-    public boolean isArmed() { return armed; }
-
+    /** True when a neutral reading has armed the detector for the next gesture step. */
+    public boolean isArmed() {
+        return armed;
+    }
     /** Last accepted display rotation in degrees (0, 90, 180, 270), or -1 when reset/uninitialized. */
     public int lastRotationDegrees() { return lastAngle; }
-
     static boolean isValidQuarterTurn(int angleDeg) {
         return angleDeg == 0 || angleDeg == 90 || angleDeg == 180 || angleDeg == 270;
     }
-
     /**
      * The rate about the screen's vertical axis. The screen's vertical basis is
      * (-sin(angle), cos(angle)) in the device's x/y plane; exact quarter turns
      * keep zero-valued axes free of residuals. Null for any other angle.
      */
     static Double screenVerticalRate(TiltSensor.Sample sample, int angleDeg) {
+        if (sample == null) return null;
         switch (angleDeg) {
             case 0: return sample.yRadS;
             case 90: return -sample.xRadS;
@@ -97,7 +88,6 @@ public final class TiltNavigation implements TiltSensor.Listener {
             default: return null;
         }
     }
-
     /**
      * Degrees for an Android {@code Surface.ROTATION_*} value (0..3), or -1 for
      * any other value, which {@link #screenVerticalRate} treats as no axis.
@@ -105,16 +95,14 @@ public final class TiltNavigation implements TiltSensor.Listener {
     static int degreesForSurfaceRotation(int surfaceRotation) {
         return surfaceRotation >= 0 && surfaceRotation <= 3 ? surfaceRotation * 90 : -1;
     }
-
     /** The keyboard focus direction a step stands for: Tab forward, Shift+Tab back. */
     static int focusDirection(Action action) {
+        if (action == null) throw new IllegalArgumentException("action");
         return action == Action.RIGHT ? FOCUS_FORWARD : FOCUS_BACKWARD;
     }
-
     /** {@code View.FOCUS_FORWARD} and {@code View.FOCUS_BACKWARD}, without Android on the JVM. */
     static final int FOCUS_BACKWARD = 0x00000001;
     static final int FOCUS_FORWARD = 0x00000002;
-
     /** Map one sample; returns the action it fires, or null. */
     Action accept(TiltSensor.Sample sample, int angleDeg) {
         if (sample == null) {
@@ -140,7 +128,44 @@ public final class TiltNavigation implements TiltSensor.Listener {
         armed = false;
         return rate > 0 ? Action.RIGHT : Action.LEFT;
     }
-
+    @Override public void onSample(TiltSensor.Sample sample) {
+        Action action = accept(sample, rotation.degrees());
+        if (action != null) navigator.navigate(action);
+    }
+    @Override public void onDiscontinuity() {
+        reset();
+    }
+    /**
+     * Normalize an arbitrary multiple of 90 degrees into {@code 0, 90, 180, 270},
+     * or return {@code -1} for any non-quarter-turn angle.
+     */
+    static int normalizeDegrees(int degrees) {
+        if (degrees % 90 != 0) return -1;
+        int mod = degrees % 360;
+        return mod < 0 ? mod + 360 : mod;
+    }
+    /** Last accepted display rotation in degrees, or {@code -1} when reset. */
+    public int lastAngleDegrees() {
+        return lastAngle;
+    }
+    /** Timestamp of the last accepted sample in microseconds, or {@code -1} when reset. */
+    public long lastTimestampUs() {
+        return lastTime;
+    }
+    /** True when a finite angular rate falls within this detector's neutral deadband. */
+    public boolean isWithinNeutral(double rateRadS) {
+        return !Double.isNaN(rateRadS) && !Double.isInfinite(rateRadS)
+                && Math.abs(rateRadS) <= neutralRadS;
+    }
+    /** True when a finite angular rate meets or exceeds this detector's trigger threshold. */
+    public boolean meetsTrigger(double rateRadS) {
+        return !Double.isNaN(rateRadS) && !Double.isInfinite(rateRadS)
+                && Math.abs(rateRadS) >= triggerRadS;
+    }
+    /** Inverse of {@link #degreesForSurfaceRotation}: maps 0/90/180/270 to 0..3, or -1 otherwise. */
+    static int surfaceRotationForDegrees(int angleDeg) {
+        return isValidQuarterTurn(angleDeg) ? angleDeg / 90 : -1;
+    }
     /** Forget the motion so far; the next step needs a fresh neutral reading. */
     public void reset() {
         lastTime = -1;
@@ -148,12 +173,4 @@ public final class TiltNavigation implements TiltSensor.Listener {
         armed = false;
     }
 
-    @Override public void onSample(TiltSensor.Sample sample) {
-        Action action = accept(sample, rotation.degrees());
-        if (action != null) navigator.navigate(action);
-    }
-
-    @Override public void onDiscontinuity() {
-        reset();
-    }
 }

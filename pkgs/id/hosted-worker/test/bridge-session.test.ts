@@ -830,3 +830,39 @@ test("the server never lists its sync set to answer range flights", async () => 
   // not even to build the index.
   assert.equal(loads, 0, `expected no sync-set load across ${flights} range flights, got ${loads}`);
 });
+
+test("a pushed batch's ack names only its own authors' conflicts", async () => {
+  const bound = await importIdKey(new Uint8Array(32).fill(51));
+  const alice = await importIdKey(new Uint8Array(32).fill(71));
+  const bob = await importIdKey(new Uint8Array(32).fill(72));
+  const clientStore = makeStore();
+  const serverStore = makeStore();
+  // The server already holds a fork proof for Alice.
+  const [e0] = await chainOf(alice, 1);
+  const forkOf = (body: string) =>
+    signEvent(alice, { seq: 1, backlink: e0.idBytes, kind: "message", body: new TextEncoder().encode(body) });
+  serverStore.ingestBatch([e0, await forkOf("a"), await forkOf("b")], NOW);
+  assert.equal(serverStore.conflictReports().length, 1);
+  // The client pushes Bob's chain only.
+  await chainOf(bob, 2, clientStore);
+  const [clientEnd, serverEnd] = transportPair();
+  serve(serverStore, bound, serverEnd);
+  const acks: { conflicts: { author: string }[] }[] = [];
+  const relay: FrameTransport = {
+    send: (d) => clientEnd.send(d),
+    onMessage: (cb) =>
+      clientEnd.onMessage((d) => {
+        if (d[0] === TAG.ack) acks.push(JSON.parse(new TextDecoder().decode(d.subarray(1))));
+        return cb(d);
+      }),
+    onClose: (cb) => clientEnd.onClose(cb),
+    close: () => clientEnd.close(),
+  };
+  await new BridgeClient(relay, { store: clientStore, key: bound, bindingId: BINDING, now: () => NOW }).sync();
+  assert.equal(serverStore.chainOf(bob.publicHex).next_seq, 2);
+  assert.ok(acks.length >= 1);
+  assert.deepEqual(
+    acks.map((a) => a.conflicts.map((c) => c.author)),
+    acks.map(() => []),
+  );
+});

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys the developing-today-backup Worker via the wrangler versions
+# Deploys the developing-today-backup Worker via the cf versions
 # flow (see deploy.mjs). Pass --dry-run to validate without uploading,
 # or --deploy-version <id> to create a deployment at an existing
 # version (the rollback path).

@@ -1,1 +1,1 @@
-package [Consumer, ContainConsumer, AnimationDurationConsumer] { scene: "../package.roc" }
+package [Consumer, ContainConsumer, AnimationDurationConsumer, CameraEase0110z, SceneClock2009z, ViewportParity0400z] { scene: "../package.roc" }

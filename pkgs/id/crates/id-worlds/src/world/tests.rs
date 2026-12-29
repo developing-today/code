@@ -17219,28 +17219,39 @@ mod schedule_tests {
         assert_eq!(seen_a.lock().unwrap().len(), 1);
     }
 
-    /// Oracle (PR #10840 CodeRabbit regression): a world can send
-    /// a portal message to itself - its own grant book is both
-    /// halves of the mutual check, and the delivery is processed
-    /// because the send does not hold the actor loop while waiting.
+    /// Oracle: a portal message to oneself is refused even with a
+    /// self-grant in the book. The id-caps kernel refuses
+    /// self-portals outright (security commit 4b78d3e116, "refuse
+    /// self/blank portals"), so the mutual check never treats the
+    /// sender's own book as both halves; the refusal is audited as
+    /// sender-not-granted and nothing is delivered. This replaces
+    /// the PR #10840-era `portal_self_send_delivers` oracle, which
+    /// predated that kernel rule and failed on main (code#30394).
     #[tokio::test]
-    async fn portal_self_send_delivers() {
+    async fn portal_self_send_refused() {
         let (a, _b, seen_a, _seen_b) = portal_pair().await;
         a.admin_set_portal_grant("world-a".to_owned(), true)
             .await
             .unwrap();
-        tokio::time::timeout(
+        let error = tokio::time::timeout(
             std::time::Duration::from_secs(15),
             a.send_portal_message("world-a".to_owned(), "note to self".to_owned()),
         )
         .await
         .expect("self portal send must not deadlock")
-        .unwrap();
-        let seen = seen_a.lock().unwrap().clone();
-        assert_eq!(seen.len(), 1);
-        let event: serde_json::Value = serde_json::from_str(&seen[0]).unwrap();
-        assert_eq!(event["from"], "world-a");
-        assert_eq!(event["message"], "note to self");
+        .unwrap_err();
+        assert_eq!(
+            error,
+            PortalSendError::Refused(id_caps::portal::PortalRefusal::SenderNotGranted {
+                peer: "world-a".to_owned()
+            })
+        );
+        assert!(seen_a.lock().unwrap().is_empty());
+        let sends = portal_audit(&a, "portal.send");
+        assert_eq!(sends.len(), 1);
+        assert_eq!(sends[0].outcome, "refused");
+        assert_eq!(sends[0].parameters["refusal"], "portal.sender_not_granted");
+        assert_eq!(portal_audit(&a, "portal.deliver"), [] as [AuditRecord; 0]);
     }
 
     /// Oracle (PR #10840 CodeRabbit regression): a peer whose

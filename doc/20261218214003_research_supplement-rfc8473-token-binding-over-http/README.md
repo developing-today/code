@@ -29,3 +29,4 @@ In federated SSO / OAuth redirect flows, a Relying Party (RP) redirects a browse
   2. Verify a server receiving a bound cookie/token whose embedded Token Binding ID does not match the verified `provided_token_binding` ID in `Sec-Token-Binding` rejects the request as a token-replay attempt.
   3. Verify clients generate distinct Provided Token Binding IDs for `app.example.com` vs. `app.example.org` (different eTLD+1) and reuse the same ID for `a.example.com` and `b.example.com`.
   4. Verify a `302` redirect carrying `Include-Referred-Token-Binding-ID: true` causes the client to attach a `referred_token_binding` for the redirecting origin on the redirected request only.
+- **Primary Source**: A. Popov, M. Nystroem, D. Balfanz, A. Langley, and J. Hodges, _Token Binding over HTTP_, RFC 8473 (October 2018; companion to RFC 8471 and RFC 8472) -- https://www.rfc-editor.org/rfc/rfc8473

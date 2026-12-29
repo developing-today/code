@@ -2,7 +2,7 @@
 
 Render structured content to a PDF 1.4 document in memory. File writing and download belong to the caller.
 
-- `Pdf`: compose documents (`doc`, `doc_with_size`, `letter`, `a4`, `default_margin`) from blocks (`heading`, `paragraph`, `bullet_list`, `numbered_list`, `table`, `rule`, `spacer`, `page_break`), then render (`render_str`, `render_bytes`, `render_with_budget`, `render_with_page_limit`) or inspect budgets (`source_usage`, `page_count_with_budget`). The consumer checks page count and independently compares the cross-reference table with actual byte positions.
+- [Pdf](Pdf.roc): compose documents (`doc`, `doc_with_size`, `letter`, `a4`, `default_margin`) from blocks (`heading`, `paragraph`, `bullet_list`, `numbered_list`, `table`, `rule`, `spacer`, `page_break`), then render (`render_str`, `render_bytes`, `render_with_budget`, `render_with_page_limit`) or inspect budgets (`source_usage`, `page_count_with_budget`). The consumer checks page count and independently compares the cross-reference table with actual byte positions.
 
 The [manifest](package.roc) declares no package dependencies; this code performs no host effects.
 
@@ -111,10 +111,42 @@ ranges `2–3` and `5–5` produce `[1, 2, 4]`. It rejects overlaps,
 reversed or zero-based ranges, and selections over 64 pages. Ranges
 outside the source report the source page count.
 
-## Exported page-selection and limit types
+## Exported document, budget, page-selection, and limit types
+
+- `PageSize : { width : U32, height : U32 }` — page dimensions in PDF points (`Pdf.letter` = `612 x 792`, `Pdf.a4` = `595 x 842`).
+- `Block := [Heading(U8, Str), Paragraph(Str), BulletList(List(Str)), NumberedList(List(Str)), Table({ headers : List(Str), rows : List(List(Str)) }), Rule, Spacer(U32), PageBreak]` — structured content blocks constructed via `Pdf.heading`, `Pdf.paragraph`, `Pdf.bullet_list`, `Pdf.numbered_list`, `Pdf.table`, `Pdf.rule`, `Pdf.spacer`, and `Pdf.page_break`.
+- `Document : { title : Str, page_size : PageSize, margin : U32, blocks : List(Block) }` — document value constructed via `Pdf.doc` or `Pdf.doc_with_size`.
+- `Budget : { nodes : U64, source_bytes : U64 }` and `BudgetError : [NodeBudgetExceeded, TextBudgetExceeded]` — source-admission limit and error types used by `Pdf.source_usage`, `Pdf.page_count_with_budget`, `Pdf.render_with_budget`, and bounded page-selection renderers.
 
 - `Pdf.PageRange := { first : U64, last : U64 }` — one-based inclusive page range passed to `Pdf.indices_from_ranges`.
 - `Pdf.RenderLimitFailure := [SourceBudgetExceeded(BudgetError), PageLimitExceeded(U64)]` — error type returned by `Pdf.render_with_page_limit`.
 - `Pdf.PageWindowFailure := [SourceBudgetExceeded(BudgetError), InvalidWindow, Outside(U64)]` — error type returned by `Pdf.render_page_window`.
 - `Pdf.PageRangesFailure := [InvalidRange, TooManyPages, Outside(U64)]` — error type returned by `Pdf.indices_from_ranges`.
 - `Pdf.PageSelectionFailure := [SourceBudgetExceeded(BudgetError), InvalidSelection, Outside(U64)]` — error type returned by `Pdf.render_pages`.
+
+## Low-level encoding and cross-reference helpers
+
+- `Pdf.pad_10_digits : U64 -> Str` — zero-pads a non-negative integer to 10 ASCII digits for PDF cross-reference (`xref`) table entries.
+- `Pdf.pdf_escape : Str -> Str` — escapes a string for PDF literal text `(...)`, keeping printable ASCII (`0x20..0x7E`) verbatim, escaping `\`, `(`, and `)`, normalizing tabs to spaces, stripping control bytes, emitting supported WinAnsi glyphs as three-digit octal escapes, and mapping unsupported non-ASCII UTF-8 to `?`.
+- `Pdf.normalized_glyph_count : List(U8) -> U64` — counts glyphs after normalization to ASCII and recognized two- or three-byte WinAnsi sequences.
+- `Pdf.extended_winansi : List(U8), U64 -> Try({ code : U8, width : U64 }, [Unsupported])` — looks up a supported multi-byte UTF-8 sequence starting at the given byte index against PDF Reference 1.7 Appendix D WinAnsi (Windows code page 1252).
+
+## Testing
+
+Run the package inline tests and consumer test suite from the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-pdf/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pdf/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pdf/tests/package.roc
+```
+
+- [tests/package.roc](tests/package.roc) imports this package via the `pdf` alias (`package [Consumer] { pdf: "../package.roc" }`).
+- [tests/Consumer.roc](tests/Consumer.roc) exercises the `Pdf` API with 31 `expect` assertions, alongside 11 inline `expect` assertions in [Pdf.roc](Pdf.roc) (42 total).
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

@@ -321,7 +321,7 @@ it is — a valid world capability, minted by the host's admin with
 | `walk`          |                                | The #9106 walking skeleton, driven by hand                     |
 | `host`          |                                | Host mode: run a data root of worlds and operate it            |
 | `mcp`           |                                | Serve ID's general MCP gateway over stdio                      |
-| `group`         |                                | Groups: create, policy, add, remove, roles, join               |
+| `group`         |                                | Groups: create, policy, add, remove, roles, list               |
 | `delegate`      |                                | Grant a delegate a scope in a group                            |
 | `revoke`        |                                | Revoke a delegation by its grant event ID                      |
 | `doc`           |                                | Publish documents; list events/frontier/history                |
@@ -332,8 +332,10 @@ it is — a valid world capability, minted by the host's admin with
 | `instance`      |                                | Manage persistent game/utility instances and replays           |
 | `graph`         |                                | Evaluate app plans, query and share portable graph collections |
 | `nav`           |                                | Navigate the typed object graph (links, threads, paths)        |
+| `nav-export`    |                                | Export the note graph as a stamped nav snapshot envelope       |
 | `talk`          |                                | Talk pages: post on and list an object's discussion            |
 | `hosted`        |                                | Push to and pull from a hosted instance over the bridge        |
+| `atlas`         |                                | Search Atlas, the hosted cross-database search surface         |
 | `writer-sets`   |                                | Writer sets in the event store (show, expand, discover)        |
 
 ### Tag Subcommands
@@ -504,6 +506,7 @@ crates/                       # Workspace crates in pkgs/id/Cargo.toml
 ├── id-android-remote/        # Android Iroh remote-drive bridge (non-default)
 ├── id-bevy-bridge/           # Bevy world projection bridge (non-default)
 ├── id-wire/                  # Zero-dependency no_std + alloc WireProfile::Thin postcard-v1 codec (non-default)
+├── id-store-postgres/        # Opt-in V4 Postgres record-store capability profile (non-default)
 └── id-bevy-presenter/        # Bevy 2D presenter-client reference app (non-default)
 
 firmware/                     # ESP32 firmware skeleton (non-default member)
@@ -587,3 +590,15 @@ ID, in the shape of the fleet package's DOC-01 (#10728):
 ## License
 
 MIT OR Apache-2.0
+
+## Scheduled CI Verification
+
+Recurring CI checks for `pkgs/id` run on UTC cron schedules (plus
+`workflow_dispatch`) and are catalogued in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
+
+- [`.github/workflows/id-check.yml`](../../.github/workflows/id-check.yml) (`id`): daily `41 8 * * *` (08:41 UTC).
+- [`.github/workflows/id-install-oracle.yml`](../../.github/workflows/id-install-oracle.yml) (`id install oracle`): daily `41 8 * * *` (08:41 UTC).
+- [`.github/workflows/id-launchpad-android-tests.yml`](../../.github/workflows/id-launchpad-android-tests.yml) (`id launchpad android tests`): daily `29 7 * * *` (07:29 UTC).
+- [`.github/workflows/id-browser-tests.yml`](../../.github/workflows/id-browser-tests.yml) and [`.github/workflows/id-e2e-nightly.yml`](../../.github/workflows/id-e2e-nightly.yml) (`id e2e nightly`): daily `23 7 * * *` (07:23 UTC).
+- [`.github/workflows/id-bench.yml`](../../.github/workflows/id-bench.yml) (`id bench`), [`.github/workflows/id-docs.yml`](../../.github/workflows/id-docs.yml) (`id docs`), [`.github/workflows/id-hosted-worker-tests.yml`](../../.github/workflows/id-hosted-worker-tests.yml) (`id hosted-worker tests`), [`.github/workflows/id-mail-worker-tests.yml`](../../.github/workflows/id-mail-worker-tests.yml) (`id-mail worker tests`), and [`.github/workflows/id-roc-game.yml`](../../.github/workflows/id-roc-game.yml) (`id roc game`): daily `17 7 * * *` (07:17 UTC).
+- [`.github/workflows/id-pg-postgrest-contract.yml`](../../.github/workflows/id-pg-postgrest-contract.yml) (`id-pg PostgREST contract`): daily `19 6 * * *` (06:19 UTC).

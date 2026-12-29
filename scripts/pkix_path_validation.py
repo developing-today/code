@@ -66,15 +66,12 @@ def validate_path(chain, recognised_oids=RECOGNISED_OIDS):
             oid = str(ext.get("oid"))
             if ext.get("critical") and oid not in recognised_oids:
                 errors.append(
-                    f"{subject}: unknown critical extension {oid} "
-                    "must be rejected"
+                    f"{subject}: unknown critical extension {oid} must be rejected"
                 )
         basic = cert.get("basic_constraints")
         if basic is not None:
             if basic.get("path_len") is not None and not basic.get("ca"):
-                errors.append(
-                    f"{subject}: pathLenConstraint present but cA is false"
-                )
+                errors.append(f"{subject}: pathLenConstraint present but cA is false")
             if (basic.get("path_len") or 0) < 0:
                 errors.append(f"{subject}: negative pathLenConstraint")
         if index + 1 < len(chain):
@@ -106,7 +103,8 @@ def validate_path(chain, recognised_oids=RECOGNISED_OIDS):
         path_len = basic.get("path_len")
         if path_len is not None:
             following_ca = sum(
-                1 for below in chain[1:index]
+                1
+                for below in chain[1:index]
                 if (below.get("basic_constraints") or {}).get("ca")
                 and below.get("subject") != below.get("issuer")
             )
@@ -118,7 +116,6 @@ def validate_path(chain, recognised_oids=RECOGNISED_OIDS):
     root = chain[-1]
     if root.get("subject") != root.get("issuer"):
         warnings.append(
-            f"{root.get('subject')}: path does not end in a self-issued "
-            "trust anchor"
+            f"{root.get('subject')}: path does not end in a self-issued trust anchor"
         )
     return errors, warnings

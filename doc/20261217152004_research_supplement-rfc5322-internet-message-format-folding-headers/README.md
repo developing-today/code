@@ -32,3 +32,4 @@ RFC 5322 defines the syntax of Internet electronic mail **message contents** (he
 - Reject bare `CR` or bare `LF` octets and enforce the 998-character line ceiling on emission (folding structured headers at `FWS` boundaries within 78 characters).
 - Always unfold (`CRLF WSP -> WSP`) before header parsing, signature canonicalization (e.g., DKIM relaxed header canonicalization), or address extraction.
 - Validate `From:` vs. `Sender:` cardinality rules and avoid treating arbitrary `\` outside quoted strings/comments as an escape character.
+  - P. Resnick, _Internet Message Format_, IETF Standards Track, RFC 5322 (October 2008; obsoletes RFC 2822): https://www.rfc-editor.org/info/rfc5322/

@@ -128,45 +128,54 @@ mod tests {
 
     #[test]
     fn validate_row_rejects_negative_type_tamper_and_window_inversion() {
-        assert!(validate_lease_recovery_row(&json!({
-            "queue": "",
-            "lease_recovered_24h": 1,
-            "lease_recovered_7d": 1,
-            "lease_recovered_previous_7d": 0
-        }))
-        .is_err());
+        assert!(
+            validate_lease_recovery_row(&json!({
+                "queue": "",
+                "lease_recovered_24h": 1,
+                "lease_recovered_7d": 1,
+                "lease_recovered_previous_7d": 0
+            }))
+            .is_err()
+        );
 
-        assert!(validate_lease_recovery_row(&json!({
-            "queue": "default",
-            "lease_recovered_24h": -1,
-            "lease_recovered_7d": 2,
-            "lease_recovered_previous_7d": 0
-        }))
-        .is_err());
+        assert!(
+            validate_lease_recovery_row(&json!({
+                "queue": "default",
+                "lease_recovered_24h": -1,
+                "lease_recovered_7d": 2,
+                "lease_recovered_previous_7d": 0
+            }))
+            .is_err()
+        );
 
-        assert!(validate_lease_recovery_row(&json!({
-            "queue": "default",
-            "lease_recovered_24h": "3",
-            "lease_recovered_7d": 3,
-            "lease_recovered_previous_7d": 0
-        }))
-        .is_err());
+        assert!(
+            validate_lease_recovery_row(&json!({
+                "queue": "default",
+                "lease_recovered_24h": "3",
+                "lease_recovered_7d": 3,
+                "lease_recovered_previous_7d": 0
+            }))
+            .is_err()
+        );
 
-        assert!(validate_lease_recovery_row(&json!({
-            "queue": "default",
-            "lease_recovered_24h": 5,
-            "lease_recovered_7d": 2,
-            "lease_recovered_previous_7d": 0
-        }))
-        .is_err());
+        assert!(
+            validate_lease_recovery_row(&json!({
+                "queue": "default",
+                "lease_recovered_24h": 5,
+                "lease_recovered_7d": 2,
+                "lease_recovered_previous_7d": 0
+            }))
+            .is_err()
+        );
 
-        let (q, counts) = validate_lease_recovery_row(&json!({
+        let row = json!({
             "queue": "default",
             "lease_recovered_24h": 2,
             "lease_recovered_7d": 5,
             "lease_recovered_previous_7d": null
-        }))
-        .expect("valid row with null previous window should normalize to 0");
+        });
+        let (q, counts) = validate_lease_recovery_row(&row)
+            .expect("valid row with null previous window should normalize to 0");
         assert_eq!(q, "default");
         assert_eq!(
             counts,

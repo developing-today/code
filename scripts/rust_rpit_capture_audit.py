@@ -17,6 +17,7 @@ bounds cannot land silently.
 
 Usage: python3 scripts/rust_rpit_capture_audit.py [root]
 """
+
 import re
 import sys
 from pathlib import Path
@@ -58,7 +59,7 @@ def analyze_signature(signature):
             elif signature[idx] == ")":
                 depth -= 1
             idx += 1
-        params = signature[start:idx - 1]
+        params = signature[start : idx - 1]
     declared = declared_lifetimes(generics, params)
     use_match = USE_BOUND.search(signature)
     used = None
@@ -70,8 +71,8 @@ def analyze_signature(signature):
         undeclared = sorted(used - declared - {"'static"})
         if undeclared:
             errors.append(
-                "use<...> names undeclared lifetime(s): "
-                + ", ".join(undeclared))
+                "use<...> names undeclared lifetime(s): " + ", ".join(undeclared)
+            )
     return {
         "name": match.group(1) if match else "?",
         "declared": sorted(declared),
@@ -88,7 +89,7 @@ def signatures_in(source):
     text = re.sub(r"//[^\n]*", "", source)
     text = re.sub(r'"(?:\\.|[^"\\])*"', '""', text)
     for match in re.finditer(r"\bfn\s+[a-z_][a-z0-9_]*", text):
-        tail = text[match.start():match.start() + 2000]
+        tail = text[match.start() : match.start() + 2000]
         end = len(tail)
         for stop in ("{", ";"):
             pos = tail.find(stop)
@@ -107,8 +108,7 @@ def audit_rust_source(path, source):
             continue
         findings.append((str(path), result))
         for error in result["errors"]:
-            errors.append("%s: fn %s: %s (#26583)"
-                          % (path, result["name"], error))
+            errors.append("%s: fn %s: %s (#26583)" % (path, result["name"], error))
     return findings, errors
 
 
@@ -122,7 +122,8 @@ def audit_tree(root):
             continue
         files += 1
         found, errs = audit_rust_source(
-            path, path.read_text(encoding="utf-8", errors="replace"))
+            path, path.read_text(encoding="utf-8", errors="replace")
+        )
         findings.extend(found)
         errors.extend(errs)
     return files, findings, errors
@@ -132,15 +133,18 @@ def main(argv):
     root = argv[1] if len(argv) > 1 else "."
     files, findings, errors = audit_tree(root)
     precise = sum(1 for _, r in findings if r["precise"])
-    candidates = [(p, r) for p, r in findings
-                  if r["overcapture_candidate"]]
-    print("rpit-audit: %d .rs files, %d RPIT signatures, "
-          "%d with use<...>, %d multi-lifetime without use<...> "
-          "(overcapture candidates, recorded not failed)"
-          % (files, len(findings), precise, len(candidates)))
+    candidates = [(p, r) for p, r in findings if r["overcapture_candidate"]]
+    print(
+        "rpit-audit: %d .rs files, %d RPIT signatures, "
+        "%d with use<...>, %d multi-lifetime without use<...> "
+        "(overcapture candidates, recorded not failed)"
+        % (files, len(findings), precise, len(candidates))
+    )
     for path, result in candidates[:20]:
-        print("  candidate %s fn %s captures %s"
-              % (path, result["name"], ",".join(result["declared"])))
+        print(
+            "  candidate %s fn %s captures %s"
+            % (path, result["name"], ",".join(result["declared"]))
+        )
     for error in errors:
         print("ERROR " + error)
     return 1 if errors else 0

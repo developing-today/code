@@ -90,7 +90,7 @@ impl RecordsBudget {
         anyhow::ensure!(
             next_count <= crate::world::MAX_RECORDS,
             "records query contains more than {} records; the limit is {}",
-            crate::world::MAX_RECORDS,
+            next_count,
             crate::world::MAX_RECORDS
         );
 
@@ -109,27 +109,118 @@ impl RecordsBudget {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use std::collections::BTreeSet;
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn valid_key() -> impl Strategy<Value = String> {
+        "[a-z0-9_./-]{1,32}"
+    }
+
+    proptest! {
+        #[test]
+        fn strictly_ascending_valid_keys_advance_budget(
+            keys in prop::collection::btree_set(valid_key(), 1..=24),
+        ) {
+            let mut budget = RecordsBudget::default();
+            for (idx, key) in keys.iter().enumerate() {
+                let value = serde_json::json!({ "idx": idx });
+                prop_assert!(budget.validate_record(key, &value).is_ok());
+            }
+            prop_assert_eq!(budget.record_count, keys.len());
+            prop_assert_eq!(
+                budget.last_key.as_deref(),
+                keys.iter().next_back().map(String::as_str)
+            );
+        }
+
+        #[test]
+        fn non_ascending_key_rejected_without_mutating_state(
+            first in valid_key(),
+            second in valid_key(),
+        ) {
+            let (hi, lo) = if first >= second {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            let mut budget = RecordsBudget::default();
+            prop_assert!(budget.validate_record(&hi, &serde_json::Value::Null).is_ok());
+            prop_assert!(budget.validate_record(&lo, &serde_json::Value::Null).is_err());
+            prop_assert_eq!(budget.record_count, 1);
+            prop_assert_eq!(budget.last_key.as_deref(), Some(hi.as_str()));
+        }
+
+        #[test]
+        fn control_char_keys_rejected_atomically(
+            prefix in "[a-z0-9]{0,8}",
+            ctrl in prop_oneof![(0u8..0x20u8), Just(0x7fu8)],
+            suffix in "[a-z0-9]{0,8}",
+        ) {
+            let bad_key = format!("{prefix}{}{suffix}", ctrl as char);
+            let mut budget = RecordsBudget::default();
+            prop_assert!(budget.validate_record(&bad_key, &serde_json::Value::Null).is_err());
+            prop_assert_eq!(budget.record_count, 0);
+            prop_assert!(budget.last_key.is_none());
+        }
+
+        #[test]
+        fn key_length_and_value_size_bounds_enforced_atomically(
+            extra in 1usize..=64usize,
+        ) {
+            let mut budget = RecordsBudget::default();
+            prop_assert!(budget.validate_record("", &serde_json::Value::Null).is_err());
+            let long_key = "k".repeat(crate::world::MAX_RECORD_KEY_BYTES.saturating_add(extra));
+            prop_assert!(budget.validate_record(&long_key, &serde_json::Value::Null).is_err());
+            let oversized_val = serde_json::Value::String(
+                "v".repeat(crate::world::MAX_RECORD_VALUE_BYTES.saturating_add(extra)),
+            );
+            prop_assert!(budget.validate_record("ok", &oversized_val).is_err());
+            prop_assert_eq!(budget.record_count, 0);
+            prop_assert!(budget.last_key.is_none());
+        }
+
+        #[test]
+        fn max_records_limit_rejected_atomically(
+            suffix in "[b-z]{1,8}",
+        ) {
+            let mut budget = RecordsBudget {
+                record_count: crate::world::MAX_RECORDS,
+                last_key: Some("a".to_owned()),
+            };
+            prop_assert!(budget.validate_record(&suffix, &serde_json::Value::Null).is_err());
+            prop_assert_eq!(budget.record_count, crate::world::MAX_RECORDS);
+            prop_assert_eq!(budget.last_key.as_deref(), Some("a"));
+        }
+    }
+}
+
 mod tests {
     use serde_json::json;
 
     use super::*;
 
     #[test]
-    fn zero_alloc_measure_matches_to_vec_length() {
+    fn zero_alloc_measure_matches_to_vec_length() -> Result<()> {
         let sample = json!({"k": [1, 2, 3], "nested": {"ok": true, "msg": "hello"}});
-        let expected = serde_json::to_vec(&sample).unwrap().len();
-        let measured = measure_json_bytes(&sample).unwrap();
+        let expected = serde_json::to_vec(&sample)?.len();
+        let measured = measure_json_bytes(&sample)?;
         assert_eq!(measured, expected);
+        Ok(())
     }
 
     #[test]
-    fn rejects_out_of_order_without_mutating_record_count() {
+    fn rejects_out_of_order_without_mutating_record_count() -> Result<()> {
         let mut budget = RecordsBudget::default();
         assert_eq!(budget.record_count(), 0);
         assert_eq!(budget.remaining(), crate::world::MAX_RECORDS);
         assert_eq!(budget.last_key(), None);
 
-        budget.validate_record("b", &json!(1)).unwrap();
+        budget.validate_record("b", &json!(1))?;
         assert_eq!(budget.record_count(), 1);
         assert_eq!(budget.last_key(), Some("b"));
 
@@ -143,10 +234,11 @@ mod tests {
         assert_eq!(budget.record_count(), 1);
 
         // Strictly greater key succeeds.
-        budget.validate_record("c", &json!(4)).unwrap();
+        budget.validate_record("c", &json!(4))?;
         assert_eq!(budget.record_count(), 2);
         assert_eq!(budget.remaining(), crate::world::MAX_RECORDS - 2);
         assert_eq!(budget.last_key(), Some("c"));
+        Ok(())
     }
 
     #[test]

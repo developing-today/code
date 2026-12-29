@@ -342,11 +342,13 @@ pub fn parse_d1_uri(uri: &str) -> Value {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct QrD1ParseRequest {
     uri: String,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct QrEncodeRequest {
     text: Option<String>,
     uri: Option<String>,
@@ -357,6 +359,7 @@ struct QrEncodeRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct QrDecodeRequest {
     matrix: Option<Vec<Vec<Value>>>,
     svg: Option<String>,
@@ -367,6 +370,7 @@ struct QrDecodeRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct QrD1ResolveRequest {
     uri: Option<String>,
     #[serde(default)]
@@ -630,6 +634,7 @@ async fn api_qr_d1_resolve(Json(req): Json<QrD1ResolveRequest>) -> impl IntoResp
 // =============================================================================
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MarkupNodeInput {
     tag: String,
     name: Option<String>,
@@ -638,12 +643,14 @@ struct MarkupNodeInput {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ContrastAssertion {
     #[serde(rename = "requestedRatio")]
     requested_ratio: f64,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ValidateMarkupRequest {
     #[serde(rename = "rawCss", default)]
     raw_css: String,
@@ -741,6 +748,7 @@ async fn api_html_viewer_validate(Json(req): Json<ValidateMarkupRequest>) -> imp
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct GopherParseRequest {
     #[serde(rename = "rawMenu", default)]
     raw_menu: String,
@@ -807,6 +815,7 @@ async fn api_gopher_viewer_parse(Json(req): Json<GopherParseRequest>) -> impl In
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct GeminiCheckRequest {
     action: String,
     host: Option<String>,
@@ -888,6 +897,7 @@ async fn api_gemini_viewer_check(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TelnetConnectRequest {
     host: Option<String>,
     #[serde(rename = "overlayTunnel", default)]
@@ -943,6 +953,7 @@ async fn api_telnet_viewer_connect(Json(req): Json<TelnetConnectRequest>) -> imp
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SshConnectRequest {
     #[serde(rename = "presentedFingerprint")]
     presented_fingerprint: Option<String>,
@@ -1100,6 +1111,7 @@ async fn api_transport_adapters(State(state): State<AppState>) -> impl IntoRespo
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TransportSignRequest {
     payload: Option<Value>,
 }
@@ -1122,6 +1134,7 @@ async fn api_transport_sign(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TransportDispatchRequest {
     send_adapter: String,
     recv_adapter: Option<String>,
@@ -1369,4 +1382,43 @@ pub(super) fn router() -> Router<AppState> {
         .route("/api/transport/adapters", get(api_transport_adapters))
         .route("/api/transport/sign", post(api_transport_sign))
         .route("/api/transport/dispatch", post(api_transport_dispatch))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn protocol_request_payloads_reject_unknown_fields() {
+        assert!(
+            serde_json::from_str::<SshConnectRequest>(
+                r#"{"presentedFingerprint":"fp","requestRawPty":false,"rawPtyCapabilityGranted":false,"bypass":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<TransportSignRequest>(r#"{"payload":{},"extra":true}"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<TransportDispatchRequest>(
+                r#"{"send_adapter":"http","escalate_cap":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<GeminiCheckRequest>(
+                r#"{"host":"example.com","actualFingerprint":"aa","extra":1}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<TelnetConnectRequest>(r#"{"host":"127.0.0.1","extra":true}"#)
+                .is_err()
+        );
+        assert!(
+            serde_json::from_str::<ValidateMarkupRequest>(r#"{"rawCss":"","extra":true}"#).is_err()
+        );
+        assert!(serde_json::from_str::<QrD1ParseRequest>(r#"{"uri":"d1://x","extra":1}"#).is_err());
+    }
 }

@@ -85,6 +85,49 @@ impl ClientDiscoveryConfig {
             .iter()
             .any(|key| key == registry_key)
     }
+
+    /// Whether this client follows no registries (invite links only).
+    #[must_use]
+    pub fn is_invite_only(&self) -> bool {
+        self.subscribed_registries.is_empty()
+    }
+
+    /// Number of registries this client currently follows.
+    #[must_use]
+    pub fn subscription_count(&self) -> usize {
+        self.subscribed_registries.len()
+    }
+
+    /// Whether this client permits direct (hole-punched) peer connections.
+    #[must_use]
+    pub const fn allows_direct_connections(&self) -> bool {
+        direct_connections_allowed(self.relay_required)
+    }
+
+    /// Return a copy of this configuration with `relay_required` set to `required`.
+    #[must_use]
+    pub fn with_relay_required(mut self, required: bool) -> Self {
+        self.relay_required = required;
+        self
+    }
+
+    /// Return a copy of this configuration with `facts_required` set to `required`.
+    #[must_use]
+    pub fn with_facts_required(mut self, required: bool) -> Self {
+        self.facts_required = required;
+        self
+    }
+
+    /// The honest UI disclosure when relay-required mode is active, or `None`
+    /// when direct connections are allowed.
+    #[must_use]
+    pub const fn relay_disclosure(&self) -> Option<&'static str> {
+        if self.relay_required {
+            Some(RELAY_REQUIRED_DISCLOSURE)
+        } else {
+            None
+        }
+    }
 }
 
 /// Whether the world at `visibility` is published to pkarr for direct
@@ -168,6 +211,24 @@ mod tests {
         assert!(direct_connections_allowed(false));
         assert!(!direct_connections_allowed(true));
         assert!(RELAY_REQUIRED_DISCLOSURE.contains("expose your IP"));
+    }
+
+    #[test]
+    fn builders_and_query_helpers_reflect_policy_state() {
+        let self_host = ClientDiscoveryConfig::fresh_self_host();
+        assert!(self_host.is_invite_only());
+        assert_eq!(self_host.subscription_count(), 0);
+        assert!(self_host.allows_direct_connections());
+        assert_eq!(self_host.relay_disclosure(), None);
+
+        let strict = ClientDiscoveryConfig::hosted_with_curated([3_u8; 32])
+            .with_relay_required(true)
+            .with_facts_required(true);
+        assert!(!strict.is_invite_only());
+        assert_eq!(strict.subscription_count(), 1);
+        assert!(!strict.allows_direct_connections());
+        assert!(strict.facts_required);
+        assert_eq!(strict.relay_disclosure(), Some(RELAY_REQUIRED_DISCLOSURE));
     }
 
     use proptest::prelude::*;

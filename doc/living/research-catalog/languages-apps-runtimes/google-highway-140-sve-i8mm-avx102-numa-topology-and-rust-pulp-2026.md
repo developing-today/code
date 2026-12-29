@@ -18,12 +18,12 @@
 
 ## 2. Key `1.4.0` Additions & Ecosystem Reach
 
-| Area | Highway `1.4.0` Capability | Practical Impact |
-| --- | --- | --- |
-| **ARM & x86 ISA Coverage** | Re-enabled **SVE**, added **`i8mm`** for SVE/`NEON_BF16`, **`AVX10.2`** float→int, `dpbf16` `WidenMulPairwiseAdd`, `SumOfMulQuadAccumulate`, `MulByPow2` ([google/highway Releases](https://github.com/google/highway/releases)) | Covers modern AI/quantization (`i8mm`, `bf16`) and next-gen Intel/AMD/ARM server ISAs from one source |
-| **RISC-V (`RVV`)** | Runtime-dispatch groundwork, tuple support, superoptimizer-tuned ops, offline-CPU topology handling ([google/highway Releases](https://github.com/google/highway/releases)) | Future-proofs vector length-agnostic kernels for RISC-V SBCs and servers |
-| **Runtime Infrastructure** | `contrib/topology` NUMA node detection (Linux/Windows/Apple), `ThreadPool` autotuning avoiding `WakeAll`, `VQSort` SIMD sorting, profiler with 1.36× lower overhead ([google/highway Releases](https://github.com/google/highway/releases)) | Eliminates bespoke thread-pinning and NUMA-discovery glue in C++ compute libraries |
-| **Language Ecosystem** | Bundled into a new **CRAN** R package on **December 12, 2026** covering POWER, s390x, RISC-V, LoongArch, and Wasm ([CRAN highway](https://highway.louisaslett.com/news/index.html)) | Demonstrates Highway's reach as an embeddable C++ SIMD substrate |
+| Area                       | Highway `1.4.0` Capability                                                                                                                                                                                                                  | Practical Impact                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **ARM & x86 ISA Coverage** | Re-enabled **SVE**, added **`i8mm`** for SVE/`NEON_BF16`, **`AVX10.2`** float→int, `dpbf16` `WidenMulPairwiseAdd`, `SumOfMulQuadAccumulate`, `MulByPow2` ([google/highway Releases](https://github.com/google/highway/releases))            | Covers modern AI/quantization (`i8mm`, `bf16`) and next-gen Intel/AMD/ARM server ISAs from one source |
+| **RISC-V (`RVV`)**         | Runtime-dispatch groundwork, tuple support, superoptimizer-tuned ops, offline-CPU topology handling ([google/highway Releases](https://github.com/google/highway/releases))                                                                 | Future-proofs vector length-agnostic kernels for RISC-V SBCs and servers                              |
+| **Runtime Infrastructure** | `contrib/topology` NUMA node detection (Linux/Windows/Apple), `ThreadPool` autotuning avoiding `WakeAll`, `VQSort` SIMD sorting, profiler with 1.36× lower overhead ([google/highway Releases](https://github.com/google/highway/releases)) | Eliminates bespoke thread-pinning and NUMA-discovery glue in C++ compute libraries                    |
+| **Language Ecosystem**     | Bundled into a new **CRAN** R package on **December 12, 2026** covering POWER, s390x, RISC-V, LoongArch, and Wasm ([CRAN highway](https://highway.louisaslett.com/news/index.html))                                                         | Demonstrates Highway's reach as an embeddable C++ SIMD substrate                                      |
 
 ## 3. Highway `1.4.0` vs. Pure-Rust `pulp` / `std::simd`
 

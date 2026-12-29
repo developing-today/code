@@ -66,38 +66,38 @@ Top-level shape:
 The union of fields across the shipped entries, with the code that
 consumes each:
 
-| Field                    | Type              | Consumed by / meaning                                                                                                                                                                                                                                                                                           |
-| ------------------------ | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                     | string            | Surface identity: the `--surface ID` pin, the session record's `surface`, and the sort tie-break                                                                                                                                                                                                                |
-| `kind`                   | string            | Adapter selector: `github-actions`, `blacksmith`, `codespace` or `laptop`. Any other value gets **no adapter** — the surface is invisible to the cascade and cannot be pinned either                                                                                                                            |
-| `status`                 | string            | Eligibility requires exactly `"active"` for `github-actions`/`blacksmith` surfaces. Shipped values: `active`, `standby` (`org-run`), `pending-scope` (`codespace-overflow`), `handoff-only` (`laptop`). The codespace and laptop adapters do not apply this check                                               |
-| `owner`                  | string            | The account whose cap, load and budget the surface draws on; load is aggregated per owner, not per surface                                                                                                                                                                                                      |
-| `repo`                   | string or null    | The _runner-host_ repo the workflow is dispatched in (not the target repo). `null` for `codespace-overflow` and `laptop`. Used for token minting, load counting, run correlation, and the session record's `runner_repo` / `portable_id`                                                                        |
-| `workflow`               | string or null    | The workflow file dispatched; `"fleet-command.yml"` for all Actions/Blacksmith surfaces, `null` for codespace/laptop                                                                                                                                                                                            |
-| `targets`                | string array      | Target-repo patterns: exact `owner/repo`, `owner/*`, or `*` (see matching rules below)                                                                                                                                                                                                                          |
-| `notes`                  | string            | Human documentation only; never read by code                                                                                                                                                                                                                                                                    |
-| `app_installation`       | integer or null   | GitHub App installation id for that host repo. Documentation/record only in the Rust code — nothing in the engine reads it; token minting goes through a separate helper                                                                                                                                        |
-| `dispatch_as`            | string, optional  | `"user"` dispatches with the signed-in user's token; absent or `"app"` uses an App installation token. Any other value fails eligibility                                                                                                                                                                        |
-| `dispatch_id_input`      | bool              | The workflow declares a `dispatch_id` input. When true, dispatch mints a fresh `fp_…` handle (separate from the session handle) and sends it as that input; the workflow puts it in the run title, enabling exact run correlation. When absent/false, correlation falls back to pre-dispatch snapshot exclusion |
-| `platform_input`         | bool              | The workflow declares a `platform` input. Gates macOS: a `platform=macos` job is ineligible on a surface where this is not `true`                                                                                                                                                                               |
-| `previous_run_id_input`  | bool              | The workflow accepts `previous_run_id` / `previous_run_repo` inputs (follow-up output download)                                                                                                                                                                                                                 |
-| `container_input`        | bool              | The workflow accepts `container_image`; a `--container` value is only sent when this is `true`                                                                                                                                                                                                                  |
-| `sticky_queue_threshold` | integer           | Follow-up stickiness threshold. Code default if absent: `2`, clamped to at least 1. All shipped surfaces: `2`                                                                                                                                                                                                   |
-| `selection_priority`     | integer           | Tier-1 sort key (third position). Code default if absent: `50`. Shipped: `10` everywhere except `org-run` at `20`. Lower sorts first                                                                                                                                                                            |
-| `public_targets_only`    | bool, optional    | Only `fleet-forks` (`true`). Eligibility does a live `GET /repos/{target}` and requires `"private": false`                                                                                                                                                                                                      |
-| `host_surface`           | string, optional  | Only `fleet-org-blacksmith` (`"fleet-org"`): records which github-actions surface hosts this Blacksmith variant. Documentation-level linkage; the Blacksmith adapter dispatches its own surface's repo/workflow directly                                                                                        |
-| `budget`                 | object, optional  | Blacksmith: `{free_minutes_monthly, paid_cap_minutes, rate_note}`. Codespace: `{core_hours_monthly, note}`                                                                                                                                                                                                      |
-| `max_live`               | integer, optional | Only `codespace-overflow` (`3`). **Advisory**: printed in the capacity summary only, never enforced                                                                                                                                                                                                             |
+| Field                    | Type              | Consumed by / meaning                                                                                                                                                                                                                                                                                                   |
+| ------------------------ | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                     | string            | Surface identity: the `--surface ID` pin, the session record's `surface`, and the sort tie-break                                                                                                                                                                                                                        |
+| `kind`                   | string            | Adapter selector: `github-actions`, `blacksmith`, `codespace` or `laptop`. Any other value gets **no adapter** — the surface is invisible to the cascade and cannot be pinned either                                                                                                                                    |
+| `status`                 | string            | Eligibility requires exactly `"active"` for `github-actions`/`blacksmith` surfaces. Shipped values: `active`, `standby` (`org-run`), `pending-scope` (`codespace-overflow`), `handoff-only` (`laptop`), `disabled` (`fleet-org-blacksmith` since 2026-12-28). The codespace and laptop adapters do not apply this check |
+| `owner`                  | string            | The account whose cap, load and budget the surface draws on; load is aggregated per owner, not per surface                                                                                                                                                                                                              |
+| `repo`                   | string or null    | The _runner-host_ repo the workflow is dispatched in (not the target repo). `null` for `codespace-overflow` and `laptop`. Used for token minting, load counting, run correlation, and the session record's `runner_repo` / `portable_id`                                                                                |
+| `workflow`               | string or null    | The workflow file dispatched; `"fleet-command.yml"` for all Actions/Blacksmith surfaces, `null` for codespace/laptop                                                                                                                                                                                                    |
+| `targets`                | string array      | Target-repo patterns: exact `owner/repo`, `owner/*`, or `*` (see matching rules below)                                                                                                                                                                                                                                  |
+| `notes`                  | string            | Human documentation only; never read by code                                                                                                                                                                                                                                                                            |
+| `app_installation`       | integer or null   | GitHub App installation id for that host repo. Documentation/record only in the Rust code — nothing in the engine reads it; token minting goes through a separate helper                                                                                                                                                |
+| `dispatch_as`            | string, optional  | `"user"` dispatches with the signed-in user's token; absent or `"app"` uses an App installation token. Any other value fails eligibility                                                                                                                                                                                |
+| `dispatch_id_input`      | bool              | The workflow declares a `dispatch_id` input. When true, dispatch mints a fresh `fp_…` handle (separate from the session handle) and sends it as that input; the workflow puts it in the run title, enabling exact run correlation. When absent/false, correlation falls back to pre-dispatch snapshot exclusion         |
+| `platform_input`         | bool              | The workflow declares a `platform` input. Gates macOS: a `platform=macos` job is ineligible on a surface where this is not `true`                                                                                                                                                                                       |
+| `previous_run_id_input`  | bool              | The workflow accepts `previous_run_id` / `previous_run_repo` inputs (follow-up output download)                                                                                                                                                                                                                         |
+| `container_input`        | bool              | The workflow accepts `container_image`; a `--container` value is only sent when this is `true`                                                                                                                                                                                                                          |
+| `sticky_queue_threshold` | integer           | Follow-up stickiness threshold. Code default if absent: `2`, clamped to at least 1. All shipped surfaces: `2`                                                                                                                                                                                                           |
+| `selection_priority`     | integer           | Tier-1 sort key (third position). Code default if absent: `50`. Shipped: `10` everywhere except `org-run` at `20`. Lower sorts first                                                                                                                                                                                    |
+| `public_targets_only`    | bool, optional    | Only `fleet-forks` (`true`). Eligibility does a live `GET /repos/{target}` and requires `"private": false`                                                                                                                                                                                                              |
+| `host_surface`           | string, optional  | Only `fleet-org-blacksmith` (`"fleet-org"`): records which github-actions surface hosts this Blacksmith variant. Documentation-level linkage; the Blacksmith adapter dispatches its own surface's repo/workflow directly                                                                                                |
+| `budget`                 | object, optional  | Blacksmith: `{free_minutes_monthly, paid_cap_minutes, rate_note}`. Codespace: `{core_hours_monthly, note}`                                                                                                                                                                                                              |
+| `max_live`               | integer, optional | Only `codespace-overflow` (`3`). **Advisory**: printed in the capacity summary only, never enforced                                                                                                                                                                                                                     |
 
 ### The seven shipped surfaces
 
 | `id`                   | `kind`         | `status`      | Owner / host repo                                     | `dispatch_as` | Notable                                                                                                                                                                                             |
 | ---------------------- | -------------- | ------------- | ----------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `fleet-personal`       | github-actions | active        | dezren39 / dezren39/fleet                             | (app)         | Its repo secrets include `GHCR_ORG_PAT` and `NIX_CACHE_*` (names only) for private checkouts, cross-run artifacts and Nix cache pushes                                                              |
-| `fleet-org`            | github-actions | active        | developing-today / developing-today/fleet             | user          | Canonical org runner; also the Blacksmith host                                                                                                                                                      |
+| `fleet-org`            | github-actions | active        | developing-today / developing-today/fleet             | user          | Canonical org runner; formerly also the Blacksmith host                                                                                                                                             |
 | `fleet-forks`          | github-actions | active        | developing-today-forks / developing-today-forks/fleet | user          | `public_targets_only: true` — private targets are rejected because this host has no `GHCR_ORG_PAT` secret                                                                                           |
 | `org-run`              | github-actions | standby       | developing-today / developing-today/code              | (app)         | `platform_input`, `previous_run_id_input`, `container_input` all false; priority 20. Because eligibility requires `"active"`, it can never be selected or pinned — retained for manual workflow use |
-| `fleet-org-blacksmith` | blacksmith     | active        | developing-today / developing-today/fleet             | user          | `host_surface: fleet-org`; budget below                                                                                                                                                             |
+| `fleet-org-blacksmith` | blacksmith     | disabled      | developing-today / developing-today/fleet             | user          | `host_surface: fleet-org`; **disabled 2026-12-28** (Blacksmith backed out) — never selectable; budget below is the historical record                                                                |
 | `codespace-overflow`   | codespace      | pending-scope | dezren39 / no repo                                    | —             | Budget 180 core-hours/month; `max_live: 3`; never creates codespaces                                                                                                                                |
 | `laptop`               | laptop         | handoff-only  | dezren39 / no repo                                    | —             | Targets `["*"]`; a placement record only — this adapter never runs shell commands on the laptop                                                                                                     |
 
@@ -138,16 +138,23 @@ job's repo.
 
 ### Budgets that are, and are not, enforced
 
-Blacksmith's registry budget is real: `free_minutes_monthly: 3000`,
-`paid_cap_minutes: 0`, with a `rate_note` recording that Blacksmith is
-orgs-only, free for 3,000 minutes a month, then paid per minute — and
-that `paid_cap_minutes` is the knob to raise. Eligibility computes
+Blacksmith's registry budget was real until 2026-12-28, when
+Blacksmith was disabled (backed out org-wide): the surface's status
+is `disabled`, the cascade's tier 2 is commented out, and the
+coordinator refuses Blacksmith claims, so the budget is no longer
+consulted for placement — it is kept as the historical record and
+for settle accounting of pre-disable claims. While it was enforced:
+`free_minutes_monthly: 3000`, `paid_cap_minutes: 0`, with a
+`rate_note` recording that Blacksmith is orgs-only, free for 3,000
+minutes a month, then paid per minute — and that `paid_cap_minutes`
+is the knob to raise. Eligibility computed
 `remaining = free + paid_cap + this job's --allow-paid-blacksmith −
 used`, where `used` is reconciled from the local store's ledger of
 Blacksmith dispatch durations for the current UTC month. The
-`--allow-paid-blacksmith MINUTES` value (a float, default `0.0`) is an
-eligibility allowance for this one decision only — not a per-run
-spending cap, not a workflow input, not persisted.
+`--allow-paid-blacksmith MINUTES` value (a float, default `0.0`) was
+an eligibility allowance for this one decision only — not a per-run
+spending cap, not a workflow input, not persisted; it is still
+parsed, but inert.
 
 By contrast, the codespace budget numbers (`core_hours_monthly: 180`,
 `max_live: 3`) appear only in a capacity _summary string_. Neither is
@@ -188,12 +195,14 @@ The engine's vocabulary, as researched from the module:
 
 - **The job**: `{repo, command, ref, runner, platform, container,
 surface_pin, preferred_surface, previous_run_id, previous_run_repo,
-push_nix_cache, actions_cache, actions_cache_restore_keys,
-allow_paid_blacksmith}` — exactly the fields a session record stores
+push_nix_cache, actions_cache, actions_cache_restore_keys, laptop_tiers,
+allow_paid_blacksmith, timeout_minutes}` — exactly the fields a session record stores
   under `job` (below). `runner` is `auto | github | blacksmith`;
-  `platform` is `linux | macos`. A job pinning `runner=blacksmith`
-  makes every github-actions adapter ineligible, and vice versa for
-  `runner=github`.
+  `platform` is `linux | macos`. Since the 2026-12-28 Blacksmith
+  disable, a job pinning `runner=blacksmith` dies in `decide` with
+  the disable reason (before that, it made every github-actions
+  adapter ineligible); `runner=github` makes the Blacksmith adapter
+  ineligible.
 - **The adapter trait**: each registry `kind` is served by one adapter
   implementing `eligible(job, ctx, gh) -> (bool, reason)`,
   `capacity(job, ctx) -> {summary, free_slots, remaining_total_minutes}`,
@@ -229,8 +238,9 @@ count is strictly below its `sticky_queue_threshold`), Tier 1 free
 Actions sorted by `(load, owner_last_dispatch, selection_priority,
 surface_last_dispatch, surface_id)` — with a deterministic
 unknown-capacity fallback, named in the reasoning, when no eligible
-surface has measured headroom — Tier 2 Blacksmith in registry
-order, Tier 3 Codespaces, then exhaustion — is walked step by step in
+surface has measured headroom — Tier 2 Blacksmith (removed
+2026-12-28; the tier is commented out and never selects), Tier 3
+Codespaces, then exhaustion — is walked step by step in
 [Tutorial: dispatch a build remotely](../tutorials/dispatch-a-build.md).
 
 ## The session store format
@@ -267,12 +277,14 @@ A session record (dispatched case):
 ```json
 {
   "handle": "fp_…",
-  "job": { "repo": "…", "command": "…", "ref": "…", "runner": "…", "platform": "…", "container": "…", "surface_pin": "…", "preferred_surface": "…", "previous_run_id": "…", "previous_run_repo": "…", "push_nix_cache": false, "actions_cache": "…", "actions_cache_restore_keys": [], "allow_paid_blacksmith": 0.0, "timeout_minutes": null },
+  "job": { "repo": "…", "command": "…", "ref": "…", "runner": "…", "platform": "…", "container": "…", "surface_pin": "…", "preferred_surface": "…", "previous_run_id": "…", "previous_run_repo": "…", "push_nix_cache": false, "actions_cache": "…", "actions_cache_restore_keys": [], "laptop_tiers": null, "allow_paid_blacksmith": 0.0, "timeout_minutes": null },
+  "placement_path": "coordinator",
   "surface": "fleet-org",
   "surface_kind": "github-actions",
   "runner_repo": "developing-today/fleet",
   "portable_id": "developing-today/fleet#45146933211",
   "decision_reasoning": ["…"],
+  "owner_load_coverage": { "…": "…" },
   "run_id": 45146933211,
   "run_url": "https://github.com/developing-today/fleet/actions/runs/45146933211",
   "state": "queued|dispatched|running|succeeded|failed|cancelled",
@@ -303,9 +315,21 @@ Field notes an embedder must know:
 (dispatch_as: user)`, `user gh CLI credentials (codespace)`, `laptop
 handoff (no remote dispatch)`, or `none (no surface dispatched)`. A
   coordinator grant rewrites it for the granted surface.
+- `job.laptop_tiers` carries optional laptop credential tier names
+  (`t1`, `t2`, and/or `t3`, never credential values) provisioned inside
+  `fleet-command.yml` jobs.
 - `job.timeout_minutes` is the `--timeout-minutes` value (5–120) or null;
   it is sent as the workflow's `timeout_minutes` input only to
   `fleet-command.yml` surfaces, and null leaves the workflow default (60).
+- `placement_path` is `"coordinator"` when served by the central
+  placement coordinator (`COORD_BUDGET = 5s`,
+  `CLAIM_ESTIMATE_MINUTES = 10.0`), or `"singular-fallback"` (with
+  `coord_error` populated) when the coordinator is unreachable or
+  disabled via `FLEET_PLACE_COORD=off`. The broker session mirror uses
+  `REMOTE_BUDGET = 5s` and `SYNC_BATCH = 100` and is disabled via
+  `FLEET_PLACE_REMOTE=off`. GitHub App installation tokens invoke
+  `$FLEET_PAPERWORK` (defaulting to
+  `$HOME/git/code/infra/fleet-paperwork/fleet_paperwork.py`).
 - `blacksmith_dispatches` entries are `{handle, month, minutes,
 run_id, note, reconciled}`: appended with `minutes: 0.0` at dispatch,
   then reconciled to the run's real duration (rounded to 2 dp) when the
@@ -329,11 +353,9 @@ the same one the binary uses — depend on `fleet-queue` with the
 `fleet_queue::client::run` with a dispatch-shaped argument vector, or
 through the placement entry points directly.
 
-This example is illustrative: the `client::run` route uses the verified
-entry point from [The queue client](queue-client.md); the exact
-signatures of the individual `cmd_*` placement functions were not
-verified in this pass, so they are not presented as checked signatures
-here.
+This example shows the `client::run` route from
+[The queue client](queue-client.md); the verified `cmd_*` signatures
+appear below.
 
 ```toml
 # Cargo.toml

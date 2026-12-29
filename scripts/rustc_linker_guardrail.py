@@ -18,6 +18,7 @@ Grounded in the linker-flavor / link-dead-code research supplement
 
 Research notes under doc/ are skipped.
 """
+
 import re
 import sys
 from pathlib import Path
@@ -26,8 +27,20 @@ SUFFIXES = {".toml", ".nix", ".yml", ".yaml", ".sh", ".json", ".mk"}
 SKIP_DIRS = {".git", "doc", "target", "node_modules"}
 SELF = {"rustc_linker_guardrail.py", "test_rustc_linker_guardrail.py"}
 KNOWN_DRIVERS = {
-    "cc", "gcc", "clang", "ld", "ld.lld", "lld", "mold", "link.exe",
-    "lld-link", "wasm-ld", "rust-lld", "g++", "clang++", "c++",
+    "cc",
+    "gcc",
+    "clang",
+    "ld",
+    "ld.lld",
+    "lld",
+    "mold",
+    "link.exe",
+    "lld-link",
+    "wasm-ld",
+    "rust-lld",
+    "g++",
+    "clang++",
+    "c++",
 }
 LINK_DEAD = re.compile(r"link-dead-code\s*(?:=\s*(y|yes|true|on|1)\b)?")
 LINKER = re.compile(r"linker\s*=\s*\"?([^\s\"',\]]+)")
@@ -59,9 +72,7 @@ def check_config_text(text, path="<config>"):
             in_release_section = bool(RELEASE_SECTION.search(stripped))
         if "linker-guardrail: allow" in line:
             continue
-        if LINK_DEAD.search(line) and (
-            in_release_section or RELEASE_WORD.search(line)
-        ):
+        if LINK_DEAD.search(line) and (in_release_section or RELEASE_WORD.search(line)):
             findings.append(
                 f"{path}:{lineno}: link-dead-code in release profile: {stripped}"
             )
@@ -69,7 +80,7 @@ def check_config_text(text, path="<config>"):
         if match and not FLAVOR.search(line):
             value = match.group(1)
             # `linker-flavor=` also matches LINKER's prefix guard below.
-            if not line[match.start():].startswith("linker-flavor"):
+            if not line[match.start() :].startswith("linker-flavor"):
                 if is_wrapper(value) and not has_flavor:
                     findings.append(
                         f"{path}:{lineno}: custom linker wrapper {value!r} "

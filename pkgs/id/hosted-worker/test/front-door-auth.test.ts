@@ -343,3 +343,21 @@ test("StaticFrontDoorCallerDirectory pre-encodes tokens, matches UTF-8 exactly, 
     /same token twice/,
   );
 });
+
+test("frontDoorCallersFromEnv rejects array entries and whitespace/control-char tokens fail-closed", () => {
+  for (const bad of [
+    JSON.stringify([[]]),
+    JSON.stringify([{ token: "   ", bindingId: A, jurisdiction: "us" }]),
+    JSON.stringify([{ token: "tok with space", bindingId: A, jurisdiction: "us" }]),
+    JSON.stringify([{ token: "tok\r\ninjected", bindingId: A, jurisdiction: "us" }]),
+  ]) {
+    assert.throws(() => frontDoorCallersFromEnv(bad), /failing closed/);
+  }
+  const direct = new StaticFrontDoorCallerDirectory([
+    { token: "", caller: { bindingId: A, jurisdiction: "us" } },
+    { token: "bad token", caller: { bindingId: B, jurisdiction: "eu" } },
+  ]);
+  assert.equal(direct.resolve(""), undefined);
+  assert.equal(direct.resolve("bad token"), undefined);
+  assert.equal(direct.resolve("tok\n"), undefined);
+});

@@ -14,32 +14,44 @@ class ValidateTlsConfigTest(unittest.TestCase):
 
     def test_below_floor_needs_documented_exception(self):
         self.assertTrue(validate_tls_config({"min_version": "1.2"}))
-        self.assertEqual([], validate_tls_config({
-            "min_version": "1.2",
-            "legacy_exception": "legacy peer fleet, tracked in #1",
-        }))
+        self.assertEqual(
+            [],
+            validate_tls_config(
+                {
+                    "min_version": "1.2",
+                    "legacy_exception": "legacy peer fleet, tracked in #1",
+                }
+            ),
+        )
 
     def test_max_below_min_rejected(self):
-        self.assertTrue(validate_tls_config(
-            {"min_version": "1.3", "max_version": "1.2"}
-        ))
+        self.assertTrue(
+            validate_tls_config({"min_version": "1.3", "max_version": "1.2"})
+        )
 
     def test_exact_pin_needs_reason(self):
-        self.assertTrue(validate_tls_config(
-            {"min_version": "1.3", "max_version": "1.3"}
-        ))
-        self.assertEqual([], validate_tls_config({
-            "min_version": "1.3", "max_version": "1.3",
-            "pin_reason": "interop matrix certifies 1.3 only",
-        }))
+        self.assertTrue(
+            validate_tls_config({"min_version": "1.3", "max_version": "1.3"})
+        )
+        self.assertEqual(
+            [],
+            validate_tls_config(
+                {
+                    "min_version": "1.3",
+                    "max_version": "1.3",
+                    "pin_reason": "interop matrix certifies 1.3 only",
+                }
+            ),
+        )
 
     def test_classical_only_groups_block_pq_migration(self):
-        self.assertTrue(validate_tls_config(
-            {"key_exchange_groups": ["X25519", "secp256r1"]}
-        ))
-        self.assertEqual([], validate_tls_config(
-            {"key_exchange_groups": ["X25519MLKEM768", "X25519"]}
-        ))
+        self.assertTrue(
+            validate_tls_config({"key_exchange_groups": ["X25519", "secp256r1"]})
+        )
+        self.assertEqual(
+            [],
+            validate_tls_config({"key_exchange_groups": ["X25519MLKEM768", "X25519"]}),
+        )
 
     def test_unrecognised_version_rejected(self):
         self.assertTrue(validate_tls_config({"min_version": "ssl3"}))

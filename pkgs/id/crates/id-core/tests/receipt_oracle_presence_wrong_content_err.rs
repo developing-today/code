@@ -1,4 +1,4 @@
-//! Existence receipt oracle: check_presence mismatch refusal.
+//! Existence receipt oracle: `check_presence` mismatch refusal.
 //!
 //! Refs #10192
 

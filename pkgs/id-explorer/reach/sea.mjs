@@ -18,12 +18,28 @@ export function viewport(width,height) {
 // The horizon has no playable cells. Use the same camera for continuous
 // drawing and integer navigation, including while interpolating at a seam.
 export function worldAt(canvas,me,clientX,clientY) {
-  if (!me || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
-  const {left,top,width,height}=canvas.getBoundingClientRect();
+  if (!me || !Number.isFinite(me.x) || !Number.isFinite(me.y) || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+  const rect=canvas?.getBoundingClientRect?.();
+  if (!rect || !Number.isFinite(rect.left) || !Number.isFinite(rect.top) ||
+      !Number.isFinite(rect.width) || !(rect.width>0) ||
+      !Number.isFinite(rect.height) || !(rect.height>0)) return null;
+  const {left,top,width,height}=rect;
   const x=clientX-left, y=clientY-top;
   const {cx,cy,scale,sky}=viewport(width,height);
+  if (!Number.isFinite(scale) || !(scale>0)) return null;
   if (x<0 || y<sky || x>=width || y>=height) return null;
   return {x:wrap(Math.round(me.x+(x-cx)/scale)),y:wrap(Math.round(me.y+(y-cy)/scale))};
+}
+
+export function chartTarget(rect,clientX,clientY,rx,ry) {
+  if (!rect || !Number.isFinite(rect.width) || !(rect.width>0) || !Number.isFinite(rect.height) || !(rect.height>0)) return null;
+  if (!Number.isFinite(rect.left) || !Number.isFinite(rect.top) || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+  if (!Number.isFinite(rx) || !Number.isFinite(ry)) return null;
+  const cellAt=(n,len)=>Math.max(0,Math.min(63,Math.floor(n*64/len)));
+  return {
+    x:(rx&~63)+cellAt(clientX-rect.left,rect.width),
+    y:(ry&~63)+cellAt(clientY-rect.top,rect.height),
+  };
 }
 
 // Quantize only the final sprite positions. Every animated detail comes

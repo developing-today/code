@@ -9,6 +9,7 @@ Research notes under doc/ may discuss them freely and are skipped, as are
 this script and its tests. A deliberate exception carries an inline
 ``rustc-flag-audit: allow <reason>`` marker on the same line.
 """
+
 import re
 import sys
 from pathlib import Path
@@ -40,7 +41,9 @@ def audit(root: Path) -> list[str]:
                 continue
             for name, pattern in PATTERNS:
                 if pattern.search(line):
-                    findings.append(f"{path.relative_to(root)}:{lineno}: {name}: {line.strip()}")
+                    findings.append(
+                        f"{path.relative_to(root)}:{lineno}: {name}: {line.strip()}"
+                    )
     return findings
 
 

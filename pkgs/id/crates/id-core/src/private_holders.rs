@@ -207,6 +207,7 @@ impl WorldHolderKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Wire {
     version: u8,
     world_tag: [u8; 32],
@@ -821,6 +822,25 @@ mod tests {
             .ingest(&later, NOW + skew + 1, Instant::now())
             .unwrap();
         assert_eq!(inbox.tracked(), MAX_PEERS);
+    }
+
+    #[test]
+    fn serde_rejects_unknown_fields_on_private_holder_wire() {
+        let wire = Wire {
+            version: 1,
+            world_tag: [7_u8; 32],
+            epoch: 3,
+            node_id: node_from_index(1),
+            entries: vec![([9_u8; 32], HeldRanges::Complete)],
+            truncated: false,
+            timestamp_secs: NOW,
+            signature: vec![0_u8; 64],
+        };
+        let mut val = serde_json::to_value(&wire).unwrap();
+        val.as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<Wire>(val).is_err());
     }
 
     fn node_from_index(index: usize) -> EndpointId {

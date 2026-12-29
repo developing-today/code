@@ -1,4 +1,4 @@
-//! Custody oracle: TAG_RETAINED_UNTIL receipt kind mapping.
+//! Custody oracle: `TAG_RETAINED_UNTIL` receipt kind mapping.
 //!
 //! Refs #10192
 

@@ -33,5 +33,5 @@ async fn drive_to_completion_and_accounting_finish_with_complete_holder() {
         })
         .await;
     assert!(stats2.complete);
-    assert!(!log.is_empty());
+    assert_ne!(log, [] as [std::string::String; 0]);
 }

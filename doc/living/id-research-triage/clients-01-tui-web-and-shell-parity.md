@@ -66,3 +66,18 @@
 - **Problem statement**: `didit` remains library-only without rendering/body persistence (`#4837`), and `#3790` needs reconciliation with `#12707` to expose `listed` vs `counts for me` vs `satisfies the expectation`.
 - **Acceptance criteria**:
   1. Implement `didit` rendering and body persistence and surface the three event-view states cleanly.
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0348` | 3 | **Clustered -> Packet C1-E** | Didit app rendering and body persistence (`#4837`, currently library-only projections). |
+     | `IDEA-0349` | 3 | **Clustered -> Packet C1-D** | Four phases hidden inside one retry (verify historical bytes, admit write, resume by op ID, resolve unknown external effect). |
+     | `IDEA-0351` | 3 | **Clustered -> Packet C1-C** | ID app packaging manifest/folder layout with mandatory TUI/web parity. |
+     | `IDEA-0353` | 3 | **Clustered -> Packet C1-C** | Linux-first installation oracle (clean distro install -> launch -> join local test host -> action -> scoped file-pick). |
+     | `IDEA-0356` | 3 | **Clustered -> Packet C1-D** | Repair provider-registry exit proof asserting 1 client provider when registry declares 2 (`client.file.read`, `client.notify`). |
+     | `IDEA-0360` | 3 | **Clustered -> Packet C1-E** | Reconcile sticky-notes/did-it review `#3790` with merged PR `#12707` and expose listed/counts-for-me/satisfies distinctions. |
+     | `IDEA-0361` | 3 | **Clustered -> Packet C1-D** | Three-clock separation (input sample time, committed logical ticks, presentation time) so render cadence never perturbs simulation. |
+     | `IDEA-0536` | 2 | **Clustered -> Packet C1-A** | Client pre-flight with symmetric server/client capability evaluation yielding `start` / `start-degraded` / `refuse`. |
+     | `IDEA-0579` | 3 | **Clustered -> Packet C1-A** | Four-transport zero-side-effect pre-connect Query API (HTTP `.well-known`, iroh/WS `preflight_query`, CLI) + Pre-Connect Parity Card UX. |
+     | `IDEA-0631` | 3 | **Clustered -> Packet C1-B** | Zero-install browser WASM join bridge and honest offline-host queue UX for Shape 2 `id://ticket/<base32>` friend invites. |
+- **Problem statement**: The provider-registry exit proof expects one client provider instead of both (`client.file.read`, `client.notify`), retry logic conflates four distinct phases, and simulation tests need enforced three-clock separation.
+  1. Fix the provider-registry exit proof to assert both ordered provider names and resolved manifests.
+  2. Add conformance tests for four-phase retry semantics and three-clock manual-Step determinism.

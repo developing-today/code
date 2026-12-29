@@ -1,16 +1,19 @@
-# CHIP-8 platform declaration — the second fantasy-console platform
-# declaration (IDEA-0491, issue #18846), and the contract the existing
-# chip8 app (pkgs/id/apps/chip8) runs under.
+# CHIP-8 cartridge machine declaration — fixed-capability VM declaration
+# (IDEA-0491, issue #18846; classified as a cartridge machine under #32083),
+# and the fixed-machine contract the existing chip8 app (pkgs/id/apps/chip8)
+# runs under.
 #
 # Same format family and provenance as wasm4.toml beside this file:
 # format version 1, host-attested catalogue filing, forward-only
 # version/epoch. Every cap below is read from the app it governs —
 # apps/chip8/game/Game.roc and apps/chip8/app.toml — and
 # check_declarations.py re-derives them, so this declaration and the
-# app cannot drift apart silently.
+# app cannot drift apart silently. Being implemented in Roc does not make
+# CHIP-8 an ID/Roc app execution platform (roc_app_platform = false).
 
 format_version = 1
-kind = "platform"
+kind = "cartridge-machine"
+roc_app_platform = false
 name = "chip-8"
 display_name = "CHIP-8"
 version = 1
@@ -21,6 +24,12 @@ provenance = "host-attested-catalogue"
 # its surfaces (roc-world, roc-web-wasm, roc-stdio) are adapters
 # over the same program, not companions.
 companions = []
+
+[compatibility]
+upstream_name = "CHIP-8"
+tier = "cartridge-runtime"
+guest_format = "CHIP-8 bytecode ROM (.ch8, .c8)"
+scope = "Pure Roc CHIP-8 bytecode interpreter (64x32 1bpp, 4 KiB RAM, 3584 B ROM cap); in ID Explorer also backs Super-CHIP (128x64 1bpp) and XO-CHIP (128x64 4-color, 64 KiB RAM) profiles. Runs CHIP-8 bytecode only; not an ID/Roc app platform."
 
 [components.display]
 kind = "framebuffer"
@@ -50,7 +59,7 @@ key_names = [
 # Two timers decrementing at 60 Hz: the delay timer and the sound
 # timer. The beeper sounds while the sound timer is non-zero; the
 # app itself only owns the registers — sounding them is the
-# platform's rendering of the declared audio component.
+# cartridge machine's rendering of the declared audio component.
 [components.timers]
 kind = "timer-pair"
 rate_hz = 60
@@ -64,7 +73,7 @@ channels = 1
 kind = "bytecode-rom"
 load_address = 512
 
-# The capability expressions the platform satisfies. The chip8 app's
+# The capability expressions this cartridge machine satisfies. The chip8 app's
 # scanned footprint (see README.md) is exactly the required set:
 # framebuffer rendering, keypad input, the two timers, and the
 # beeper — plus nothing. The app is structurally pure

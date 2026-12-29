@@ -11,7 +11,7 @@ use id_core::waiting::{
     WaitingPool,
 };
 
-fn author(id: u8) -> AuthorKey {
+const fn author(id: u8) -> AuthorKey {
     [id; 32]
 }
 
@@ -20,9 +20,9 @@ fn parked_events_are_never_released_by_arrivals_and_only_drop_on_expiry() {
     let mut pool = WaitingPool::<u32, &'static str>::new(WaitingLimits::new(4, 1_000));
     pool.park(author(1), 7, "parked", 500).unwrap();
     assert!(pool.contains(&7));
-    assert!(pool.take_ready().is_empty());
+    assert_eq!(pool.take_ready(), [] as [&str; 0]);
 
-    assert!(pool.arrived(1, 600).is_empty());
+    assert_eq!(pool.arrived(1, 600), [] as [&str; 0]);
     assert!(pool.contains(&7));
 
     assert_eq!(pool.expire(1_500), vec![(author(1), "parked")]);

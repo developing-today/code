@@ -20,16 +20,25 @@ Safety invariants, in priority order:
   still "publish" (push first, then PR), an existing open PR means
   the branch is already reconciled.
 """
+
 from collections import Counter
 
-ACTIONS = frozenset({
-    "keep", "publish", "already-published", "flag-divergent",
-    "classify-dirty", "reap-candidate", "flag-upstream-gone",
-    "protected",
-})
+ACTIONS = frozenset(
+    {
+        "keep",
+        "publish",
+        "already-published",
+        "flag-divergent",
+        "classify-dirty",
+        "reap-candidate",
+        "flag-upstream-gone",
+        "protected",
+    }
+)
 
-ARTIFACT_KINDS = frozenset({"target", "node_modules", ".bun-cache",
-                            "go-build", "sccache"})
+ARTIFACT_KINDS = frozenset(
+    {"target", "node_modules", ".bun-cache", "go-build", "sccache"}
+)
 DEFAULT_IDLE_REAP_DAYS = 14
 DEFAULT_IDLE_ARTIFACT_DAYS = 3
 
@@ -43,28 +52,34 @@ def classify(record, idle_reap_days=DEFAULT_IDLE_REAP_DAYS):
     ahead = int(record.get("ahead") or 0)
     behind = int(record.get("behind") or 0)
     if record.get("dirty"):
-        return ("classify-dirty",
-                f"{name}: uncommitted work is reported, never auto-handled")
+        return (
+            "classify-dirty",
+            f"{name}: uncommitted work is reported, never auto-handled",
+        )
     if ahead and behind:
-        return ("flag-divergent",
-                f"{name}: ahead {ahead} and behind {behind}; merge, never force")
+        return (
+            "flag-divergent",
+            f"{name}: ahead {ahead} and behind {behind}; merge, never force",
+        )
     if record.get("upstream_gone") and ahead:
-        return ("flag-upstream-gone",
-                f"{name}: upstream deleted with {ahead} unpushed commit(s)")
+        return (
+            "flag-upstream-gone",
+            f"{name}: upstream deleted with {ahead} unpushed commit(s)",
+        )
     if ahead:
         if record.get("has_open_pr"):
-            return ("already-published",
-                    f"{name}: ahead {ahead} with an open PR")
+            return ("already-published", f"{name}: ahead {ahead} with an open PR")
         return ("publish", f"{name}: ahead {ahead}, clean, no PR yet")
     idle = record.get("idle_days")
     if record.get("merged") and idle is not None and idle >= idle_reap_days:
-        return ("reap-candidate",
-                f"{name}: merged and idle {idle}d >= {idle_reap_days}d")
+        return (
+            "reap-candidate",
+            f"{name}: merged and idle {idle}d >= {idle_reap_days}d",
+        )
     return ("keep", f"{name}: nothing to reconcile")
 
 
-def artifact_cleanup_eligible(record,
-                              idle_days=DEFAULT_IDLE_ARTIFACT_DAYS):
+def artifact_cleanup_eligible(record, idle_days=DEFAULT_IDLE_ARTIFACT_DAYS):
     """Idle build artifacts only; live/primary trees are untouchable."""
     if record.get("is_primary") or record.get("is_live_worktree"):
         return False
@@ -83,5 +98,4 @@ def summarize(records, idle_reap_days=DEFAULT_IDLE_REAP_DAYS):
         counts[action] += 1
         if action.startswith("flag-") or action == "classify-dirty":
             flagged.append((action, reason))
-    return {"counts": dict(sorted(counts.items())),
-            "flagged": sorted(flagged)}
+    return {"counts": dict(sorted(counts.items())), "flagged": sorted(flagged)}

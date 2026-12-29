@@ -64,3 +64,8 @@ then `CHROME_BIN="$(command -v chromium)" node --experimental-transform-types te
 Set `ID_TEST_BROWSER` to `firefox` or `webkit` for the corresponding Playwright engine.
 The test uses the shipped player, real guest, isolated browser storage and
 the response headers of the Worker.
+
+## Implementation surface (`player/notebook.mjs` & `player/notebook-library.mjs`)
+
+- `player/notebook.mjs` exports six functions: `filename(title)`, `readNotebook(text, max = limit)`, `sourceNotebook(draft)`, `writeNotebook(records, sourceOnly = false)`, `evaluateDraft(draft, steps, instantiate)`, and `notebookEditor(surface, { current, instantiate, replace, showDraft, changed, onOpen, scope })`.
+- `player/notebook-library.mjs` exports two functions: `nextDocument(doc, { id, title, source }, automatic, now)` and `mountLibrary({ capture, read, open, canReplace, busy, unsaved, saved, scope = "" })`.

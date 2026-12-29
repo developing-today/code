@@ -1142,8 +1142,8 @@ mod b02_proptests {
             prop_assert_eq!(affected1, vec!["rec-a".to_string()]);
             let rec_a = reg.find_record("rec-a").unwrap();
             prop_assert_eq!(
-                rec_a.status,
-                RecordStatus::Flagged {
+                &rec_a.status,
+                &RecordStatus::Flagged {
                     flagged_at: r1_from,
                     cause: AffectCause::AdmittedBeforeRevocation,
                 }
@@ -1152,7 +1152,7 @@ mod b02_proptests {
             prop_assert_eq!(rec_a.status.historical_validity(), HistoricalValidity::Indeterminate);
             prop_assert_eq!(&rec_a.signed_bytes, &payload);
             prop_assert_eq!(&rec_a.admission_evidence, &orig_ev);
-            prop_assert_eq!(reg.find_record("rec-b").unwrap().status, RecordStatus::Accepted);
+            prop_assert_eq!(&reg.find_record("rec-b").unwrap().status, &RecordStatus::Accepted);
 
             // Wider revocation covering admitted_at -> escalates Flagged to Quarantined.
             let r2_from = admitted_at.saturating_sub(quarantine_back);
@@ -1169,8 +1169,8 @@ mod b02_proptests {
             prop_assert_eq!(affected2, vec!["rec-a".to_string()]);
             let rec_a2 = reg.find_record("rec-a").unwrap();
             prop_assert_eq!(
-                rec_a2.status,
-                RecordStatus::Quarantined {
+                &rec_a2.status,
+                &RecordStatus::Quarantined {
                     quarantined_at: r1_from.saturating_add(1),
                     cause: AffectCause::AdmittedUnderRevocation,
                 }

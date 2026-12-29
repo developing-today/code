@@ -27,3 +27,4 @@ RFC 8773 registers `ExtensionType` value `33` (`tls_cert_with_extern_psk`):
 
 - **Plaintext PSK identities**: Because `pre_shared_key` identities are sent in plaintext inside `ClientHello`, passive observers can correlate or track clients that reuse static PSK identities across connections. Deployments should rotate PSK identifiers or restrict usage to controlled peer-to-peer / enterprise links.
 - **Interoperability note**: RFC 8773 was published as Experimental and has follow-on standardization work (`draft-ietf-tls-8773bis` / RFC 9973); verify peer support before requiring `tls_cert_with_extern_psk(33)` in strict mode.
+- **Primary Source**: R. Housley, IETF RFC 8773 (March 2020, Experimental), _TLS 1.3 Extension for Certificate-Based Authentication with an External Pre-Shared Key_ (`https://www.rfc-editor.org/info/rfc8773/`)

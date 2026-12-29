@@ -1612,3 +1612,32 @@ test("outboard verified byte-range reads: exact slices, minimal R2 I/O, tamper/s
     payload.subarray(1000, 1040),
   );
 });
+
+test("R2 adapter isolates capabilityKey mutations and cleans up staged + receipt keys concurrently on publish", async () => {
+  const keyCopy = KEY.slice();
+  const r2 = new RichMemoryR2();
+  const base = r2.asBucket();
+  let inFlightDeletes = 0;
+  let maxConcurrentDeletes = 0;
+  const bucket: R2ListableBucket = {
+    ...base,
+    delete: async (k) => {
+      inFlightDeletes++;
+      if (inFlightDeletes > maxConcurrentDeletes) maxConcurrentDeletes = inFlightDeletes;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      try {
+        await base.delete(k);
+      } finally {
+        inFlightDeletes--;
+      }
+    },
+  };
+  const plane = new R2ObjectPlaneAdapter({ bucket, partition: US_PRIVATE, capabilityKey: keyCopy });
+  // Mutating caller's buffer after construction must not alter the adapter's key.
+  keyCopy.fill(0);
+  const rec = await plane.putStaged(PAYLOAD, { now: NOW });
+  await plane.publish(rec.stagingId, rec.contentId, { now: NOW });
+  assert.equal(maxConcurrentDeletes, 2, "publish deletes staged data and receipt sidecar in parallel");
+  const cap = await plane.mintCapability({ contentId: rec.contentId, expiresAt: FUTURE });
+  assert.deepEqual((await plane.read(rec.contentId, cap, { now: NOW })).bytes, PAYLOAD);
+});

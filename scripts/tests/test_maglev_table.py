@@ -1,4 +1,5 @@
 """Maglev lookup-table property tests (#25956)."""
+
 import importlib.util
 import sys
 import unittest
@@ -34,8 +35,7 @@ class MaglevTableTest(unittest.TestCase):
         self.assertEqual(sorted(perm), list(range(101)))
 
     def test_deterministic(self):
-        self.assertEqual(mod.build_table(BACKENDS, 101),
-                         mod.build_table(BACKENDS, 101))
+        self.assertEqual(mod.build_table(BACKENDS, 101), mod.build_table(BACKENDS, 101))
 
     def test_minimal_disruption_on_removal(self):
         old = mod.build_table(BACKENDS, 1009)

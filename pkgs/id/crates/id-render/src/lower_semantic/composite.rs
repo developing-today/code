@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::{
-    HtmlLowerOptions, SemanticDocNode, TerminalLowerOptions, escape_html, lower_html_node,
+    HtmlLowerContext, SemanticDocNode, TerminalLowerOptions, escape_html, lower_html_node,
     lower_term_node, strip_ctrl,
 };
 
@@ -71,7 +71,7 @@ fn slug(raw: &str) -> String {
 fn lower_body(
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
     if let Some(t) = text {
@@ -94,7 +94,7 @@ pub(super) fn lower_html_composite(
     attrs: &BTreeMap<String, String>,
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
     match kind {
@@ -158,18 +158,19 @@ fn lower_dialog(
     attrs: &BTreeMap<String, String>,
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
     if slot_is_false(attrs.get("show")) {
         return;
     }
-    let title = title_or(attrs, "Dialog");
-    let id = format!("id-dialog-{}", slug(title));
+    let title = title_or(attrs, "Dialog").trim();
+    let title = if title.is_empty() { "Dialog" } else { title };
+    // The visible heading and accessible name have the same source. Name
+    // this element directly: a title-derived id can collide across dialogs.
     let _ = write!(
         out,
-        "<dialog open class=\"id-dialog\" aria-labelledby=\"{0}\"><h2 id=\"{0}\">{1}</h2>",
-        escape_html(&id),
+        "<dialog open class=\"id-dialog\" aria-label=\"{0}\"><h2>{0}</h2>",
         escape_html(title)
     );
     lower_body(text, children, opts, out);
@@ -182,14 +183,14 @@ fn lower_menu(
     attrs: &BTreeMap<String, String>,
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
     let label = title_or(attrs, "Menu");
     let _ = write!(
         out,
         "<form class=\"id-menu\" method=\"post\" action=\"{}\"><menu aria-label=\"{}\">",
-        escape_html(&opts.action_route),
+        escape_html(&opts.options.action_route),
         escape_html(label)
     );
     if let Some(t) = text {
@@ -238,11 +239,10 @@ fn lower_tabs(
     attrs: &BTreeMap<String, String>,
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
     let label = title_or(attrs, "Tabs");
-    let base = format!("id-tabs-{}", slug(label));
     let _ = write!(
         out,
         "<section class=\"id-tabs\" aria-label=\"{0}\"><h2>{0}</h2>",
@@ -256,6 +256,11 @@ fn lower_tabs(
         .filter(|child| matches!(child, SemanticDocNode::Element { kind, .. } if kind == "tab"))
         .enumerate()
         .collect();
+    let base = if tabs.is_empty() {
+        String::new()
+    } else {
+        opts.tab_anchor_base(slug(label))
+    };
     if !tabs.is_empty() {
         out.push_str("<nav class=\"id-tab-list\" aria-label=\"");
         out.push_str(&escape_html(label));
@@ -304,7 +309,7 @@ fn lower_tab_panel(
     attrs: &BTreeMap<String, String>,
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
     id: Option<&str>,
 ) {
@@ -683,7 +688,7 @@ mod tests {
             root: node,
             actions: vec![],
         };
-        let opts = HtmlLowerOptions {
+        let opts = super::super::HtmlLowerOptions {
             action_route: "/native/app".to_owned(),
             full_document: false,
             wasm_embed_script: None,
@@ -707,12 +712,8 @@ mod tests {
             Some("This cannot be undone."),
             vec![],
         ));
-        assert!(shown.contains(
-            "<dialog open class=\"id-dialog\" aria-labelledby=\"id-dialog-delete-note-\">"
-        ));
-        assert!(shown.contains(
-            "<h2 id=\"id-dialog-delete-note-\">Delete note?</h2>This cannot be undone.</dialog>"
-        ));
+        assert!(shown.contains("<dialog open class=\"id-dialog\" aria-label=\"Delete note?\">"));
+        assert!(shown.contains("<h2>Delete note?</h2>This cannot be undone.</dialog>"));
         let hidden = html(el(
             "dialog",
             &[("title", "Gone"), ("show", "false")],
@@ -720,6 +721,30 @@ mod tests {
             vec![],
         ));
         assert!(!hidden.contains("<dialog"), "{hidden}");
+    }
+
+    #[test]
+    fn dialogs_have_independent_names_even_when_titles_cannot_form_distinct_ids() {
+        let out = html(el(
+            "section",
+            &[],
+            None,
+            vec![
+                el("dialog", &[("title", "設定")], None, vec![]),
+                el("dialog", &[("title", "説明")], None, vec![]),
+                el("dialog", &[("title", "設定")], None, vec![]),
+                el("dialog", &[("title", "  \t ")], None, vec![]),
+                el("dialog", &[("title", " A \"quote\" & B ")], None, vec![]),
+            ],
+        ));
+        assert_eq!(out.matches("aria-label=\"設定\"><h2>設定</h2>").count(), 2);
+        assert!(out.contains("aria-label=\"説明\"><h2>説明</h2>"));
+        assert!(out.contains("aria-label=\"Dialog\"><h2>Dialog</h2>"));
+        assert!(out.contains(
+            "aria-label=\"A &quot;quote&quot; &amp; B\"><h2>A &quot;quote&quot; &amp; B</h2>"
+        ));
+        assert!(!out.contains("aria-labelledby="));
+        assert!(!out.contains("id=\"id-dialog-"));
     }
 
     #[test]
@@ -761,6 +786,48 @@ mod tests {
         assert!(out.contains("<a href=\"#id-tabs-views-1\">List</a>"));
         assert!(out.contains("<section class=\"id-tab\" id=\"id-tabs-views-0\" aria-label=\"Board\"><h3>Board</h3>b</section>"));
         assert!(out.contains("id=\"id-tabs-views-1\""));
+    }
+
+    #[test]
+    fn tab_links_reach_only_their_own_repeated_or_normalized_group() {
+        let nested = el(
+            "tabs",
+            &[("title", "Views!")],
+            None,
+            vec![el("tab", &[("title", "Nested")], Some("inner"), vec![])],
+        );
+        let root = el(
+            "document",
+            &[],
+            None,
+            vec![
+                el(
+                    "tabs",
+                    &[("title", "Views?")],
+                    None,
+                    vec![el("tab", &[("title", "First")], Some("one"), vec![nested])],
+                ),
+                el(
+                    "tabs",
+                    &[("title", "Views?")],
+                    None,
+                    vec![el("tab", &[("title", "Last")], Some("three"), vec![])],
+                ),
+            ],
+        );
+        let out = html(root.clone());
+        assert_eq!(out, html(root));
+        for (anchor, title, body) in [
+            ("id-tabs-views--0", "First", "one"),
+            ("id-tab-group-views--2-0", "Nested", "inner"),
+            ("id-tab-group-views--3-0", "Last", "three"),
+        ] {
+            assert_eq!(out.matches(&format!(r#"id="{anchor}""#)).count(), 1);
+            assert!(out.contains(&format!(r##"<a href="#{anchor}">{title}</a>"##)));
+            assert!(out.contains(&format!(
+                r#"<section class="id-tab" id="{anchor}" aria-label="{title}"><h3>{title}</h3>{body}"#
+            )));
+        }
     }
 
     #[test]

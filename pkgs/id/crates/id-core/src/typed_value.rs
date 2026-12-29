@@ -97,7 +97,7 @@ pub enum TypeName {
 impl TypeName {
     /// Borrow the registered URI-like identifier if this is [`TypeName::Registered`].
     #[must_use]
-    pub fn as_registered(&self) -> Option<&str> {
+    pub const fn as_registered(&self) -> Option<&str> {
         match self {
             Self::Registered(name) => Some(name.as_str()),
             Self::Code(_) => None,
@@ -128,15 +128,15 @@ impl TypeId {
     /// A registered name under [`PROFILE_V1`].
     pub fn registered(name: &str) -> Self {
         Self {
-            profile: PROFILE_V1.to_string(),
-            name: TypeName::Registered(name.to_string()),
+            profile: PROFILE_V1.to_owned(),
+            name: TypeName::Registered(name.to_owned()),
         }
     }
 
     /// A numeric code under [`PROFILE_V1`].
     pub fn code(code: u64) -> Self {
         Self {
-            profile: PROFILE_V1.to_string(),
+            profile: PROFILE_V1.to_owned(),
             name: TypeName::Code(code),
         }
     }
@@ -215,9 +215,9 @@ impl TypedValue {
     /// A tuple value: [`TYPE_TUPLE`] carrying `count u64` followed by
     /// the wire encoding of each element (tag, body, length, bytes),
     /// inheriting this value's profile.
-    pub fn tuple(elements: Vec<Self>) -> Self {
+    pub fn tuple(elements: &[Self]) -> Self {
         let mut payload = (elements.len() as u64).to_be_bytes().to_vec();
-        for element in &elements {
+        for element in elements {
             element.encode_element(&mut payload);
         }
         Self {
@@ -232,12 +232,12 @@ impl TypedValue {
     /// validation applies; the tag alone determines equality and the
     /// typed accessors still refuse to interpret the payload as a
     /// built-in type.
-    pub fn opaque(type_id: TypeId, payload: Vec<u8>) -> Self {
+    pub const fn opaque(type_id: TypeId, payload: Vec<u8>) -> Self {
         Self { type_id, payload }
     }
 
     /// The type tag of this value.
-    pub fn type_id(&self) -> &TypeId {
+    pub const fn type_id(&self) -> &TypeId {
         &self.type_id
     }
 
@@ -289,7 +289,7 @@ impl TypedValue {
 
     /// Byte length of the raw payload.
     #[must_use]
-    pub fn payload_len(&self) -> usize {
+    pub const fn payload_len(&self) -> usize {
         self.payload.len()
     }
 
@@ -301,6 +301,7 @@ impl TypedValue {
 
     /// The payload as UTF-8 text. Rejects any non-text tag, and
     /// rejects invalid UTF-8 rather than coercing lossily.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn as_text(&self) -> Result<&str, ValueError> {
         self.require_builtin(TYPE_TEXT, "text")?;
         std::str::from_utf8(&self.payload).map_err(|_| ValueError::InvalidUtf8)
@@ -372,6 +373,7 @@ impl TypedValue {
 
     /// Decode the canonical wire form. Validates the payload shape of
     /// recognized built-in types; any other type is preserved opaque.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn decode(bytes: &[u8]) -> Result<Self, ValueError> {
         let mut cursor = Cursor { bytes, pos: 0 };
         let version = cursor.byte()?;
@@ -398,8 +400,8 @@ impl TypedValue {
         let value = Self::decode(bytes)?;
         if value.type_id.profile != profile.id {
             return Err(ValueError::ProfileMismatch {
-                expected: profile.id.to_string(),
-                found: value.type_id.profile.clone(),
+                expected: profile.id.to_owned(),
+                found: value.type_id.profile,
             });
         }
         value.check_critical(profile, 0)?;
@@ -428,7 +430,6 @@ impl TypedValue {
                     })
                 }
             }
-            TYPE_BYTES => Ok(()),
             TYPE_TEXT => {
                 if std::str::from_utf8(&self.payload).is_ok() {
                     Ok(())
@@ -490,6 +491,7 @@ impl TypedValue {
     }
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn decode_type_id(cursor: &mut Cursor<'_>, profile: &str) -> Result<TypeId, ValueError> {
     let name = match cursor.byte()? {
         TAG_REGISTERED => {
@@ -498,13 +500,13 @@ fn decode_type_id(cursor: &mut Cursor<'_>, profile: &str) -> Result<TypeId, Valu
             if name.is_empty() {
                 return Err(ValueError::EmptyTypeName);
             }
-            TypeName::Registered(name.to_string())
+            TypeName::Registered(name.to_owned())
         }
         TAG_CODE => TypeName::Code(cursor.u64()?),
         tag => return Err(ValueError::UnknownTag(tag)),
     };
     Ok(TypeId {
-        profile: profile.to_string(),
+        profile: profile.to_owned(),
         name,
     })
 }
@@ -512,6 +514,7 @@ fn decode_type_id(cursor: &mut Cursor<'_>, profile: &str) -> Result<TypeId, Valu
 /// Parse `count u64` followed by that many nested elements from the
 /// middle of a tuple payload. Nested elements inherit the enclosing
 /// `profile`, so only their tag, body, length and bytes appear.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn parse_elements(
     cursor: &mut Cursor<'_>,
     depth: usize,
@@ -539,7 +542,7 @@ fn parse_elements(
                 if name.is_empty() {
                     return Err(ValueError::EmptyTypeName);
                 }
-                TypeName::Registered(name.to_string())
+                TypeName::Registered(name.to_owned())
             }
             TAG_CODE => TypeName::Code(cursor.u64()?),
             tag => return Err(ValueError::UnknownTag(tag)),
@@ -547,7 +550,7 @@ fn parse_elements(
         let payload = cursor.field()?.to_vec();
         let element = TypedValue {
             type_id: TypeId {
-                profile: profile.to_string(),
+                profile: profile.to_owned(),
                 name,
             },
             payload,
@@ -573,7 +576,7 @@ pub struct CodecProfile {
 impl CodecProfile {
     /// The V1 codec with no critical types: every unknown type is
     /// preserved opaque.
-    pub fn permissive() -> Self {
+    pub const fn permissive() -> Self {
         Self {
             id: PROFILE_V1,
             critical: &[],
@@ -581,7 +584,7 @@ impl CodecProfile {
     }
 
     /// The V1 codec with the given registered type names critical.
-    pub fn new(critical: &'static [&'static str]) -> Self {
+    pub const fn new(critical: &'static [&'static str]) -> Self {
         Self {
             id: PROFILE_V1,
             critical,
@@ -678,7 +681,7 @@ struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    fn remaining(&self) -> usize {
+    const fn remaining(&self) -> usize {
         self.bytes.len() - self.pos
     }
 
@@ -704,6 +707,7 @@ impl<'a> Cursor<'a> {
         Ok(u64::from_be_bytes(buf))
     }
 
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn field(&mut self) -> Result<&'a [u8], ValueError> {
         let len = self.u64()?;
         if len > self.remaining() as u64 {
@@ -752,7 +756,7 @@ mod tests {
         assert!(int.is_integer());
         assert_eq!(int.payload_len(), 8);
 
-        let tuple = TypedValue::tuple(vec![null, int]);
+        let tuple = TypedValue::tuple(&[null, int]);
         assert!(tuple.is_tuple());
         assert!(tuple.is_builtin());
 

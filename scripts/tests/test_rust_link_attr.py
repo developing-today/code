@@ -1,4 +1,5 @@
 """Rust #[link(...)] validation tests (#27149)."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -68,7 +69,7 @@ class LinkAttrTest(unittest.TestCase):
 
     def test_duplicate_and_residue_rejected(self):
         self.assertTrue(mod.validate_link_attr('#[link(name="x", name="y")]'))
-        self.assertTrue(mod.validate_link_attr('#[link(name)]'))
+        self.assertTrue(mod.validate_link_attr("#[link(name)]"))
 
 
 if __name__ == "__main__":

@@ -66,8 +66,10 @@ def _eval(expr, granted, optional, missing, denied, inside_optional):
             denied.append(expr["cap"])
         return ok
     if "all" in expr:
-        results = [_eval(s, granted, optional, missing, denied,
-                         inside_optional) for s in expr["all"]]
+        results = [
+            _eval(s, granted, optional, missing, denied, inside_optional)
+            for s in expr["all"]
+        ]
         return all(results)
     if "any" in expr:
         # A satisfied alternative discharges the misses of the others:
@@ -86,8 +88,7 @@ def _eval(expr, granted, optional, missing, denied, inside_optional):
     # optional clause: outcome recorded, never blocks, never a denied want
     ok = _eval(expr["optional"], granted, optional, set(), [], True)
     if expr["name"] in optional and optional[expr["name"]] != ok:
-        raise CapExprError(
-            f"optional clause {expr['name']!r} evaluated inconsistently")
+        raise CapExprError(f"optional clause {expr['name']!r} evaluated inconsistently")
     optional[expr["name"]] = ok
     return True
 
@@ -142,6 +143,10 @@ def cap_state_event(outcome):
 
 
 if __name__ == "__main__":
-    demo = {"all": [{"cap": "net.connect"},
-                    {"optional": {"cap": "fs.cache"}, "name": "cache"}]}
+    demo = {
+        "all": [
+            {"cap": "net.connect"},
+            {"optional": {"cap": "fs.cache"}, "name": "cache"},
+        ]
+    }
     print(cap_state_event(evaluate(demo, {"net.connect"})))

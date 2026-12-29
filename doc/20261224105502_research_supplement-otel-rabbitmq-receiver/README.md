@@ -15,13 +15,13 @@ Note the architectural distinction: `rabbitmqreceiver` is strictly for broker/no
 
 Per `metadata.yaml` and upstream enhancements (including issue `#38976`), `rabbitmqreceiver` exposes core node and queue metrics alongside opt-in system resource metrics (disabled by default and toggled under the receiver's `metrics:` configuration block):
 
-| Category | Representative Metrics |
-| --- | --- |
-| Memory | `rabbitmq.node.mem_used`, `rabbitmq.node.mem_limit`, `rabbitmq.node.mem_alarm` (opt-in), `rabbitmq.node.mem_used_details.rate` (opt-in) |
-| Disk | `rabbitmq.node.disk_free`, `rabbitmq.node.disk_free_limit` (opt-in), `rabbitmq.node.disk_free_alarm` (opt-in), `rabbitmq.node.disk_free_details.rate` (opt-in) |
-| File Descriptors | `rabbitmq.node.fd_used`, `rabbitmq.node.fd_total` (opt-in), `rabbitmq.node.fd_used_details.rate` (opt-in) |
-| Sockets & Processes | `rabbitmq.node.sockets_used`, `rabbitmq.node.sockets_total`, `rabbitmq.node.proc_used`, `rabbitmq.node.proc_total`, `rabbitmq.node.uptime` (opt-in) |
-| Cluster Context | `cluster_name` resource/attribute support for multi-cluster disambiguation |
+| Category            | Representative Metrics                                                                                                                                         |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Memory              | `rabbitmq.node.mem_used`, `rabbitmq.node.mem_limit`, `rabbitmq.node.mem_alarm` (opt-in), `rabbitmq.node.mem_used_details.rate` (opt-in)                        |
+| Disk                | `rabbitmq.node.disk_free`, `rabbitmq.node.disk_free_limit` (opt-in), `rabbitmq.node.disk_free_alarm` (opt-in), `rabbitmq.node.disk_free_details.rate` (opt-in) |
+| File Descriptors    | `rabbitmq.node.fd_used`, `rabbitmq.node.fd_total` (opt-in), `rabbitmq.node.fd_used_details.rate` (opt-in)                                                      |
+| Sockets & Processes | `rabbitmq.node.sockets_used`, `rabbitmq.node.sockets_total`, `rabbitmq.node.proc_used`, `rabbitmq.node.proc_total`, `rabbitmq.node.uptime` (opt-in)            |
+| Cluster Context     | `cluster_name` resource/attribute support for multi-cluster disambiguation                                                                                     |
 
 ## 3. Deployment and Security Checklist
 

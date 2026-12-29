@@ -1,0 +1,77 @@
+# Sega Genesis / Mega Drive homebrew cartridge machine declaration.
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room MIT Motorola 68000 + VDP emulator compiled from Zig 0.16.0 to
+# import-free wasm32-freestanding WebAssembly. Uses TMSS-free direct vector
+# boot with zero proprietary Sega BIOS/TMSS bytes. Not an ID/Roc app execution
+# platform (roc_app_platform = false).
+
+format_version = 1
+kind = "cartridge-machine"
+roc_app_platform = false
+name = "genesis"
+display_name = "Sega Genesis / Mega Drive (Homebrew)"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[compatibility]
+upstream_name = "Sega Genesis / Mega Drive"
+tier = "homebrew-subset"
+guest_format = "Sega Genesis / Mega Drive homebrew ROM (.md, .bin, .gen)"
+scope = "Clean-room Zig WASM Motorola 68000 + VDP homebrew subset (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Plane A/B 4bpp tiles, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes, audio omitted). Not an ID/Roc app platform."
+
+[components.cpu]
+kind = "m68000"
+word_bits = 32
+endian = "big"
+clock_hz = 7670454
+ram_bytes = 65536
+instruction_step = true
+bios = "tmss-free-direct-vector"
+
+[components.display]
+kind = "framebuffer"
+width = 320
+height = 224
+color_format = "cram9-rgba8888"
+vram_bytes = 65536
+cram_bytes = 128
+vsram_bytes = 80
+frame_rate_hz = 60
+
+[components.cartridge]
+kind = "program"
+format = "genesis"
+load_address = 0
+max_bytes = 1048576
+
+[components.input]
+kind = "gamepad"
+buttons = 8
+button_names = ["up", "down", "left", "right", "b", "c", "a", "start"]
+active_low = true
+
+[components.audio]
+kind = "none"
+mode = "none"
+
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "program.genesis",
+  "step.instruction",
+]
+optional = []
+
+[specializations]
+optional = []
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+cycles_per_frame = 127856
+iteration = "bounded-cycle-budget-per-frame"

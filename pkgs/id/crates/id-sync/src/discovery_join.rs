@@ -495,6 +495,58 @@ mod tests {
     }
 
     #[test]
+    fn browse_expiry_does_not_disclose_an_invite_or_enable_a_direct_route() {
+        let make_world = |seed: u8, visibility, expires_at| {
+            let key = SigningKey::from_bytes(&[seed; 32]);
+            let mut fields = announced(1, visibility, Some(RELAY)).announcement;
+            fields.world_id = key.verifying_key().to_bytes();
+            fields.expires_at = expires_at;
+            SignedAnnouncement::sign(&key, fields).unwrap()
+        };
+        let expiry = NOW + 30;
+        let invite = make_world(7, Visibility::Unlisted, NOW + 3_600);
+        let unlisted = make_world(9, Visibility::Unlisted, NOW + 3_600);
+        let listed = make_world(10, Visibility::Listed, expiry);
+        let listed_id = listed.announcement.world_id;
+
+        let mut curated = Registry::new(SigningKey::from_bytes(&[1; 32]), "curated").unwrap();
+        assert!(curated.include(unlisted, NOW - 30).is_err());
+        curated.include(listed, NOW - 30).unwrap();
+        let list = curated.publish(NOW - 10).unwrap();
+        let mut config = ClientDiscoveryConfig::hosted_with_curated(list.list.registry_key);
+        config.relay_required = true;
+        let resolver = client_resolver(&config, None, vec![list.clone()]);
+
+        // All three names match the query, but only the live listed
+        // world appears. Its exact expiry removes the last browse row.
+        let before = crate::discovery_resolver::search(resolver.registries(), "harbor", expiry - 1);
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].announcement.announcement.world_id, listed_id);
+        assert!(crate::discovery_resolver::search(resolver.registries(), "", expiry).is_empty());
+
+        let invite_id = invite.announcement.world_id;
+        let joined = block_on(plan_join(
+            &config,
+            None,
+            vec![list],
+            &mut EmptyRelays,
+            &invite_id,
+            Some(invite),
+            None,
+            expiry,
+        ))
+        .unwrap();
+        assert_eq!(joined.resolution.layer, Layer::Invite);
+        assert_eq!(
+            joined.route,
+            JoinRoute::RelayOnly {
+                relay: RELAY.to_owned()
+            }
+        );
+        assert!(!joined.route.opens_direct());
+    }
+
+    #[test]
     fn relay_required_never_opens_a_direct_connection() {
         let mut config = ClientDiscoveryConfig::fresh_self_host();
         config.relay_required = true;

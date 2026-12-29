@@ -14,7 +14,7 @@
 /// so rows sort by kind, then by value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockKind {
-    /// An Iroh endpoint key (the EndpointId of abuse.rs): refuse the peer's
+    /// An Iroh endpoint key (the `EndpointId` of abuse.rs): refuse the peer's
     /// new sessions, blob serving, and gossip subscriptions.
     PeerKey,
     /// An IP address, enforced at the listener only (best-effort).
@@ -24,7 +24,11 @@ pub enum BlockKind {
 }
 
 impl BlockKind {
-    pub fn tag(self) -> u8 {
+    /// The kind's tag byte.
+    ///
+    /// The tag leads the row key in `blocks`, so rows sort by kind,
+    /// then by value.
+    pub const fn tag(self) -> u8 {
         match self {
             Self::PeerKey => 0,
             Self::Ip => 1,
@@ -32,7 +36,8 @@ impl BlockKind {
         }
     }
 
-    pub fn from_tag(tag: u8) -> Option<Self> {
+    /// The kind named by tag byte `tag`, or `None` for an unknown byte.
+    pub const fn from_tag(tag: u8) -> Option<Self> {
         match tag {
             0 => Some(Self::PeerKey),
             1 => Some(Self::Ip),
@@ -68,7 +73,7 @@ impl BlockLookup {
     /// The bool verdict: only a definite block blocks. An indeterminate
     /// lookup fails open, exactly as the bool seam always has.
     #[must_use]
-    pub fn is_blocked(&self) -> bool {
+    pub const fn is_blocked(&self) -> bool {
         matches!(self, Self::Blocked)
     }
 }
@@ -87,7 +92,7 @@ pub enum BlockLookupFailure {
 impl BlockLookupFailure {
     /// The failure's operator-facing label, for logs and diagnostics.
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Corrupt => "corrupt block row",
             Self::Storage => "block storage read failed",

@@ -4,7 +4,7 @@ Runs examples/wasm-size-budget.sh against synthetic bundles: a bundle at
 the ceiling passes, one byte over fails with app, size and ceiling, the
 override file and ROC_WASM_BUDGET_BYTES raise a ceiling, and malformed
 calls are refused. It also checks that every web build script reaches
-the helper, either directly or through build-midway.sh.
+the helper, either directly or through a reviewed shared builder.
 """
 
 import os
@@ -56,6 +56,17 @@ class WasmSizeBudget(unittest.TestCase):
         env["ROC_WASM_BUDGET_BYTES"] = "lots"
         self.assertEqual(run("tiny-app", self.bundle(10), env=env).returncode, 2)
 
+    def test_release_mode_warns_up_to_twice_the_ceiling(self):
+        env = {"ID_WASM_BUDGET_WARN": "1"}
+        for size in (409601, 819200):
+            over = run("tiny-app", self.bundle(size), env=env)
+            self.assertEqual(over.returncode, 0, over.stderr)
+            self.assertIn(f"warning: tiny-app is {size} bytes, over its 409600-byte ceiling", over.stderr)
+        self.assertEqual(run("tiny-app", self.bundle(819201), env=env).returncode, 1)
+        quiet = run("tiny-app", self.bundle(409600), env=env)
+        self.assertNotIn("warning", quiet.stderr)
+        self.assertEqual(run("tiny-app", self.bundle(409601), env={"ID_WASM_BUDGET_WARN": "0"}).returncode, 1)
+
     def test_reviewed_override_rows_apply_per_app(self):
         rows = [line.split() for line in OVERRIDES.read_text().splitlines() if line and not line.startswith("#")]
         self.assertTrue(rows, "the override file lists the apps measured over the default")
@@ -69,7 +80,9 @@ class WasmSizeBudget(unittest.TestCase):
         self.assertGreater(ceiling, 0)
 
     def test_reviewed_ceilings_use_measured_size_and_bounded_headroom(self):
-        # 10% above the measured bundle rounded up once to a 64 KiB page.
+        # Between 10% and 20% above the measured bundle, rounded up to a
+        # 64 KiB page: the reviewed rule (10%) and the fleet's budget bumper
+        # (15%) both pass, and a ceiling far above its measurement fails.
         page = 64 * 1024
         for line in OVERRIDES.read_text().splitlines():
             if not line or line.startswith("#"):
@@ -77,8 +90,11 @@ class WasmSizeBudget(unittest.TestCase):
             app, ceiling, _, label, size, *_ = line.split()
             with self.subTest(app=app):
                 self.assertEqual(label, "measured")
-                pages = (int(size) * 11 + 10 * page - 1) // (10 * page)
-                self.assertEqual(int(ceiling), pages * page)
+                low = (int(size) * 11 + 10 * page - 1) // (10 * page) * page
+                high = (int(size) * 12 + 10 * page - 1) // (10 * page) * page
+                self.assertEqual(int(ceiling) % page, 0)
+                self.assertGreaterEqual(int(ceiling), low)
+                self.assertLessEqual(int(ceiling), high)
 
     def test_missing_bundle_and_bad_calls(self):
         self.assertEqual(run("tiny-app", str(self.dir / "none.wasm")).returncode, 1)
@@ -87,10 +103,15 @@ class WasmSizeBudget(unittest.TestCase):
     def test_every_web_build_reaches_the_helper(self):
         midway = (ID_ROOT / "scripts" / "build-midway.sh").read_text()
         self.assertIn("wasm_size_budget", midway)
+        compact = "examples/roc-web-wasm/build-compact.sh"
+        self.assertIn('wasm_size_budget "$slug" "$final"', (ID_ROOT / compact).read_text())
         missing = []
         for script in sorted((ID_ROOT / "apps").glob("*/web/build.sh")):
             text = script.read_text()
-            if "build-midway.sh" not in text and "wasm_size_budget" not in text:
+            if compact in text:
+                app = script.parent.parent.name
+                self.assertTrue(text.rstrip().endswith(f"exec bash ../../../{compact} {app}"), app)
+            elif "build-midway.sh" not in text and "wasm_size_budget" not in text:
                 missing.append(script.parent.parent.name)
         self.assertEqual(missing, [])
 

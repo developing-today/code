@@ -11,6 +11,10 @@ use id_sync::relay_gate::{AllowlistFrontier, GateDecision, GateRefusal, RelayGat
 use id_sync::relay_ingest::RelayIngestMetrics;
 use proptest::prelude::*;
 
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
 fn hex_key(key: &SigningKey) -> String {
     key.verifying_key()
         .to_bytes()
@@ -44,9 +48,9 @@ proptest! {
             ChainedContent::Inline { bytes: body },
             at,
         )
-        .expect("chained envelope signs");
+        .map_err(failed("chained envelope signs"))?;
         let msg = RelayedMessage::new(env);
-        let msg_id = msg.message_id().expect("message id");
+        let msg_id = msg.message_id().map_err(failed("message id"))?;
 
         let mut denied_gate = RelayGate::new(&relay_key, AllowlistFrontier::new());
         match denied_gate.decide(&msg, at.saturating_add(1)) {
@@ -68,7 +72,7 @@ proptest! {
                 unreachable!()
             }
         };
-        prop_assert_eq!(forwarded.message_id().expect("forwarded id"), msg_id);
+        prop_assert_eq!(forwarded.message_id().map_err(failed("forwarded id"))?, msg_id);
         prop_assert_eq!(forwarded.hops.len(), 1);
         prop_assert_eq!(gate.forwarded(), 1);
         prop_assert_eq!(gate.dedupe_len(), 1);
@@ -97,7 +101,7 @@ proptest! {
     ) {
         let limits = BridgeLimits::default();
         let encoded = encode_batch(&events);
-        let decoded = decode_batch(&encoded, &limits).expect("valid batch decodes");
+        let decoded = decode_batch(&encoded, &limits).map_err(failed("valid batch decodes"))?;
         prop_assert_eq!(&decoded, &events);
 
         let mut with_trailing = encoded.clone();
@@ -148,7 +152,7 @@ proptest! {
 
         prop_assert!(B02SnapshotPublisher::new(0).is_err());
         prop_assert!(B02SnapshotPublisher::new(B02_SNAPSHOT_MAX_TTL_MS + 1).is_err());
-        let publisher = B02SnapshotPublisher::new(ttl_ms).expect("valid ttl constructs");
+        let publisher = B02SnapshotPublisher::new(ttl_ms).map_err(failed("valid ttl constructs"))?;
         prop_assert_eq!(publisher.refresh_due_at_ms(), None);
         prop_assert!(publisher.refresh_due(now_ms));
 

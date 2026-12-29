@@ -197,9 +197,9 @@ img.ProseMirror-separator {
 }
 
 .editor-page.editor-chrome-collapsed .editor-inline-header:hover,
-.editor-page.editor-chrome-collapsed:focus-within .editor-inline-header,
+.editor-page.editor-chrome-collapsed .editor-inline-header:focus-within,
 .editor-page.editor-chrome-collapsed .editor-inline-footer:not(.floating):hover,
-.editor-page.editor-chrome-collapsed:focus-within .editor-inline-footer:not(.floating) {
+.editor-page.editor-chrome-collapsed .editor-inline-footer:not(.floating):focus-within {
   max-height: 64px;
   padding-top: revert;
   padding-bottom: revert;
@@ -1161,6 +1161,26 @@ img.ProseMirror-separator {
   outline: 2px solid var(--color-primary, #58a6ff);
   outline-offset: 1px;
   opacity: 1;
+}
+
+/* Leave room for the query on phones and at browser zoom. A zero flex
+   basis lets the count and toolbar squeeze the field to its padding. */
+@media (max-width: 600px), (pointer: coarse) {
+  .search-field {
+    flex: 1 1 12rem;
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .search-panel :is(.search-btn, .search-toggle) {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  .search-panel :is(.search-toggle, .search-match-count) {
+    opacity: 1;
+  }
 }
 
 /* prosemirror-search match highlighting */

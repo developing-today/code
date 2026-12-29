@@ -194,7 +194,7 @@ where
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```text
 /// cmd_put_hash("data.bin").await?;
 /// // Prints: abc123...def456
 /// ```

@@ -35,8 +35,8 @@ on:
     - cron: "17 7 * * *"
   workflow_dispatch:
 
-# Let active builds and Pages publication finish. Only the latest pending
-# main push per book is needed. Manual, nightly and PR checks are independent.
+# Let active builds finish. Only the latest pending main push per book is
+# needed; manual and nightly runs are independent (no pull_request or Pages deploy).
 concurrency:
   group: docs-${{ github.workflow }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
   cancel-in-progress: false

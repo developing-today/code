@@ -41,6 +41,17 @@ try{
   await a.p.reload();
   await tap(a.p,"Message");
   await a.p.locator(".id-dm-in p").filter({hasText:"Private hello"}).waitFor();
+  // The received message is already mounted when the preferences change.
+  const sender=a.p.locator(".id-dm-in .id-person-label").first();
+  const name=await sender.locator("bdi").innerText();
+  assert.ok(name && !name.includes(b.actor.slice(-8)));
+  assert.equal(await sender.innerText(),name);
+  await a.p.getByLabel("Show account IDs").check();
+  assert.ok((await sender.innerText()).includes(b.actor.slice(-8)));
+  assert.equal(await sender.getAttribute("title"),b.actor);
+  await a.p.getByLabel(/Streamer mode/).check();
+  assert.equal(await sender.innerText(),name);
+  assert.equal(await sender.getAttribute("title"),name);
   for(const {p} of [a,b])assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.deepEqual(errors,[]);
   console.log("Two signed-in mobile sessions followed, requested, accepted, sent and read a private message.");

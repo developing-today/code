@@ -26,3 +26,22 @@ The WebKit harness loads the unchanged file contents into an offline
 page because its Linux runner rejects direct file navigation in that
 context. The existing Chromium check retains direct file navigation and
 its broader coverage, including Web Locks. Neither test establishes physical-device support or shared sync.
+
+## Host ABI & Platform Contract
+
+- Drives [`../../apps/lending/web/lending-web.wasm`](../../apps/lending/app.toml)
+  via `WebWasmApp` ([`desk.mjs`](desk.mjs),
+  [`../roc-web-wasm/web/runtime.mjs`](../roc-web-wasm/web/runtime.mjs)) on the
+  14-export `wasm32` `web_*` contract in
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_abi_version() -> 1`),
+  distinct from the 16-export Plaza ABI v1 in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md).
+- Matches [`../../apps/lending/app.toml`](../../apps/lending/app.toml)
+  (`purity = "pure"`, `permissions = []`): the guest requests no host
+  capabilities via `web_wants` (see
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

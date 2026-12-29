@@ -434,6 +434,10 @@ impl WorldActor {
                 return;
             }
             self.metrics.record_queue_depth(receiver.len() as u64);
+            // A scope preflight authorizes the following operation. Counting it
+            // as work here would charge admitted operations twice and turn a
+            // flood of bucket refusals into host-wide overload (#20616).
+            let scope_preflight = matches!(&command, WorldCommand::AuthorizeScope { .. });
             // Group commit (#8239): an unsigned Input at the head of the
             // queue drains the unsigned Inputs already behind it into one
             // batch, persisted with a single journal sync. The drain stops
@@ -497,7 +501,7 @@ impl WorldActor {
             }
             if std::mem::take(&mut self.command_refused) {
                 self.metrics.record_refused_command();
-            } else {
+            } else if !scope_preflight {
                 self.metrics.record_command(started.elapsed());
             }
             self.after_change().await;
@@ -4450,11 +4454,8 @@ mod authority_boundary_tests {
         // a fail-closed gap, not a bypass, but the audit pins it
         // here so registry growth without an executor fails loudly
         // instead of silently returning `unknown_cap` to a granted
-        // world. The two speech request providers (audit finding F-1) plus
-        // the 17 staged multi-platform / layout-introspection / composition
-        // host Request providers registered in M1 PR-03 ahead of M2/M6 host
-        // execution wiring are documented exceptions that fail closed with
-        // `unknown_cap` until their runtime executors land.
+        // world. Speech (F-1) and staged platform requests must
+        // refuse even when the world has an explicit grant.
         const STAGED_NO_EXECUTOR: &[&str] = &[
             "speech.transcribe",
             "speech.synthesize",
@@ -4472,6 +4473,35 @@ mod authority_boundary_tests {
             "clipboard.write",
             "fs.sandbox.read",
             "fs.sandbox.write",
+            // #31852 and Epic #31813 M7 declare these for console adapters.
+            // The world actor has no console device or cartridge executor.
+            "display.framebuffer",
+            "input.gamepad",
+            "input.keypad",
+            "input.pointer",
+            "input.keyboard",
+            "audio.tone",
+            "audio.beep",
+            "storage.disk",
+            "program.cartridge",
+            "timer.delay",
+            "timer.sound",
+            "netplay.rollback",
+            "display.text-stream",
+            "display.tile-text",
+            "input.controller",
+            "input.keyboard-text",
+            "program.bundle",
+            "program.gba",
+            "program.rom",
+            "program.story",
+            "program.world",
+            "step.frame",
+            "step.instruction",
+            "step.turn",
+            "storage.memory-card",
+            "storage.snapshot",
+            "storage.sram",
         ];
         let mut actor = boundary_actor();
         let mut served = 0;
@@ -4479,25 +4509,24 @@ mod authority_boundary_tests {
             if entry.kind != ProviderKind::Request || entry.side != ProviderSide::Host {
                 continue;
             }
-            match actor.execute(&request(entry.name)) {
-                Ok(_) => served += 1,
-                Err(error) if STAGED_NO_EXECUTOR.contains(&entry.name) => {
-                    assert_eq!(
-                        error.code(),
-                        CapError::unknown().code(),
-                        "{} is registered with no executor and must fail closed",
-                        entry.name
-                    );
-                }
-                Err(error) => {
+            let result = actor.execute(&request(entry.name));
+            if STAGED_NO_EXECUTOR.contains(&entry.name) {
+                assert_eq!(
+                    result.unwrap_err().code(),
+                    CapError::unknown().code(),
+                    "{} is registered with no executor and must fail closed",
+                    entry.name
+                );
+            } else {
+                if let Err(error) = result {
                     assert_ne!(
                         error.code(),
                         CapError::unknown().code(),
                         "{} must dispatch to an executor, got unknown_cap",
                         entry.name
                     );
-                    served += 1;
                 }
+                served += 1;
             }
         }
         let expected = CATALOG_ENTRIES

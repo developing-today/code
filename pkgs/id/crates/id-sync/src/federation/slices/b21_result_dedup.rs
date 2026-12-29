@@ -500,7 +500,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn result_set_and_coordinator_observability_track_state_transitions() {
+    fn result_set_and_coordinator_observability_track_state_transitions() -> Result<(), String> {
         let mut results = ResultSet::new();
         let r1 = [1u8; 32];
         let body = [2u8; 32];
@@ -514,7 +514,7 @@ mod tests {
             results.register(r1, body, p2, vec![3, 4]),
             Registration::Merged
         );
-        let entry = results.get(&r1).expect("entry present");
+        let entry = results.get(&r1).ok_or("missing merged result")?;
         assert_eq!(entry.provenance_count(), 2);
         assert!(entry.has_responder(&p1));
         assert!(entry.has_responder(&p2));
@@ -542,5 +542,6 @@ mod tests {
         assert!(coord.evict_results(&req, 25));
         assert_eq!(coord.completed_count(), 0);
         assert_eq!(coord.evicted_count(), 1);
+        Ok(())
     }
 }

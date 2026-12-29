@@ -50,7 +50,9 @@ git push -u origin "$(git branch --show-current)"
 ```
 
 Regression: `scripts/worktree-first-push.test.sh` (bare-remote proof, wired
-into `scripts-test.yml`).
+into `.github/workflows/scripts-test.yml` — `17 7 * * *` daily 07:17 UTC
+plus `workflow_dispatch`, 5–15 min per-job timeouts; see
+[doc/fleet-schedule-registry.md](../fleet-schedule-registry.md)).
 
 ## Never work in the session's default worktree
 

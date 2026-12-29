@@ -1,4 +1,5 @@
 """RFC 8410 X.509 tests (#27147). Oracle: RFC 8410 sections 3 and 6."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -43,7 +44,9 @@ class AlgorithmIdentifierTest(unittest.TestCase):
 class SignatureTest(unittest.TestCase):
     def test_raw_signature_accepted(self):
         raw = bytes(range(64))
-        self.assertEqual(mod.validate_signature_bit_string(bit_string(raw), ED25519), raw)
+        self.assertEqual(
+            mod.validate_signature_bit_string(bit_string(raw), ED25519), raw
+        )
         # A raw signature may legitimately start with 0x30.
         raw30 = b"\x30" + bytes(63)
         self.assertEqual(
