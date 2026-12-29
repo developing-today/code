@@ -78,5 +78,43 @@ try {
   await page.getByText(/café, west; a\\b/).first().waitFor();
   for (const name of ["alice","bob"]) await submit("remove "+name);
   assert.deepEqual(await getCards(),[]);
+  // Exercise Add through the same player with a real book and guest.
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({width,height:800});
+    await start();
+    const form = page.locator('.tool-form[data-tool-id="contacts"] form');
+    const key = form.getByRole("textbox",{name:"Their key"});
+    const alias = form.getByRole("textbox",{name:"Your name for them"});
+    const add = async (value, name) => {
+      await key.fill(value);
+      await alias.fill(name);
+      await form.getByRole("button",{name:"Add",exact:true}).click();
+    };
+    assert.match(await form.innerText(), /16–128/);
+    assert.match(await form.innerText(), /No spaces/i);
+    await add(a,"Tavi-QA_1.x");
+    const before = await getCards();
+    assert.equal(before[0].petname,"tavi-qa_1.x");
+    for (const [value,name,invalid] of [
+      ["","",key], [b.slice(1),"sky",key], ["k".repeat(129),"sky",key],
+      ["tavi-qa-20261229","Tavi QA Export",key], [b,"",alias],
+      [b,"Tavi QA Export",alias], [b,"sky!",alias], [b,"ALL",alias],
+      [b,"x".repeat(33),alias],
+    ]) {
+      await add(value,name);
+      assert.equal(await invalid.getAttribute("aria-invalid"),"true");
+      assert.match(await page.locator(".tool-form-error").innerText(), invalid === key ? /key/ : /alias/);
+      assert.ok(await invalid.evaluate(node => document.activeElement === node));
+      assert.match(await invalid.getAttribute("aria-describedby"), /-error .*?-hint/);
+      assert.equal(await key.inputValue(),value);
+      assert.equal(await alias.inputValue(),name);
+      assert.deepEqual(await getCards(),before);
+    }
+    await add("K".repeat(128),"x".repeat(32));
+    assert.equal((await getCards()).length,2);
+    for (const name of ["tavi-qa_1.x","x".repeat(32)]) await submit("remove "+name);
+    assert.deepEqual(await getCards(),[]);
+    console.log("CONTACTS_ADD_OK",width);
+  }
   console.log("CONTACTS_VCARD_BROWSER_OK");
 } finally { await browser.close(); }
