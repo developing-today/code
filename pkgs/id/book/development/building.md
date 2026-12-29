@@ -83,14 +83,15 @@ The web variant embeds the frontend at compile time, so the frontend is built fi
 cd web && bun install && bun run build
 ```
 
-The `web/package.json` build script is four steps:
+The `web/package.json` build script is five steps:
 
-| Script           | Command                                                                                                                              |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `build:js`       | `bun build src/main.ts --outdir=dist --minify --sourcemap=external --entry-naming=[name].[hash].js`                                  |
-| `build:sw`       | `bun build src/sw.ts --outdir=dist --minify --entry-naming=[name].js`                                                                |
-| `build:css`      | `node_modules/.bin/tailwindcss -i src/input.css -o dist/styles.css --minify`                                                         |
-| `build:manifest` | `bun run scripts/build-manifest.ts` — renames the stylesheet to its hashed name and writes the asset manifest the templates consume. |
+| Script           | Command                                                                                                                                      |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `build:js`       | `bun build src/main.ts --outdir=dist --minify --sourcemap=external --entry-naming=[name].[hash].js`                                          |
+| `build:sw`       | `bun build src/sw.ts --outdir=dist --minify --entry-naming=[name].js`                                                                        |
+| `build:css`      | `node_modules/.bin/tailwindcss -i src/input.css -o dist/styles.css --minify`                                                                 |
+| `build:manifest` | `bun run scripts/build-manifest.ts` — renames the stylesheet to its hashed name and writes the asset manifest the templates consume.         |
+| `build:assets`   | `bun run scripts/build-assets.mjs` — copies `src/assets/mark-<color>.png` colorway images into `dist/` for `/assets/mark-<color>.png`.       |
 
 Output lands in `web/dist`. The root package's `build.rs` enforces the ordering: with the `web` feature on, a release-profile build fails when `web/dist` is missing or holds nothing but its `.gitkeep` placeholder, and the failure message names the `bun install && bun run build` command above. A non-release build creates the directory when it is absent, so `cargo check` and `cargo test` compile on a clean checkout.
 
