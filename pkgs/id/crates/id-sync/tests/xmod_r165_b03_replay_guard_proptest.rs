@@ -458,7 +458,8 @@ proptest! {
         for (err, expected_label, expected_fault) in &cases {
             prop_assert_eq!(err.as_str(), *expected_label);
             prop_assert_eq!(err.is_capacity_or_clock_fault(), *expected_fault);
-            prop_assert!(!format!("{err}").is_empty());
+            let rendered = format!("{err}");
+            prop_assert!(!rendered.is_empty());
         }
     }
 }

@@ -101,7 +101,7 @@ proptest! {
         trailing.push(0xAA);
         prop_assert!(matches!(
             ChunkHeader::decode_canonical(&trailing),
-            Err(ServerProfileError::TrailingBytes { .. })
+            Err(ServerProfileError::InvalidChunkHeader(_))
         ));
 
         // FlowController credit conservation.
@@ -143,7 +143,7 @@ proptest! {
         bad_path in "[a-z0-9_-]{1,12}",
     ) {
         let dir = tempfile::tempdir().unwrap();
-        let graph = ReplayGraph::open(dir.path(), &[], &[]).unwrap();
+        let graph = ReplayGraph::open(dir.path(), &[]).unwrap();
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

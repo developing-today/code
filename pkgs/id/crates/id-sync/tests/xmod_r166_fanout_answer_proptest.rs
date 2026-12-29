@@ -170,8 +170,8 @@ proptest! {
         prop_assert_eq!(late_ans.unanswered_peers, vec![String::from("p1")]);
         prop_assert_eq!(late_ans.provenance[1].status, HopStatus::Timeout);
         prop_assert_eq!(late_ans.provenance[1].generated_at, deadline);
-        prop_assert_eq!(late_ans.provenance[1].responder_signature, None);
-        prop_assert_eq!(late_ans.provenance[1].receipt_digest, None);
+        prop_assert_eq!(&late_ans.provenance[1].responder_signature, &None);
+        prop_assert_eq!(&late_ans.provenance[1].receipt_digest, &None);
 
         // One ms before deadline is kept.
         let mut ontime_c = FanoutCollector::new(String::from("me"), Vec::new(), 10, deadline);
@@ -307,7 +307,7 @@ proptest! {
             prop_assert!(false, "FanoutAnswer failed to deserialize");
             return Ok(());
         };
-        prop_assert_eq!(decoded, ans);
+        prop_assert_eq!(&decoded, &ans);
 
         // Unknown top-level field must be rejected.
         let mut val = match serde_json::to_value(&decoded) {
@@ -332,10 +332,14 @@ proptest! {
             FanoutError::StatusNeedsResponse(HopStatus::Answered),
         ];
         for err in &errs {
-            prop_assert!(!format!("{err}").is_empty());
+            let rendered = format!("{err}");
+            prop_assert!(!rendered.is_empty());
         }
-        prop_assert!(format!("{}", errs[0]).contains(&peer));
-        prop_assert!(format!("{}", errs[1]).contains(&peer));
-        prop_assert!(format!("{}", errs[2]).contains(&peer));
+        let err0_rendered = format!("{}", errs[0]);
+        let err1_rendered = format!("{}", errs[1]);
+        let err2_rendered = format!("{}", errs[2]);
+        prop_assert!(err0_rendered.contains(&peer));
+        prop_assert!(err1_rendered.contains(&peer));
+        prop_assert!(err2_rendered.contains(&peer));
     }
 }

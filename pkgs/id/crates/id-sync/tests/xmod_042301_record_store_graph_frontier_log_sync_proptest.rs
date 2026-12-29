@@ -85,7 +85,7 @@ proptest! {
         extended.extend_from_slice(&trailing);
         prop_assert!(matches!(
             decode_envelope(&extended),
-            Err(RecordStoreError::Corrupt { .. })
+            Err(RecordStoreError::Decode(_))
         ));
     }
 
@@ -93,11 +93,13 @@ proptest! {
     fn version_record_codec_roundtrips_across_all_ingress_paths(
         env in arb_envelope(),
         path in arb_ingress_path(),
+        source in "[a-z][a-z0-9_-]{0,15}",
         admitted_at in any::<u64>(),
     ) {
         let record = VersionRecord {
             envelope: env,
             path,
+            source,
             admitted_at,
         };
         let bytes = record.encode();

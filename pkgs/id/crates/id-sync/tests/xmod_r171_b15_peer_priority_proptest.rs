@@ -282,7 +282,7 @@ proptest! {
         }
 
         let outcome = search.outcome();
-        prop_assert_eq!(outcome.results, expected);
+        prop_assert_eq!(&outcome.results, &expected);
         prop_assert_eq!(outcome.result_count(), search.result_count());
         prop_assert!(outcome.is_stopped());
         prop_assert_eq!(outcome.not_asked.len(), search.remaining_remotes());
@@ -326,10 +326,10 @@ proptest! {
         prop_assert_eq!(search.next(10), Ok(Next::Stop(StopReason::Exhausted)));
         let outcome = search.outcome();
         prop_assert!(outcome.local_not_found);
-        prop_assert_eq!(outcome.absent_at, expected_absent);
-        prop_assert_eq!(outcome.failed_at, expected_failed);
+        prop_assert_eq!(&outcome.absent_at, &expected_absent);
+        prop_assert_eq!(&outcome.failed_at, &expected_failed);
         prop_assert!(outcome.not_asked.is_empty());
-        prop_assert_eq!(outcome.pending, None);
+        prop_assert_eq!(&outcome.pending, &None);
         prop_assert_eq!(outcome.has_gaps(), !outcome.failed_at.is_empty());
     }
 
@@ -364,8 +364,8 @@ proptest! {
         );
 
         let outcome = search.outcome();
-        prop_assert_eq!(outcome.failed_at, vec!["peer-0".to_owned()]);
-        prop_assert_eq!(outcome.pending, None);
+        prop_assert_eq!(&outcome.failed_at, &vec!["peer-0".to_owned()]);
+        prop_assert_eq!(&outcome.pending, &None);
         prop_assert_eq!(outcome.not_asked.len(), peer_count - 1);
         prop_assert_eq!(search.remaining_remotes(), peer_count - 1);
         prop_assert!(outcome.has_gaps());

@@ -34,12 +34,15 @@ proptest! {
         upper in "[A-Z]{1,8}",
         extra_len in 65_usize..96_usize,
     ) {
-        prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err());
+        let bad_kind_name = format!("{bad_kind}:{name}");
+        prop_assert!(validate(&bad_kind_name).is_err());
         prop_assert!(validate(&name).is_err());
         prop_assert!(validate("room:").is_err());
-        prop_assert!(validate(&format!("room:{name}{upper}")).is_err());
+        let upper_name = format!("room:{name}{upper}");
+        prop_assert!(validate(&upper_name).is_err());
         let oversized = "a".repeat(extra_len);
-        prop_assert!(validate(&format!("room:{oversized}")).is_err());
+        let oversized_name = format!("room:{oversized}");
+        prop_assert!(validate(&oversized_name).is_err());
     }
 
     #[test]
@@ -125,9 +128,10 @@ proptest! {
             obj.get("endpoint").and_then(serde_json::Value::as_str),
             Some(endpoint.as_str())
         );
+        let expected_service = format!("room:{name}");
         prop_assert_eq!(
             obj.get("service").and_then(serde_json::Value::as_str),
-            Some(format!("room:{name}").as_str())
+            Some(expected_service.as_str())
         );
         prop_assert_eq!(
             obj.get("expires_at").and_then(serde_json::Value::as_u64),

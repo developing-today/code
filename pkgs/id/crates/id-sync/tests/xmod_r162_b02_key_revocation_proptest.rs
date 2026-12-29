@@ -218,8 +218,8 @@ proptest! {
             prop_assert_eq!(rb.signed_bytes.as_slice(), bytes_before.as_slice());
             prop_assert_eq!(rb.admission_evidence.policy_version, 1);
             prop_assert_eq!(
-                rb.status,
-                RecordStatus::Flagged {
+                &rb.status,
+                &RecordStatus::Flagged {
                     flagged_at: t_after + 1,
                     cause: AffectCause::AdmittedBeforeRevocation,
                 }
@@ -231,8 +231,8 @@ proptest! {
             prop_assert_eq!(rd.signed_bytes.as_slice(), bytes_during.as_slice());
             prop_assert_eq!(rd.admission_evidence.policy_version, 2);
             prop_assert_eq!(
-                rd.status,
-                RecordStatus::Quarantined {
+                &rd.status,
+                &RecordStatus::Quarantined {
                     quarantined_at: t_after + 1,
                     cause: AffectCause::AdmittedUnderRevocation,
                 }
@@ -241,11 +241,11 @@ proptest! {
             prop_assert_eq!(rd.status.historical_validity(), HistoricalValidity::Indeterminate);
         }
         if let Some(ra) = reg.find_record("r-after") {
-            prop_assert_eq!(ra.status, RecordStatus::Accepted);
+            prop_assert_eq!(&ra.status, &RecordStatus::Accepted);
             prop_assert_eq!(ra.status.historical_validity(), HistoricalValidity::Valid);
         }
         if let Some(ro) = reg.find_record("r-other") {
-            prop_assert_eq!(ro.status, RecordStatus::Accepted);
+            prop_assert_eq!(&ro.status, &RecordStatus::Accepted);
         }
 
         // Earlier effective_from escalates r-before from Flagged to Quarantined.
@@ -260,8 +260,8 @@ proptest! {
         if let Some(rb) = reg.find_record("r-before") {
             prop_assert_eq!(rb.signed_bytes.as_slice(), bytes_before.as_slice());
             prop_assert_eq!(
-                rb.status,
-                RecordStatus::Quarantined {
+                &rb.status,
+                &RecordStatus::Quarantined {
                     quarantined_at: t_after + 2,
                     cause: AffectCause::AdmittedUnderRevocation,
                 }

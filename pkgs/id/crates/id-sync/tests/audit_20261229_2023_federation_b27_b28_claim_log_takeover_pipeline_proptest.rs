@@ -178,16 +178,10 @@ proptest! {
 
         // Re-attesting rec-late with the unrevoked honest key clears its quarantine.
         let sig_honest = honest.sign(&payload).to_bytes();
-        prop_assert!(
-            resp.revalidate(
-                "rec-late",
-                &RevalidationEvidence::Reattested {
-                    key: pk_honest,
-                    signature: sig_honest,
-                },
-                310,
-            )
-            .is_ok()
-        );
+        let evidence = RevalidationEvidence::Reattested {
+            key: pk_honest,
+            signature: sig_honest,
+        };
+        prop_assert!(resp.revalidate("rec-late", &evidence, 310).is_ok());
     }
 }

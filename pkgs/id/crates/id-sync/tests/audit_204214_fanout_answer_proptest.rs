@@ -187,7 +187,7 @@ proptest! {
             prop_assert_eq!(hop.status, expected_status);
             prop_assert_eq!(hop.generated_at, at);
             prop_assert_eq!(hop.responder_signature.as_deref(), Some(sig.as_str()));
-            prop_assert_eq!(hop.receipt_digest, receipt);
+            prop_assert_eq!(&hop.receipt_digest, &receipt);
             prop_assert!(answer.is_complete());
             prop_assert!(answer.unanswered_peers.is_empty());
             let mut expected_results = local_results;

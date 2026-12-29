@@ -185,8 +185,10 @@ proptest! {
         };
         prop_assert_eq!(stale, Err(expected_err));
         let rendered = expected_err.to_string();
-        prop_assert!(rendered.contains(&format!("{expected_age}s old")));
-        prop_assert!(rendered.contains(&format!("{bound}s announcement lifetime")));
+        let age_text = format!("{expected_age}s old");
+        prop_assert!(rendered.contains(&age_text));
+        let bound_text = format!("{bound}s announcement lifetime");
+        prop_assert!(rendered.contains(&bound_text));
     }
 
     #[test]
@@ -273,14 +275,20 @@ proptest! {
         prop_assert_eq!(rows[1].attribution[0].0, registry_key(1));
         prop_assert_eq!(rows[1].attribution[1].0, registry_key(2));
         prop_assert_eq!(rows[1].attribution[2].0, registry_key(3));
-        prop_assert!(matches!(
-            rows[1].attribution[0].1,
-            Standing::Listed { seq, .. } if seq == seq_a
-        ));
-        prop_assert!(matches!(
-            rows[1].attribution[1].1,
-            Standing::Listed { seq, .. } if seq == seq_b
-        ));
+        prop_assert!(
+            matches!(
+                rows[1].attribution[0].1,
+                Standing::Listed { seq, .. } if seq == seq_a
+            ),
+            "expected attribution[0] Listed at seq_a"
+        );
+        prop_assert!(
+            matches!(
+                rows[1].attribution[1].1,
+                Standing::Listed { seq, .. } if seq == seq_b
+            ),
+            "expected attribution[1] Listed at seq_b"
+        );
         prop_assert_eq!(&rows[1].attribution[2].1, &Standing::Silent);
         prop_assert_eq!(rows[1].listed_by(), vec![registry_key(1), registry_key(2)]);
         prop_assert_eq!(rows[0].listed_by(), vec![registry_key(2)]);
@@ -327,14 +335,20 @@ proptest! {
         // While B still lists the world live, the row stands and carries A's tombstone reason.
         let rows = attributed_search(&lists, "harbor", None, BASE_NOW);
         prop_assert_eq!(rows.len(), 1);
-        prop_assert!(matches!(
-            &rows[0].attribution[0],
-            (k, Standing::Delisted { reason: r, .. }) if *k == registry_key(1) && r == &reason
-        ));
-        prop_assert!(matches!(
-            &rows[0].attribution[1],
-            (k, Standing::Listed { seq: s, .. }) if *k == registry_key(2) && *s == seq
-        ));
+        prop_assert!(
+            matches!(
+                &rows[0].attribution[0],
+                (k, Standing::Delisted { reason: r, .. }) if *k == registry_key(1) && r == &reason
+            ),
+            "expected attribution[0] Delisted by registry 1 with the tombstone reason"
+        );
+        prop_assert!(
+            matches!(
+                &rows[0].attribution[1],
+                (k, Standing::Listed { seq: s, .. }) if *k == registry_key(2) && *s == seq
+            ),
+            "expected attribution[1] Listed by registry 2 at seq"
+        );
         prop_assert_eq!(rows[0].listed_by(), vec![registry_key(2)]);
 
         // Querying only the delisting registry yields no row.
@@ -556,7 +570,7 @@ proptest! {
         prop_assert_eq!(result.refused[0].list.registry_key, registry_key(1));
 
         // Refused list must not appear in row attribution; rows match `attributed_search` on served slice.
-        prop_assert_eq!(result.rows, attributed_search(&lists[1..], "", None, query_now));
+        prop_assert_eq!(&result.rows, &attributed_search(&lists[1..], "", None, query_now));
         if let Some(row) = result.rows.first() {
             prop_assert_eq!(row.attribution.len(), 1);
             prop_assert_eq!(row.attribution[0].0, registry_key(2));

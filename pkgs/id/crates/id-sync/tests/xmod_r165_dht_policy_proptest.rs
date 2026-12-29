@@ -35,7 +35,7 @@ proptest! {
     #[test]
     fn prop_from_worlds_empty_maps_to_off(probe in arb_world()) {
         let policy = DhtPolicy::from_worlds(Vec::<String>::new());
-        prop_assert_eq!(policy, DhtPolicy::Off);
+        prop_assert_eq!(&policy, &DhtPolicy::Off);
         prop_assert!(policy.is_off());
         prop_assert!(!policy.is_on());
         prop_assert!(!policy.is_server_wide());
@@ -133,8 +133,10 @@ proptest! {
         let p2 = DhtPolicy::from_server(server_on);
         prop_assert_eq!(&p1, &p1.clone());
         prop_assert_eq!(&p2, &p2.clone());
-        prop_assert!(!format!("{p1:?}").is_empty());
-        prop_assert!(!format!("{p2:?}").is_empty());
+        let p1_debug = format!("{p1:?}");
+        let p2_debug = format!("{p2:?}");
+        prop_assert!(!p1_debug.is_empty());
+        prop_assert!(!p2_debug.is_empty());
     }
 
     #[test]

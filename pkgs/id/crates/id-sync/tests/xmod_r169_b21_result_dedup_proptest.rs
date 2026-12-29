@@ -76,7 +76,7 @@ proptest! {
         rev.register(rid_a, body_a, p2, proof2);
         rev.register(rid_a, body_a, p1, proof1);
 
-        prop_assert_eq!(fwd, rev);
+        prop_assert_eq!(&fwd, &rev);
         prop_assert_eq!(fwd.digest(), rev.digest());
     }
 
@@ -119,7 +119,7 @@ proptest! {
         let mut coord = RequestCoordinator::new(4);
 
         let first = coord.observe(req, resv_orig, expires_at, now);
-        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: resv_orig });
+        prop_assert_eq!(&first, &ShortCircuit::NewWork { reservation: resv_orig });
         prop_assert!(first.requires_execution());
         prop_assert!(!first.is_short_circuited());
         prop_assert_eq!(coord.in_flight_count(), 1);
@@ -127,8 +127,8 @@ proptest! {
         for expected_att in 1..=dup_count {
             let next = coord.observe(req, resv_dup, expires_at.saturating_add(100), now);
             prop_assert_eq!(
-                next,
-                ShortCircuit::Attached {
+                &next,
+                &ShortCircuit::Attached {
                     reservation: resv_orig,
                     attachments: expected_att,
                 }

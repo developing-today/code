@@ -422,8 +422,10 @@ proptest! {
             let rendered = format!("{reason}");
             prop_assert!(!rendered.is_empty());
         }
-        prop_assert!(format!("{}", variants[2]).contains(&claimed));
-        prop_assert!(format!("{}", variants[2]).contains(&bound_to));
-        prop_assert!(format!("{}", variants[5]).contains(&scope));
+        let mismatch_rendered = format!("{}", variants[2]);
+        prop_assert!(mismatch_rendered.contains(&claimed));
+        prop_assert!(mismatch_rendered.contains(&bound_to));
+        let scope_rendered = format!("{}", variants[5]);
+        prop_assert!(scope_rendered.contains(&scope));
     }
 }

@@ -258,11 +258,13 @@ proptest! {
 
         prop_assert_eq!(unknown.label(), "unknown_identity");
         prop_assert!(unknown.is_identity_failure());
-        prop_assert!(format!("{unknown}").contains(&claimed));
+        let unknown_msg = format!("{unknown}");
+        prop_assert!(unknown_msg.contains(&claimed));
 
         prop_assert_eq!(unbound.label(), "unbound_key");
         prop_assert!(unbound.is_identity_failure());
-        prop_assert!(format!("{unbound}").contains(&fp));
+        let unbound_msg = format!("{unbound}");
+        prop_assert!(unbound_msg.contains(&fp));
 
         prop_assert_eq!(mismatch.label(), "identity_mismatch");
         prop_assert!(mismatch.is_identity_failure());
@@ -273,7 +275,8 @@ proptest! {
 
         prop_assert_eq!(bad_sig.label(), "bad_signature");
         prop_assert!(!bad_sig.is_identity_failure());
-        prop_assert!(!format!("{bad_sig}").is_empty());
+        let bad_sig_msg = format!("{bad_sig}");
+        prop_assert!(!bad_sig_msg.is_empty());
     }
 
     #[test]

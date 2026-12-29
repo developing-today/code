@@ -292,10 +292,13 @@ proptest! {
         let carrier = make_carrier(FRIEND_ENVELOPE_DOMAIN, "tenant-r169", vk_carrier, &payload)?;
         let ctx = make_context(&hex_encode(&vk_carrier), "tenant-r169")?;
         let res = admission.admit(make_op_id("op-r169-mismatch")?, &carrier, &ctx, |_| Ok(()));
-        prop_assert!(matches!(
-            res,
-            Err(LifecycleRejection::Gate(AdmissionRejection::SignerBinding { .. }))
-        ));
+        prop_assert!(
+            matches!(
+                res,
+                Err(LifecycleRejection::Gate(AdmissionRejection::SignerBinding { .. }))
+            ),
+            "expected SignerBinding gate rejection"
+        );
     }
 
     #[test]
@@ -311,7 +314,8 @@ proptest! {
         );
         let admission =
             FriendEnvelopeAdmission::durable(dir.path(), gate, Arc::new(AllowAllReauthorizer));
-        prop_assert!(format!("{admission:?}").contains("FriendEnvelopeAdmission"));
+        let admission_debug = format!("{admission:?}");
+        prop_assert!(admission_debug.contains("FriendEnvelopeAdmission"));
 
         let sk = SigningKey::from_bytes(&seed);
         let vk = sk.verifying_key().to_bytes();
