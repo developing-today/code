@@ -251,7 +251,7 @@ fn sample_tagged_patch() -> ScreenPatchV2 {
             cells: vec![
                 TaggedScreenCell::new(
                     sample_cell("A", Some(StyleToken::Emphasis)),
-                    vec!["role.title".to_owned()],
+                    vec!["world.title".to_owned()],
                 )
                 .unwrap(),
             ],
