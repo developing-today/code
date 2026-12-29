@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::{
-    HtmlLowerOptions, SemanticDocNode, TerminalLowerOptions, escape_html, lower_html_node,
+    HtmlLowerContext, SemanticDocNode, TerminalLowerOptions, escape_html, lower_html_node,
     lower_term_node, strip_ctrl,
 };
 
@@ -71,7 +71,7 @@ fn slug(raw: &str) -> String {
 fn lower_body(
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
     if let Some(t) = text {
@@ -94,7 +94,7 @@ pub(super) fn lower_html_composite(
     attrs: &BTreeMap<String, String>,
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
     match kind {
@@ -158,7 +158,7 @@ fn lower_dialog(
     attrs: &BTreeMap<String, String>,
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
     if slot_is_false(attrs.get("show")) {
@@ -183,14 +183,14 @@ fn lower_menu(
     attrs: &BTreeMap<String, String>,
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
     let label = title_or(attrs, "Menu");
     let _ = write!(
         out,
         "<form class=\"id-menu\" method=\"post\" action=\"{}\"><menu aria-label=\"{}\">",
-        escape_html(&opts.action_route),
+        escape_html(&opts.options.action_route),
         escape_html(label)
     );
     if let Some(t) = text {
@@ -239,11 +239,10 @@ fn lower_tabs(
     attrs: &BTreeMap<String, String>,
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
     let label = title_or(attrs, "Tabs");
-    let base = format!("id-tabs-{}", slug(label));
     let _ = write!(
         out,
         "<section class=\"id-tabs\" aria-label=\"{0}\"><h2>{0}</h2>",
@@ -257,6 +256,11 @@ fn lower_tabs(
         .filter(|child| matches!(child, SemanticDocNode::Element { kind, .. } if kind == "tab"))
         .enumerate()
         .collect();
+    let base = if tabs.is_empty() {
+        String::new()
+    } else {
+        opts.tab_anchor_base(slug(label))
+    };
     if !tabs.is_empty() {
         out.push_str("<nav class=\"id-tab-list\" aria-label=\"");
         out.push_str(&escape_html(label));
@@ -305,7 +309,7 @@ fn lower_tab_panel(
     attrs: &BTreeMap<String, String>,
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
     id: Option<&str>,
 ) {
@@ -684,7 +688,7 @@ mod tests {
             root: node,
             actions: vec![],
         };
-        let opts = HtmlLowerOptions {
+        let opts = super::super::HtmlLowerOptions {
             action_route: "/native/app".to_owned(),
             full_document: false,
             wasm_embed_script: None,
@@ -782,6 +786,48 @@ mod tests {
         assert!(out.contains("<a href=\"#id-tabs-views-1\">List</a>"));
         assert!(out.contains("<section class=\"id-tab\" id=\"id-tabs-views-0\" aria-label=\"Board\"><h3>Board</h3>b</section>"));
         assert!(out.contains("id=\"id-tabs-views-1\""));
+    }
+
+    #[test]
+    fn tab_links_reach_only_their_own_repeated_or_normalized_group() {
+        let nested = el(
+            "tabs",
+            &[("title", "Views!")],
+            None,
+            vec![el("tab", &[("title", "Nested")], Some("inner"), vec![])],
+        );
+        let root = el(
+            "document",
+            &[],
+            None,
+            vec![
+                el(
+                    "tabs",
+                    &[("title", "Views?")],
+                    None,
+                    vec![el("tab", &[("title", "First")], Some("one"), vec![nested])],
+                ),
+                el(
+                    "tabs",
+                    &[("title", "Views?")],
+                    None,
+                    vec![el("tab", &[("title", "Last")], Some("three"), vec![])],
+                ),
+            ],
+        );
+        let out = html(root.clone());
+        assert_eq!(out, html(root));
+        for (anchor, title, body) in [
+            ("id-tabs-views--0", "First", "one"),
+            ("id-tab-group-views--2-0", "Nested", "inner"),
+            ("id-tab-group-views--3-0", "Last", "three"),
+        ] {
+            assert_eq!(out.matches(&format!(r#"id="{anchor}""#)).count(), 1);
+            assert!(out.contains(&format!(r##"<a href="#{anchor}">{title}</a>"##)));
+            assert!(out.contains(&format!(
+                r#"<section class="id-tab" id="{anchor}" aria-label="{title}"><h3>{title}</h3>{body}"#
+            )));
+        }
     }
 
     #[test]

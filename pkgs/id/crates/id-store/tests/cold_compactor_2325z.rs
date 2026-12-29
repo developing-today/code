@@ -38,7 +38,11 @@ fn config_coherence_and_tenant_graph_isolation_with_oversize_flag() {
         max_bytes: 300,
     };
     assert!(!invalid_cfg.is_valid());
-    assert!(plan(&[ev("t1", "g1", "p", "s", 1, 50, 1)], &invalid_cfg).segments.is_empty());
+    assert!(
+        plan(&[ev("t1", "g1", "p", "s", 1, 50, 1)], &invalid_cfg)
+            .segments
+            .is_empty()
+    );
 
     let cfg = CompactionConfig {
         min_bytes: 100,

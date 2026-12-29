@@ -60,14 +60,14 @@ fn arb_reply_route() -> impl Strategy<Value = ReplyRouteV1> {
         0_u8..=3,
         prop::option::of(proptest::collection::vec(any::<u8>(), 0..=16)),
     )
-        .prop_map(|(adapter, address, min_security_tier, correlation)| {
-            ReplyRouteV1 {
+        .prop_map(
+            |(adapter, address, min_security_tier, correlation)| ReplyRouteV1 {
                 adapter,
                 address,
                 min_security_tier,
                 correlation,
-            }
-        })
+            },
+        )
 }
 
 fn make_root_chain(key: &SigningKey, scope: Vec<String>, expires_at_ms: u64) -> CapabilityChainV1 {

@@ -45,7 +45,10 @@ fn review_exact_tracks_phases_and_projects_rfc9745_and_rfc8594_headers()
     assert_eq!(reached.phase.as_str(), "announced_sunset_reached");
 
     // Non-matching subject returns None without interpreting unrelated notices.
-    assert_eq!(review_exact(&notices, "id.api/v2/checklist", 1_800_000_000)?, None);
+    assert_eq!(
+        review_exact(&notices, "id.api/v2/checklist", 1_800_000_000)?,
+        None
+    );
     assert_eq!(notice.project_http("id.api/v2/checklist")?, None);
     let projected = notice
         .project_http("id.api/v1/checklist")?
@@ -134,7 +137,10 @@ fn notice_index_enforces_record_budget_tracks_ambiguity_and_sorts_subjects()
         },
     ];
 
-    assert_eq!(NoticeIndex::new(&records, 2).err(), Some(NoticeIndexTooLarge));
+    assert_eq!(
+        NoticeIndex::new(&records, 2).err(),
+        Some(NoticeIndexTooLarge)
+    );
 
     let index = NoticeIndex::new(&records, 3)?;
     assert!(!index.is_empty());

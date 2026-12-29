@@ -334,7 +334,11 @@ fn table_concurrent_creates_converge_regardless_of_arrival_order() {
     reversed.receive(ev_loser).unwrap();
     let refreshed = reversed.receive(ev_winner).unwrap();
 
-    assert!(refreshed.iter().any(|(id, out)| *id == winner && *out == Outcome::Applied));
+    assert!(
+        refreshed
+            .iter()
+            .any(|(id, out)| *id == winner && *out == Outcome::Applied)
+    );
     assert!(refreshed.iter().any(|(id, out)| {
         *id == loser
             && matches!(

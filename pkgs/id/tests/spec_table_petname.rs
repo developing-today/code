@@ -68,11 +68,17 @@ fn spec_table_petname_store_lifecycle_conflicts_and_persistence() {
     );
 
     // Updating the same account succeeds
-    store.rename("owner1", "acct-a", "Alicia", no_alleged).unwrap();
+    store
+        .rename("owner1", "acct-a", "Alicia", no_alleged)
+        .unwrap();
     assert_eq!(store.get("owner1", "acct-a"), Some("Alicia"));
 
     // Rename or remove on absent account fails
-    assert!(store.rename("owner1", "missing", "Carol", no_alleged).is_err());
+    assert!(
+        store
+            .rename("owner1", "missing", "Carol", no_alleged)
+            .is_err()
+    );
     assert!(store.remove("owner1", "missing").is_err());
 
     // Add second contact, remove first, and verify persistence across reopen

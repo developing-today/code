@@ -7,14 +7,20 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b17_query_grants::{
-    ChainError, Completeness, ForwardingReceipt, HOP_CEILING, ORIGIN_QUERY_DOMAIN, QueryError,
-    RECEIPT_DOMAIN, RELAY_GRANT_DOMAIN, RESPONSE_DOMAIN, RelayGrant, RelayedResponse,
-    ResponseError, SignedResponse, verify_chain, verify_response, OriginQuery,
+    ChainError, Completeness, ForwardingReceipt, HOP_CEILING, ORIGIN_QUERY_DOMAIN, OriginQuery,
+    QueryError, RECEIPT_DOMAIN, RELAY_GRANT_DOMAIN, RESPONSE_DOMAIN, RelayGrant, RelayedResponse,
+    ResponseError, SignedResponse, verify_chain, verify_response,
 };
 use id_sync::federation::slices::b20_request_identity::QueryBinding;
 use proptest::prelude::*;
 
-fn make_binding(query_digest: [u8; 32], scope: Vec<u8>, issued_at: u64, ttl: u64, max_hops: u32) -> QueryBinding {
+fn make_binding(
+    query_digest: [u8; 32],
+    scope: Vec<u8>,
+    issued_at: u64,
+    ttl: u64,
+    max_hops: u32,
+) -> QueryBinding {
     QueryBinding {
         query_digest,
         scope,

@@ -9,7 +9,9 @@ import { pathToFileURL } from "node:url";
 import { releaseModules, root } from "./launchpad-release-bundle.mjs";
 
 const require = createRequire(import.meta.url);
-const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+// Miniflare comes from the standalone miniflare package, not the
+// wrangler-bundled copy (wrangler ban, #35124).
+const { Miniflare, convertV4MiniflareOptions } = require("miniflare");
 const types = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript",
   ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json", ".svg": "image/svg+xml",
   ".webmanifest": "application/manifest+json", ".png": "image/png", ".webp": "image/webp",

@@ -58,20 +58,50 @@ fn tier_constants_ordering_hz_and_display_match_contract() {
 #[test]
 fn raw_tier_respects_exact_spatial_and_graph_boundaries() {
     // Exact spatial boundaries at graph_hops == GRAPH_CAP_HOPS (still uncapped).
-    assert_eq!(raw_tier(ORIGIN, &obs(1, "z0", 32, 0, GRAPH_CAP_HOPS)), Tier::Hz60);
-    assert_eq!(raw_tier(ORIGIN, &obs(1, "z0", 33, 0, GRAPH_CAP_HOPS)), Tier::Hz10);
-    assert_eq!(raw_tier(ORIGIN, &obs(1, "z0", 96, 0, GRAPH_CAP_HOPS)), Tier::Hz10);
-    assert_eq!(raw_tier(ORIGIN, &obs(1, "z0", 97, 0, GRAPH_CAP_HOPS)), Tier::Hz1);
-    assert_eq!(raw_tier(ORIGIN, &obs(1, "z0", 256, 0, GRAPH_CAP_HOPS)), Tier::Hz1);
-    assert_eq!(raw_tier(ORIGIN, &obs(1, "z0", 257, 0, GRAPH_CAP_HOPS)), Tier::Out);
+    assert_eq!(
+        raw_tier(ORIGIN, &obs(1, "z0", 32, 0, GRAPH_CAP_HOPS)),
+        Tier::Hz60
+    );
+    assert_eq!(
+        raw_tier(ORIGIN, &obs(1, "z0", 33, 0, GRAPH_CAP_HOPS)),
+        Tier::Hz10
+    );
+    assert_eq!(
+        raw_tier(ORIGIN, &obs(1, "z0", 96, 0, GRAPH_CAP_HOPS)),
+        Tier::Hz10
+    );
+    assert_eq!(
+        raw_tier(ORIGIN, &obs(1, "z0", 97, 0, GRAPH_CAP_HOPS)),
+        Tier::Hz1
+    );
+    assert_eq!(
+        raw_tier(ORIGIN, &obs(1, "z0", 256, 0, GRAPH_CAP_HOPS)),
+        Tier::Hz1
+    );
+    assert_eq!(
+        raw_tier(ORIGIN, &obs(1, "z0", 257, 0, GRAPH_CAP_HOPS)),
+        Tier::Out
+    );
 
     // Above GRAPH_CAP_HOPS and <= GRAPH_OUT_HOPS caps Hz60/Hz10 at Hz1, never raises Out.
-    assert_eq!(raw_tier(ORIGIN, &obs(2, "z0", 0, 0, GRAPH_CAP_HOPS + 1)), Tier::Hz1);
-    assert_eq!(raw_tier(ORIGIN, &obs(2, "z0", 50, 0, GRAPH_OUT_HOPS)), Tier::Hz1);
-    assert_eq!(raw_tier(ORIGIN, &obs(2, "z0", 257, 0, GRAPH_OUT_HOPS)), Tier::Out);
+    assert_eq!(
+        raw_tier(ORIGIN, &obs(2, "z0", 0, 0, GRAPH_CAP_HOPS + 1)),
+        Tier::Hz1
+    );
+    assert_eq!(
+        raw_tier(ORIGIN, &obs(2, "z0", 50, 0, GRAPH_OUT_HOPS)),
+        Tier::Hz1
+    );
+    assert_eq!(
+        raw_tier(ORIGIN, &obs(2, "z0", 257, 0, GRAPH_OUT_HOPS)),
+        Tier::Out
+    );
 
     // Above GRAPH_OUT_HOPS is always Out even at zero spatial distance.
-    assert_eq!(raw_tier(ORIGIN, &obs(3, "z0", 0, 0, GRAPH_OUT_HOPS + 1)), Tier::Out);
+    assert_eq!(
+        raw_tier(ORIGIN, &obs(3, "z0", 0, 0, GRAPH_OUT_HOPS + 1)),
+        Tier::Out
+    );
 }
 
 #[test]

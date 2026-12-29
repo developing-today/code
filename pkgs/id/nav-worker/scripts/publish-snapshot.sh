@@ -12,14 +12,17 @@
 #                     (required; must exist and carry
 #                     "snapshot_version": 1)
 #   --bucket NAME     R2 bucket the Worker reads (default:
-#                     id-nav-snapshots, the wrangler.toml binding)
+#                     id-nav-snapshots, the bucket the Worker binds)
 #   --key KEY         object key (default: current.json, the key the
 #                     Worker loads)
 #   --dry-run         print the upload command instead of running it
 #
-# The upload is one `wrangler r2 object put`. The caller supplies
-# wrangler's credentials (CLOUDFLARE_API_TOKEN or a logged-in
-# wrangler) — this script never reads or prints a credential.
+# The upload is one `cf r2 objects put` (the Cloudflare CLI — the
+# fleet's only Cloudflare tool; wrangler is banned, Drew 2026-12-28).
+# cf talks to the remote account by default: there is no local-store
+# mode to fall into, which removes the #35119 trap by construction.
+# The caller supplies the credentials (CLOUDFLARE_API_TOKEN) — this
+# script never reads or prints a credential.
 set -euo pipefail
 
 usage() {
@@ -97,15 +100,15 @@ if ! grep -q '"snapshot_version"[[:space:]]*:[[:space:]]*1' "$snapshot"; then
   echo "publish-snapshot: $snapshot is not a version-1 snapshot envelope" >&2
   exit 1
 fi
-if ! command -v wrangler >/dev/null 2>&1; then
-  echo "publish-snapshot: wrangler is not on PATH" >&2
+if ! command -v cf >/dev/null 2>&1; then
+  echo "publish-snapshot: cf (the Cloudflare CLI) is not on PATH" >&2
   exit 1
 fi
 
 if [ "$dry_run" -eq 1 ]; then
-  echo "wrangler r2 object put $bucket/$key --file $snapshot --content-type application/json --remote"
+  echo "cf r2 objects put $key --bucket-name $bucket --file $snapshot --content-type application/json"
   exit 0
 fi
 
-wrangler r2 object put "$bucket/$key" --file "$snapshot" --content-type application/json --remote
+cf r2 objects put "$key" --bucket-name "$bucket" --file "$snapshot" --content-type application/json
 echo "published $snapshot to r2://$bucket/$key"

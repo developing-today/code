@@ -41,12 +41,7 @@ fn ev(
     }
 }
 
-fn key_set(
-    set_id: Hash,
-    version: u64,
-    owner: AuthorKey,
-    entries: Vec<Entry>,
-) -> WriterSet {
+fn key_set(set_id: Hash, version: u64, owner: AuthorKey, entries: Vec<Entry>) -> WriterSet {
     WriterSet {
         set_id,
         version,
@@ -111,8 +106,11 @@ fn offline_replay_snapshot_and_project_reject_duplicates_unapplied_roots_and_for
     );
 
     // 3. Unapplied selected writer-set head fails closed with Undefined("writer-set").
-    snap.insert(ev(set_v1_id, owner, "idset.writer", None, Vec::new()), false)
-        .expect("insert unapplied set");
+    snap.insert(
+        ev(set_v1_id, owner, "idset.writer", None, Vec::new()),
+        false,
+    )
+    .expect("insert unapplied set");
     let ws = key_set(
         set_id,
         1,
@@ -161,17 +159,35 @@ fn offline_replay_frontier_and_applied_gates_filter_claims_deterministically() {
     snap.insert(ev(set_v1_id, owner, "idset.writer", None, Vec::new()), true)
         .expect("set v1");
     snap.insert(
-        ev(claim_in, writer, "claim.note", Some("sub-a"), vec![set_v1_id]),
+        ev(
+            claim_in,
+            writer,
+            "claim.note",
+            Some("sub-a"),
+            vec![set_v1_id],
+        ),
         true,
     )
     .expect("claim_in");
     snap.insert(
-        ev(claim_after, writer, "claim.note", Some("sub-a"), vec![claim_in]),
+        ev(
+            claim_after,
+            writer,
+            "claim.note",
+            Some("sub-a"),
+            vec![claim_in],
+        ),
         true,
     )
     .expect("claim_after");
     snap.insert(
-        ev(claim_unapplied, writer, "claim.note", Some("sub-a"), vec![set_v1_id]),
+        ev(
+            claim_unapplied,
+            writer,
+            "claim.note",
+            Some("sub-a"),
+            vec![set_v1_id],
+        ),
         false,
     )
     .expect("claim_unapplied");
@@ -232,7 +248,13 @@ fn offline_replay_retro_history_import_and_never_admitted_boundaries() {
     )
     .expect("early");
     snap.insert(
-        ev(stranger_claim, stranger, "claim.note", Some("s"), Vec::new()),
+        ev(
+            stranger_claim,
+            stranger,
+            "claim.note",
+            Some("s"),
+            Vec::new(),
+        ),
         true,
     )
     .expect("stranger");
@@ -304,8 +326,8 @@ fn offline_replay_retro_history_import_and_never_admitted_boundaries() {
         vec![set_v2_id, stranger_claim],
         resolution,
     );
-    let proj_v2 = project(&view_v2, &[ov1, ov2], &snap, &[early_claim, stranger_claim])
-        .expect("proj v2");
+    let proj_v2 =
+        project(&view_v2, &[ov1, ov2], &snap, &[early_claim, stranger_claim]).expect("proj v2");
     assert_eq!(proj_v2.counted.len(), 1);
     assert_eq!(proj_v2.counted[0].claim, early_claim);
     assert_eq!(proj_v2.counted[0].governed_by, Some(2));
@@ -336,24 +358,48 @@ fn offline_replay_rescind_through_bound_and_author_removal() {
         .expect("cfg");
     snap.insert(ev(v1_id, owner, "idset.writer", None, Vec::new()), true)
         .expect("v1");
-    snap.insert(ev(c_old, writer, "claim.note", Some("s"), vec![v1_id]), true)
-        .expect("c_old");
-    snap.insert(ev(c_mid, writer, "claim.note", Some("s"), vec![c_old]), true)
-        .expect("c_mid");
+    snap.insert(
+        ev(c_old, writer, "claim.note", Some("s"), vec![v1_id]),
+        true,
+    )
+    .expect("c_old");
+    snap.insert(
+        ev(c_mid, writer, "claim.note", Some("s"), vec![c_old]),
+        true,
+    )
+    .expect("c_mid");
     // Rescind at seq 2 sees c_mid, but bounds erasure `through: Some(c_old)`.
     snap.insert(
-        ev(v2_rescind_id, owner, "idset.rescind", None, vec![v1_id, c_mid]),
+        ev(
+            v2_rescind_id,
+            owner,
+            "idset.rescind",
+            None,
+            vec![v1_id, c_mid],
+        ),
         true,
     )
     .expect("v2");
     // Admission at seq 3 removes writer.
     snap.insert(
-        ev(v3_remove_id, owner, "idset.writer", None, vec![v2_rescind_id]),
+        ev(
+            v3_remove_id,
+            owner,
+            "idset.writer",
+            None,
+            vec![v2_rescind_id],
+        ),
         true,
     )
     .expect("v3");
     snap.insert(
-        ev(c_post_remove, writer, "claim.note", Some("s"), vec![v3_remove_id]),
+        ev(
+            c_post_remove,
+            writer,
+            "claim.note",
+            Some("s"),
+            vec![v3_remove_id],
+        ),
         true,
     )
     .expect("c_post_remove");
@@ -398,11 +444,8 @@ fn offline_replay_rescind_through_bound_and_author_removal() {
     assert_eq!(proj.counted[0].claim, c_mid);
     assert_eq!(proj.counted[0].governed_by, Some(1));
 
-    let uncounted: Vec<(Hash, WhyNotCounted)> = proj
-        .uncounted
-        .iter()
-        .map(|u| (u.claim, u.reason))
-        .collect();
+    let uncounted: Vec<(Hash, WhyNotCounted)> =
+        proj.uncounted.iter().map(|u| (u.claim, u.reason)).collect();
     assert!(uncounted.contains(&(c_old, WhyNotCounted::RescindedSince(2))));
     assert!(uncounted.contains(&(c_post_remove, WhyNotCounted::AuthorRemoved(3))));
 }
@@ -427,17 +470,35 @@ fn offline_replay_scope_filters_and_view_exceptions_override() {
     snap.insert(ev(v1_id, owner, "idset.writer", None, Vec::new()), true)
         .expect("v1");
     snap.insert(
-        ev(bad_subject, writer, "claim.vote", Some("other-sub"), vec![v1_id]),
+        ev(
+            bad_subject,
+            writer,
+            "claim.vote",
+            Some("other-sub"),
+            vec![v1_id],
+        ),
         true,
     )
     .expect("bad_subject");
     snap.insert(
-        ev(bad_kind, writer, "claim.other", Some("target-sub"), vec![v1_id]),
+        ev(
+            bad_kind,
+            writer,
+            "claim.other",
+            Some("target-sub"),
+            vec![v1_id],
+        ),
         true,
     )
     .expect("bad_kind");
     snap.insert(
-        ev(excepted_outsider, outsider, "claim.other", Some("other-sub"), vec![v1_id]),
+        ev(
+            excepted_outsider,
+            outsider,
+            "claim.other",
+            Some("other-sub"),
+            vec![v1_id],
+        ),
         true,
     )
     .expect("excepted");
@@ -473,11 +534,11 @@ fn offline_replay_scope_filters_and_view_exceptions_override() {
     assert_eq!(proj.counted[0].claim, excepted_outsider);
     assert_eq!(proj.counted[0].governed_by, None);
 
-    let uncounted: Vec<(Hash, WhyNotCounted)> = proj
-        .uncounted
-        .iter()
-        .map(|u| (u.claim, u.reason))
-        .collect();
-    assert!(uncounted.contains(&(bad_subject, WhyNotCounted::OutOfScope(ScopeMismatch::Subject))));
+    let uncounted: Vec<(Hash, WhyNotCounted)> =
+        proj.uncounted.iter().map(|u| (u.claim, u.reason)).collect();
+    assert!(uncounted.contains(&(
+        bad_subject,
+        WhyNotCounted::OutOfScope(ScopeMismatch::Subject)
+    )));
     assert!(uncounted.contains(&(bad_kind, WhyNotCounted::OutOfScope(ScopeMismatch::Kind))));
 }

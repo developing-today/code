@@ -64,7 +64,7 @@ declares `primary_genre = "calculator"`,
 ## Build and test
 
 From the repository root (remote CI is the supported verification path;
-`core/App.roc` contains 92 `expect` checks):
+`core/App.roc` contains 91 `expect` checks):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/metronome-tap-tempo/core/main.roc

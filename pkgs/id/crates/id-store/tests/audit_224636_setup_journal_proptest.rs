@@ -9,7 +9,11 @@ use proptest::prelude::*;
 
 const BASE_DAY: u64 = 1_796_601_600; // 2026-12-07T00:00:00Z
 
-fn make_genesis(seed: u8, variant: CustodyVariant, day_offset: u64) -> Result<GenesisArtefacts, TestCaseError> {
+fn make_genesis(
+    seed: u8,
+    variant: CustodyVariant,
+    day_offset: u64,
+) -> Result<GenesisArtefacts, TestCaseError> {
     let key = SigningKey::from_bytes(&[seed; 32]);
     let identity = key.verifying_key().to_bytes();
     let codes = GeneratedRecoveryCodes::from_entropy(&identity, |slot| [seed ^ slot.index(); 13]);
