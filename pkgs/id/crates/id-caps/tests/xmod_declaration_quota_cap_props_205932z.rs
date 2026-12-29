@@ -384,6 +384,21 @@ proptest! {
         let key = signing_key(seed);
         let mut registry = DeclarationRegistry::new();
 
+        // Production contract: signed expiry is exclusive — a declaration
+        // is Expired at or after `expires_at` (`expiry <= now` in
+        // `file_signed`, `mark_live_with_heartbeat_at`,
+        // `refresh_verified_heartbeat`, and `tick`; cf. the unit tests
+        // `heartbeat_never_extends_the_signed_expiry` and
+        // `expiry_is_absolute_and_terminal`, which hit the exact instant).
+        // The signed expiry must therefore lie strictly after every
+        // timestamp used below, so the heartbeat assertions isolate the
+        // heartbeat deadline instead of the absolute expiry. The old
+        // `100 + interval * 5` violated that for `interval == 4`: expiry
+        // was exactly 120, so `mark_live_with_heartbeat_at(.., 120)`
+        // correctly returned `Err(Expired)`, not `Ok(())`. Anchoring the
+        // five intervals at the go-live time (120) also keeps the later
+        // steps (`t_ok + interval == 120 + interval / 2 + interval`)
+        // strictly before expiry for every `interval >= 4`.
         let hb_decl = SignedManifest::sign(
             make_declaration(
                 &key,
@@ -393,7 +408,7 @@ proptest! {
                 1,
                 TtlClass::Heartbeat(interval),
                 100,
-                Some(100 + interval * 5),
+                Some(120 + interval * 5),
             ),
             &key,
         );
