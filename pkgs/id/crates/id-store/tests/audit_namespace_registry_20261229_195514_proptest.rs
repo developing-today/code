@@ -97,7 +97,7 @@ proptest! {
                 field: "mutation",
                 ..
             })
-        ));
+        ), "expected the asserted registry error variant");
     }
 
     #[test]
@@ -124,14 +124,14 @@ proptest! {
                 field: "principal",
                 ..
             })
-        ));
+        ), "expected the asserted registry error variant");
         prop_assert!(matches!(
             MutationContext::new("", "t", "s"),
             Err(RegistryStateError::InvalidContext {
                 field: "principal",
                 ..
             })
-        ));
+        ), "expected the asserted registry error variant");
 
         let with_bad = format!("ok{bad_char}end");
         prop_assert!(matches!(
@@ -140,14 +140,14 @@ proptest! {
                 field: "tenant_scope",
                 ..
             })
-        ));
+        ), "expected the asserted registry error variant");
         prop_assert!(matches!(
             MutationContext::new("p", "t", with_bad),
             Err(RegistryStateError::InvalidContext {
                 field: "authorization_scope",
                 ..
             })
-        ));
+        ), "expected the asserted registry error variant");
     }
 
     #[test]
@@ -196,7 +196,7 @@ proptest! {
                 mutation: MutationKind::Update,
                 ..
             })
-        ));
+        ), "expected the asserted registry error variant");
         prop_assert_eq!(&state, &snapshot);
 
         // Authorized caller with stale/future generation gets GenerationConflict.
@@ -220,7 +220,7 @@ proptest! {
         prop_assert!(matches!(
             state.update(&auth, &ok_ctx, 1, bad_core_def),
             Err(RegistryStateError::CoreChange { .. })
-        ));
+        ), "expected the asserted registry error variant");
         prop_assert_eq!(&state, &snapshot);
 
         // Store profile change is rejected atomically.
@@ -229,7 +229,7 @@ proptest! {
         prop_assert!(matches!(
             state.update(&auth, &ok_ctx, 1, bad_profile_def),
             Err(RegistryStateError::StoreProfileChange { .. })
-        ));
+        ), "expected the asserted registry error variant");
         prop_assert_eq!(&state, &snapshot);
     }
 
@@ -259,18 +259,18 @@ proptest! {
                 field: "lease_term",
                 ..
             })
-        ));
+        ), "expected the asserted registry error variant");
         prop_assert!(matches!(
             state.grant_lease(&auth, &ctx, g1, &ns, u64::MAX, 1),
             Err(RegistryStateError::Invalid {
                 field: "lease_term",
                 ..
             })
-        ));
+        ), "expected the asserted registry error variant");
         prop_assert!(matches!(
             state.renew_lease(&auth, &ctx, g1, &ns, start_now, term1),
             Err(RegistryStateError::NoLease { .. })
-        ));
+        ), "expected the asserted registry error variant");
 
         // Grant initial lease.
         let g2 = state
@@ -314,7 +314,7 @@ proptest! {
         prop_assert!(matches!(
             state.renew_lease(&auth, &ctx, g3, &ns, exp2, 10),
             Err(RegistryStateError::LeaseExpired { .. })
-        ));
+        ), "expected the asserted registry error variant");
 
         // Granting after expiry succeeds with a fresh term from exp2.
         let g4 = state

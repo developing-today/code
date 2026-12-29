@@ -88,7 +88,7 @@ proptest! {
         prop_assert_eq!(record.kind, kind);
         prop_assert!(record.concurrent_with_removal);
         prop_assert_eq!(record.membership, membership);
-        prop_assert_eq!(record.hide, None);
+        prop_assert_eq!(&record.hide, &None);
         prop_assert_eq!(record.visibility(), Visibility::Visible);
         prop_assert!(record.is_visible());
     }

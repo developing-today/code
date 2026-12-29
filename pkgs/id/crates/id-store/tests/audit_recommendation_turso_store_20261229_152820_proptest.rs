@@ -5,8 +5,16 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use id_core::id_shape::DIGEST_BYTES;
 use id_store::recommendation_store::{
-    MemoryBackend, RecordBackend, StoreError, Versioned, pages_prefix,
+    MemoryBackend, RecordBackend, StoreError, Versioned,
 };
+
+/// `pages_prefix` is `pub(crate)` (src/recommendation_store.rs:631), so
+/// the test pins the storage key layout it builds on: `tenant_space` is
+/// `"rec/v1/"` (SNAPSHOT_SPACE, :93) + hex(tenant) + `/` (:623-625) and
+/// `pages_prefix` appends `p/` + hex(digest) + `/` (:631-633).
+fn pages_prefix(tenant: &str, digest: &[u8; DIGEST_BYTES]) -> String {
+    format!("rec/v1/{}/p/{}/", hex::encode(tenant), hex::encode(digest))
+}
 use id_store::recommendation_turso_store::TursoRecordBackend;
 use id_store::turso::{PipelineTransport, TursoError};
 use proptest::prelude::*;
@@ -368,7 +376,7 @@ proptest! {
         });
         prop_assert!(matches!(nested_res, Err(StoreError::Unavailable)));
 
-        let gen = backend
+        let generation = backend
             .put(&key, None, payload.clone())
             .map_err(|err| TestCaseError::fail(format!("put after rollback failed: {err}")))?;
         let fetched = backend
@@ -377,7 +385,7 @@ proptest! {
         prop_assert_eq!(
             fetched,
             Some(Versioned {
-                generation: gen,
+                generation,
                 bytes: payload,
             })
         );
