@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Defensive offline-replay verification tests for `id_events::attestation::v1::audit`.
 //!
 //! Covers honest-scope validation (`AuditReport::validate`), interval ordering
