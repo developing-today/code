@@ -198,7 +198,7 @@
       "protected_environments": [],
       "health_url": "https://cf-container-hello.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "20d7d4a15aad2cc15f24f3f84ef3ff9c0109d171",
+      "last_deployed_commit": "3aa6dce73f9ed00dbf4da9003f1a37725460999d",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-container",
