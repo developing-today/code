@@ -233,7 +233,7 @@ test("Checklist restores an unfinished edit in a fresh Chromium process at zoom-
 });
 
 test("Checklist continues an in-flight text composition across viewport changes", async ({ page, context }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1180, height: 1600 });
   await page.goto(`${baseUrl}/apps/checklist/tests/web-resume.html`);
   await expectWasmReady(page);
   await expectChecklistReady(page);
@@ -243,6 +243,8 @@ test("Checklist continues an in-flight text composition across viewport changes"
   await page.getByRole("button", { name: "Select Draft" }).click();
   await page.getByRole("button", { name: "Edit selected task" }).click();
 
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("status", { name: "checklist" })).toContainText("vp=44x");
   const edit = page.getByRole("textbox", { name: "Edit task" });
   await edit.fill("Draft ");
   await edit.evaluate((field: HTMLInputElement) => field.setSelectionRange(6, 6));
@@ -270,7 +272,7 @@ test("Checklist continues an in-flight text composition across viewport changes"
   }
 
   await expect.poll(async () => records(page, "checklist-primary")).toMatchObject({ ops: 1, items: 1 });
-  await page.getByRole("button", { name: "Save edit" }).click();
+  await page.getByRole("button", { name: "Save edit" }).press("Enter");
   await expect(page.getByRole("table")).toContainText("Draft 日本");
   await expect.poll(async () => records(page, "checklist-primary")).toMatchObject({
     ops: 2,
