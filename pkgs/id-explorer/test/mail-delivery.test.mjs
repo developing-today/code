@@ -21,7 +21,7 @@ function database(t) {
 function bucket() {
   const rows = new Map();
   return {
-    rows, head: key => rows.has(key),
+    rows, head: key => rows.has(key) && {size: rows.get(key).length},
     async put(key, bytes, options) {
       assert.equal(options.onlyIf.etagDoesNotMatch, "*");
       assert.equal(options.httpMetadata.contentType, "application/octet-stream");
@@ -257,4 +257,41 @@ test("oracle: a conflicting spool cannot create an immutable key when restoring 
   assert.equal(stores[0].rows.size,0);
   assert.equal((await run(raw)).retained,1);
   assert.deepEqual(stores[0].rows,stores[1].rows);
+});
+
+test("oracle: a reviewed backup restores the original and notice without a spool, journal or catalog", async t => {
+  const stores = [bucket(),bucket()];
+  const open = (address = addresses[0]) => new MailJournal(database(t),address,"dedicated");
+  const first = open();
+  first.discover(first.position("INBOX"),page([3],5),now());
+  await first.archive(source(),stores,now);
+  const row = first.sql("SELECT * FROM priority")[0];
+  const request = {ref:row.ref,digest:row.digest,review:"restore-review"};
+  const notices = [];
+  const issue = r => { notices.push(r); return ack(r); };
+  await first.deliver(issue,Date.now);
+  stores[0].rows.clear();
+  const fresh = open();
+  await assert.rejects(open(addresses[1]).restore(stores,request,Date.now));
+  await assert.rejects(fresh.restore(stores,{...request,digest:"a".repeat(64)},Date.now));
+  assert.equal(stores[0].rows.size,0);
+  const attachment = [...stores[1].rows.keys()].find(k=>k.endsWith("parts/v1/1"));
+  stores[1].rows.get(attachment)[0] ^= 1;
+  await assert.rejects(fresh.restore(stores,request,Date.now));
+  assert.equal(fresh.status().pending,0);
+  stores[1].rows.get(attachment)[0] ^= 1;
+  assert.equal(await fresh.restore(stores,request,Date.now),true);
+  assert.deepEqual(stores[0].rows,stores[1].rows);
+  assert.deepEqual(fresh.sql("SELECT * FROM priority")[0],row);
+  assert.equal(fresh.position("INBOX").acknowledged,0);
+  assert.equal(await fresh.deliver(issue,Date.now),1);
+  assert.deepEqual(notices[1],notices[0]);
+  assert.equal(await fresh.restore(stores,request,Date.now),false);
+  fresh.discover(fresh.position("INBOX"),page([3],5),Date.now());
+  assert.equal(fresh.position("INBOX").acknowledged,5);
+  assert.equal(fresh.status().unretained,0);
+  assert.equal(await fresh.deliver(issue,Date.now),0);
+  assert.equal(await fresh.restore(stores,{...request,review:"restore-again"},Date.now),true);
+  assert.equal(await fresh.deliver(issue,Date.now),1);
+  assert.deepEqual(notices[2],notices[0]);
 });

@@ -122,3 +122,37 @@ export async function evidenceStream(bucket, row, part, authorize, audit) {
     "Content-Security-Policy": "default-src 'none'", "Cache-Control": "private, no-store",
   } });
 }
+
+// Disaster recovery from the independent archive. The operator must pin
+// the manifest digest from the restricted recovery inventory. This path
+// needs neither a readable spool nor a second MIME extraction.
+export async function restoreEvidence(stores, { ref, digest }, verify) {
+  const base = prefix(ref);
+  const backup = stores[1];
+  const key = base + "manifest/v1";
+  const head = await backup.head(key);
+  valid(head && head.size <= blockSize);
+  const serialized = await checked(backup, key, { size: head.size, digest });
+  const info = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(serialized));
+  valid(info.version === 1 && info.ref === ref && Number.isSafeInteger(info.at) &&
+    info.at >= 0 && info.at <= Date.now() && typeof info.ambiguous === "boolean" &&
+    ["complete","manual"].includes(info.extraction) && Array.isArray(info.parts) &&
+    info.parts.length <= 32 && Array.isArray(info.raw) && info.raw.length && verify(info));
+  const transfer = async (name, proof) => {
+    const bytes = await checked(backup, base + name, proof);
+    await preserve(stores, base + name, bytes);
+    return bytes;
+  };
+  const whole = createHash("sha256");
+  let total = 0;
+  for (const [index, proof] of info.raw.entries()) {
+    const bytes = await transfer("raw/" + index, proof);
+    whole.update(bytes);
+    total += bytes.length;
+  }
+  valid(total === info.size && whole.digest("hex") === info.digest);
+  for (const [index, proof] of info.parts.entries()) await transfer("parts/v1/" + index, proof);
+  const manifest = await preserve(stores, key, serialized);
+  return { ...manifest, at: info.at, ambiguous: info.ambiguous, extraction: info.extraction,
+    bytes: info.size, parts: info.parts.length, folder: info.folder, uid: info.uid, validity: info.validity };
+}

@@ -32,6 +32,16 @@ export async function poll(storage, env, address, connect, now = Date.now) {
   const journal = new MailJournal(storage, address, source.mailbox);
   const notify = (receipt, signal) => deliverReceipt(env, receipt, signal);
   const result = { sent: 0, retained: 0, failed: 0, quota: "unknown" };
+  const stores = [env.ORIGINALS, env.RECOVERY];
+  // A reviewed repair is independent of provider availability. Failure of
+  // one repair must not suppress new discoveries or other pending notices.
+  const repairs = source.restore ?? [];
+  if (!Array.isArray(repairs) || repairs.length > 2) result.failed++;
+  else for (const repair of repairs) {
+    try {
+      if (await journal.restore(stores, repair, now)) result.restored = (result.restored ?? 0) + 1;
+    } catch { result.failed++; }
+  }
   let box;
   try {
     const password = address === addresses[0] ? env.MAIL_TODAY : env.MAIL_COM;
@@ -62,7 +72,7 @@ export async function poll(storage, env, address, connect, now = Date.now) {
       }
     }
     valid(now() < reviewed.expiresAt);
-    const batch = await journal.archive(box, [env.ORIGINALS, env.RECOVERY], now);
+    const batch = await journal.archive(box, stores, now);
     result.retained = batch.retained;
     result.failed += batch.failed;
     journal.reconcile(source.reconciled);

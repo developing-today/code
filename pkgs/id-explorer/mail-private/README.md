@@ -133,3 +133,25 @@ warning on a receipt or affects later resets.
    Investigate unknown quota or 80% utilization before the spool fills.
    To pause, remove the trigger, restore the disabled version and update
    the registry. Preserve the spools, journal, evidence and pending receipts.
+
+## Recover a lost index or original
+
+Keep a restricted recovery inventory of original manifest references and
+the SHA-256 of each manifest's exact bytes, independently of the live
+index. Include these in restore drills. To repair a missing primary
+copy, lost mailbox journal or missing catalog entry, add up to two
+objects to the affected source's `restore` array in `MAIL_POLICY`.
+
+Each object supplies the original opaque `ref`, the independently
+recorded 64-character lowercase manifest `digest` and an opaque
+`review` ID in the same format as the lock reviews. The importer
+validates the recovery copy and every original and extracted block,
+refuses overwrites, then restores the original priority entry and
+retries its notification. This also works during an IMAP outage.
+A restore does not advance discovery or grant evidence access.
+
+Check the restored count, both copies, the existing notice ID and any
+prior read marks. Remove completed requests. Repeating the same review
+does nothing after success. A later incident needs a fresh review ID.
+If an existing copy conflicts, preserve both and investigate before
+attempting further recovery.

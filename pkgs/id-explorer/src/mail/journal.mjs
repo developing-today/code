@@ -1,5 +1,5 @@
-import { graphRecord } from "../namespace-registry.mjs";
-import { retain } from "./retention.mjs";
+import { graphRecord, stableId } from "../namespace-registry.mjs";
+import { retain, restoreEvidence } from "./retention.mjs";
 
 export const addresses = Object.freeze(["dmca@developing.today", "dmca@developing-today.com"]);
 export const valid = ok => { if (!ok) throw Error("Mailbox unavailable"); };
@@ -25,6 +25,7 @@ export class MailJournal {
     sql("CREATE INDEX IF NOT EXISTS mail_ready ON discovered(retry,at)");
     sql(`CREATE TABLE IF NOT EXISTS priority (ref TEXT PRIMARY KEY, at INTEGER, digest TEXT, size INTEGER,
       bytes INTEGER, parts INTEGER, extraction TEXT, ambiguous INTEGER)`);
+    sql("CREATE TABLE IF NOT EXISTS restores (ref TEXT, review TEXT, digest TEXT, at INTEGER, PRIMARY KEY(ref,review))");
     sql("CREATE TABLE IF NOT EXISTS reconciliations (folder TEXT, validity INTEGER, review TEXT, PRIMARY KEY(folder,validity))");
     sql("CREATE INDEX IF NOT EXISTS mail_time ON priority(at,ref)");
     sql(`CREATE TABLE IF NOT EXISTS outbox (ref TEXT PRIMARY KEY, attempts INTEGER DEFAULT 0,
@@ -93,6 +94,45 @@ export class MailJournal {
     this.sql("UPDATE folders SET acknowledged=max(acknowledged,?) WHERE folder=?", through, folder);
   }
 
+  // The manifest has been checked on both stores before this transaction.
+  // Existing items can only match the exact original immutable manifest.
+  commit(ref, folder, item, now) {
+    this.sql("INSERT OR IGNORE INTO priority VALUES(?,?,?,?,?,?,?,?)",
+      ref, item.at, item.digest, item.size, item.bytes, item.parts, item.extraction, Number(item.ambiguous));
+    valid(this.sql("SELECT 1 FROM priority WHERE ref=? AND digest=? AND at=?",ref,item.digest,item.at).length);
+    this.sql("UPDATE discovered SET retry=-1 WHERE ref=?", ref);
+    this.sql(`INSERT INTO outbox(ref,retry) VALUES(?,?) ON CONFLICT(ref) DO UPDATE
+      SET retry=excluded.retry, notice=NULL, attempts=0`, ref, now());
+    this.advance(folder);
+  }
+
+  async restore(stores, request, now) {
+    const { ref, digest, review } = request;
+    valid(typeof ref === "string" && stableId.test(ref) && typeof digest === "string" &&
+      /^[a-f0-9]{64}$/.test(digest) && typeof review === "string" && /^[a-zA-Z0-9_-]{12,128}$/.test(review));
+    const done = this.sql("SELECT digest FROM restores WHERE ref=? AND review=?",ref,review)[0];
+    if (done) {
+      valid(done.digest === digest);
+      return false;
+    }
+    const item = await restoreEvidence(stores, request, data => {
+      const { address, mailbox, folder, validity, uid: n } = data;
+      return address === this.address && mailbox === this.mailbox && typeof folder === "string" &&
+        uid(validity) && uid(n) && graphRecord({ schema: "id.mail.delivery/v1", address, mailbox,
+          folder, validity, uid:n }).id === ref;
+    });
+    this.atomic(() => {
+      const { folder, validity, uid: n, at } = item;
+      this.sql("INSERT OR IGNORE INTO discovered(ref,folder,validity,uid,at,retry) VALUES(?,?,?,?,?,-1)",
+        ref,folder,validity,n,at);
+      valid(this.sql("SELECT 1 FROM discovered WHERE ref=? AND folder=? AND validity=? AND uid=?",
+        ref,folder,validity,n).length);
+      this.commit(ref,folder,item,now);
+      this.sql("INSERT INTO restores VALUES(?,?,?,?)",ref,review,digest,now());
+    });
+    return true;
+  }
+
   async archive(box, stores, now, limit = 8) {
     const rows = this.sql(`SELECT d.*,f.reset FROM discovered d JOIN folders f ON f.folder=d.folder
       AND f.validity=d.validity LEFT JOIN priority p ON p.ref=d.ref
@@ -105,11 +145,7 @@ export class MailJournal {
           folder, validity, uid, at, ambiguous: Boolean(reset) }, message);
         this.atomic(() => {
           valid(this.position(folder).validity === validity);
-          this.sql("INSERT INTO priority VALUES(?,?,?,?,?,?,?,?)",
-            ref, item.at, item.digest, item.size, item.bytes, item.parts, item.extraction, Number(item.ambiguous));
-          this.sql("UPDATE discovered SET retry=-1 WHERE ref=?", ref);
-          this.sql("INSERT INTO outbox(ref,retry) VALUES(?,?)", ref, now());
-          this.advance(folder);
+          this.commit(ref,folder,item,now);
         });
         retained++;
       } catch {
