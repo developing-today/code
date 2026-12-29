@@ -287,10 +287,10 @@ jobs:
               health_marker='"pendingNotify"'
               version_url="https://pm-notify.developing-today.workers.dev/version"; driver="cf" ;;
             pm-search-door)
-              dir="pkgs/pm-search/worker"; build="bun test && npm run deploy -- --dry-run"
+              dir="pkgs/pm-search/worker"; build="bun test && ./node_modules/.bin/cf build"
               health_url="https://pm-search-door.developing-today.workers.dev/health"
               health_marker='"ok":true'
-              version_url="https://pm-search-door.developing-today.workers.dev/version" ;;
+              version_url="https://pm-search-door.developing-today.workers.dev/version"; driver="cf" ;;
             *)
               echo "No table row for worker: $WORKER" >&2; exit 1 ;;
           esac
