@@ -108,18 +108,25 @@ fn reader_and_node_backup_manifest_verify_against_archive() {
         meta_bytes
     );
 
-    let manifest_entries: Vec<NodeBackupManifestEntry> = reader
-        .entries()
+    // On main the manifest is built from the payloads and embedded in
+    // the archive as the "manifest.json" entry; verify_against_reader
+    // requires that framed entry (idbundle_v2.rs build_sample_archive).
+    let payloads: [(&str, &str, &[u8]); 2] = [
+        (
+            "worlds/main/journal.jsonl",
+            "application/x-ndjson",
+            world_bytes,
+        ),
+        ("node/meta.json", "application/json", meta_bytes),
+    ];
+    let manifest_entries: Vec<NodeBackupManifestEntry> = payloads
         .iter()
-        .map(|e| NodeBackupManifestEntry {
-            name: e.name.clone(),
-            media_type: reader
-                .entry_media_type(&e.name)
-                .expect("media type")
-                .to_owned(),
-            length: e.length,
-            blake3: e.blake3.clone(),
-            kind: if e.name.starts_with("worlds/") {
+        .map(|(name, media_type, bytes)| NodeBackupManifestEntry {
+            name: (*name).to_owned(),
+            media_type: (*media_type).to_owned(),
+            length: bytes.len() as u64,
+            blake3: blake3::hash(bytes).to_hex().to_string(),
+            kind: if name.starts_with("worlds/") {
                 BackupEntryKind::WorldFile
             } else {
                 BackupEntryKind::NodeMetadata
@@ -142,7 +149,26 @@ fn reader_and_node_backup_manifest_verify_against_archive() {
     assert_eq!(manifest.stores, vec!["store-a", "store-b"]);
     assert!(is_lowercase_hex_digest(&manifest.manifest_digest));
     assert!(manifest.verify().is_ok());
-    assert!(manifest.verify_against_reader(&reader).is_ok());
+
+    let manifest_bytes = serde_json::to_vec(&manifest).expect("manifest json");
+    let mut writer2 = IdBundleV2Writer::new(Vec::<u8>::new()).expect("init writer 2");
+    for (name, media_type, bytes) in payloads {
+        writer2
+            .add_entry(name, media_type, bytes.len() as u64, Cursor::new(bytes))
+            .expect("add payload");
+    }
+    writer2
+        .add_entry(
+            NODE_BACKUP_MANIFEST_ENTRY,
+            "application/json",
+            manifest_bytes.len() as u64,
+            Cursor::new(manifest_bytes),
+        )
+        .expect("add manifest entry");
+    let archive2 = writer2.finish().expect("finish archive 2");
+    let reader2 =
+        IdBundleV2Reader::open_verified(Cursor::new(archive2)).expect("open verified reader 2");
+    assert!(manifest.verify_against_reader(&reader2).is_ok());
     assert_eq!(
         manifest
             .manifest_digest_bytes()

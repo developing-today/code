@@ -35,8 +35,9 @@ fn constants_cid_and_digest_validation_table() {
 
 #[test]
 fn file_link_property_inventory_and_reference_pack_roundtrip() {
-    let hash_a = "a".repeat(64);
-    let hash_b = "b".repeat(64);
+    // file() requires canonical raw-BLAKE3 CIDs on main, not bare hex.
+    let hash_a = cid(b"alpha file contents");
+    let hash_b = cid(b"beta file contents");
 
     // Sources are sorted and deduplicated canonically.
     let f1 = file(

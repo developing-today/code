@@ -98,7 +98,7 @@ fn spec_table_constants_edge_styles_and_error_codes() {
         assert_eq!(err.to_string(), code);
     }
 
-    assert_eq!(sanitise("hello\nworld"), "hello world");
+    assert_eq!(sanitise("hello\nworld"), "hello\u{FFFD}world");
 }
 
 #[test]

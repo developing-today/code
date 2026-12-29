@@ -272,8 +272,17 @@ fn offline_replay_sign_receipt_and_closure_enforce_issuer_only_authority() {
         sign_receipt(&key(6), 0, None, &agreement, &receipt, Vec::new()).expect("issuer receipt");
     assert_eq!(signed_receipt.header.extensions.kind, RECEIPT_KIND);
 
-    let signed_closure =
-        sign_closure(&key(6), 1, None, &agreement, &closure, Vec::new()).expect("issuer closure");
+    // Sequence 1 must name the author's previous event as its
+    // backlink on main (chain::sign MissingBacklink rule).
+    let signed_closure = sign_closure(
+        &key(6),
+        1,
+        Some(signed_receipt.id),
+        &agreement,
+        &closure,
+        Vec::new(),
+    )
+    .expect("issuer closure");
     assert_eq!(signed_closure.header.extensions.kind, CLOSURE_KIND);
 
     // Seated players (1, 2), primary witness (3), fallback witness (5), and outsider (9) are rejected.

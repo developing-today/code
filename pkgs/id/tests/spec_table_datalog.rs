@@ -268,7 +268,10 @@ fn stratified_negation_and_limit_enforcement_table() {
     };
 
     let eval = evaluate(&program, &snap, &policy, &DatalogLimits::INITIAL).unwrap();
-    assert_eq!(eval.strata, 2);
+    // Negation over a snapshot (EDB) predicate does not force a second
+    // stratum on main: stratify() only assigns strata to head
+    // predicates (datalog.rs stratify).
+    assert_eq!(eval.strata, 1);
     let open_edges: Vec<(Term, Term)> = eval
         .derived
         .iter()

@@ -33,7 +33,7 @@ const SKELETON_ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "\u{03B1}\u{03BF}\u{03C1}\u{03C7}\u{03B9}\u{03BD}\u{03C4}\u{03BA}",
-        "aopxintk",
+        "aopxivtk",
         "Greek look-alikes -> Latin prototypes",
     ),
     (

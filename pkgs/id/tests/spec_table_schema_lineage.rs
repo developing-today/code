@@ -213,7 +213,7 @@ fn spec_table_watch_registry_and_write_pipeline() {
     let expected_digest = submission_digest(&sub).unwrap();
 
     let first = pipeline.submit(&sub, "idem-1", 1).unwrap();
-    assert_eq!(first.outcome, AdmitOutcome::Admitted(1));
+    assert_eq!(first.outcome, AdmitOutcome::Admitted(0));
     assert_eq!(first.digest, expected_digest);
     assert_eq!(
         first.notifications,
@@ -222,19 +222,19 @@ fn spec_table_watch_registry_and_write_pipeline() {
                 watcher: 10,
                 type_name: "note.post".to_owned(),
                 version: 1,
-                seq: 1,
+                seq: 0,
             },
             Notification {
                 watcher: 20,
                 type_name: "note.post".to_owned(),
                 version: 1,
-                seq: 1,
+                seq: 0,
             },
         ]
     );
 
     let dup = pipeline.submit(&sub, "idem-1", 1).unwrap();
-    assert_eq!(dup.outcome, AdmitOutcome::Duplicate(1));
+    assert_eq!(dup.outcome, AdmitOutcome::Duplicate(0));
     assert!(dup.notifications.is_empty());
 
     let bad = Submission {

@@ -279,9 +279,19 @@ fn lease_map_issue_renew_delegate_expire_and_cancel_lifecycle() {
             },
         ],
     };
+    // On main a duplicate inside a batch is a per-entry Rejected
+    // outcome, not a batch-level Err (jini_lease/map.rs renew_batch).
+    let dup_resp = map.renew_batch(&dup_batch, 5_000, &issuer_key).unwrap();
     assert!(matches!(
-        map.renew_batch(&dup_batch, 5_000, &issuer_key),
-        Err(LeaseError::DuplicateLeaseInBatch { .. })
+        dup_resp.outcomes.first(),
+        Some(RenewOutcome::Renewed { .. })
+    ));
+    assert!(matches!(
+        dup_resp.outcomes.get(1),
+        Some(RenewOutcome::Rejected {
+            error: LeaseError::DuplicateLeaseInBatch { .. },
+            ..
+        })
     ));
 
     let unauth_batch = RenewBatchRequest {

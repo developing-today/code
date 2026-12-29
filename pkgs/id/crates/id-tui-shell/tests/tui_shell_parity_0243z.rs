@@ -100,7 +100,7 @@ fn tui_shell_form_result_and_module_identity_enforce_field_limits() -> TestResul
     let mut values = Map::new();
     values.insert("choice".to_owned(), Value::String("yes".to_owned()));
 
-    let ok = form_result("form-1", "tok-1", "submit", &values, Some(9))?;
+    let ok = form_result("form-1", "a1b2c3d4", "submit", &values, Some(9))?;
     assert_eq!(ok["type"], "form_result");
     assert_eq!(ok["form_id"], "form-1");
     assert_eq!(ok["action"], "submit");

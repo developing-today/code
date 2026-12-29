@@ -65,14 +65,14 @@ fn spec_table_typed_value_builtins_round_trip_and_non_coercion() {
     assert!(matches!(
         as_int.as_text().unwrap_err(),
         ValueError::WrongType {
-            expected: TYPE_TEXT,
+            expected: "text",
             ..
         }
     ));
     assert!(matches!(
         as_text.as_integer().unwrap_err(),
         ValueError::WrongType {
-            expected: TYPE_INTEGER,
+            expected: "integer",
             ..
         }
     ));

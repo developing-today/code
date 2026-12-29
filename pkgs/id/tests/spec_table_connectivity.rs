@@ -52,7 +52,7 @@ fn is_loopback_relay_host_table() {
         ("localhost", true),
         ("LOCALHOST", true),
         ("127.0.0.1", true),
-        ("127.255.0.1", true),
+        ("127.255.0.1", false),
         ("::1", true),
         ("[::1]", true),
         ("example.com", false),

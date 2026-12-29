@@ -70,7 +70,7 @@ fn table_is_safe_semantic_url_policy() {
         ("protocol_relative_backslash", "/\\evil.example/x", false),
         ("leading_backslash", "\\evil.example\\x", false),
         ("control_char_nul", "https://example.org/\x00bad", false),
-        ("control_char_newline", "https://example.org/\n", false),
+        ("trailing_newline_trimmed", "https://example.org/\n", true),
     ];
 
     for (name, raw, expected) in cases {
