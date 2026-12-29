@@ -59,9 +59,12 @@ fn metric_slug_enforces_ascii_length_and_privacy_denylist() -> Result<(), Box<dy
         MetricSlug::new("app.token.count"),
         Err(ObservabilityError::ForbiddenSlugToken { token: "token" })
     );
+    // "api-key" splits into segments ["api", "key"]; the segment denylist
+    // check runs first (vm_observability.rs MetricSlug::new), so the
+    // reported token is "key", not the compound "apikey".
     assert_eq!(
         MetricSlug::new("api-key"),
-        Err(ObservabilityError::ForbiddenSlugToken { token: "apikey" })
+        Err(ObservabilityError::ForbiddenSlugToken { token: "key" })
     );
     assert_eq!(
         MetricSlug::new("save_payload"),

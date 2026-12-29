@@ -74,7 +74,7 @@ proptest! {
             short_left,
             trailing_partial,
         ] {
-            prop_assert_eq!(parse_set_name(&candidate), None, "accepted malformed {candidate}");
+            prop_assert_eq!(parse_set_name(&candidate), None, "accepted malformed {:?}", candidate);
         }
     }
 

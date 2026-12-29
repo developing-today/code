@@ -119,7 +119,7 @@ proptest! {
                     .map_err(|err| TestCaseError::fail(format!("open_session: {err}")))?;
                 let copy_handle = handle;
                 prop_assert_eq!(handle, copy_handle);
-                prop_assert!(!format!("{handle:?}").is_empty());
+                prop_assert!(!format!("{handle:?}").is_empty(), "handle debug empty");
                 prop_assert!(unique.insert(handle));
                 map.insert(handle, idx);
                 handles.push(handle);

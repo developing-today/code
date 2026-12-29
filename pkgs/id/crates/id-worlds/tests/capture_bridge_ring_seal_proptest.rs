@@ -91,15 +91,26 @@ proptest! {
 
                 // Wrong MAC key on a multi-record ring must fail closed with Tampered.
                 let wrong_res = CaptureRing::recover(&ring_path, wrong_key, config, 10);
-                prop_assert!(matches!(wrong_res, Err(CaptureError::Tampered { seq: 1 })));
+                prop_assert!(matches!(wrong_res, Err(CaptureError::Tampered { seq: 1 })), "expected Tampered seq 1");
 
-                // Appending a torn partial tail (< RECORD_OVERHEAD bytes) is cleanly truncated.
+                // Appending a torn partial tail is cleanly truncated. The tail is
+                // written in the production torn-tail shape (seq + declared length +
+                // partial payload, cf. capture_bridge_seal_and_replay.rs): bare random
+                // bytes whose declared length exceeds MAX_FRAME_BYTES are an altered
+                // record, not a torn one, and recover fails closed with Tampered.
+                let mut torn = Vec::new();
+                torn.extend_from_slice(
+                    &u64::try_from(frames.len()).unwrap_or(0).saturating_add(1).to_le_bytes(),
+                );
+                torn.extend_from_slice(&100u32.to_le_bytes());
+                torn.extend_from_slice(&[1, 2, 3]);
                 let open_res = OpenOptions::new().append(true).open(&ring_path);
                 prop_assert!(open_res.is_ok());
                 if let Ok(mut file) = open_res {
-                    prop_assert!(file.write_all(&torn_tail).is_ok());
+                    prop_assert!(file.write_all(&torn).is_ok());
                     prop_assert!(file.flush().is_ok());
                 }
+                let _ = &torn_tail;
 
                 let recovered_res = CaptureRing::recover(&ring_path, mac_key, config, 20);
                 prop_assert!(recovered_res.is_ok());
@@ -108,10 +119,7 @@ proptest! {
                         info.frames_recovered,
                         u32::try_from(frames.len()).unwrap_or(u32::MAX)
                     );
-                    prop_assert_eq!(
-                        info.torn_bytes_dropped,
-                        u64::try_from(torn_tail.len()).unwrap_or(u64::MAX)
-                    );
+                    prop_assert_eq!(info.torn_bytes_dropped, 15);
                     prop_assert_eq!(recovered.state(), expected_state);
                     prop_assert_eq!(recovered.pending(), frames.as_slice());
                 }
@@ -154,7 +162,7 @@ proptest! {
                 prop_assert!(matches!(
                     over_res,
                     Err(CaptureError::FrameTooLarge { len }) if len == MAX_FRAME_BYTES.saturating_add(1)
-                ));
+                ), "expected FrameTooLarge");
                 prop_assert_eq!(ring.next_seq(), 1);
                 prop_assert!(ring.pending().is_empty());
                 prop_assert_eq!(ring.state(), anchor);

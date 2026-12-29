@@ -173,7 +173,7 @@ proptest! {
         prop_assert!(matches!(
             tracker.apply_replica(regressed),
             Err(WorldProfileError::EpochRegression { .. })
-        ));
+        ), "expected EpochRegression");
 
         // Delta epoch jump without snapshot rejected.
         let jumped = RichReplicaEnvelope::new(
@@ -191,7 +191,7 @@ proptest! {
         prop_assert!(matches!(
             tracker.apply_replica(jumped),
             Err(WorldProfileError::EpochJump { .. })
-        ));
+        ), "expected EpochJump");
 
         // Non-contiguous base_seq rejected.
         let gapped = RichReplicaEnvelope::new(

@@ -156,7 +156,7 @@ proptest! {
             prop_assert!(matches!(
                 builder.add_world(&world_id, Cursor::new(Vec::<u8>::new()), &records),
                 Err(IndexError::MissingHeader { .. })
-            ));
+            ), "expected MissingHeader");
 
             // Wrong world in header -> WrongWorld.
             let wrong_header = serde_json::to_string(&JournalEntry::Created {
@@ -169,7 +169,7 @@ proptest! {
                 prop_assert!(matches!(
                     builder.add_world(&world_id, Cursor::new(bytes), &records),
                     Err(IndexError::WrongWorld { .. })
-                ));
+                ), "expected WrongWorld");
             }
 
             // Unsupported journal version -> UnsupportedJournalVersion.
@@ -183,7 +183,7 @@ proptest! {
                 prop_assert!(matches!(
                     builder.add_world(&world_id, Cursor::new(bytes), &records),
                     Err(IndexError::UnsupportedJournalVersion { .. })
-                ));
+                ), "expected UnsupportedJournalVersion");
             }
 
             // Valid header + unterminated torn tail succeeds and flags torn_tail = true.

@@ -226,7 +226,7 @@ proptest! {
         prop_assert!(matches!(
             project(Cursor::new(&bad_ver), &req, None),
             Err(OwnerReportError::UnsupportedJournalVersion { version }) if version == bad_version
-        ));
+        ), "expected UnsupportedJournalVersion");
 
         // Duplicate Created header on line 2 is rejected as Malformed { line: 2 }.
         let valid_hdr = encode_line(&JournalEntry::Created {
@@ -239,7 +239,7 @@ proptest! {
         prop_assert!(matches!(
             project(Cursor::new(&dup_hdr), &req, None),
             Err(OwnerReportError::Malformed { line: 2 })
-        ));
+        ), "expected Malformed line 2");
 
         // OversizedLine: max_line_bytes == valid_hdr.len() succeeds; valid_hdr.len() - 1 fails on line 1.
         let exact_req = base_request(0, 10_000, valid_hdr.len());
@@ -249,7 +249,7 @@ proptest! {
         prop_assert!(matches!(
             project(Cursor::new(&valid_hdr), &tight_req, None),
             Err(OwnerReportError::OversizedLine { line: 1 })
-        ));
+        ), "expected OversizedLine line 1");
     }
 
     #[test]

@@ -132,7 +132,7 @@ proptest! {
                 }
                 if let Ok(mut s) = root.open_session(None).await {
                     let v2 = s
-                        .set_world_lock(&admin_token, verb, &json!(true))
+                        .set_world_lock(&admin_token, verb, &json!({"const": true}))
                         .await;
                     assert!(matches!(v2, Ok(2)));
                 }

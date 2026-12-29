@@ -79,11 +79,8 @@ proptest! {
         }
         prop_assert_eq!(DisplayMode::parse(&unknown), None);
 
-        let outcome = ProbeOutcome {
-            profile,
-            replay: Vec::new(),
-            ..ProbeOutcome::default()
-        };
+        let mut outcome = ProbeOutcome::default();
+        outcome.profile = profile;
         prop_assert_eq!(DisplayMode::Text.tier(&outcome), PresentationTier::Tier3);
         prop_assert_eq!(DisplayMode::Auto.tier(&outcome), outcome.tier());
 

@@ -402,7 +402,7 @@ proptest! {
                 AnnouncementSubject::World {
                     world_id: "world-0".to_owned(),
                 },
-                format!("msg-{idx}"),
+                &format!("msg-{idx}"),
                 due_ms,
                 &AllPublished,
                 BASE_MS,
