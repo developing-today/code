@@ -74,12 +74,14 @@ proptest! {
     ) {
         let from_idx_mismatch = QueryError::from(IndexError::CursorMismatch);
         prop_assert_eq!(from_idx_mismatch.class(), "cursor_mismatch");
-        prop_assert!(!format!("{from_idx_mismatch}", from_idx_mismatch = from_idx_mismatch).is_empty());
+        let mismatch_text = format!("{from_idx_mismatch}");
+        prop_assert!(!mismatch_text.is_empty());
 
         let from_idx_limit = QueryError::from(IndexError::LimitOutOfRange(bad_limit));
         prop_assert!(matches!(from_idx_limit, QueryError::Index(IndexError::LimitOutOfRange(n)) if n == bad_limit));
         prop_assert!(!from_idx_limit.class().is_empty());
-        prop_assert!(!format!("{from_idx_limit}", from_idx_limit = from_idx_limit).is_empty());
+        let limit_text = format!("{from_idx_limit}");
+        prop_assert!(!limit_text.is_empty());
 
         let from_cur_exp = QueryError::from(CursorError::Expired);
         prop_assert_eq!(from_cur_exp, QueryError::CursorExpired);
@@ -92,7 +94,8 @@ proptest! {
         let from_core_budget = QueryError::from(CoreQueryError::BudgetExceeded { scanned });
         prop_assert_eq!(from_core_budget, QueryError::BudgetExceeded { scanned });
         prop_assert_eq!(from_core_budget.class(), "budget_exceeded");
-        prop_assert!(!format!("{from_core_budget}", from_core_budget = from_core_budget).is_empty());
+        let budget_text = format!("{from_core_budget}");
+        prop_assert!(!budget_text.is_empty());
 
         let from_core_unauth = QueryError::from(CoreQueryError::UnauthorizedGraph);
         prop_assert_eq!(from_core_unauth, QueryError::UnauthorizedGraph);
