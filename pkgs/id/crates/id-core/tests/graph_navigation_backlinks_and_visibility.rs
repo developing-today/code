@@ -1,3 +1,5 @@
+//! Host-side Rust integration tests for `id_core::graph::navigation` (`backlinks`, `NavGraph`).
+//! Operates above the Wasm32 guest ABI (`pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::graph::navigation::{
