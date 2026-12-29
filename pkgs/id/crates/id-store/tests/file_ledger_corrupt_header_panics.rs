@@ -1,3 +1,11 @@
+//! # ABI Boundary Note
+//!
+//! Host-side Rust fail-closed integration test exercising `FileOperationLedger`,
+//! `AdmissionReceipt`, `LedgerEntry`, and `OperationId` strictly above the Roc
+//! host ABI defined in `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-world/platform.roc`. No C/Wasm FFI symbols or Roc
+//! platform bindings are declared or crossed here.
+
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_core::admission_gate::AdmissionReceipt;
