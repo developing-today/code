@@ -1,3 +1,4 @@
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -22,6 +23,27 @@ class FieldFormTest(unittest.TestCase):
         self.assertTrue(again["duplicate"])
         self.assertEqual(first["response_id"], again["response_id"])
         self.assertEqual(len(self.r.responses), 1)
+
+    def test_acknowledgments_and_working_draft_cannot_change_accepted_answers(self):
+        answers = {**self.answers, "photo": {"note": "café", "tags": ["inside"]}}
+        first = self.r.submit("d1", 2, answers, "k1")
+        self.assertTrue(first["ok"])
+        answers["site"] = "edited draft"
+        answers["photo"]["tags"].append("draft edit")
+        first["answers"]["photo"]["note"] = "edited first acknowledgment"
+
+        again = self.r.submit("d1", 2, answers, "k1")
+        self.assertTrue(again["duplicate"])
+        self.assertEqual(again["response_id"], first["response_id"])
+        self.assertEqual(again["answers"]["photo"], {"note": "café", "tags": ["inside"]})
+        again["answers"]["photo"]["tags"].append("edited retry acknowledgment")
+
+        exported = json.loads(self.r.export_json())
+        self.assertEqual(len(exported), 1)
+        self.assertEqual(exported[0]["site"], "café")
+        self.assertEqual(exported[0]["photo"], {"note": "café", "tags": ["inside"]})
+        self.assertIn("café", self.r.export_csv())
+        self.assertNotIn("edited draft", self.r.export_csv())
 
     def test_branching_required_and_skip(self):
         bad = {**self.answers, "hazard": "yes"}
