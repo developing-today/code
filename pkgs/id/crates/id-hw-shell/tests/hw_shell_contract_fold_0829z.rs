@@ -47,11 +47,15 @@ fn join_resume_frames_and_unknown_host_frame_folding_preserve_invariants() {
         assert_eq!(frame["type"], json!("join"));
     }
 
-    // Unknown/unpresented frame kind is ignored per contract rules.
+    // A contract-declared but unhandled frame kind is ignored per
+    // contract rules. (Runtime adjudication, lane C r2: on current main
+    // a kind the contract does not declare at all — the series used
+    // "chat" — is an OutOfContract error from check_server_frame, not
+    // Ignored; declared-but-unhandled kinds such as metrics still fold
+    // to Ignored and move no state.)
     let ignored = shell.apply_server_frame(&json!({
-        "type": "chat",
-        "from": "alice",
-        "text": "hello"
+        "type": "metrics",
+        "metrics": {}
     }));
     assert_eq!(ignored.ok(), Some(HwUpdate::Ignored));
     assert_eq!(shell.head(), 0);
