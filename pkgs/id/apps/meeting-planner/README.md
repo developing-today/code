@@ -81,19 +81,19 @@ This app follows ID's unpacked local-service convention. Its browser interface b
 
 The date-sensitive city comparison and calendar hand-off follow [timeanddate's Meeting Planner](https://www.timeanddate.com/worldclock/meeting-help.html). Zone transitions come from the [IANA Time Zone Database](https://www.iana.org/time-zones); the export uses [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545). Existing ID personal and shared calendar apps handle event storage and free/busy publication under [#21552](https://github.com/developing-today/code/issues/21552).
 
-Run `python3 -m unittest -v` from the application directory on Fleet for the parser, CLI, expiry and concurrent-save checks. From `pkgs/id/e2e`, after installing the locked Bun dependencies and Chromium, run `bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts` on Fleet. The verifier starts the real loopback service, uses Chromium controls, downloads its event, and compares it with output from the actual CLI. It checks the US/UK DST divergence, a skipped time, both repeated-hour choices and a previous-day rollover. The suite also checks that the browser and CLI show the same typed-date draft, that closing the browser draft leaves the source fixture unchanged, and that both entry points refuse expired selections (#22595). The cancel link does not revoke a portable selection. [Tracking issue #22574](https://github.com/developing-today/code/issues/22574)
+Run `python3 -I -m unittest discover -s pkgs/id/apps/meeting-planner -p 'test_*.py' -v` from the repository root on Fleet for the parser, CLI, expiry and concurrent-save checks. From `pkgs/id/e2e`, after installing the locked Bun dependencies and Chromium, run `bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts` on Fleet. The verifier starts the real loopback service, uses Chromium controls, downloads its event, and compares it with output from the actual CLI. It checks the US/UK DST divergence, a skipped time, both repeated-hour choices and a previous-day rollover. The suite also checks that the browser and CLI show the same typed-date draft, that closing the browser draft leaves the source fixture unchanged, and that both entry points refuse expired selections (#22595). The cancel link does not revoke a portable selection. [Tracking issue #22574](https://github.com/developing-today/code/issues/22574)
 
 ## Manifest Contract (`app.toml`)
 
-| Field                                 | Declared Value                                                              |
-| ------------------------------------- | --------------------------------------------------------------------------- |
-| `app.id` / `app.name` / `app.version` | `meeting-planner` / `Meeting Planner` / `0.1.0`                             |
-| `app.primary_genre` / `app.genres`    | `calculator` / `["calculator", "everyday-tool"]`                            |
-| `program.kind` / `program.source`     | `local-service` / `planner.py`                                              |
+| Field                                 | Declared Value                                                                        |
+| ------------------------------------- | ------------------------------------------------------------------------------------- |
+| `app.id` / `app.name` / `app.version` | `meeting-planner` / `Meeting Planner` / `0.1.0`                                       |
+| `app.primary_genre` / `app.genres`    | `calculator` / `["calculator", "everyday-tool"]`                                      |
+| `program.kind` / `program.source`     | `local-service` / `planner.py`                                                        |
 | `interfaces.cli.commands`             | `plan`, `calendar`, `draft`, `portable`, `review`, `prune-expired`, `serve`, `arcade` |
-| `interfaces.web.mode` / `route`       | `direct` / `/meeting-planner`                                               |
-| `resources.files`                     | `meeting.py`, `selection.py`                                                |
-| `platforms.supported`                 | `[]` (local-service app; no Roc hosts)                                      |
+| `interfaces.web.mode` / `route`       | `direct` / `/meeting-planner`                                                         |
+| `resources.files`                     | `meeting.py`, `selection.py`                                                          |
+| `platforms.supported`                 | `[]` (local-service app; no Roc hosts)                                                |
 
 ## Scheduled CI coverage
 
@@ -104,3 +104,16 @@ Scheduled CI exercises [`planner.py`](planner.py) and the browser suite in
 
 - `guard` job (`timeout-minutes: 10`, runs on schedule and `workflow_dispatch`): runs `python3 -I -m unittest discover -s pkgs/id/apps/meeting-planner -p 'test_*.py' -v`.
 - `app-browsers` job (`timeout-minutes: 60`, `workflow_dispatch` only): runs Playwright with [`../../e2e/meeting-planner.config.ts`](../../e2e/meeting-planner.config.ts).
+
+## Host ABI & Platform Contract
+
+- Declares `[program] kind = "local-service"` (`source = "planner.py"`) with
+  `[platforms] supported = []` in `app.toml`, explicitly opting out of the
+  world-pane mux's legacy `roc-world` fallback.
+- Exposes direct CLI (`plan`, `calendar`, `draft`, `portable`, `review`,
+  `prune-expired`, `serve`, `arcade`) and direct HTTP (`route = "/meeting-planner"`)
+  interfaces rather than a Roc Wasm or stdio guest module.
+- Distinct from the Wasm guest contracts in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1)
+  and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
+  (Web Wasm ABI v1).

@@ -191,11 +191,38 @@ level_for_seed = |seed| 1 + seed % 3
 
 deal : U64, U64 -> Model
 deal = |seed, level| {
+    ## The default board also starts each offline preview and reload.
+    ## Cache only its visible clues. The generator below remains the
+    ## reference for this board and handles every other seed and level.
+    if seed == 0 and level == 1 {
+        solution = solved_grid(seed)
+        givens = parse_grid([
+            ".2538....",
+            ".7.5.....",
+            "....4..26",
+            "1..9....3",
+            ".....426.",
+            "3.7.....5",
+            ".5......7",
+            ".3.67....",
+            ".......3.",
+        ])
+        fresh(seed, level, solution, make_cages(seed, solution), givens)
+    } else {
+        generate_deal(seed, level)
+    }
+}
+
+generate_deal : U64, U64 -> Model
+generate_deal = |seed, level| {
     solution = solved_grid(seed)
     cages = make_cages(seed, solution)
     order = shuffle(RocList.range(0, 81), Rng.step(U64.bitwise_xor(seed, 6364136223846793005)))
     fresh(seed, level, solution, cages, carve(solution, cages, order.items, clue_target(level)))
 }
+
+expect deal(0, 1) == generate_deal(0, 1)
+expect restore(snapshot(init(0))) == init(0)
 
 ## The start of a game from its givens. Reset and restore rebuild from the
 ## givens, so they never repeat the carving search.

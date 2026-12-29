@@ -67,23 +67,24 @@ There are no purchases or external services. The seeded sequence is
 reproducible from the snapshot, so treat a snapshot as the whole game
 state, not a secret.
 
-## Platforms and capabilities
+## Host ABI & Platform Contracts
 
-Declared in `app.toml` (`id = "velvet-twenty-one"`, `name = "Velvet Twenty-One"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`):
+Declared in [`app.toml`](app.toml) and verified against `game/Game.roc`, the platform adapters, [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
 
-- Program & web interface: `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/velvet-twenty-one"`
-- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- Surface & input: `default_surface = "text"`, `line_mode = true`
-- Web WASM bundle: `web/velvet-twenty-one-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+- **Identity & genres:** `id = "velvet-twenty-one"`, `name = "Velvet Twenty-One"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`
+- **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/velvet-twenty-one"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & input:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/velvet-twenty-one-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`; `wants : Model -> Str` / `wants = |_m| "{}"` at `game/Game.roc:393-394`, wired into `Game.program` at `game/Game.roc:19-29`, per [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol); 33 inline `expect` checks)
+- **Adapter bindings & build scripts:** `program/main.roc` binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and `web/main.roc` binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) exporting `Game.program` (`game/Game.roc:19-29`); `stdio/main.roc` binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) exporting `Inspect.stdio(Game.program)` via `id-midway-kit` (driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)). All three `build.sh` scripts delegate to `scripts/build-midway.sh` and reject arguments with exit `2`.
 
 ## Tests and builds
 
-Run in the pinned ID build environment from `pkgs/id/apps/velvet-twenty-one/` (each build script delegates to `scripts/build-midway.sh`):
+From the repository root, through Fleet (each build script delegates to `scripts/build-midway.sh`):
 
 ```sh
-roc test game/main.roc        # 33 expect checks in game/Game.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/velvet-twenty-one/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/velvet-twenty-one/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/velvet-twenty-one/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/velvet-twenty-one/stdio/build.sh
 ```

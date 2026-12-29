@@ -24,3 +24,24 @@ bash stdio/build.sh
 Arcade pass (lane RJ): matched pairs pay 100 pts plus 25 per streak step (points break a pairs tie), pairs/turns-left and closing/streak warnings in view, arrows + enter/space aliases, button row in view, and `next` after a result deals the next seed. Points/streak are derived from the P2 journal on restore, so old saves still load.
 
 Arcade-quarter second pass (lane AAP tranche JL): state-aware verbatim lowercase buttons, loud ERROR on junk/inapplicable input with zero change (CPU never moves on junk), priced capped hint debt surviving reset/quit/next/restore, quit forfeits at grade F, attempt-salted variant re-deals (escaping a started deal adds debt), win escalates / loss eases the level (turn limit and hint allowance), GOAL/DANGER/SCORE/GRADE lines, P3 snapshots with bounds-checked headers while P2 stays byte-identical at defaults, and the seed-zero solution tape removed from this README.
+
+## Manifest & Platforms
+
+- **Manifest (`app.toml`):** `id = "pairs-parlor"`, `name = "Pairs Parlor"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`.
+- **Program:** `[program]` `kind = "roc-world"`, `source = "program/"`.
+- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/pairs-parlor"`, `wasm_bundle = "web/pairs-parlor-web.wasm"`.
+- **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+- **Purity & permissions:** `purity = "pure"`, `permissions = []`; verified against `game/Game.roc:474` (`wants = |_m| "{}"`).
+- **Verification commands (from repo root):**
+  - `nix develop ./pkgs/id --command roc test pkgs/id/apps/pairs-parlor/game/main.roc` (31 inline `expect` checks in `game/Game.roc`)
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/pairs-parlor/program/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/pairs-parlor/web/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/pairs-parlor/stdio/build.sh`
+
+## Host ABI & Platform Contracts
+
+- **Plaza ABI v1 (`program/main.roc`, `roc-world`):** Targets [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`plaza_*`, v1: `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) via [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) with `program = Game.program`. `program/build.sh` delegates to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
+- **Web Wasm ABI v1 (`web/main.roc`, `roc-web-wasm`):** Targets [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`web_*`, v1) via [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) with `program = Game.program`. `web/build.sh` delegates to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh) producing `web/pairs-parlor-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **Native stdio (`stdio/main.roc`, `roc-stdio`):** Targets the native `x64musl` 3-callback stdio platform in [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`roc_init`, `roc_update`, `roc_view`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)) with `program = Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc). `stdio/build.sh` delegates to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
+- **Capability & `wants` protocol:** Pure guest (`purity = "pure"`, `permissions = []` in `app.toml`); `wants = |_m| "{}"` at `game/Game.roc:474` issues no subscriptions or capability requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md). `snapshot`/`restore` (`game/Game.roc:483`–`493`) encode legacy `P2` or `P3` `utf8-text-v1` checkpoints.
+- **Text-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "text"` and `line_mode = true`.

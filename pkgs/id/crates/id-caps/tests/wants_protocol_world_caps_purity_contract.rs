@@ -84,13 +84,18 @@ fn purity_level_lattice_order_wire_names_display_and_legacy_projection() -> Resu
             return Err(format!("{level:?} ordinal {} != {ord}", level.ordinal()));
         }
         if level.wire_name() != wire {
-            return Err(format!("{level:?} wire_name {} != {wire}", level.wire_name()));
+            return Err(format!(
+                "{level:?} wire_name {} != {wire}",
+                level.wire_name()
+            ));
         }
         if level.to_string() != wire {
             return Err(format!("{level:?} Display {} != {wire}", level));
         }
         if PurityLevel::from_wire_name(wire) != Some(level) {
-            return Err(format!("from_wire_name({wire:?}) did not round-trip to {level:?}"));
+            return Err(format!(
+                "from_wire_name({wire:?}) did not round-trip to {level:?}"
+            ));
         }
         if level.is_certified() != certified {
             return Err(format!("{level:?} is_certified mismatch"));
@@ -178,16 +183,44 @@ fn from_app_level_maps_input_classes_outward_floor_and_uncertified_fail_closed()
     }
 
     let cases = [
-        (InputClass::Declared, false, PurityLevel::L2ReproducibleWithDeps),
+        (
+            InputClass::Declared,
+            false,
+            PurityLevel::L2ReproducibleWithDeps,
+        ),
         (InputClass::Declared, true, PurityLevel::L4GraphContained),
         (InputClass::Journal, false, PurityLevel::L3JournalPure),
         (InputClass::Journal, true, PurityLevel::L4GraphContained),
-        (InputClass::GraphSnapshot, false, PurityLevel::L4GraphContained),
-        (InputClass::GraphSnapshot, true, PurityLevel::L4GraphContained),
-        (InputClass::ExternalCaptures, false, PurityLevel::L5FetchImpure),
-        (InputClass::ExternalCaptures, true, PurityLevel::L5FetchImpure),
-        (InputClass::PhaseRecords, false, PurityLevel::L6GathererPipeline),
-        (InputClass::PhaseRecords, true, PurityLevel::L6GathererPipeline),
+        (
+            InputClass::GraphSnapshot,
+            false,
+            PurityLevel::L4GraphContained,
+        ),
+        (
+            InputClass::GraphSnapshot,
+            true,
+            PurityLevel::L4GraphContained,
+        ),
+        (
+            InputClass::ExternalCaptures,
+            false,
+            PurityLevel::L5FetchImpure,
+        ),
+        (
+            InputClass::ExternalCaptures,
+            true,
+            PurityLevel::L5FetchImpure,
+        ),
+        (
+            InputClass::PhaseRecords,
+            false,
+            PurityLevel::L6GathererPipeline,
+        ),
+        (
+            InputClass::PhaseRecords,
+            true,
+            PurityLevel::L6GathererPipeline,
+        ),
     ];
     for (class, outward, expected) in cases {
         let level = AppLevel {
@@ -254,7 +287,9 @@ fn every_production_and_client_provider_has_explicit_purity_and_unknowns_fail_cl
     ] {
         let cls = PROVIDER_REGISTRY.purity_for_name(pure_name);
         if !cls.is_pure() || cls.impurity_kind().is_some() {
-            return Err(format!("expected {pure_name} to be PurityClass::Pure, got {cls:?}"));
+            return Err(format!(
+                "expected {pure_name} to be PurityClass::Pure, got {cls:?}"
+            ));
         }
         if PROVIDER_REGISTRY.min_purity_level_for_name(pure_name) != PurityLevel::L1Pure {
             return Err(format!("expected {pure_name} to be L1Pure"));
@@ -289,7 +324,11 @@ fn derive_purity_level_joins_certified_used_caps_and_fails_closed_when_uncertifi
         (&["Screen", "time.now"], true, PurityLevel::L3JournalPure),
         (&["time.now", "kv.set"], true, PurityLevel::L4GraphContained),
         (&["kv.set", "http.fetch"], true, PurityLevel::L5FetchImpure),
-        (&["http.fetch", "loc.position"], true, PurityLevel::UnscopedImpure),
+        (
+            &["http.fetch", "loc.position"],
+            true,
+            PurityLevel::UnscopedImpure,
+        ),
         (&[], false, PurityLevel::UnscopedImpure),
     ];
 
@@ -332,8 +371,8 @@ fn derive_purity_level_joins_certified_used_caps_and_fails_closed_when_uncertifi
 }
 
 #[test]
-fn min_purity_level_for_known_provider_matches_registry_and_unscoped_sensors()
--> Result<(), String> {
+fn min_purity_level_for_known_provider_matches_registry_and_unscoped_sensors() -> Result<(), String>
+{
     for entry in PRODUCTION_CATALOG_ENTRIES
         .iter()
         .chain(CLIENT_CATALOG_ENTRIES.iter())

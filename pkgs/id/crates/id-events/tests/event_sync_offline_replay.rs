@@ -19,8 +19,7 @@ use tokio::sync::Mutex;
 
 use id_events::event_store::sync::ALPN;
 use id_events::event_sync::{
-    CLOSE_WAIT, EventSyncProtocol, SESSION_DEADLINE, SYNC_INTERVAL, gate, open_gate,
-    sync_with_peer,
+    CLOSE_WAIT, EventSyncProtocol, SESSION_DEADLINE, SYNC_INTERVAL, gate, open_gate, sync_with_peer,
 };
 use id_events::local_events::LocalEvents;
 use id_events::pull_policy::PullPolicy;
@@ -103,9 +102,14 @@ async fn offline_replay_members_policy_fails_closed_on_both_sides() {
         .spawn();
     let client = loopback_endpoint().await;
 
-    let err = sync_with_peer(&client, loopback_addr(&server), &a, &gate(PullPolicy::Members))
-        .await
-        .unwrap_err();
+    let err = sync_with_peer(
+        &client,
+        loopback_addr(&server),
+        &a,
+        &gate(PullPolicy::Members),
+    )
+    .await
+    .unwrap_err();
     assert!(err.to_string().contains("pull policy refuses"));
     assert!(b.lock().await.history(published.id).is_err());
 

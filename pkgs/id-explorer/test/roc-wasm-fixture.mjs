@@ -105,6 +105,8 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
     return { start, len: b.length };
   };
   const sWants = place(wantsStr);
+  const afterUpdate = fixture.afterUpdateWants && place(fixture.afterUpdateWants);
+  const afterPermission = fixture.afterPermissionWants && place(fixture.afterPermissionWants);
   const sView1 = place(viewPrefix);
   const sView2 = place(viewMid);
   const sView3 = place(viewSuffix);
@@ -300,6 +302,24 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
   // 10: web_wants(model=0) -> sWants.start
   const fnWants = [
     ...locals(0),
+    // An optional second transition lets an app first play its unprivileged
+    // demo, then ask for permission and act only after the host callback.
+    ...(afterPermission ? [
+      OP.block, T.void,
+      ...load32(12), ...i32c((fixture.wantsAfterSteps ?? 1) + 1), OP.i32_lt_u,
+      OP.br_if, 0,
+      ...store32(20, i32c(afterPermission.len)),
+      ...i32c(afterPermission.start), OP.ret,
+      OP.end,
+    ] : []),
+    ...(afterUpdate ? [
+      OP.block, T.void,
+      ...load32(12), ...(fixture.wantsAfterSteps ? [...i32c(fixture.wantsAfterSteps), OP.i32_lt_u] : [OP.i32_eqz]),
+      OP.br_if, 0,
+      ...store32(20, i32c(afterUpdate.len)),
+      ...i32c(afterUpdate.start), OP.ret,
+      OP.end,
+    ] : []),
     ...store32(20, i32c(sWants.len)),
     ...i32c(sWants.start),
     OP.end,

@@ -7,8 +7,8 @@
 //! `AndroidGestures` subset-refusal and disconnect idempotence.
 
 use id_worlds::host_drill::{
-    DrillOutcome, DrillRecord, DrillRecordKind, ReplayFingerprint, WorldTombstone,
-    drill_freshness, tombstone_for,
+    DrillOutcome, DrillRecord, DrillRecordKind, ReplayFingerprint, WorldTombstone, drill_freshness,
+    tombstone_for,
 };
 use id_worlds::world_session::{AndroidGestureOutput, AndroidGestures, TouchInput};
 use proptest::prelude::*;

@@ -5,7 +5,10 @@ use id_bevy_presenter::{SURFACE_SIZE, Surface, SurfaceGrants, device_manifest};
 
 #[test]
 fn surface_labels_and_provider_names_round_trip_cleanly() {
-    assert_eq!(Surface::ALL, [Surface::Render, Surface::Input, Surface::AudioOut]);
+    assert_eq!(
+        Surface::ALL,
+        [Surface::Render, Surface::Input, Surface::AudioOut]
+    );
     for surface in Surface::ALL {
         assert_eq!(Surface::from_label(surface.label()), Some(surface));
     }
@@ -45,8 +48,9 @@ fn surface_grants_tracks_empty_partial_full_and_rejects_unknown_provider() -> Re
     assert!(full.missing().is_empty());
     assert_eq!(full.labels(), vec!["render", "input", "audio_out"]);
 
-    let granted = SurfaceGrants::from_granted_names(&["Screen".to_string(), "AudioOut".to_string()])
-        .map_err(|e| format!("{e:?}"))?;
+    let granted =
+        SurfaceGrants::from_granted_names(&["Screen".to_string(), "AudioOut".to_string()])
+            .map_err(|e| format!("{e:?}"))?;
     assert!(granted.allows(Surface::Render));
     assert!(!granted.allows(Surface::Input));
     assert!(granted.allows(Surface::AudioOut));

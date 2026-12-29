@@ -61,6 +61,8 @@ Canonical machine-readable configuration lives in [`pkgs/id/benchmarks/vm/alerti
 | `30hz`       | `<= 33.3 ms`                 | `<= 20.0 ms`          | Forbidden (`ticksSkipped == 0`) |
 | `turn`       | `<= 250.0 ms` action latency | `<= 150.0 ms`         | Forbidden (`ticksSkipped == 0`) |
 
+**Threshold comparison policy (#31893):** every ceiling above is **inclusive** — a measurement equal to the cap passes and only a strictly greater value fails (`value <= cap` passes, `value > cap` is `budget-exceeded`). This is implemented identically in `workloads.mjs::summarizeIterations` (`>` raises a reason; `frameDeadlineMisses` counts frames `> targetFrameMs`), `check_regression.py` (`--strict-budgets` fails on `>` only), and `id-worlds::vm_observability` (`passed = ... <= ...`). Boundary tests: `run_vm_bench.test.mjs` ("budget bounds are inclusive") and `test_vm_bench.py::test_strict_phase_caps_are_inclusive_at_the_boundary`. The repeated-p95 regression limit is likewise inclusive (exactly `+10%` passes).
+
 Additional alerting & regression gates:
 
 - **Phase thresholds:** `coldLaunchMs <= 500.0`, `validateMs <= 25.0`, `compileMs <= 250.0`, `snapshotMs <= 25.0`, `restoreMs <= 25.0`, `inputToVisibleMs <= 16.7`.

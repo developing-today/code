@@ -21,14 +21,3 @@ With a complete repository checkout containing this fixture and the pinned toolc
 3. Stage `app.toml` and the built module as `<apps-dir>/calc-basic/app.toml` and `<apps-dir>/calc-basic/program/calc-basic.wasm`. Build the ID host from the checked-in workspace, then run `id --data-dir <scratch>/data serve --ephemeral --no-relay --no-gossip --no-mdns --bind 127.0.0.1 --apps-dir <apps-dir> --html-port 0` and open the reported HTML port at `/native/calc-basic`.
 
 Those commands describe the captured build/launch path only. This slice validates the manifest and its referenced bytes; it does not execute those steps, populate the generated Wasm, prove a host profile, or claim end-to-end offline recovery.
-
-## Schedule Registry
-
-Nightly CI validates this fixture via
-[`.github/workflows/id-check.yml`](../../../../../.github/workflows/id-check.yml)
-(**Surface 4**, `41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`,
-`10 min` timeout on the preservation-fixture job, `#17379`), running
-`python3 -I pkgs/id/scripts/test-preservation-fixture.py -v` and
-`python3 -I pkgs/id/scripts/preservation-fixture.py verify pkgs/id/preservation/fixtures/offline-recovery-v1`.
-Tracked in [`doc/fleet-schedule-registry.md`](../../../../../doc/fleet-schedule-registry.md);
-update the registry whenever the schedule or verification coverage changes.

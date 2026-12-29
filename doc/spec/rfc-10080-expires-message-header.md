@@ -44,14 +44,14 @@ RFC 10080 separates creator intent from mailbox-side handling to avoid accidenta
 
 RFC 10080 updates the `Expires` registration in the IANA Permanent Message Header Field Names registry:
 
-| Field | Registered Value |
-| --- | --- |
-| Header Field Name | `Expires` |
-| Applicable Protocol | `mail` |
-| Status | `standard` |
-| Author/Change Controller | `IETF` |
-| Trace | `no` |
-| Specification Document | RFC 10080 |
+| Field                    | Registered Value |
+| ------------------------ | ---------------- |
+| Header Field Name        | `Expires`        |
+| Applicable Protocol      | `mail`           |
+| Status                   | `standard`       |
+| Author/Change Controller | `IETF`           |
+| Trace                    | `no`             |
+| Specification Document   | RFC 10080        |
 
 ## 6. Conformance Checklist
 

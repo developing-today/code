@@ -45,10 +45,9 @@ test("rebind route fails closed on prefix, method, content-type, and unconfigure
   assert.equal((await unknown.json()).error, "not_found");
 
   // Wrong HTTP method returns 405
-  const wrongMethod = await handleRebindRequest(
-    makeRebindRequest(null, { method: "PUT" }),
-    { REBIND_SERVICE_PUBLIC_KEY: VALID_KEY_HEX },
-  );
+  const wrongMethod = await handleRebindRequest(makeRebindRequest(null, { method: "PUT" }), {
+    REBIND_SERVICE_PUBLIC_KEY: VALID_KEY_HEX,
+  });
   assert.equal(wrongMethod.status, 405);
   assert.equal((await wrongMethod.json()).error, "method_not_allowed");
 
@@ -121,7 +120,7 @@ test("rebind route enforces 4096-byte declared and streamed caps and strict sche
 
   const stats = getRebindRouteStats();
   assert.equal(stats.bodyTooLargeRejections, 3);
-  assert.equal(stats.invalidBodyRejections, 4);
+  assert.equal(stats.invalidBodyRejections, invalidCases.length);
 
   resetRebindRouteStats();
   const afterReset = getRebindRouteStats();

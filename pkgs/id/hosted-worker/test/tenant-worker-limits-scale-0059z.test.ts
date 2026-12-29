@@ -45,8 +45,7 @@ test("parseTenantWorkerLimits fails closed with 503 on malformed, unknown-key, o
   for (const raw of invalidPayloads) {
     assert.throws(
       () => parseTenantWorkerLimits(raw),
-      (err: unknown) =>
-        err instanceof FailClosed && err.status === 503 && err.code === "tenant_worker_limits_invalid",
+      (err: unknown) => err instanceof FailClosed && err.status === 503 && err.code === "tenant_worker_limits_invalid",
     );
   }
 });

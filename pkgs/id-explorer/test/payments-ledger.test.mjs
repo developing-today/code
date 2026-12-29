@@ -4,6 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { descriptor, digest } from "../graph/pack.mjs";
+import { verifyPublicPayment } from "../src/payments/public-verification.mjs";
 import { CurrencyLedger } from "../src/payments/currency-ledger.mjs";
 import { publishCheckpoint } from "../src/payments/checkpoints.mjs";
 import { cloudflareLedger } from "../src/payments/ledger-core.mjs";
@@ -25,9 +26,11 @@ test("#32536 CloudflareLedger conformance with SQLite Durable Objects and D1 gra
       contents: `
         export { PublicLaunchpad } from "./src/public.ts";
         export { CurrencyLedger } from "./src/payments/currency-ledger.mjs";
+        import { paymentAuthority } from "./src/payments/authority.mjs";
         import { graphResponse } from "./src/graph.mjs";
         export default {
           async fetch(request, env) {
+            if (new URL(request.url).pathname.startsWith("/payments/")) return paymentAuthority(request, env);
             if (request.method === "GET") return graphResponse(request, env);
             const unit = new URL(request.url).pathname.slice(1);
             return env.LEDGER.get(env.LEDGER.idFromName(unit)).fetch(request);
@@ -78,6 +81,35 @@ test("#32536 CloudflareLedger conformance with SQLite Durable Objects and D1 gra
   assert.equal(descriptor({ kind: "file", format: "record", label: "id.ledger/checkpoint/v1",
     hash: digest(bytes), size: bytes.length, sources: [] }), binding.target);
   assert.deepEqual(JSON.parse(new TextDecoder().decode(bytes)), { record, signature });
+  // Starting with only an operator and transaction ID, fetch the
+  // authority from its independent service name, then check the graph
+  // bytes, outputs and receipt state. No private RPC in these readers.
+  const lookup = async (unit, id) => {
+    const response = await mf.dispatchFetch("https://test.invalid/payments/" + unit + "/verify/" + encodeURIComponent(id));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const resolveName = async name => (await read({ name })).json();
+  const readBlob = async blob => new Uint8Array(await (await read({ blob })).arrayBuffer());
+  const settled = (await journal.log(0, 100)).filter(e => e.record.state === "settled");
+  assert.equal(settled.length, 3);
+  for (const { record: entry } of settled) {
+    const inputs = { operator: record.operator, unit: "journal", tx_id: entry.tx_id, lookup, resolveName, readBlob };
+    const report = await verifyPublicPayment(inputs);
+    assert.ok(report.verified, JSON.stringify(report));
+    assert.equal(report.elements.checkpoint, "verified");
+    assert.equal(report.elements.amounts, "verified");
+    const ordinary = await verifyPublicPayment({ ...inputs, resolveName: async path =>
+      ({ ...await resolveName(path), ledgerCheckpoint: undefined }) });
+    assert.equal(ordinary.verified, false);
+    assert.equal(ordinary.elements.checkpoint, "broken");
+    const proof = await lookup(inputs.unit, inputs.tx_id);
+    const publicText = new TextDecoder().decode(await readBlob(proof.recording));
+    assert.doesNotMatch(publicText, /idempotency_key|submission_id|conditions|valid_until|privateKey/);
+    assert.equal(JSON.parse(publicText).record.tx_id, entry.tx_id);
+  }
+  t.diagnostic(JSON.stringify({ graphRecordings: settled.length, publicVerification: true,
+    namespaceOnlyLookalikesRefused: settled.length }));
   // Same operator, two independent histories. A second currency must not
   // inherit the journal tip or change the first currency's binding.
   const other = await ledgers.find(ledger => ledger.unit === "holds").checkpoint();

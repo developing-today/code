@@ -99,9 +99,8 @@ fn build_chain_with_skips(
             }
             None => None,
         };
-        let payload = JournalPayload::InlineCbor(encode_canonical(&Value::Text(format!(
-            "entry-{seq}"
-        )))?);
+        let payload =
+            JournalPayload::InlineCbor(encode_canonical(&Value::Text(format!("entry-{seq}")))?);
         let opened = JournalEntry {
             journal_id: genesis.id,
             seq,
@@ -209,10 +208,7 @@ fn build_multi_epoch_fixture(
         witness_pairs.push((wa, wb));
     }
 
-    let first_policy = policies
-        .first()
-        .ok_or("missing initial policy")?
-        .clone();
+    let first_policy = policies.first().ok_or("missing initial policy")?.clone();
     let genesis = make_genesis(&writer, first_policy, tag)?;
     let entry_count = epochs.saturating_mul(4).saturating_add(4);
 

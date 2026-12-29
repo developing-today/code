@@ -16,7 +16,7 @@ Declared in `app.toml` (`id = "compound-growth"`, `name = "Compound Growth"`, `v
 
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/compound-growth"`
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/compound-growth-web.wasm`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface, capabilities & tests:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` at `core/App.roc:34` (`84` inline `expect` tests)
+- **Surface, capabilities & tests:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` at `core/App.roc:34-35` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `87` inline `expect` tests)
 
 ## Build and test
 
@@ -29,8 +29,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/compound-growth/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/compound-growth/stdio/build.sh
 node pkgs/id/apps/compound-growth/test-web.mjs
 ```
+
 ## Host ABI & Platform Contracts
 
-- **Core entrypoint & purity:** `core/App.roc` exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:34`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
-- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/compound-growth-web.wasm`) bind `App.program`; `stdio/main.roc` (`roc-stdio`) binds `App.stdio_program`.
+- **Core entrypoint & purity:** [`core/App.roc`](core/App.roc) exports `App.program` (`core/App.roc:20`) and `App.stdio_program` (`core/App.roc:27`) with `wants = |_model| "{}"` (`core/App.roc:34-35`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`, 87 inline `expect` checks).
+- **Host adapters:** `program/main.roc` ([`roc-world`](../../examples/roc-world/ABI.md)) and `web/main.roc` ([`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md), bundle `web/compound-growth-web.wasm`) bind `App.program`; `stdio/main.roc` ([`roc-stdio`](../../examples/roc-stdio/README.md), driven by [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) binds `App.stdio_program`.
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/compound-growth"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).

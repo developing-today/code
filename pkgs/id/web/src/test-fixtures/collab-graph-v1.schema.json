@@ -83,9 +83,24 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "schema", "doc", "classification", "session", "host", "sequence", "previousBatch",
-        "author", "authorSequence", "backlink", "operation", "authority", "baseVersion",
-        "steps", "stepBytes", "frameBytes", "bodyHash", "encoding"
+        "schema",
+        "doc",
+        "classification",
+        "session",
+        "host",
+        "sequence",
+        "previousBatch",
+        "author",
+        "authorSequence",
+        "backlink",
+        "operation",
+        "authority",
+        "baseVersion",
+        "steps",
+        "stepBytes",
+        "frameBytes",
+        "bodyHash",
+        "encoding"
       ],
       "properties": {
         "schema": { "const": "id.collab.steps/v1" },
@@ -134,8 +149,17 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "schema", "doc", "classification", "session", "host", "participants", "openedAt",
-        "closedAt", "initialHead", "initialVersion", "opLog"
+        "schema",
+        "doc",
+        "classification",
+        "session",
+        "host",
+        "participants",
+        "openedAt",
+        "closedAt",
+        "initialHead",
+        "initialVersion",
+        "opLog"
       ],
       "properties": {
         "schema": { "const": "id.collab.session/v1" },

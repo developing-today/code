@@ -2,9 +2,7 @@
 //! `shell_listing::verification` (`ShellVerification`) strict parsing invariants
 //! (`id-worlds` audit wave 52, Refs #20785).
 
-use id_worlds::host_replica::{
-    REPLICA_DIR_NAME, REPLICA_REGISTRY_FILE, REPLICA_REGISTRY_VERSION,
-};
+use id_worlds::host_replica::{REPLICA_DIR_NAME, REPLICA_REGISTRY_FILE, REPLICA_REGISTRY_VERSION};
 use id_worlds::shell_listing::{
     ListingArtifact, ListingContractPin, REPRODUCED_OUTCOME, SHELL_VERIFICATION_CATEGORY,
     SHELL_VERIFICATION_PROFILE, SHELL_VERIFICATION_PROFILE_VERSION, ShellVerification,
@@ -52,8 +50,11 @@ proptest! {
             outcome: REPRODUCED_OUTCOME.to_owned(),
         };
 
-        let bytes = doc.to_bytes().expect("serialize ShellVerification");
-        let parsed = ShellVerification::parse(&bytes).expect("parse serialized ShellVerification");
+        let bytes = doc
+            .to_bytes()
+            .map_err(|err| TestCaseError::fail(format!("serialize ShellVerification: {err}")))?;
+        let parsed = ShellVerification::parse(&bytes)
+            .map_err(|err| TestCaseError::fail(format!("parse serialized ShellVerification: {err}")))?;
         prop_assert_eq!(parsed, doc);
     }
 
@@ -81,7 +82,9 @@ proptest! {
             report: bad_report,
             outcome: REPRODUCED_OUTCOME.to_owned(),
         };
-        let bytes = bad_digest_doc.to_bytes().expect("serialize bad-digest doc");
+        let bytes = bad_digest_doc
+            .to_bytes()
+            .map_err(|err| TestCaseError::fail(format!("serialize bad-digest doc: {err}")))?;
         prop_assert!(ShellVerification::parse(&bytes).is_err());
 
         let bad_outcome_doc = ShellVerification {
@@ -100,7 +103,9 @@ proptest! {
             report: format!("blake3:{}", "0".repeat(64)),
             outcome: "failed".to_owned(),
         };
-        let bytes = bad_outcome_doc.to_bytes().expect("serialize bad-outcome doc");
+        let bytes = bad_outcome_doc
+            .to_bytes()
+            .map_err(|err| TestCaseError::fail(format!("serialize bad-outcome doc: {err}")))?;
         prop_assert!(ShellVerification::parse(&bytes).is_err());
     }
 }

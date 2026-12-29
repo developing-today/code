@@ -1,21 +1,48 @@
 import {hasArcadeControls} from './arcade-games.mjs'
 
-// A game URL stays on the current Launchpad origin. Keep app, room and variant
-// routing intact. Feedback retains the ordinary discussion UI.
-export function cabinetURL(game,origin){
-  let url
-  try{url=new URL(game.launch,origin)}catch{return null}
-  if(url.origin!==origin||url.protocol!==new URL(origin).protocol||url.username||url.password||!url.pathname.startsWith('/try/'))return null
-  url.searchParams.set('return','super')
-  if(game.id!=='irc'&&/^\/try\/(player|live|reach|haven|realms|flight|tables|crew|signal|system)\//.test(url.pathname))
-    url.searchParams.set('cabinet','1')
-  return url
-}
-
 const VALID_CABINET_ID_RE=/^[a-z0-9][a-z0-9-]{0,79}$/
 const GENRE_SLUG_RE=/^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const UNSAFE_URL_CHARS_RE=/[\s\u0000-\u001f\u007f\\]/
 const EXPLICIT_CREDENTIALS_RE=/^https?:\/\/[^/?#]*@/i
+
+// A repo game URL stays on the current Launchpad origin. Web-published apps
+// (non-'id' namespace or origin === 'web') may launch safe external https:// URLs.
+export function cabinetURL(game,origin,opts={}){
+  if(!game||typeof game.launch!=='string'||!game.launch||game.launch.length>2048)return null
+  const raw=game.launch
+  if(UNSAFE_URL_CHARS_RE.test(raw)||raw.startsWith('//')||EXPLICIT_CREDENTIALS_RE.test(raw))return null
+  const allowExternal=opts?.allowExternal===true||
+    (typeof game.namespace==='string'&&game.namespace!==''&&game.namespace!=='id')||
+    game.origin==='web'
+  let base,url
+  try{
+    base=new URL(origin)
+    url=new URL(raw,origin)
+  }catch{return null}
+  if(url.username||url.password)return null
+  if(url.origin===base.origin){
+    if(url.protocol!==base.protocol||!url.pathname.startsWith('/try/'))return null
+    const rawPath=raw.startsWith('/')?raw.split(/[?#]/,1)[0]:raw.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i,'').split(/[?#]/,1)[0]
+    if(rawPath.includes('..'))return null
+    let decodedRaw=rawPath
+    for(let pass=0;pass<2;pass++){
+      let next
+      try{next=decodeURIComponent(decodedRaw)}catch{return null}
+      if(next.includes('..')||UNSAFE_URL_CHARS_RE.test(next)||next.includes('//'))return null
+      if(next===decodedRaw)break
+      decodedRaw=next
+    }
+    let decodedPath
+    try{decodedPath=decodeURIComponent(url.pathname)}catch{return null}
+    if(UNSAFE_URL_CHARS_RE.test(decodedPath)||decodedPath.includes('..'))return null
+    url.searchParams.set('return','super')
+    if(game.id!=='irc'&&/^\/try\/(player|live|reach|haven|realms|flight|tables|crew|signal|system)\//.test(url.pathname))
+      url.searchParams.set('cabinet','1')
+    return url
+  }
+  if(allowExternal&&/^https:\/\//i.test(raw)&&url.protocol==='https:'&&Boolean(url.hostname)&&!url.username&&!url.password)return url
+  return null
+}
 
 const CATEGORY_GENRE_MAP=Object.freeze({
   game:'arcade',
@@ -26,6 +53,22 @@ const CATEGORY_GENRE_MAP=Object.freeze({
   platform:'platform',
   'cartridge-machine':'programming',
   'fixture-subset':'simulation',
+  'arcade-action':'arcade',
+  'puzzle-logic':'puzzle',
+  'tabletop-cards':'tabletop',
+  simulations:'simulation',
+  'strategy-roguelikes':'strategy',
+  finance:'calculator',
+  'home-everyday':'everyday-tool',
+  'dev-electronics':'dev-tool',
+  'notes-productivity':'productivity',
+  'reference-tools':'utility',
+  'viewers-media':'utility',
+  platforms:'platform',
+  'cartridge-machines':'programming',
+  'examples-fixtures':'simulation',
+  tools:'productivity',
+  community:'social',
 })
 
 export const GENRE_SCREEN_MOTIFS=Object.freeze([
@@ -707,10 +750,22 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   const nativeScores=!frame && (activeGame?.id==='rally' ? dialog.querySelector('.rally [data-ranks]') :
     activeGame?.id==='lanterns' ? dialog.querySelector('.lantern-game [data-board]') : null)
   const watchURL=nativeScores ? null : replayOverlayURL(activeGame)
-  let replaySheet=null
+  function frameEscape(e){
+    if(disposed||e.key!=='Escape'||e.defaultPrevented||e.isComposing||document.fullscreenElement)return
+    e.preventDefault()
+    if(e.repeat)return
+    if(api.handleBack)api.handleBack()
+    else api.close()
+  }
+  let replaySheet=null,replayOpener=null
   function closeReplaySheet(){
     replaySheet?.remove()
     replaySheet=null
+    if(!disposed&&replayOpener){
+      const target=replayOpener.isConnected?replayOpener:scoresBtn
+      target.focus?.({preventScroll:true})
+    }
+    replayOpener=null
   }
   function openReplaySheet(url,label='Replay'){
     if(!url)return
@@ -723,6 +778,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       safeHref=parsed.href
     }catch{return}
     closeReplaySheet()
+    replayOpener=document.activeElement
     const sheet=document.createElement('div')
     sheet.className='cabinet-replay-sheet'
     sheet.setAttribute('role','region')
@@ -740,6 +796,9 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     bar.append(heading,closeBtn)
     const view=document.createElement('iframe')
     view.title=label
+    view.onload=()=>{
+      try{view.contentWindow?.addEventListener('keydown',frameEscape)}catch{}
+    }
     view.src=safeHref
     view.setAttribute('allow','fullscreen')
     sheet.append(bar,view)
@@ -824,6 +883,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   }
   function renderDrawer(){
     if(!drawer)return
+    const keepTabFocus=drawer.querySelector?.('.cabinet-score-tabs button:focus')
     drawer.replaceChildren?.()
     const tabs=document.createElement('div')
     tabs.className='cabinet-score-tabs'
@@ -847,6 +907,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       tabs.append(allRuns)
     }
     drawer.append(tabs)
+    if(keepTabFocus)tabs.querySelector('[aria-pressed="true"]').focus({preventScroll:true})
     const status=document.createElement('p')
     status.setAttribute('role','status')
     if(!loaded){
@@ -1070,6 +1131,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       drawer.remove()
       drawer=null
       scoresBtn.setAttribute('aria-expanded','false')
+      scoresBtn.focus?.({preventScroll:true})
       return
     }
     // Wake Rush owns its difficulty, lap, private scores and replay viewer.
@@ -1089,6 +1151,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     dialog.append(drawer)
     scoresBtn.setAttribute('aria-expanded','true')
     refresh()
+    drawer.querySelector?.('[aria-pressed="true"]')?.focus({preventScroll:true})
   }
   expand.onclick=()=>{
     if(cabinetFull)windowCabinet()
@@ -1121,11 +1184,6 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
           awaitingRank=false
           refresh()
         }
-        const onKeydown=e=>{
-          if(!disposed&&e.key==='Escape'&&!e.defaultPrevented&&!e.isComposing&&!document.fullscreenElement){
-            e.preventDefault();api.close()
-          }
-        }
         if(!hideScores){
           win.addEventListener('id-sync-state',synced)
           win.addEventListener('id-cabinet-finished',finished)
@@ -1133,7 +1191,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
         }
         win.addEventListener('pointerdown',onGesture,true)
         win.addEventListener('keydown',onGesture,true)
-        win.addEventListener('keydown',onKeydown)
+        win.addEventListener('keydown',frameEscape)
         detachFrame=()=>{
           try{
             if(!hideScores){
@@ -1143,7 +1201,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
             }
             win.removeEventListener('pointerdown',onGesture,true)
             win.removeEventListener('keydown',onGesture,true)
-            win.removeEventListener('keydown',onKeydown)
+            win.removeEventListener('keydown',frameEscape)
           }catch{}
         }
         if(document.activeElement===exit||document.activeElement===dialog||document.activeElement===document.body)win.focus()

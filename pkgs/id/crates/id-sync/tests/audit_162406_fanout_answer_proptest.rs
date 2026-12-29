@@ -7,9 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use proptest::prelude::*;
 
 fn arb_non_answer_status() -> impl Strategy<Value = HopStatus> {
@@ -33,7 +31,10 @@ enum PeerAction {
 
 fn arb_peer_action(deadline: u64) -> impl Strategy<Value = PeerAction> {
     prop_oneof![
-        (prop::collection::vec(any::<u32>(), 0..=3), 0u64..=(deadline + 100))
+        (
+            prop::collection::vec(any::<u32>(), 0..=3),
+            0u64..=(deadline + 100)
+        )
             .prop_map(|(results, at)| PeerAction::Answer { results, at }),
         (arb_non_answer_status(), 0u64..=deadline)
             .prop_map(|(status, at)| PeerAction::Status { status, at }),

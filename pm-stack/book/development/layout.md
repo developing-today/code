@@ -113,7 +113,7 @@ Neighbouring books keep the same shape in their own subject trees: the fleet boo
 
 - `doc/` at the repository root: the dated design-record corpus, including the canonical PM-stack design of 2026-10-24 and the Turso-to-D1 migration audit of 2026-11-23. See [Project Management: prioritised issue map and dependency map](issue-map.md).
 - `nixos/services/pm-stack`: the deploy-time declaration of the main units.
-- `.github/workflows/`: the build and test workflows, including `pm-stack-tests.yml` and `pm-aggregator-tests.yml`. See [Building and testing](building-and-testing.md).
+- `.github/workflows/`: the build and test workflows, including `pm-stack-tests.yml` (nightly `17 7 * * *` / 07:17 UTC plus `workflow_dispatch`, 5–20 min per-job timeouts; tracked in `doc/fleet-schedule-registry.md`) and `pm-aggregator-tests.yml`. See [Building and testing](building-and-testing.md).
 - GitHub Project #4, "Developing Today": the portfolio record the aggregator reads. It is data the stack consumes, not a directory in this repository.
 
 Sources. Survey file `~/workspace/pm-book/survey/apps.md` (§1–§36 and the Nix packages summary); `~/workspace/pm-book/survey/disagreements.md` (D1, D2, D3, D5, D6); `~/workspace/pm-book/coverage-ledger.md`; `~/workspace/pm-book/placement-correction.md`; repo paths `pm-stack/`, `pm-stack/README.md`, `pm-stack/PORTS.md`, `pkgs/pm-aggregator/package.nix`, `pkgs/pm-dispatch/`, `pkgs/pm-projector/`, `pkgs/pm-git-sync/`, read on the laptop clone at `44aaf73` for the package list.

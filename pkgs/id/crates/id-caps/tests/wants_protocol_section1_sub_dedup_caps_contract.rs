@@ -46,25 +46,35 @@ fn parse_loc_watch_interval_ms_enforces_floor_and_advisory_reasons() {
     // Non-numeric interval.
     assert_eq!(
         parse_loc_watch_interval_ms("loc.watch:"),
-        Err(CapError::bad_args_with("loc.watch interval is not a number"))
+        Err(CapError::bad_args_with(
+            "loc.watch interval is not a number"
+        ))
     );
     assert_eq!(
         parse_loc_watch_interval_ms("loc.watch:abc"),
-        Err(CapError::bad_args_with("loc.watch interval is not a number"))
+        Err(CapError::bad_args_with(
+            "loc.watch interval is not a number"
+        ))
     );
     assert_eq!(
         parse_loc_watch_interval_ms("loc.watch:-5000"),
-        Err(CapError::bad_args_with("loc.watch interval is not a number"))
+        Err(CapError::bad_args_with(
+            "loc.watch interval is not a number"
+        ))
     );
 
     // Sub-floor interval.
     assert_eq!(
         parse_loc_watch_interval_ms("loc.watch:0"),
-        Err(CapError::bad_args_with("loc.watch interval below the floor"))
+        Err(CapError::bad_args_with(
+            "loc.watch interval below the floor"
+        ))
     );
     assert_eq!(
         parse_loc_watch_interval_ms("loc.watch:4999"),
-        Err(CapError::bad_args_with("loc.watch interval below the floor"))
+        Err(CapError::bad_args_with(
+            "loc.watch interval below the floor"
+        ))
     );
 }
 
@@ -165,9 +175,18 @@ fn wants_caps_unions_subscriptions_and_requests_with_canonical_specs() {
     if let Ok(wants) = parsed {
         assert_eq!(
             wants.caps(),
-            string_set(&["players", "time.tick", "loc.watch", "custom.sub", "chat.say"])
+            string_set(&[
+                "players",
+                "time.tick",
+                "loc.watch",
+                "custom.sub",
+                "chat.say"
+            ])
         );
-        assert_eq!(Subscription::parse("time.tick:0500").spec(), "time.tick:500");
+        assert_eq!(
+            Subscription::parse("time.tick:0500").spec(),
+            "time.tick:500"
+        );
         assert_eq!(Subscription::parse("loc.watch").spec(), "loc.watch:5000");
         assert_eq!(Subscription::parse("custom.sub").cap(), "custom.sub");
     }

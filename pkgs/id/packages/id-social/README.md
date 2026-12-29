@@ -1,6 +1,6 @@
 # id-social
 
-A zero-dependency pure Roc package for multiplayer social state: user and character creation, multi-channel chat, and parties/guilds/lobbies. All state is explicit and deterministic, with no host imports required.
+A pure Roc package for multiplayer social state: user and character creation, multi-channel chat, and parties/guilds/lobbies. All state is explicit and deterministic, with no host imports required; `package.roc` depends only on the sibling `id-foundation` package (`foundation: "../id-foundation/package.roc"`).
 
 Use `social: "../package.roc"` in a sibling consumer such as [the tests](tests/package.roc).
 
@@ -23,3 +23,8 @@ Run from `pkgs/id/packages/id-social`:
 ```sh
 roc test tests/package.roc
 ```
+
+## Package export boundary and test entry list
+
+- **Exposed package modules (`package.roc`)**: `package [Identity, Chat, Group] { foundation: "../id-foundation/package.roc" }` (`Identity.roc`, `Chat.roc`, and `Group.roc` import `foundation.Ascii` and `foundation.JsonString`).
+- [Consumer tests](tests/package.roc) include `SocialChatGroup0225z` for chat and group operations.

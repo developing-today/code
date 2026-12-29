@@ -55,7 +55,8 @@ export async function conformance(t, create) {
     assert.equal((await ledger.account(bob.id)).available, "13");
     assert.equal((await ledger.account(alice.id)).available, "9007199254740980");
     assert.deepEqual(sale.outputs.at(-1), { kind: "fee", account: "fees", balance: "available", amount: "0" });
-    const undo = { kind: "reversal", actor: admin, reversal_of: sale.tx_id, rationale: "operator-review",
+    const undo = { kind: "reversal", actor: { ...admin, admin_id: operator.id },
+      reversal_of: sale.tx_id, rationale: "operator-review",
       amount: "13", from: bob.id, to: alice.id };
     const compensation = await ledger.submit(await proposal(unit, "undo", [undo], [operator]));
     assert.equal(compensation.status, "settled");
@@ -143,8 +144,16 @@ export async function conformance(t, create) {
       actor: admin, rationale: "delivery" };
     const redirected = await ledger.submit(await proposal(unit, "redirect", [{ ...release, to: carol.id }], [operator]));
     assert.equal(redirected.reason, "hold-party-mismatch");
-    const closed = await ledger.submit(await proposal(unit, "close", [release, transfer(bob, carol, "7")],
-      [operator, bob, carol]));
+    const next = await proposal(unit, "close", [release, transfer(bob, carol, "7")], [operator, bob, carol]);
+    const blocked = await ledger.submit(next);
+    assert.equal(blocked.reason, "missing-phase-confirmation");
+    assert.equal((await ledger.hold("h1")).remaining, "18");
+    const prior = await ledger.verify(funded.tx_id);
+    const confirm = { unit, tx_id: funded.tx_id, account: alice.id, digest: prior.digest,
+      idempotency_key: "confirm", valid_until: Date.now() + 300_000, next_intent: commitment("intent", next.intent) };
+    await ledger.after({ record: confirm, signature: await sign(alice.key, "after", confirm) });
+    const closed = await ledger.submit(next);
+    assert.deepEqual(await ledger.submit(next), closed);
     assert.equal(closed.status, "settled");
     assert.equal((await ledger.hold("h1")).remaining, "11");
     assert.equal((await ledger.account("escrow")).held, "11");

@@ -26,13 +26,13 @@ Adapters (`app.toml` declares `id = "reef-rush"`, `name = "Reef Rush"`, `version
 
 ## Build & Test
 
-From `pkgs/id/apps/reef-rush/` inside the `pkgs/id` Nix development shell:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/reef-rush/game/main.roc  # 35 inline expect checks in game/Game.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reef-rush && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reef-rush && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reef-rush && bash stdio/build.sh'
 ```
 
 ## Host ABI & Platform Contracts
@@ -51,3 +51,8 @@ bash stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `app.toml` declares `purity = "pure"` and
+  `permissions = []`, matching `game/Game.roc:437-438` (`wants = |_m| "{}"`,
+  wired into `Game.program` at `game/Game.roc:38`) per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  — no host capability requests or runtime subscriptions.

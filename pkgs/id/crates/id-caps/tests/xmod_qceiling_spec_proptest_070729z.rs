@@ -11,8 +11,8 @@ use id_caps::query_ceiling::{
     CeilingAttenuateError, CeilingQueryCap, CeilingServeError, serve_within_ceiling,
 };
 use id_caps::specialization::{
-    DivergenceSeverity, EquivalenceMode, PORTABLE_CORE_SEMANTIC_V1,
-    SPECIALIZATION_SCHEMA_VERSION, SpecializationKind,
+    DivergenceSeverity, EquivalenceMode, PORTABLE_CORE_SEMANTIC_V1, SPECIALIZATION_SCHEMA_VERSION,
+    SpecializationKind,
 };
 use id_core::freshness::{Frontier as FreshnessFrontier, InputFrontier, InputId};
 use id_core::graph::query::{

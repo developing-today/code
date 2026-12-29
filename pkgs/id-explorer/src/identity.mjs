@@ -164,7 +164,7 @@ export class PublisherAccounts {
     const row = await this.#liveSession(hash);
     return row ? {id:row.id,root:row.root,sessionHash:hash,expires:row.expires} : null;
   }
-  async handle(request, admit = null, bucket = "") {
+  async handle(request, admit = null, bucket = "", loginAllowed = null) {
     const {origin,hostname:rpID} = new URL(request.url);
     if (request.method !== "POST" || request.headers.get("origin") !== origin ||
         request.headers.get("content-type")?.split(";")[0] !== "application/json") return reply({error:"Same-origin POST required"},403);
@@ -182,6 +182,12 @@ export class PublisherAccounts {
     }
     try {
       const {op,ticket,response,step,owner,peer,approval} = body;
+      // Optional private-host guard. The host binds the network source.
+      // Recheck after asynchronous verification before issuing either session.
+      const allowed = (id = null) => loginAllowed === null || loginAllowed(id) === true;
+      const denied = () => reply({error:"Sign-in is unavailable."},403);
+      if (["register","login","key","google","finish","android-start","android-finish"].includes(op) && !allowed())
+        return denied();
       const session = await this.session(request);
       const now = Date.now();
       this.sql("DELETE FROM login_nonce WHERE expires<=?",now);
@@ -270,6 +276,7 @@ export class PublisherAccounts {
         const current = this.links.identity(row.session);
         if (current?.root !== row.owner || current.id !== row.owner ||
             (who && this.links.identity(session)?.id !== who.id)) return changed();
+        if (!allowed(row.owner)) return denied();
         this.capSessions(row.owner);
         this.sql("INSERT INTO web_sessions VALUES(?,?,?)",hash,row.owner,Date.now()+lifetime*1000);
         return reply({id:row.owner},200,{"set-cookie":cookie(token,lifetime)});
@@ -632,13 +639,15 @@ export class PublisherAccounts {
       const flow = context?.op ?? pending.flow;
       const expected = {response,expectedOrigin:origin,expectedRPID:rpID,
         expectedChallenge:pending.challenge,requireUserVerification:true};
-      let publisher;
+      let publisher, verifiedEmail;
       if (flow === "register") {
         const result = await verifyRegistrationResponse(expected);
         if (!result.verified) throw new Error();
         const c = result.registrationInfo.credential;
-        publisher = "u-"+random();
-        this.sql("INSERT INTO passkeys VALUES(?,?,?,?)",c.id,publisher,c.publicKey.slice().buffer,c.counter);
+        publisher = await this.namespaces.register("u-"+random(), actor => {
+          return this.sql("INSERT INTO passkeys VALUES(?,?,?,?) RETURNING publisher",
+            c.id, actor, c.publicKey.slice().buffer, c.counter)[0].publisher;
+        });
       } else if (flow === "login") {
         const row = this.sql("SELECT * FROM passkeys WHERE credential=?",response.id)[0];
         if (!row) throw new Error();
@@ -658,21 +667,26 @@ export class PublisherAccounts {
           const failure = error instanceof GoogleSignInError ? error : new GoogleSignInError();
           return reply({error:failure.message,code:failure.code},failure.status);
         }
-        publisher = this.links.google(await digest("google:"+claims.sub),()=>"u-"+random());
-        if (claims.email) {
-          this.sql(
-            "INSERT OR REPLACE INTO google_emails(publisher,email,verified,updated_at) VALUES(?,?,1,?)",
-            publisher, claims.email, Date.now(),
-          );
-        }
+        const subject = await digest("google:"+claims.sub);
+        publisher = this.sql("SELECT publisher FROM google_signins WHERE subject=?",subject)[0]?.publisher ??
+          await this.namespaces.register("u-"+random(), actor => this.links.google(subject, () => actor));
+        verifiedEmail = claims.email;
       } else if (flow === "key") {
         await verifyDevice(response,pending.challenge);
         publisher = "u-"+response.id;
       }
       if (!publisher || publisher === guest.id) throw new Error();
+      if (!allowed(publisher)) return denied();
       // Authentication succeeded. Materialize exactly one private primary
       // before a session or a link approval can expose this account.
       await this.namespaces.primary(publisher);
+      if (!allowed(publisher)) return denied();
+      if (verifiedEmail) {
+        this.sql(
+          "INSERT OR REPLACE INTO google_emails(publisher,email,verified,updated_at) VALUES(?,?,1,?)",
+          publisher, verifiedEmail, Date.now(),
+        );
+      }
       if (context) {
         const active = this.links.identity(session);
         if (!active || active.id!==context.owner || active.root!==context.owner) return changed();
@@ -687,6 +701,7 @@ export class PublisherAccounts {
       const token = random();
       const hash = await digest(token);
       const previous = await this.session(request);
+      if (!allowed(publisher)) return denied();
       this.sql("DELETE FROM web_sessions WHERE hash=?",previous);
       this.capSessions(publisher);
       this.sql("INSERT INTO web_sessions VALUES(?,?,?)",hash,publisher,Date.now()+lifetime*1000);

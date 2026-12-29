@@ -5,15 +5,27 @@ const workerCounters = ["moduleBytes", "inputBytes", "outputBytes", "memoryBytes
   "bandwidthBytes", "effects", "fuel", "pulls", "retries", "verifiedChunks", "dataBytes", "metadataBytes"];
 const transferCounters = ["requests", "transferredBytes", "dependencyReads", "dependencyBytes",
   "bootPackReads", "bootPackBytes", "syncs", "syncBytes", "cacheHits", "cacheBytes"];
-const durations = ["fetch", "verification", "init"];
-const outcomes = new Set([
-  "complete", "budget", "admission", "provenance", "review", "library", "privileges",
-  "capability", "revoked", "disconnected", "input", "replay", "time", "cancelled", "worker", "size",
-  "profile", "invalid_wasm", "imports", "abi", "start", "instrumentation", "artifact",
-  "memory", "fuel", "inputBytes", "outputBytes", "bandwidthBytes", "outputBounds",
-  "effects", "wants", "unavailable", "bad_range", "result_too_large", "bad_content", "guest",
-  "maxOpen", "inFlightBytes",
-]);
+const durations = ["fetch", "verification", "init", "boot", "packVerification"];
+const workerTimings = ["verificationMs", "instantiateMs", "initMs", "firstViewMs", "actionsMs"];
+const demoPasses = ["run", "reload", "replay"];
+// The collector and the private dashboard share this closed vocabulary.
+// Never promote an arbitrary worker, transport or permission error to a label.
+export const runOutcomeLabels = Object.freeze({
+  complete: "Completed", budget: "Invalid budget", admission: "Admission", provenance: "Provenance",
+  review: "Review", library: "Library", privileges: "Privileges", capability: "Capability",
+  revoked: "Revoked", disconnected: "Disconnected", input: "Input", replay: "Replay", time: "Time limit",
+  cancelled: "Cancelled", worker: "Worker failure", size: "Module size", profile: "Profile",
+  invalid_wasm: "Invalid Wasm", imports: "Imports", abi: "ABI", start: "Start function",
+  instrumentation: "Instrumentation", artifact: "Artifact mismatch", memory: "Memory limit",
+  fuel: "Fuel limit", inputBytes: "Input byte limit", outputBytes: "Output byte limit",
+  bandwidthBytes: "Bandwidth limit", outputBounds: "Output bounds", effects: "Effect limit", wants: "Wants",
+  unavailable: "Unavailable", bad_range: "Invalid range", result_too_large: "Result size",
+  bad_content: "Invalid content", guest: "Guest failure", maxOpen: "Open read limit",
+  inFlightBytes: "In-flight byte limit", maxObjectBytes: "Object size limit",
+  not_found: "Object missing", cursor: "Invalid page cursor", bad_page: "Invalid page",
+  "duplicate-scope": "Duplicate permission scope",
+});
+const outcomes = new Set(Object.keys(runOutcomeLabels));
 const incomplete = new Set(["worker", "time", "cancelled", "revoked", "disconnected"]);
 const hash = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const tag = value => typeof value === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(value);
@@ -42,6 +54,11 @@ function startupMetrics(startup) {
       (firstInteractive === undefined || end <= firstInteractive));
     metrics[key + "Ms"] = end - begin;
   }
+  if (startup.boot !== undefined) {
+    requireValid(startup.boot.begin === start);
+    for (const part of [startup.fetch, startup.packVerification])
+      if (part !== undefined) requireValid(part.end <= startup.boot.end);
+  }
   return metrics;
 }
 
@@ -56,7 +73,7 @@ function copyCounters(target, input, fields) {
 
 // Only host-issued trace context, never baggage, URLs or free-form names.
 // Trace identifiers can link receipts but must not multiply metric series.
-function copyTrace(row, { traceId, spanId, parentSpanId }) {
+export function copyTrace(row, { traceId, spanId, parentSpanId }) {
   const span = value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value) && !/^0+$/.test(value);
   requireValid(typeof traceId === "string" && /^[0-9a-f]{32}$/.test(traceId) && !/^0+$/.test(traceId) &&
     span(spanId) && (parentSpanId === undefined || span(parentSpanId) && parentSpanId !== spanId));
@@ -67,11 +84,31 @@ function copyTrace(row, { traceId, spanId, parentSpanId }) {
 
 // Exact nearest ranks. A percentile needs at least one observation in its
 // upper tail. n=0 is missing, otherwise null means insufficient coverage.
-function distribution(values) {
+export function distribution(values) {
   values.sort((a, b) => a - b);
   const n = values.length;
   const rank = p => n * (100 - p) >= 100 ? values[Math.ceil(n * p / 100) - 1] : null;
   return { n, p50: rank(50), p90: rank(90), p99: rank(99) };
+}
+
+function summarize(receipts) {
+  const outcomes = {};
+  for (const { outcome } of receipts) outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+  // A terminated worker's last counters are only lower bounds. Its parent
+  // measured elapsedMs and each reported worker stage already finished.
+  const complete = receipts.filter(row => !row.partial);
+  const metrics = {}, totals = {};
+  for (const key of ["elapsedMs", ...workerCounters, ...transferCounters,
+    ...workerTimings, "fetchMs", "firstInteractiveMs", "bootMs", "packVerificationMs"]) {
+    const rows = workerCounters.includes(key) ? complete : receipts;
+    const values = rows.map(row => row[key]).filter(value => value !== undefined);
+    metrics[key] = distribution(values);
+    if (transferCounters.includes(key)) {
+      const total = values.reduce((sum, value) => sum + value, 0);
+      totals[key] = values.length && Number.isSafeInteger(total) ? total : null;
+    }
+  }
+  return { n: receipts.length, partial: receipts.length - complete.length, outcomes, metrics, totals };
 }
 
 // Full sampling with bounded retention. Keep frame pressure independent of
@@ -109,6 +146,54 @@ function ring(capacity, retentionMs) {
   };
 }
 
+// Shared with the host's SQLite Durable Object. Never store the input
+// object. Only the checked fields below may cross the collection boundary.
+export function runObservation({ appId, buildSha256, variantHash, source }, receipt, measurements = {}) {
+  const { elapsedMs, outcome, partial } = receipt;
+  requireValid(receipt.source === source && outcomes.has(outcome) && milliseconds(elapsedMs) &&
+    partial === incomplete.has(outcome));
+  const row = { elapsedMs, outcome, partial };
+  copyCounters(row, receipt, workerCounters);
+  copyCounters(row, measurements, transferCounters);
+  if (measurements.demoPass !== undefined) {
+    requireValid(demoPasses.includes(measurements.demoPass) && measurements.appId === appId &&
+      measurements.buildSha256 === buildSha256 && measurements.variantHash === variantHash);
+    row.demoPass = measurements.demoPass;
+  }
+  for (const key of workerTimings) {
+    if (receipt[key] === undefined) continue;
+    requireValid(milliseconds(receipt[key]));
+    row[key] = receipt[key];
+  }
+  // Explicit host startup spans take precedence when supplied.
+  if (measurements.startup !== undefined) Object.assign(row, startupMetrics(measurements.startup));
+  if (measurements.trace !== undefined) copyTrace(row, measurements.trace);
+  return row;
+}
+
+export function runReport({ receipts, frames, ...window }) {
+  const summary = summarize(receipts);
+  if (receipts.some(row => row.demoPass)) {
+    summary.demo = Object.fromEntries(demoPasses.map(pass =>
+      [pass, summarize(receipts.filter(row => row.demoPass === pass))]));
+  }
+  const intervals = frames.map(row => row.frameMs);
+  summary.metrics.frameMs = distribution(intervals);
+  const fps = intervals.length ? 1000 * intervals.length / intervals.reduce((sum, ms) => sum + ms, 0) : null;
+  return { ...window, ...summary, fps };
+}
+
+export function runScope({ appId, buildSha256, variantHash, cache, source }) {
+  requireValid(tag(appId) && hash(buildSha256) && hash(variantHash) && tag(source) &&
+    ["cold", "warm", "partial", "unknown"].includes(cache));
+  return Object.freeze({ appId, buildSha256, variantHash, cache, source });
+}
+
+export function runFrame(frameMs) {
+  requireValid(milliseconds(frameMs) && frameMs > 0 && Number.isFinite(1000 / frameMs));
+  return { frameMs };
+}
+
 /**
  * Trusted tags come from admission, the pinned dependency/settings variant,
  * the measured cache state and the host budget. Observe receives exactly the
@@ -117,14 +202,12 @@ function ring(capacity, retentionMs) {
  * Receipt timestamps are host ingestion times in epoch ms. Read windows
  * exclude the lower bound and include the upper bound.
  */
-export function createRunMeter({ appId, buildSha256, variantHash, cache, source },
+export function createRunMeter(input,
   { now = Date.now, retentionMs = 900_000, capacity = 512, frameCapacity = 4096 } = {}) {
-  requireValid(tag(appId) && hash(buildSha256) && hash(variantHash) && tag(source) &&
-    ["cold", "warm", "unknown"].includes(cache));
+  const tags = runScope(input);
   requireValid(count(capacity) && capacity > 0 && capacity <= 4096 &&
     count(frameCapacity) && frameCapacity > 0 && frameCapacity <= 65536 &&
     count(retentionMs) && retentionMs > 0 && retentionMs <= 86_400_000 && typeof now === "function");
-  const tags = Object.freeze({ appId, buildSha256, variantHash, cache, source });
   const runs = ring(capacity, retentionMs), frames = ring(frameCapacity, retentionMs);
   let last = 0, droppedRuns = 0, droppedFrames = 0;
   function clock() {
@@ -135,14 +218,7 @@ export function createRunMeter({ appId, buildSha256, variantHash, cache, source 
   }
   function observe(receipt, measurements = {}) {
     try {
-      const { elapsedMs, outcome, partial } = receipt;
-      requireValid(receipt.source === source && outcomes.has(outcome) && milliseconds(elapsedMs) &&
-        partial === incomplete.has(outcome));
-      const row = { elapsedMs, outcome, partial };
-      copyCounters(row, receipt, workerCounters);
-      copyCounters(row, measurements, transferCounters);
-      if (measurements.startup !== undefined) Object.assign(row, startupMetrics(measurements.startup));
-      if (measurements.trace !== undefined) copyTrace(row, measurements.trace);
+      const row = runObservation(tags, receipt, measurements);
       runs.push({ ...row, at: clock() });
       return true;
     } catch {
@@ -152,8 +228,7 @@ export function createRunMeter({ appId, buildSha256, variantHash, cache, source 
   }
   function frame(frameMs) {
     try {
-      requireValid(milliseconds(frameMs) && frameMs > 0 && Number.isFinite(1000 / frameMs));
-      frames.push({ frameMs, at: clock() });
+      frames.push({ ...runFrame(frameMs), at: clock() });
       return true;
     } catch {
       ++droppedFrames;
@@ -171,27 +246,51 @@ export function createRunMeter({ appId, buildSha256, variantHash, cache, source 
     };
   }
   function report(windowMs = retentionMs) {
-    const { receipts, frames, ...window } = read(windowMs);
-    const outcomes = {};
-    for (const { outcome } of receipts) outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
-    // A terminated worker's last counters are only lower bounds. Its parent
-    // did measure elapsedMs, and independently observed transfers still count.
-    const complete = receipts.filter(row => !row.partial);
-    const metrics = {}, totals = {};
-    for (const key of ["elapsedMs", ...workerCounters, ...transferCounters,
-      ...durations.map(key => key + "Ms"), "firstInteractiveMs"]) {
-      const rows = workerCounters.includes(key) ? complete : receipts;
-      const values = rows.map(row => row[key]).filter(value => value !== undefined);
-      metrics[key] = distribution(values);
-      if (transferCounters.includes(key)) {
-        const total = values.reduce((sum, value) => sum + value, 0);
-        totals[key] = values.length && Number.isSafeInteger(total) ? total : null;
-      }
-    }
-    const intervals = frames.map(row => row.frameMs);
-    metrics.frameMs = distribution(intervals);
-    const fps = intervals.length ? 1000 * intervals.length / intervals.reduce((sum, ms) => sum + ms, 0) : null;
-    return { ...window, n: receipts.length, partial: receipts.length - complete.length, outcomes, metrics, totals, fps };
+    return runReport(read(windowMs));
   }
   return Object.freeze({ observe, frame, read, report });
+}
+
+// Shared by warm listing interactions and signed release demonstrations.
+// Never bridge a hidden interval or flush a pending batch after withdrawal.
+export function trackVisibleFrames({ document: doc, signal, current, observe, publish, done }) {
+  const screen = doc.defaultView, queue = [];
+  let previous, scheduled, stopped = false;
+  function publishBatch() {
+    if (!queue.length || !current()) return;
+    const batch = queue.splice(0);
+    try { Promise.resolve(publish(batch)).catch(() => {}); }
+    catch { /* A collector failure cannot interrupt the interaction. */ }
+  }
+  function reset() { previous = undefined; }
+  function cancel() {
+    if (stopped) return;
+    stopped = true;
+    signal.removeEventListener("abort", cancel);
+    doc.removeEventListener("visibilitychange", reset);
+    screen.cancelAnimationFrame(scheduled);
+    done();
+  }
+  function tick(at) {
+    if (stopped || !current()) return cancel();
+    if (doc.visibilityState !== "visible") reset();
+    else {
+      const interval = at - previous;
+      previous = at;
+      if (interval > 0 && observe(interval) && publish) {
+        queue.push(interval);
+        if (queue.length === 256) publishBatch();
+      }
+    }
+    if (!stopped) scheduled = screen.requestAnimationFrame(tick);
+  }
+  if (signal.aborted) return;
+  scheduled = screen.requestAnimationFrame(tick);
+  doc.addEventListener("visibilitychange", reset);
+  signal.addEventListener("abort", cancel, { once: true });
+  return () => {
+    if (stopped) return;
+    cancel();
+    publishBatch();
+  };
 }

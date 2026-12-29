@@ -52,7 +52,7 @@ Aliases are normalized to one canonical command before they reach history, so sn
 
 ## Build and test
 
-All rules, projections, and 30 inline `expect` tests live in `core/App.roc`, including a full solo playthrough to completion, the next-round escalation, alias canonicalization, snapshot roundtrips (current and legacy), and the hidden-information oracles. `program/main.roc` is the `roc-world` source entrypoint (`program/build.sh` delegates to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh), while `web/build.sh` and `stdio/build.sh` are standalone build scripts). From the repository root inside the pinned `pkgs/id` Nix development shell:
+All rules, projections, and 30 inline `expect` tests live in `core/App.roc`, including a full solo playthrough to completion, the next-round escalation, alias canonicalization, snapshot roundtrips (current and legacy), and the hidden-information oracles. `program/main.roc` is the `roc-world` source entrypoint (`program/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`, while `web/build.sh` and `stdio/build.sh` are standalone build scripts). From the repository root inside the pinned `pkgs/id` Nix development shell:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/codenames/core/main.roc
@@ -68,15 +68,20 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/codenames/stdio/build.sh
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`App.program`, `core/App.roc:57-67`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+  (`App.program`, `core/App.roc:57-67`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program`, `core/App.roc:68-77`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability wants contract:**
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol) —
+  `core/App.roc:219-220` returns `"{}"` (`wants = |_model| "{}"`), matching `purity = "pure"`
+  and `permissions = []` in `app.toml:25-26`.

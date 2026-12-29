@@ -49,15 +49,19 @@ a harder level, `next` after a loss retries the same level. Forged or
 malformed quest saves are clamped to reachable states or discarded with a
 `NOTICE:`.
 
-## Platforms & Manifest
+## Host ABI & Platform Contracts
 
-Declared in `app.toml`:
+Declared in `app.toml` and `core/App.roc`:
 
 - **App metadata**: `id = "html-viewer"`, `name = "HTML Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program & web interface**: `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/html-viewer"`
 - **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle**: `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/html-viewer-web.wasm"`
-- **Purity & permissions**: `purity = "impure"`, `permissions = ["http.fetch"]` (note: current `core/App.roc:150` returns `wants = |_model| "{}"`, defines 17 inline `expect` tests, and does not yet issue runtime `http.fetch` capability requests — a manifest-vs-code discrepancy until `http.fetch` is wired or `app.toml` is downgraded to `purity = "pure"` / `permissions = []`)
+- **Source & WANTS contract**: `app.toml:22-23` declares `purity = "impure"` and `permissions = ["http.fetch"]`, while `core/App.roc` (18 inline `expect` tests) returns `wants = |_model| "{}"` at `core/App.roc:157-158` (and asserts `wants(m1) == "{}"` at `core/App.roc:2493`), conforming to [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) without yet issuing runtime `http.fetch` capability requests.
+- **Host adapters**:
+  - `program/main.roc` ([`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)): binds `App.program` (`core/App.roc:81-91`)
+  - `web/main.roc` ([`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc), bundle `web/html-viewer-web.wasm`): binds `App.program` (`core/App.roc:81-91`)
+  - `stdio/main.roc` ([`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), host [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md)): binds `App.stdio_program` (`core/App.roc:93-102`)
 
 ## Build & Test
 

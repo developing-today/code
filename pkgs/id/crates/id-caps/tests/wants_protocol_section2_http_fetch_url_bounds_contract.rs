@@ -124,8 +124,14 @@ fn validate_http_fetch_url_enforces_exact_2048_byte_ceiling_and_precedence() -> 
     let normalized = validate_http_fetch_url("HTTPS://Example.COM./v1/items")
         .map_err(|err| format!("valid uppercase trailing-dot url should pass: {err}"))?;
     assert_eq!(normalized, "example.com");
-    assert_eq!(normalize_http_fetch_host("API.Example.ORG."), "api.example.org");
-    assert_eq!(normalize_http_fetch_host("api.example.org.."), "api.example.org.");
+    assert_eq!(
+        normalize_http_fetch_host("API.Example.ORG."),
+        "api.example.org"
+    );
+    assert_eq!(
+        normalize_http_fetch_host("api.example.org.."),
+        "api.example.org."
+    );
 
     Ok(())
 }
@@ -225,23 +231,56 @@ fn http_fetch_admission_enforces_2048_byte_limit_exact_host_and_port_rules() {
     assert!(!http_fetch_entry_admits("example.com", &over_max));
 
     // Bare host admits only the scheme's default port (spelled out or implicit).
-    assert!(http_fetch_entry_admits("Example.COM.", "https://example.com/"));
-    assert!(http_fetch_entry_admits("example.com", "https://example.com:443/"));
-    assert!(http_fetch_entry_admits("example.com", "http://example.com:80/"));
-    assert!(!http_fetch_entry_admits("example.com", "https://example.com:8443/"));
-    assert!(!http_fetch_entry_admits("example.com", "http://example.com:8080/"));
+    assert!(http_fetch_entry_admits(
+        "Example.COM.",
+        "https://example.com/"
+    ));
+    assert!(http_fetch_entry_admits(
+        "example.com",
+        "https://example.com:443/"
+    ));
+    assert!(http_fetch_entry_admits(
+        "example.com",
+        "http://example.com:80/"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com",
+        "https://example.com:8443/"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com",
+        "http://example.com:8080/"
+    ));
 
     // No implied subdomains and no wildcards.
-    assert!(!http_fetch_entry_admits("example.com", "https://sub.example.com/"));
-    assert!(!http_fetch_entry_admits("*.example.com", "https://sub.example.com/"));
+    assert!(!http_fetch_entry_admits(
+        "example.com",
+        "https://sub.example.com/"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "*.example.com",
+        "https://sub.example.com/"
+    ));
 
     // Explicit port admits that port only under either scheme.
-    assert!(http_fetch_entry_admits("example.com:8443", "https://example.com:8443/"));
-    assert!(http_fetch_entry_admits("example.com:8443", "http://example.com:8443/"));
-    assert!(!http_fetch_entry_admits("example.com:8443", "https://example.com/"));
+    assert!(http_fetch_entry_admits(
+        "example.com:8443",
+        "https://example.com:8443/"
+    ));
+    assert!(http_fetch_entry_admits(
+        "example.com:8443",
+        "http://example.com:8443/"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com:8443",
+        "https://example.com/"
+    ));
 
     // Out-of-range port entry fails closed.
-    assert!(!http_fetch_entry_admits("example.com:70000", "https://example.com/"));
+    assert!(!http_fetch_entry_admits(
+        "example.com:70000",
+        "https://example.com/"
+    ));
 
     // HttpFetchSource delegates to the same exact-match admission rule.
     let source = HttpFetchSource {
@@ -250,5 +289,8 @@ fn http_fetch_admission_enforces_2048_byte_limit_exact_host_and_port_rules() {
     };
     assert!(http_fetch_source_admits(&source, &exact_max));
     assert!(!http_fetch_source_admits(&source, &over_max));
-    assert!(!http_fetch_source_admits(&source, "https://example.com:8443/"));
+    assert!(!http_fetch_source_admits(
+        &source,
+        "https://example.com:8443/"
+    ));
 }

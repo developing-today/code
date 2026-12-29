@@ -3,16 +3,18 @@
 Generated deterministically by `pkgs/id/scripts/check_licenses.py --write-notices`.
 Do not edit manually; update the source `notices/*.json` fragments and regenerate.
 
-Total notices: 17
+Total notices: 22
 
 ## chip8 — chip8-archive-base-roms
 
 - **SPDX:** `CC0-1.0`
-- **Upstream:** https://github.com/JohnEarnest/chip8Archive
+- **Upstream:** https://github.com/JohnEarnest/chip8Archive/tree/761e3ffc63f43e6a849e80714122feff2afca208
 - **Revision:** `761e3ffc63f43e6a849e80714122feff2afca208`
+- **Vendor mirror:** https://github.com/developing-today-vendored/chip8Archive/tree/761e3ffc63f43e6a849e80714122feff2afca208
+- **Vendor revision:** `761e3ffc63f43e6a849e80714122feff2afca208`
 - **Attribution:** JohnEarnest/chip8Archive contributors (CC0-1.0)
 - **Copyleft family:** `none`
-- **Evidence:** JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) places all archive contents under CC0-1.0; programs.json blob ca0fd615fb7f8616e1b7fe1299dd3c97a0c2ba08. All 40 shipped base CHIP-8 ROMs are verified by byte size, Git blob SHA-1, and SHA-256. chip-8/chip-8-database (MIT schemas/quirks only; no database/programs.json prose copied).
+- **Evidence:** JohnEarnest/chip8Archive Readme.md (blob ed1ce971edce36812ea8f347471067df310d32be) places all archive contents under CC0-1.0; programs.json blob ca0fd615fb7f8616e1b7fe1299dd3c97a0c2ba08. All 76 shipped CHIP-8, Super-CHIP, and XO-CHIP ROMs are verified by byte size, Git blob SHA-1, and SHA-256. chip-8/chip-8-database (MIT schemas/quirks only; no database/programs.json prose copied).
 
 ```text
 Creative Commons Legal Code
@@ -138,6 +140,41 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 ```
 
+## dos — clean-room-dos-8086-wasm-core-and-fixtures
+
+- **SPDX:** `MIT`
+- **Upstream:** https://github.com/copy/v86/tree/02983caf881d0f6b45552d112bf71487185ec33f
+- **Revision:** `02983caf881d0f6b45552d112bf71487185ec33f`
+- **Vendor mirror:** https://github.com/developing-today-vendored/v86/tree/02983caf881d0f6b45552d112bf71487185ec33f
+- **Vendor revision:** `02983caf881d0f6b45552d112bf71487185ec33f`
+- **Attribution:** Copyright developing.today LLC & contributors to the project.
+- **Copyleft family:** `none`
+- **Evidence:** Clean-room MIT Zig 0.16.0 wasm32-freestanding 16-bit 8086 Real-Mode .COM + VGA Mode 13h + INT 10h/16h/21h HLE implementation matching repo NOTICE; references copy/v86 @ 02983caf881d0f6b45552d112bf71487185ec33f (BSD-2-Clause) for architecture audit only. Explicitly excludes LGPL-3.0 SeaBIOS/VGABIOS and GPL-2.0 FreeDOS; zero third-party code or ROM images linked or vendored. Therefore spdx is "MIT" and copyleftFamily is "none".
+
+```text
+MIT License
+
+Copyright developing.today LLC & contributors to the project.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## gb — clean-room-gb-gbc-sm83-wasm-core-adapter-and-fixtures
 
 - **SPDX:** `MIT`
@@ -179,6 +216,41 @@ SOFTWARE.
 - **Attribution:** Copyright developing.today LLC & contributors to the project.
 - **Copyleft family:** `none`
 - **Evidence:** Clean-room MIT Zig 0.16.0 wasm32-freestanding implementation matching repo NOTICE with firmware-free HLE boot and HLE SWI (zero Nintendo BIOS); documents M0 audit of mgba-emu/mgba @ 85da8d5b88a2dbb3dc8b49f6c4011942e7d8427b (MPL-2.0 permits commercial use and linking with file-level Corresponding Source disclosure per §3.2; optional licensing@mgba.io dual-license email does not restrict compliant MPL-2.0 use; built-in src/gba/bios.c HLE BIOS noted; discord-rpc/Qt/ffmpeg/libedit excluded). Because this adapter is clean-room MIT with zero mGBA code linked or vendored, spdx is "MIT" and copyleftFamily is "none".
+
+```text
+MIT License
+
+Copyright developing.today LLC & contributors to the project.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## genesis — clean-room-genesis-m68k-wasm-core-and-fixtures
+
+- **SPDX:** `MIT`
+- **Upstream:** https://github.com/pixel-clover/sandopolis/tree/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf
+- **Revision:** `79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf`
+- **Vendor mirror:** https://github.com/developing-today-vendored/sandopolis/tree/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf
+- **Vendor revision:** `79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf`
+- **Attribution:** Copyright developing.today LLC & contributors to the project.
+- **Copyleft family:** `none`
+- **Evidence:** Clean-room MIT Zig 0.16.0 wasm32-freestanding Motorola 68000 + VDP (320x224) + Joypad 1 implementation matching repo NOTICE with TMSS-free boot and zero proprietary Sega BIOS/TMSS bytes; documents audit of pixel-clover/sandopolis @ 79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf (MIT license, commercial-safe). Because this adapter is clean-room MIT with zero third-party code linked or vendored, spdx is "MIT" and copyleftFamily is "none".
 
 ```text
 MIT License
@@ -369,6 +441,41 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## n64 — clean-room-n64-r4300i-wasm-core-and-fixtures
+
+- **SPDX:** `MIT`
+- **Upstream:** https://github.com/ares-emulator/ares/tree/620acad1fa87ad7e04abc1994621e21932693064
+- **Revision:** `620acad1fa87ad7e04abc1994621e21932693064`
+- **Vendor mirror:** https://github.com/developing-today-vendored/ares/tree/620acad1fa87ad7e04abc1994621e21932693064
+- **Vendor revision:** `620acad1fa87ad7e04abc1994621e21932693064`
+- **Attribution:** Copyright developing.today LLC & contributors to the project.
+- **Copyleft family:** `none`
+- **Evidence:** Clean-room MIT Zig 0.16.0 wasm32-freestanding MIPS R4300i big-endian implementation matching repo NOTICE with direct firmware-free HLE boot (zero proprietary Nintendo IPL3 or CIC-NUS-6102 bytes). References architecture audit of ares-emulator/ares @ 620acad1fa87ad7e04abc1994621e21932693064 (ISC permissive license, commercial use permitted). Because this core and its fixtures are clean-room MIT with zero third-party code linked or vendored, spdx is "MIT" and copyleftFamily is "none".
+
+```text
+MIT License
+
+Copyright developing.today LLC & contributors to the project.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## nes — clean-room-nes-6502-wasm-core-adapter-and-fixtures
 
 - **SPDX:** `MIT`
@@ -435,6 +542,41 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## psx — clean-room-psx-r3000a-wasm-core-and-fixtures
+
+- **SPDX:** `MIT`
+- **Upstream:** https://github.com/allkern/psxe/tree/8459c63ed78c703f46e3c51daa65a2fdf96d02e6
+- **Revision:** `8459c63ed78c703f46e3c51daa65a2fdf96d02e6`
+- **Vendor mirror:** https://github.com/developing-today-vendored/psxe/tree/8459c63ed78c703f46e3c51daa65a2fdf96d02e6
+- **Vendor revision:** `8459c63ed78c703f46e3c51daa65a2fdf96d02e6`
+- **Attribution:** Copyright developing.today LLC & contributors to the project.
+- **Copyleft family:** `none`
+- **Evidence:** Clean-room MIT Zig 0.16.0 wasm32-freestanding implementation matching repo NOTICE with OpenBIOS-style HLE and PS-X EXE direct loader (zero Sony BIOS bytes, zero proprietary firmware, zero GPL code); documents audit of allkern/psxe @ 8459c63ed78c703f46e3c51daa65a2fdf96d02e6 (MIT license permits commercial use). Because this adapter is clean-room MIT with zero third-party code linked or vendored, spdx is "MIT" and copyleftFamily is "none".
+
+```text
+MIT License
+
+Copyright developing.today LLC & contributors to the project.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## pyxel — clean-room-pyxel-adapter-and-fixtures
 
 - **SPDX:** `MIT`
@@ -443,6 +585,41 @@ SOFTWARE.
 - **Attribution:** Copyright developing.today LLC & contributors to the project.
 - **Copyleft family:** `none`
 - **Evidence:** Upstream kitao/pyxel (MIT, revision f1cc9a06d5bcc268976ae0391185e4dfcf943927) is commercially safe with zero copyleft. This clean-room offline adapter (pkgs/id-explorer/platforms/adapters/pyxel.mjs) implements a strictly bounded .pyxapp ZIP/DEFLATE parser and Map-backed Python/Pyxel-subset AST interpreter with fail-closed static import/dunder rejection, clean-room 4x6 bitmap font, and original .pyxapp fixtures (pkgs/id-explorer/platforms/fixtures/pyxel/). Ships zero Pyodide, zero kitao.dev/cdn.jsdelivr.net URLs, zero CPython, zero ambient filesystem, zero network, and zero subprocess execution.
+
+```text
+MIT License
+
+Copyright developing.today LLC & contributors to the project.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## snes — clean-room-snes-65816-wasm-core-and-fixtures
+
+- **SPDX:** `MIT`
+- **Upstream:** https://github.com/angelo-wf/LakeSnes/tree/9db90b86e46a377609305e298dd92d71cd1d4c8a
+- **Revision:** `9db90b86e46a377609305e298dd92d71cd1d4c8a`
+- **Vendor mirror:** https://github.com/developing-today-vendored/LakeSnes/tree/9db90b86e46a377609305e298dd92d71cd1d4c8a
+- **Vendor revision:** `9db90b86e46a377609305e298dd92d71cd1d4c8a`
+- **Attribution:** Copyright developing.today LLC & contributors to the project.
+- **Copyleft family:** `none`
+- **Evidence:** Clean-room MIT Zig 0.16.0 wasm32-freestanding WDC 65816 + LoROM + 256x224 PPU + Joypad1 implementation matching repo NOTICE with zero proprietary Nintendo BIOS/SPC700/ROM bytes; documents commercial-safe permissive reference audit of angelo-wf/LakeSnes @ 9db90b86e46a377609305e298dd92d71cd1d4c8a (MIT). Because this adapter and WASM core are clean-room MIT with zero third-party code linked or vendored, spdx is "MIT" and copyleftFamily is "none".
 
 ```text
 MIT License
@@ -666,4 +843,4 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 ---
-Integrity SHA-256: `3cb3d8ce7abc62cf1b482a36d6b24c0b8c0bc3621fec75ec6bf78ad2dfba0698`
+Integrity SHA-256: `a3b79f3b51e1c9758f7fd65ecf8d235204a6f282fac57d2b40d21517ebeb1597`

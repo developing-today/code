@@ -124,3 +124,79 @@ test("oracle: signed checkpoints progress past a full namespace, retry exactly a
   await assert.rejects(ordinary(actor + "/still-full"), /name limit/);
   assert.equal(sqlite.prepare("SELECT count(*) AS n FROM graph_names").get().n, MAX_BINDINGS + published.length);
 });
+
+test("#32538 bounded publication resumes after a lost graph acknowledgment, without forking its checkpoint", async t => {
+  const sqlite = new DatabaseSync(":memory:"), catalog = catalogDb();
+  const { ctx, db, setExecHook } = makeSuperWorldCtx();
+  t.after(() => { sqlite.close(); catalog.close(); db.close(); });
+  const [key, operator, issuer] = await Promise.all([signer(), signer(), signer()]);
+  const authority = new NamespaceAuthority(catalog);
+  const policy = { issuer: issuer.id, operator: operator.id, authority: key.id };
+  const unit = "indexed";
+  const env = {
+    LEDGER_UNITS: { [unit]: policy },
+    LEDGER_SIGNER: hex(await crypto.subtle.exportKey("pkcs8", key.key)),
+    LEDGER: { idFromName: id => id }, GRAPH: graphDb(sqlite), GRAPH_BLOBS: makeR2Mock(),
+    STORE: { idFromName: name => name,
+      get: () => ({ fetch: (url, init) => operatorClaim(new Request(url, init), env, authority) }) },
+  };
+  let alarm = null;
+  ctx.id = unit;
+  ctx.storage.getAlarm = async () => alarm;
+  ctx.storage.setAlarm = async at => { alarm = at; };
+  const restart = async () => {
+    const actor = new CurrencyLedger(ctx, env);
+    await actor.open(unit);
+    return actor;
+  };
+  let ledger = await restart();
+  const settlements = [];
+  const issue = async () => {
+    const tx = await ledger.submit(await proposal(unit, "mint-" + settlements.length, [{
+      kind: "issuance", from: "issuance", to: operator.id, amount: "1",
+      actor: { mode: "direct", signer: issuer.id, principal: issuer.id },
+    }], [issuer]));
+    assert.equal(tx.status, "settled");
+    settlements.push(tx.tx_id);
+  };
+  for (let i = 0; i < 23; i++) await issue();
+  const first = await ledger.checkpoint();
+  const sent = () => db.prepare("SELECT * FROM ledger_recordings WHERE target IS NOT NULL ORDER BY seq").all();
+  assert.equal(first.record.count, 69);
+  assert.equal(sent().length, 0); // first 64-event page cannot attest the tip
+  assert.ok(alarm);
+  let pending;
+  setExecHook((q, args) => {
+    if (q.includes("UPDATE ledger_recordings SET target=")) {
+      pending = args[0];
+      throw Error("simulated lost acknowledgment");
+    }
+  });
+  await assert.rejects(ledger.alarm(), /lost acknowledgment/);
+  assert.equal(sent().length, 0);
+  assert.ok(sqlite.prepare("SELECT 1 FROM objects WHERE id=?").get(pending));
+  setExecHook(null);
+  ledger = await restart();
+  await issue();
+  const second = await ledger.checkpoint();
+  assert.equal(second.record.previous, first.binding.target);
+  assert.equal(sent().length, 8);
+  assert.equal(sent()[0].target, pending);
+  for (const n of [16, 23, 24]) {
+    ledger = await restart();
+    await ledger.alarm();
+    assert.equal(sent().length, n);
+  }
+  assert.deepEqual(sent().map(r => r.tx_id), settlements);
+  assert.equal(new Set(sent().map(r => r.target)).size, settlements.length);
+  for (const [i, row] of sent().entries()) {
+    const { body } = sqlite.prepare("SELECT body FROM objects WHERE id=?").get(row.target);
+    assert.deepEqual(JSON.parse(body).sources, [(i < 23 ? first : second).binding.target]);
+  }
+  assert.throws(() => db.exec("UPDATE ledger_recordings SET target=NULL"));
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM graph_names").get().n, 2);
+  assert.equal(ledger.account(operator.id).available, "24");
+  assert.deepEqual(await ledger.checkpoint(), second);
+  t.diagnostic(JSON.stringify({ settlements: settlements.length, restarts: 4, checkpoints: 2,
+    lostAcknowledgments: 1, uniqueRecordings: sent().length }));
+});

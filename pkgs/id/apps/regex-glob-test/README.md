@@ -20,11 +20,23 @@ In addition to one-shot `match`, `glob`, and `explain`, `core/App.roc` implement
 
 Single-line commands are capped at `4096` UTF-8 bytes (`max_command_bytes = 4096`), and regex/glob patterns are capped at `160` UTF-8 bytes (`max_pattern_bytes = 160`).
 
-## Manifest & Adapters
+## Host ABI & Platform Contracts
 
-`app.toml` declares app ID `regex-glob-test` (`name = "Regex & Glob Tester"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/regex-glob-test` (`mode = "adapter"`, `wasm_bundle = "web/regex-glob-test-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc:117` defines `wants = |_model| "{}"` and 96 inline `expect` tests), and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
+Declared in `pkgs/id/apps/regex-glob-test/app.toml` and verified against `core/App.roc` and the host adapters (see `../../docs/ABI.md` and `../../docs/WANTS_PROTOCOL.md`):
 
-Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), `web/` (`main.roc`, `build.sh`), and `test-web.mjs`.
+- **Manifest & Routing:** `id = "regex-glob-test"`, `name = "Regex & Glob Tester"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/regex-glob-test"`), `wasm_bundle = "web/regex-glob-test-web.wasm"`.
+- **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:117` (96 inline `expect` tests).
+- **Adapter Bindings & Layout:** `program/main.roc` and `web/main.roc` export `program = App.program`; `stdio/main.roc` exports `program = App.stdio_program`. Source layout covers `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), `web/` (`main.roc`, `build.sh`), and `test-web.mjs`.
+
+Build and test commands (from repository root):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/regex-glob-test/core/main.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/regex-glob-test/program && ./build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/regex-glob-test/web && ./build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/regex-glob-test/stdio && ./build.sh'
+```
 
 ## Arcade campaign
 

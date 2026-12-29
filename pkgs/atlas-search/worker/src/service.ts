@@ -17,6 +17,7 @@ import {
   normalizeCorpora,
   reportsCeiling,
   validateEmbed,
+  VECTOR_BACKEND,
   type Ceiling,
   type DisclosureContext,
   type EmbedResponse,
@@ -183,6 +184,7 @@ export async function searchService(
     ceiling,
     context,
     k,
+    vector_backend: VECTOR_BACKEND,
     ...(scope === undefined ? {} : { corpora: scope }),
     ...(launchpadUser === undefined ? {} : { launchpad_user: launchpadUser }),
   });
