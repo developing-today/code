@@ -260,8 +260,7 @@ export async function deviceAuthorizeGet(request: Request, env: OAuthEnv): Promi
   const agentDisplay = record.agent_id ?? "new agent identity (generated on approval)";
   const reposDisplay = record.repos.length > 0 ? record.repos.join(", ") : "none";
   const installationsDisplay = record.installations.length > 0 ? record.installations.join(", ") : "none";
-  const capabilitiesDisplay =
-    record.capabilities.length > 0 ? record.capabilities.join(", ") : "none (discovery only)";
+  const capabilitiesDisplay = record.capabilities.length > 0 ? record.capabilities.join(", ") : "none (discovery only)";
 
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>mcpx — approve device</title></head>
