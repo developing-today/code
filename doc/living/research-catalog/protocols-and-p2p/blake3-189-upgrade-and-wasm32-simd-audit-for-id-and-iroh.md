@@ -25,35 +25,38 @@ Executing this upgrade cleanly requires auditing four workspace Cargo feature fl
 
 ## 2. Release Delta & Feature Audit Matrix (`1.8.0` → `1.8.9`)
 
-| Version / Feature | Verified Change | Impact on `developing-today/code` |
-| :--- | :--- | :--- |
-| **`1.8.0`** (Apr 2025) | Stabilized `blake3::hazmat` (replacing undocumented `blake3::guts`) | Clean public API for `Bao` / `iroh-blobs` 16 KiB chunk-group subtree verification |
-| **`1.8.3`** (Jan 2026) | Rust 2024 Edition (MSRV `1.85`); `Hash::as_slice`; Miri intrinsics fix (`#507`); `no_std` x86/x86_64 CPU detection | Verify workspace MSRV `>= 1.85`; unlocks `no_std` SIMD dispatch in embedded/minimal crates |
-| **`1.8.4`–`1.8.8`** (2026) | **`~20%` faster `wasm32_simd`**; disabled LTO on C intrinsics fixing Arch ARM builds (`#550`); short-input alignment (`#582`); constant-time hex; `blake3_xof_many_avx512` soundness fix (`1.8.8`); `traits-preview` bumped `digest` `v0.10` → `v0.11` | Directly accelerates `id-web` and ROC Arcade Wasm blob verification; watch `traits-preview` feature unification |
-| **`1.8.9`** (2026) | Fixed **AVX2 and AVX-512 assembly out-of-bounds reads** at buffer ends (extra bytes were discarded, but overreads risked guard-page segfaults) | **Mandatory workspace floor (`>= 1.8.9`)** for Linux/x86_64 `Fleet` & `id` servers handling `mmap`ed or guard-paged buffers |
+| Version / Feature          | Verified Change                                                                                                                                                                                                                                        | Impact on `developing-today/code`                                                                                           |
+| :------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------- |
+| **`1.8.0`** (Apr 2025)     | Stabilized `blake3::hazmat` (replacing undocumented `blake3::guts`)                                                                                                                                                                                    | Clean public API for `Bao` / `iroh-blobs` 16 KiB chunk-group subtree verification                                           |
+| **`1.8.3`** (Jan 2026)     | Rust 2024 Edition (MSRV `1.85`); `Hash::as_slice`; Miri intrinsics fix (`#507`); `no_std` x86/x86_64 CPU detection                                                                                                                                     | Verify workspace MSRV `>= 1.85`; unlocks `no_std` SIMD dispatch in embedded/minimal crates                                  |
+| **`1.8.4`–`1.8.8`** (2026) | **`~20%` faster `wasm32_simd`**; disabled LTO on C intrinsics fixing Arch ARM builds (`#550`); short-input alignment (`#582`); constant-time hex; `blake3_xof_many_avx512` soundness fix (`1.8.8`); `traits-preview` bumped `digest` `v0.10` → `v0.11` | Directly accelerates `id-web` and ROC Arcade Wasm blob verification; watch `traits-preview` feature unification             |
+| **`1.8.9`** (2026)         | Fixed **AVX2 and AVX-512 assembly out-of-bounds reads** at buffer ends (extra bytes were discarded, but overreads risked guard-page segfaults)                                                                                                         | **Mandatory workspace floor (`>= 1.8.9`)** for Linux/x86_64 `Fleet` & `id` servers handling `mmap`ed or guard-paged buffers |
 
 ## 3. Cargo Feature Flag Audit Plan (`id`, `iroh-blobs`, `ROC Arcade`)
 
 ### 3.1 `wasm32_simd` Target Gating
+
 - **Enabling**: Enable `wasm32_simd` strictly on `wasm32` targets built with `-C target-feature=+simd128` (`[target.'cfg(all(target_arch = "wasm32", target_feature = "simd128"))'.dependencies]`), capturing the `~20%` `1.8.4+` browser hashing speedup for `id-web` Bao verification and ROC Arcade asset integrity checks.
 - **Compatibility Guard**: Never enable `wasm32_simd` unconditionally for generic `wasm32-unknown-unknown` builds unless your browser floor guarantees WebAssembly SIMD128 (standard across modern Chrome/Firefox/Safari, but double-check embedded WebViews on older Android devices).
 
 ### 3.2 `zeroize` Feature for Keyed / KDF Contexts
+
 - `blake3`'s `zeroize` feature clears internal `Hasher` and `OutputReader` key/chaining-value buffers on drop—and since `1.7.0`/`1.8.x`, `zeroize` avoids pulling `syn` proc-macro bloat ([RPMFind `b3sum 1.8.3` Changelog](https://www.rpmfind.net/linux/RPM/opensuse/tumbleweed/x86_64/b3sum-1.8.3-1.7.x86_64.html)).
 - Enable `zeroize` in any `id` or `Fleet` crate that uses `blake3::keyed_hash` or `blake3::derive_key` on session secrets, while keeping plain content-addressing crates lightweight if desired.
 
 ### 3.3 `traits-preview` (`digest v0.11`) & `rayon` Isolation
+
 - **Avoid Accidental `traits-preview` Leakage**: Because `1.8.4+` bumped `traits-preview` to `digest v0.11`, enabling it in one workspace crate can cause duplicate `digest` versions alongside crates pinned to `digest v0.10`. Audit `cargo tree -i blake3` and `cargo tree -i digest` before bumping.
 - **Keep `rayon` Off Wasm / Mobile Single-Threaded Paths**: Enable `blake3/rayon` only on multi-core native desktop/server `Fleet` and `id` CLI/indexer crates (for multi-megabyte files/Nix store hashing), never in `wasm32` targets where OS threads are unavailable.
 
 ## 4. Failure Modes, Security Boundaries & Benchmarks
 
-| Failure Mode | Trigger | Detection & Mitigation |
-| :--- | :--- | :--- |
-| **Guard-Page Segfault on x86_64 (`< 1.8.9`)** | AVX2/AVX-512 assembly overreads past buffer tail into an unmapped guard page (e.g., `mmap`ed files or allocator redzones) | Pin `blake3 >= 1.8.9` in root `Cargo.toml` and verify via `cargo tree -i blake3` |
-| **Using BLAKE3 for Password Hashing** | Misapplying BLAKE3 KDF to user passwords | **Prohibited**; BLAKE3 is intentionally fast—always use **Argon2id** for passwords ([Bazel BLAKE3 Module Docs](https://registry.bazel.build/modules/blake3/)) |
-| **MSRV Regression (`< Rust 1.85`)** | Older Nix/CI Rust toolchain fails to compile Rust 2024 Edition `blake3 1.8.3+` | Verify `flake.nix` / CI Rust toolchain is `>= 1.85` before merging |
-| **ARM64 LTO Miscompilation (`< 1.8.4`)** | Enabling cross-language/thin LTO on C intrinsics on ARM64 Linux/Android | Fixed upstream in `1.8.4+` (`#550`); pinning `>= 1.8.9` clears it |
+| Failure Mode                                  | Trigger                                                                                                                   | Detection & Mitigation                                                                                                                                        |
+| :-------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Guard-Page Segfault on x86_64 (`< 1.8.9`)** | AVX2/AVX-512 assembly overreads past buffer tail into an unmapped guard page (e.g., `mmap`ed files or allocator redzones) | Pin `blake3 >= 1.8.9` in root `Cargo.toml` and verify via `cargo tree -i blake3`                                                                              |
+| **Using BLAKE3 for Password Hashing**         | Misapplying BLAKE3 KDF to user passwords                                                                                  | **Prohibited**; BLAKE3 is intentionally fast—always use **Argon2id** for passwords ([Bazel BLAKE3 Module Docs](https://registry.bazel.build/modules/blake3/)) |
+| **MSRV Regression (`< Rust 1.85`)**           | Older Nix/CI Rust toolchain fails to compile Rust 2024 Edition `blake3 1.8.3+`                                            | Verify `flake.nix` / CI Rust toolchain is `>= 1.85` before merging                                                                                            |
+| **ARM64 LTO Miscompilation (`< 1.8.4`)**      | Enabling cross-language/thin LTO on C intrinsics on ARM64 Linux/Android                                                   | Fixed upstream in `1.8.4+` (`#550`); pinning `>= 1.8.9` clears it                                                                                             |
 
 ## 5. Cross-Platform, Wasm & Android Implications
 
@@ -64,14 +67,17 @@ Executing this upgrade cleanly requires auditing four workspace Cargo feature fl
 ## 6. Evidence Classification
 
 ### Verified Facts
+
 - `blake3 1.8.9` fixed out-of-bounds reads in the AVX2 and AVX-512 assembly implementations (extra bytes were discarded, but overreads risked guard-page faults) ([GitHub — `BLAKE3-team/BLAKE3` Releases](https://github.com/BLAKE3-team/BLAKE3/releases/)).
 - `1.8.0`–`1.8.8` introduced `blake3::hazmat`, Rust 2024 Edition (MSRV `1.85`), `no_std` x86/x86_64 CPU detection, `~20%` faster `wasm32_simd`, `digest v0.11` under `traits-preview`, disabled LTO on C intrinsics (`#550`), constant-time hex conversions, and `blake3_xof_many_avx512` soundness fix (`1.8.8`) ([GitHub — `BLAKE3-team/BLAKE3` Releases](https://github.com/BLAKE3-team/BLAKE3/releases/)).
 - BLAKE3 is explicitly unsuitable for password hashing (use Argon2id) ([Bazel BLAKE3 Module Docs](https://registry.bazel.build/modules/blake3/)).
 
 ### Vendor / Community Claims
+
 - Upstream release notes report `~20%` speedup for `wasm32_simd` in `1.8.4+`.
 
 ### Speculation & Open Prototype Questions
+
 - Exact MB/s throughput delta of `blake3 1.8.9` with `wasm32_simd` on real `id-web` 16 KiB Bao verified-streaming payloads across Chrome, Firefox, and Safari has not yet been benchmarked in our repo.
 
 ## 7. Relevance to `developing-today/code`

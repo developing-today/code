@@ -37,7 +37,7 @@ notice). Coordinates use row letters `A`–`G` and column digits `1`–`7`:
   level harder (cap 9); after running out of moves, the same puzzle retried
   one level easier (floor 1); mid-game, a skip to a fresh puzzle at the same
   level costing 100 score and a grade penalty (recorded as `skip`).
-- `reset` (or `restart`) restarts the *current* puzzle at the *current*
+- `reset` (or `restart`) restarts the _current_ puzzle at the _current_
   level, clearing marks and moves — but not hint debt, and each reset counts
   against the win grade.
 - `help`/`rules` and `status`/`score`/`goal`/`par` explain the goal and the
@@ -99,8 +99,7 @@ verifies `hash`, and falls back to `init(0)` on any failure.
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "akari-lightup"`, `version = "0.1.0"`, web adapter
-route `/akari-lightup`):
+Declared in `app.toml` (`id = "akari-lightup"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/akari-lightup"`; 26 inline `expect` checks in `game/Game.roc`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/akari-lightup-web.wasm"`
@@ -112,6 +111,10 @@ From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/akari-lightup/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/akari-lightup/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/akari-lightup/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/akari-lightup/stdio/main.roc
+python3 pkgs/id/scripts/roc_app_census.py --check --app akari-lightup
 nix develop ./pkgs/id --command bash pkgs/id/apps/akari-lightup/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/akari-lightup/stdio/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/akari-lightup/program/build.sh
@@ -129,7 +132,7 @@ every command.
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`Game.program` at `game/Game.roc:69-79`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
@@ -137,7 +140,12 @@ every command.
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`Game.stdio_program` at `game/Game.roc:80-85`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `game/Game.roc:69-79` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) with `wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` (`game/Game.roc:782-783`), conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) (`purity = "pure"`, `permissions = []`).
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

@@ -93,9 +93,12 @@ fn declared_not_scanned_is_advisory_while_missing_offers_and_components_block() 
         advisory_only.passes(),
         "over-declared capability offered by platform must remain non-blocking"
     );
-    assert!(advisory_only.disagreements.iter().any(|d| {
-        d.subject == "time.now" && d.kind == DisagreementKind::DeclaredNotScanned
-    }));
+    assert!(
+        advisory_only
+            .disagreements
+            .iter()
+            .any(|d| { d.subject == "time.now" && d.kind == DisagreementKind::DeclaredNotScanned })
+    );
 
     let offered_missing = OfferedSide {
         capabilities: set(&["chat.say"]),

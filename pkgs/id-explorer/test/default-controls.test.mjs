@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   classifyDirectionalDeck,
   clampTerminalPosition,
+  composeDeckCancelHold,
   createTerminal,
   createTranscript,
   declaredDeckUpdate,
@@ -20,7 +22,8 @@ import {
   TERMINAL_POSITION_KEY,
   textBoxWanted,
 } from "../player/default-controls.mjs";
-import { installHold } from "../player/hold.mjs";
+import { installArcade, installHold } from "../player/hold.mjs";
+import { createVirtualStick } from "../player/virtual-stick.mjs";
 
 function mulberry32(seed) {
   let s = seed >>> 0;
@@ -814,4 +817,287 @@ test("oracle: defaultDeck exposes padStyleKey/stickMode and classifyDirectionalD
     );
   }
 });
+
+test("oracle: composeDeckCancelHold cancels installDefaultHold repeats with or without virtualStick and player.mjs wires else if (deck)", () => {
+  // 1. Default deck WITHOUT virtualStick (e.g. excluded game or no dirSpec): cancelHold stops repeat immediately.
+  {
+    const m = mockDefaultPad();
+    const cancelDeckHold = installDefaultHold(m.padEl, key => m.events.push(key), m.ready, { mode: "hold" });
+    const cancelHold = composeDeckCancelHold(cancelDeckHold, null);
+
+    m.pointer("ArrowRight", "pointerdown");
+    assert.deepEqual(m.events, ["ArrowRight"]);
+    assert.equal(m.pending.size, 1);
+
+    cancelHold();
+    assert.equal(m.pending.size, 0, "cancelHold() must cancel pending defaultDeck repeat timer when virtualStick is null");
+    assert.equal(m.buttons.ArrowRight.dataset.held, undefined);
+    for (let i = 0; i < 3; i++) m.fire();
+    assert.deepEqual(m.events, ["ArrowRight"]);
+
+    // Repeated destroy + cancel calls on controls() rebuild stay cleanly idempotent.
+    assert.doesNotThrow(() => {
+      cancelHold.destroy();
+      cancelHold.destroy();
+      cancelDeckHold();
+    });
+  }
+
+  // 2. Default deck WITH virtualStick (e.g. dpad mode or active stick) and arcadeControls: cancels all cleanly.
+  {
+    const m = mockDefaultPad();
+    const cancelDeckHold = installDefaultHold(m.padEl, key => m.events.push(key), m.ready, { mode: "hold" });
+    const dom = createFakeDom();
+    dom.doc.hidden = false;
+    dom.win.setTimeout = m.win.setTimeout;
+    dom.win.clearTimeout = m.win.clearTimeout;
+    const prevDoc = globalThis.document;
+    globalThis.document = dom.doc;
+    let arcadeCancelled = 0;
+    let stickChanges = [];
+    try {
+      const host = dom.makeEl("div");
+      dom.body.append(host);
+      const stick = createVirtualStick({
+        container: host,
+        mode: "4way",
+        onChange: st => stickChanges.push(st.sector),
+      });
+      stick.element.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 });
+      stick.element.setPointerCapture = () => {};
+      stick.element.releasePointerCapture = () => {};
+
+      const cancelHold = composeDeckCancelHold(cancelDeckHold, stick, { cancel() { arcadeCancelled++; } });
+
+      // Hold D-pad ArrowLeft AND deflect virtual stick East simultaneously
+      m.pointer("ArrowLeft", "pointerdown");
+      stick.element.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), {
+        button: 0, isPrimary: true, pointerId: 7, clientX: 90, clientY: 50,
+      }));
+      assert.equal(m.pending.size, 1);
+      assert.equal(stickChanges.at(-1), "e");
+
+      cancelHold();
+      assert.equal(arcadeCancelled, 1);
+      assert.equal(m.pending.size, 0, "cancelHold() must stop defaultDeck repeat even when virtualStick is also mounted");
+      assert.equal(m.buttons.ArrowLeft.dataset.held, undefined);
+      assert.equal(stickChanges.at(-1), null, "cancelHold() must also reset virtualStick to neutral");
+      for (let i = 0; i < 3; i++) m.fire();
+      assert.deepEqual(m.events, ["ArrowLeft"]);
+
+      // Double-destroy matches controls() rebuild sequence (virtualStick.destroy -> cancelHold.destroy -> cancelDeckHold.destroy).
+      assert.doesNotThrow(() => {
+        stick.destroy();
+        cancelHold.destroy();
+        cancelDeckHold.destroy?.();
+        cancelDeckHold();
+      });
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  }
+
+  // 3. player.mjs source wires else if (deck) to composeDeckCancelHold without gating on virtualStick.
+  const playerSrc = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
+  assert.match(playerSrc, /else if \(deck\)\s*\{\s*cancelHold = composeDeckCancelHold\(cancelDeckHold, virtualStick, arcadeControls\);/);
+  assert.doesNotMatch(playerSrc, /else if \(deck && virtualStick\)/);
+});
+
+test("oracle: composeDeckCancelHold.destroy destroys arcadeControls with zero listener leaks and isolates exceptions in cancel and destroy", () => {
+  // 1. Real installDefaultHold + createVirtualStick + installArcade("bricks"): destroy() cleans all window/document listeners and DOM.
+  {
+    const winTracked = new Map();
+    const docTracked = new Map();
+    const trackTarget = (map) => {
+      const target = new EventTarget();
+      return Object.assign(target, {
+        addEventListener(type, fn, opts) {
+          if (!map.has(type)) map.set(type, new Set());
+          const entry = { fn };
+          map.get(type).add(entry);
+          if (opts?.signal) {
+            if (opts.signal.aborted) map.get(type).delete(entry);
+            else opts.signal.addEventListener("abort", () => map.get(type).delete(entry), { once: true });
+          }
+          EventTarget.prototype.addEventListener.call(target, type, fn, opts);
+        },
+        removeEventListener(type, fn, opts) {
+          const set = map.get(type);
+          if (set) for (const entry of [...set]) if (entry.fn === fn) set.delete(entry);
+          EventTarget.prototype.removeEventListener.call(target, type, fn, opts);
+        },
+      });
+    };
+    const countAll = map => [...map.values()].reduce((n, s) => n + s.size, 0);
+    const timers = new Set();
+    const win = Object.assign(trackTarget(winTracked), {
+      setTimeout(fn) { const id = Symbol(); timers.add(id); return id; },
+      clearTimeout(id) { timers.delete(id); },
+      setInterval(fn) { const id = Symbol(); timers.add(id); return id; },
+      clearInterval(id) { timers.delete(id); },
+    });
+    const makeNode = tag => {
+      const classes = new Set();
+      const attrs = new Map();
+      const node = Object.assign(new EventTarget(), {
+        tagName: tag.toUpperCase(),
+        dataset: {},
+        style: { setProperty() {}, removeProperty() {} },
+        children: [],
+        isConnected: true,
+        parentNode: null,
+        ownerDocument: null,
+        get className() { return [...classes].join(" "); },
+        set className(v) { classes.clear(); for (const c of String(v ?? "").split(/\s+/).filter(Boolean)) classes.add(c); },
+        classList: {
+          add(...cs) { for (const c of cs) classes.add(c); },
+          remove(...cs) { for (const c of cs) classes.delete(c); },
+          contains: c => classes.has(c),
+        },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.get(k) ?? null; },
+        append(...kids) { for (const k of kids) { k.parentNode = node; k.isConnected = true; node.children.push(k); } },
+        prepend(...kids) { for (const k of [...kids].reverse()) { k.parentNode = node; k.isConnected = true; node.children.unshift(k); } },
+        remove() {
+          node.isConnected = false;
+          if (node.parentNode) node.parentNode.children = node.parentNode.children.filter(c => c !== node);
+          node.parentNode = null;
+        },
+        querySelectorAll() { return []; },
+        setPointerCapture() {},
+        releasePointerCapture() {},
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+      });
+      return node;
+    };
+    const body = makeNode("body");
+    const doc = Object.assign(trackTarget(docTracked), {
+      defaultView: win,
+      hidden: false,
+      body,
+      createElement(tag) { const n = makeNode(tag); n.ownerDocument = doc; return n; },
+      querySelector() { return null; },
+    });
+    body.ownerDocument = doc;
+    const prevDoc = globalThis.document;
+    globalThis.document = doc;
+    try {
+      const surface = doc.createElement("div");
+      const pad = doc.createElement("div");
+      pad.classList.add("default-deck");
+      const stickHost = doc.createElement("div");
+      body.append(surface, pad, stickHost);
+
+      const cancelDeckHold = installDefaultHold(pad, () => {}, () => true, { mode: "hold" });
+      const stick = createVirtualStick({ container: stickHost, mode: "4way" });
+      const arcade = installArcade({
+        id: "bricks",
+        surface,
+        pad,
+        encode: k => k,
+        send() {},
+        begin: () => true,
+        active: () => true,
+      });
+      assert.ok(arcade, "installArcade('bricks') mounts arcade controls");
+      assert.ok(countAll(winTracked) > 0, "arcade/stick/deck attach window listeners");
+      assert.ok(countAll(docTracked) > 0, "arcade/stick/deck attach document listeners");
+
+      const cancelHold = composeDeckCancelHold(cancelDeckHold, stick, arcade);
+      cancelHold.destroy();
+
+      assert.equal(countAll(winTracked), 0, "composeDeckCancelHold.destroy() must leak 0 window listeners from arcadeControls/stick/deck");
+      assert.equal(countAll(docTracked), 0, "composeDeckCancelHold.destroy() must leak 0 document listeners from arcadeControls/stick/deck");
+      assert.equal(timers.size, 0, "composeDeckCancelHold.destroy() must leave 0 active timers");
+      assert.equal(pad.children.some(c => c.classList.contains("arcade-stick-bar")), false, "arcade-stick-bar must be removed on destroy");
+
+      // Idempotent double destroy matching player.mjs controls() rebuild sequence
+      assert.doesNotThrow(() => {
+        cancelHold.destroy();
+        arcade.destroy();
+        stick.destroy();
+        cancelDeckHold.destroy();
+      });
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  }
+
+  // 2. Exception isolation: throwing callbacks in cancel() and destroy() never abort remaining cleanups or throw out.
+  {
+    const calls = [];
+    const deck = Object.assign(
+      () => { calls.push("deck.cancel"); throw new Error("boom deck cancel"); },
+      { destroy: () => { calls.push("deck.destroy"); throw new Error("boom deck destroy"); } },
+    );
+    const stick = {
+      reset: () => { calls.push("stick.reset"); throw new Error("boom stick reset"); },
+      destroy: () => { calls.push("stick.destroy"); throw new Error("boom stick destroy"); },
+    };
+    const arcade = {
+      cancel: () => { calls.push("arcade.cancel"); throw new Error("boom arcade cancel"); },
+      destroy: () => { calls.push("arcade.destroy"); throw new Error("boom arcade destroy"); },
+    };
+
+    const cancelHold = composeDeckCancelHold(deck, stick, arcade);
+    assert.doesNotThrow(() => cancelHold(), "cancelHold() must isolate exceptions from all three controls");
+    assert.deepEqual(calls, ["arcade.cancel", "deck.cancel", "stick.reset"]);
+
+    calls.length = 0;
+    assert.doesNotThrow(() => cancelHold.destroy(), "cancelHold.destroy() must isolate exceptions from all three controls");
+    assert.deepEqual(calls, ["arcade.destroy", "deck.destroy", "stick.destroy"]);
+  }
+});
+
+test("oracle: createTranscript bounds negative/zero/NaN limits and createTerminal isolates drag by pointerId & clears on lostpointercapture/blur", () => {
+  const trNeg = createTranscript(-1);
+  for (let i = 0; i < 5; i++) trNeg.command(`c${i}`);
+  assert.equal(trNeg.size, 5);
+
+  const trZero = createTranscript(0);
+  trZero.command("x");
+  assert.equal(trZero.size, 0);
+
+  const trNaN = createTranscript(NaN);
+  for (let i = 0; i < 1020; i++) trNaN.command(`k${i}`);
+  assert.equal(trNaN.size, 1000);
+
+  const dom = createFakeDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = dom.doc;
+  globalThis.window = dom.win;
+  try {
+    const term = createTerminal({ send: () => {}, view: () => "" });
+    term.toggle(true);
+    term.panel.style.left = "100px";
+    term.panel.style.top = "100px";
+    term.panel.getBoundingClientRect = () => {
+      const left = parseFloat(term.panel.style.left) || 0;
+      const top = parseFloat(term.panel.style.top) || 0;
+      return { left, top, width: 320, height: 220, right: left + 320, bottom: top + 220 };
+    };
+    const bar = term.panel.children[0];
+    bar.dispatchEvent(Object.assign(new Event("pointerdown", { bubbles: true }), { pointerId: 1, button: 0, clientX: 120, clientY: 120 }));
+    bar.dispatchEvent(Object.assign(new Event("pointermove", { bubbles: true }), { pointerId: 2, clientX: 500, clientY: 300 }));
+    assert.equal(term.panel.style.left, "100px");
+    bar.dispatchEvent(Object.assign(new Event("pointerup", { bubbles: true }), { pointerId: 2, clientX: 500, clientY: 300 }));
+    bar.dispatchEvent(Object.assign(new Event("pointermove", { bubbles: true }), { pointerId: 1, clientX: 150, clientY: 140 }));
+    assert.equal(term.panel.style.left, "130px");
+    bar.dispatchEvent(Object.assign(new Event("lostpointercapture", { bubbles: true }), { pointerId: 1 }));
+    bar.dispatchEvent(Object.assign(new Event("pointermove", { bubbles: true }), { pointerId: 1, clientX: 300, clientY: 300 }));
+    assert.equal(term.panel.style.left, "130px");
+
+    bar.dispatchEvent(Object.assign(new Event("pointerdown", { bubbles: true }), { pointerId: 3, button: 0, clientX: 150, clientY: 140 }));
+    dom.win.dispatchEvent(new Event("blur"));
+    bar.dispatchEvent(Object.assign(new Event("pointermove", { bubbles: true }), { pointerId: 3, clientX: 350, clientY: 350 }));
+    assert.equal(term.panel.style.left, "130px");
+    term.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+
 

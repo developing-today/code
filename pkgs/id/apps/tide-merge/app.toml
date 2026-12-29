@@ -3,8 +3,8 @@ id = "tide-merge"
 name = "Tide Merge"
 version = "0.1.0"
 description = "Merge shells to guide the tide past three lighthouses."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

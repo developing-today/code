@@ -19,9 +19,10 @@ function check(command, expected) {
   app.update(1, command);
   const lines = app.records().lines;
   assert.deepEqual(lines, expected, command);
-  // Job set 1 snapshots are the bare command; other seeded sets append
-  // one additive `variant <n>` record.
-  assert.match(snapshotBody(app.snapshot()), new RegExp("^" + command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "( variant [1-3])?$"), command);
+  // Legacy snapshots are the bare command (plus the old `variant <n>`
+  // record for a seeded set); a non-legacy ledger appends one additive
+  // `meta <tier> <salt> <debt>` record.
+  assert.match(snapshotBody(app.snapshot()), new RegExp("^" + command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "( variant [1-3])?( meta [0-3] [0-9]+ [0-9]+)?$"), command);
   const snap = app.snapshot();
   app.update(1, "reset");
   app.restore(snap);
@@ -71,4 +72,44 @@ for (const len of [1n, 400n, 99999n]) {
     }
   }
 }
-console.log("Verified", tested, "estimates and restores");
+// Campaign: verbatim lowercase buttons, GOAL/DANGER/SCORE/GRADE rows,
+// junk ERROR zero-change, hint debt surviving quit/restore and repaid
+// from the next award, win escalates tier, loss eases it, salt re-deals.
+const rows = () => app.records().lines.join("\n");
+const has = (needle) => assert.ok(rows().includes(needle), needle + " in:\n" + rows());
+app.restore("");
+app.update(1, "play");
+has("GOAL: clear 8/8");
+has("SCORE: 0 GRADE: D");
+has("DANGER:");
+has("Buttons: [answer] [+] [-] [++] [--] [hint] [help] [score] [quit] [reset]");
+const beforeJunk = snapshotBody(app.snapshot());
+app.update(1, "xyzzy");
+assert.equal(snapshotBody(app.snapshot()), beforeJunk, "junk keeps snapshot");
+app.update(1, "hint");
+app.update(1, "quit");
+assert.match(snapshotBody(app.snapshot()), /meta 0 1 65$/, "hint + forfeit debt");
+const debtSnap = app.snapshot();
+app.update(1, "reset");
+assert.match(snapshotBody(app.snapshot()), /meta 0 1 65$/, "reset keeps debt");
+app.restore(debtSnap);
+app.update(1, "play");
+app.update(1, "answer 8");
+has("SCORE: 60");
+has("DEBT: 0");
+app.restore("");
+app.update(1, "play");
+for (const answer of [8, 16, 80, 360, 21, 150, 720, 180]) app.update(1, "answer " + answer);
+has("YOU WIN");
+has("SCORE: 1980 GRADE: S");
+has("Buttons: [next] [quit] [example] [help] [score] [reset]");
+app.update(1, "next");
+has("TIER: 1/3 SALT: 1");
+app.restore("");
+app.update(1, "play");
+for (let i = 0; i < 9; i++) app.update(1, "answer 1");
+has("GAME OVER");
+has("GRADE: D");
+app.update(1, "next");
+has("TIER: 0/3 SALT: 1");
+console.log("Verified", tested, "estimates and restores, plus campaign flows");

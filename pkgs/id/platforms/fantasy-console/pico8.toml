@@ -1,8 +1,9 @@
-# PICO-8-compatible platform declaration — catalogue entry for issue #31699.
+# PICO-8-compatible cartridge machine declaration — fixed-capability VM
+# catalogue entry for issue #31699 (classified as a cartridge machine under #32083).
 #
 # Written in the provider declaration format family (IDEA-0524):
 # format version 1, host-attested catalogue filing, forward-only
-# version/epoch.
+# version/epoch. Not an ID/Roc app execution platform (roc_app_platform = false).
 #
 # Reflects the public PICO-8-compatible fantasy console contract:
 # 128x128 4bpp/16-color display (30 Hz _update or 60 Hz _update60),
@@ -12,7 +13,8 @@
 # no BBS scraper, no third-party copyleft or NC code.
 
 format_version = 1
-kind = "platform"
+kind = "cartridge-machine"
+roc_app_platform = false
 name = "pico-8"
 display_name = "PICO-8-compatible fantasy console"
 version = 1
@@ -22,6 +24,12 @@ provenance = "host-attested-catalogue"
 # Companion processes: none. Cartridge runtime runs inside a single
 # sandboxed host adapter with no background bridge or converter process.
 companions = []
+
+[compatibility]
+upstream_name = "PICO-8"
+tier = "clean-room-subset"
+guest_format = "PICO-8 text cartridge (.p8)"
+scope = "Clean-room sandboxed PICO-8 Lua-subset interpreter for .p8 text carts (128x128 16-color, 32 KiB RAM, muted-metadata audio). Fails closed on .p8.png and #include; no official PICO-8 binary or BBS access. Not an ID/Roc app platform."
 
 [components.display]
 kind = "framebuffer"

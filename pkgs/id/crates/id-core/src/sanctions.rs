@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::boundary::{EnforcementPoint, ListVersionRef};
 
 /// Where a list's content came from (§5.1, decision D1 of #5878).
+///
 /// Either way the list is inert until an operator activates it for a
 /// boundary; the framework asserts no derivation is complete or
 /// legally sufficient.
@@ -61,7 +62,9 @@ impl ListSource {
     }
 }
 
-/// One entry of a sanctions list. Entries match on list-native keys:
+/// One entry of a sanctions list.
+///
+/// Entries match on list-native keys:
 /// a country entry carries its ISO 3166-1 alpha-2 code; entity and
 /// person entries carry the source list's own entry id plus the
 /// identifiers the source publishes.
@@ -114,7 +117,9 @@ impl SanctionsEntry {
     }
 }
 
-/// One immutable version of a sanctions list (§5.1). Any change — an
+/// One immutable version of a sanctions list (§5.1).
+///
+/// Any change — an
 /// entry appearing, disappearing, or being corrected — is a new
 /// version; versions are never edited in place, so a decision taken
 /// under version *n* stays reproducible against version *n*.
@@ -196,7 +201,9 @@ pub struct SubjectMatch {
     pub basis: MatchBasis,
 }
 
-/// Find a subject's matches in a list version. Country entries match
+/// Find a subject's matches in a list version.
+///
+/// Country entries match
 /// strongly when the subject's evidenced country code equals the
 /// entry's code; entity/person entries match strongly on a shared
 /// native id and weakly on a shared name. Evidence itself — what the
@@ -239,6 +246,7 @@ pub fn find_matches(
 }
 
 /// A sanctions boundary: the declaration-side half of the model.
+///
 /// The list is reusable across boundaries; everything specific to
 /// one boundary — which interactions it covers, how a denied
 /// subject appeals — lives here, never on the list (#5878 D4).
@@ -304,7 +312,9 @@ impl SanctionsBoundary {
 }
 
 /// Why a sanctions evaluation was refused before any decision was
-/// recorded (#8376). Evaluation binds to the boundary's declared
+/// recorded (#8376).
+///
+/// Evaluation binds to the boundary's declared
 /// list: a decision computed against another list, or against a
 /// version outside its effective window, would enforce the wrong
 /// operator policy — or clear a restriction incorrectly — under an
@@ -464,6 +474,8 @@ pub fn evaluate(
     })
 }
 
+/// The removal side of a list change (§5.3).
+///
 /// The removal side of a list change (§5.3): a subject who matched
 /// under the previous version and does not match under the current
 /// one is cleared, and the clearing is itself a recorded decision

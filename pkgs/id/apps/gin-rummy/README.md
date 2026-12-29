@@ -39,19 +39,19 @@ Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as s
 
 ## Commands
 
-| Command                      | Effect                                                      |
-| ---------------------------- | ----------------------------------------------------------- |
-| `solo [seed] [target]`       | New match as p1 against the CPU p2, which replies at once   |
-| `duo`                        | Two-player hotseat as p1; ends any CPU match                |
-| `as p1\|p2\|solo\|spectator`  | Choose the viewer (CPU hand stays hidden in a CPU match)    |
-| `hint`                       | Name the best throw, or whether taking the top discard pays; one per hand |
-| `take`, `pass`               | Take or pass the upcard; `take` later takes the top discard |
-| `draw`                       | Draw from the stock                                         |
-| `discard <card>`             | Discard that card to end your turn                          |
-| `knock <card>`, `gin <card>` | Discard that card and end the hand                          |
-| `wait`                       | Let a pending CPU turn move                                 |
+| Command                      | Effect                                                                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `solo [seed] [target]`       | New match as p1 against the CPU p2, which replies at once                                                                            |
+| `duo`                        | Two-player hotseat as p1; ends any CPU match                                                                                         |
+| `as p1\|p2\|solo\|spectator` | Choose the viewer (CPU hand stays hidden in a CPU match)                                                                             |
+| `hint`                       | Name the best throw, or whether taking the top discard pays; one per hand                                                            |
+| `take`, `pass`               | Take or pass the upcard; `take` later takes the top discard                                                                          |
+| `draw`                       | Draw from the stock                                                                                                                  |
+| `discard <card>`             | Discard that card to end your turn                                                                                                   |
+| `knock <card>`, `gin <card>` | Discard that card and end the hand                                                                                                   |
+| `wait`                       | Let a pending CPU turn move                                                                                                          |
 | `new [seed] [target]`        | New match (target 10 to 1000); omitted target keeps the current one, bare `new` restarts at the same target/viewer with a mixed seed |
-| `help`, `quit`               | Show the commands, or end the session                       |
+| `help`, `quit`               | Show the commands, or end the session                                                                                                |
 
 Cards are written rank then suit, in either case: `AC`, `7D`, `10H` or `TH`, `KS`.
 
@@ -64,17 +64,17 @@ Every projection ends with a state-aware `Buttons:` row whose labels are exact t
 - **App ID / Route:** `gin-rummy` (`Gin Rummy`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/gin-rummy`)
 - **Supported platforms (8):** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/gin-rummy-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 29 inline `expect` tests in `core/App.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `core/App.roc:160` `wants = |_model| "{}"` under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and 29 inline `expect` tests in `core/App.roc`)
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test apps/gin-rummy/core/main.roc
-bash apps/gin-rummy/program/build.sh
-bash apps/gin-rummy/web/build.sh
-bash apps/gin-rummy/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/gin-rummy/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/gin-rummy/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/gin-rummy/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/gin-rummy/stdio/build.sh
 ```
 
 ## Host ABI & Platform Contracts
@@ -93,3 +93,7 @@ bash apps/gin-rummy/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`core/App.roc:160`)**: `wants = |_model| "{}"` declares
+  zero subscriptions or host capability requests under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  matching `purity = "pure"` and `permissions = []` in `app.toml`.

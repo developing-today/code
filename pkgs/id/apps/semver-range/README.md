@@ -65,4 +65,36 @@ out=$(mktemp -d)
 python3 scripts/roc-kit.py build apps/semver-range --target all --output "$out"
 ```
 
-Declared in `app.toml` (`id = "semver-range"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/semver-range`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/semver-range-web.wasm"`, `purity = "pure"`, `permissions = []`), input is a line of text across all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`); `core/App.roc` returns `wants = |_model| "{}"` and includes 27 inline `expect` tests.
+Declared in `app.toml` (`id = "semver-range"`, `name = "SemVer Range Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/semver-range"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/semver-range-web.wasm"`, `purity = "pure"`, `permissions = []`), input is a line of text across all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`); `core/App.roc:880` returns `wants = |_model| "{}"` (per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) and includes 27 inline `expect` tests.
+
+## Build & Test
+
+From the repository root (remote CI is the supported verification path):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/semver-range/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/semver-range/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/semver-range/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/semver-range/stdio/build.sh
+node pkgs/id/apps/semver-range/test-web.mjs
+```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`core/App.roc:880`)**: returns `wants = |_model| "{}"`
+  per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching
+  [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).

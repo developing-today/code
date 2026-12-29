@@ -40,9 +40,13 @@ import {
 } from "./private-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { androidPresenters, validClientId } from "./google.mjs";
+import { accountSignInAllowed } from "./account-login-policy.mjs";
 import { PublisherAccounts } from "./identity.mjs";
+import { primaryMaintenance, primaryMaintenancePath, scheduledPrimary } from "./namespace-maintenance.mjs";
+import { internalPrimary, operatorClaim } from "./namespace-registry.mjs";
+import { checkWeightRequest, readPublishedWeights, weightsPath, weightVersion } from "./namespace-weights.mjs";
 import { starterResponse } from "./starter";
-import { authenticateStoreToken, storeResponse } from "./store.mjs";
+import { atlasSearchResponse, authenticateStoreToken, semanticSearchResponse, storeResponse } from "./store.mjs";
 import { sweepPackages } from "./r2.mjs";
 
 import { superRequest } from "../super/world.mjs";
@@ -68,6 +72,7 @@ interface QueueLike<T = unknown> {
 }
 
 interface Env {
+  PRIMARY_NAMESPACE_MIGRATION?: string;
   SUPER_WORLD?: DurableObjectNamespace;
   STORE: DurableObjectNamespace;
   PACKAGES: R2Bucket;
@@ -86,6 +91,10 @@ interface Env {
   ASSET_CDN_BASE_URL?: string;
   R2_SIGNED_URL_SECRET?: string;
   SUPER_ADMIN_EMAILS?: string;
+  AI?: { run(model: string, input: { text: string[] }): Promise<{ data?: number[][] }> };
+  PM_SEARCH_DOOR_SVC?: Fetcher;
+  ATLAS_DOOR_URL?: string;
+  ATLAS_DOOR_TOKEN?: string;
 }
 
 const R2_CDN_MANIFEST_VERSION = "id.r2-cdn/v1";
@@ -466,6 +475,7 @@ function ifNoneMatchHit(header: string | null, etag: string): boolean {
 
 export class PublicLaunchpad {
   accounts: PublisherAccounts;
+  private maintainPrimaries: (request: Request) => Promise<Response>;
   private roomSeats = new Map<string, { game: string; version: string; code: string; expires: number }>();
   liveModule?: WebAssembly.Module;
   realmModule?: WebAssembly.Module;
@@ -481,6 +491,7 @@ export class PublicLaunchpad {
       (actorId: string, sessionHashes: string[]) =>
         revokePrivateSessions(this.env.STORE, actorId, sessionHashes, (p: Promise<unknown>) => this.state.waitUntil(p)),
     );
+    this.maintainPrimaries = primaryMaintenance(state, env, this.accounts);
   }
   // Bound write attempts before hashing, storage or remote I/O. An expired
   // window is reusable even after hibernation. Quotas remain provisional.
@@ -550,6 +561,9 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     const { pathname: path, origin } = new URL(request.url);
+    if (path === primaryMaintenancePath) return this.maintainPrimaries(request);
+    if (path === internalPrimary) return operatorClaim(request, this.env, this.accounts.namespaces);
+    if (path.startsWith(weightsPath)) return readPublishedWeights(request, this.accounts.namespaces);
     if (path === roomPath)
       return roomResponse(
         request,
@@ -672,7 +686,14 @@ export class PublicLaunchpad {
     }
     if (path === "/try/store/auth") {
       const bucket = request.headers.get("x-auth-admission") || "other";
-      return this.accounts.handle(request, (max?: number) => this.admitGraph("auth:" + bucket, max), bucket);
+      // The rotating rate bucket is never a stable network identity.
+      // Only a verified account can match a committed user decision.
+      return this.accounts.handle(
+        request,
+        (max?: number) => this.admitGraph("auth:" + bucket, max),
+        bucket,
+        (actor: string | null) => accountSignInAllowed(this.accounts.sql, actor),
+      );
     }
     if (new URL(request.url).pathname === "/try/graph/api") {
       if (new URL(request.url).searchParams.has("reference")) {
@@ -686,6 +707,7 @@ export class PublicLaunchpad {
         await this.accounts.actor(request),
         (id: string, max?: number, bytes?: number, maxBytes?: number) => this.admitGraph(id, max, bytes, maxBytes),
         (room: string) => this.state.waitUntil(notifyChat(this.env.STORE, room)),
+        this.accounts.namespaces,
       );
     }
     // Explorer can invoke this object over its private binding after verifying
@@ -707,9 +729,17 @@ export class PublicLaunchpad {
         );
       }
     } else {
-      actor = await this.accounts.actor(request);
+      const sessionActor = await this.accounts.actor(request);
+      const isRootAdmin =
+        !sessionActor.guest && this.accounts.isSuperRootAdmin(sessionActor.id, this.env?.SUPER_ADMIN_EMAILS);
+      actor = isRootAdmin ? { ...sessionActor, admin: true } : sessionActor;
     }
-    const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES);
+    const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES, {
+      graph: this.env.GRAPH,
+      graphBlobs: this.env.GRAPH_BLOBS,
+      waitUntil: (p: Promise<unknown>) => this.state.waitUntil(p),
+      admitOpen: (key: string) => this.admitGraph("store-open:" + key, 30),
+    });
     if (!curator) response.headers.set("X-Launchpad-Accounts", "passkeys");
     return response;
   }
@@ -768,7 +798,7 @@ function applyResponseHeaders(
 }
 
 export function isEdgeCacheableRequest(request: Request, url: URL): boolean {
-  if (!EDGE_CACHEABLE_PUBLIC_PATHS.has(url.pathname)) return false;
+  if (!EDGE_CACHEABLE_PUBLIC_PATHS.has(url.pathname) && !weightVersion(url)) return false;
   if (request.method !== "GET") return false;
   if (url.search !== "") return false;
   if (request.headers.has("cookie")) return false;
@@ -854,12 +884,27 @@ export async function withPublicEdgeCache(
 }
 
 export default {
+  scheduled: scheduledPrimary,
   async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
     const reqStart = performance.now();
     const url = new URL(request.url);
+    if (url.pathname === internalPrimary || url.pathname === primaryMaintenancePath)
+      return new Response(null, { status: 404 });
     let catalogMs: number | undefined;
     const finish = (response: Response, edgeCacheStatus?: "HIT" | "MISS" | "BYPASS") =>
       applyResponseHeaders(response, { computeMs: performance.now() - reqStart, catalogMs, edgeCacheStatus });
+
+    if (url.pathname.startsWith(weightsPath)) {
+      const error = checkWeightRequest(request);
+      if (error) return finish(error);
+      const { response, status } = await withPublicEdgeCache(
+        request,
+        url,
+        () => env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(url.href, { method: request.method })),
+        ctx,
+      );
+      return finish(response, status);
+    }
 
     if (["GET", "HEAD"].includes(request.method) && EDGE_CACHEABLE_FAVICON_PATHS.has(url.pathname)) {
       const { response, status } = await withPublicEdgeCache(
@@ -988,6 +1033,7 @@ export default {
             version: 1,
             visibility: "public",
             endpoint: new URL("/try/graph/api", url).href,
+            rankingWeights: new URL(weightsPath, url).href,
             gameRooms: new URL(roomPath, url).href,
             replays: replayRoutes(url.origin, env.RUN_ISSUER_ORIGIN),
             rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections", sprites: "sprites" },
@@ -1128,6 +1174,36 @@ export default {
         return routeRuns(request, env, null);
       if (url.pathname === "/try/haven/api" && !signedIn) return routeHaven(request, env.STORE, null);
       if (url.pathname === "/try/realms/api" && !signedIn) return routeRealm(request, env.STORE, null);
+      if (url.pathname === "/try/store/api/semantic") {
+        return semanticSearchResponse(request, env, { ctx });
+      }
+      if (url.pathname === "/try/store/api/atlas") {
+        const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
+        const current = async () => {
+          if (!signedIn) return null;
+          const profile = await env.STORE.get(env.STORE.idFromName("catalog")).fetch(
+            new Request("https://catalog.internal/try/player/profile", {
+              headers: { cookie: request.headers.get("cookie")! },
+            }),
+          );
+          if (!profile.ok) throw Error("Atlas profile unavailable");
+          const info = await profile.json<{ id: string | null }>();
+          return typeof info?.id === "string" && info.id ? info.id : null;
+        };
+        try {
+          const id = await current();
+          const result = await atlasSearchResponse(request, env, id ? { id, guest: false } : null);
+          if (!id || !result.ok) return result;
+          // A linked identity can change without the session cookie changing.
+          // Recheck at delivery, after the full upstream body has arrived.
+          const active = await current();
+          if (!active) return Response.json({ results: [], authenticated: false }, { status: 401, headers });
+          if (active !== id) return Response.json({ results: [], error: "account_changed" }, { status: 409, headers });
+          return result;
+        } catch {
+          return Response.json({ results: [], unavailable: true }, { status: 503, headers });
+        }
+      }
       if (
         url.pathname === roomPath ||
         url.pathname === keysPath ||
@@ -1173,6 +1249,17 @@ export default {
             );
           }
           headers.set("authorization", auth);
+        }
+        if (url.pathname === "/try/store/api" && request.method === "POST") {
+          const minute = Math.floor(Date.now() / 60000);
+          const key = new TextEncoder().encode(
+            minute + ":store:" + (request.headers.get("cf-connecting-ip") || "anonymous"),
+          );
+          const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", key));
+          headers.set(
+            "x-catalog-bucket",
+            Array.from(digest.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join(""),
+          );
         }
         if (url.pathname === savePath) {
           const command = request.headers.get("x-id-save");
@@ -1335,9 +1422,19 @@ export default {
             } else if (url.pathname === "/try/store/icon.svg") {
               headers.set("Content-Type", "image/svg+xml");
               headers.set("Cache-Control", "public, max-age=86400");
-            } else if (/^\/try\/(?:store|community|player|reach|live)\/.+\.(?:mjs|js|css)$/i.test(url.pathname)) {
+            } else if (
+              /^\/try\/(?:store|community|player|reach|live|system|platforms|warehouse-sim)\/.+\.(?:mjs|js|css)$/i.test(
+                url.pathname,
+              )
+            ) {
               // Unversioned entrypoints change with the HTML and Worker APIs.
               // Revalidate before use instead of serving stale UI across a release.
+              headers.set("Cache-Control", "no-cache");
+            } else if (
+              url.pathname === "/try/player/catalog.json" ||
+              /^\/try\/player\/apps\/[a-z0-9_-]+-web\.wasm$/.test(url.pathname)
+            ) {
+              // These mutable URLs change together during a release.
               headers.set("Cache-Control", "no-cache");
             } else if (/\.(?:mjs|js|css|wasm|json|png|svg|woff2)$/i.test(url.pathname)) {
               headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
@@ -1364,7 +1461,7 @@ export default {
         const cabinet =
           noOverride &&
           url.searchParams.get("cabinet") === "1" &&
-          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(
+          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal|warehouse-sim|system(?:\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?)?)\/(?:index\.html)?$/.test(
             url.pathname,
           );
         const isStorePath = (p: string) => /^\/try\/store(?:\/(?:index\.html)?)?$/.test(p);

@@ -7,6 +7,11 @@
 //! The first four accepted vectors are RFC 9581's own examples
 //! (sections 3.5.4 and 3.7); its third uncertainty example uses a
 //! float, which the profile refuses, so it is a rejection here.
+//!
+//! ABI drift audit (`2026-12-26T07:31:48Z`): Rust-only RFC 9581 CBOR time vector test
+//! suite with no C FFI exports or Roc host shims; verified free of drift against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

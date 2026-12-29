@@ -126,9 +126,10 @@ cold-store backup-d1                                       # export the D1 manif
 cold-store get-backup d1 d1-<...>-cold-store-manifest-export.sql ./restored.sql
 ```
 
-The `turso/` folder exists (created by `ensure-folders` like the
-others) but has **no filing command yet**: there is no Turso export
-source wired into the reaper, so nothing files there until one exists.
+The `turso/` folder (created by `ensure-folders`) is populated by
+`scripts/export-turso.sh` (invoked as step 3 of `scripts/nightly-backup.sh`),
+which exports each Turso database, rebuilds and integrity-checks it with
+`sqlite3`, and files the gzipped snapshot via `cold-store put-backup turso`.
 
 ### Retention (design section 5)
 
@@ -189,7 +190,9 @@ environment only):
   is a loud non-zero exit, never a fallback to a stale script. Env seams:
   `COLD_STORE_CLONE`, `COLD_STORE_RUN_DIR`, `GIT_BIN`.
 - `scripts/export-d1-gateway.sh` — exports the active `fleet-platform`
-  D1 Gateway database with `wrangler d1 export --remote`, rebuilds the
+  D1 Gateway database with a paginated `cf d1 query` dump
+  (`scripts/d1-cf-dump.py`; cf has no `d1 export` — #35124 cluster G),
+  rebuilds the
   SQLite dump, requires `PRAGMA integrity_check = ok` and at least one
   user table, gzips the snapshot, and files it under `db-backups/d1/`.
   The same-named Turso database is a stale pre-cutover copy. The current
@@ -307,10 +310,12 @@ The local SQLite manifest is the reaper's working copy; the hosted copy
 lives in the Cloudflare D1 database `cold-store-manifest`, where the
 rehydrator Worker reads it. `sync-manifest` pushes all five tables
 (objects, bundles, members, transfer_ledger, meta) with batched,
-idempotent upserts (`INSERT … ON CONFLICT(<pk>) DO UPDATE`, primary keys
-taken from `schema.sql`), so re-running is always safe and a failed run
-resumes by simply running again. `--dry-run` prints per-table row and
-statement counts and contacts nothing.
+idempotent upserts keyed by `schema.sql`. Conflicting rows are only
+updated when a non-key value differs, with null-safe comparisons.
+Rows absent locally are not removed from D1. Re-running is safe and a
+failed run resumes by simply running again. Counts of submitted rows
+and D1-reported changes are separate; changes are not a billing metric.
+`--dry-run` prints per-table row and statement counts and contacts nothing.
 
 The API token comes from the environment only — materialize it from
 Bitwarden, never store it:
@@ -358,8 +363,9 @@ and truncate-always download modes) run in threads:
 python3 -m unittest discover -s pkgs/cold-store-reaper/tests -v
 ```
 
-Requirements: Python 3.12, the `zstd` CLI, and `curl` (runtime only,
-for the S3 download fallback). Everything else is stdlib.
+Requirements: Python 3.12, the `zstd` CLI, `curl` (runtime only, for the
+S3 download fallback), and the `sqlite3` CLI (used by `scripts/export-turso.sh`
+and its tests via `SQLITE3_BIN`). Everything else is stdlib.
 
 CI runs these suites — plus the worker local proof (`npm test` in
 `worker/`) — on a nightly `schedule` (`17 7 * * *`, 07:17 UTC) and

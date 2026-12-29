@@ -1601,7 +1601,8 @@ Gallery := {}.{
     fn paddle_ball_interpolated_subscription_matches_manifest() {
         use crate::used_caps::derive_used_caps;
 
-        let app_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/paddle-ball");
+        let app_dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/paddle-ball");
         let entry = app_dir.join("program/main.roc");
         let scan = derive_used_caps(&StarterSources, &entry, None)
             .unwrap_or_else(|error| panic!("paddle-ball: scan failed: {error:?}"));

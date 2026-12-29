@@ -23,7 +23,8 @@ A /31 has two usable addresses and no broadcast, as RFC 3021 allows on point-to-
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/subnet-cidr/app.toml` (`id = "subnet-cidr"`, `name = "Subnet Calculator"`, `version = "0.1.0"`, `route = "/subnet-cidr"`)
+- **Manifest:** `pkgs/id/apps/subnet-cidr/app.toml` (`id = "subnet-cidr"`, `name = "Subnet Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`)
+- **Program & web interface:** `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/subnet-cidr"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/subnet-cidr-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (56 `expect` checks via `roc test pkgs/id/apps/subnet-cidr/core/main.roc`)
@@ -62,3 +63,15 @@ canonicalise, and snapshot decode validates reachable state (counts,
 streak, score ceiling/granularity, event value) while legacy v1 games
 and command strings still restore. `seed`/`runs`/`debt` snapshot fields
 are additive and omitted at their defaults.
+
+## Host ABI & Platform Contracts
+
+- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Platform bindings**:
+  - `program/main.roc` — binds `App.program` to the `roc-world` platform.
+  - `web/main.roc` — binds `App.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/subnet-cidr-web.wasm"`).
+  - `stdio/main.roc` — binds `App.stdio_program` to the `roc-stdio` platform.
+- **Manifest & capability parity (`app.toml` vs `core/App.roc`)**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
+  - `purity = "pure"`, `permissions = []`.
+  - `wants` (`core/App.roc:66-67`) returns `"{}"` unconditionally (`wants = |_model| "{}"`, wrapped via `Panel.keep_status`; verified by `expect wants(init(0)) == "{}"` at line 1489), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.

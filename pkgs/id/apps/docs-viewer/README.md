@@ -31,7 +31,7 @@ with zero WASM host imports and zero `0x1B` escape bytes on stdio.
 - `toc off` — hide the Table of Contents without changing the current page
 - `search <query>` / `clear_search` — search across all document sections
 - `load <markdown>` — load Markdown content (supports real newlines or `\n`)
-- `export_pdf` / `pdf` — generate deterministic PDF 1.4 via `id-pdf`
+- `export_pdf` / `pdf` — generate deterministic PDF 1.4 via `id-pdf`; use **Download PDF** in Launchpad to save it. The line-oriented terminal reports that it did not write a file.
 - `parse_pdf <raw>` — validate `%PDF-1.` + `xref` + `%%EOF`
 - `parse_epub <raw>` — validate `PK` zip magic + `application/epub+zip`
 - `status` / `quit` — inspect state or exit session
@@ -55,11 +55,11 @@ gains `challenge_*` fields; idle output is unchanged.
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "docs-viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, web adapter route `/docs-viewer`):
+Declared in `app.toml` (`id = "docs-viewer"`, `name = "Docs Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/docs-viewer`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/docs-viewer-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`, verified in `core/App.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:119`; 15 inline `expect` checks in `core/App.roc`)
 
 ## Checks
 
@@ -71,3 +71,25 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & `wants` protocol (`core/App.roc:118-119`)**: defines
+  `wants = |_model| "{}"` under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (no host subscriptions or capability requests), matching `purity = "pure"`
+  and `permissions = []` in `app.toml`.

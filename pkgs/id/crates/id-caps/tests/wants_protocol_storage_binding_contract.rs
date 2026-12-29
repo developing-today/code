@@ -116,13 +116,16 @@ fn complete_plane_binds_all_needs_and_reports_orphans() -> Result<(), Box<dyn st
     );
     let orphan_report = bind_storage_needs(&needs, &storage_plane_from_toml(&with_orphan)?);
     assert_eq!(orphan_report.shortfall_count(), 0);
-    assert_eq!(orphan_report.orphan_bindings, vec![String::from("extra_need")]);
+    assert_eq!(
+        orphan_report.orphan_bindings,
+        vec![String::from("extra_need")]
+    );
     Ok(())
 }
 
 #[test]
-fn required_vs_optional_shortfalls_and_fail_closed_checks()
--> Result<(), Box<dyn std::error::Error>> {
+fn required_vs_optional_shortfalls_and_fail_closed_checks() -> Result<(), Box<dyn std::error::Error>>
+{
     let needs = storage_needs_from_app_toml(SAMPLE_APP)?;
 
     // Empty plane reports NoBinding for all 4 needs and blocks launch.
@@ -162,17 +165,21 @@ fn required_vs_optional_shortfalls_and_fail_closed_checks()
     let stripped_report = bind_storage_needs(&needs, &storage_plane_from_toml(&stripped)?);
     assert_eq!(
         stripped_report.outcomes.get("sprites"),
-        Some(&BindingOutcome::Shortfall(vec![Shortfall::FeatureMissing {
-            store: String::from("hub_r2"),
-            feature: "range_read",
-        }]))
+        Some(&BindingOutcome::Shortfall(vec![
+            Shortfall::FeatureMissing {
+                store: String::from("hub_r2"),
+                feature: "range_read",
+            }
+        ]))
     );
     assert_eq!(
         stripped_report.outcomes.get("prefs"),
-        Some(&BindingOutcome::Shortfall(vec![Shortfall::FeatureMissing {
-            store: String::from("hub_pg"),
-            feature: "atomic_batch",
-        }]))
+        Some(&BindingOutcome::Shortfall(vec![
+            Shortfall::FeatureMissing {
+                store: String::from("hub_pg"),
+                feature: "atomic_batch",
+            }
+        ]))
     );
     assert_eq!(
         stripped_report.outcomes.get("render_buf"),
@@ -244,7 +251,10 @@ beta = "small"
     );
 
     // If alpha shortfalls on a feature, beta gets the full 1000 bytes.
-    let app_feature_fail = app.replace("max_bytes = 700\n\n[storage.needs.beta]", "max_bytes = 700\natomic_batch = true\n\n[storage.needs.beta]");
+    let app_feature_fail = app.replace(
+        "max_bytes = 700\n\n[storage.needs.beta]",
+        "max_bytes = 700\natomic_batch = true\n\n[storage.needs.beta]",
+    );
     let report2 = bind_storage_needs(
         &storage_needs_from_app_toml(&app_feature_fail)?,
         &parsed_plane,

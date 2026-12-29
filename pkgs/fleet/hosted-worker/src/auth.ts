@@ -45,14 +45,17 @@ import type {
   GitHubBodyEditor,
   GitHubCommentSurface,
   GitHubItemSource,
+  GitHubMcpSurface,
   GitHubProjectSurface,
   GitHubWriter,
 } from "./github.ts";
 import { looksLikeJwt, parseJwt, validateRpToken, type JwksFetcher } from "./jwt.ts";
 import type { KvBlobBucket } from "./kv-blobs.ts";
 import type { KvPrimary } from "./kv-door.ts";
+import type { McpAuditStore } from "./mcp-audit-store.ts";
 import type { KvTenancyAuthority } from "./membership.ts";
 import type { QueueDepProbe, QueueStore } from "./queue-store.ts";
+import type { RehostClient } from "./rehost-client.ts";
 import type { SecretsStore } from "./secrets-door.ts";
 import type { SessionRegistry } from "./sessions.ts";
 import type { MetadataStore, QueueRecordSource } from "./stamping.ts";
@@ -195,6 +198,12 @@ export interface AuthDeps {
   feedStore?: FeedStore;
   /** Fixed read-only Artificial Analysis registry projection from fleet-config D1. */
   ainventorySources?: AinventorySourcesStore;
+  /** Hosted MCP GitHub App surface (#32235: F23, F24, F25). */
+  githubMcp?: GitHubMcpSurface;
+  /** #32234 replica freshness reader client (F26). */
+  rehostClient?: RehostClient;
+  /** Durable D1 audit & idempotency store for typed fleet.* MCP tools (F27). */
+  mcpAuditStore?: McpAuditStore;
 }
 
 export async function sha256Hex(text: string): Promise<string> {
@@ -211,7 +220,11 @@ function bearerToken(req: Request): string {
   if (!match) {
     throw new FailClosed(401, "missing_token", "Authorization is not a Bearer token");
   }
-  return match[1].trim();
+  const token = match[1].trim();
+  if (!token || /[\s\x00-\x1f\x7f]/.test(token)) {
+    throw new FailClosed(401, "invalid_token", "Bearer token contains whitespace or control characters");
+  }
+  return token;
 }
 
 /** libsql/Turso data-plane tokens carry access claims (`a`: access
@@ -268,19 +281,28 @@ export async function authenticate(req: Request, deps: AuthDeps): Promise<Caller
       throw new FailClosed(403, "account_inactive", "tenancy account is not marked active");
     }
     if (claims.roles.includes("agent")) {
-      if (!claims.lane || !claims.sessionId) {
+      const lane = claims.lane?.trim();
+      const sessionId = claims.sessionId?.trim();
+      if (
+        !lane ||
+        !sessionId ||
+        lane !== claims.lane ||
+        sessionId !== claims.sessionId ||
+        /[\x00-\x1f\x7f]/.test(lane) ||
+        /[\x00-\x1f\x7f]/.test(sessionId)
+      ) {
         throw new FailClosed(
           401,
           "agent_claims_incomplete",
-          "an agent credential must name its lane and session (design §4.1)",
+          "an agent credential must name a non-empty lane and session without surrounding whitespace or control characters (design §4.1)",
         );
       }
       return {
         kind: "agent",
         bindingId: record.bindingId,
         roles: claims.roles,
-        lane: claims.lane,
-        sessionId: claims.sessionId,
+        lane,
+        sessionId,
       };
     }
     return { kind: "rp", bindingId: record.bindingId, roles: claims.roles };
@@ -306,7 +328,8 @@ export async function authenticate(req: Request, deps: AuthDeps): Promise<Caller
  * callers are not route-scoped in this slice (their roles gate later
  * slices' business logic, not the plumbing). */
 export function authorizeRoute(ctx: CallerContext, doorId: string): void {
-  if (ctx.kind === "service" && !(ctx.serviceRoutes ?? []).includes(doorId)) {
+  const normalizedDoor = doorId.trim();
+  if (ctx.kind === "service" && (!normalizedDoor || !(ctx.serviceRoutes ?? []).includes(normalizedDoor))) {
     throw new FailClosed(403, "service_token_route_scope", `service token is not scoped to the ${doorId} door`);
   }
 }

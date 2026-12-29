@@ -31,3 +31,13 @@ positive `held` total passes the turn or wins at 100 points.
 cd pkgs/id/packages/id-pig
 roc test tests/package.roc
 ```
+
+The [consumer suite](tests/package.roc) exposes 2 test modules (`Consumer` and `TextConsumer`).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

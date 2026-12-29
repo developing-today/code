@@ -92,6 +92,31 @@ impl Envelope {
         })
     }
 
+    /// A document body carries one application message preceded only
+    /// by optional merge updates from the same authenticated sender.
+    /// Enrollment, removal and welcome use the membership channel.
+    #[must_use]
+    pub fn application_bundle(messages: &[Self], sender: &[u8; 32]) -> bool {
+        use p2panda_encryption::data_scheme::ControlMessage::Update;
+        let Some((last, updates)) = messages.split_last() else {
+            return false;
+        };
+        messages.iter().all(|m| {
+            m.sender.as_bytes() == sender
+                && m.previous.len() <= MAX_PARENTS
+                && m.scheme == super::SCHEME_V1
+        }) && matches!(last.content, Content::Application { .. })
+            && updates.iter().all(|m| {
+                matches!(
+                    m.content,
+                    Content::Control {
+                        control: Update,
+                        ..
+                    }
+                )
+            })
+    }
+
     /// The scheme version in the header.
     pub const fn scheme(&self) -> u32 {
         self.scheme
@@ -562,6 +587,32 @@ mod tests {
         assert!(
             content_err.to_string().contains("unknown field"),
             "{content_err}"
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn envelope_content_and_orderer_state_reject_unknown_fields() {
+        let env_err = serde_json::from_str::<Envelope>(r#"{"injected":true}"#).unwrap_err();
+        assert!(env_err.to_string().contains("unknown field"), "{env_err}");
+
+        let ctrl_err =
+            serde_json::from_str::<Content>(r#"{"Control":{"injected":true}}"#).unwrap_err();
+        assert!(ctrl_err.to_string().contains("unknown field"), "{ctrl_err}");
+
+        let app_err =
+            serde_json::from_str::<Content>(r#"{"Application":{"injected":true}}"#).unwrap_err();
+        assert!(app_err.to_string().contains("unknown field"), "{app_err}");
+
+        let state_err = serde_json::from_str::<OrdererState>(r#"{"injected":true}"#).unwrap_err();
+        assert!(
+            state_err.to_string().contains("unknown field"),
+            "{state_err}"
         );
     }
 }

@@ -24,8 +24,8 @@ python3 infra/basement-cluster/network-policy/check.py infra/basement-cluster/ne
 
 ## CI & Schedule Status
 
-- `.github/workflows/workflow-lint.yml` runs both commands above (`#24038`).
-- Per `.github/ci-policy.md` (`#6188`), `.github/workflows/workflow-lint.yml`
+- [`.github/workflows/workflow-lint.yml`](../../../.github/workflows/workflow-lint.yml) runs both commands above (`#24038`).
+- Per [`.github/ci-policy.md`](../../../.github/ci-policy.md) (`#6188`), `.github/workflows/workflow-lint.yml`
   is `workflow_dispatch`-only (no `schedule`, `push`, or `pull_request`
-  trigger) and is therefore not listed in `doc/fleet-schedule-registry.md`
+  trigger) and is therefore not listed in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md)
   Surface 4.

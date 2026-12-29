@@ -73,7 +73,7 @@ A service that answers `/health` with `embedder_state` not yet ready will still 
 
 ## The Worker in production
 
-The Worker is the package in `pkgs/atlas-search/worker/`: name `atlas-search`, deployed to the fleet Cloudflare account's workers.dev subdomain, reached at `https://atlas-search.developing-today.workers.dev`. Its deploy source of truth is **`cloudflare.config.ts`**; `wrangler.toml` drives local development, tests, and D1 migrations, and the two files must be kept in step (including the provisioned D1 id below).
+The Worker is the package in `pkgs/atlas-search/worker/`: name `atlas-search`, deployed to the fleet Cloudflare account's workers.dev subdomain, reached at `https://atlas-search.developing-today.workers.dev`. Its deploy source of truth is **`cloudflare.config.ts`**; `wrangler.toml` drives local development, tests, and D1 migrations, and the two files should be kept in step (including the provisioned D1 id below — note that `WATERMARK` and the `[triggers]` cron below are currently declared in `wrangler.toml` only and not yet mirrored in `cloudflare.config.ts`).
 
 ### Routes and the gate
 
@@ -88,10 +88,11 @@ Every route except `/health` and `/version` is gated. REST routes use the shared
 | `QUERY_CACHE`         | Durable Object   | Class `QueryCache` in this Worker, SQLite-backed (`new_sqlite_classes`, migration tag `v1`) — the per-query cache; see [The service and the Worker](../concepts/service-and-worker.md)                                         |
 | `HOT_CACHE`           | D1 database      | Database `atlas-hot-cache`, id `38a3e95d-163b-49f9-abf4-eeea4cf77cbb`; its migrations also hold the Atlas Worker version registry                                                                                              |
 | `SERVICE_BASE`        | Plain variable   | `https://atlas-search.security.cab` — the tunnel hostname of the laptop service. Every service call is `fetch` against this base                                                                                               |
-| `WATERMARK`           | Durable Object   | Class `WatermarkCoordinator` in `wrangler.toml` (`new_sqlite_classes`, migration tag `v2`, #18630) — tracks the highest service `corpus_watermark`                                                                             |
+| `WATERMARK`           | Durable Object   | Class `WatermarkCoordinator` in `wrangler.toml` (`new_sqlite_classes`, migration tag `v2`, #18630; not yet declared in `cloudflare.config.ts`) — tracks the highest service `corpus_watermark`                                 |
 | `HOT_CACHE_ENABLED`   | Plain variable   | `"false"` as committed. Only the literal string `"true"` enables the D1 store — and today that still changes nothing, because the store is not wired into the request path (#13105); see [Troubleshooting](troubleshooting.md) |
 | `VERSION`             | Plain variable   | `"unknown"` in `wrangler.toml`; stamped with `GITHUB_SHA` by `cloudflare.config.ts` and reported by `GET /version` (#15793)                                                                                                    |
 | `CF_VERSION_METADATA` | Version metadata | `[version_metadata]` binding in `wrangler.toml` and `cloudflare.config.ts` (#18610); adds Cloudflare version id and tag to `GET /version`                                                                                      |
+| `[triggers]` cron     | Cron trigger     | `17 */6 * * *` in `wrangler.toml` only (every 6 hours at minute 17 UTC, #9140 slice 7; not yet in `cloudflare.config.ts`) — runs `scheduled` -> `runScheduledCycle` (no-op while `RETAINED` is unbound)                        |
 
 Secrets are uploaded with each new version by the Atlas programme workflow; values are never in either config file:
 

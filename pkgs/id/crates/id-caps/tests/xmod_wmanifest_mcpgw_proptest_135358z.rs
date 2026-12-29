@@ -282,7 +282,9 @@ fn fold_reported_ceiling_and_config_non_removability_and_rpc_errors() {
             "arguments": { "target": "worlds/pinned" }
         }
     });
-    let detach_resp = gw.handle_line(&detach_req.to_string()).expect("detach response");
+    let detach_resp = gw
+        .handle_line(&detach_req.to_string())
+        .expect("detach response");
     assert_eq!(detach_resp["result"]["isError"].as_bool(), Some(true));
 
     // Malformed JSON -> -32700; unknown method -> -32601.

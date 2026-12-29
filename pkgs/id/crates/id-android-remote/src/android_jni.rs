@@ -31,9 +31,11 @@ use id_worlds::world_session::{AndroidGestures, TouchInput};
 use crate::blobs::{BlobReceipt, blob_put_frame};
 use crate::chat::{ChatLine, ChatLog, chat_frame};
 use crate::documents::{DocumentText, DocumentsPage, document_text, documents_page};
+use crate::file_read::{CLIENT_FILE_READ, FileReadAsk, FileReadProvider, FileReadStep};
 use crate::form::{ActiveForm, FormTracker, form_result_frame};
-use crate::provider::{NotifyProvider, needs_resync, offer_frame};
+use crate::provider::{NotifyProvider, needs_resync, offer_providers_frame};
 use crate::records::{RecordsPage, records_page};
+use crate::share::{ShareKind, SharedCapability, share_frame};
 use crate::styled::{StyledRun, styled_rows};
 use crate::text_input::{RemoteKey, grid_for_surface, key_frame, resize_frame, text_frame};
 use crate::{
@@ -45,6 +47,28 @@ use crate::{
 static NEXT_SESSION_ID: AtomicI64 = AtomicI64::new(1);
 static SESSIONS: LazyLock<Mutex<HashMap<jlong, Arc<SessionControl>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Host directory reads the app started (`nativeDirectory`, #32081), by
+/// id, until the app takes the result.
+static DIRECTORIES: LazyLock<Mutex<HashMap<jlong, DirectoryRead>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Most directory reads kept at once; a new read past it is refused.
+const MAX_DIRECTORY_READS: usize = 8;
+
+/// Where one host directory read stands, as `nativeDirectoryResult`
+/// reports it.
+#[derive(Clone, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum DirectoryRead {
+    Reading,
+    Done {
+        directory: crate::directory::HostDirectory,
+    },
+    Error {
+        error: String,
+    },
+}
 
 #[derive(Clone, Debug, Serialize)]
 struct SessionSnapshot {
@@ -78,6 +102,14 @@ struct SessionSnapshot {
     /// The last blob the world stored for the app (#32029), or `None`
     /// before the first receipt.
     blob: Option<BlobReceipt>,
+    /// The last capability the world minted for a share (#32141), for the
+    /// app's share sheet; `None` before the first. A secret, kept in memory
+    /// only.
+    shared: Option<SharedCapability>,
+    /// The world's open `client.file.read` (#32203): the names the app
+    /// looks up in the picked folder, answered with `nativeFileReply`.
+    /// `None` when no read is open.
+    file_read: Option<FileReadAsk>,
 }
 
 struct SessionControl {
@@ -106,6 +138,11 @@ struct SessionControl {
     /// A change to whether the world may nudge the phone with
     /// `client.notify` hints (`nativeSetNotify`, #31492).
     notify_request: Mutex<Option<bool>>,
+    /// A change to whether the world may read files from the folder the
+    /// user picked (`nativeSetFileRead`, #32203).
+    file_read_request: Mutex<Option<bool>>,
+    /// The app's answers to open reads, by nonce (`nativeFileReply`).
+    file_replies: Mutex<VecDeque<(String, Result<Vec<u8>, String>)>>,
 }
 
 impl SessionControl {
@@ -197,6 +234,8 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             documents: None,
             document: None,
             blob: None,
+            shared: None,
+            file_read: None,
         }),
         cancel,
         touches: Mutex::new(AndroidInputQueue::default()),
@@ -206,6 +245,8 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
         documents_request: Mutex::new(None),
         document_request: Mutex::new(None),
         notify_request: Mutex::new(None),
+        file_read_request: Mutex::new(None),
+        file_replies: Mutex::new(VecDeque::new()),
     });
     let Ok(mut sessions) = SESSIONS.lock() else {
         return 0;
@@ -368,6 +409,9 @@ struct KeptState {
     /// The user's `client.notify` grant and its rate bound (#31492). It
     /// is the user's choice, so it outlives every rejoin, fresh or not.
     provider: NotifyProvider,
+    /// The user's `client.file.read` grant for the folder they picked
+    /// (#32203), kept across a rejoin like the notify grant.
+    file_read: FileReadProvider,
 }
 
 async fn drive_session(
@@ -390,11 +434,23 @@ async fn drive_session(
         forms,
         chat,
         provider,
+        file_read,
     } = kept;
+    // A read open on a dropped stream died with it: the new session's
+    // host never asked for it (#32203).
+    let _ = file_read.cancel_open();
+    if let Ok(mut snapshot) = control.snapshot.lock() {
+        snapshot.file_read = None;
+    }
     // #31492: an offer belongs to one session, so every join that the
-    // user allows hints on offers again.
-    if provider.allowed() {
-        session.send_provider_frame(&offer_frame(true)?).await?;
+    // user allows hints or file reads on offers again.
+    if provider.allowed() || file_read.allowed() {
+        session
+            .send_provider_frame(&offer_providers_frame(
+                provider.allowed(),
+                file_read.allowed(),
+            )?)
+            .await?;
     }
     // The prefix of the records page last asked for (#30665).
     let mut records_prefix: Option<String> = None;
@@ -467,7 +523,9 @@ async fn drive_session(
                     && allowed != provider.allowed()
                 {
                     provider.set_allowed(allowed);
-                    session.send_provider_frame(&offer_frame(allowed)?).await?;
+                    session
+                        .send_provider_frame(&offer_providers_frame(allowed, file_read.allowed())?)
+                        .await?;
                     if let Ok(mut snapshot) = control.snapshot.lock() {
                         snapshot.notice = Some(if allowed {
                             "this world may nudge you while the app is open"
@@ -475,6 +533,59 @@ async fn drive_session(
                             "this world can no longer nudge you"
                         }
                         .to_owned());
+                    }
+                }
+                let reads = control
+                    .file_read_request
+                    .lock()
+                    .ok()
+                    .and_then(|mut request| request.take());
+                if let Some(allowed) = reads
+                    && allowed != file_read.allowed()
+                {
+                    if !allowed && let Some(reply) = file_read.cancel_open() {
+                        session.send_provider_frame(&reply).await?;
+                    }
+                    file_read.set_allowed(allowed);
+                    session
+                        .send_provider_frame(&offer_providers_frame(provider.allowed(), allowed)?)
+                        .await?;
+                    if let Ok(mut snapshot) = control.snapshot.lock() {
+                        if !allowed {
+                            snapshot.file_read = None;
+                        }
+                        snapshot.notice = Some(if allowed {
+                            "this world may read files from the folder you picked"
+                        } else {
+                            "this world can no longer read your files"
+                        }
+                        .to_owned());
+                    }
+                }
+                let answered: Vec<(String, Result<Vec<u8>, String>)> = control
+                    .file_replies
+                    .lock()
+                    .map(|mut replies| replies.drain(..).collect())
+                    .unwrap_or_default();
+                for (nonce, outcome) in answered {
+                    let ok = outcome.is_ok();
+                    if let Some(reply) = file_read.complete(&nonce, outcome, control.now_ms()) {
+                        session.send_provider_frame(&reply).await?;
+                        if let Ok(mut snapshot) = control.snapshot.lock() {
+                            snapshot.file_read = None;
+                            snapshot.notice = Some(if ok && reply["ok"] == true {
+                                "the world read a file from your folder".to_owned()
+                            } else {
+                                format!("file not read: {}", reply["error"].as_str().unwrap_or("refused"))
+                            });
+                        }
+                    }
+                }
+                if let Some(reply) = file_read.expire(control.now_ms()) {
+                    session.send_provider_frame(&reply).await?;
+                    if let Ok(mut snapshot) = control.snapshot.lock() {
+                        snapshot.file_read = None;
+                        snapshot.notice = Some("file not read in time".to_owned());
                     }
                 }
                 let listing = control
@@ -531,6 +642,12 @@ async fn drive_session(
                         snapshot.form = form;
                     }
                 }
+                RemoteSessionUpdate::Shared(shared) => {
+                    if let Ok(mut snapshot) = control.snapshot.lock() {
+                        snapshot.notice = Some(format!("a capability for {} is ready to share", shared.display_name));
+                        snapshot.shared = Some(shared);
+                    }
+                }
                 RemoteSessionUpdate::BlobStored(receipt) => {
                     if let Ok(mut snapshot) = control.snapshot.lock() {
                         snapshot.notice = Some(format!("file put into the world ({} bytes)", receipt.size));
@@ -570,6 +687,19 @@ async fn drive_session(
                         }
                     }
                 }
+                RemoteSessionUpdate::ProviderRequest(frame)
+                    if frame["provider"] == CLIENT_FILE_READ =>
+                {
+                    match file_read.request(&frame, control.now_ms()) {
+                        FileReadStep::Reply(reply) => session.send_provider_frame(&reply).await?,
+                        FileReadStep::Read(ask) => {
+                            if let Ok(mut snapshot) = control.snapshot.lock() {
+                                snapshot.notice = Some(format!("the world asked to read {}", ask.path()));
+                                snapshot.file_read = Some(ask);
+                            }
+                        }
+                    }
+                }
                 RemoteSessionUpdate::ProviderRequest(frame) => {
                     let (reply, hint) = provider.answer(&frame, control.now_ms());
                     session.send_provider_frame(&reply).await?;
@@ -605,6 +735,7 @@ async fn drive_session(
                             "documents" => format!("documents not listed: {}", refusal.reason),
                             "document" => format!("document not opened: {}", refusal.reason),
                             "blob_put" => format!("file not put: {}", refusal.reason),
+                            "share" => format!("not shared: {}", refusal.reason),
                             _ => refusal.to_string(),
                         });
                     }
@@ -673,6 +804,8 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
                 documents: None,
                 document: None,
                 blob: None,
+                shared: None,
+                file_read: None,
             });
         let json = serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             "{\"status\":\"error\",\"view\":null,\"error\":\"snapshot serialization failed\"}"
@@ -841,6 +974,135 @@ fn queue_outgoing(id: jlong, frame: anyhow::Result<Value>) -> jboolean {
     }
     outgoing.push_back(frame);
     1
+}
+
+/// Read the public world directory of the host at `address` (#32081):
+/// world names, whether each is open and how many are present. It needs
+/// no capability and opens no world. Returns the read's id for
+/// `nativeDirectoryResult`, or 0 when it could not start.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeDirectory<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    address: JString<'local>,
+) -> jlong {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(address) = java_string(&mut env, &address) else {
+            return 0;
+        };
+        let id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
+        if id <= 0 {
+            return 0;
+        }
+        let Ok(mut reads) = DIRECTORIES.lock() else {
+            return 0;
+        };
+        if reads.len() >= MAX_DIRECTORY_READS {
+            return 0;
+        }
+        reads.insert(id, DirectoryRead::Reading);
+        drop(reads);
+        let spawned = thread::Builder::new()
+            .name("id-android-remote-directory".to_owned())
+            .spawn(move || {
+                let outcome = catch_unwind(AssertUnwindSafe(|| {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()?;
+                    runtime.block_on(async move {
+                        let endpoint = bind_public_client_endpoint().await?;
+                        let addr = parse_endpoint_addr(&address)?;
+                        let read = crate::directory::read_host_directory(&endpoint, addr).await;
+                        endpoint.close().await;
+                        read
+                    })
+                }));
+                let result = match outcome {
+                    Ok(Ok(directory)) => DirectoryRead::Done { directory },
+                    Ok(Err(error)) => DirectoryRead::Error {
+                        error: format!("{error:#}"),
+                    },
+                    Err(_) => DirectoryRead::Error {
+                        error: "the directory read stopped unexpectedly".to_owned(),
+                    },
+                };
+                if let Ok(mut reads) = DIRECTORIES.lock() {
+                    reads.insert(id, result);
+                }
+            });
+        if spawned.is_err() {
+            if let Ok(mut reads) = DIRECTORIES.lock() {
+                reads.remove(&id);
+            }
+            return 0;
+        }
+        id
+    }))
+    .unwrap_or(0)
+}
+
+/// Where the directory read `id` stands, as JSON: `{"status":"reading"}`,
+/// `{"status":"done","directory":{…}}` or `{"status":"error","error":…}`.
+/// A finished read is handed over once and then forgotten.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeDirectoryResult<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+) -> jstring {
+    catch_unwind(AssertUnwindSafe(|| {
+        let read = DIRECTORIES
+            .lock()
+            .ok()
+            .and_then(|mut reads| match reads.get(&id) {
+                Some(DirectoryRead::Reading) => Some(DirectoryRead::Reading),
+                Some(_) => reads.remove(&id),
+                None => None,
+            });
+        let read = read.unwrap_or(DirectoryRead::Error {
+            error: "no such directory read".to_owned(),
+        });
+        let json = serde_json::to_string(&read).unwrap_or_else(|_| {
+            "{\"status\":\"error\",\"error\":\"directory serialization failed\"}".to_owned()
+        });
+        env.new_string(json)
+            .map(|value| value.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Share the joined world with a friend (#32141): mint a narrower
+/// capability from the session's own, of kind `kind` (0 watch, 1 play,
+/// 2 play and chat), named `name`, lasting `hours`. The new capability
+/// lands in the snapshot's `shared`; a refusal, local or the host's, in its
+/// `notice`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeShare<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    kind: jint,
+    name: JString<'local>,
+    hours: jint,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(name) = java_string(&mut env, &name) else {
+            return 0;
+        };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+            .unwrap_or(0);
+        let frame = ShareKind::from_code(kind)
+            .ok_or_else(|| anyhow::anyhow!("unknown share kind {kind}"))
+            .and_then(|kind| {
+                let hours = u64::try_from(hours).unwrap_or(0);
+                share_frame(kind, &name, hours, now_ms)
+            });
+        queue_outgoing(id, frame)
+    }))
+    .unwrap_or(0)
 }
 
 /// Put a small file the user picked into the joined world's blob store
@@ -1108,6 +1370,69 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSetNotify<
             return 0;
         };
         *request = Some(allowed != 0);
+        1
+    }))
+    .unwrap_or(0)
+}
+
+/// Let the joined world read files from the folder the user picked, or
+/// stop it (#32203). The app picks the folder first, with a line saying
+/// that what the world reads becomes part of its history; the worker then
+/// offers or withdraws `client.file.read`, and a read open when reads stop
+/// is refused as revoked.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSetFileRead<'local>(
+    _env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    allowed: jboolean,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(control) = session_control(id) else {
+            return 0;
+        };
+        let Ok(mut request) = control.file_read_request.lock() else {
+            return 0;
+        };
+        *request = Some(allowed != 0);
+        1
+    }))
+    .unwrap_or(0)
+}
+
+/// Answer the world's open read (#32203): the file's bytes, or, when
+/// `bytes` is null, the refusal code the app met in the picked folder
+/// (`file_read_not_found`, `file_read_not_a_file`, `file_read_io`,
+/// `result_too_large`). The worker checks the nonce, the size and the
+/// deadline before anything is sent.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeFileReply<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    nonce: JString<'local>,
+    bytes: JByteArray<'local>,
+    refusal: JString<'local>,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(control) = session_control(id) else {
+            return 0;
+        };
+        let Some(nonce) = java_string(&mut env, &nonce) else {
+            return 0;
+        };
+        let outcome = if bytes.is_null() {
+            Err(java_string(&mut env, &refusal).unwrap_or_default())
+        } else {
+            match env.convert_byte_array(&bytes) {
+                Ok(bytes) => Ok(bytes),
+                Err(_) => Err(crate::file_read::REFUSAL_IO.to_owned()),
+            }
+        };
+        let Ok(mut replies) = control.file_replies.lock() else {
+            return 0;
+        };
+        replies.push_back((nonce, outcome));
         1
     }))
     .unwrap_or(0)

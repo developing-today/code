@@ -1,6 +1,6 @@
 # Sheets (Excel-but-Python)
 
-Multi-platform reactive spreadsheet with a pure Roc core (`core/App.roc`) targeting all 8 platforms declared in `app.toml`: `roc-world`, `roc-web-wasm` (`web/sheets-web.wasm`), `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`). In `app.toml`, `[platforms]` currently declares `purity = "impure"` and `permissions = ["exec.python"]` (reflecting the optional host Python helper `core/eval_py.py`, though `core/App.roc` currently emits `wants = |_model| "{}"`).
+Multi-platform reactive spreadsheet with a pure Roc core (`core/App.roc`) targeting all 8 platforms declared in `app.toml`: `roc-world`, `roc-web-wasm` (`web/sheets-web.wasm`), `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`). In `app.toml`, `[platforms]` currently declares `purity = "impure"` and `permissions = ["exec.python"]` (reflecting the optional host Python helper `core/eval_py.py`, though `core/App.roc:146` currently emits `wants = |_model| "{}"`).
 
 ## Features
 
@@ -34,19 +34,30 @@ One command language on every surface: the declared `Buttons:` row, the host tex
 
 ## Build & Test
 
-```bash
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-python3 core/eval_py.py --self-test
+From the repository root using the pinned `pkgs/id` Nix development shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/sheets/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/sheets/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/sheets/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/sheets/stdio/build.sh
+python3 pkgs/id/apps/sheets/core/eval_py.py --self-test
 ```
 
 Remove one literal or formula with `UNSET A1` or `{"cmd":"UNSET","cell":"A1"}` (a missing cell answers `UNSET_OK A1 (already empty)`). Dependent formulas recalculate using the normal sparse-cell rules. `CLEAR` still empties the whole sheet outside a challenge and reports `CLEARED cells=<N>`.
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/sheets/app.toml` (`id = "sheets"`, `version = "0.2.0"`, `route = "/sheets"`)
+- **Manifest:** `pkgs/id/apps/sheets/app.toml` (`id = "sheets"`, `name = "Sheets"`, `version = "0.2.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/sheets"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/sheets-web.wasm"`)
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["exec.python"]` (note: `core/App.roc` currently returns `wants = |_model| "{}"` and evaluates formulas in pure Roc alongside the optional host Python helper `core/eval_py.py`)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["exec.python"]` (note: `core/App.roc:146` currently returns `wants = |_model| "{}"` and evaluates formulas in pure Roc alongside the optional host Python helper `core/eval_py.py`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `core/eval_py.py`, and `core/App.roc` (16 `expect` checks via `roc test pkgs/id/apps/sheets/core/main.roc`)
+
+## Host ABI & Platform Contract
+
+This app binds to the three canonical Roc host platforms via thin entrypoints:
+
+- **Native world host (`program/main.roc` -> `App.program`):** targets [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and conforms to [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`roc-world`, plus adapter-backed `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`).
+- **Browser WASM host (`web/main.roc` -> `App.program`):** targets [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and conforms to [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), emitting `web/sheets-web.wasm` for route `/sheets` (`[interfaces.web] mode = "adapter"`).
+- **Stdio host (`stdio/main.roc` -> `App.stdio_program`):** targets [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the line-oriented Zig host protocol in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (documented in [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & `wants` (`core/App.roc:146`):** `wants = |_model| "{}"` emits no runtime capability requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), whereas `app.toml` declares `purity = "impure"`, `permissions = ["exec.python"]` (code-level discrepancy for the optional host Python helper `core/eval_py.py`), `default_surface = "semantic"`, and `line_mode = true`.

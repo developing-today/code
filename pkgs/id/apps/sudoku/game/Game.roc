@@ -123,10 +123,37 @@ level_for_seed = |seed| 1 + seed % 3
 
 deal : U64, U64 -> Model
 deal = |seed, level| {
+    ## The default board also starts each offline preview and reload.
+    ## Cache only its visible clues. The generator below remains the
+    ## reference for this board and handles every other seed and level.
+    if seed == 0 and level == 1 {
+        solution = solved_grid(seed)
+        givens = parse_grid([
+            ".2538..74",
+            ".7.5...9.",
+            "..314..26",
+            "1..9..7.3",
+            "5..7.426.",
+            "3.7..69.5",
+            ".5.49...7",
+            "93.67.85.",
+            "7......3.",
+        ])
+        fresh(seed, level, solution, givens)
+    } else {
+        generate_deal(seed, level)
+    }
+}
+
+generate_deal : U64, U64 -> Model
+generate_deal = |seed, level| {
     solution = solved_grid(seed)
     order = shuffle(RocList.range(0, 81), Rng.step(U64.bitwise_xor(seed, 6364136223846793005)))
     fresh(seed, level, solution, carve(solution, order.items, clue_target(level)))
 }
+
+expect deal(0, 1) == generate_deal(0, 1)
+expect restore(snapshot(init(0))) == init(0)
 
 ## The start of a game from its clues. Reset and restore rebuild from the
 ## clues, so they never repeat the carving search.
@@ -896,7 +923,7 @@ restore = |text| match RocJson.decode(text) {
             abandoned = !m.won and RocJson.get_bool_or(doc, "abandoned", Bool.False)
             lost = !m.won and (abandoned or mistakes >= mistake_limit)
             saved_notice = RocJson.get_string_or(doc, "notice", "")
-            notice = if saved_notice == "" or List.len(Str.to_utf8(saved_notice)) > 400 { m.notice } else { saved_notice }
+            notice = if saved_notice == "" or List.len(Str.to_utf8(saved_notice)) > 1024 { m.notice } else { saved_notice }
             consistent = clues_fit and replayed.ok and RocJson.get_strings_or(doc, "cells", []) == grid_rows(m.cells) and RocJson.has_number_u64(doc, "mistakes")
             if consistent {
                 { ..m, mistakes, hints_total, undos_total, abandoned, lost, notice }

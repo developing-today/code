@@ -20,6 +20,8 @@ embedder touches most: [The queue client](queue-client.md),
 [Placement and surfaces as data](placement.md), and
 [Registry, config and capabilities](registry-and-config.md).
 
+One additional crate directory, `crates/fleet-ca-ssh` ("Native SSH key material for Fleet CA", `rust-version = "1.85"`), sits under `pkgs/fleet/crates/` with its own standalone `[workspace]` table and is not a member of the root 20-crate workspace.
+
 ## The 20 crates
 
 ### `fleet`
@@ -370,10 +372,9 @@ riding on the library crates named in their rows.
 
 The smallest useful embedding is the dependency-free registry: any
 crate, tool or test can ask what the fleet's surface _is_ without
-linking a single domain. This example is illustrative — it follows the
-researched API (`fleet_registry::DOMAINS`, `fleet_registry::domain`)
-but the exact return type of the lookup helper was not verified against
-the source signature in this pass.
+linking a single domain. This example uses the live `fleet_registry::DOMAINS` slice and
+`fleet_registry::domain(name: &str) -> Option<&'static Domain>` lookup
+helper defined in `crates/fleet-registry/src/lib.rs`.
 
 ```toml
 # Cargo.toml

@@ -1,4 +1,5 @@
 import lib.RocNum
+import lib.RocJson
 import kit.Commands
 import kit.Panel
 import lib.RocList
@@ -41,7 +42,7 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${buttons(model)}"
+layout = |model, _w, _h| Panel.render(panel(model), semantic_actions(model))
 
 stdio_view : Model -> Str
 stdio_view = |model| "${Panel.text(panel(model))}\n${buttons(model)}"
@@ -53,26 +54,36 @@ stdio_view = |model| "${Panel.text(panel(model))}\n${buttons(model)}"
 ## is spent, the round is banked, or the challenge is over. The hint
 ## names the strongest notation, but it is capped and paid for in
 ## debt (see hint_command), so reading the table stays the game.
-buttons : Model -> Str
-buttons = |model| {
-    hint = if model.round > 0 and !model.done and !model.finished and model.hints < max_hints { " [hint]" } else { "" }
-    if model.finished {
-        "Buttons: [again] [lab] [help]"
-    } else if model.round > 0 and model.done {
-        "Buttons: [next] [again] [lab] [help]"
-    } else if model.round > 0 and !model.picked {
-        "Buttons: [${pool_text(model.round)}]${hint} [again] [lab] [help]"
-    } else if model.round > 0 and model.label == pool_text(model.round) {
-        "Buttons: [roll]${hint} [again] [lab] [help]"
-    } else if model.round > 0 {
-        "Buttons: [roll] [${pool_text(model.round)}]${hint} [again] [lab] [help]"
-    } else if model.picked and canonical_dice(model.dice) == "4d6kh3" {
-        "Buttons: [challenge] [roll] [help]"
-    } else if model.picked {
-        "Buttons: [challenge] [roll] [example] [help]"
+action_tokens : Model -> List(Str)
+action_tokens = |m| {
+    hint = if m.round > 0 and !m.done and !m.finished and m.hints < max_hints { ["hint"] } else { [] }
+    tail = List.concat(hint, ["again", "lab", "help"])
+    if m.finished {
+        ["again", "lab", "help"]
+    } else if m.round > 0 and m.done {
+        ["next", "again", "lab", "help"]
+    } else if m.round > 0 and !m.picked {
+        List.prepend(tail, pool_text(m.round))
+    } else if m.round > 0 and m.label == pool_text(m.round) {
+        List.prepend(tail, "roll")
+    } else if m.round > 0 {
+        List.concat(["roll", pool_text(m.round)], tail)
+    } else if m.picked and canonical_dice(m.dice) == "4d6kh3" {
+        ["challenge", "roll", "help"]
+    } else if m.picked {
+        ["challenge", "roll", "example", "help"]
     } else {
-        "Buttons: [challenge] [example] [help]"
+        ["challenge", "example", "help"]
     }
+}
+
+semantic_actions : Model -> List(Panel.Action)
+semantic_actions = |m| List.map(action_tokens(m), |command| { id: command, action: command, label: command })
+
+buttons : Model -> Str
+buttons = |m| {
+    labels = List.map(action_tokens(m), |label| "[${label}]")
+    "Buttons: ${Str.join_with(labels, " ")}"
 }
 
 records : Model -> Str
@@ -368,9 +379,6 @@ max_debt = 150
 win_at : U64 -> U64
 win_at = |tier| win_score - 25 + 25 * tier
 
-net_of : U64, U64 -> U64
-net_of = |gross, debt| if gross >= debt { gross - debt } else { 0 }
-
 capped_debt : U64, U64 -> U64
 capped_debt = |debt, extra| if debt + extra > max_debt { max_debt } else { debt + extra }
 
@@ -450,7 +458,10 @@ start_challenge = |model| {
     if model.round > 0 {
         Commands.fail(model, "A challenge is already running. Enter again to restart it or lab to leave.")
     } else {
-        fresh_challenge(model, ["seed ${model.seed.to_str()}", "challenge"], round_intro(model, 1))
+        ## Re-entering from the lab keeps the previous runs, debt and
+        ## tier. Replay needs those same commands to rebuild the next RNG.
+        history = if List.is_empty(model.history) { ["seed ${model.seed.to_str()}"] } else { model.history }
+        fresh_challenge(model, List.append(history, "challenge"), round_intro(model, 1))
     }
 }
 
@@ -461,7 +472,7 @@ start_challenge = |model| {
 settled : Model -> Model
 settled = |model| {
     if model.finished {
-        won_run = net_of(model.score, model.debt) >= win_at(model.tier)
+        won_run = RocNum.sub_floor(model.score, model.debt) >= win_at(model.tier)
         tier = if won_run {
             if model.tier >= max_tier { max_tier } else { model.tier + 1 }
         } else if model.tier == 0 {
@@ -625,8 +636,8 @@ challenge_roll = |model| {
         ## cannot reach the winning mark, the challenge ends at once
         ## instead of dragging through rounds that cannot matter.
         mark = win_at(model.tier)
-        net = net_of(score, model.debt)
-        reachable = net_of(score + 150 * (total_rounds - model.round), model.debt)
+        net = RocNum.sub_floor(score, model.debt)
+        reachable = RocNum.sub_floor(score + 150 * (total_rounds - model.round), model.debt)
         finished = round_done and (model.round == total_rounds or reachable < mark)
         left = attempts_per_round - attempts
         debt_note = if model.debt > 0 { " (gross ${score.to_str()} - debt ${model.debt.to_str()})" } else { "" }
@@ -869,7 +880,7 @@ challenge_lines : Model -> List(Str)
 challenge_lines = |model| {
     if model.finished {
         mark = win_at(model.tier)
-        net = net_of(model.score, model.debt)
+        net = RocNum.sub_floor(model.score, model.debt)
         verdict = if net >= mark { "you win!" } else { "not enough." }
         [
             "GOAL: bank ${mark.to_str()}+ net over ${total_rounds.to_str()} rounds (tier ${model.tier.to_str()}).",
@@ -893,10 +904,10 @@ challenge_lines = |model| {
             if exact_next > model.best { exact_next } else { model.best }
         }
         mark = win_at(model.tier)
-        live_net = net_of(live, model.debt)
-        reachable = net_of(model.score + round_max + 150 * (total_rounds - model.round), model.debt)
-        danger = if net_of(model.score, model.debt) >= mark {
-            "DANGER: the win is secured at ${net_of(model.score, model.debt).to_str()} net; only your grade is at risk. ${attempts_text(left)} this round."
+        live_net = RocNum.sub_floor(live, model.debt)
+        reachable = RocNum.sub_floor(model.score + round_max + 150 * (total_rounds - model.round), model.debt)
+        danger = if RocNum.sub_floor(model.score, model.debt) >= mark {
+            "DANGER: the win is secured at ${RocNum.sub_floor(model.score, model.debt).to_str()} net; only your grade is at risk. ${attempts_text(left)} this round."
         } else if live_net >= mark {
             "DANGER: the live net score is past ${mark.to_str()} but not banked yet; finish the round to keep it. ${attempts_text(left)}."
         } else if reachable < mark {
@@ -905,7 +916,7 @@ challenge_lines = |model| {
             "DANGER: ${attempts_text(left)} this round; need ${(mark - live_net).to_str()} more net points, at most ${reachable.to_str()} still reachable or you are eliminated."
         }
         status = if model.done {
-            "SCORE: ${net_of(model.score, model.debt).to_str()} net (${model.score.to_str()} banked - ${model.debt.to_str()} debt) | Round banked - enter next | Win at ${mark.to_str()}"
+            "SCORE: ${RocNum.sub_floor(model.score, model.debt).to_str()} net (${model.score.to_str()} banked - ${model.debt.to_str()} debt) | Round banked - enter next | Win at ${mark.to_str()}"
         } else {
             "SCORE: ${live_net.to_str()} live net (${model.score.to_str()} banked + ${model.best.to_str()} round best - ${model.debt.to_str()} debt) | Attempts left: ${left.to_str()} | Win at ${mark.to_str()}"
         }
@@ -1019,6 +1030,21 @@ restore = |text| {
 fixture : Model
 fixture = example(init(0))
 
+
+semantic_document_ok : Model -> Bool
+semantic_document_ok = |m| {
+    rendered = view(m)
+    match RocJson.decode(rendered) {
+        Ok(doc) => RocJson.get_string_or(doc, "kind", "") == "semantic" and !Str.contains(rendered, "Buttons:")
+        Err(_) => Bool.False
+    }
+}
+
+expect semantic_document_ok(init(0))
+expect semantic_document_ok(example(init(0)))
+expect semantic_document_ok(update(init(42), 1, "challenge"))
+expect action_tokens(update(init(42), 1, "challenge")) == ["4d6", "hint", "again", "lab", "help"]
+
 expect List.take_first(lines(fixture), 4) == ["Dice: 4d6kh3", "Range: 3 to 18", "Mean: 12.2446", "Most likely: 13 (172/1296 each, 13.27%)"]
 expect distribution(parse_dice("4d6kh3").dice) == [0, 0, 0, 1, 4, 10, 21, 38, 62, 91, 122, 148, 167, 172, 160, 131, 94, 54, 21]
 expect List.fold(distribution(parse_dice("4d6kh3").dice), 0, |acc, c| acc + c) == 1296
@@ -1098,7 +1124,7 @@ lost = play(init(2), ["challenge", "dice 4d6kh3", "roll", "roll", "roll", "next"
 
 expect points_for(13, 13) == 100 and points_for(12, 13) == 50 and points_for(15, 13) == 30 and points_for(10, 13) == 10 and points_for(9, 13) == 0
 expect List.take_first(lines(update(init(42), 1, "challenge")), 5) == ["GOAL: bank 350+ net over 5 rounds (tier 1); round 1 target is 13 with 4d6.", "DANGER: 3 attempts left this round; need 350 more net points, at most 750 still reachable or you are eliminated.", "SCORE: 0 live net (0 banked + 0 round best - 0 debt) | Attempts left: 3 | Win at 350", "GRADE: F projected at the live net score (S at 600, win/C at 350); hints left 2 at 30 debt each.", "Challenge round 1/5: hit 13 with 4d6 (keep/drop, no modifier)"]
-expect Str.contains(view(init(0)), "Buttons: [challenge] [example] [help]")
+expect Str.contains(stdio_view(init(0)), "Buttons: [challenge] [example] [help]")
 expect Str.contains(stdio_view(update(init(42), 1, "challenge")), "Buttons: [4d6] [hint] [again] [lab] [help]")
 # Warnings keep the challenge state and spend no attempt.
 expect update(update(init(42), 1, "challenge"), 1, "roll").message == "ERROR: Choose notation first: enter 4d6 or a keep/drop form of it."
@@ -1131,7 +1157,7 @@ expect List.get(lines(switched), 2) == Ok("SCORE: 50 live net (0 banked + 50 rou
 expect won.finished and won.score == 500 and won.round == 5
 expect won.message == "Total 20: banked 125. Final 500/350: you win! Grade A. Enter again (tier up) or lab."
 expect List.get(lines(won), 4) == Ok("Challenge finished: score 500 (win at 350) - you win! Grade A.") and List.get(lines(won), 3) == Ok("GRADE: A final (S at 600, win/C at 350)")
-expect Str.contains(view(won), "Buttons: [again] [lab] [help]")
+expect Str.contains(stdio_view(won), "Buttons: [again] [lab] [help]")
 expect snapshot(won) == "seed 6; challenge; dice 4d6kh3; roll; roll; roll; next; dice 3d8kh2; roll; next; dice 5d6kh4; roll; roll; next; dice 2d20kh1; roll; roll; roll; next; dice 6d6kh4; roll; roll"
 expect restore(snapshot(won)) == won and view(restore(snapshot(won))) == view(won)
 expect lost.finished and lost.score == 120 and lost.round == 4
@@ -1162,9 +1188,9 @@ expect update(fixture, 1, "bogus").label == fixture.label and update(fixture, 1,
 # Buttons are state-aware: no roll before notation, no re-pick button
 # for the dice already chosen, and the hint button only while the
 # capped, debt-paid hint is still available.
-expect Str.contains(view(play(init(42), ["challenge", "4d6"])), "Buttons: [roll] [hint] [again] [lab] [help]")
-expect Str.contains(view(play(init(42), ["challenge", "4d6kh3"])), "Buttons: [roll] [4d6] [hint] [again] [lab] [help]")
-expect Str.contains(view(fixture), "Buttons: [challenge] [roll] [help]")
+expect Str.contains(stdio_view(play(init(42), ["challenge", "4d6"])), "Buttons: [roll] [hint] [again] [lab] [help]")
+expect Str.contains(stdio_view(play(init(42), ["challenge", "4d6kh3"])), "Buttons: [roll] [4d6] [hint] [again] [lab] [help]")
+expect Str.contains(stdio_view(fixture), "Buttons: [challenge] [roll] [help]")
 expect play(init(42), ["challenge", "example"]).label == "4d6"
 # Reset preserves the setup: a challenge rematches from the same
 # seed, the lab keeps its dice and seed and only clears the rolls.
@@ -1188,7 +1214,7 @@ expect hinted.debt == 30 and hinted.hints == 1 and !hinted.picked
 expect hinted.message == "Hint 1/2 (+30 debt, now 30): try 4d6kh3 - exact 13.27%, expected 34.01 points. Enter it or roll your own."
 expect play(hinted, ["hint"]).debt == 60 and !play(hinted, ["hint", "hint"]).ok and play(hinted, ["hint", "hint"]).debt == 60
 expect Str.contains(play(hinted, ["hint", "hint"]).message, "ERROR:")
-expect !Str.contains(view(play(hinted, ["hint"])), "[hint]") and Str.contains(view(hinted), "Buttons: [4d6] [hint] [again] [lab] [help]")
+expect !Str.contains(stdio_view(play(hinted, ["hint"])), "[hint]") and Str.contains(stdio_view(hinted), "Buttons: [4d6] [hint] [again] [lab] [help]")
 expect play(hinted, ["again"]).debt == 30 and play(hinted, ["again"]).hints == 0 and play(hinted, ["reset"]).debt == 30
 expect play(hinted, ["lab"]).debt == 30 and play(hinted, ["lab", "seed 7", "challenge"]).debt == 30
 expect restore(snapshot(hinted)) == hinted and Str.contains(snapshot(hinted), "; hint; check ")
@@ -1208,6 +1234,10 @@ expect play(won, ["again"]).tier == 2 and win_at(play(won, ["again"]).tier) == 3
 expect play(won, ["lab", "challenge"]).tier == 2
 expect play(lost, ["again"]).tier == 0 and win_at(play(lost, ["again"]).tier) == 325
 expect play(lost, ["lab", "challenge"]).tier == 0
+# Re-entry must replay the same run index, tier, debt and generator.
+expect restore(snapshot(play(won, ["lab", "play"]))) == play(won, ["lab", "play"])
+expect restore(snapshot(play(lost, ["lab", "retry"]))) == play(lost, ["lab", "retry"])
+expect restore(snapshot(play(hinted, ["lab", "seed 7", "challenge"]))) == play(hinted, ["lab", "seed 7", "challenge"])
 expect grade_at(600, 1) == "S" and grade_at(600, 2) == "A" and grade_at(325, 0) == "C" and grade_at(324, 0) == "D"
 # Junk is a loud ERROR with zero state change, snapshot included,
 # in the lab and mid-challenge with debt on the books.

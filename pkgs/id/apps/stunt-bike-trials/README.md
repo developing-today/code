@@ -11,11 +11,12 @@ climbs, and lean back to stop a nose dive on descents.
 
 Declared in `app.toml`:
 
-- `id`: `"stunt-bike-trials"`, `route`: `"/stunt-bike-trials"`, `mode`: `"adapter"`
+- `id`: `"stunt-bike-trials"`, `name`: `"Stunt Bike Trials"`, `version`: `"0.1.0"`, `primary_genre`: `"arcade"`, `genres`: `["arcade", "simulation"]`
+- `[program]`: `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]`: `mode = "adapter"`, `route = "/stunt-bike-trials"`
 - `supported`: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - `default_surface`: `"text"`, `line_mode`: `true`, `wasm_bundle`: `"web/stunt-bike-trials-web.wasm"`
 - `purity`: `"impure"`, `permissions`: `["time.tick"]`
-- `wants`: returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` while `running` and `state == riding`, and `{"v":1,"subscribe":[],"requests":[]}` otherwise.
+- `wants`: returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` while `running` and `state == riding`, and `"{}"` otherwise.
 
 ## Controls
 
@@ -100,6 +101,10 @@ From the repository root (remote CI is the supported verification path;
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/stunt-bike-trials/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/stunt-bike-trials/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/stunt-bike-trials/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/stunt-bike-trials/stdio/main.roc
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app stunt-bike-trials
 nix develop ./pkgs/id --command bash pkgs/id/apps/stunt-bike-trials/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/stunt-bike-trials/stdio/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/stunt-bike-trials/program/build.sh
@@ -110,3 +115,33 @@ Build outputs: `program/stunt-bike-trials.wasm`, `web/stunt-bike-trials-web.wasm
 and `stdio/stunt-bike-trials-stdio`. `test-web.mjs` replays a scripted rider
 through every course on four seeds and compares the browser build with an
 independent JavaScript port after every command.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program` at `game/Game.roc:58-68`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  ([capability protocol](../../examples/roc-world/ABI.md#capability-protocol)).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:873-879` returns
+  `"{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"` while
+  `model.running and model.state == riding` and `"{}"` otherwise (100 ms `time.tick`
+  subscription per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `app.toml:22-23` (`purity = "impure"`, `permissions = ["time.tick"]`;
+  `Game.program` at `game/Game.roc:58-68`, `Game.stdio_program` at `game/Game.roc:69-74`,
+  38 inline `expect` checks; see [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
+
+## Scheduled CI coverage
+
+Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+and checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).

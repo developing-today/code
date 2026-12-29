@@ -199,7 +199,11 @@ fn platform_context_grant_enforces_ceiling_and_explicit_require() -> Result<(), 
     }
 
     let unknown_err = PlatformContext::grant(&table, unknown.clone(), ["time.now"]);
-    if unknown_err != Err(ContextError::Ceiling(vec![CeilingViolation::UnknownTarget(unknown)])) {
+    if unknown_err
+        != Err(ContextError::Ceiling(vec![
+            CeilingViolation::UnknownTarget(unknown),
+        ]))
+    {
         return Err(format!("unexpected unknown-target error: {unknown_err:?}"));
     }
     Ok(())
@@ -230,9 +234,7 @@ fn platform_context_narrow_monotonicity_and_no_widening() -> Result<(), String> 
         return Err("re-adding dropped parent cap must fail with Widening".to_owned());
     }
     if parent.narrow(["blob.get"]) != Err(ContextError::Widening("blob.get".to_owned())) {
-        return Err(
-            "adding ungranted ceiling cap via narrow must fail with Widening".to_owned(),
-        );
+        return Err("adding ungranted ceiling cap via narrow must fail with Widening".to_owned());
     }
 
     let empty = child

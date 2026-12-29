@@ -41,12 +41,32 @@ The web, world and line hosts share the same pure Roc logic. Use `example` to lo
 Declared in `app.toml` (`id = "focus-blocks"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/focus-blocks"`):
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/focus-blocks-web.wasm"`).
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
-- **Build & test:** From `pkgs/id/apps/focus-blocks/` inside `nix develop ./pkgs/id`:
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc:37` returns `wants = |_model| "{}"`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+- **Build & test:** From the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test core/main.roc  # 22 inline expect checks in core/App.roc
-bash program/build.sh   # outputs program/focus-blocks.wasm
-bash web/build.sh       # outputs web/focus-blocks-web.wasm
-bash stdio/build.sh     # outputs stdio/focus-blocks-stdio
+nix develop ./pkgs/id --command roc test pkgs/id/apps/focus-blocks/core/main.roc  # 22 inline expect checks in core/App.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/focus-blocks/program/build.sh   # outputs program/focus-blocks.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/focus-blocks/web/build.sh       # outputs web/focus-blocks-web.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/focus-blocks/stdio/build.sh     # outputs stdio/focus-blocks-stdio
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`core/App.roc:37`)**: returns `wants = |_model| "{}"`
+  per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching
+  [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).

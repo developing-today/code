@@ -69,6 +69,7 @@ pub const MAX_ADMISSION_LEASE_DURATION_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// authorizes replicas of `world_id` to admit new spectators from
 /// `issued_at_unix_ms` until `expires_at_unix_ms` (exclusive).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AdmissionLease {
     /// Lease payload version; must equal [`ADMISSION_LEASE_VERSION`].
     pub version: u8,
@@ -103,6 +104,7 @@ impl AdmissionLease {
 /// and the replica checks before admitting a new spectator while the
 /// writer is unreachable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SignedAdmissionLease {
     /// The lease; every field is signed.
     pub lease: AdmissionLease,
@@ -574,5 +576,57 @@ mod tests {
         assert_eq!(lease.remaining_ms(0), 0);
         assert_eq!(lease.remaining_ms(ISSUED), HOUR_MS);
         assert_eq!(lease.remaining_ms(ISSUED + HOUR_MS), 0);
+    }
+
+    #[test]
+    fn test_admission_lease_json_roundtrip_and_rejects_unknown_fields() {
+        let signed = lease(HOUR_MS);
+        let mut value = serde_json::to_value(&signed.lease).unwrap();
+        let roundtrip: AdmissionLease = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(roundtrip, signed.lease);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<AdmissionLease>(value).unwrap_err();
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_signed_admission_lease_json_roundtrip_and_rejects_unknown_fields() {
+        let signed = lease(HOUR_MS);
+        let value = serde_json::to_value(&signed).unwrap();
+        let roundtrip: SignedAdmissionLease = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(roundtrip, signed);
+
+        let mut outer = value.clone();
+        outer
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err_outer = serde_json::from_value::<SignedAdmissionLease>(outer).unwrap_err();
+        assert!(
+            err_outer.to_string().contains("unknown field"),
+            "unexpected outer error: {err_outer}"
+        );
+
+        let mut nested = value;
+        nested
+            .as_object_mut()
+            .unwrap()
+            .get_mut("lease")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("scope".to_owned(), serde_json::json!("admin"));
+        let err_nested = serde_json::from_value::<SignedAdmissionLease>(nested).unwrap_err();
+        assert!(
+            err_nested.to_string().contains("unknown field"),
+            "unexpected nested error: {err_nested}"
+        );
     }
 }

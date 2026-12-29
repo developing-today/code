@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upload and verify one Drive bundle for every planned GitHub mirror.
+"""Upload and verify Drive bundles for the four critical Fleet mirrors.
 
 Command line: [--base DRIVE/PATH] [--root PATH]. Arguments are parsed
 before reading the plan or starting an upload. A failing repository

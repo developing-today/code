@@ -338,11 +338,11 @@ swim_with = |m, ticks, pull, cost, mark| {
     phase = if fed == 4 { "won" } else if moves >= budget(m.difficulty) { "lost" } else { "in_progress" }
     beds_left = 4 - fed
     note =
-        if fed == 4 { "WIN! All four beds are fed." }
-        else if fed > m.fed { "Bed ${fed.to_str()} fed! ${beds_left.to_str()} to go; the next bed is marked :." }
-        else if phase == "lost" { "Out of swims with ${fed.to_str()} of 4 beds fed." }
-        else if mark == "c" { "Surged: ${in_count.to_str()} of 48 fish in the bed; need 24." }
-        else { "Swam: ${in_count.to_str()} of 48 fish in the bed; need 24." }
+        if fed == 4 { "NOTICE: WIN! All four beds are fed." }
+        else if fed > m.fed { "NOTICE: Bed ${fed.to_str()} fed! ${beds_left.to_str()} to go; the next bed is marked :." }
+        else if phase == "lost" { "NOTICE: Out of swims with ${fed.to_str()} of 4 beds fed." }
+        else if mark == "c" { "NOTICE: Surged: ${in_count.to_str()} of 48 fish in the bed; need 24." }
+        else { "NOTICE: Swam: ${in_count.to_str()} of 48 fish in the bed; need 24." }
     { ..m, sim, moves, fed, phase, note, path: "${m.path}${mark}" }
 }
 
@@ -356,11 +356,11 @@ steer : Model, Str -> Model
 steer = |m, key| {
     room = if key == "w" { m.row > 0 } else if key == "s" { m.row < grid_rows - 1 } else if key == "a" { m.col > 0 } else { m.col < grid_columns - 1 }
     if !room {
-        { ..m, note: "Lure is at the edge; it cannot move further that way." }
+        { ..m, note: "ERROR: Lure is at the edge; it cannot move further that way." }
     } else {
         col = if key == "a" { m.col - 1 } else if key == "d" { m.col + 1 } else { m.col }
         row = if key == "w" { m.row - 1 } else if key == "s" { m.row + 1 } else { m.row }
-        { ..m, col, row, note: "Lure at column ${col.to_str()}, row ${row.to_str()}.", path: "${m.path}${key}" }
+        { ..m, col, row, note: "NOTICE: Lure at column ${col.to_str()}, row ${row.to_str()}.", path: "${m.path}${key}" }
     }
 }
 
@@ -396,7 +396,7 @@ normalize = |raw|
 use_hint : Model -> Model
 use_hint = |m|
     if m.hints >= 3 {
-        { ..m, note: "No hints left (3 per run). Follow the : bed and keep the lure on it while you Swim." }
+        { ..m, note: "ERROR: No hints left (3 per run). Follow the : bed and keep the lure on it while you Swim." }
     } else {
         target = current_bed(m)
         target_col = target.x.to_u64_wrap() / 50
@@ -406,7 +406,8 @@ use_hint = |m|
         moves = m.moves + cost
         hints_left = 2 - m.hints
         phase = if moves >= budget(m.difficulty) { "lost" } else { "in_progress" }
-        note = "Hint: next bed centre is column ${target_col.to_str()}, row ${target_row.to_str()}; lure is column ${m.col.to_str()}, row ${m.row.to_str()}. Move the lure there, then Swim until 24 fish are in the bed (now ${in_count.to_str()}). Cost ${cost.to_str()} swim(s); ${hints_left.to_str()} hint(s) left."
+        advice = if in_count >= 18 { "Swim now to top the bed up; Surge risks overshooting past it." } else if in_count >= 8 { "Keep the lure on the bed and Swim; the school is gathering." } else { "Park the lure on the bed centre, then Surge to drag the scattered school in." }
+        note = "NOTICE: Hint: next bed centre is column ${target_col.to_str()}, row ${target_row.to_str()}; lure is column ${m.col.to_str()}, row ${m.row.to_str()}. Move the lure there, then Swim until 24 fish are in the bed (now ${in_count.to_str()}). ${advice} Cost ${cost.to_str()} swim(s); ${hints_left.to_str()} hint(s) left."
         { ..m, hints: m.hints + 1, moves, phase, note, path: "${m.path}h" }
     }
 
@@ -418,19 +419,19 @@ update = |m, _pid, raw| {
         if key == "r" { begin(m.seed, m.difficulty) }
         else if key == "n" { begin(m.seed + 1, m.difficulty) }
         else if key == "v" { begin(m.seed, 1 + m.difficulty % 3) }
-        else { { ..m, note: "Run over. Retry the same reef, Next for a new reef, Level to change difficulty, or Reset." } }
+        else { { ..m, note: "ERROR: Run over. Retry the same reef, Next for a new reef, Level to change difficulty, or Reset." } }
     }
     else if key == "v" {
         if m.path == "" { begin(m.seed, 1 + m.difficulty % 3) }
-        else { { ..m, note: "Level is locked once play starts. Reset restarts this reef; Level works before play and after a win or loss." } }
+        else { { ..m, note: "ERROR: Level is locked once play starts. Reset restarts this reef; Level works before play and after a win or loss." } }
     }
-    else if key == "r" { { ..m, note: "Retry is for after a win or loss. Reset restarts this reef now, keeping seed and difficulty." } }
-    else if key == "n" { { ..m, note: "Next reef unlocks after a win or loss. Feed the : bed first." } }
+    else if key == "r" { { ..m, note: "ERROR: Retry is for after a win or loss. Reset restarts this reef now, keeping seed and difficulty." } }
+    else if key == "n" { { ..m, note: "ERROR: Next reef unlocks after a win or loss. Feed the : bed first." } }
     else if key == "w" or key == "a" or key == "s" or key == "d" { capped(steer(m, key)) }
     else if key == "x" { capped(swim(m)) }
     else if key == "c" { capped(surge(m)) }
     else if key == "h" { capped(use_hint(m)) }
-    else { { ..m, note: "Unknown command. Use the buttons below, WASD or Up/Down/Left/Right, Swim, Surge, or Hint." } }
+    else { { ..m, note: "ERROR: Unknown command. Use only the Buttons row below for this state; WASD/Up/Down/Left/Right, Swim, Surge and Hint work while playing." } }
 }
 
 wants : Model -> Str
@@ -445,9 +446,25 @@ bed_points = |fed|
 
 points : Model -> U64
 points = |m| {
-    spare = if m.phase == "won" { 10 * (budget(m.difficulty) - m.moves) } else { 0 }
+    spare = if m.phase == "won" and m.moves < budget(m.difficulty) { 10 * (budget(m.difficulty) - m.moves) } else { 0 }
     bed_points(m.fed) + spare
 }
+
+## S-F grade, awarded only when the run ends (no mid-run grade to farm
+## by resetting): a win grades on the share of the swim budget spared,
+## a loss on beds fed. Points never carry between runs, so Retry/Next/
+## Reset cannot accumulate score.
+grade : Model -> Str
+grade = |m|
+    if m.phase == "won" {
+        spare = if m.moves < budget(m.difficulty) { budget(m.difficulty) - m.moves } else { 0 }
+        if spare * 4 >= budget(m.difficulty) { "S" }
+        else if spare * 8 >= budget(m.difficulty) { "A" }
+        else if spare > 0 { "B" }
+        else { "C" }
+    } else if m.phase == "lost" {
+        if m.fed >= 3 { "C" } else if m.fed == 2 { "D" } else if m.fed == 1 { "E" } else { "F" }
+    } else { "-" }
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -497,11 +514,18 @@ view = |m| {
     left = if m.moves >= budget(m.difficulty) { 0 } else { budget(m.difficulty) - m.moves }
     beds_left = 4 - m.fed
     status = "Swim ${m.moves.to_str()} of ${budget(m.difficulty).to_str()}  Beds fed ${m.fed.to_str()} of 4  In bed ${count.to_str()} of 48  Reef ${m.sim.reef.radius.to_str()}  Left ${left.to_str()}"
-    danger = if m.phase == "in_progress" and left <= 10 { "\nDANGER: only ${left.to_str()} swim(s) left with ${beds_left.to_str()} bed(s) to feed!" } else { "" }
+    danger =
+        if m.phase == "in_progress" and left <= 5 { "\nDANGER: CRITICAL - only ${left.to_str()} swim(s) left with ${beds_left.to_str()} bed(s) to feed! Surge only if it can finish a bed." }
+        else if m.phase == "in_progress" and left <= 10 { "\nDANGER: only ${left.to_str()} swim(s) left with ${beds_left.to_str()} bed(s) to feed!" }
+        else { "" }
     controls = if m.phase != "in_progress" { "Retry same reef  Next new reef  Level change difficulty  Reset" }
     else if m.path == "" { "WASD/Up/Down/Left/Right lure  X/Swim  C/Surge (2 swims)  H/Hint  V/Level" }
     else { "WASD lure  X/Swim  C/Surge (2 swims, double pull)  H/Hint" }
-    "REEF RUSH  ${level_name(m)}  ${points(m).to_str()} pts\nGOAL: Feed all 4 kelp beds (24+ of 48 fish inside the : bed) before your swims run out.\n${board(m)}\n${status}\n${notice(m)}${danger}\n${controls}\nButtons: [Up] [Down] [Left] [Right] [Swim] [Surge] [Hint] [Level] [Retry] [Next] [Reset]"
+    buttons =
+        if m.phase != "in_progress" { "Buttons: [Retry] [Next] [Level] [Reset]" }
+        else if m.path == "" { "Buttons: [Up] [Down] [Left] [Right] [Swim] [Surge] [Hint] [Level] [Reset]" }
+        else { "Buttons: [Up] [Down] [Left] [Right] [Swim] [Surge] [Hint] [Reset]" }
+    "REEF RUSH  ${level_name(m)}  ${points(m).to_str()} pts  Grade ${grade(m)}\nGOAL: Feed all 4 kelp beds (24+ of 48 fish inside the : bed) before your swims run out. Later beds score more and hints cost more; a win grades S-F on swims spared.\n${board(m)}\n${status}\n${notice(m)}${danger}\n${controls}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -687,6 +711,63 @@ expect {
 expect {
     near_end = repeat_word(begin(5, 3), "x", 40)
     Str.contains(view(new_game(0)), "GOAL: Feed all 4 kelp beds") and
-        Str.contains(view(new_game(0)), "Buttons: [Up] [Down] [Left] [Right] [Swim] [Surge] [Hint] [Level] [Retry] [Next] [Reset]") and
-        Str.contains(view(near_end), "DANGER: only 4 swim(s) left")
+        Str.contains(view(new_game(0)), "Buttons: [Up] [Down] [Left] [Right] [Swim] [Surge] [Hint] [Level] [Reset]") and
+        Str.contains(view(near_end), "DANGER: CRITICAL - only 4 swim(s) left")
+}
+
+## Grade is end-only S-F; score never carries across Retry/Next/Reset,
+## so restarting cannot farm points or a grade.
+expect {
+    won = play(new_game(0), route_zero)
+    lost0 = repeat_word(begin(5, 3), "x", 44)
+    grade(new_game(0)) == "-" and grade(won) == "A" and
+        Str.contains(view(won), "Grade A") and
+        grade({ ..lost0, fed: 0 }) == "F" and grade({ ..lost0, fed: 1 }) == "E" and
+        grade({ ..lost0, fed: 2 }) == "D" and grade({ ..lost0, fed: 3 }) == "C" and
+        points(update(won, 1, "Retry")) == 0 and
+        points(update(won, 1, "Next")) == 0 and
+        grade(update(won, 1, "Reset")) == "-"
+}
+
+## Buttons row is state-aware and verbatim: no dead Retry/Next while
+## playing, no Level once play starts, no Swim/Surge/Hint after the end.
+expect {
+    mid = play(new_game(0), "dx")
+    won = play(new_game(0), route_zero)
+    Str.contains(view(mid), "Buttons: [Up] [Down] [Left] [Right] [Swim] [Surge] [Hint] [Reset]") and
+        !Str.contains(view(mid), "[Retry]") and !Str.contains(view(mid), "[Level]") and
+        Str.contains(view(won), "Buttons: [Retry] [Next] [Level] [Reset]") and
+        !Str.contains(view(won), "[Swim]") and !Str.contains(view(won), "[Hint]")
+}
+
+## Refusals are ERROR-prefixed and change no game state (moves, path,
+## phase, snapshot identical); successes are NOTICE-prefixed.
+expect {
+    start = play(new_game(0), "dx")
+    bad = update(start, 1, "bogus")
+    early = update(start, 1, "Next")
+    good = update(start, 1, "Swim")
+    Str.starts_with(bad.note, "ERROR:") and bad.moves == start.moves and
+        bad.path == start.path and bad.phase == start.phase and
+        snapshot(bad) == snapshot(start) and
+        Str.starts_with(early.note, "ERROR:") and snapshot(early) == snapshot(start) and
+        Str.starts_with(good.note, "NOTICE:")
+}
+
+## Danger escalates to CRITICAL in the last five swims, and the hint
+## gives visible-state advice (not a hidden answer) at its swim cost.
+expect {
+    critical = repeat_word(begin(5, 3), "x", 40)
+    hinted = update(new_game(0), 1, "Hint")
+    Str.contains(view(critical), "DANGER: CRITICAL") and
+        Str.contains(hinted.note, "NOTICE: Hint:") and
+        hinted.moves == 1 and restore(snapshot(hinted)) == hinted
+}
+
+## A Surge that feeds the last bed past the budget still wins, but the
+## spare-swim bonus/grade clamp at zero instead of underflowing.
+expect {
+    won = play(new_game(0), route_zero)
+    over = { ..won, moves: 99 }
+    points(over) == 700 and grade(over) == "C"
 }

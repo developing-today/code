@@ -106,7 +106,7 @@ export const tools = {
   "serial-baud-timing": ["Timing: uart {Baud rate|=9600 1200 2400 4800 19200 38400 57600 115200} {Data bits|=8 7 5 6} {Parity|=n:None e:Even o:Odd} {Stop bits|=1 2} {Clock, Hz?|16000000}"],
   "shift-hours": ["Hours: shift {Start|22:30} {End|06:15} {Unpaid, minutes|30} {Shifts|4}"],
   "shoe-size-convert": ["Shoes: shoe {For|=women men} {US size|8}", "Clothing: clothing {Letter|=M S L XL XXL}"],
-  sketch: ["Rectangle: rect {Name|box} {Width|20} {Height|30}", "Copy: copy {New name|copy1} {Of|box}"],
+  sketch: ["Rectangle: rect {Name|box} {X position|20} {Y position|30}", "Copy: copy {New name|copy1} {Of|box}"],
   "solar-tilt-planner": ["Panel: plan {Latitude, °|40} {Degrees east of your time-zone meridian|5}"],
   "sourdough-hydration": ["Dough: dough {Flour, g|500} {Water, g|350} {Starter, g|100} {Starter hydration, %|100} {Dough wanted, g|1000}"],
   "stair-stringer": ["Stairs: calc {Total rise, mm|2600} {Steps|13} {Going, mm|250}"],
@@ -157,7 +157,7 @@ export function readJob(line) {
 
 /** Safely coerce an arbitrary value to a string without throwing. */
 export function safeText(value, fallback = "") {
-  if (value === null || value === undefined) return fallback;
+  if (value === null || value === undefined || typeof value === "symbol") return fallback;
   try {
     return String(value);
   } catch {

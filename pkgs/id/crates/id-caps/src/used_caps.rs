@@ -1852,7 +1852,10 @@ pub fn derive_used_caps(
         let facts = scanner.facts(&node)?;
         #[cfg(test)]
         if facts.dynamic {
-            eprintln!("reachable dynamic capability position: {}", scanner.label(&node));
+            eprintln!(
+                "reachable dynamic capability position: {}",
+                scanner.label(&node)
+            );
         }
         used.extend(facts.names);
         dynamic |= facts.dynamic;

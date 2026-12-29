@@ -65,25 +65,35 @@ Declared in `app.toml` (`id = "connect-four"`, `name = "Connect Four"`, `version
 
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/connect-four"` (`wasm_bundle = "web/connect-four-web.wasm"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface, capabilities & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` in `game/Game.roc` (`85` inline `expect` tests; plus `7` inline `expect` tests in `stdio/main.roc`, `92` total)
+- **Surface, capabilities & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` at `game/Game.roc:987-988` (`103` inline `expect` tests; plus `7` inline `expect` tests in `stdio/main.roc`, `110` total)
+
+From the repository root, through Fleet:
 
 ```sh
-# Unit tests (game/Game.roc via game/main.roc, and stdio/main.roc)
-roc test game/main.roc
-roc test stdio/main.roc
+# Unit tests and type/manifest checks (game/Game.roc via game/main.roc, and stdio/main.roc)
+nix develop ./pkgs/id --command roc test pkgs/id/apps/connect-four/game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/connect-four/stdio/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/connect-four/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/connect-four/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/connect-four/stdio/main.roc
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app connect-four
 
 # roc-world module (program/connect-four.wasm)
-bash program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/connect-four/program/build.sh
 
 # roc-web-wasm bundle (web/connect-four-web.wasm)
-bash web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/connect-four/web/build.sh
 
 # native roc-stdio binary (stdio/connect-four-stdio)
-bash stdio/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/connect-four/stdio/build.sh
 ```
 
-CI builds and tests it with the pinned Roc toolchain in the `id roc game`
-workflow's board-games job.
+CI builds and tests it with the pinned Roc toolchain in the
+[`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) workflow's
+`board-games` job (`17 7 * * *` UTC and `workflow_dispatch`,
+`timeout-minutes: 60`), running `roc test` on [`program/main.roc`](program/main.roc)
+and `bash` on [`program/build.sh`](program/build.sh) (see
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
 
 ## Run
 
@@ -92,3 +102,26 @@ id serve --world --world-admin-token "$WORLD_ADMIN" --world-module program/conne
 id world invite HOST_NODE --admin-token "$WORLD_ADMIN" --name Ada
 id world join HOST_NODE --capability TOKEN       # then: /input 33  (drops in column 3)
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (local `{ init, update, view }` adapter at `stdio/main.roc:19` wrapping `Game.program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:987-988` returns `wants = |_model| "{}"`
+  (zero runtime host subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
+  matching [`app.toml`](app.toml) (`app.toml:22-23`, `purity = "pure"`, `permissions = []`; `Game.program` at
+  `game/Game.roc:72-82`, 103 inline `expect` checks).

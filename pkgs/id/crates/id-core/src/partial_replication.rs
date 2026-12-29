@@ -489,6 +489,11 @@ impl IssuerStream {
         self.epoch
     }
 
+    /// The objects the peer holds, as of the last cut and updates.
+    pub fn held(&self) -> impl Iterator<Item = &ObjectId> {
+        self.held.iter()
+    }
+
     /// Cuts a snapshot at the current epoch: the first cut, or a resync.
     /// The peer then holds exactly the snapshot's objects.
     ///

@@ -76,6 +76,9 @@ synthesize versions that are absent from the list.
 cd pkgs/id && roc test packages/id-semver/tests/package.roc
 ```
 
+The [test manifest](tests/package.roc) runs `Consumer`, `RangeConsumer`,
+`SemverBoundary1533z`, `SemverRange0629z` and `VersionRange1820z`.
+
 `VersionRange.explain_any(range, candidate)` reports `Matched`,
 `OutsideRange`, or `PrereleaseExcluded` for existing range expressions.
 It distinguishes a prerelease that meets some branch's bounds but is
@@ -119,8 +122,14 @@ outside the candidate set.
   values without string reparsing and returns `Precedence` (`Older`, `Same`,
   `Newer`).
 - `Semver` nominal types: `CorePart` (`Major`, `Minor`, `Patch`),
-  `BumpFailure` (`InvalidVersion`, `ResultTooLong`), and `ChangeKind`
-  (`Major`, `Minor`, `Patch`, `Prerelease`, `Equivalent`).
+  `BumpFailure` (`InvalidVersion`, `ResultTooLong`), `ChangeKind`
+  (`Major`, `Minor`, `Patch`, `Prerelease`, `Equivalent`), and
+  `ListFailure` (`EmptyList`, `TooManyVersions`, `InvalidVersionAt(U64)`).
+- `Semver.highest(versions)` and `Semver.lowest(versions)`
+  (`Try(Str, ListFailure)`): select the highest- or lowest-precedence
+  version among 1 to 256 candidates, keeping the earliest candidate on
+  ties and returning `Err(ListFailure.InvalidVersionAt(index))` on the
+  first malformed entry.
 - `VersionRange.highest_bounded(range, candidates, maximum)` and
   `VersionRange.lowest_bounded(range, candidates, maximum)`: validate every
   range alternative first, then enforce the caller's candidate budget before
@@ -184,3 +193,11 @@ excluded }`).
   `has_match(range, candidates)`, `all_match(range, candidates)`, and
   `excluding_any(range, candidates)` (returns excluded candidates in
   input order).
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

@@ -5,6 +5,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+
+// Game-mode guidance (GOAL, Challenge and button lines) sits beside the
+// tool's own answer lines; these checks are about the answer.
+const isAnswer = (line) => !/^(GOAL|Challenge|Buttons):/.test(line) && !/^(\[[^\]]+\]\s*)+$/.test(line);
 // A snapshot ends with the panel status line; the body is the app state.
 const snapshotBody = (text) => text.split("\n#status ")[0];
 
@@ -14,7 +18,7 @@ const app = await WebWasmApp.instantiate(bytes);
 
 app.reset(0);
 app.update(1, "mode 750");
-assert.deepEqual(app.records().lines, [
+assert.deepEqual(app.records().lines.filter(isAnswer), [
   "Octal: 750",
   "Symbolic: rwxr-x---",
   "Owner: rwx (7)",
@@ -26,7 +30,7 @@ assert.equal(app.records().backup_manifest.schema, "id.backup/v2");
 assert.ok(!app.view().includes("\x1b"), "view must have zero ANSI ESC bytes");
 
 app.update(1, "umask 022 666");
-assert.deepEqual(app.records().lines, [
+assert.deepEqual(app.records().lines.filter(isAnswer), [
   "Requested: 666",
   "Umask: 022",
   "Result: 644",
@@ -34,17 +38,17 @@ assert.deepEqual(app.records().lines, [
 ]);
 
 app.update(1, "mode 4755");
-assert.ok(app.records().lines.includes("Symbolic: rwsr-xr-x"));
-assert.ok(app.records().lines.includes("Special: setuid (4)"));
+assert.ok(app.records().lines.filter(isAnswer).includes("Symbolic: rwsr-xr-x"));
+assert.ok(app.records().lines.filter(isAnswer).includes("Special: setuid (4)"));
 
 app.update(1, "delta 644 +x");
-assert.ok(app.records().lines.includes("Octal: 755"));
+assert.ok(app.records().lines.filter(isAnswer).includes("Octal: 755"));
 
 app.update(1, "delta 755 u+s,g-x,o=r");
-assert.ok(app.records().lines.includes("Octal: 4744"));
+assert.ok(app.records().lines.filter(isAnswer).includes("Octal: 4744"));
 
 app.update(1, "table 1777");
-assert.ok(app.records().lines.some(l => l.includes("Special |")));
+assert.ok(app.records().lines.filter(isAnswer).some(l => l.includes("Special |")));
 
 // Workspace preset, pin, compare, undo, redo, ws1 snapshot/restore.
 app.update(1, "preset save sticky-tmp");
@@ -52,7 +56,7 @@ app.update(1, "pin a");
 app.update(1, "mode 750");
 app.update(1, "pin b");
 app.update(1, "compare");
-assert.ok(app.records().lines.includes("Comparison: Different inputs"));
+assert.ok(app.records().lines.filter(isAnswer).includes("Comparison: Different inputs"));
 const saved = app.snapshot();
 assert.ok(saved.startsWith("ws1\n"));
 const resumed = await WebWasmApp.instantiate(bytes);

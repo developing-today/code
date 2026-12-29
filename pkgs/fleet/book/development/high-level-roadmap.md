@@ -83,3 +83,10 @@ Each entry is one line: the item as this book consumes it, linking to the primar
 - **27. OpenCode / OpenChamber forks programme** — routing and quota doctrine is shared with Fleet. Primary in the PM book; closed founding trackers [#13905](https://github.com/developing-today/code/issues/13905) and [#13900](https://github.com/developing-today/code/issues/13900).
 - **29. Design-register burn-down (AUDIT-7)** — the fleet families are designed in this book's programme chapters. Primary in the PM book as the cross-project register; audit umbrella [#13871](https://github.com/developing-today/code/issues/13871).
 - **30. The books and Spaces themselves** — this chapter is the fleet book's deliverable under the Code Book programme ([#13905](https://github.com/developing-today/code/issues/13905), closed 2026-11-26). The merged list lives in the [Code Book](https://developing-today.github.io/code/code/).
+
+## Schedule registry
+
+Recurring backup timers (Item 7), weekly quota-review schedules (Item 28,
+`quota-weekly-review.timer` on Surface 2), and scheduled CI/Worker triggers
+across the fleet estate are inventoried in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md).

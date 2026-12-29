@@ -65,8 +65,7 @@ jobs:
           cp -R -- src "$release/src"
           cd "$release"
           npm ci --ignore-scripts --no-audit --no-fund
-          test "$(./node_modules/.bin/cf --version)" = 1.0.0-rc.8
-          test "$(node -p "require('./node_modules/wrangler/package.json').version")" = 4.171.1
+          test "$(./node_modules/.bin/cf --version)" = 1.3.0
           ./node_modules/.bin/cf -q build
           jq -e '.buildContext == {"isPreview":false}' .cloudflare/output/v1/config.json > /dev/null
           jq -e '.name == "pkarr"' .cloudflare/output/v1/workers/default/worker.config.json > /dev/null
@@ -87,16 +86,11 @@ jobs:
           : "${CLOUDFLARE_API_TOKEN:?Missing PKARR Cloudflare API token}"
           release="$RUNNER_TEMP/pkarr-release"
           cf_receipt="$RUNNER_TEMP/pkarr-auto-upload.jsonl"
-          wrangler_bin="$RUNNER_TEMP/wrangler-4.169.1"
-          trap 'rm -f "$cf_receipt" "$wrangler_bin"' EXIT
+          trap 'rm -f "$cf_receipt"' EXIT
           [[ ! -e "$cf_receipt" ]]
-          cat > "$wrangler_bin" <<'WRANGLER'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          exec npx --yes wrangler@4.169.1 "$@"
-          WRANGLER
-          chmod 700 "$wrangler_bin"
           cd "$release"
+          cf_bin="$release/node_modules/.bin/cf"
+          [[ -x "$cf_bin" ]]
           WRANGLER_OUTPUT_FILE_PATH="$cf_receipt" ./node_modules/.bin/cf -q workers versions create \
             --worker pkarr --prebuilt --tag "$GITHUB_SHA" \
             --message "pkarr $GITHUB_SHA run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT" > /dev/null
@@ -106,7 +100,7 @@ jobs:
             --worker pkarr \
             --commit "$GITHUB_SHA" \
             --health-url https://pkarr.developing-today.workers.dev/version \
-            --wrangler-bin "$wrangler_bin" \
+            --cf-bin "$cf_bin" \
             --curl-bin "$(command -v curl)" \
             --github-output "$GITHUB_OUTPUT" \
             --version-id "$version_id"

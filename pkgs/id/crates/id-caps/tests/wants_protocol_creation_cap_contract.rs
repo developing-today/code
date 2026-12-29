@@ -68,7 +68,10 @@ fn namespace_validation_enforces_length_charset_and_segments() -> TestResult {
     assert_eq!(format!("{ok}"), "World_1/Sub-2:Item.3");
 
     let exact_max = "a".repeat(MAX_NAMESPACE_LEN);
-    assert_eq!(Namespace::new(&exact_max)?.as_str().len(), MAX_NAMESPACE_LEN);
+    assert_eq!(
+        Namespace::new(&exact_max)?.as_str().len(),
+        MAX_NAMESPACE_LEN
+    );
 
     let too_long = "a".repeat(MAX_NAMESPACE_LEN + 1);
     assert_eq!(
@@ -133,7 +136,10 @@ fn creation_rights_bit_arithmetic_and_act_mapping() {
     assert_eq!(CreationRights::ALL.bits(), 0b11);
 
     assert_eq!(CreationRights::from_bits(0), Some(CreationRights::NONE));
-    assert_eq!(CreationRights::from_bits(0b01), Some(CreationRights::OBJECTS));
+    assert_eq!(
+        CreationRights::from_bits(0b01),
+        Some(CreationRights::OBJECTS)
+    );
     assert_eq!(CreationRights::from_bits(0b10), Some(CreationRights::LINKS));
     assert_eq!(CreationRights::from_bits(0b11), Some(CreationRights::ALL));
     assert_eq!(CreationRights::from_bits(0b100), None);
@@ -157,7 +163,10 @@ fn creation_rights_bit_arithmetic_and_act_mapping() {
 fn issue_validates_inputs_and_derives_deterministic_nonce_sensitive_grant_id() -> TestResult {
     let mut empty_holder = sample_grant(1)?;
     empty_holder.holder = String::new();
-    assert_eq!(CreationCap::issue(empty_holder), Err(IssueError::EmptyHolder));
+    assert_eq!(
+        CreationCap::issue(empty_holder),
+        Err(IssueError::EmptyHolder)
+    );
 
     let mut no_kinds = sample_grant(1)?;
     no_kinds.kinds.clear();

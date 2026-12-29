@@ -20,19 +20,16 @@
 //!   the migration enforces, so the acceptance behaviour is testable
 //!   without a database. The SQL behaviour itself is verified
 //!   against a real Postgres by `scripts/test-migration.sh`;
-//! - the deterministic account factory ([`factory`], slice F2, issue
-//!   #2318) and refundable pending-transfer grant service ([`grants`],
-//!   slice G1, issue #2294, with [`MIGRATION_0002_UP`] /
-//!   [`MIGRATION_0002_DOWN`] creating `grant_record`);
-//! - behind the `postgres` feature, `PostgresStore`: the same seam
-//!   written through to those tables (#10070 item 1), tested against
-//!   a real Postgres by `scripts/test-postgres-store.sh`;
 //! - the deterministic account factory ([`factory`], slice F2 of the
 //!   #2062 design, issue #2318) for BLAKE3-derived idempotent
 //!   `TigerBeetle` account specs;
 //! - the refundable-grants control-plane service ([`grants`], slice G1
-//!   of the #2065 design, issue #2294) for pending-transfer grants and
-//!   correction lineage.
+//!   of the #2065 design, issue #2294, with [`MIGRATION_0002_UP`] /
+//!   [`MIGRATION_0002_DOWN`] creating `grant_record`) for
+//!   pending-transfer grants and correction lineage;
+//! - behind the `postgres` feature, `PostgresStore`: the same seam
+//!   written through to those tables (#10070 item 1), tested against
+//!   a real Postgres by `scripts/test-postgres-store.sh`.
 //!
 //! Ratified range split (design section 6, decision 2):
 //! `0x00000001..=0x000FFFFF` is tenancy/system, `0x00100000..` is

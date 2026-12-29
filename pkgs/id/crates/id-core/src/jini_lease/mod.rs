@@ -679,6 +679,7 @@ impl LocalLeaseWindow {
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
+#[serde(deny_unknown_fields)]
 pub struct LeaseFence {
     active_epoch: u64,
 }
@@ -1249,5 +1250,20 @@ mod serde_hardening_tests {
             .unwrap()
             .insert("extra_scope".to_owned(), serde_json::json!("*"));
         assert!(serde_json::from_value::<LeaseGrant>(grant_val).is_err());
+    }
+
+    #[test]
+    fn lease_fence_rejects_unknown_fields() {
+        let fence = LeaseFence::new(7);
+        let mut fence_val = serde_json::to_value(fence).unwrap();
+        assert_eq!(
+            serde_json::from_value::<LeaseFence>(fence_val.clone()).unwrap(),
+            fence
+        );
+        fence_val
+            .as_object_mut()
+            .unwrap()
+            .insert("bypass_fence".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<LeaseFence>(fence_val).is_err());
     }
 }

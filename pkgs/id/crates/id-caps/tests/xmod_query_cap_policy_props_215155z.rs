@@ -17,13 +17,13 @@ use id_caps::query_ceiling::{
 };
 use id_caps::query_policy::{ClassifiedQueryContext, QueryOrigin, QuerySensitivity};
 use id_core::freshness::{Frontier, InputFrontier, InputId};
-use id_core::signed_envelope::LogicalGraphId;
 use id_core::graph::query::{
     Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
 };
 use id_core::graph::term::{Term, Triple};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
+use id_core::signed_envelope::LogicalGraphId;
 use proptest::prelude::*;
 
 fn graph(n: u8) -> LogicalGraphId {

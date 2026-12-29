@@ -1,7 +1,8 @@
 # Killer Sudoku
 
-A deterministic single-player number-placement puzzle for `roc-world`,
-`roc-web-wasm` and line-oriented `roc-stdio` (#26165).
+A deterministic single-player number-placement puzzle targeting all eight
+platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`,
+`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, #26165).
 
 Fill the 9×9 grid so every row, column and 3×3 box holds the digits 1 to 9
 once each, and the digits in each dashed cage add up to the cage's total
@@ -31,14 +32,14 @@ seed so every level is reachable.
 
 Rows and columns are numbered from 1 in text commands.
 
-| Surface     | Action                                                                                        |
-| ----------- | --------------------------------------------------------------------------------------------- |
-| stdio, text | `place <row> <col> <1-9>`, `note <row> <col> <1-9>` toggles a candidate, `clear <row> <col>`  |
-| stdio, text | `select <row> <col>`, then `1`-`9` places, `0` or `.` clears and `n<1-9>` toggles a candidate |
-| stdio, text | `reset` redeals the same seed and level; `new <seed> [easy\|medium\|hard]` deals again (keeps the current level unless one is named) |
-| stdio, text | `hint` fills the selected (or first unfinished) cell, capped at 5/3/2 by level and costing 30 score, then 15 more each time; `undo` takes back the last move; `next` after a win or loss deals the next seed at the same level |
+| Surface     | Action                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stdio, text | `place <row> <col> <1-9>`, `note <row> <col> <1-9>` toggles a candidate, `clear <row> <col>`                                                                                                                                                                                                                                                                               |
+| stdio, text | `select <row> <col>`, then `1`-`9` places, `0` or `.` clears and `n<1-9>` toggles a candidate                                                                                                                                                                                                                                                                              |
+| stdio, text | `reset` redeals the same seed and level; `new <seed> [easy\|medium\|hard]` deals again (keeps the current level unless one is named)                                                                                                                                                                                                                                       |
+| stdio, text | `hint` fills the selected (or first unfinished) cell, capped at 5/3/2 by level and costing 30 score, then 15 more each time; `undo` takes back the last move; `next` after a win or loss deals the next seed at the same level                                                                                                                                             |
 | web, world  | The view declares a state-aware `Buttons: [cmd] [cmd] ...` row; every bracket label is exactly a command the parser accepts in that state (digit/note/clear labels for a selected playable cell, `hint` only while the cap allows, `undo`/`reset` only when there is something to take back, `next` only after a win or loss), so a button deck can send a label verbatim. |
-| web, world  | Tap a cell (primary) to select it, secondary click clears it; type digits as above.           |
+| web, world  | Tap a cell (primary) to select it, secondary click clears it; type digits as above.                                                                                                                                                                                                                                                                                        |
 
 The text view draws the digits beside a cage map, where each cage has a
 letter, and lists each cage's total. Selecting a cell shows its cage's total,
@@ -65,11 +66,14 @@ right. Undoing a hint or a mistake does not refund either.
 
 ## Platform contract, state, and records
 
-`app.toml` registers `killer-sudoku` on `/killer-sudoku` (`mode = "adapter"`)
-for `roc-world`, `roc-web-wasm` (`wasm_bundle = "web/killer-sudoku-web.wasm"`),
-`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
-`roc-ssh` with `default_surface = "text"`, `line_mode = true`,
-`purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
+`app.toml` registers `id = "killer-sudoku"` (`name = "Killer Sudoku"`,
+`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`,
+`[program]` `kind = "roc-world"`, `source = "program/"`) on `/killer-sudoku`
+(`mode = "adapter"`) for `roc-world`, `roc-web-wasm`
+(`wasm_bundle = "web/killer-sudoku-web.wasm"`), `roc-stdio`, `roc-html`,
+`roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with
+`default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and
+`permissions = []`. `game/Game.roc:888` returns `wants = |_model| "{}"`.
 
 `snapshot` emits JSON `{"version":1,"seed":...,"level":...,"givens":[...],"history":[...],"cells":[...],"mistakes":...,"hints":...,"won":...}` (hint moves replay from `history` as `hint <row> <col> <digit>`; `hints` is optional on restore, so snapshots written before hints existed still restore; the ephemeral notice line is not stored)
 (with `givens` and `cells` as 9-row strings of digits and `.`). `restore`

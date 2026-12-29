@@ -41,7 +41,7 @@ export function fieldType(field) {
     try { large = field.large; } catch { large = false; }
   }
   const text = safeText(start);
-  if (options) return "select";
+  if (Array.isArray(options) && options.length > 0) return "select";
   if (large) return "textarea";
   if (colour) return "color";
   if (/^\d{4}-\d\d-\d\d$/.test(text)) return "date";
@@ -87,11 +87,31 @@ function control(field, value, inputId) {
  * Validate filled values for `job`. Returns the first error message + index,
  * or `null` when all required fields are supplied.
  */
-function validateJob(job, values) {
+// Contacts lowercases both tokens in App.roc. Keep the original command intact.
+const contactAddRules = [
+  {
+    hint: "16–128 letters (A–Z) or digits, e.g. abcdefgh12345678.",
+    pattern: /^[A-Za-z0-9]{16,128}$/,
+    message: "Enter a key of 16–128 letters (A–Z) or digits without spaces or punctuation.",
+  },
+  {
+    hint: "Local alias, e.g. sky-blue. Use 1–32 letters (A–Z), digits, hyphens, underscores or dots. No spaces. “all” is reserved.",
+    pattern: /^(?!all$)[a-z0-9._-]{1,32}$/i,
+    message: "Enter a valid local alias without spaces, e.g. sky-blue.",
+  },
+];
+
+function fieldRule(id, job, index) {
+  return id === "contacts" && job.name === "Add" ? contactAddRules[index] : null;
+}
+
+function validateJob(id, job, values) {
   for (let i = 0; i < job.fields.length; i++) {
     const field = job.fields[i];
-    if (field.optional || field.options) continue;
+    if (field.optional || (Array.isArray(field.options) && field.options.length > 0)) continue;
     const raw = safeText(values[i]);
+    const rule = fieldRule(id, job, i);
+    if (rule && !rule.pattern.test(raw.trim())) return { index: i, message: rule.message };
     if (!raw.trim()) {
       return { index: i, message: `Enter ${field.label}.` };
     }
@@ -131,7 +151,7 @@ export function collectQuickActions(jobs, source = "fallback") {
       const key = commands.join("\n");
       if (seen.has(key)) continue;
       seen.add(key);
-      const rawName = safeText(opt?.name || value).trim();
+      const rawName = (typeof opt?.name === "string" ? opt.name.trim() : "") || value;
       const pretty = rawName.replace(/^./, c => c.toUpperCase());
       const label = !isBare && /^\d+$/.test(rawName) && job.name
         ? `${job.name}: ${rawName}`
@@ -140,6 +160,77 @@ export function collectQuickActions(jobs, source = "fallback") {
     }
   }
   return actions;
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Recover the form job and values that reproduce a committed tool command.
+ * The round-trip through jobCommands is the oracle; ambiguous or unsupported
+ * command shapes leave the form at its documented starting values.
+ */
+// OHMS1 stores the committed calculator input even when older activity
+// envelopes have no form metadata. LED count was optional in that guest
+// command and defaults to one. Only hydrate the representable milliamp form;
+// never replay the command or reinterpret an input in different units.
+export function legacyLedFormCommand(snapshot) {
+  if (snapshot?.v !== "OHMS1" || snapshot.game_on !== 0 || typeof snapshot.input !== "string" ||
+      snapshot.input.length > 1024) return "";
+  const led = /^led supply=([^\s=]+) vf=([^\s=]+) i=([^\s=]+)mA(?: count=([0-9]+))?$/.exec(snapshot.input);
+  return led ? `led supply=${led[1]} vf=${led[2]} i=${led[3]}mA count=${led[4] ?? "1"}` : "";
+}
+
+function restoredJob(jobs, command) {
+  if (!Array.isArray(jobs) || typeof command !== "string" || !command) return null;
+  for (let jobIndex = 0; jobIndex < jobs.length; jobIndex++) {
+    const job = jobs[jobIndex];
+    for (const pieces of Array.isArray(job?.commands) ? job.commands : []) {
+      if (!Array.isArray(pieces)) continue;
+      const seen = new Set();
+      const pattern = [];
+      let usable = true;
+      let previousWasField = false;
+      for (const piece of pieces) {
+        if (typeof piece !== "number" || !Number.isInteger(piece)) {
+          const literal = safeText(piece);
+          pattern.push(escapeRegExp(literal));
+          if (literal) previousWasField = false;
+          continue;
+        }
+        const field = job.fields?.[piece];
+        if (!field || field.lines || previousWasField) { usable = false; break; }
+        if (seen.has(piece)) pattern.push(`\\k<f${piece}>`);
+        else {
+          seen.add(piece);
+          pattern.push(`(?<f${piece}>[\\s\\S]*?)`);
+        }
+        previousWasField = true;
+      }
+      if (!usable || !seen.size) continue;
+      let match;
+      try { match = new RegExp(`^${pattern.join("")}$`).exec(command); }
+      catch { continue; }
+      if (!match) continue;
+      const values = job.fields.map(field => safeText(field?.start));
+      let valid = true;
+      for (const index of seen) {
+        const value = match.groups?.[`f${index}`];
+        const options = job.fields[index]?.options;
+        if (Array.isArray(options) && options.length &&
+            !options.some(option => safeText(option?.value) === value)) {
+          valid = false;
+          break;
+        }
+        values[index] = value;
+      }
+      if (!valid) continue;
+      const rebuilt = jobCommands(job, values);
+      if (rebuilt.length === 1 && rebuilt[0] === command) return { index: jobIndex, values };
+    }
+  }
+  return null;
 }
 
 /**
@@ -153,6 +244,9 @@ export function createToolForm(id, send, options = {}) {
 
   const { jobs, source } = resolved;
   const filled = jobs.map(job => job.fields.map(field => field.start));
+  const restored = restoredJob(jobs, options?.initialCommand);
+  const initialIndex = restored?.index ?? 0;
+  if (restored) filled[initialIndex] = restored.values;
   const instanceId = `tool-form-${++formSeq}`;
   const errorId = `${instanceId}-error`;
   const outputId = `${instanceId}-output`;
@@ -190,7 +284,9 @@ export function createToolForm(id, send, options = {}) {
     const text = typeof message === "string" ? message.trim() : "";
     for (const el of form.querySelectorAll("[aria-invalid]")) {
       el.removeAttribute("aria-invalid");
-      if (el.getAttribute("aria-describedby") === errorId) el.removeAttribute("aria-describedby");
+      const hint = el.getAttribute("aria-describedby")?.split(" ").filter(id => id !== errorId).join(" ");
+      if (hint) el.setAttribute("aria-describedby", hint);
+      else el.removeAttribute("aria-describedby");
     }
     if (!text) {
       errorBox.textContent = "";
@@ -201,7 +297,8 @@ export function createToolForm(id, send, options = {}) {
     errorBox.hidden = false;
     if (invalidNode) {
       invalidNode.setAttribute("aria-invalid", "true");
-      invalidNode.setAttribute("aria-describedby", errorId);
+      const hint = invalidNode.getAttribute("aria-describedby");
+      invalidNode.setAttribute("aria-describedby", hint ? errorId + " " + hint : errorId);
       invalidNode.focus?.();
     }
   }
@@ -212,7 +309,7 @@ export function createToolForm(id, send, options = {}) {
     outputBox.hidden = !value && !options?.showOutput;
   }
 
-  let current = 0;
+  let current = initialIndex;
   let submitSeq = 0;
   let fieldNodes = [];
 
@@ -232,12 +329,24 @@ export function createToolForm(id, send, options = {}) {
       label.htmlFor = inputId;
       name.textContent = field.label + (field.optional ? " (optional)" : "");
       if (field.large) label.className = "wide";
-      node.addEventListener("input", () => {
+      const syncValue = () => {
         filled[index][i] = node.value;
         if (!errorBox.hidden) setError("");
-      });
+      };
+      node.addEventListener("input", syncValue);
+      node.addEventListener("change", syncValue);
       fieldNodes.push(node);
       label.append(name, node);
+      const rule = fieldRule(resolved.id, job, i);
+      if (rule) {
+        const hint = document.createElement("small");
+        hint.id = inputId + "-hint";
+        hint.textContent = rule.hint;
+        name.id = inputId + "-name";
+        node.setAttribute("aria-labelledby", name.id);
+        node.setAttribute("aria-describedby", hint.id);
+        label.append(hint);
+      }
       return label;
     });
 
@@ -300,8 +409,11 @@ export function createToolForm(id, send, options = {}) {
 
   form.addEventListener("submit", event => {
     event.preventDefault();
+    fieldNodes.forEach((node, i) => {
+      if (node) filled[current][i] = node.value;
+    });
     const job = jobs[current];
-    const invalid = validateJob(job, filled[current]);
+    const invalid = validateJob(resolved.id, job, filled[current]);
     if (invalid) {
       submitSeq++;
       setError(invalid.message, fieldNodes[invalid.index]);
@@ -334,7 +446,7 @@ export function createToolForm(id, send, options = {}) {
   }
   if (jobs.length > 1) root.append(tabs);
   root.append(form, errorBox, outputBox);
-  show(0);
+  show(initialIndex);
 
   root.setError = setError;
   root.clearError = () => setError("");

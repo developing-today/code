@@ -157,7 +157,9 @@ Debounce := {}.{
                 } else if done <= 18446744073709551 {
                     Progress((done * 1000) / delay)
                 } else {
-                    Progress(done / (delay / 1000))
+                    raw = done / (delay / 1000)
+                    ## The rounded denominator can produce 1000 before the deadline.
+                    Progress(if raw >= 1000 { 999 } else { raw })
                 }
             }
         }
@@ -416,6 +418,11 @@ expect Debounce.progress_permille(Debounce.arm(50, 0), 50) == Progress(1000)
 expect Debounce.progress_permille(Debounce.arm(50, 100), 40) == Progress(0)
 expect Debounce.progress_permille(Debounce.arm(50, 100), 75) == Progress(250)
 expect Debounce.progress_permille(Debounce.arm(50, 100), 200) == Progress(1000)
+## Oracle: one tick before a nonzero deadline is still incomplete.
+expect Debounce.progress_permille(
+    Debounce.arm(0, 18446744073709551615),
+    18446744073709551614,
+) == Progress(999)
 
 expect {
     capped = Debounce.cap_deadline(Debounce.arm(50, 100), 90)

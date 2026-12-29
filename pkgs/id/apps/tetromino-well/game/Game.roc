@@ -62,7 +62,7 @@ Game := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = { init, update, view, layout, records, wants, snapshot: kept_snapshot, restore: kept_restore }
 
     stdio_program : {
         init : U64 -> Model,
@@ -2064,3 +2064,58 @@ expect {
         seeded.attempt == reset.attempt + 1 and List.len(seeded.moves) == 0 and
         Str.contains(reset.notice, "forfeited")
 }
+
+## The world host checkpoints only when a restored probe publishes the same
+## records. The records carry the live cursor, the pause flag and the last
+## notice and inspection, none of which the replayed moves rebuild, so the
+## program's snapshot keeps them on a line after the game's own snapshot,
+## which is unchanged.
+kept_marker : Str
+kept_marker = "\n#live "
+
+kept_snapshot : Model -> Str
+kept_snapshot = |m| {
+    paused = if m.paused { "1" } else { "0" }
+    live = Str.join_with([U64.to_str(facing_index(m.cursor_facing)), U64.to_str(m.cursor_col), paused, escape_live(m.notice), escape_live(m.inspect)], "\t")
+    Str.concat(Str.concat(snapshot(m), kept_marker), live)
+}
+
+kept_restore : Str -> Model
+kept_restore = |text| {
+    parts = Str.split_on(text, kept_marker)
+    body = List.first(parts) ?? ""
+    restored = restore(body)
+    fields = Str.split_on(List.last(parts) ?? "", "\t")
+    if List.len(parts) == 2 and snapshot(restored) == body {
+        match fields {
+            [facing_text, col_text, paused_text, notice, inspect] =>
+                match (parse_u64_strict(facing_text), parse_u64_strict(col_text)) {
+                    (Ok(fi), Ok(col)) =>
+                        match facing_from_index(fi) {
+                            Ok(facing) => { ..restored, cursor_facing: facing, cursor_col: col, paused: paused_text == "1", notice: unescape_live(notice), inspect: unescape_live(inspect) }
+                            Err(_) => restored
+                        }
+                    _ => restored
+                }
+            _ => restored
+        }
+    } else {
+        restore(text)
+    }
+}
+
+## Tabs and newlines in a notice would break the live line, so they travel
+## as \t and \n, with \\ for a backslash.
+escape_live : Str -> Str
+escape_live = |text| Str.join_with(List.map(Str.split_on(text, "\\"), |piece| Str.join_with(List.map(Str.split_on(piece, "\n"), |p| Str.join_with(Str.split_on(p, "\t"), "\\t")), "\\n")), "\\\\")
+
+unescape_live : Str -> Str
+unescape_live = |text| Str.join_with(List.map(Str.split_on(text, "\\\\"), |piece| Str.join_with(Str.split_on(Str.join_with(Str.split_on(piece, "\\n"), "\n"), "\\t"), "\t")), "\\")
+
+expect {
+    moved = update(update(init(3), 1, "a"), 1, "help")
+    back = kept_restore(kept_snapshot(moved))
+    back.cursor_col == moved.cursor_col and back.notice == moved.notice and back.paused == moved.paused and snapshot(back) == snapshot(moved)
+}
+
+expect unescape_live(escape_live("a\tb\nc\\d")) == "a\tb\nc\\d"

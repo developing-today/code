@@ -48,7 +48,7 @@ This chapter covers only verified names: configuration files, environment variab
 ### `pm-stack/platform/workers.json` — the Workers registry
 
 - **What it is:** The platform registry of Cloudflare Workers, checked 2026-11-23, with a `workers.test.ts` that holds the list to the repo's wrangler files. The console's `#more/platform` view is drawn from this file.
-- **Shape:** 33 workers (historically 24 at the 2026-11-30 re-derivation, #17422 + #17455 + #17664; D6: the JSON wins). Each entry records the worker's state — 31 are "in service" (27 deployed from GitHub Actions, 4 deployed by hand) and 2 are "not deployed"; both `pm-notify` (`pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26) and `decision-events` are "in service", deployed from GitHub Actions.
+- **Shape:** 34 workers (historically 24 at the 2026-11-30 re-derivation, #17422 + #17455 + #17664; D6: the JSON wins). Each entry records the worker's state — 32 are "in service" (28 deployed from GitHub Actions, 4 deployed by hand) and 2 are "not deployed"; both `pm-notify` (`pm-notify-deploy.yml`, #14950; originally deployed by hand on 2026-11-26) and `decision-events` are "in service", deployed from GitHub Actions.
 - **Behaviour:** The README defines what "joined the platform" means: listed, Actions-deployed, version-reporting, named secrets, visible in the app.
 
 ### Wrangler configuration files

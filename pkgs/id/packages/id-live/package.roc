@@ -1,1 +1,1 @@
-package [Controls, Frame, Sequence, Interpolate, Seed, TickLoop] { foundation: "../id-foundation/package.roc" }
+package [Controls, Frame, Sequence, Interpolate, Seed, TickLoop, FrameBudget] { foundation: "../id-foundation/package.roc" }

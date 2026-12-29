@@ -54,7 +54,9 @@ Model : {
     level : U64,
     xp : U64,
     hero_hp : Health.State,
-    inv : Inventory.State,
+    # Carry one reference through turns that leave all six gear slots
+    # untouched. Only replace it after a successful inventory change.
+    gear : Box(Inventory.State),
     bank : Currency.Bank,
     npcs : List(Npc.State),
     journal : Quest.Journal,
@@ -62,6 +64,9 @@ Model : {
     dragon_slain : U64,
     wins : U64,
     prestige : U64,
+    hints_used : U64,
+    undos_used : U64,
+    assist_debt : U64,
     events : List(Str),
     command_log : List(Str),
     notice : Str,
@@ -122,6 +127,19 @@ max_command_log = 2000
 
 max_event_log : U64
 max_event_log = 24
+
+# Assist economy: hints and undos are capped per saga and each costs
+# score. The debt is recorded on the DI1 tape itself ('hint' commands and
+# 'assist' undo markers), and reset/next carry it over, so neither undo
+# nor reset nor a snapshot restore can refund it.
+max_hints : U64
+max_hints = 20
+
+max_undos : U64
+max_undos = 20
+
+assist_cost : U64
+assist_cost = 25
 
 xp_for_next : U64 -> U64
 xp_for_next = |level| level * 40
@@ -555,18 +573,38 @@ init_bank = {
     Currency.transfer(b1, currency_code, "treasury", "hero", starting_gold, "starting purse") ?? b1
 }
 
+# The starting loadout and four quest definitions are fixed, never
+# supplied by a player or save. Check them against the generic constructors
+# below instead of replaying equipment swaps and DAG validation on every
+# fresh hero. Purchases, equipment changes and quests still use their APIs.
+starter_item : Inventory.ItemDef -> Inventory.ItemStack
+starter_item = |def| { def, quantity: 1, durability: def.max_durability }
+
 init_inventory : Inventory.State
 init_inventory = {
-    i0 = Inventory.new(12, 80)
-    i1 = Inventory.add_item(i0, twig_club, 1) ?? i0
-    i2 = Inventory.equip_from_bag(i1, 0) ?? i1
-    i3 = Inventory.add_item(i2, cloth_tunic, 1) ?? i2
-    i4 = Inventory.equip_from_bag(i3, 0) ?? i3
-    Inventory.add_item(i4, red_tonic, 1) ?? i4
+    empty = Inventory.new(12, 80)
+    {
+        ..empty,
+        bag: [starter_item(red_tonic)],
+        equipment: {
+            ..empty.equipment,
+            weapon: Equipped(starter_item(twig_club)),
+            armor: Equipped(starter_item(cloth_tunic)),
+        },
+    }
 }
 
 init_journal : Quest.Journal
-init_journal = Quest.new_journal(initial_quest_defs) ?? { entries: [], total_xp: 0, total_gold: 0, flags: [] }
+init_journal = {
+    entries: List.map(initial_quest_defs, |def| {
+        def,
+        status: if List.is_empty(def.prerequisites) { Available } else { Locked },
+        objectives: def.objectives,
+    }),
+    total_xp: 0,
+    total_gold: 0,
+    flags: [],
+}
 
 init : U64 -> Model
 init = |seed| {
@@ -583,7 +621,7 @@ init = |seed| {
         level: 1,
         xp: 0,
         hero_hp: make_health(base_max_hp(1), 3),
-        inv: init_inventory,
+        gear: Box.box(init_inventory),
         bank: init_bank,
         npcs: initial_npcs,
         journal: init_journal,
@@ -591,6 +629,9 @@ init = |seed| {
         dragon_slain: 0,
         wins: 0,
         prestige: 0,
+        hints_used: 0,
+        undos_used: 0,
+        assist_debt: 0,
         events: ["Day 1: Arrived at the Red Dragon Inn in Redbrook."],
         command_log: [],
         notice: "Welcome to the Red Dragon Inn! Type 'forest' to hunt, 'talk' for quests, or 'help'.",
@@ -644,29 +685,29 @@ add_stat_i64 = |base, delta| {
     }
 }
 
+inventory : Model -> Inventory.State
+inventory = |m| Box.unbox(m.gear)
+
 hero_attack : Model -> U64
-hero_attack = |m| add_stat_i64(base_attack(m.level), Inventory.total_stats(m.inv).attack)
+hero_attack = |m| add_stat_i64(base_attack(m.level), Inventory.total_stats(inventory(m)).attack)
 
 hero_defense : Model -> U64
-hero_defense = |m| add_stat_i64(base_defense(m.level), Inventory.total_stats(m.inv).defense)
-
-hero_speed : Model -> U64
-hero_speed = |m| add_stat_i64(base_speed(m.level), Inventory.total_stats(m.inv).speed)
+hero_defense = |m| add_stat_i64(base_defense(m.level), Inventory.total_stats(inventory(m)).defense)
 
 weapon_name : Model -> Str
-weapon_name = |m| match m.inv.equipment.weapon {
+weapon_name = |m| match inventory(m).equipment.weapon {
     Equipped(stack) => stack.def.name
     Empty => "Fists"
 }
 
 armor_name : Model -> Str
-armor_name = |m| match m.inv.equipment.armor {
+armor_name = |m| match inventory(m).equipment.armor {
     Equipped(stack) => stack.def.name
     Empty => "Rags"
 }
 
 tonic_count : Model -> U64
-tonic_count = |m| Inventory.count_by_id(m.inv, "tonic")
+tonic_count = |m| Inventory.count_by_id(inventory(m), "tonic")
 
 append_event : List(Str), Str -> List(Str)
 append_event = |events, msg| {
@@ -700,7 +741,7 @@ record_cmd = |m, raw_cmd| {
 
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.map(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| if b == 58 or b == 59 or b == 9 or b == 10 or b == 13 { 32 } else { b })
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
@@ -769,7 +810,15 @@ canonical_cmd = |raw| {
     } else if joined == "rematch" {
         "next"
     } else if verb == "go" {
-        if arg1 == "" { "go" } else { "go ${canonical_place(arg1)}" }
+        if List.len(parts) > 2 {
+            joined
+        } else if arg1 == "" {
+            "go"
+        } else {
+            "go ${canonical_place(arg1)}"
+        }
+    } else if verb == "bank" and List.len(parts) > 3 {
+        joined
     } else if verb == "bank" {
         action = match arg1 {
             "dep" => "deposit"
@@ -896,13 +945,16 @@ pick_encounter = |m| {
 
 make_hero_combatant : Model -> Combat.Combatant
 make_hero_combatant = |m| {
-    id: "hero",
-    name: "Wanderer",
-    health: m.hero_hp,
-    attack: hero_attack(m),
-    defense: hero_defense(m),
-    speed: hero_speed(m),
-    target_priority: Frontline,
+    stats = Inventory.total_stats(inventory(m))
+    {
+        id: "hero",
+        name: "Wanderer",
+        health: m.hero_hp,
+        attack: add_stat_i64(base_attack(m.level), stats.attack),
+        defense: add_stat_i64(base_defense(m.level), stats.defense),
+        speed: add_stat_i64(base_speed(m.level), stats.speed),
+        target_priority: Frontline,
+    }
 }
 
 make_master_combatant : U64 -> Combat.Combatant
@@ -916,28 +968,19 @@ make_master_combatant = |level| {
     target_priority: Frontline,
 }
 
-make_red_dragon : Combat.BossFight
-make_red_dragon = {
+start_dragon_fight : Model -> Combat.BossFight
+start_dragon_fight = |m| {
     boss : Combat.Combatant
     boss = {
         id: "red_dragon",
         name: "Vermithrax the Red",
-        health: make_health(140, 1),
-        attack: 20,
+        health: make_health(dragon_hp_for(m.wins), 1),
+        attack: dragon_attack_for(m.wins),
         defense: 5,
         speed: 12,
         target_priority: Frontline,
     }
-    hero_placeholder : Combat.Combatant
-    hero_placeholder = {
-        id: "hero",
-        name: "Wanderer",
-        health: make_health(base_max_hp(1), 3),
-        attack: base_attack(1),
-        defense: base_defense(1),
-        speed: base_speed(1),
-        target_priority: Frontline,
-    }
+    party = [make_hero_combatant(m)]
     phases = [
         { phase_index: 1, name: "Awakened Wyrm", hp_threshold_pct: 100, attack_bonus_pct: 0, defense_bonus: 0 },
         { phase_index: 2, name: "Crimson Fury", hp_threshold_pct: 60, attack_bonus_pct: 25, defense_bonus: 2 },
@@ -950,7 +993,7 @@ make_red_dragon = {
     fallback : Combat.BossFight
     fallback = {
         boss,
-        party: [hero_placeholder],
+        party,
         phases,
         current_phase: 1,
         enrage_tick: 18,
@@ -959,40 +1002,23 @@ make_red_dragon = {
         telegraph: None,
         loot_table: loot,
         dropped_loot: [],
-        seed: 1,
+        seed: m.rng,
         status: Active,
         phase_transitions: 0,
     }
-    Combat.init_boss_fight(boss, [hero_placeholder], phases, 18, loot, 1) ?? fallback
+    Combat.init_boss_fight(boss, party, phases, 18, loot, m.rng) ?? fallback
 }
 
-start_dragon_fight : Model -> Combat.BossFight
-start_dragon_fight = |m| {
-    base = make_red_dragon
-    boss = { ..base.boss, health: make_health(dragon_hp_for(m.wins), 1), attack: dragon_attack_for(m.wins) }
-    hero_c = make_hero_combatant(m)
-    match Combat.init_boss_fight(boss, [hero_c], base.phases, base.enrage_tick, base.loot_table, m.rng) {
-        Ok(f) => f
-        Err(_) => { ..base, boss, party: [hero_c], seed: m.rng }
-    }
-}
-
-sync_hero_from_party : Model, List(Combat.Combatant) -> Model
-sync_hero_from_party = |m, party| {
-    match List.first(party) {
-        Ok(hero_c) => { ..m, hero_hp: hero_c.health }
-        Err(_) => m
-    }
-}
-
-apply_death_penalty : Model, Str -> Model
-apply_death_penalty = |m, killer| {
-    if m.hero_hp.lives == 0 {
+apply_death_penalty : Model, Health.State, U64, Str -> Model
+apply_death_penalty = |m, hp, rng, killer| {
+    if hp.lives == 0 {
         {
             ..m,
+            rng,
             mode: Explore,
             location: Inn,
             phase: "lost",
+            hero_hp: hp,
             events: append_event(m.events, "Slain permanently by ${killer}."),
             notice: "You fell to ${killer} and have no lives left. Type 'next' for a new hero or 'reset' to begin anew.",
         }
@@ -1002,12 +1028,13 @@ apply_death_penalty = |m, killer| {
             Ok(nb) => nb
             Err(_) => m.bank
         }
-        revived = match Health.revive(m.hero_hp, m.hero_hp.max_hp / 2) {
+        revived = match Health.revive(hp, hp.max_hp / 2) {
             Ok(h) => h
-            Err(_) => make_health(m.hero_hp.max_hp, m.hero_hp.lives)
+            Err(_) => make_health(hp.max_hp, hp.lives)
         }
         {
             ..m,
+            rng,
             mode: Explore,
             location: Inn,
             hero_hp: revived,
@@ -1038,35 +1065,138 @@ grant_loot_items = |inv, grants| {
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     cmd = canonical_cmd(raw)
-    if cmd == "" or cmd == "tick" {
+    if cmd == "" {
+        { ..m, inspect: "", notice: "Empty command. Nothing happened. Type 'help' for commands or send a Buttons label verbatim." }
+    } else if cmd == "tick" {
         m
     } else if cmd == "reset" {
-        fresh = init(m.seed)
-        { ..fresh, notice: "New adventure started at the Red Dragon Inn (seed ${m.seed.to_str()})." }
+        cmd_reset(m)
     } else if cmd == "undo" {
         cmd_undo(m)
+    } else if !arity_ok(cmd) {
+        record_cmd({ ..m, inspect: "", notice: "Too many words: '${cmd}' was not acted on. Send one command exactly as shown in Buttons/help (e.g. 'forest', 'go inn', 'bank deposit 10')." }, cmd)
     } else if List.len(m.command_log) >= max_command_log {
-        { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' for a new run." }
+        { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'undo' to make room." }
     } else {
         next = dispatch(m, cmd)
         record_cmd(next, cmd)
     }
 }
 
-# Undo pops the last recorded command and replays the truncated DI1 tape
-# from init(seed). Undo itself is never recorded, so the snapshot of the
-# undone state is exactly the truncated tape and restores byte-for-byte
-# (only the notice differs, as with 'reset'). Works from terminal phases
-# too: undoing the killing blow, the deadline-crossing 'nextday', or a
-# 'next' rematch returns to the moment before it. It also shrinks a full
-# tape, so it is handled before the command-log cap check in update.
+# Extra words are never silently ignored or acted on: zero-argument
+# verbs take no arguments, 'go'/'order' take at most one, 'bank' at most
+# two. 'buy'/'equip' take an item phrase (unknown phrases get a
+# not-sold/not-in-bag notice); unknown verbs get the unknown notice.
+arity_ok : Str -> Bool
+arity_ok = |cmd| {
+    parts = List.keep_if(Str.split_on(cmd, " "), |part| part != "")
+    verb = List.first(parts) ?? ""
+    zero_arg = ["forest", "attack", "heal", "flee", "rest", "talk", "challenge", "dragon", "nextday", "next", "hint", "forage", "brew", "repair", "story", "inv", "quests", "graph", "legend", "help", "records", "reset", "undo", "tick", "assist"]
+    if List.contains(zero_arg, verb) {
+        List.len(parts) == 1
+    } else if verb == "go" or verb == "order" {
+        List.len(parts) <= 2
+    } else if verb == "bank" {
+        List.len(parts) <= 3
+    } else {
+        Bool.True
+    }
+}
+
+# Reset starts a fresh hero but preserves the saga setup: seed, wins
+# (dragon difficulty/deadline), prestige, and assist debt/caps. It is
+# recorded on the tape like 'next', so a snapshot replays it exactly and
+# undoing it returns to the pre-reset hero (at assist cost). At a full
+# tape it is refused rather than silently dropping the marker.
+cmd_reset : Model -> Model
+cmd_reset = |m| {
+    if List.len(m.command_log) >= max_command_log {
+        { ..m, inspect: "", notice: "Command tape full (${max_command_log.to_str()}); 'reset' needs room to record. Type 'undo' first." }
+    } else {
+        fresh = init(m.seed)
+        carried = {
+            ..fresh,
+            wins: m.wins,
+            prestige: m.prestige,
+            hints_used: m.hints_used,
+            undos_used: m.undos_used,
+            assist_debt: m.assist_debt,
+            command_log: m.command_log,
+            notice: "New adventure started at the Red Dragon Inn (seed ${m.seed.to_str()}, wins ${m.wins.to_str()}, prestige ${m.prestige.to_str()}, assist debt ${m.assist_debt.to_str()} carried over).",
+        }
+        record_cmd(carried, "reset")
+    }
+}
+
+# A hint names the next objective, capped at max_hints per saga and
+# costing assist_cost score each. The 'hint' command itself is on the
+# tape, so replay/restore re-charges it; undoing a hint swaps it for an
+# 'assist' marker of equal cost, so the debt is never refunded.
+cmd_hint : Model -> Model
+cmd_hint = |m| {
+    if m.hints_used >= max_hints {
+        { ..m, inspect: "", notice: "No hints left (${max_hints.to_str()} used). The GOAL line, 'help', and 'legend' still show the way." }
+    } else {
+        {
+            ..m,
+            inspect: "",
+            hints_used: m.hints_used + 1,
+            assist_debt: m.assist_debt + assist_cost,
+            notice: "${hint_text(m)} (-${assist_cost.to_str()} score; ${(max_hints - (m.hints_used + 1)).to_str()} hints left)",
+        }
+    }
+}
+
+# The 'assist' tape marker left by undo: replaying it re-charges the
+# undo cost and cap slot. Typing it by hand only ever costs the typer.
+cmd_assist : Model -> Model
+cmd_assist = |m| {
+    {
+        ..m,
+        inspect: "",
+        undos_used: m.undos_used + 1,
+        assist_debt: m.assist_debt + assist_cost,
+        notice: "Assist marker recorded (-${assist_cost.to_str()} score; undo debt cannot be refunded).",
+    }
+}
+
+last_non_assist_index : List(Str) -> Try(U64, [None])
+last_non_assist_index = |cmds| {
+    List.fold(List.map_with_index(cmds, |c, i| { c, i }), Err(None), |acc, e| {
+        if e.c == "assist" { acc } else { Ok(e.i) }
+    })
+}
+
+remove_at : List(Str), U64 -> List(Str)
+remove_at = |cmds, idx| {
+    List.map(List.keep_if(List.map_with_index(cmds, |c, i| { c, i }), |e| e.i != idx), |e| e.c)
+}
+
+can_undo : Model -> Bool
+can_undo = |m| m.undos_used < max_undos and last_non_assist_index(m.command_log) != Err(None)
+
+left_of : U64, U64 -> U64
+left_of = |used, cap| if used >= cap { 0 } else { cap - used }
+
+# Undo removes the last non-assist command from the tape, appends an
+# 'assist' marker (the undo cost/cap slot), and replays. Capped at
+# max_undos per saga; the marker stays on the tape through reset/next/
+# restore, so the debt cannot be refunded. Works from terminal phases
+# (undoing the killing blow or the fatal 'nextday') and on a full tape
+# (the marker replaces the removed command, so length is unchanged).
 cmd_undo : Model -> Model
 cmd_undo = |m| {
-    match List.last(m.command_log) {
-        Err(_) => { ..m, notice: "Nothing to undo yet. Type 'hint' for your next objective or 'help' for commands." }
-        Ok(last_cmd) => {
-            replayed = play(init(m.seed), List.drop_last(m.command_log, 1))
-            { ..replayed, notice: "Undid '${last_cmd}'. ${replayed.notice}" }
+    if m.undos_used >= max_undos {
+        { ..m, inspect: "", notice: "No undos left (${max_undos.to_str()} used, -${assist_cost.to_str()} score each). Type 'next' or 'reset' to start a new hero." }
+    } else {
+        match last_non_assist_index(m.command_log) {
+            Err(_) => { ..m, inspect: "", notice: "Nothing to undo yet. Type 'hint' for your next objective or 'help' for commands." }
+            Ok(idx) => {
+                removed = List.get(m.command_log, idx) ?? ""
+                new_log = List.append(remove_at(m.command_log, idx), "assist")
+                replayed = play(init(m.seed), new_log)
+                { ..replayed, inspect: "", notice: "Undid '${removed}' (assist debt ${replayed.assist_debt.to_str()} total; ${left_of(replayed.undos_used, max_undos).to_str()} undos left)." }
+            }
         }
     }
 }
@@ -1081,23 +1211,44 @@ stdio_update = |m, line| {
     }
 }
 
+# Town commands cannot change the world mid-fight. Inspect just the mode
+# tag, never the nested duel, party, equipment or encounter data.
+exploring : ActiveMode -> Bool
+exploring = |mode| match mode {
+    Explore => Bool.True
+    _ => Bool.False
+}
+
+combat_refusal : Str -> Str
+combat_refusal = |verb| match verb {
+    "go" => "Finish or 'flee' your current fight before travelling."
+    "buy" => "You cannot shop during combat!"
+    "equip" => "No time to swap gear mid-fight! Finish or flee first."
+    "bank" => "Leave combat before visiting Redbrook Bank."
+    "rest" => "Cannot rest while in combat!"
+    "talk" => "No time to chat mid-fight! 'attack', 'heal', or 'flee' first."
+    "challenge" => "Finish your current fight first."
+    "dragon" => "Finish your current fight first."
+    "nextday" => "Finish or flee combat before sleeping until tomorrow."
+    "forage" => "Inn chores wait until the fight ends! 'attack', 'heal', or 'flee' first."
+    "brew" => "Inn chores wait until the fight ends! 'attack', 'heal', or 'flee' first."
+    "repair" => "Inn chores wait until the fight ends! 'attack', 'heal', or 'flee' first."
+    "story" => "Inn chores wait until the fight ends! 'attack', 'heal', or 'flee' first."
+    "order" => "Cellar orders wait until the fight ends! 'attack', 'heal', or 'flee' first."
+    _ => ""
+}
+
 dispatch : Model, Str -> Model
 dispatch = |m, cmd| {
-    # Inspect toggles (work anytime)
-    if cmd == "help" or cmd == "?" {
-        { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
-    } else if cmd == "legend" or cmd == "map" {
-        { ..m, inspect: if m.inspect == "legend" { "" } else { "legend" } }
-    } else if cmd == "graph" {
-        { ..m, inspect: if m.inspect == "graph" { "" } else { "graph" } }
-    } else if cmd == "inv" or cmd == "inventory" or cmd == "bag" {
-        { ..m, inspect: if m.inspect == "inv" { "" } else { "inv" } }
-    } else if cmd == "quests" or cmd == "journal" {
-        { ..m, inspect: if m.inspect == "quests" { "" } else { "quests" } }
-    } else if cmd == "records" {
-        { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
+    # canonical_cmd has already resolved every inspect alias.
+    if List.contains(["help", "legend", "graph", "inv", "quests", "records"], cmd) {
+        { ..m, inspect: if m.inspect == cmd { "" } else { cmd } }
     } else if cmd == "hint" {
-        { ..m, inspect: "", notice: hint_text(m) }
+        cmd_hint(m)
+    } else if cmd == "assist" {
+        # Undo markers charge even in terminal phases, where play
+        # commands are refused below.
+        cmd_assist(m)
     } else if cmd == "next" and (m.phase == "won" or m.phase == "lost") {
         cmd_next_run(m)
     } else if m.phase == "won" {
@@ -1107,67 +1258,72 @@ dispatch = |m, cmd| {
     } else {
         base = { ..m, inspect: "" }
         parts = List.keep_if(Str.split_on(cmd, " "), |p| p != "")
-        verb = List.first(parts) ?? ""
+        raw_verb = List.first(parts) ?? ""
+        verb = match raw_verb {
+            "fight" => "forest"
+            "f" => "forest"
+            "a" => "attack"
+            "h" => "heal"
+            "run" => "flee"
+            _ => raw_verb
+        }
         arg1 = List.get(parts, 1) ?? ""
         arg2 = List.get(parts, 2) ?? ""
-        match verb {
-            "go" => cmd_go(base, arg1)
-            "forest" => cmd_forest(base)
-            "fight" => cmd_forest(base)
-            "f" => cmd_forest(base)
-            "attack" => cmd_attack(base)
-            "a" => cmd_attack(base)
-            "heal" => cmd_heal(base)
-            "h" => cmd_heal(base)
-            "flee" => cmd_flee(base)
-            "run" => cmd_flee(base)
-            "buy" => cmd_buy(base, Str.join_with(List.drop_first(parts, 1), " "))
-            "equip" => cmd_equip(base, Str.join_with(List.drop_first(parts, 1), " "))
-            "bank" => cmd_bank(base, arg1, arg2)
-            "rest" => cmd_rest(base)
-            "talk" => cmd_talk(base)
-            "challenge" => cmd_challenge(base)
-            "dragon" => cmd_dragon(base)
-            "nextday" => cmd_nextday(base)
-            "next" => { ..base, notice: hint_text(base) }
-            "hint" => { ..base, notice: hint_text(base) }
-            "forage" => cmd_inn_action(base, Inn.Action.Forage, "Foraged +2 wood, +1 herb.")
-            "brew" => cmd_inn_action(base, Inn.Action.Batch, "Brewed a cellar batch (+4 inn coins).")
-            "repair" => cmd_inn_action(base, Inn.Action.Repair, "Repaired the inn (+3 inn coins, +2 renown).")
-            "story" => cmd_inn_action(base, Inn.Action.Story, "Hosted a story night (+1 renown).")
-            "order" => cmd_inn_order(base, arg1)
-            _ => { ..base, notice: "Unknown command '${cmd}'. Nothing happened. Type 'hint' for your next objective, 'help' for commands, or send a Buttons label verbatim." }
+        refusal = if exploring(m.mode) { "" } else { combat_refusal(verb) }
+        if refusal != "" {
+            { ..base, notice: refusal }
+        } else {
+            match verb {
+                "go" => cmd_go(base, arg1)
+                "forest" => cmd_forest(base)
+                "attack" => cmd_attack(base)
+                "heal" => cmd_heal(base)
+                "flee" => cmd_flee(base)
+                "buy" => cmd_buy(base, Str.join_with(List.drop_first(parts, 1), " "))
+                "equip" => cmd_equip(base, Str.join_with(List.drop_first(parts, 1), " "))
+                "bank" => cmd_bank(base, arg1, arg2)
+                "rest" => cmd_rest(base)
+                "talk" => cmd_talk(base)
+                "challenge" => cmd_challenge(base)
+                "dragon" => cmd_dragon(base)
+                "nextday" => cmd_nextday(base)
+                "next" => cmd_hint(base)
+                "hint" => cmd_hint(base)
+                "assist" => cmd_assist(base)
+                "forage" => cmd_inn_action(base, Inn.Action.Forage, "Foraged +2 wood, +1 herb.")
+                "brew" => cmd_inn_action(base, Inn.Action.Batch, "Brewed a cellar batch (+4 inn coins).")
+                "repair" => cmd_inn_action(base, Inn.Action.Repair, "Repaired the inn (+3 inn coins, +2 renown).")
+                "story" => cmd_inn_action(base, Inn.Action.Story, "Hosted a story night (+1 renown).")
+                "order" => cmd_inn_order(base, arg1)
+                _ => { ..base, notice: "Unknown command '${cmd}'. Nothing happened. Type 'hint' for your next objective, 'help' for commands, or send a Buttons label verbatim." }
+            }
         }
     }
 }
 
+visit_with_notice : Model, Location, Str -> Model
+visit_with_notice = |m, location, notice| { ..m, location, notice }
+
 cmd_go : Model, Str -> Model
 cmd_go = |m, dest| {
-    if m.mode != Explore {
-        { ..m, notice: "Finish or 'flee' your current fight before travelling." }
-    } else {
-        match dest {
-            "inn" => { ..m, location: Inn, notice: "You step into the warm Red Dragon Inn. Try 'talk', 'rest', or inn chores." }
-            "tavern" => { ..m, location: Inn, notice: "You step into the warm Red Dragon Inn. Try 'talk', 'rest', or inn chores." }
-            "forest" => { ..m, location: Forest, notice: "You enter the Whispering Woods (${m.fights_left.to_str()} fights left). Type 'fight'." }
-            "woods" => { ..m, location: Forest, notice: "You enter the Whispering Woods (${m.fights_left.to_str()} fights left). Type 'fight'." }
-            "armory" => { ..m, location: Armory, notice: "Hilda's Armory: type 'buy <item>' or 'talk'. Gold: ${hero_gold(m).to_str()}g." }
-            "shop" => { ..m, location: Armory, notice: "Hilda's Armory: type 'buy <item>' or 'talk'. Gold: ${hero_gold(m).to_str()}g." }
-            "bank" => { ..m, location: Bank, notice: "Redbrook Bank: Purse ${hero_gold(m).to_str()}g, Vault ${vault_gold(m).to_str()}g." }
-            "healer" => { ..m, location: Healer, notice: "Apothecary: type 'heal' for full restore (${healer_cost.to_str()}g)." }
-            "master" => { ..m, location: Master, notice: "Master Turgon's Yard: 'challenge' to level up (need ${xp_for_next(m.level).to_str()} XP)." }
-            "yard" => { ..m, location: Master, notice: "Master Turgon's Yard: 'challenge' to level up (need ${xp_for_next(m.level).to_str()} XP)." }
-            "dragon" => { ..m, location: DragonLair, notice: "Heat scorches the cavern mouth. Type 'dragon' to face Vermithrax the Red!" }
-            "lair" => { ..m, location: DragonLair, notice: "Heat scorches the cavern mouth. Type 'dragon' to face Vermithrax the Red!" }
-            _ => {
-                if dest == "" {
-                    { ..m, notice: "Usage: go <inn|forest|armory|bank|healer|master|dragon>" }
-                } else {
-                    { ..m, notice: "No place '${dest}' in Redbrook. Usage: go <inn|forest|armory|bank|healer|master|dragon>" }
-                }
+    # canonical_place resolves aliases before dispatch.
+    visit = match dest {
+        "inn" => { location: Inn, notice: "You step into the warm Red Dragon Inn. Try 'talk', 'rest', or inn chores." }
+        "forest" => { location: Forest, notice: "You enter the Whispering Woods (${m.fights_left.to_str()} fights left). Type 'fight'." }
+        "armory" => { location: Armory, notice: "Hilda's Armory: type 'buy <item>' or 'talk'. Gold: ${hero_gold(m).to_str()}g." }
+        "bank" => { location: Bank, notice: "Redbrook Bank: Purse ${hero_gold(m).to_str()}g, Vault ${vault_gold(m).to_str()}g." }
+        "healer" => { location: Healer, notice: "Apothecary: type 'heal' for full restore (${healer_cost.to_str()}g)." }
+        "master" => { location: Master, notice: "Master Turgon's Yard: 'challenge' to level up (need ${xp_for_next(m.level).to_str()} XP)." }
+        "dragon" => { location: DragonLair, notice: "Heat scorches the cavern mouth. Type 'dragon' to face Vermithrax the Red!" }
+        _ => {
+            if dest == "" {
+                { location: m.location, notice: "Usage: go <inn|forest|armory|bank|healer|master|dragon>" }
+            } else {
+                { location: m.location, notice: "No place '${dest}' in Redbrook. Usage: go <inn|forest|armory|bank|healer|master|dragon>" }
             }
         }
     }
+    visit_with_notice(m, visit.location, visit.notice)
 }
 
 cmd_forest : Model -> Model
@@ -1221,12 +1377,13 @@ resolve_forest_attack = |m, enc| {
         next_enc = { ..enc, hp: enc.hp - dmg }
         foe_dmg = Combat.compute_damage(enc.attack, hero_defense(m), 100)
         hit = Health.apply_damage(m.hero_hp, foe_dmg)
-        updated = { ..m, hero_hp: hit.state, mode: ForestFight(next_enc) }
         if hit.died {
-            apply_death_penalty(updated, enc.name)
+            apply_death_penalty(m, hit.state, m.rng, enc.name)
         } else {
             {
-                ..updated,
+                ..m,
+                hero_hp: hit.state,
+                mode: ForestFight(next_enc),
                 notice: "You deal ${dmg.to_str()} to ${enc.name} (${next_enc.hp.to_str()}/${enc.max_hp.to_str()}). It hits back for ${hit.hp_lost.to_str()}!",
             }
         }
@@ -1238,12 +1395,13 @@ resolve_duel_attack = |m, duel| {
     match Combat.duel_step_round(duel) {
         Err(_) => { ..m, mode: Explore, notice: "Duel ended." }
         Ok(next_duel) => {
-            synced = { ..m, hero_hp: next_duel.challenger.health, rng: next_duel.seed }
             match next_duel.outcome {
                 Pending => {
                     last = List.last(next_duel.history) ?? { round: next_duel.round, first: Challenger, first_damage: 0, second_damage: 0 }
                     {
-                        ..synced,
+                        ..m,
+                        rng: next_duel.seed,
+                        hero_hp: next_duel.challenger.health,
                         mode: MasterDuel(next_duel),
                         notice: "Duel R${last.round.to_str()}: You ${next_duel.challenger.health.hp.to_str()} HP, Turgon ${next_duel.opponent.health.hp.to_str()} HP. ('attack', 'heal', 'flee')",
                     }
@@ -1256,7 +1414,8 @@ resolve_duel_attack = |m, duel| {
                         next_bank = treasury_transfer_to_hero(m.bank, 50, "master duel purse")
                         next_journal = Quest.record_event(m.journal, Defeated("master", 1))
                         {
-                            ..synced,
+                            ..m,
+                            rng: next_duel.seed,
                             mode: Explore,
                             location: Master,
                             level: next_level,
@@ -1274,7 +1433,8 @@ resolve_duel_attack = |m, duel| {
                             Err(_) => make_health(m.hero_hp.max_hp, m.hero_hp.lives)
                         }
                         {
-                            ..synced,
+                            ..m,
+                            rng: next_duel.seed,
                             mode: Explore,
                             hero_hp: { ..revived, lives: m.hero_hp.lives },
                             events: append_event(m.events, "Sparred with Master Turgon and was defeated."),
@@ -1294,7 +1454,7 @@ resolve_dragon_attack = |m, fight| {
         Ok(res1) => {
             if res1.fight.status == Defeated {
                 next_bank = treasury_transfer_to_hero(m.bank, 500, "red dragon hoard")
-                next_inv = grant_loot_items(m.inv, res1.fight.dropped_loot)
+                next_inv = grant_loot_items(inventory(m), res1.fight.dropped_loot)
                 next_journal = Quest.record_event(m.journal, Defeated("red_dragon", 1))
                 loot_note = if List.len(res1.fight.dropped_loot) > 0 {
                     " Loot: " |> Str.concat(Str.join_with(List.map(res1.fight.dropped_loot, |g| "${g.quantity.to_str()}x ${g.item_id}"), ", "))
@@ -1305,7 +1465,7 @@ resolve_dragon_attack = |m, fight| {
                     ..m,
                     mode: Explore,
                     location: DragonLair,
-                    inv: next_inv,
+                    gear: Box.box(next_inv),
                     bank: next_bank,
                     journal: next_journal,
                     xp: m.xp + 200,
@@ -1333,7 +1493,12 @@ resolve_dragon_attack = |m, fight| {
                 match Combat.boss_tick(f_tele) {
                     Err(_) => { ..m, mode: Explore, notice: "The dragon battle has ended." }
                     Ok(res2) => {
-                        synced = sync_hero_from_party(m, res2.fight.party)
+                        # Carry only health alongside the current boss state.
+                        # The rest of the model changes once at turn end.
+                        party_hp = match List.first(res2.fight.party) {
+                            Ok(hero_c) => hero_c.health
+                            Err(_) => m.hero_hp
+                        }
                         # Standard claw counter-attack on non-telegraph resolution ticks
                         after_claw = if res2.fight.status == Active and !List.any(res2.events, |ev| match ev {
                             TelegraphResolved(_, _) => Bool.True
@@ -1344,22 +1509,22 @@ resolve_dragon_attack = |m, fight| {
                                 None => 0
                             }
                             enrage_bonus = if res2.fight.enraged { 50.U64 } else { 0.U64 }
-                            claw_dmg = Combat.compute_damage(res2.fight.boss.attack, hero_defense(synced), 100 + phase_bonus + enrage_bonus)
-                            claw_hit = Health.apply_damage(synced.hero_hp, claw_dmg)
+                            claw_dmg = Combat.compute_damage(res2.fight.boss.attack, hero_defense(m), 100 + phase_bonus + enrage_bonus)
+                            claw_hit = Health.apply_damage(party_hp, claw_dmg)
                             next_party = match List.first(res2.fight.party) {
                                 Ok(hc) => [{ ..hc, health: claw_hit.state }]
                                 Err(_) => res2.fight.party
                             }
                             {
-                                model: { ..synced, hero_hp: claw_hit.state },
+                                hp: claw_hit.state,
                                 fight: { ..res2.fight, party: next_party, status: if claw_hit.died { PartyWiped } else { res2.fight.status } },
                                 msg: " Claw hits for ${claw_hit.hp_lost.to_str()}.",
                             }
                         } else {
-                            { model: synced, fight: res2.fight, msg: "" }
+                            { hp: party_hp, fight: res2.fight, msg: "" }
                         }
                         if after_claw.fight.status == PartyWiped {
-                            apply_death_penalty({ ..after_claw.model, rng: after_claw.fight.seed }, "Vermithrax the Red")
+                            apply_death_penalty(m, after_claw.hp, after_claw.fight.seed, "Vermithrax the Red")
                         } else {
                             phase_note = match Combat.current_boss_phase(after_claw.fight) {
                                 Phase(p) => " [${p.name}]"
@@ -1370,7 +1535,8 @@ resolve_dragon_attack = |m, fight| {
                                 None => ""
                             }
                             {
-                                ..after_claw.model,
+                                ..m,
+                                hero_hp: after_claw.hp,
                                 mode: DragonFight(after_claw.fight),
                                 rng: after_claw.fight.seed,
                                 notice: "You deal ${res1.damage.to_str()} to Vermithrax (${after_claw.fight.boss.health.hp.to_str()}/${after_claw.fight.boss.health.max_hp.to_str()})${phase_note}.${after_claw.msg}${tele_note}",
@@ -1385,96 +1551,71 @@ resolve_dragon_attack = |m, fight| {
 
 cmd_heal : Model -> Model
 cmd_heal = |m| {
-    match m.mode {
-        Explore => {
-            if m.location == Healer {
-                if m.hero_hp.hp >= m.hero_hp.max_hp {
-                    { ..m, notice: "You are already at full health (${m.hero_hp.hp.to_str()}/${m.hero_hp.max_hp.to_str()})." }
-                } else {
-                    match hero_pay(m.bank, "healer", healer_cost, "apothecary heal") {
-                        Err(_) => { ..m, notice: "Not enough gold! Healer charges ${healer_cost.to_str()}g (you have ${hero_gold(m).to_str()}g)." }
-                        Ok(nb) => {
-                            healed = Health.heal(m.hero_hp, m.hero_hp.max_hp)
-                            {
-                                ..m,
-                                bank: nb,
-                                hero_hp: healed.state,
-                                events: append_event(m.events, "Healed to full at Apothecary (-${healer_cost.to_str()}g)."),
-                                notice: "The Apothecary restores +${healed.restored.to_str()} HP for ${healer_cost.to_str()}g.",
-                            }
-                        }
+    if exploring(m.mode) and m.location == Healer {
+        if m.hero_hp.hp >= m.hero_hp.max_hp {
+            { ..m, notice: "You are already at full health (${m.hero_hp.hp.to_str()}/${m.hero_hp.max_hp.to_str()})." }
+        } else {
+            match hero_pay(m.bank, "healer", healer_cost, "apothecary heal") {
+                Err(_) => { ..m, notice: "Not enough gold! Healer charges ${healer_cost.to_str()}g (you have ${hero_gold(m).to_str()}g)." }
+                Ok(nb) => {
+                    healed = Health.heal(m.hero_hp, m.hero_hp.max_hp)
+                    {
+                        ..m,
+                        bank: nb,
+                        hero_hp: healed.state,
+                        events: append_event(m.events, "Healed to full at Apothecary (-${healer_cost.to_str()}g)."),
+                        notice: "The Apothecary restores +${healed.restored.to_str()} HP for ${healer_cost.to_str()}g.",
                     }
                 }
-            } else {
-                drink_tonic(m)
             }
         }
-        ForestFight(enc) => {
-            after = drink_tonic(m)
-            { ..after, mode: ForestFight(enc) }
+    } else {
+        drink_tonic(m)
+    }
+}
+
+# All modes spend one tonic on success. Duels and dragon fights check
+# full health before stock and also update their combatant's HP.
+drink_tonic : Model -> Model
+drink_tonic = |m| {
+    target = match m.mode {
+        MasterDuel(duel) => duel.challenger.health
+        _ => m.hero_hp
+    }
+    special = match m.mode {
+        MasterDuel(_) => Bool.True
+        DragonFight(_) => Bool.True
+        _ => Bool.False
+    }
+    full = target.hp >= target.max_hp
+    if special and full {
+        { ..m, notice: "You are already at full HP; tonic saved." }
+    } else if tonic_count(m) == 0 {
+        { ..m, notice: if special { "No Red Tonics left! Buy more at the Armory." } else { "No Red Tonics in your bag! Visit the Armory or Healer." } }
+    } else if full {
+        { ..m, notice: "You are already at full HP." }
+    } else {
+        next_inv = Inventory.remove_item(inventory(m), "tonic", 1) ?? inventory(m)
+        dose = match m.mode {
+            DragonFight(_) => tonic_heal_amount + 5
+            _ => tonic_heal_amount
         }
-        MasterDuel(duel) => {
-            if tonic_count(m) == 0 {
-                { ..m, notice: "No Red Tonics left! Buy more at the Armory." }
-            } else {
-                next_inv = match Inventory.remove_item(m.inv, "tonic", 1) {
-                    Ok(s) => s
-                    Err(_) => m.inv
-                }
-                healed = Health.heal(duel.challenger.health, tonic_heal_amount)
+        healed = Health.heal(target, dose)
+        msg = "You drink a Red Tonic (+${healed.restored.to_str()} HP)"
+        next = { ..m, gear: Box.box(next_inv), hero_hp: healed.state }
+        match m.mode {
+            MasterDuel(duel) => {
                 next_duel = { ..duel, challenger: { ..duel.challenger, health: healed.state } }
-                {
-                    ..m,
-                    inv: next_inv,
-                    hero_hp: healed.state,
-                    mode: MasterDuel(next_duel),
-                    notice: "You drink a Red Tonic (+${healed.restored.to_str()} HP) during the duel!",
-                }
+                { ..next, mode: MasterDuel(next_duel), notice: "${msg} during the duel!" }
             }
-        }
-        DragonFight(fight) => {
-            if tonic_count(m) == 0 {
-                { ..m, notice: "No Red Tonics left! Buy more at the Armory." }
-            } else {
-                next_inv = match Inventory.remove_item(m.inv, "tonic", 1) {
-                    Ok(s) => s
-                    Err(_) => m.inv
-                }
-                healed = Health.heal(m.hero_hp, tonic_heal_amount + 5)
+            DragonFight(fight) => {
                 next_party = match List.first(fight.party) {
                     Ok(hc) => [{ ..hc, health: healed.state }]
                     Err(_) => fight.party
                 }
-                next_fight = { ..fight, party: next_party }
-                {
-                    ..m,
-                    inv: next_inv,
-                    hero_hp: healed.state,
-                    mode: DragonFight(next_fight),
-                    notice: "You drink a Red Tonic (+${healed.restored.to_str()} HP) facing the dragon!",
-                }
+                { ..next, mode: DragonFight({ ..fight, party: next_party }), notice: "${msg} facing the dragon!" }
             }
-        }
-    }
-}
-
-drink_tonic : Model -> Model
-drink_tonic = |m| {
-    if tonic_count(m) == 0 {
-        { ..m, notice: "No Red Tonics in your bag! Visit the Armory or Healer." }
-    } else if m.hero_hp.hp >= m.hero_hp.max_hp {
-        { ..m, notice: "You are already at full HP." }
-    } else {
-        next_inv = match Inventory.remove_item(m.inv, "tonic", 1) {
-            Ok(s) => s
-            Err(_) => m.inv
-        }
-        healed = Health.heal(m.hero_hp, tonic_heal_amount)
-        {
-            ..m,
-            inv: next_inv,
-            hero_hp: healed.state,
-            notice: "You drink a Red Tonic (+${healed.restored.to_str()} HP). ${tonic_count({ ..m, inv: next_inv }).to_str()} left.",
+            _ => { ..next, notice: "${msg}. ${tonic_count(next).to_str()} left." }
         }
     }
 }
@@ -1496,9 +1637,7 @@ cmd_flee = |m| match m.mode {
 
 cmd_buy : Model, Str -> Model
 cmd_buy = |m, raw_item| {
-    if m.mode != Explore {
-        { ..m, notice: "You cannot shop during combat!" }
-    } else if raw_item == "" {
+    if raw_item == "" {
         { ..m, notice: "Armory: dagger(40) short_sword(90) long_sword(180) dragon_bane(360) leather(45) chain(110) plate(260) tonic(25)" }
     } else {
         match find_shop_item(raw_item) {
@@ -1516,22 +1655,22 @@ cmd_buy = |m, raw_item| {
                     Err(_) => if gold < item.price { Err("Not enough gold!") } else { Ok(Npc.new({ id: "armorer", name: "Hilda", default_location: "armory", cycle_len: 0, schedule: [], dialogues: [], vendor_stock: [], quest_hooks: [] }, 0)) }
                 }
                 match buy_check {
-                    Err(msg) => { ..m, location: Armory, notice: msg }
+                    Err(msg) => visit_with_notice(m, Armory, msg)
                     Ok(next_armorer) => {
-                        match Inventory.add_item(m.inv, item.def, 1) {
-                            Err(DuplicateUnique) => { ..m, location: Armory, notice: "You already own the unique ${item.def.name}!" }
-                            Err(BagFull) => { ..m, location: Armory, notice: "Your bag is full!" }
-                            Err(OverWeight) => { ..m, location: Armory, notice: "Your bag cannot carry that weight!" }
-                            Err(_) => { ..m, location: Armory, notice: "Could not add ${item.def.name} to bag." }
+                        match Inventory.add_item(inventory(m), item.def, 1) {
+                            Err(DuplicateUnique) => visit_with_notice(m, Armory, "You already own the unique ${item.def.name}!")
+                            Err(BagFull) => visit_with_notice(m, Armory, "Your bag is full!")
+                            Err(OverWeight) => visit_with_notice(m, Armory, "Your bag cannot carry that weight!")
+                            Err(_) => visit_with_notice(m, Armory, "Could not add ${item.def.name} to bag.")
                             Ok(next_inv) => {
                                 match hero_pay(m.bank, "armory", item.price, "buy ${item.id}") {
-                                    Err(_) => { ..m, location: Armory, notice: "Not enough gold for ${item.def.name}." }
+                                    Err(_) => visit_with_notice(m, Armory, "Not enough gold for ${item.def.name}.")
                                     Ok(next_bank) => {
                                         next_npcs = update_npc(m.npcs, "armorer", |_n| next_armorer)
                                         {
                                             ..m,
                                             location: Armory,
-                                            inv: next_inv,
+                                            gear: Box.box(next_inv),
                                             bank: next_bank,
                                             npcs: next_npcs,
                                             events: append_event(m.events, "Bought ${item.def.name} (-${item.price.to_str()}g)."),
@@ -1550,112 +1689,105 @@ cmd_buy = |m, raw_item| {
 
 cmd_equip : Model, Str -> Model
 cmd_equip = |m, raw_item| {
-    if m.mode != Explore {
-        { ..m, notice: "No time to swap gear mid-fight! Finish or flee first." }
-    } else if raw_item == "" {
+    if raw_item == "" {
         { ..m, notice: "Usage: equip <item> (type 'inv' to see your bag)." }
     } else {
-    key = normalize_item_key(raw_item)
-    found = List.fold_until(m.inv.bag, { idx: 0.U64, hit: Bool.False, target: 0.U64 }, |acc, stack| {
-        if stack.def.id == key {
-            Break({ idx: acc.idx, hit: Bool.True, target: acc.idx })
-        } else {
-            Continue({ idx: acc.idx + 1, hit: Bool.False, target: 0 })
-        }
-    })
-    if !found.hit {
-        { ..m, notice: "No '${raw_item}' found in your bag. Type 'inv' to inspect." }
-    } else {
-        match Inventory.equip_from_bag(m.inv, found.target) {
-            Ok(next_inv) => {
-                next_m = { ..m, inv: next_inv }
-                { ..next_m, notice: "Equipped ${key}! ATK=${hero_attack(next_m).to_str()}, DEF=${hero_defense(next_m).to_str()}." }
+        key = normalize_item_key(raw_item)
+        found = List.fold_until(inventory(m).bag, { idx: 0.U64, hit: Bool.False, target: 0.U64 }, |acc, stack| {
+            if stack.def.id == key {
+                Break({ idx: acc.idx, hit: Bool.True, target: acc.idx })
+            } else {
+                Continue({ idx: acc.idx + 1, hit: Bool.False, target: 0 })
             }
-            Err(NotEquippable) => { ..m, notice: "'${raw_item}' cannot be equipped." }
-            Err(BrokenItem) => { ..m, notice: "'${raw_item}' is broken." }
-            Err(_) => { ..m, notice: "Could not equip '${raw_item}'." }
+        })
+        if !found.hit {
+            { ..m, notice: "No '${raw_item}' found in your bag. Type 'inv' to inspect." }
+        } else {
+            match Inventory.equip_from_bag(inventory(m), found.target) {
+                Ok(next_inv) => {
+                    next_m = { ..m, gear: Box.box(next_inv) }
+                    { ..next_m, notice: "Equipped ${key}! ATK=${hero_attack(next_m).to_str()}, DEF=${hero_defense(next_m).to_str()}." }
+                }
+                Err(NotEquippable) => { ..m, notice: "'${raw_item}' cannot be equipped." }
+                Err(BrokenItem) => { ..m, notice: "'${raw_item}' is broken." }
+                Err(_) => { ..m, notice: "Could not equip '${raw_item}'." }
+            }
         }
-    }
     }
 }
 
 cmd_bank : Model, Str, Str -> Model
 cmd_bank = |m, action, amt_str| {
-    if m.mode != Explore {
-        { ..m, notice: "Leave combat before visiting Redbrook Bank." }
-    } else {
-        match U64.from_str(amt_str) {
-            Err(_) => {
-                if action != "deposit" and action != "withdraw" {
-                    { ..m, location: Bank, notice: "Unknown bank action '${action}'. Usage: bank deposit <amt> | bank withdraw <amt> (Purse ${hero_gold(m).to_str()}g, Vault ${vault_gold(m).to_str()}g)" }
-                } else if amt_str == "" {
-                    { ..m, location: Bank, notice: "How much? Usage: bank deposit <amt> | bank withdraw <amt> (Purse ${hero_gold(m).to_str()}g, Vault ${vault_gold(m).to_str()}g)" }
-                } else {
-                    { ..m, location: Bank, notice: "Invalid amount '${amt_str}'. Usage: bank deposit <amt> | bank withdraw <amt> (Purse ${hero_gold(m).to_str()}g, Vault ${vault_gold(m).to_str()}g)" }
-                }
+    deposit = action == "deposit"
+    withdrawal = action == "withdraw"
+    usage = "Usage: bank deposit <amt> | bank withdraw <amt>"
+    result = match U64.from_str(amt_str) {
+        Err(_) => {
+            reason = if !deposit and !withdrawal {
+                "Unknown bank action '${action}'."
+            } else if amt_str == "" {
+                "How much?"
+            } else {
+                "Invalid amount '${amt_str}'."
             }
-            Ok(amt) => {
-                if amt == 0 {
-                    { ..m, location: Bank, notice: "Amount must be greater than zero." }
-                } else if action == "deposit" or action == "dep" or action == "d" {
-                    match Currency.transfer(m.bank, currency_code, "hero", "vault", amt, "bank deposit") {
-                        Ok(nb) => {
-                            next = { ..m, location: Bank, bank: nb }
-                            { ..next, notice: "Deposited ${amt.to_str()}g. Purse: ${hero_gold(next).to_str()}g, Vault: ${vault_gold(next).to_str()}g." }
-                        }
-                        Err(_) => { ..m, location: Bank, notice: "Insufficient gold in purse (have ${hero_gold(m).to_str()}g)." }
-                    }
-                } else if action == "withdraw" or action == "wd" or action == "w" {
-                    match Currency.transfer(m.bank, currency_code, "vault", "hero", amt, "bank withdraw") {
-                        Ok(nb) => {
-                            next = { ..m, location: Bank, bank: nb }
-                            { ..next, notice: "Withdrew ${amt.to_str()}g. Purse: ${hero_gold(next).to_str()}g, Vault: ${vault_gold(next).to_str()}g." }
-                        }
-                        Err(_) => { ..m, location: Bank, notice: "Insufficient gold in vault (have ${vault_gold(m).to_str()}g)." }
-                    }
-                } else {
-                    { ..m, location: Bank, notice: "Unknown bank action '${action}'. Usage: bank deposit <amt> | bank withdraw <amt>" }
+            { bank: m.bank, notice: "${reason} ${usage} (Purse ${hero_gold(m).to_str()}g, Vault ${vault_gold(m).to_str()}g)" }
+        }
+        Ok(amt) => if amt == 0 {
+            { bank: m.bank, notice: "Amount must be greater than zero." }
+        } else if !deposit and !withdrawal {
+            { bank: m.bank, notice: "Unknown bank action '${action}'. ${usage}" }
+        } else {
+            from = if deposit { "hero" } else { "vault" }
+            to = if deposit { "vault" } else { "hero" }
+            match Currency.transfer(m.bank, currency_code, from, to, amt, "bank ${action}") {
+                Ok(bank) => {
+                    verb = if deposit { "Deposited" } else { "Withdrew" }
+                    purse = Currency.balance_of(bank, "hero", currency_code)
+                    vault = Currency.balance_of(bank, "vault", currency_code)
+                    { bank, notice: "${verb} ${amt.to_str()}g. Purse: ${purse.to_str()}g, Vault: ${vault.to_str()}g." }
+                }
+                Err(_) => {
+                    account = if deposit { "purse" } else { "vault" }
+                    balance = Currency.balance_of(m.bank, from, currency_code)
+                    { bank: m.bank, notice: "Insufficient gold in ${account} (have ${balance.to_str()}g)." }
                 }
             }
         }
     }
+    { ..m, location: Bank, bank: result.bank, notice: result.notice }
 }
 
 cmd_rest : Model -> Model
 cmd_rest = |m| {
-    if m.mode != Explore {
-        { ..m, notice: "Cannot rest while in combat!" }
+    gold = hero_gold(m)
+    if m.hero_hp.hp >= m.hero_hp.max_hp and m.hero_hp.mana >= m.hero_hp.max_mana {
+        visit_with_notice(m, Inn, "You feel well rested at the Red Dragon Inn.")
+    } else if gold < inn_rest_cost and m.hero_hp.hp * 2 < m.hero_hp.max_hp {
+        # A broke hero may nap by the hearth, but only up to half HP:
+        # full recovery still costs the room (or the healer/tonics).
+        healed = Health.heal(m.hero_hp, m.hero_hp.max_hp / 2 - m.hero_hp.hp)
+        { ..m, location: Inn, hero_hp: healed.state, notice: "Barnaby lets you nap by the hearth (+${healed.restored.to_str()} HP, up to half). A room (${inn_rest_cost.to_str()}g) restores fully." }
+    } else if gold < inn_rest_cost {
+        visit_with_notice(m, Inn, "Barnaby shakes his head: the hearth nap only mends you to half HP. A room costs ${inn_rest_cost.to_str()}g (you have ${gold.to_str()}g); earn gold in the 'forest'.")
     } else {
-        gold = hero_gold(m)
-        if m.hero_hp.hp >= m.hero_hp.max_hp and m.hero_hp.mana >= m.hero_hp.max_mana {
-            { ..m, location: Inn, notice: "You feel well rested at the Red Dragon Inn." }
-        } else if gold < inn_rest_cost {
-            # Allow a modest nap for free if broke
-            healed = Health.heal(m.hero_hp, m.hero_hp.max_hp / 2)
-            { ..m, location: Inn, hero_hp: healed.state, notice: "Barnaby lets you nap by the hearth (+${healed.restored.to_str()} HP)." }
-        } else {
-            next_bank = match hero_pay(m.bank, "inn", inn_rest_cost, "inn room") {
-                Ok(nb) => nb
-                Err(_) => m.bank
-            }
-            full_hp = Health.restore_stamina(Health.restore_mana(Health.heal(m.hero_hp, m.hero_hp.max_hp).state, 999), 999)
-            {
-                ..m,
-                location: Inn,
-                bank: next_bank,
-                hero_hp: full_hp,
-                events: append_event(m.events, "Rested at the Inn (-${inn_rest_cost.to_str()}g)."),
-                notice: "You sleep soundly at the Red Dragon Inn (-${inn_rest_cost.to_str()}g). HP restored to ${full_hp.hp.to_str()}!",
-            }
+        next_bank = match hero_pay(m.bank, "inn", inn_rest_cost, "inn room") {
+            Ok(nb) => nb
+            Err(_) => m.bank
+        }
+        full_hp = Health.restore_stamina(Health.restore_mana(Health.heal(m.hero_hp, m.hero_hp.max_hp).state, 999), 999)
+        {
+            ..m,
+            location: Inn,
+            bank: next_bank,
+            hero_hp: full_hp,
+            events: append_event(m.events, "Rested at the Inn (-${inn_rest_cost.to_str()}g)."),
+            notice: "You sleep soundly at the Red Dragon Inn (-${inn_rest_cost.to_str()}g). HP restored to ${full_hp.hp.to_str()}!",
         }
     }
 }
 
 cmd_talk : Model -> Model
 cmd_talk = |m| {
-    if m.mode != Explore {
-        { ..m, notice: "No time to chat mid-fight! 'attack', 'heal', or 'flee' first." }
-    } else {
     target_id = match npc_id_at(m.location) {
         Ok(id) => id
         Err(_) => "bartender"
@@ -1725,40 +1857,35 @@ cmd_talk = |m| {
             }
         }
     }
-    }
 }
 
 cmd_challenge : Model -> Model
 cmd_challenge = |m| {
-    if m.mode != Explore {
-        { ..m, notice: "Finish your current fight first." }
+    needed = xp_for_next(m.level)
+    if m.xp < needed {
+        visit_with_notice(m, Master, "Master Turgon says: 'Need ${needed.to_str()} XP for Level ${(m.level + 1).to_str()} (you have ${m.xp.to_str()}).'")
     } else {
-        needed = xp_for_next(m.level)
-        if m.xp < needed {
-            { ..m, location: Master, notice: "Master Turgon says: 'Need ${needed.to_str()} XP for Level ${(m.level + 1).to_str()} (you have ${m.xp.to_str()}).'" }
-        } else {
-            hero_c = make_hero_combatant(m)
-            master_c = make_master_combatant(m.level)
-            match Combat.new_duel(hero_c, master_c, 0, 12, m.rng) {
-                Err(_) => { ..m, location: Master, notice: "Heal up before challenging Master Turgon!" }
-                Ok(d0) => {
-                    d1 = match Combat.duel_set_ready(d0, Challenger, Bool.True) {
-                        Ok(d) => d
-                        Err(_) => d0
+        hero_c = make_hero_combatant(m)
+        master_c = make_master_combatant(m.level)
+        match Combat.new_duel(hero_c, master_c, 0, 12, m.rng) {
+            Err(_) => visit_with_notice(m, Master, "Heal up before challenging Master Turgon!")
+            Ok(d0) => {
+                d1 = match Combat.duel_set_ready(d0, Challenger, Bool.True) {
+                    Ok(d) => d
+                    Err(_) => d0
+                }
+                d2 = match Combat.duel_set_ready(d1, Opponent, Bool.True) {
+                    Ok(d) => d
+                    Err(_) => d1
+                }
+                match Combat.duel_start(d2) {
+                    Ok(active) => {
+                        ..m,
+                        location: Master,
+                        mode: MasterDuel(active),
+                        notice: "Duel begun vs Master Turgon (HP ${master_c.health.hp.to_str()})! Type 'attack', 'heal', or 'flee'.",
                     }
-                    d2 = match Combat.duel_set_ready(d1, Opponent, Bool.True) {
-                        Ok(d) => d
-                        Err(_) => d1
-                    }
-                    match Combat.duel_start(d2) {
-                        Ok(active) => {
-                            ..m,
-                            location: Master,
-                            mode: MasterDuel(active),
-                            notice: "Duel begun vs Master Turgon (HP ${master_c.health.hp.to_str()})! Type 'attack', 'heal', or 'flee'.",
-                        }
-                        Err(_) => { ..m, location: Master, notice: "Master Turgon is not ready." }
-                    }
+                    Err(_) => visit_with_notice(m, Master, "Master Turgon is not ready.")
                 }
             }
         }
@@ -1767,9 +1894,7 @@ cmd_challenge = |m| {
 
 cmd_dragon : Model -> Model
 cmd_dragon = |m| {
-    if m.mode != Explore {
-        { ..m, notice: "Finish your current fight first." }
-    } else if m.dragon_slain > 0 {
+    if m.dragon_slain > 0 {
         { ..m, notice: "Vermithrax is already slain. Type 'next' for a harder hero or 'reset' for a new run." }
     } else if !Health.is_alive(m.hero_hp) {
         { ..m, notice: "You must be alive to face the Red Dragon." }
@@ -1786,30 +1911,26 @@ cmd_dragon = |m| {
 
 cmd_nextday : Model -> Model
 cmd_nextday = |m| {
-    if m.mode != Explore {
-        { ..m, notice: "Finish or flee combat before sleeping until tomorrow." }
-    } else {
-        ready_inn = if m.inn_state.turns > 0 { { ..m.inn_state, turns: 0 } } else { m.inn_state }
-        match Inn.tomorrow(ready_inn) {
-            Err(FinalDay) => { ..m, notice: "Day 366 is the final day of the year!" }
-            Err(_) => { ..m, notice: "Cannot advance to the next day right now." }
-            Ok(next_inn) => {
-                restored_hp = Health.heal(m.hero_hp, m.hero_hp.max_hp / 2).state
-                deadline_hit = next_inn.day > dragon_deadline_for(m.wins) and m.dragon_slain == 0
-                {
-                    ..m,
-                    location: Inn,
-                    inn_state: next_inn,
-                    fights_left: m.max_fights,
-                    hero_hp: restored_hp,
-                    phase: if deadline_hit { "lost" } else { m.phase },
-                    events: append_event(m.events, "Dawn of Day ${next_inn.day.to_str()}: fights & tavern turns refreshed."),
-                    notice: if deadline_hit {
-                        "Day ${next_inn.day.to_str()}: the dragon burned Redbrook while you tarried. Game over - type 'next' for a new hero or 'reset'."
-                    } else {
-                        "Day ${next_inn.day.to_str()} dawns! ${m.max_fights.to_str()} forest fights and ${next_inn.turns.to_str()} tavern turns ready. Dragon due by day ${dragon_deadline_for(m.wins).to_str()}."
-                    },
-                }
+    ready_inn = if m.inn_state.turns > 0 { { ..m.inn_state, turns: 0 } } else { m.inn_state }
+    match Inn.tomorrow(ready_inn) {
+        Err(FinalDay) => { ..m, notice: "Day 366 is the final day of the year!" }
+        Err(_) => { ..m, notice: "Cannot advance to the next day right now." }
+        Ok(next_inn) => {
+            restored_hp = Health.heal(m.hero_hp, m.hero_hp.max_hp / 2).state
+            deadline_hit = next_inn.day > dragon_deadline_for(m.wins) and m.dragon_slain == 0
+            {
+                ..m,
+                location: Inn,
+                inn_state: next_inn,
+                fights_left: m.max_fights,
+                hero_hp: restored_hp,
+                phase: if deadline_hit { "lost" } else { m.phase },
+                events: append_event(m.events, "Dawn of Day ${next_inn.day.to_str()}: fights & tavern turns refreshed."),
+                notice: if deadline_hit {
+                    "Day ${next_inn.day.to_str()}: the dragon burned Redbrook while you tarried. Game over - type 'next' for a new hero or 'reset'."
+                } else {
+                    "Day ${next_inn.day.to_str()} dawns! ${m.max_fights.to_str()} forest fights and ${next_inn.turns.to_str()} tavern turns ready. Dragon due by day ${dragon_deadline_for(m.wins).to_str()}."
+                },
             }
         }
     }
@@ -1817,9 +1938,6 @@ cmd_nextday = |m| {
 
 cmd_inn_action : Model, Inn.Action, Str -> Model
 cmd_inn_action = |m, action, ok_msg| {
-    if m.mode != Explore {
-        { ..m, notice: "Inn chores wait until the fight ends! 'attack', 'heal', or 'flee' first." }
-    } else {
     match Inn.act(m.inn_state, action) {
         Ok(next_inn) => {
             {
@@ -1830,21 +1948,17 @@ cmd_inn_action = |m, action, ok_msg| {
                 notice: "${ok_msg} (Inn turns left: ${next_inn.turns.to_str()}, renown: ${next_inn.renown.to_str()})",
             }
         }
-        Err(NoTurns) => { ..m, location: Inn, notice: "No tavern turns left today. Run 'nextday'!" }
-        Err(NeedWood) => { ..m, location: Inn, notice: "Need 2 wood! Try 'forage' first." }
-        Err(NeedHerbs) => { ..m, location: Inn, notice: "Need 1 herb! Try 'forage' first." }
-        Err(NeedCoins) => { ..m, location: Inn, notice: "Need 2 inn coins! Try 'brew' or 'repair'." }
-        Err(AlreadyToday) => { ..m, location: Inn, notice: "Already done today. Run 'nextday' for tomorrow." }
-        Err(_) => { ..m, location: Inn, notice: "Inn action unavailable right now." }
-    }
+        Err(NoTurns) => visit_with_notice(m, Inn, "No tavern turns left today. Run 'nextday'!")
+        Err(NeedWood) => visit_with_notice(m, Inn, "Need 2 wood! Try 'forage' first.")
+        Err(NeedHerbs) => visit_with_notice(m, Inn, "Need 1 herb! Try 'forage' first.")
+        Err(NeedCoins) => visit_with_notice(m, Inn, "Need 2 inn coins! Try 'brew' or 'repair'.")
+        Err(AlreadyToday) => visit_with_notice(m, Inn, "Already done today. Run 'nextday' for tomorrow.")
+        Err(_) => visit_with_notice(m, Inn, "Inn action unavailable right now.")
     }
 }
 
 cmd_inn_order : Model, Str -> Model
 cmd_inn_order = |m, kind| {
-    if m.mode != Explore {
-        { ..m, notice: "Cellar orders wait until the fight ends! 'attack', 'heal', or 'flee' first." }
-    } else {
     order_res = match kind {
         "provisions" => Ok(Inn.Order.Provisions)
         "preserves" => Ok(Inn.Order.Preserves)
@@ -1852,7 +1966,7 @@ cmd_inn_order = |m, kind| {
         _ => Err(Invalid)
     }
     match order_res {
-        Err(_) => { ..m, location: Inn, notice: "Usage: order <provisions|preserves|crates> (requires renown >= 4)." }
+        Err(_) => visit_with_notice(m, Inn, "Usage: order <provisions|preserves|crates> (requires renown >= 4).")
         Ok(order) => match Inn.dispatch_order(m.inn_state, order) {
             Ok(next_inn) => {
                 pay = match kind {
@@ -1863,12 +1977,11 @@ cmd_inn_order = |m, kind| {
                 next_bank = treasury_transfer_to_hero(m.bank, pay, "inn ${kind} order")
                 { ..m, location: Inn, inn_state: next_inn, bank: next_bank, notice: "Dispatched ${kind} order! +${pay.to_str()}g wages. Inn coins: ${next_inn.coins.to_str()}." }
             }
-            Err(CellarLocked) => { ..m, location: Inn, notice: "Cellar locked! Reach renown 4 via 'repair' and 'story' first." }
-            Err(NoTurns) => { ..m, location: Inn, notice: "No tavern turns left today." }
-            Err(NotEnoughStock) => { ..m, location: Inn, notice: "Not enough wood/herbs in cellar stock." }
-            Err(_) => { ..m, location: Inn, notice: "Order could not be dispatched." }
+            Err(CellarLocked) => visit_with_notice(m, Inn, "Cellar locked! Reach renown 4 via 'repair' and 'story' first.")
+            Err(NoTurns) => visit_with_notice(m, Inn, "No tavern turns left today.")
+            Err(NotEnoughStock) => visit_with_notice(m, Inn, "Not enough wood/herbs in cellar stock.")
+            Err(_) => visit_with_notice(m, Inn, "Order could not be dispatched.")
         }
-    }
     }
 }
 
@@ -1876,8 +1989,9 @@ cmd_inn_order = |m, kind| {
 # Next Objective, Danger Warnings, Buttons, Next Run
 # ---------------------------------------------------------------------------
 
-# The single next objective, named with the exact command to type. Used by
-# the 'hint' command and printed live in the main view.
+# The single next objective, named with the exact command to type. Only
+# revealed by the paid, capped 'hint' command (cmd_hint) - the main view
+# shows the GOAL line and hint price/remaining count, not the objective.
 hint_text : Model -> Str
 hint_text = |m| {
     deadline = dragon_deadline_for(m.wins)
@@ -1982,39 +2096,49 @@ danger_line = |m| {
     } else {
         w1
     }
+    w2b = if m.phase == "in_progress" and m.hero_hp.lives <= 1 {
+        List.append(w2, "last life - one more death ends this hero")
+    } else {
+        w2
+    }
     w3 = match m.mode {
         ForestFight(enc) => {
             if Combat.compute_damage(enc.attack, hero_defense(m), 100) >= m.hero_hp.hp {
-                List.append(w2, "${enc.name}'s next hit can kill you")
+                List.append(w2b, "${enc.name}'s next hit can kill you")
             } else {
-                w2
+                w2b
             }
         }
         DragonFight(fight) => {
+            tele_w = match fight.telegraph {
+                Charging(t) => List.append(w2b, "${t.attack_name} lands in ${t.remaining_ticks.to_str()} tick(s)")
+                None => w2b
+            }
             if fight.enraged {
-                List.append(w2, "Vermithrax is ENRAGED - finish it or 'flee'")
+                List.append(tele_w, "Vermithrax is ENRAGED - finish it or 'flee'")
             } else {
-                w2
+                tele_w
             }
         }
-        _ => w2
+        _ => w2b
     }
     w4 = if m.phase == "in_progress" and m.dragon_slain == 0 and days_left <= 3 {
         List.append(w3, "Vermithrax burns Redbrook after day ${deadline.to_str()} (${days_left.to_str()} day(s) left)")
     } else {
         w3
     }
-    w5 = if m.phase == "in_progress" and m.mode == Explore and m.fights_left == 0 {
+    w5 = if m.phase == "in_progress" and exploring(m.mode) and m.fights_left == 0 {
         List.append(w4, "no forest fights left today - inn chores or 'nextday'")
     } else {
         w4
     }
     severe_mode = match m.mode {
-        DragonFight(fight) => fight.enraged
+        DragonFight(fight) => fight.enraged or fight.telegraph != None
         ForestFight(enc) => Combat.compute_damage(enc.attack, hero_defense(m), 100) >= m.hero_hp.hp
         _ => Bool.False
     }
     severe = m.phase == "lost" or
+        (m.phase == "in_progress" and m.hero_hp.lives <= 1) or
         (m.phase == "in_progress" and m.hero_hp.hp * 4 <= m.hero_hp.max_hp) or
         (m.phase == "in_progress" and m.dragon_slain == 0 and days_left <= 1) or
         severe_mode
@@ -2030,8 +2154,9 @@ danger_line = |m| {
 # Declared button row for host default-controls decks, the text box, and
 # the Quake terminal: every bracketed label is a complete command that can
 # be sent verbatim (multi-word labels included, e.g. [bank deposit 10]),
-# chosen for the current mode and location. [undo] is appended whenever
-# the tape is non-empty. The same list is exported as records "buttons"
+# chosen for the current mode and location. [undo] is appended only
+# while an undo is actually available (cap not spent, a non-assist
+# command on the tape), and [hint] drops out once hints are spent. The same list is exported as records "buttons"
 # for hosts that prefer structured controls over parsing the text row.
 buttons_list : Model -> List(Str)
 buttons_list = |m| {
@@ -2046,17 +2171,22 @@ buttons_list = |m| {
                 Inn => ["forest", "talk", "rest", "forage", "hint", "nextday"]
                 Forest => ["forest", "rest", "hint", "nextday", "help"]
                 Armory => ["buy tonic", "inv", "talk", "forest", "hint"]
-                Bank => ["bank deposit 10", "bank withdraw 10", "inv", "forest", "hint"]
+                Bank => if vault_gold(m) > 0 { ["bank deposit 10", "bank withdraw 10", "inv", "forest", "hint"] } else { ["bank deposit 10", "inv", "forest", "hint"] }
                 Healer => ["heal", "rest", "forest", "hint", "help"]
                 Master => ["challenge", "talk", "forest", "hint", "help"]
                 DragonLair => ["dragon", "forest", "rest", "hint", "help"]
             }
         }
     }
-    if List.len(m.command_log) > 0 {
-        List.append(base, "undo")
+    hinted = if m.hints_used >= max_hints {
+        List.keep_if(base, |c| c != "hint")
     } else {
         base
+    }
+    if can_undo(m) {
+        List.append(hinted, "undo")
+    } else {
+        hinted
     }
 }
 
@@ -2078,6 +2208,9 @@ cmd_next_run = |m| {
         ..fresh,
         wins: new_wins,
         prestige: m.prestige,
+        hints_used: m.hints_used,
+        undos_used: m.undos_used,
+        assist_debt: m.assist_debt,
         rng: Combat.step_seed(m.rng),
         command_log: m.command_log,
         events: append_event(fresh.events, "A new hero arrives in Redbrook (wins ${new_wins.to_str()}, prestige ${m.prestige.to_str()} carried over)."),
@@ -2127,11 +2260,11 @@ status_header = |m| {
     deadline = dragon_deadline_for(m.wins)
     days_left = if m.inn_state.day >= deadline { 0 } else { deadline - m.inn_state.day }
     goal = if m.phase == "won" {
-        "Goal: complete - type 'next' for a harder hero"
+        "GOAL: complete - type 'next' for a harder hero"
     } else if m.phase == "lost" {
-        "Goal: failed - type 'next' for a new hero"
+        "GOAL: failed - type 'next' for a new hero"
     } else {
-        "Goal: slay Vermithrax by day ${deadline.to_str()} (${days_left.to_str()} day(s) left)"
+        "GOAL: slay Vermithrax by day ${deadline.to_str()} (${days_left.to_str()} day(s) left)"
     }
     banner = "=== DRAGON INN DOOR ===  Day ${m.inn_state.day.to_str()} | ${location_name(m.location)} | Fights ${m.fights_left.to_str()}/${m.max_fights.to_str()}"
     line1 = "HP ${m.hero_hp.hp.to_str()}/${m.hero_hp.max_hp.to_str()} (Lives ${m.hero_hp.lives.to_str()}) | LVL ${m.level.to_str()} | XP ${m.xp.to_str()}/${xp_for_next(m.level).to_str()} | Slain ${m.dragon_slain.to_str()}"
@@ -2181,21 +2314,22 @@ view_main = |m| {
             map_block
         }
     }
-    hint = "Cmd: go <place> | forest | talk | rest | buy | equip | bank | challenge | dragon | nextday | hint | next | undo | inv | quests | graph | help"
-    "${header}\n${body}\n> ${m.notice}\nNext: ${hint_text(m)}\n${button_row(m)}\n${hint}"
+    cmds_line = "Cmd: go <place> | forest | talk | rest | buy | equip | bank | challenge | dragon | nextday | hint | next | undo | inv | quests | graph | help"
+    assist_line = "Hint: type 'hint' for the next objective (${left_of(m.hints_used, max_hints).to_str()} left, -${assist_cost.to_str()} score each) | Undo: ${left_of(m.undos_used, max_undos).to_str()} left (-${assist_cost.to_str()} score each) | Assist debt ${m.assist_debt.to_str()}"
+    "${header}\n${body}\n> ${m.notice}\n${assist_line}\n${button_row(m)}\n${cmds_line}"
 }
 
 view_inventory : Model -> Str
 view_inventory = |m| {
-    bag_lines = if List.len(m.inv.bag) == 0 {
+    bag_lines = if List.len(inventory(m).bag) == 0 {
         ["  (bag empty)"]
     } else {
-        List.map(m.inv.bag, |s| "  - ${s.def.id}: ${s.def.name} x${s.quantity.to_str()} (wt ${s.def.weight.to_str()})")
+        List.map(inventory(m).bag, |s| "  - ${s.def.id}: ${s.def.name} x${s.quantity.to_str()} (wt ${s.def.weight.to_str()})")
     }
     lines = List.concat(
         [
             status_header(m),
-            "--- INVENTORY (${Inventory.used_slots(m.inv).to_str()}/${m.inv.max_slots.to_str()} slots, wt ${Inventory.bag_weight(m.inv).to_str()}/${m.inv.max_weight.to_str()}) ---",
+            "--- INVENTORY (${Inventory.used_slots(inventory(m)).to_str()}/${inventory(m).max_slots.to_str()} slots, wt ${Inventory.bag_weight(inventory(m)).to_str()}/${inventory(m).max_weight.to_str()}) ---",
             "Equipped: Weapon=${weapon_name(m)}, Armor=${armor_name(m)} (ATK ${hero_attack(m).to_str()}, DEF ${hero_defense(m).to_str()})",
         ],
         bag_lines,
@@ -2246,9 +2380,9 @@ view_help = |m| {
         "  forage | brew | repair | story | order <provisions|preserves|crates>",
         "  challenge               Duel Master Turgon to level up",
         "  dragon                  Face Vermithrax the Red (3-phase boss)",
-        "  hint                    Name your next objective (also printed live as Next:)",
+        "  hint                    Name your next objective (20 per saga, -25 score each)",
         "  next | rematch          After a win/loss: new hero, harder dragon (wins carry over)",
-        "  undo                    Take back the last command (replays the tape without it)",
+        "  undo                    Take back the last command (20 per saga, -25 score each; debt never refunded)",
         "  nextday | graph | legend | reset | help | records",
         button_row(m),
     ], "\n")
@@ -2313,7 +2447,14 @@ graph_triples = |m| {
 }
 
 score_of : Model -> U64
-score_of = |m| m.xp + m.dragon_slain * 1000 + m.wins * 1000 + m.level * 100 + m.kills * 10 + m.prestige
+score_of = |m| {
+    # Prestige carries across heroes, so only its first 100 points count:
+    # re-levelling a fresh hero cannot farm score. Assist debt (hints +
+    # undos) is subtracted, floored at zero.
+    prestige_pts = if m.prestige > 100 { 100 } else { m.prestige }
+    raw = m.xp + m.dragon_slain * 1000 + m.wins * 1000 + m.level * 100 + m.kills * 10 + prestige_pts
+    if raw > m.assist_debt { raw - m.assist_debt } else { 0 }
+}
 
 # Arcade grade from the live score: F at the starting 100, D/C/B as the
 # hero levels and kills, A for a dragon slaying, S for a slaying with
@@ -2375,6 +2516,9 @@ records = |m| {
         "\"dragon_slain\":${m.dragon_slain.to_str()}",
         "\"prestige\":${m.prestige.to_str()}",
         "\"wins\":${m.wins.to_str()}",
+        "\"hints_used\":${m.hints_used.to_str()}",
+        "\"undos_used\":${m.undos_used.to_str()}",
+        "\"assist_debt\":${m.assist_debt.to_str()}",
         "\"renown\":${m.inn_state.renown.to_str()}",
         "\"score\":${pts.to_str()}",
         "\"grade\":${JsonText.quote(grade_of(m))}",
@@ -2435,6 +2579,9 @@ same_model = |a, b| {
         a.dragon_slain == b.dragon_slain and
         a.wins == b.wins and
         a.prestige == b.prestige and
+        a.hints_used == b.hints_used and
+        a.undos_used == b.undos_used and
+        a.assist_debt == b.assist_debt and
         a.phase == b.phase and
         a.notice == b.notice and
         hero_gold(a) == hero_gold(b) and
@@ -2442,14 +2589,14 @@ same_model = |a, b| {
 }
 
 # ---------------------------------------------------------------------------
-# Unit & Property Expect Tests (49 tests)
+# Unit & Property Expect Tests (58 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init state invariants: health, inventory, currency conservation, day 1, full quota.
 expect {
     s = init(0)
     s.inn_state.day == 1 and s.fights_left == 10 and s.level == 1 and hero_gold(s) == 120 and
-        vault_gold(s) == 0 and Health.invariants_hold(s.hero_hp) and Inventory.invariants_hold(s.inv) and
+        vault_gold(s) == 0 and Health.invariants_hold(s.hero_hp) and Inventory.invariants_hold(inventory(s)) and
         Currency.conserved(s.bank)
 }
 
@@ -2509,21 +2656,21 @@ expect {
 # 10. Armory purchase deducts gold, updates vendor stock, adds to bag, and conserves currency.
 expect {
     s = update(init(0), 1, "buy dagger")
-    hero_gold(s) == 80 and Inventory.count_by_id(s.inv, "dagger") == 1 and Currency.conserved(s.bank) and
-        Inventory.invariants_hold(s.inv)
+    hero_gold(s) == 80 and Inventory.count_by_id(inventory(s), "dagger") == 1 and Currency.conserved(s.bank) and
+        Inventory.invariants_hold(inventory(s))
 }
 
 # 11. Equipping bought weapon increases hero attack and swaps old weapon to bag.
 expect {
     s0 = update(init(0), 1, "buy short_sword")
     s1 = update(s0, 1, "equip short_sword")
-    hero_attack(s1) > hero_attack(s0) and weapon_name(s1) == "Short Sword" and Inventory.count_by_id(s1.inv, "stick") == 1
+    hero_attack(s1) > hero_attack(s0) and weapon_name(s1) == "Short Sword" and Inventory.count_by_id(inventory(s1), "stick") == 1
 }
 
 # 12. Buying an unaffordable item fails cleanly without altering gold or conservation.
 expect {
     s = update(init(0), 1, "buy dragon_bane")
-    hero_gold(s) == 120 and Inventory.count_by_id(s.inv, "dragon_bane") == 0 and Currency.conserved(s.bank)
+    hero_gold(s) == 120 and Inventory.count_by_id(inventory(s), "dragon_bane") == 0 and Currency.conserved(s.bank)
 }
 
 # 13. Buying duplicate unique item is rejected cleanly.
@@ -2531,7 +2678,7 @@ expect {
     rich = { ..init(0), bank: treasury_transfer_to_hero(init(0).bank, 1000, "test") }
     s1 = update(rich, 1, "buy dragon_bane")
     s2 = update(s1, 1, "buy dragon_bane")
-    Inventory.count_by_id_total(s2.inv, "dragon_bane") == 1 and Str.contains(s2.notice, "sold out")
+    Inventory.count_by_id_total(inventory(s2), "dragon_bane") == 1 and Str.contains(s2.notice, "sold out")
 }
 
 # 14. Bank deposit and withdraw conserve total supply across hero and vault.
@@ -2634,7 +2781,7 @@ expect {
     geared = play(champ, ["buy dragon_bane", "equip dragon_bane", "buy plate", "equip plate", "dragon"])
     won = play(geared, ["a", "a", "a", "a", "a", "a", "a", "a"])
     won.dragon_slain == 1 and won.phase == "won" and won.prestige == 100 and
-        Inventory.count_by_id(won.inv, "dragon_scale") >= 1 and Currency.conserved(won.bank)
+        Inventory.count_by_id(inventory(won), "dragon_scale") >= 1 and Currency.conserved(won.bank)
 }
 
 # 26. Nextday rolls over day via Inn.tomorrow, resets fights_left, and refreshes inn turns.
@@ -2746,8 +2893,8 @@ expect {
     combat_v = view(update(init(0), 1, "forest"))
     Str.contains(v, "Score 100") and
         Str.contains(v, "Renown 0/4") and
-        Str.contains(v, "Goal: slay Vermithrax by day 30") and
-        Str.contains(v, "Next: Objective:") and
+        Str.contains(v, "GOAL: slay Vermithrax by day 30") and
+        Str.contains(v, "Hint: type 'hint' for the next objective (20 left, -25 score each)") and
         Str.contains(v, "Grade F") and
         Str.contains(v, "Buttons: [forest] [talk] [rest] [forage] [hint] [nextday]") and
         Str.contains(combat_v, "Buttons: [attack] [heal] [flee] [hint] [help] [undo]")
@@ -2835,13 +2982,14 @@ expect {
     unbought = update(bought, 1, "undo")
     empty_undo = update(init(0), 1, "undo")
     fought.hero_hp.hp == 36 and undone.hero_hp.hp == 40 and
-        undone.command_log == ["talk", "forest"] and
-        snapshot(undone) == "DI1:0:2:talk;forest" and
+        undone.command_log == ["talk", "forest", "assist"] and
+        snapshot(undone) == "DI1:0:3:talk;forest;assist" and
+        undone.assist_debt == 25 and undone.undos_used == 1 and
         restore(snapshot(undone)).command_log == undone.command_log and
         restore(snapshot(undone)).hero_hp.hp == undone.hero_hp.hp and
         Str.contains(undone.notice, "Undid 'attack'") and
-        redone.hero_hp.hp == fought.hero_hp.hp and redone.command_log == fought.command_log and
-        hero_gold(unbought) == 120 and Inventory.count_by_id(unbought.inv, "dagger") == 0 and
+        redone.hero_hp.hp == fought.hero_hp.hp and redone.command_log == ["talk", "forest", "assist", "attack"] and redone.assist_debt == 25 and
+        hero_gold(unbought) == 120 and Inventory.count_by_id(inventory(unbought), "dagger") == 0 and
         Str.contains(empty_undo.notice, "Nothing to undo") and empty_undo.command_log == []
 }
 
@@ -2929,3 +3077,165 @@ expect {
         Str.contains(bad_amount.notice, "Invalid amount 'lots'") and vault_gold(bad_amount) == 0 and
         Str.contains(unknown.notice, "Nothing happened") and unknown.command_log == ["xyzzy"]
 }
+
+# 48. Extra words are rejected with a notice and never acted on (reset
+# junk does not wipe, forest/go/bank/hint/undo junk do nothing, ';'
+# cannot smuggle a second command); valid input is case-insensitive.
+expect {
+    talked = play(init(0), ["talk", "RESET JUNK"])
+    f = update(init(0), 1, "forest junk")
+    g = update(init(0), 1, "go armory junk")
+    b = update(init(0), 1, "bank deposit 10 junk")
+    h = update(init(0), 1, "hint junk")
+    u = play(init(0), ["forest", "undo junk"])
+    semi = update(init(0), 1, "forest;attack")
+    caps = play(init(0), ["GO ARMORY", "FoReSt"])
+    Quest.get_status(talked.journal, "q_forest") == Ok(Active) and
+        talked.command_log == ["talk", "reset junk"] and
+        Str.contains(talked.notice, "Too many words") and
+        f.mode == Explore and f.fights_left == 10 and
+        g.location == Inn and vault_gold(b) == 0 and hero_gold(b) == 120 and
+        h.hints_used == 0 and h.assist_debt == 0 and
+        u.mode != Explore and u.undos_used == 0 and
+        semi.mode == Explore and Str.contains(semi.notice, "Too many words") and
+        caps.location == Forest and caps.mode != Explore and caps.fights_left == 9
+}
+
+# 49. Hint/undo caps and cost: debt is charged, undoing a hint swaps it
+# for an equal-cost assist marker (no refund), reset preserves the debt,
+# and both caps refuse with a notice and drop their button.
+expect {
+    hinted = update(init(0), 1, "hint")
+    unhinted = update(hinted, 1, "undo")
+    reset = play(init(0), ["hint", "reset"])
+    unreset = update(reset, 1, "undo")
+    capped_hints = play(init(0), List.repeat("hint", 21))
+    capped_undos = play(init(0), List.concat(List.repeat("assist", 20), ["forest"]))
+    refused_undo = update(capped_undos, 1, "undo")
+    won_assist = update({ ..init(0), phase: "won" }, 1, "assist")
+    hinted.hints_used == 1 and hinted.assist_debt == 25 and score_of(hinted) == 75 and
+        unhinted.command_log == ["assist"] and unhinted.assist_debt == 25 and
+        unhinted.hints_used == 0 and unhinted.undos_used == 1 and
+        reset.assist_debt == 25 and reset.hints_used == 1 and reset.inn_state.day == 1 and
+        reset.command_log == ["hint", "reset"] and
+        unreset.hints_used == 1 and unreset.assist_debt == 50 and
+        capped_hints.hints_used == 20 and capped_hints.assist_debt == 500 and
+        score_of(capped_hints) == 0 and Str.contains(capped_hints.notice, "No hints left") and
+        !List.contains(buttons_list(capped_hints), "hint") and
+        refused_undo.mode != Explore and Str.contains(refused_undo.notice, "No undos left") and
+        !List.contains(buttons_list(capped_undos), "undo") and
+        won_assist.assist_debt == 25 and won_assist.undos_used == 1
+}
+
+# 50. Legacy alias tapes still restore (and re-charge hints), forged
+# assist markers only ever add debt, reset/next saga tapes restore
+# byte-for-byte, prestige score contribution is capped, and reset
+# preserves wins/prestige/debt setup.
+expect {
+    legacy_hint = restore("DI1:0:1:goal")
+    forged = restore("DI1:0:3:assist;assist;assist")
+    saga = play(init(7), ["talk", "hint", "reset", "forest"])
+    lost_next = play(init(0), List.concat(List.repeat("nextday", 30), ["hint", "next"]))
+    rich_prestige = { ..init(0), prestige: 1000 }
+    veteran = { ..init(0), wins: 2, prestige: 150, hints_used: 1, assist_debt: 25 }
+    veteran_reset = update(veteran, 1, "reset")
+    legacy_hint.hints_used == 1 and legacy_hint.assist_debt == 25 and
+        snapshot(legacy_hint) == "DI1:0:1:hint" and
+        forged.assist_debt == 75 and forged.undos_used == 3 and score_of(forged) == 25 and
+        same_model(restore(snapshot(saga)), saga) and
+        lost_next.phase == "in_progress" and lost_next.assist_debt == 25 and
+        lost_next.hints_used == 1 and same_model(restore(snapshot(lost_next)), lost_next) and
+        score_of(rich_prestige) == 200 and grade_of(rich_prestige) == "D" and
+        veteran_reset.wins == 2 and veteran_reset.prestige == 150 and
+        veteran_reset.assist_debt == 25 and veteran_reset.command_log == ["reset"] and
+        score_of(veteran_reset) == 2175
+}
+
+# 51. Every declared button label works verbatim from its state (no
+# unknown/too-many-words rejection), and rows are state-aware: bank
+# withdraw only with vault gold, terminal row, spent hints drop out.
+expect {
+    start = init(0)
+    fight = update(start, 1, "forest")
+    bank_empty = update(start, 1, "go bank")
+    won = { ..init(0), phase: "won", dragon_slain: 1 }
+    sendable = |from, labels| List.all(labels, |c| {
+        n = update(from, 1, c).notice
+        !Str.contains(n, "Unknown command") and !Str.contains(n, "Too many words") and !Str.contains(n, "No place")
+    })
+    sendable(start, buttons_list(start)) and
+        sendable(fight, buttons_list(fight)) and
+        buttons_list(bank_empty) == ["bank deposit 10", "inv", "forest", "hint", "undo"] and
+        buttons_list(won) == ["next", "reset", "hint", "help"] and
+        sendable(won, buttons_list(won))
+}
+
+# 52. No free full heal: the broke hearth nap mends only to half HP and
+# then refuses; a tonic at full HP in the dragon fight is not consumed;
+# last-life danger is flagged.
+expect {
+    banked = update(init(0), 1, "bank deposit 115")
+    hurt = { ..banked, hero_hp: Health.apply_damage(banked.hero_hp, 30).state }
+    napped = update(hurt, 1, "rest")
+    renapped = update(napped, 1, "rest")
+    lair = update(init(0), 1, "dragon")
+    healed_full = update(lair, 1, "heal")
+    last_life = { ..init(0), hero_hp: { ..init(0).hero_hp, lives: 1 } }
+    hero_gold(banked) == 5 and hurt.hero_hp.hp == 10 and
+        napped.hero_hp.hp == 20 and hero_gold(napped) == 5 and
+        renapped.hero_hp.hp == 20 and Str.contains(renapped.notice, "only mends you to half") and
+        tonic_count(healed_full) == 1 and Str.contains(healed_full.notice, "tonic saved") and
+        Str.contains(view(last_life), "DANGER:") and Str.contains(view(last_life), "last life")
+}
+
+# Every town command refused during a fight leaves the same world,
+# logs its canonical spelling and replays the exact refusal.
+expect {
+    fight = play(init(4), ["forest", "help"])
+    blocked = ["go bank", "buy dagger", "equip stick", "bank deposit 10", "rest", "talk", "challenge", "dragon", "nextday", "forage", "brew", "repair", "story", "order crates"]
+    List.all(blocked, |cmd| {
+        after = update(fight, 1, cmd)
+        expected = { ..fight, inspect: "", notice: after.notice, command_log: ["forest", "help", cmd] }
+        after.notice != "" and after.notice != fight.notice and
+            same_model(after, expected) and same_model(restore(snapshot(after)), after)
+    })
+}
+
+# A wounded hero uses the same bag in both encounters. The dragon
+# grants a larger heal, and the combatant and hero must stay in sync.
+expect {
+    initial = init(0)
+    wounded = { ..initial, xp: 40, hero_hp: Health.apply_damage(initial.hero_hp, 32).state }
+    duel = play(wounded, ["challenge", "heal"])
+    dragon = play(wounded, ["dragon", "heal"])
+    duel_hp = match duel.mode {
+        MasterDuel(d) => d.challenger.health.hp
+        _ => 0
+    }
+    dragon_hp = match dragon.mode {
+        DragonFight(f) => match List.first(f.party) {
+            Ok(hero) => hero.health.hp
+            Err(_) => 0
+        }
+        _ => 0
+    }
+    duel_hp == 8 + tonic_heal_amount and dragon_hp == duel_hp + 5 and
+        duel.hero_hp.hp == duel_hp and dragon.hero_hp.hp == dragon_hp and
+        tonic_count(duel) == 0 and tonic_count(dragon) == 0
+}
+
+# The fixed kit must match the original bag and equip operations exactly,
+# including stack durability, slot occupancy, weight limits and bag order.
+expect {
+    i0 = Inventory.new(12, 80)
+    i1 = Inventory.add_item(i0, twig_club, 1) ?? i0
+    i2 = Inventory.equip_from_bag(i1, 0) ?? i1
+    i3 = Inventory.add_item(i2, cloth_tunic, 1) ?? i2
+    i4 = Inventory.equip_from_bag(i3, 0) ?? i3
+    expected = Inventory.add_item(i4, red_tonic, 1) ?? i4
+    init_inventory == expected
+}
+
+# The package constructor validates identifiers, dependencies and cycles
+# and clamps progress. Every built-in quest must match it from turn zero.
+expect Quest.new_journal(initial_quest_defs) == Ok(init_journal)

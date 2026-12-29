@@ -1,3 +1,9 @@
+# ABI.md drift-audit note (2026-12-27, Refs #20792, Refs #20785):
+# Pure Roc Klondike solitaire game logic (`Model`, seeded `id-cards` deal,
+# moves, and snapshots) with zero FFI exports or Roc host ABI shims.
+# Verified zero drift against `pkgs/id/examples/roc-world/ABI.md`,
+# `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
+
 import lib.RocJson
 import cards.Cards
 import rng.Rng

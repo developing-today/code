@@ -219,19 +219,29 @@ impl fmt::Display for CborError {
 
 impl std::error::Error for CborError {}
 
+// The literals 24, 25, 26 and 27 below are the additional-information
+// values CBOR (RFC 8949 §3) assigns to "argument follows in 1/2/4/8
+// bytes"; they are protocol constants defined in decimal (matching the
+// `small < 24` comparison above them), not bit masks, so the decimal
+// spelling is the honest one here.
+#[allow(clippy::decimal_bitwise_operands)]
 fn encode_argument(major: u8, value: u64, out: &mut Vec<u8>) {
     let major = major << 5;
-    if value < 24 {
-        out.push(major | value as u8);
-    } else if value <= u8::MAX as u64 {
-        out.push(major | 24);
-        out.push(value as u8);
-    } else if value <= u16::MAX as u64 {
+    // Shortest form: the first checked conversion that fits is the
+    // canonical width for this value.
+    if let Ok(small) = u8::try_from(value) {
+        if small < 24 {
+            out.push(major | small);
+        } else {
+            out.push(major | 24);
+            out.push(small);
+        }
+    } else if let Ok(mid) = u16::try_from(value) {
         out.push(major | 25);
-        out.extend_from_slice(&(value as u16).to_be_bytes());
-    } else if value <= u32::MAX as u64 {
+        out.extend_from_slice(&mid.to_be_bytes());
+    } else if let Ok(large) = u32::try_from(value) {
         out.push(major | 26);
-        out.extend_from_slice(&(value as u32).to_be_bytes());
+        out.extend_from_slice(&large.to_be_bytes());
     } else {
         out.push(major | 27);
         out.extend_from_slice(&value.to_be_bytes());
@@ -252,7 +262,7 @@ fn encode_into(value: &Value, out: &mut Vec<u8>, depth: u32) -> Result<(), CborE
         Value::UInt(n) => encode_argument(0, *n, out),
         Value::Int(n) => {
             // Major type 1 encodes -1 - n.
-            encode_argument(1, (-1i128 - *n as i128) as u64, out);
+            encode_argument(1, (-1i128 - i128::from(*n)) as u64, out);
         }
         Value::Bytes(bytes) => {
             encode_argument(2, bytes.len() as u64, out);
@@ -306,7 +316,9 @@ struct Reader<'a> {
     pos: usize,
 }
 
-/// Maximum nesting depth for decoded values. Each open array or
+/// Maximum nesting depth for decoded values.
+///
+/// Each open array or
 /// map consumes at least one input byte, so without this bound a
 /// few KB of `0x81` bytes would overflow the thread stack via
 /// `value_inner` recursion; with it, hostile nesting is a typed
@@ -330,34 +342,35 @@ impl<'a> Reader<'a> {
         Ok(slice)
     }
 
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn argument(&mut self, additional: u8) -> Result<u64, CborError> {
         match additional {
-            0..=23 => Ok(additional as u64),
+            0..=23 => Ok(u64::from(additional)),
             24 => {
-                let value = self.byte()? as u64;
+                let value = u64::from(self.byte()?);
                 if value < 24 {
                     return Err(CborError::NonShortestForm);
                 }
                 Ok(value)
             }
             25 => {
-                let value = u16::from_be_bytes(
+                let value = u64::from(u16::from_be_bytes(
                     self.take(2)?
                         .try_into()
                         .map_err(|_| CborError::UnexpectedEof)?,
-                ) as u64;
-                if value <= u8::MAX as u64 {
+                ));
+                if u8::try_from(value).is_ok() {
                     return Err(CborError::NonShortestForm);
                 }
                 Ok(value)
             }
             26 => {
-                let value = u32::from_be_bytes(
+                let value = u64::from(u32::from_be_bytes(
                     self.take(4)?
                         .try_into()
                         .map_err(|_| CborError::UnexpectedEof)?,
-                ) as u64;
-                if value <= u16::MAX as u64 {
+                ));
+                if u16::try_from(value).is_ok() {
                     return Err(CborError::NonShortestForm);
                 }
                 Ok(value)
@@ -368,7 +381,7 @@ impl<'a> Reader<'a> {
                         .try_into()
                         .map_err(|_| CborError::UnexpectedEof)?,
                 );
-                if value <= u32::MAX as u64 {
+                if u32::try_from(value).is_ok() {
                     return Err(CborError::NonShortestForm);
                 }
                 Ok(value)
@@ -382,6 +395,7 @@ impl<'a> Reader<'a> {
         self.value_inner(0)
     }
 
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn value_inner(&mut self, depth: u32) -> Result<Value, CborError> {
         if depth > MAX_NESTING_DEPTH {
             return Err(CborError::TooDeeplyNested);
@@ -393,10 +407,11 @@ impl<'a> Reader<'a> {
             0 => Ok(Value::UInt(self.argument(additional)?)),
             1 => {
                 let n = self.argument(additional)?;
-                if n > i64::MAX as u64 {
-                    return Err(CborError::Overflow);
-                }
-                Ok(Value::Int(-1 - n as i64))
+                // The checked conversion is the range proof: major
+                // type 1 only reaches here with n in i64 range, and
+                // anything wider is the profile's Overflow.
+                let n = i64::try_from(n).map_err(|_| CborError::Overflow)?;
+                Ok(Value::Int(-1 - n))
             }
             2 => {
                 let len = usize::try_from(self.argument(additional)?)
@@ -419,7 +434,9 @@ impl<'a> Reader<'a> {
                 if len > (self.bytes.len() - self.pos) as u64 {
                     return Err(CborError::UnexpectedEof);
                 }
-                let mut items = Vec::with_capacity(len as usize);
+                // The bound above proves `len` fits in a `usize`.
+                let len = usize::try_from(len).map_err(|_| CborError::UnexpectedEof)?;
+                let mut items = Vec::with_capacity(len);
                 for _ in 0..len {
                     items.push(self.value_inner(depth + 1)?);
                 }
@@ -433,7 +450,9 @@ impl<'a> Reader<'a> {
                 if len > ((self.bytes.len() - self.pos) / 2) as u64 {
                     return Err(CborError::UnexpectedEof);
                 }
-                let mut entries: Vec<(Value, Value)> = Vec::with_capacity(len as usize);
+                // The bound above proves `len` fits in a `usize`.
+                let len = usize::try_from(len).map_err(|_| CborError::UnexpectedEof)?;
+                let mut entries: Vec<(Value, Value)> = Vec::with_capacity(len);
                 // Compare the encoded input spans directly; copying each key
                 // into a Vec adds work without changing the bytes being checked.
                 let mut previous_key_range: Option<(usize, usize)> = None;

@@ -17,7 +17,7 @@ The low six seed bits select the teaching deal or a shuffled pack, but fresh dea
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "crest-tricks"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/crest-tricks`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/crest-tricks-web.wasm"`, `purity = "pure"`, `permissions = []`), `crest-tricks` supports all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) and includes 32 inline `expect` tests in `game/Game.roc`:
+Declared in `app.toml` (`id = "crest-tricks"`, `name = "Crest Tricks"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/crest-tricks"`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/crest-tricks-web.wasm"`, `purity = "pure"`, `permissions = []`), `crest-tricks` supports all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) and includes 32 inline `expect` tests in `game/Game.roc`:
 
 | Platform       | Entrypoint         | Build script            | Output                      |
 | -------------- | ------------------ | ----------------------- | --------------------------- |
@@ -30,3 +30,15 @@ All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-std
 ```sh
 (source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
 ```
+
+## Host ABI & Platform Contracts
+
+`crest-tricks` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and the native `x64musl` 3-callback `roc-stdio` host ([`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) across three thin Roc entrypoints backed by [`game/Game.roc`](game/Game.roc):
+
+| Target         | Entrypoint                             | Platform                                                                               | Program Export                                                                              |
+| -------------- | -------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `roc-world`    | [`program/main.roc`](program/main.roc) | [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)       | `Game.program` (`game/Game.roc:14-24`)                                                      |
+| `roc-web-wasm` | [`web/main.roc`](web/main.roc)         | [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) | `Game.program` (`game/Game.roc:14-24`)                                                      |
+| `roc-stdio`    | [`stdio/main.roc`](stdio/main.roc)     | [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)       | `Inspect.stdio(Game.program)` ([`id-midway-kit`](../../packages/id-midway-kit/package.roc)) |
+
+- **Manifest & runtime parity:** [`app.toml`](app.toml) (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/crest-tricks-web.wasm"`, `purity = "pure"`, `permissions = []`) matches `game/Game.roc:476-477` (`wants = |_m| "{}"` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `Game.program` at `game/Game.roc:14-24`, 32 inline `expect` checks), with zero runtime ABI drift.

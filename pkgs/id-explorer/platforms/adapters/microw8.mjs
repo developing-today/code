@@ -12,7 +12,12 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  assertDescriptorForSystem,
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 export const MW8_WIDTH = 320;
 export const MW8_HEIGHT = 240;
@@ -38,6 +43,15 @@ export const MICROW8_SYSTEM_DESCRIPTOR = deepFreeze({
   profileId: "microw8-v1",
   displayName: "MicroW8",
   runtimeId: "microw8",
+  runtimeKind: "cartridge-machine",
+  rocAppPlatform: false,
+  compatibility: {
+    upstreamName: "MicroW8",
+    tier: "cartridge-runtime",
+    guestFormat: "MicroW8 WebAssembly / compressed cartridge (.wasm, .uw8)",
+    scope:
+      "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, audio omitted). Runs MicroW8 cartridges only; not an ID/Roc app platform.",
+  },
   declarationPath: "pkgs/id/platforms/fantasy-console/microw8.toml",
   adapterModule: "pkgs/id-explorer/platforms/adapters/microw8.mjs",
   status: "active",
@@ -156,7 +170,20 @@ function buildDefaultPalette() {
 
 const DEFAULT_PALETTE = buildDefaultPalette();
 
+const NativeUint8Array = Uint8Array;
+const NativeBuffer = typeof Buffer !== "undefined" ? Buffer : null;
+const NativeBufferFrom = NativeBuffer ? NativeBuffer.from.bind(NativeBuffer) : null;
+const NativeBufferToString = NativeBuffer ? NativeBuffer.prototype.toString : null;
+const STRICT_BASE64_RE =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/][AQgw]==)?$/;
+
 function bytesToBase64(bytes) {
+  if (NativeBufferFrom && NativeBufferToString) {
+    return NativeBufferToString.call(
+      NativeBufferFrom(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      "base64"
+    );
+  }
   let binary = "";
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
@@ -166,8 +193,21 @@ function bytesToBase64(bytes) {
 }
 
 function base64ToBytes(b64) {
+  if (typeof b64 !== "string" || (b64.length & 3) !== 0) {
+    throw new Error("non-canonical base64");
+  }
+  if (NativeBufferFrom && NativeBufferToString) {
+    const buf = NativeBufferFrom(b64, "base64");
+    if (NativeBufferToString.call(buf, "base64") !== b64) {
+      throw new Error("non-canonical base64");
+    }
+    return new NativeUint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  if (!STRICT_BASE64_RE.test(b64)) {
+    throw new Error("non-canonical base64");
+  }
   const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
+  const out = new NativeUint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
   return out;
 }
@@ -458,11 +498,7 @@ export function validateMicrow8Binary(
 }
 
 export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTOR) {
-  const descRes = validateSystemDescriptor(systemDescriptor);
-  if (!descRes.ok) {
-    throw new Error(`Invalid MicroW8 system descriptor: ${descRes.errors.join("; ")}`);
-  }
-  const descriptor = descRes.value;
+  const descriptor = assertDescriptorForSystem(systemDescriptor, "microw8", "MicroW8");
   const rgbaOut = new Uint8Array(MW8_WIDTH * MW8_HEIGHT * 4);
 
   let active = null;
@@ -841,7 +877,8 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
         maxMemoryBytes: descriptor.limits.maxMemoryBytes,
         profileId: descriptor.profileId,
       }),
-    load(bytes, meta = {}) {
+    load(bytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const res = compileAndInstantiate(bytes);
       if (res.ok) {
         loadedCartId =
@@ -868,7 +905,8 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       if (!loaded || !active) return { ok: false, frameCount: 0 };
       return { ok: true, frameCount: active.frameCount };
     },
-    setInput(input = {}) {
+    setInput(rawInput) {
+      const input = rawInput !== null && typeof rawInput === "object" ? rawInput : {};
       if (!loaded || !active) return;
       if (typeof input.buttons === "number") active.buttons = input.buttons & 0xff;
       if (typeof input.mouseX === "number") active.mouseX = input.mouseX | 0;
@@ -1048,5 +1086,121 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
         lastErrorCode,
       });
     },
+    getDebugState() {
+      if (!loaded || !active) {
+        return {
+          pc: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: MW8_FB_BYTES,
+          regions: [],
+        };
+      }
+      const memSize =
+        active.memory && active.memory.buffer && !active.memory.buffer.detached
+          ? active.memory.buffer.byteLength
+          : 0;
+      const timeMs =
+        memSize >= MW8_TIME_MS_ADDR + 4
+          ? new DataView(active.memory.buffer).getUint32(MW8_TIME_MS_ADDR, true)
+          : 0;
+      return {
+        pc: 0,
+        registers: {
+          TIME_MS: timeMs,
+          BUTTONS: active.buttons,
+          MOUSE_X: active.mouseX,
+          MOUSE_Y: active.mouseY,
+          MOUSE_BTN: active.mouseButtons,
+        },
+        flags: {
+          paused,
+          halted: !loaded || paused,
+        },
+        cycleCount: 0,
+        frameCount: active.frameCount,
+        memorySize: memSize,
+        vramSize: MW8_FB_BYTES,
+        regions: [
+          { name: "io_regs", offset: 0x0000, size: Math.min(MW8_FB_ADDR, memSize) },
+          {
+            name: "framebuffer",
+            offset: MW8_FB_ADDR,
+            size: Math.min(MW8_FB_BYTES, Math.max(0, memSize - MW8_FB_ADDR)),
+          },
+          {
+            name: "palette",
+            offset: MW8_PALETTE_ADDR,
+            size: memSize >= MW8_PALETTE_ADDR + MW8_PALETTE_BYTES ? MW8_PALETTE_BYTES : 0,
+          },
+          {
+            name: "user_ram",
+            offset: MW8_PALETTE_ADDR + MW8_PALETTE_BYTES,
+            size: Math.max(0, memSize - (MW8_PALETTE_ADDR + MW8_PALETTE_BYTES)),
+          },
+        ],
+      };
+    },
+    readMemory(offset, length) {
+      if (
+        !loaded ||
+        !active ||
+        !active.memory ||
+        !active.memory.buffer ||
+        active.memory.buffer.detached
+      ) {
+        return new Uint8Array(0);
+      }
+      const totalSize = active.memory.buffer.byteLength;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      return new Uint8Array(active.memory.buffer).slice(start, end);
+    },
+    getVramSnapshot() {
+      if (!loaded || !active) {
+        return { width: MW8_WIDTH, height: MW8_HEIGHT, pixels: new Uint8Array(0), palette: [] };
+      }
+      const palette = [];
+      if (
+        active.memory &&
+        active.memory.buffer &&
+        !active.memory.buffer.detached &&
+        active.memory.buffer.byteLength >= MW8_PALETTE_ADDR + MW8_PALETTE_BYTES
+      ) {
+        const bytes = new Uint8Array(active.memory.buffer, MW8_PALETTE_ADDR, MW8_PALETTE_BYTES);
+        for (let i = 0; i < 256; i++) {
+          const r = bytes[i * 4];
+          const g = bytes[i * 4 + 1];
+          const b = bytes[i * 4 + 2];
+          palette.push((r << 16) | (g << 8) | b);
+        }
+      }
+      return {
+        width: MW8_WIDTH,
+        height: MW8_HEIGHT,
+        pixels: new Uint8Array(rgbaOut),
+        palette,
+      };
+    },
   });
+}
+
+export function createAdapter(options) {
+  const { descriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "microw8",
+    "MicroW8",
+    MICROW8_SYSTEM_DESCRIPTOR,
+  );
+  return createMicrow8Adapter(descriptor);
 }

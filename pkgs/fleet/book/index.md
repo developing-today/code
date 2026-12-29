@@ -23,7 +23,9 @@ inside one binary:
    work is filed, claimed by exactly one worker at a time under a _lease_ (a
    time-limited claim that expires if the holder stops reporting in), and
    completed with evidence. The queue domain and its resident queue broker
-   provide that queue, backed by a dedicated Turso database. See
+   provide that queue, backed by Cloudflare D1 `fleet-queue` via `d1-gateway`
+   over Hrana/libSQL (`TursoBackend`) and shared with the peer `fleet-hosted`
+   Worker door via `QUEUE_D1`. See
    [The queue: tasks, lanes and leases](concepts/queue.md).
 2. **Secrets without vault sprawl.** Resolving a secret by shelling out to the
    Bitwarden Secrets Manager command-line tool (`bws`) on every call cost
@@ -35,8 +37,9 @@ inside one binary:
 3. **Remote build placement.** A limited sandbox is the wrong place to compile.
    Fleet decides, from live capacity data, which GitHub Actions copy of the
    fleet repositories should run a build — a personal copy, an organisation
-   copy, a forks copy, a Blacksmith runner, or a codespace — and dispatches the
-   job there. See [Placement and remote dispatch](concepts/placement.md).
+   copy, a forks copy, or a codespace — and dispatches the
+   job there. (A Blacksmith runner was a further option until its
+   disable on 2026-12-28.) See [Placement and remote dispatch](concepts/placement.md).
 4. **Agent coordination.** Agents need a mailbox, a way to prove what their
    seat can reach, and one rule for what work to take next. The bridge domain
    provides the mailbox, the agent domain provides enrolment, a four-leg

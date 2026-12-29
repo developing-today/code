@@ -4,17 +4,17 @@ Guide the tug (`@`) through four intersecting streams of rock. **Goal: pick up a
 
 The view always shows the goal, fuel/time/drift, the queued order, and a state-aware `Buttons: [...]` row whose labels work exactly as typed. A `DANGER:` line warns when a rock is on your next-tick path, and every rejected or unknown command answers with a `Notice:` instead of silently doing nothing (invalid input never consumes a turn or fuel).
 
-| Input           | Effect                                              |
-| --------------- | --------------------------------------------------- |
-| `^` `<` `v` `>` | Button thrust north, west, south or east            |
-| `w` `a` `s` `d` | Queue one unit of thrust north, west, south or east |
-| `stop` / `x`    | Stop both axes on the next tick (burns 1 fuel)      |
-| `coast`         | Queue no burn; cancels a queued order, drifts free  |
+| Input           | Effect                                                                      |
+| --------------- | --------------------------------------------------------------------------- |
+| `^` `<` `v` `>` | Button thrust north, west, south or east                                    |
+| `w` `a` `s` `d` | Queue one unit of thrust north, west, south or east                         |
+| `stop` / `x`    | Stop both axes on the next tick (burns 1 fuel)                              |
+| `coast`         | Queue no burn; cancels a queued order, drifts free                          |
 | `hint`          | Direction to the nearest crate (or home); max 3 per sector, -25 points each |
-| `help` / `?`    | Show the controls summary                           |
-| `tick`          | Advance one frame on hosts without a clock          |
-| `reset`         | Restart this sector, keeping seed, sector and bank  |
-| `next` / `n`    | After docking, sail the next sector (locked before) |
+| `help` / `?`    | Show the controls summary                                                   |
+| `tick`          | Advance one frame on hosts without a clock                                  |
+| `reset`         | Restart this sector, keeping seed, sector and bank                          |
+| `next` / `n`    | After docking, sail the next sector (locked before)                         |
 
 Commands are case-insensitive and aliases (`north`, `brake`, `wait`, `[stop]`, `STOP`) all canonicalise to the same queued order before it is recorded. The tug waits for your first queued order; time then advances every 350 ms on clocked hosts (faster in later sectors). Only the last order before each tick counts. A burn or stop uses one of 24 fuel units (fewer in later sectors); coasting is free, and queueing thrust past the velocity cap or `stop` while already stopped warns that it still burns fuel. Plan around the rocks (`O`) and their next positions (`+`). Deliver everything within the tick limit (120 in sector 1) before fuel runs dry.
 
@@ -30,6 +30,6 @@ All three hosts use the same integer simulation. A snapshot stores the orbit off
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/drift-salvage-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:350"],"requests":[]}` while `m.phase == "in_progress"`, and `{"v":1,"subscribe":[],"requests":[]}` otherwise (36 inline `expect` checks).
+- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:<ms>"],"requests":[]}` while `m.phase == "in_progress"` (`350 - 25 * (m.sector - 1)` ms, floored at `200` ms from sector 7 onward), and `{}` otherwise (36 inline `expect` checks).
 
 Test and build each target from `pkgs/id` using `roc test apps/drift-salvage/game/main.roc`, `bash apps/drift-salvage/program/build.sh`, `bash apps/drift-salvage/web/build.sh`, and `bash apps/drift-salvage/stdio/build.sh`.

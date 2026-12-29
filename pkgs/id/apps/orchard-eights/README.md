@@ -6,16 +6,16 @@
 
 Every surface — keys, the text box / terminal, and the state-aware **Buttons:** row (tap a card to select it, tap the row to act) — drives the same actions. Each Buttons label is exactly a command the parser accepts verbatim (for example `Buttons: < > suit play hint reset help` at the open), and only commands that are live right now are offered: `draw` only when blocked, `play` only when the selected card fits, `suit` only while you hold an 8, `hint` only while hints remain, and `next` only after a win or draw. Text commands are case-insensitive.
 
-| Action | Keys | Text / button |
-| --- | --- | --- |
-| Move selection | `a` / `d` | `left` / `right`, `<` / `>` |
-| Play selected card | `x` | `play` |
-| Cycle the suit an 8 will call | `w` | `suit` / `call` |
-| Draw (or pass) when blocked | `z` | `draw` / `pass` |
-| Hint | `h` | `hint` |
-| Next deal (earned: win or draw only) | `n` | `next` / `new` / `continue` |
-| Retry this deal | `r` | `reset` / `restart` / `replay` |
-| Help | `?` | `help` / `commands` |
+| Action                               | Keys      | Text / button                  |
+| ------------------------------------ | --------- | ------------------------------ |
+| Move selection                       | `a` / `d` | `left` / `right`, `<` / `>`    |
+| Play selected card                   | `x`       | `play`                         |
+| Cycle the suit an 8 will call        | `w`       | `suit` / `call`                |
+| Draw (or pass) when blocked          | `z`       | `draw` / `pass`                |
+| Hint                                 | `h`       | `hint`                         |
+| Next deal (earned: win or draw only) | `n`       | `next` / `new` / `continue`    |
+| Retry this deal                      | `r`       | `reset` / `restart` / `replay` |
+| Help                                 | `?`       | `help` / `commands`            |
 
 Play a card of the same rank or the active suit (`*` marks playable cards, `>` the selection). An eight is wild: cycle its declared suit with `w`/`suit` **before** playing it. An opening eight uses its printed suit. If no card fits, `z`/`draw` draws one and surrenders the turn; with an empty stock it passes instead. The fox prefers an ordinary match, saves eights and calls the suit of its next card.
 
@@ -35,13 +35,24 @@ The E2 save journals accepted plays, draws and passes, with the deal, cursor and
 
 ## Platforms and build
 
-`app.toml` declares `id = "orchard-eights"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/orchard-eights"`), all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/orchard-eights-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 54 inline `expect` tests).
+`app.toml` declares `id = "orchard-eights"`, `name = "Orchard Eights"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/orchard-eights"`), all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/orchard-eights-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc:442` returns `wants = |_m| "{}"` and includes 54 inline `expect` tests).
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/orchard-eights/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/orchard-eights/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/orchard-eights/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/orchard-eights/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **Canonical specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Platform bindings:**
+  - `program/main.roc` binds `Game.program` (`game/Game.roc:24`) to `../../../examples/roc-world/platform.roc`.
+  - `web/main.roc` binds `Game.program` (`game/Game.roc:24`) to `../../../examples/roc-web-wasm/platform.roc` (`wasm_bundle = "web/orchard-eights-web.wasm"`).
+  - `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `id-midway-kit` to `../../../examples/roc-stdio/platform.roc`.
+- **Manifest & capability parity (`app.toml` vs `game/Game.roc`):**
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+  - `purity = "pure"` and `permissions = []` match `wants` (`game/Game.roc:441-442`, `wants = |_m| "{}"`), with zero runtime capability requests and 54 inline `expect` checks in `game/Game.roc`.

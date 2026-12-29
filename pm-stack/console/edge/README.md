@@ -74,8 +74,10 @@ laptop: pm-console (../src/server.ts), reporting through ../src/sync.ts
   has. So a mistake at the edge can cost the edge's speed, never the
   owner's way in, and a stranger gets from the laptop exactly what a
   stranger got before.
-- **The app's own files are not downloaded twice.** The platform's file
-  store tags each file by its content; the Worker passes the tag on and
+- **The app's own files are not downloaded twice.** `wrangler.jsonc`
+  mounts `./dist` on the `ASSETS` binding with `run_worker_first: true`
+  so every request hits `src/worker.ts` before `env.ASSETS.fetch`.
+  The platform's file store tags each file by its content; the Worker passes the tag on and
   answers a browser that names it with "still that" (304) and nothing
   else. They are still asked for every time (`no-cache`), so a deploy
   shows at once. `/console/health` says, to anyone, which release of the
@@ -708,8 +710,15 @@ open nothing.
   waiting for whichever side is first. The app says which of the three
   each one is ("either", "machine", "asked"), the Machines screen shows
   it, and the health answer counts them.
-- The storage is one Durable Object. A section larger than one stored
-  value is kept in pieces.
+- Edge state lives in one SQLite-backed Durable Object (`PM` / `PmEdge`);
+  a section larger than one stored value is kept in pieces. Alongside it,
+  both `wrangler.jsonc` and `cloudflare.config.ts` bind the Cloudflare D1
+  database `LEDGER_DB` (`fleet-platform`,
+  `57d15925-b0b8-4466-a92c-c200a6af4c45`, #14968), which backs the hosted
+  ledger pages (`LEDGER_PAGES = "on"`, `LEDGER_STORE = "d1"`) and `/dns`
+  reader (`DNS_PAGES = "on"`) in `src/worker.ts` (with the Turso
+  `PM_LEDGER_DB_URL` / `PM_LEDGER_DB_TOKEN` read path kept beside it as
+  rollback).
 
 ## Schedule & CI registry alignment
 
@@ -720,4 +729,5 @@ Cross-reference with `doc/fleet-schedule-registry.md` (Surface 4, Surface 6, and
 - **Nightly CI (`17 7 * * *` UTC + `workflow_dispatch`):**
   - `.github/workflows/pm-console-nightly.yml` — runs `tsc --noEmit` and `bun test` (monitored by `.github/workflows/main-broken.yml`).
   - `.github/workflows/pm-console-android-offline.yml` — builds and runs the offline Android emulator check.
+  - [`.github/workflows/pm-stack-tests.yml`](../../../.github/workflows/pm-stack-tests.yml) (`pm-stack tests`, job `test`) — runs `npm ci --no-audit --no-fund` (`Install the console's type-check tools`) and `npx tsc --noEmit -p ../tsconfig.json` (`Type-check the console`) from `pm-stack/console/edge` (catalogued under Surface 4 in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md)).
 - **Push/dispatch deploy workflows (not scheduled):** `.github/workflows/pm-console-edge-deploy.yml` (automatic main deploy) and `.github/workflows/pm-console-edge-cf-release.yml` (opt-in staged `cf` release).

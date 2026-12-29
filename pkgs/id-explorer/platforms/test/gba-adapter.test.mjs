@@ -145,9 +145,25 @@ function loadRawCoreForOracle(romBytes) {
 
 // ---------- 1. Contract & Licensing Tests ----------
 
-test("Contract #1-#3: GBA descriptor, adapter contract, alias, and manifest validate cleanly", () => {
+test("Contract #1-#3: GBA descriptor, adapter contract, createAdapter parity, and manifest validate cleanly", () => {
   // Oracle: validateSystemDescriptor, assertAdapterContract, validateDiagnostics, and validateCartridgeManifest all pass.
-  assert.equal(createAdapter, createGbaAdapter);
+  assert.equal(typeof createAdapter, "function");
+  for (const args of [
+    [],
+    [undefined],
+    [null],
+    [{}],
+    [{ seed: 99 }],
+    [{ systemId: "gba" }],
+    [{ coreWasmBytes }],
+    [{ descriptor: GBA_SYSTEM_DESCRIPTOR }],
+    [GBA_SYSTEM_DESCRIPTOR],
+  ]) {
+    assert.equal(assertAdapterContract(createAdapter(...args)).systemId, "gba");
+  }
+  assert.throws(() => createAdapter({ systemId: "nes" }), /Unsupported systemId/);
+  assert.throws(() => createAdapter({ wasmBytes: coreWasmBytes }), /Unknown createGbaAdapter option/);
+  assert.throws(() => createAdapter({ coreWasmBytes, extraOpt: true }), /Unknown createGbaAdapter option/);
   const descRes = validateSystemDescriptor(GBA_SYSTEM_DESCRIPTOR);
   assert.equal(descRes.ok, true, descRes.errors?.join("; "));
   assert.equal(GBA_SYSTEM_DESCRIPTOR.systemId, "gba");

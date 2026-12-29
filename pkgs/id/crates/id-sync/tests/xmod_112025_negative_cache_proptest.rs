@@ -37,7 +37,10 @@ fn arb_op() -> impl Strategy<Value = CacheOp> {
     ]
 }
 
-fn assert_budget_invariants(cache: &NegativeResolutionCache, expected_entries: usize) -> Result<(), TestCaseError> {
+fn assert_budget_invariants(
+    cache: &NegativeResolutionCache,
+    expected_entries: usize,
+) -> Result<(), TestCaseError> {
     prop_assert_eq!(cache.budget_bytes(), MAX_NEGATIVE_CACHE_BYTES);
     prop_assert_eq!(cache.entry_count(), expected_entries);
     prop_assert_eq!(cache.is_empty(), expected_entries == 0);

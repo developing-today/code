@@ -1,0 +1,223 @@
+name: ID payment simulation
+
+# #32587. No run cancellation, retries or automatic budget updates.
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "pkgs/id-explorer/src/payments/**"
+      - "pkgs/id-explorer/src/named-release.mjs"
+      - "pkgs/id-explorer/src/realms-release.ts"
+      - "pkgs/id-explorer/src/storage-allowances.mjs"
+      - "pkgs/id-explorer/src/storage-host.mjs"
+      - "pkgs/id-explorer/src/storage-usage.mjs"
+      - "pkgs/id-explorer/player/isolation/conditions.mjs"
+      - "pkgs/id-explorer/player/isolation/condition-wallet.mjs"
+      - "pkgs/id-explorer/player/isolation/payment-consent.mjs"
+      - "pkgs/id-explorer/player/isolation/purchase-view.mjs"
+      - "pkgs/id-explorer/player/isolation/storage-view.mjs"
+      - "pkgs/id-explorer/test/condition-wallet.test.mjs"
+      - "pkgs/id-explorer/test/contract-view-browser.mjs"
+      - "pkgs/id-explorer/test/named-release.test.mjs"
+      - "pkgs/id-explorer/test/phase-view-browser.mjs"
+      - "pkgs/id-explorer/test/purchase-view-browser.mjs"
+      - "pkgs/id-explorer/test/storage-allowances.test.mjs"
+      - "pkgs/id-explorer/test/storage-host.test.mjs"
+      - "pkgs/id-explorer/test/storage-usage.test.mjs"
+      - "pkgs/id-explorer/test/storage-view-browser.mjs"
+      - "pkgs/id-explorer/test/payment*.mjs"
+      - "pkgs/id-explorer/test/payments/**"
+      - "pkgs/id-explorer/test/payment-fuzz/**"
+      - ".github/workflows/id-payment-fuzz.yml"
+      - ".github/scripts/id-payment-*.sh"
+      - ".github/scripts/id-payment-scope.py"
+      - ".github/actions/id-payment-revision/action.yml"
+  workflow_dispatch:
+    inputs:
+      occurrence:
+        description: "Assess only, using run/attempt/sha/backend/metric from the failure report"
+        type: string
+      classification:
+        description: "Human assessment of this occurrence"
+        type: choice
+        options:
+          - unclassified
+          - true-regression
+          - budget-too-tight
+          - ci-unreliability
+          - worker-noise
+      evidence:
+        description: "Measurements, reasoning and remedy for this occurrence"
+        type: string
+      significant_wip:
+        description: "Reviewed significant WIP commit (full SHA), from a main dispatch only"
+        type: string
+      failure:
+        description: "Permanent failure ID to link to a fix PR"
+        type: string
+      fix_pr:
+        description: "Number of the PR claiming the fix"
+        type: string
+      fixed:
+        description: "Mark verified after the fix PR has merged"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  commits:
+    if: github.event.deleted != true && !inputs.occurrence
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      matrix: ${{ steps.revisions.outputs.matrix }}
+      revisions: ${{ steps.revisions.outputs.revisions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            .github/workflows
+      - id: revisions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAYMENT_FUZZ_SIGNIFICANT_WIP: ${{ inputs.significant_wip }}
+          FAILURE: ${{ inputs.failure }}
+          FIX_PR: ${{ inputs.fix_pr }}
+          FIXED: ${{ inputs.fixed }}
+        run: bash .github/scripts/id-payment-commits.sh >> "$GITHUB_OUTPUT"
+
+  assess:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.occurrence &&
+      github.ref == 'refs/heads/main' && github.repository == 'developing-today/code'
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Record operator assessment against a specific failed job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OCCURRENCE: ${{ inputs.occurrence }}
+          CLASSIFICATION: ${{ inputs.classification }}
+          EVIDENCE: ${{ inputs.evidence }}
+          OTHER_ACTION: ${{ inputs.failure || inputs.fix_pr || inputs.significant_wip || inputs.fixed }}
+        run: bash .github/scripts/id-payment-assess.sh
+
+  simulate:
+    needs: commits
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.commits.outputs.matrix) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PAYMENT_FUZZ_SIGNIFICANT_WIP: ${{ inputs.significant_wip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/id-payment-revision
+            .github/scripts
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: runtime
+        with:
+          node-version: 24.13.0
+          package-manager-cache: false
+      # Each action has its own checkout, test process and immutable artifact.
+      # A failed step stays red. The other SHAs still run in this same attempt.
+      - name: simulate (${{ matrix.slot0 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot0 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot0 }}
+      - name: simulate (${{ matrix.slot1 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot1 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot1 }}
+      - name: simulate (${{ matrix.slot2 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot2 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot2 }}
+      - name: simulate (${{ matrix.slot3 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot3 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot3 }}
+      - name: simulate (${{ matrix.slot4 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot4 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot4 }}
+      - name: simulate (${{ matrix.slot5 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot5 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot5 }}
+      - name: simulate (${{ matrix.slot6 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot6 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot6 }}
+      - name: simulate (${{ matrix.slot7 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot7 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot7 }}
+
+  # A separate clean runner executes main's promotion code only. No checkout
+  # of a WIP, no execution of downloaded files and no main writes.
+  record:
+    if: >-
+      always() && !cancelled() && github.repository == 'developing-today/code' &&
+      github.ref == 'refs/heads/main' && needs.commits.result == 'success' &&
+      (needs.simulate.result == 'failure' || (inputs.failure && needs.simulate.result == 'success'))
+    needs: [commits, simulate]
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: |
+            .github/scripts
+            pkgs/id-explorer/test/payment-fuzz
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.13.0
+          package-manager-cache: false
+      - if: needs.simulate.result == 'failure'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: payment-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results
+      - name: Open corpus PR and flag any pending assessment
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISIONS: ${{ needs.commits.outputs.revisions }}
+          SIMULATION: ${{ needs.simulate.result }}
+          PAYMENT_FUZZ_SIGNIFICANT_WIP: ${{ inputs.significant_wip }}
+          FAILURE: ${{ inputs.failure }}
+          FIX_PR: ${{ inputs.fix_pr }}
+          FIXED: ${{ inputs.fixed }}
+        run: bash .github/scripts/id-payment-record.sh

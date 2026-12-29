@@ -45,16 +45,43 @@ Challenge state appears in `records` (a `challenge` object, including `hint_debt
 
 Declared in `app.toml`:
 
+- **Identity & Genres:** `id = "telnet-viewer"`, `name = "Telnet Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
+- **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
-- **Web Interface:** `route = "/telnet-viewer"`, `wasm_bundle = "web/telnet-viewer-web.wasm"`
-- **Purity & Permissions:** `purity = "impure"`, `permissions = ["net.connect"]` (note: `core/App.roc` currently emits `wants = |_model| "{}"` without requesting `net.connect`)
+- **Web Interface:** `mode = "adapter"`, `route = "/telnet-viewer"`, `wasm_bundle = "web/telnet-viewer-web.wasm"`
+- **Purity & Permissions (code-level discrepancy, [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):** `app.toml:22-23` declares `purity = "impure"` and `permissions = ["net.connect"]`, whereas `core/App.roc:144-145` unconditionally returns `wants = |_model| "{}"` with zero runtime `net.connect` capability requests.
+- **Build Outputs & Tests:** `program/build.sh` emits `program/telnet-viewer.wasm`, `web/build.sh` emits `web/telnet-viewer-web.wasm`, and `stdio/build.sh` emits `stdio/telnet-viewer-stdio`; `core/App.roc` carries 22 inline `expect` checks.
 
-Build and check from `pkgs/id/apps/telnet-viewer/`:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/telnet-viewer/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/telnet-viewer/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/telnet-viewer/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/telnet-viewer/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`, 8-field record at `core/App.roc:84-94`) targeting the Wasm32
+  8-callback Plaza guest ABI v1 (`plaza_*`, `plaza_abi_version() -> 1`)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  (capability protocol: [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`, `route = "/telnet-viewer"`, `mode = "adapter"`, bundle
+  `web/telnet-viewer-web.wasm`) targeting the 8-callback Web Wasm ABI v1
+  (`web_*`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`, defined at `core/App.roc:96-105`) targeting the native
+  `x64musl` 3-callback stdio host (`roc_init`, `roc_update`, `roc_view`),
+  driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**:
+  `core/App.roc:144-145` defines `wants = |_model| "{}"`, emitting no capability
+  requests even though [`app.toml`](app.toml) (`app.toml:22-23`) declares
+  `purity = "impure"` and `permissions = ["net.connect"]`.

@@ -45,7 +45,7 @@ The full `[host]` role vocabulary is five names — `proxy`, `queue-broker`, `se
 - **`spawn` mode (sandbox):** spawn semantics exist for exactly two roles; any other role in a spawn manifest is reported and skipped, never spawned.
   - _proxy:_ probe the broker socket and say hello. A live broker (either protocol dialect) means status plus PATH-shim sync and out — a strict no-op: never a spawn, never a restart; init never fights an incumbent broker. Only an unanswered socket spawns `fleet serve proxy` detached, then reports what it started and syncs shims from the new broker's services map.
   - _secrets-broker:_ probe its Unix socket; a live answer means status and out. Otherwise spawn `fleet serve secrets-broker` detached (output appended to `secrets-broker.log` beside the socket) with `SECRETS_BROKER_BIND=127.0.0.1:4800` set explicitly — and the broker forces loopback itself when `FLEET_LOCATION=sandbox`, so the sandbox broker is loopback-only twice over. Init then waits (50 × 100 ms probes) for the socket to answer before reporting success.
-- **`systemd` mode (laptop):** init never detached-spawns a daemon systemd owns. For each role it reports `fleet-<role>.service` state via `systemctl --user is-active`; an active unit is a no-op; an inactive but existing unit is started via `systemctl --user start`; a missing unit is reported and skipped, not an error; unavailable systemctl is a report, not a spawn.
+- **`systemd` mode (laptop):** init never detached-spawns a daemon systemd owns. For each role it reports `fleet-<role>.service` state via `systemctl --user is-active`; an active unit is a no-op; an inactive but existing unit is started via `systemctl --user start`; a missing unit is reported and skipped, not an error; unavailable systemctl is a report, not a spawn. Always-on `fleet-<role>.service` daemons are separate from timed systemd timers (Surface 2), which are inventoried in `doc/fleet-schedule-registry.md`.
 
 Exit codes: 0 ok (including the all-roles-already-running no-op) · 2 usage error or session-initialisation error · 69 capability stub, or unknown location (starts nothing).
 
@@ -239,5 +239,18 @@ Seats configure it in place of `gh auth git-credential` (the canonical seat gitc
 `useHttpPath` is what lets git tell the helper which repo a query is for; without it the helper cannot check visibility and offers the first resolvable credential, as `gh auth git-credential` does.
 
 Exit codes: 0 ok (including a declined non-GitHub query and the `store` / `erase` no-ops) · 2 usage error · 3 no token source could be resolved (the provider errors are named on stderr, value-free — the same unresolved exit shape as the `gh` domain).
+
+## fleet --on
+
+Root-level remote execution dispatch (`main.rs`, design #10393 D4, slice S3):
+
+```text
+Usage: fleet --on <target> <command...>
+       fleet --on=<target> <command...>
+```
+
+Checks the `remote` domain capability before dispatching to `remote::run_on`. If `remote` is unavailable in the current build or disabled by config, `fleet --on` prints the standard unavailability stub on stderr and exits `69` (`EX_UNAVAILABLE`). Full targeting rules and flags live in [fleet remote](remote.md).
+
+Note on version channels: `fleet --version` and `fleet -V` emit both the crate version and the `Derived version:` line baked at build time from `FLEET_DERIVED_VERSION` (alongside `FLEET_SOURCE_REV`).
 
 Next: the queue domain itself, starting with [fleet queue: core verbs](queue-core.md).

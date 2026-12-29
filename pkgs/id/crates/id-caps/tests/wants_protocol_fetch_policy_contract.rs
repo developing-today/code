@@ -41,7 +41,10 @@ fn manifest_toml_parsing_defaults_canonicalization_and_strict_rejection() -> Res
     let empty = FetchPolicy::from_manifest_toml("")
         .map_err(|err| format!("empty manifest should succeed: {err}"))?;
     if !empty.rules().is_empty() {
-        return Err(format!("expected 0 rules for empty manifest, got {}", empty.rules().len()));
+        return Err(format!(
+            "expected 0 rules for empty manifest, got {}",
+            empty.rules().len()
+        ));
     }
 
     let policy = sample_policy()?;
@@ -62,11 +65,17 @@ fn manifest_toml_parsing_defaults_canonicalization_and_strict_rejection() -> Res
         return Err(format!("unexpected default methods: {:?}", weather.methods));
     }
     if weather.freshness_ttl_ms != Some(60_000) {
-        return Err(format!("unexpected freshness_ttl_ms: {:?}", weather.freshness_ttl_ms));
+        return Err(format!(
+            "unexpected freshness_ttl_ms: {:?}",
+            weather.freshness_ttl_ms
+        ));
     }
     let upload = &policy.rules()[1];
     if upload.path_prefixes != vec!["/".to_owned()] {
-        return Err(format!("unexpected default path_prefixes: {:?}", upload.path_prefixes));
+        return Err(format!(
+            "unexpected default path_prefixes: {:?}",
+            upload.path_prefixes
+        ));
     }
     if upload.freshness_ttl_ms.is_some() {
         return Err("expected default freshness_ttl_ms to be None".to_owned());
@@ -100,7 +109,10 @@ fn admit_enforces_exact_host_port_scheme_method_and_segment_boundary_paths() -> 
         .admit("GET", "https://api.example.com/v1/weather")
         .map_err(|err| format!("expected exact prefix match to admit: {err}"))?;
     if admitted.max_bytes != 1024 {
-        return Err(format!("expected max_bytes=1024, got {}", admitted.max_bytes));
+        return Err(format!(
+            "expected max_bytes=1024, got {}",
+            admitted.max_bytes
+        ));
     }
     policy
         .admit("GET", "https://api.example.com/v1/weather/today")
@@ -119,10 +131,7 @@ fn admit_enforces_exact_host_port_scheme_method_and_segment_boundary_paths() -> 
         ("GET", "https://upload.example.com:8443/drop"),
     ] {
         match policy.admit(method, url) {
-            Err(FetchRefusal::NotAllowed {
-                method: m,
-                url: u,
-            }) => {
+            Err(FetchRefusal::NotAllowed { method: m, url: u }) => {
                 if m != method || u != url {
                     return Err(format!(
                         "NotAllowed payload mismatch: got ({m}, {u}), expected ({method}, {url})"
@@ -215,7 +224,9 @@ fn ssrf_host_network_refusal_overrides_permissive_rules_and_checks_resolved_ips(
     ];
     for ip in public_ips {
         if resolved_address_is_host_network(ip) {
-            return Err(format!("expected public {ip} not to be classified as host network"));
+            return Err(format!(
+                "expected public {ip} not to be classified as host network"
+            ));
         }
     }
     Ok(())
@@ -267,7 +278,9 @@ fn strip_credential_headers_removes_all_five_case_insensitively_in_order() -> Re
 #[test]
 fn redirect_chain_enforces_per_hop_admission_https_downgrade_and_hop_limit() -> Result<(), String> {
     if MAX_REDIRECT_HOPS != 5 {
-        return Err(format!("expected MAX_REDIRECT_HOPS == 5, got {MAX_REDIRECT_HOPS}"));
+        return Err(format!(
+            "expected MAX_REDIRECT_HOPS == 5, got {MAX_REDIRECT_HOPS}"
+        ));
     }
 
     let policy = sample_policy()?;
@@ -290,7 +303,11 @@ fn redirect_chain_enforces_per_hop_admission_https_downgrade_and_hop_limit() -> 
 
     match chain.follow(&policy, "https://evil.example.com/v1/weather") {
         Err(FetchRefusal::NotAllowed { .. }) => {}
-        other => return Err(format!("expected NotAllowed on disallowed host, got {other:?}")),
+        other => {
+            return Err(format!(
+                "expected NotAllowed on disallowed host, got {other:?}"
+            ));
+        }
     }
     match chain.follow(&policy, "http://api.example.com/v1/weather/c") {
         Err(FetchRefusal::Downgrade(_)) => {}
@@ -298,7 +315,11 @@ fn redirect_chain_enforces_per_hop_admission_https_downgrade_and_hop_limit() -> 
     }
     match chain.follow(&policy, "https://127.0.0.1/") {
         Err(FetchRefusal::PrivateAddress(_)) => {}
-        other => return Err(format!("expected PrivateAddress on loopback redirect, got {other:?}")),
+        other => {
+            return Err(format!(
+                "expected PrivateAddress on loopback redirect, got {other:?}"
+            ));
+        }
     }
     if chain.hops() != 1 || chain.current() != "https://api.example.com/v1/weather/b" {
         return Err("refused redirects must not mutate hops or current URL".to_owned());
@@ -310,7 +331,11 @@ fn redirect_chain_enforces_per_hop_admission_https_downgrade_and_hop_limit() -> 
             .map_err(|err| format!("expected hop {hop} to succeed: {err}"))?;
     }
     if chain.hops() != MAX_REDIRECT_HOPS {
-        return Err(format!("expected {} hops, got {}", MAX_REDIRECT_HOPS, chain.hops()));
+        return Err(format!(
+            "expected {} hops, got {}",
+            MAX_REDIRECT_HOPS,
+            chain.hops()
+        ));
     }
     match chain.follow(&policy, "/v1/weather/overflow") {
         Err(FetchRefusal::TooManyRedirects) => {}
@@ -357,7 +382,10 @@ fn recording_store_enforces_max_bytes_deduplicates_blake3_and_respects_freshness
         || !rec_a.body_digest.bytes().all(|b| b.is_ascii_hexdigit())
         || rec_a.body_digest != rec_b.body_digest
     {
-        return Err(format!("unexpected BLAKE3 hex digest: {}", rec_a.body_digest));
+        return Err(format!(
+            "unexpected BLAKE3 hex digest: {}",
+            rec_a.body_digest
+        ));
     }
 
     let (replayed, body) = store

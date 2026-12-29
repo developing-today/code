@@ -1,7 +1,7 @@
-//! Live two-holder PoC for #2261: drive the swarm [`Scheduler`] with real
+//! Live two-holder proof of concept for #2261: drive the swarm [`Scheduler`] with real
 //! iroh-blobs range fetches over in-process endpoints.
 //!
-//! Review-gated experimental PoC only (the #2261 Adapt decision): the
+//! Review-gated experimental proof of concept only (the #2261 Adapt decision): the
 //! default `get` path is untouched. These tests prove the scheduler →
 //! transport-outcome mapping against live servers on loopback:
 //! - `two_holders_split_ranges_live`: the fetcher starts with an empty
@@ -37,8 +37,8 @@ use iroh_blobs::{
 const GROUPS: u64 = 8;
 
 fn blob_bytes() -> Vec<u8> {
-    let n = (GROUPS * CHUNK_GROUP_BYTES) as usize;
-    (0..n).map(|i| (i % 251) as u8).collect()
+    let n = usize::try_from(GROUPS * CHUNK_GROUP_BYTES).unwrap();
+    (0..n).map(|i| u8::try_from(i % 251).unwrap()).collect()
 }
 
 struct Node {
@@ -96,6 +96,7 @@ fn chunks_for(range: ByteRange) -> ChunkRanges {
 /// chunk ranges, map the transport outcome. Mirrors the heuristic
 /// documented in [`id_core::swarm_fetch`]: decode/verification failure
 /// is a bad group from this holder, anything else is unavailability.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 async fn live_fetch(
     endpoint: &Endpoint,
     store: &Store,
@@ -288,7 +289,7 @@ async fn holder_leaving_mid_fetch_live() {
             if a.holder == 1 {
                 b_served_first = true;
             }
-            sched.apply(id_core::swarm::SchedEvent::Verified {
+            sched.apply(&id_core::swarm::SchedEvent::Verified {
                 holder: a.holder,
                 range: *r,
             });

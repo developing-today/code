@@ -37,7 +37,11 @@ fn arb_event_id() -> impl Strategy<Value = [u8; 32]> {
 }
 
 fn arb_inventory_map() -> impl Strategy<Value = BTreeMap<[u8; 32], BTreeSet<[u8; 32]>>> {
-    prop::collection::btree_map(arb_id(), prop::collection::btree_set(arb_event_id(), 0..=8), 0..=6)
+    prop::collection::btree_map(
+        arb_id(),
+        prop::collection::btree_set(arb_event_id(), 0..=8),
+        0..=6,
+    )
 }
 
 fn expected_digest(object_id: &[u8; 32], versions: &BTreeSet<[u8; 32]>) -> [u8; 32] {

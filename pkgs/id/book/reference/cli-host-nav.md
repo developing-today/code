@@ -1,6 +1,6 @@
 # Host mode and graph navigation: `id host` and `id nav`
 
-Source: `pkgs/id/crates/id-cli/src/cli/host.rs`, `pkgs/id/crates/id-cli/src/cli/nav.rs`, and the `Host`/`Nav` variants in `pkgs/id/crates/id-cli/src/cli/mod.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
+Source: `pkgs/id/crates/id-cli/src/cli/host.rs`, `pkgs/id/crates/id-cli/src/cli/nav.rs`, and the `Host`/`Nav`/`NavExport` variants in `pkgs/id/crates/id-cli/src/cli/mod.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
 
 Two top-level families sit outside the file/world/group families: `host`, which operates a data root of world directories, and `nav`, which walks a typed graph: a snapshot file, or the note graph of this node's event store. The global flags from [The id command line](cli.md) apply as usual.
 
@@ -8,7 +8,7 @@ Two top-level families sit outside the file/world/group families: `host`, which 
 
 Host mode (#10693) runs and operates a **data root**: a directory holding one subdirectory per world (each with `journal.jsonl` and `modules/`, the same layout a laptop host uses) plus the host file `host.json`, which records each world's lifecycle state — **live**, **asleep**, or **archived** — and its recorded transitions. Exports are signed with `host.key` in the data root, created on first run.
 
-The 26 `id host` verbs (`HostCommand` in `cli/host.rs`) fall into seven groups:
+The 28 `id host` verbs (`HostCommand` in `cli/host.rs`) fall into eight groups:
 
 - **Host loop** — `run` starts host mode over a data root, replays live worlds, and serves operator commands on `host.sock` until Ctrl-C.
 - **Read-only** — `list`, `propose-archive`, `inspect`, and `key` open no world and write nothing (except `key`, which creates `host.key` when missing).
@@ -16,6 +16,7 @@ The 26 `id host` verbs (`HostCommand` in `cli/host.rs`) fall into seven groups:
 - **Adoption and import** — `adopt` records a world directory copied into the data root as an asleep world, and `import` verifies and unpacks a signed world export bundle into the data root; both reach the running host when one answers, or update the host file directly.
 - **Running-host verbs** — `start`, `stop`, `archive`, `restore`, `export`, `migrate-out`, and `abort-migration` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
 - **Offline verbs** — `drill`, `drill-all`, `drill-status`, and `delete-world` work on the data root directly, without the running host (`drill` and `delete-world` act on asleep or archived worlds and require no host to hold the target world live).
+- **Atomic migration and read-only replica verbs** — `migrate` (`run`, `prepare`, `apply`, `commit`, `rollback`) runs 3-phase atomic world migrations between data roots or across hosts (#20627), and `replica` (`place`, `status`, `list`, `remove`) manages hosted read-only world replicas under `<root>/.replicas` (#20628).
 - **LAN and multi-instance pool verbs** — `lan` (`start`, `discover`, `ticket`, `status`) hosts and inspects LAN games with signed Shape 2 tickets, and `pool` (`status`, `spawn`, `route`, `scale`, `peers`, `drain`) operates a multi-instance game/utility pool.
 
 Every verb takes the data root as its first positional argument. The transition verbs take `--actor` (default `operator`), recorded on the transition they make, and most take `--json` to print the host's answer as JSON instead of a line.
@@ -83,13 +84,6 @@ id host wake-mode <ROOT> <WORLD> <connect|operator> [--json]
 ```
 
 Set how an asleep world wakes: `connect` (a client's connection wakes it — the default) or `operator` (only `id host start` wakes it).
-Set the maximum number of bytes a world's directory may hold for it to wake, or lift the limit with `off` (#13748). Over its limit a world wakes neither for a client nor for `id host start`; a live world is not paused, only refused at its next wake. Reaches the running host when one answers on `host.sock`, otherwise edits the host file directly as `pin` does.
-Bind a world to a jurisdiction label such as `eu` (#3898; lowercase ASCII letters, digits, or hyphens). The binding is permanent: repeating the same label changes nothing, and binding another label is refused. Reaches the host file as `pin` does.
-Bind a region of a coordinator world to a shard world (#3898). The shard must be another world with the same jurisdiction. The binding is permanent: repeating the same binding changes nothing, and binding another shard for the same region is refused. Reaches the host file as `pin` does.
-id host disk-limit <ROOT> <WORLD> <LIMIT> [--json]
-Set the maximum bytes a world's directory may hold for it to wake, or lift the limit with `off` (#13748). Over its limit a world wakes neither for a client nor for `id host start`; a live world is not paused, only refused at its next wake. Reaches the running host on `host.sock` when one answers; otherwise edits the host file directly.
-Bind a world to a jurisdiction label such as `eu` (lowercase ASCII letters, digits, or hyphens; #3898). The binding is permanent: repeating the same label changes nothing, and setting a different label is refused. Reaches the host file as `pin` does.
-Bind a region of a coordinator world (`<WORLD>`) to a shard world (`<SHARD>`) in the same jurisdiction (#3898). The binding is permanent: repeating it changes nothing, and binding a different shard for the same region is refused. Reaches the host file as `pin` does.
 
 ### `id host disk-limit`
 
@@ -324,11 +318,35 @@ Paging is explicit: a page ends with a `next:` cursor line to pass back with `--
 
 Worked example (toy data):
 
-The lifecycle verbs fall into five groups:
-- **Read-only** — `list`, `propose-archive`, `inspect`, `drill-status`, and `key` open no world and write nothing (except `key`, which creates `host.key` when missing).
 ```
 $ id nav neighbors NOTE --graph graph.json
 $ id nav backlinks NOTE --graph graph.json --edge references
 $ id nav path NOTE --to REPLY --max-depth 4 --graph graph.json --json
 $ id nav backlinks NOTE_ID_HEX
+```
+
+## `id nav-export` — export a nav snapshot envelope
+
+```
+id nav-export [--out <FILE>]
+```
+
+`nav-export` (#32882) exports this node's note graph from `--event-store` (or the default event store) as a stamped `NavSnapshotEnvelope` JSON document for the hosted `id.nav` executor (`id_core::graph::navigation_wire::NavSnapshotEnvelope`). It projects the exact same `LocalEvents::note_navigation` graph that `id nav` walks over the store, serialized in the `--graph` wire form (`WireGraph`) with an empty `hidden` set (because the projection already enforces this node's read visibility).
+
+| Flag    | Argument | Default | Meaning                                                            |
+| ------- | -------- | ------- | ------------------------------------------------------------------ |
+| `--out` | `FILE`   | stdout  | Write the serialized `NavSnapshotEnvelope` JSON to `FILE` instead. |
+
+Envelope fields (`NavSnapshotEnvelope`):
+
+- `snapshot_version`: integer format version (`NAV_SNAPSHOT_VERSION = 1`).
+- `exported_at`: export timestamp in Unix seconds (`u64`).
+- `graph`: the serialized `WireGraph` (`nodes`, `edges`, `hidden`).
+
+Worked example (toy data):
+
+```
+$ id nav-export --out snapshot.json
+$ id nav-export | jq '.snapshot_version'
+1
 ```

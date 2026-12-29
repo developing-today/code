@@ -77,8 +77,9 @@ export function quantizeStick(dx, dy, radius, opts = {}) {
 
   if (mode === "2way-x") {
     const ax = Math.abs(cx);
-    if (ax < dz || ax === 0) return zeroState();
+    if (ax <= dz) return zeroState();
     const rescaled = Math.min(1, Math.max(0, (ax - dz) / (1 - dz)));
+    if (rescaled === 0) return zeroState();
     const sector = cx < 0 ? "w" : "e";
     return {
       x: clean((cx < 0 ? -1 : 1) * rescaled),
@@ -91,8 +92,9 @@ export function quantizeStick(dx, dy, radius, opts = {}) {
 
   if (mode === "2way-y") {
     const ay = Math.abs(cy);
-    if (ay < dz || ay === 0) return zeroState();
+    if (ay <= dz) return zeroState();
     const rescaled = Math.min(1, Math.max(0, (ay - dz) / (1 - dz)));
+    if (rescaled === 0) return zeroState();
     const sector = cy < 0 ? "n" : "s";
     return {
       x: 0,
@@ -103,9 +105,10 @@ export function quantizeStick(dx, dy, radius, opts = {}) {
     };
   }
 
-  if (mag < dz || mag === 0) return zeroState();
+  if (mag <= dz) return zeroState();
 
   const rescaled = Math.min(1, Math.max(0, (mag - dz) / (1 - dz)));
+  if (rescaled === 0) return zeroState();
   const ux = cx / mag;
   const uy = cy / mag;
   const ox = clean(ux * rescaled);
@@ -178,7 +181,12 @@ function sameState(a, b) {
 }
 
 function resolveNumber(val, fallback) {
-  const n = typeof val === "function" ? val() : val;
+  let n;
+  try {
+    n = typeof val === "function" ? val() : val;
+  } catch {
+    return fallback;
+  }
   return Number.isFinite(n) ? n : fallback;
 }
 
@@ -277,7 +285,7 @@ export function createVirtualStick({
       ? win.clearTimeout.bind(win)
       : clearTimeout;
 
-  const elementAbort =
+  let elementAbort =
     typeof AbortController === "function" ? new AbortController() : null;
   const elementBag = [];
   const globalBag = [];
@@ -287,11 +295,14 @@ export function createVirtualStick({
   let wasConnected = false;
   let destroyed = false;
   let timer = null;
+  let stateEpoch = 0;
+  let timerEpoch = 0;
   let current = zeroState();
   let lastSector = null;
   let lastEvent = null;
 
   function stopTimer() {
+    timerEpoch += 1;
     if (timer !== null) {
       clearTimer(timer);
       timer = null;
@@ -333,38 +344,87 @@ export function createVirtualStick({
     if (destroyed || pointerId === null) return false;
     if (doc?.hidden) return false;
     if (wasConnected && element.isConnected === false) return false;
+    let ok = false;
     try {
-      return Boolean(active());
+      ok = Boolean(active());
     } catch {
       return false;
     }
+    if (!ok) return false;
+    if (destroyed || pointerId === null) return false;
+    if (doc?.hidden) return false;
+    if (wasConnected && element.isConnected === false) return false;
+    return true;
   }
 
   function scheduleRepeat(first) {
     stopTimer();
-    if (!onStep || !lastSector || !canRun()) return;
+    const tGen = timerEpoch;
+    if (!onStep || !lastSector) return;
+    const okStart = canRun();
+    if (tGen !== timerEpoch || !lastSector) return;
+    if (!okStart) {
+      reset();
+      return;
+    }
     const rate = resolveNumber(repeatMs, 140);
+    if (tGen !== timerEpoch || !lastSector) return;
+    const okRate = canRun();
+    if (tGen !== timerEpoch) return;
+    if (!okRate || !lastSector) {
+      reset();
+      return;
+    }
     if (rate <= 0) return;
     const delay = first
       ? Math.max(0, resolveNumber(initialDelayMs, 240))
       : rate;
+    if (tGen !== timerEpoch || !lastSector) return;
+    const okDelay = canRun();
+    if (tGen !== timerEpoch) return;
+    if (!okDelay || !lastSector) {
+      reset();
+      return;
+    }
     timer = setTimer(() => {
       timer = null;
-      if (!canRun() || !lastSector) {
+      if (tGen !== timerEpoch) return;
+      const okBefore = canRun();
+      if (tGen !== timerEpoch) return;
+      if (!okBefore || !lastSector) {
         reset();
         return;
       }
       onStep(lastSector, current);
+      if (tGen !== timerEpoch) return;
+      const okAfter = canRun();
+      if (tGen !== timerEpoch) return;
+      if (!okAfter || !lastSector) {
+        reset();
+        return;
+      }
       scheduleRepeat(false);
     }, delay);
   }
 
   function applyState(next, radius) {
+    const gen = ++stateEpoch;
     const changed = !sameState(current, next);
+    if (next.sector !== lastSector) {
+      stopTimer();
+      lastSector = null;
+    }
     current = next;
     updateKnob(next, radius);
     if (changed && typeof onChange === "function") {
       onChange(next);
+    }
+    if (gen !== stateEpoch) return;
+    const okChange = canRun();
+    if (gen !== stateEpoch) return;
+    if (!okChange) {
+      reset();
+      return;
     }
     if (typeof onStep === "function") {
       if (next.sector === null) {
@@ -372,14 +432,27 @@ export function createVirtualStick({
         stopTimer();
       } else if (next.sector !== lastSector) {
         lastSector = next.sector;
+        stopTimer();
+        const tGen = timerEpoch;
         onStep(next.sector, next);
+        if (tGen !== timerEpoch) return;
+        const okStep = canRun();
+        if (tGen !== timerEpoch) return;
+        if (!okStep || !lastSector) {
+          reset();
+          return;
+        }
         scheduleRepeat(true);
       }
     }
   }
 
   function evaluatePointer(e) {
-    if (!canRun()) {
+    const pid = pointerId;
+    const gen = stateEpoch;
+    const ok = canRun();
+    if (destroyed || pointerId !== pid || gen !== stateEpoch) return;
+    if (!ok) {
       reset();
       return;
     }
@@ -387,6 +460,7 @@ export function createVirtualStick({
       typeof element.getBoundingClientRect === "function"
         ? element.getBoundingClientRect()
         : { left: 0, top: 0, width: 120, height: 120 };
+    if (destroyed || pointerId !== pid || gen !== stateEpoch) return;
     const w = Number.isFinite(rect?.width) && rect.width > 0 ? rect.width : 120;
     const h =
       Number.isFinite(rect?.height) && rect.height > 0 ? rect.height : 120;
@@ -408,12 +482,16 @@ export function createVirtualStick({
     applyState(next, radius);
   }
 
+  let dispatchDepth = 0;
+
   function reset() {
+    stateEpoch += 1;
     stopTimer();
     const pid = pointerId;
     pointerId = null;
     wasConnected = false;
     lastSector = null;
+    if (dispatchDepth === 0) lastEvent = null;
     detachGlobals();
     setHeld(false);
     if (pid !== null && typeof element.releasePointerCapture === "function") {
@@ -433,19 +511,29 @@ export function createVirtualStick({
   }
 
   function onPointerMove(e) {
-    if (e === lastEvent) return;
-    lastEvent = e;
     const pid = e.pointerId ?? 0;
     if (pointerId === null || pid !== pointerId) return;
-    evaluatePointer(e);
+    if (e === lastEvent) return;
+    lastEvent = e;
+    dispatchDepth += 1;
+    try {
+      evaluatePointer(e);
+    } finally {
+      dispatchDepth -= 1;
+    }
   }
 
   function onPointerEnd(e) {
-    if (e === lastEvent) return;
-    lastEvent = e;
     const pid = e.pointerId ?? 0;
     if (pointerId === null || pid !== pointerId) return;
-    reset();
+    if (e === lastEvent) return;
+    lastEvent = e;
+    dispatchDepth += 1;
+    try {
+      reset();
+    } finally {
+      dispatchDepth -= 1;
+    }
   }
 
   function onVisibilityChange() {
@@ -469,16 +557,34 @@ export function createVirtualStick({
     if (destroyed || pointerId !== null) return;
     if (e.button !== undefined && e.button !== 0) return;
     if (doc?.hidden) return;
+    const connectedAtStart = element.isConnected === true;
     try {
       if (!active()) return;
     } catch {
+      return;
+    }
+    if (
+      destroyed ||
+      pointerId !== null ||
+      doc?.hidden ||
+      (connectedAtStart && element.isConnected === false)
+    ) {
       return;
     }
     const pid = e.pointerId ?? 0;
     try {
       element.setPointerCapture?.(pid);
     } catch {}
+    if (destroyed || pointerId !== null) {
+      if (pid !== pointerId && typeof element.releasePointerCapture === "function") {
+        try {
+          element.releasePointerCapture(pid);
+        } catch {}
+      }
+      return;
+    }
     e.preventDefault?.();
+    if (dispatchDepth === 0) lastEvent = null;
     pointerId = pid;
     wasConnected = element.isConnected === true;
     setHeld(true);
@@ -512,10 +618,18 @@ export function createVirtualStick({
   function destroy() {
     if (destroyed) return;
     destroyed = true;
-    reset();
-    if (elementAbort) elementAbort.abort();
-    clearBag(elementBag);
-    element.remove?.();
+    stateEpoch += 1;
+    try {
+      reset();
+    } finally {
+      lastEvent = null;
+      if (elementAbort) {
+        elementAbort.abort();
+        elementAbort = null;
+      }
+      clearBag(elementBag);
+      element.remove?.();
+    }
   }
 
   return {

@@ -1,8 +1,9 @@
-# Pyxel platform declaration — catalogue entry for issue #23132.
+# Pyxel cartridge machine declaration — fixed-capability VM catalogue entry
+# for issue #23132 (classified as a cartridge machine under #32083).
 #
 # Written in the provider declaration format family (IDEA-0524):
 # format version 1, host-attested catalogue filing, forward-only
-# version/epoch.
+# version/epoch. Not an ID/Roc app execution platform (roc_app_platform = false).
 #
 # IMPORTANT HONESTY NOTE: Pyxel is a Python game engine/package — NOT a
 # fixed bytecode VM. Executing untrusted Pyxel games inside ID requires
@@ -14,7 +15,8 @@
 # is 256x256 / 16 colors and its default cadence is 30 Hz).
 
 format_version = 1
-kind = "platform"
+kind = "cartridge-machine"
+roc_app_platform = false
 name = "pyxel"
 display_name = "Pyxel retro game engine (sandboxed package profile)"
 version = 1
@@ -23,6 +25,12 @@ provenance = "host-attested-catalogue"
 
 # Companion processes: none declared in the catalogue shape.
 companions = []
+
+[compatibility]
+upstream_name = "Pyxel"
+tier = "clean-room-subset"
+guest_format = "Pyxel application archive / script (.pyxapp, .py)"
+scope = "Clean-room sandboxed Python/Pyxel AST subset (not full CPython or browser CPython WASM runtimes; fixed_bytecode_vm = false; blocks arbitrary stdlib imports, dunders, fs/net/exec/wall-clock; muted-metadata audio). Not an ID/Roc app platform."
 
 [components.display]
 kind = "framebuffer"

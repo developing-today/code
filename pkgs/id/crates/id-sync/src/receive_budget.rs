@@ -164,9 +164,19 @@ impl ReceiveHeadroomMetrics {
     }
 
     /// Returns `true` if any receive pause or freshness refusal has been recorded.
+    ///
+    /// This is the general "did anything happen" predicate: it covers both
+    /// [`ReceivePause`] pauses and [`FreshnessRefusal`] refusals, matching
+    /// [`Self::total_events`].
+    #[must_use]
+    pub const fn has_recorded_events(&self) -> bool {
+        self.total_events() > 0
+    }
+
+    /// Back-compat alias for [`Self::has_recorded_events`].
     #[must_use]
     pub const fn has_refusals(&self) -> bool {
-        self.total_events() > 0
+        self.has_recorded_events()
     }
 
     /// Resets all counters to zero for a new telemetry interval.

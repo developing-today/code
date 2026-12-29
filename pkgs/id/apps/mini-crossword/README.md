@@ -14,7 +14,7 @@ Declared in `app.toml` (`id = "mini-crossword"`, `name = "Mini Crossword"`, `ver
 
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/mini-crossword"`
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/mini-crossword-web.wasm`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface, capabilities & tests:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"` in `game/Game.roc` (`60` inline `expect` tests)
+- **Surface, capabilities & tests:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"` at `game/Game.roc:901-902` (`60` inline `expect` tests; see [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md))
 
 ## Build and test
 
@@ -27,3 +27,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/mini-crossword/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/mini-crossword/stdio/build.sh
 node pkgs/id/apps/mini-crossword/test-web.mjs
 ```
+
+## Host ABI & Platform Contracts
+
+See [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), [`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) for the shared host ABI and capability-request contracts. All three standalone `build.sh` scripts reject arguments with exit `2`.
+
+- **`program/main.roc` (`roc-world`):** Binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) with `program = Game.program` (`game/Game.roc:23-33`: `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`). `wants = |_m| "{}"` at `game/Game.roc:901-902` matches `app.toml:22-23` (`purity = "pure"`, `permissions = []`). Built by standalone `program/build.sh` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip` & `validate`) to `program/mini-crossword.wasm`.
+- **`web/main.roc` (`roc-web-wasm`):** Binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) with `program = Game.program` (`game/Game.roc:23-33`). Built by standalone `web/build.sh` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip` & `validate`, and `wasm_size_budget`) to `web/mini-crossword-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) with `program = Game.stdio_program` (`game/Game.roc:35-44`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/mini-crossword-stdio`.
+- **Semantic-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "semantic"` and `line_mode = true`.

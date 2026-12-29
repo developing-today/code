@@ -48,14 +48,16 @@ fn arb_measurement() -> impl Strategy<Value = PerformanceMeasurement> {
         0u64..=(1u64 << 30),
         0u64..=50_000u64,
     )
-        .prop_map(|(wasm_memory_bytes, per_tick_fuel, blob_download_bytes, media_complexity)| {
-            PerformanceMeasurement {
-                wasm_memory_bytes,
-                per_tick_fuel,
-                blob_download_bytes,
-                media_complexity,
-            }
-        })
+        .prop_map(
+            |(wasm_memory_bytes, per_tick_fuel, blob_download_bytes, media_complexity)| {
+                PerformanceMeasurement {
+                    wasm_memory_bytes,
+                    per_tick_fuel,
+                    blob_download_bytes,
+                    media_complexity,
+                }
+            },
+        )
 }
 
 proptest! {

@@ -2,13 +2,19 @@ import lib.RocText
 import lib.RocJson
 
 # Copper Current is a deterministic, manually stepped magnetic-rail puzzle.
-# Each level is a longer rail with a fork every second segment; forks
-# alternate NORTH, SOUTH, NORTH... and the polarity must match as the
-# train crosses. A missed fork latches the main route for that level and
-# costs 1 hull; hull is fixed at 2 while forks grow each level, so the
-# second miss in a level derails the train (lose) and R retries the level.
-# Arriving with every fork hit is the bonus-route win; arriving after one
-# miss is a main-route survival and still unlocks the next level.
+# Each level (1-9) is a longer rail with a fork every second segment; forks
+# alternate polarity (the seed picks the starting polarity and which way
+# the alternation runs; seed 0 is the original rail) and the polarity must
+# match as the train crosses. The view never states a fork's polarity:
+# track the alternation, or buy a hint. A missed fork latches the main
+# route for that level and costs 1 hull; hull is fixed at 2 while forks
+# grow each level, so the second miss in a level derails the train (lose)
+# and R retries the level. Arriving with every fork hit is the bonus-route
+# win (level 9 arrival wins the campaign); arriving after one miss is a
+# main-route survival and still unlocks the next level. Hints (max 3 per
+# level, -50 debt each) and undos (max 3 per level, -25 each) are costed;
+# debt survives reset/retry/undo/next, abandoning a live run costs -25 and
+# replaying a finished level -50, so score cannot be farmed by resetting.
 
 Frame : { level : U64, position : U64, polarity : U64, route : Str, bonus : U64, phase : Str, hull : U64, streak : U64, last : Str }
 
@@ -25,6 +31,11 @@ Model : {
     history : List(Frame),
     show_help : Bool,
     show_hint : Bool,
+    seed : U64,
+    hints : U64,
+    undos : U64,
+    debt : U64,
+    attempts : U64,
 }
 
 # Level 1 keeps the original 4-segment, one-fork rail.
@@ -34,17 +45,31 @@ track_len = |level| 2 + 2 * level
 fork_count : U64 -> U64
 fork_count = |level| level
 
-# Fork k (1-based, at segment 2k) wants NORTH for odd k, SOUTH for even.
-fork_wants : U64 -> U64
-fork_wants = |position| if (position / 2) % 2 == 1 { 1 } else { 0 }
+# Fork k (1-based, at segment 2k) alternates polarity. Seed 0 keeps the
+# original NORTH-first alternation; other seeds may flip it.
+fork_wants : U64, U64 -> U64
+fork_wants = |position, seed|
+    if ((position / 2) % 2 == 1) == ((seed / 2) % 2 == 0) { 1 } else { 0 }
 
 # 100 per fork hit, 50 per level on arrival, plus another 50 per level
 # for a perfect (every-fork) bonus-route arrival.
 score : Model -> U64
-score = |model|
-    100 * model.bonus
+score = |model| {
+    gross = 100 * model.bonus
         + (if model.phase == "finished" { 50 * model.level } else { 0 })
         + (if model.phase == "finished" and model.route == "bonus" { 50 * model.level } else { 0 })
+    if gross > model.debt { gross - model.debt } else { 0 }
+}
+
+grade : Model -> Str
+grade = |model|
+    if model.phase == "derailed" { "F" }
+    else if model.phase == "finished" and model.route == "bonus" and model.debt == 0 { "S" }
+    else if model.phase == "finished" and model.route == "bonus" and model.debt <= 50 { "A" }
+    else if model.phase == "finished" and model.route == "bonus" and model.debt <= 150 { "B" }
+    else if model.phase == "finished" and model.debt <= 150 { "C" }
+    else if model.phase == "finished" { "D" }
+    else { "-" }
 
 Game := {}.{
     State : Model
@@ -62,13 +87,13 @@ Game := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| start_level(1)
+init = |seed| start_level(1, seed % 1000000)
 
-start_level : U64 -> Model
-start_level = |level| {
+start_level : U64, U64 -> Model
+start_level = |level, seed| {
     level,
     position: 0,
-    polarity: 0,
+    polarity: seed % 2,
     route: "rail",
     bonus: 0,
     phase: "riding",
@@ -78,30 +103,151 @@ start_level = |level| {
     history: [],
     show_help: Bool.False,
     show_hint: Bool.False,
+    seed,
+    hints: 0,
+    undos: 0,
+    debt: 0,
+    attempts: 0,
 }
+
+# Reset/retry/next preserve the setup (seed) and the running debt, so a
+# reset can never wipe hint/undo/abandon costs or farm a fresh score.
+reset_level : Model -> Model
+reset_level = |model| {
+    abandoned = model.phase == "riding" and (model.position > 0 or model.polarity != model.seed % 2)
+    cost = if model.phase == "finished" { 50 } else if abandoned { 25 } else { 0 }
+    recorded = cost > 0 or model.phase == "derailed"
+    # Retrying after a derail eases one hint slot back (debt stays).
+    hints = if model.phase == "derailed" and model.hints > 0 { model.hints - 1 } else { model.hints }
+    {
+        ..start_level(model.level, model.seed),
+        hints,
+        undos: model.undos,
+        debt: model.debt + cost,
+        attempts: if recorded { model.attempts + 1 } else { model.attempts },
+        last: if model.phase == "derailed" { "Retrying level ${model.level.to_str()} - debt and used hints/undos carry over." } else if cost > 0 { "Run abandoned (-${cost.to_str()} debt) - level ${model.level.to_str()} restarted, debt carries over." } else { "At the depot - match polarity at each fork." },
+    }
+}
+
+next_level : Model -> Model
+next_level = |model| {
+    ..start_level(model.level + 1, model.seed),
+    debt: model.debt,
+    attempts: model.attempts,
+    last: "Level ${(model.level + 1).to_str()} - one more fork, hull still 2, debt carries over.",
+}
+
+# Input canonicalisation: trim, lower-case, strip one pair of button
+# brackets and any tap: prefix, then match exactly one word. Extra words
+# or junk are rejected with a notice and no state/turn/cost change.
+is_space_byte : U8 -> Bool
+is_space_byte = |b| b == 32 or b == 9 or b == 10 or b == 13
+
+trim_bytes_start : List(U8), U64 -> U64
+trim_bytes_start = |bytes, index|
+    if index >= List.len(bytes) {
+        index
+    } else if is_space_byte(RocText.byte_at(bytes, index)) {
+        trim_bytes_start(bytes, index + 1)
+    } else {
+        index
+    }
+
+trim_bytes_end : List(U8), U64 -> U64
+trim_bytes_end = |bytes, end|
+    if end == 0 {
+        0
+    } else if is_space_byte(RocText.byte_at(bytes, end - 1)) {
+        trim_bytes_end(bytes, end - 1)
+    } else {
+        end
+    }
+
+trim_ascii : Str -> Str
+trim_ascii = |text| {
+    bytes = Str.to_utf8(text)
+    start = trim_bytes_start(bytes, 0)
+    end = trim_bytes_end(bytes, List.len(bytes))
+    if end <= start { "" } else { RocText.text_of(List.sublist(bytes, { start, len: end - start })) }
+}
+
+to_lower_ascii : Str -> Str
+to_lower_ascii = |text|
+    RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+canonical : Str -> Str
+canonical = |raw| {
+    lowered = to_lower_ascii(trim_ascii(raw))
+    bytes = Str.to_utf8(lowered)
+    unbracketed =
+        if List.len(bytes) >= 2 and RocText.byte_at(bytes, 0) == 91 and RocText.byte_at(bytes, List.len(bytes) - 1) == 93 {
+            trim_ascii(RocText.text_of(List.sublist(bytes, { start: 1, len: List.len(bytes) - 2 })))
+        } else {
+            lowered
+        }
+    if Str.starts_with(unbracketed, "tap:") {
+        trim_ascii(RocText.text_of(List.drop_first(Str.to_utf8(unbracketed), 4)))
+    } else {
+        unbracketed
+    }
+}
+
+notice : Model, Str -> Model
+notice = |model, text| { ..model, last: text, show_help: Bool.False, show_hint: Bool.False }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_event| {
     pointer = pointer_action(raw_event)
-    event = if pointer == "" { raw_event } else { pointer }
-    if event == "reset" or event == "RESET" or event == "restart" or event == "RESTART" or event == "r" or event == "R" or event == "tap:reset" or event == "tap:restart" {
-        start_level(model.level)
-    } else if event == "help" or event == "HELP" or event == "?" or event == "tap:help" {
-        { ..model, show_help: !model.show_help, show_hint: Bool.False }
-    } else if event == "hint" or event == "HINT" or event == "h" or event == "H" or event == "tap:hint" {
-        { ..model, show_hint: Bool.True, show_help: Bool.False }
-    } else if (event == "next" or event == "NEXT" or event == "n" or event == "N" or event == "tap:next") and model.phase == "finished" {
-        start_level(model.level + 1)
-    } else if event == "undo" or event == "UNDO" or event == "u" or event == "U" or event == "tap:undo" {
-        undo(model)
-    } else if event == "switch" or event == "SWITCH" or event == "p" or event == "P" or event == "tap:switch" {
-        switch_polarity(model)
-    } else if event == "step" or event == "STEP" or event == "enter" or event == "space" or event == "x" or event == "\r" or event == " " or event == "tap:step" {
-        advance_rail(model)
-    } else {
+    event =
+        if pointer != "" { pointer }
+        else if raw_event == " " or raw_event == "\r" or raw_event == "\n" { "step" }
+        else { canonical(raw_event) }
+    if event == "time.tick" {
         model
+    } else if event == "reset" or event == "restart" or event == "retry" or event == "r" {
+        reset_level(model)
+    } else if event == "help" or event == "?" {
+        { ..model, show_help: !model.show_help, show_hint: Bool.False }
+    } else if event == "hint" or event == "h" {
+        buy_hint(model)
+    } else if event == "next" or event == "n" {
+        if model.phase == "finished" and model.level < 9 {
+            next_level(model)
+        } else if model.phase == "finished" {
+            notice(model, "Campaign complete - level 9 was the last rail. Reset replays it at -50 debt.")
+        } else {
+            notice(model, "Next is locked until you arrive - finish level ${model.level.to_str()} first.")
+        }
+    } else if event == "undo" or event == "u" {
+        undo(model)
+    } else if event == "switch" or event == "p" or event == "flip" or event == "toggle" or event == "polarity" {
+        if model.phase == "riding" {
+            switch_polarity(model)
+        } else {
+            notice(model, "Polarity is locked - the run is over. Reset to ride again.")
+        }
+    } else if event == "step" or event == "x" or event == "enter" or event == "space" or event == "advance" or event == "forward" or event == "go" {
+        if model.phase == "riding" {
+            advance_rail(model)
+        } else {
+            notice(model, "The train has stopped - the run is over. Reset to ride again.")
+        }
+    } else {
+        notice(model, "Ignored input: send exactly one command - switch, step, hint, undo, reset, next or help. Extra words are not accepted and cost nothing.")
     }
 }
+
+buy_hint : Model -> Model
+buy_hint = |model|
+    if model.show_hint {
+        { ..model, show_hint: Bool.False }
+    } else if model.phase != "riding" {
+        notice(model, "No hint to buy - the run is over.")
+    } else if model.hints >= 3 {
+        notice(model, "Hint cap reached for this level (3) - track the alternating forks yourself.")
+    } else {
+        { ..model, hints: model.hints + 1, debt: model.debt + 50, show_hint: Bool.True, show_help: Bool.False, last: "Hint bought (-50 debt, ${(3 - model.hints - 1).to_str()} left this level)." }
+    }
 
 switch_polarity : Model -> Model
 switch_polarity = |model|
@@ -121,7 +267,7 @@ advance_rail = |model|
     } else {
         position = model.position + 1
         at_fork = position % 2 == 0 and position < track_len(model.level)
-        hit = at_fork and model.polarity == fork_wants(position)
+        hit = at_fork and model.polarity == fork_wants(position, model.seed)
         route =
             if !at_fork { model.route }
             else if hit and model.route != "main" { "bonus" }
@@ -147,24 +293,35 @@ advance_rail = |model|
 
 undo : Model -> Model
 undo = |model|
-    match List.last(model.history) {
-        Ok(previous) => {
-            {
-                level: previous.level,
-                position: previous.position,
-                polarity: previous.polarity,
-                route: previous.route,
-                bonus: previous.bonus,
-                phase: previous.phase,
-                hull: previous.hull,
-                streak: previous.streak,
-                last: previous.last,
-                history: List.drop_last(model.history, 1),
-                show_help: Bool.False,
-                show_hint: Bool.False,
+    if model.phase != "riding" {
+        notice(model, "Undo cannot reopen a finished or derailed run - reset to ride again.")
+    } else if model.undos >= 3 {
+        notice(model, "Undo cap reached for this level (3) - ride it out or reset at -25 debt.")
+    } else {
+        match List.last(model.history) {
+            Ok(previous) => {
+                {
+                    level: previous.level,
+                    position: previous.position,
+                    polarity: previous.polarity,
+                    route: previous.route,
+                    bonus: previous.bonus,
+                    phase: previous.phase,
+                    hull: previous.hull,
+                    streak: previous.streak,
+                    last: "Undone (-25 debt, ${(3 - model.undos - 1).to_str()} left this level). Hints and debt are not refunded.",
+                    history: List.drop_last(model.history, 1),
+                    show_help: Bool.False,
+                    show_hint: Bool.False,
+                    seed: model.seed,
+                    hints: model.hints,
+                    undos: model.undos + 1,
+                    debt: model.debt + 25,
+                    attempts: model.attempts,
+                }
             }
+            Err(_) => notice(model, "Nothing to undo yet - switch or step first.")
         }
-        Err(_) => model
     }
 
 frame : Model -> Frame
@@ -210,21 +367,21 @@ field = |value, key| match RocJson.get(value, key) {
 hint_text : Model -> Str
 hint_text = |model| {
     next = model.position + 1
-    wants_next = if fork_wants(next) == 1 { "NORTH (+)" } else { "SOUTH (-)" }
+    wants_next = if fork_wants(next, model.seed) == 1 { "NORTH (+)" } else { "SOUTH (-)" }
     fork_after = model.position + 2
-    wants_after = if fork_wants(fork_after) == 1 { "NORTH (+)" } else { "SOUTH (-)" }
+    wants_after = if fork_wants(fork_after, model.seed) == 1 { "NORTH (+)" } else { "SOUTH (-)" }
     if model.phase == "derailed" {
         "HINT: press R (reset) to retry level ${model.level.to_str()} - match polarity before each fork."
     } else if model.phase == "finished" {
-        "HINT: press N (next) for level ${(model.level + 1).to_str()} - one more fork, hull still 2."
+        if model.level < 9 { "HINT: press N (next) for level ${(model.level + 1).to_str()} - one more fork, hull still 2." } else { "HINT: campaign complete - reset replays level 9 at -50 debt." }
     } else if next % 2 == 0 and next < track_len(model.level) {
-        if model.polarity == fork_wants(next) {
+        if model.polarity == fork_wants(next, model.seed) {
             "HINT: polarity already matches the fork - step (X) to hit it for +100."
         } else {
             "HINT: switch (P) to ${wants_next}, then step (X) - stepping now misses the fork."
         }
     } else if fork_after % 2 == 0 and fork_after < track_len(model.level) {
-        if model.polarity == fork_wants(fork_after) {
+        if model.polarity == fork_wants(fork_after, model.seed) {
             "HINT: step (X), then step again - polarity already matches the fork at segment ${fork_after.to_str()} (${wants_after})."
         } else {
             "HINT: step (X), switch (P) to ${wants_after}, then step onto the fork at segment ${fork_after.to_str()}."
@@ -234,44 +391,59 @@ hint_text = |model| {
     }
 }
 
+# Declared buttons are state-aware: only live controls are offered, and
+# every label works typed verbatim (bare or bracketed) in the text box.
+buttons_text : Model -> Str
+buttons_text = |model|
+    if model.phase == "riding" {
+        hint_button = if model.hints < 3 { " [hint]" } else { "" }
+        undo_button = if List.len(model.history) > 0 and model.undos < 3 { " [undo]" } else { "" }
+        "Buttons: [switch] [step]${hint_button}${undo_button} [reset] [help]"
+    } else if model.phase == "finished" and model.level < 9 {
+        "Buttons: [next] [reset] [help]"
+    } else {
+        "Buttons: [reset] [help]"
+    }
+
 view : Model -> Str
 view = |model| {
     polarity = if model.polarity == 1 { "NORTH polarity (+)" } else { "SOUTH polarity (-)" }
     route = if model.route == "bonus" { "BONUS route" } else if model.route == "main" { "MAIN route" } else { "approaching fork" }
     next_fork = model.position + 1
-    wants_text = if fork_wants(next_fork) == 1 { "NORTH (+)" } else { "SOUTH (-)" }
     fork_note =
-        if model.phase == "finished" { " [N next level]" }
-        else if next_fork % 2 == 0 and next_fork < track_len(model.level) {
-            " FORK NEXT: needs ${wants_text}!"
+        if model.phase == "finished" and model.level < 9 { " [N next level]" }
+        else if model.phase == "riding" and next_fork % 2 == 0 and next_fork < track_len(model.level) {
+            " FORK NEXT!"
         } else { "" }
     result = if model.phase == "derailed" {
-        "DERAILED - second fork missed. Press R to retry this level."
+        "DERAILED - second fork missed. GRADE ${grade(model)}. Press R to retry this level."
+    } else if model.phase == "finished" and model.route == "bonus" and model.level >= 9 {
+        "WIN: campaign complete on the ${route} - every fork hit! GRADE ${grade(model)}."
     } else if model.phase == "finished" and model.route == "bonus" {
-        "WIN: arrived on the ${route} - every fork hit! Press N for the next level."
+        "WIN: arrived on the ${route} - every fork hit! GRADE ${grade(model)}. Press N for the next level."
+    } else if model.phase == "finished" and model.level >= 9 {
+        "Arrived on the ${route}; a fork was missed. GRADE ${grade(model)}. Campaign over - reset replays level 9 at -50 debt."
     } else if model.phase == "finished" {
-        "Arrived on the ${route}; a fork was missed. Press N for the next level."
+        "Arrived on the ${route}; a fork was missed. GRADE ${grade(model)}. Press N for the next level."
     } else {
         "Step ${model.position.to_str()} of ${track_len(model.level).to_str()} — ${route}.${fork_note}"
     }
-    fork_next = next_fork % 2 == 0 and next_fork < track_len(model.level)
+    fork_next = model.phase == "riding" and next_fork % 2 == 0 and next_fork < track_len(model.level)
     danger =
         if model.phase == "derailed" { "\nDANGER: DERAILED - hull gone, press R to retry." }
-        else if model.phase == "riding" and fork_next and model.polarity != fork_wants(next_fork) and model.hull == 1 {
-            "\nDANGER: fork next needs ${wants_text} and hull is 1 - switch (P) or derail!"
-        } else if model.phase == "riding" and fork_next and model.polarity != fork_wants(next_fork) {
-            "\nDANGER: fork next needs ${wants_text} - switch (P) or lose 1 hull!"
+        else if fork_next and model.hull == 1 {
+            "\nDANGER: hull 1 and a fork is next - a miss derails you. Check polarity (P) or buy a hint (H, -50)."
         } else if model.phase == "riding" and model.hull == 1 {
             "\nDANGER: hull 1 - the next missed fork derails you."
         } else { "" }
     help_line =
         if model.show_help {
-            "Help: turn-based rail puzzle. Match NORTH(+)/SOUTH(-) before each fork (2, 4, ...). A miss costs 1 of 2 hull; the second miss derails. Send ? again to close."
+            "Help: turn-based rail puzzle. Forks alternate polarity; match it before crossing each fork (segments 2, 4, ...). A miss costs 1 of 2 hull; the second miss derails. Hints max 3/level at -50 debt, undos max 3/level at -25, abandoning a live run -25, replaying a finished level -50; debt survives reset/retry/next and lowers score and grade. Send ? again to close."
         } else {
-            "Controls: P switch polarity  X/Space/Enter step  H hint  U undo  R reset  N next  ? help"
+            "Controls: P switch polarity  X/Space/Enter step  H hint (-50, max 3)  U undo (-25, max 3)  R reset  N next  ? help"
         }
     hint_line = if model.show_hint { "\n${hint_text(model)}" } else { "" }
-    "Copper Current  LEVEL ${model.level.to_str()}  SCORE ${score(model).to_str()}  FORKS ${model.bonus.to_str()}/${fork_count(model.level).to_str()}  HULL ${model.hull.to_str()}/2  STREAK x${model.streak.to_str()}\nGOAL: hit all ${fork_count(model.level).to_str()} fork(s) and arrive on the BONUS route to win; 2 misses derail.\n${polarity}\n${result}\n${model.last}${danger}\nButtons: [switch] [step] [hint] [undo] [reset] [next] [help]\n${help_line}${hint_line}"
+    "Copper Current  LEVEL ${model.level.to_str()}/9  SCORE ${score(model).to_str()}  DEBT ${model.debt.to_str()}  FORKS ${model.bonus.to_str()}/${fork_count(model.level).to_str()}  HULL ${model.hull.to_str()}/2  STREAK x${model.streak.to_str()}  HINTS ${model.hints.to_str()}/3  UNDOS ${model.undos.to_str()}/3\nGOAL: hit all ${fork_count(model.level).to_str()} fork(s) and arrive on the BONUS route to win; forks alternate polarity and 2 misses derail.\n${polarity}\n${result}\n${model.last}${danger}\n${buttons_text(model)}\n${help_line}${hint_line}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -287,7 +459,7 @@ layout = |model, _width, _height| encode_or_crash(
                 { key: "attrs", value: RocJson.Object([{ key: "title", value: RocJson.String("Copper Current") }]) },
                 {
                     key: "children",
-                    value: RocJson.Array([
+                    value: RocJson.Array(List.concat([
                         RocJson.Object([
                             { key: "kind", value: RocJson.String("heading") },
                             { key: "attrs", value: RocJson.Object([{ key: "level", value: RocJson.Number("2") }]) },
@@ -295,20 +467,14 @@ layout = |model, _width, _height| encode_or_crash(
                         ]),
                         RocJson.Object([
                             { key: "kind", value: RocJson.String("paragraph") },
-                                { key: "text", value: RocJson.String(if model.phase == "derailed" { "Derailed - second fork missed. Reset to retry level ${model.level.to_str()}." } else if model.phase == "finished" and model.route == "bonus" { "Win: arrived on the bonus route, every fork hit." } else if model.phase == "finished" { "Arrived on the main route; a fork was missed." } else { "Goal: hit all ${fork_count(model.level).to_str()} fork(s), arrive bonus to win; 2 misses derail. Level ${model.level.to_str()}, step ${model.position.to_str()} of ${track_len(model.level).to_str()} — ${model.route} route, hull ${model.hull.to_str()}/2, score ${score(model).to_str()}. ${model.last}" }) },
+                                { key: "text", value: RocJson.String(if model.phase == "derailed" { "Derailed - second fork missed. Reset to retry level ${model.level.to_str()}." } else if model.phase == "finished" and model.route == "bonus" { "Win: arrived on the bonus route, every fork hit." } else if model.phase == "finished" { "Arrived on the main route; a fork was missed." } else { "Goal: hit all ${fork_count(model.level).to_str()} fork(s), arrive bonus to win; 2 misses derail. Level ${model.level.to_str()}, step ${model.position.to_str()} of ${track_len(model.level).to_str()} — ${model.route} route, hull ${model.hull.to_str()}/2, score ${score(model).to_str()}, debt ${model.debt.to_str()}. ${model.last}" }) },
                         ]),
-                        semantic_button("switch", "Switch polarity"),
-                        semantic_button("step", "Step ahead"),
-                        semantic_button("hint", "Hint"),
-                        semantic_button("undo", "Undo"),
-                        semantic_button("reset", "Reset"),
-                        semantic_button("next", "Next level"),
-                        semantic_button("help", "Help"),
+                    ], List.concat(layout_buttons(model), [
                         RocJson.Object([
                             { key: "kind", value: RocJson.String("paragraph") },
-                            { key: "text", value: RocJson.String(if model.show_hint { hint_text(model) } else if model.show_help { "Help: turn-based rail puzzle. Match NORTH(+)/SOUTH(-) before each fork (2, 4, ...). A miss costs 1 of 2 hull; the second miss derails. Tap Help again to close." } else { "Controls: P switch polarity, X/Space step, H hint, U undo, R reset, N next, ? help. Forks alternate NORTH, SOUTH, NORTH." }) },
+                            { key: "text", value: RocJson.String(if model.show_hint { hint_text(model) } else if model.show_help { "Help: turn-based rail puzzle. Forks alternate polarity; match it before each fork (2, 4, ...). A miss costs 1 of 2 hull; the second miss derails. Hints max 3/level at -50 debt, undos max 3/level at -25; debt survives reset/retry/next. Tap Help again to close." } else { "Controls: P switch polarity, X/Space step, H hint (-50, max 3), U undo (-25, max 3), R reset, N next, ? help. Forks alternate polarity." }) },
                         ]),
-                    ]),
+                        ]))),
                 },
             ]),
         },
@@ -323,20 +489,78 @@ semantic_button = |action, label| RocJson.Object([
     ]) },
 ])
 
+layout_buttons = |model|
+    if model.phase == "riding" {
+        List.concat(
+            [semantic_button("switch", "Switch polarity"), semantic_button("step", "Step ahead")],
+            List.concat(
+                if model.hints < 3 { [semantic_button("hint", "Hint")] } else { [] },
+                List.concat(
+                    if List.len(model.history) > 0 and model.undos < 3 { [semantic_button("undo", "Undo")] } else { [] },
+                    [semantic_button("reset", "Reset"), semantic_button("help", "Help")],
+                ),
+            ),
+        )
+    } else if model.phase == "finished" and model.level < 9 {
+        [semantic_button("next", "Next level"), semantic_button("reset", "Reset"), semantic_button("help", "Help")]
+    } else {
+        [semantic_button("reset", "Reset"), semantic_button("help", "Help")]
+    }
+
 wants : Model -> Str
 wants = |_model| "{}"
 
+# Snapshot: the legacy CC2 core is byte-identical when no new state needs
+# recording; seed/hints/undos/debt/attempts/streak ride an additive suffix.
+# CC1 and bare CC2 saves still restore (new fields default to zero).
 snapshot : Model -> Str
 snapshot = |model| {
     pad = if model.position < 10 { "0" } else { "" }
-    "CC2:${model.level.to_str()}:${pad}${model.position.to_str()}${model.polarity.to_str()}${model.bonus.to_str()}"
+    core = "CC2:${model.level.to_str()}:${pad}${model.position.to_str()}${model.polarity.to_str()}${model.bonus.to_str()}"
+    forks_seen = if model.position / 2 < model.level { model.position / 2 } else { model.level }
+    derived_streak = if model.bonus == forks_seen { model.bonus } else { 0 }
+    if model.seed == 0 and model.hints == 0 and model.undos == 0 and model.debt == 0 and model.attempts == 0 and model.streak == derived_streak {
+        core
+    } else {
+        "${core}:${model.seed.to_str()}:${model.hints.to_str()}:${model.undos.to_str()}:${model.debt.to_str()}:${model.attempts.to_str()}:${model.streak.to_str()}"
+    }
 }
+
+split_byte : Str, U8 -> List(Str)
+split_byte = |text, sep| split_byte_loop(Str.to_utf8(text), sep, 0, [], [])
+
+split_byte_loop : List(U8), U8, U64, List(U8), List(Str) -> List(Str)
+split_byte_loop = |bytes, sep, index, current, out|
+    if index >= List.len(bytes) {
+        List.append(out, RocText.text_of(current))
+    } else if RocText.byte_at(bytes, index) == sep {
+        split_byte_loop(bytes, sep, index + 1, [], List.append(out, RocText.text_of(current)))
+    } else {
+        split_byte_loop(bytes, sep, index + 1, List.append(current, RocText.byte_at(bytes, index)), out)
+    }
+
+# Non-numeric or absurd fields parse to a sentinel that validation rejects.
+parse_nat : Str -> U64
+parse_nat = |text| {
+    bytes = Str.to_utf8(text)
+    if List.len(bytes) == 0 or List.len(bytes) > 9 {
+        999999999
+    } else {
+        List.fold(bytes, 0, |acc, b| if b >= 48 and b <= 57 { acc * 10 + (b - 48).to_u64() } else { 999999999 })
+    }
+}
+
+part_nat : List(Str), U64 -> U64
+part_nat = |parts, index| parse_nat(List.get(parts, index) ?? "x")
 
 restore : Str -> Model
 restore = |saved| {
     bytes = Str.to_utf8(saved)
+    parts = split_byte(saved, 58)
     legacy = List.len(bytes) == 7 and RocText.byte_at(bytes, 2) == 49
-    if (legacy or List.len(bytes) == 10)
+    bare = List.len(bytes) == 10 and RocText.byte_at(bytes, 2) == 50
+    suffixed = List.len(bytes) > 10 and RocText.byte_at(bytes, 2) == 50 and RocText.byte_at(bytes, 10) == 58 and List.len(parts) == 9
+    if (legacy or bare or suffixed)
         and RocText.byte_at(bytes, 0) == 67
         and RocText.byte_at(bytes, 1) == 67
         and RocText.byte_at(bytes, 3) == 58
@@ -346,20 +570,31 @@ restore = |saved| {
         position = if legacy { digit_at(bytes, base) } else { digit_at(bytes, base) * 10 + digit_at(bytes, base + 1) }
         polarity = digit_at(bytes, if legacy { base + 1 } else { base + 2 })
         bonus = digit_at(bytes, if legacy { base + 2 } else { base + 3 })
+        seed = if suffixed { part_nat(parts, 3) } else { 0 }
+        hints = if suffixed { part_nat(parts, 4) } else { 0 }
+        undos = if suffixed { part_nat(parts, 5) } else { 0 }
+        debt = if suffixed { part_nat(parts, 6) } else { 0 }
+        attempts = if suffixed { part_nat(parts, 7) } else { 0 }
+        saved_streak = if suffixed { part_nat(parts, 8) } else { 0 }
         forks_seen = if position / 2 < level { position / 2 } else { level }
+        misses = if forks_seen >= bonus { forks_seen - bonus } else { 99 }
+        # Only reachable states restore: a derail is exactly the second
+        # miss at a fork, so finished-with-0-hull and 3+ misses are forged.
         valid = level >= 1 and level <= 9 and position <= track_len(level)
-            and polarity <= 1 and bonus <= forks_seen
+            and polarity <= 1 and bonus <= forks_seen and misses <= 2
+            and (misses < 2 or (position % 2 == 0 and position < track_len(level)))
             and (!legacy or (position <= 4 and bonus <= 1))
+            and seed <= 999999 and hints <= 3 and undos <= 3
+            and debt <= 100000 and attempts <= 9999 and saved_streak <= bonus
         if valid {
-            route = if position < 2 { "rail" } else if bonus == forks_seen { "bonus" } else { "main" }
-            misses = forks_seen - bonus
+            route = if forks_seen == 0 { "rail" } else if bonus == forks_seen { "bonus" } else { "main" }
             hull = if misses >= 2 { 0 } else { 2 - misses }
             phase =
-                if position >= track_len(level) { "finished" }
-                else if misses >= 2 { "derailed" }
+                if misses >= 2 { "derailed" }
+                else if position >= track_len(level) { "finished" }
                 else { "riding" }
-            streak = if bonus == forks_seen { bonus } else { 0 }
-            { level, position, polarity, route, bonus, phase, hull, streak, last: "", history: [], show_help: Bool.False, show_hint: Bool.False }
+            streak = if suffixed { saved_streak } else if bonus == forks_seen { bonus } else { 0 }
+            { level, position, polarity, route, bonus, phase, hull, streak, last: "", history: [], show_help: Bool.False, show_hint: Bool.False, seed, hints, undos, debt: if debt > 10000 { 10000 } else { debt }, attempts: if attempts > 999 { 999 } else { attempts } }
         } else {
             init(0)
         }
@@ -384,9 +619,15 @@ records = |model| encode_or_crash(
         { key: "position", value: RocJson.Number(model.position.to_str()) },
         { key: "polarity", value: RocJson.String(if model.polarity == 1 { "north" } else { "south" }) },
         { key: "route", value: RocJson.String(model.route) },
-        { key: "bonus", value: RocJson.Bool(model.bonus == 1) },
+        { key: "bonus", value: RocJson.Bool(model.route == "bonus") },
         { key: "hull", value: RocJson.Number(model.hull.to_str()) },
         { key: "streak", value: RocJson.Number(model.streak.to_str()) },
+        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "undos", value: RocJson.Number(model.undos.to_str()) },
+        { key: "debt", value: RocJson.Number(model.debt.to_str()) },
+        { key: "attempts", value: RocJson.Number(model.attempts.to_str()) },
+        { key: "grade", value: RocJson.String(grade(model)) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -431,13 +672,13 @@ expect update(init(0), 1, click_event("30", "0")).polarity == 0
 expect update(init(0), 1, "time.tick") == init(0)
 mobile_layout = layout(init(0), 360, 640)
 expect Str.contains(mobile_layout, "Switch polarity") and Str.contains(mobile_layout, "Step ahead")
-expect update(update(init(0), 1, "switch"), 1, "undo") == init(0)
-expect update(expect_solution, 1, "reset") == init(0)
+expect update(update(init(0), 1, "switch"), 1, "undo").polarity == 0 and update(update(init(0), 1, "switch"), 1, "undo").debt == 25 and update(update(init(0), 1, "switch"), 1, "undo").undos == 1
+expect update(expect_solution, 1, "reset").level == 1 and update(expect_solution, 1, "reset").debt == 50 and update(expect_solution, 1, "reset").attempts == 1
 expect restore(snapshot(expect_solution)).route == "bonus"
 expect restore("CC1:900") == init(0)
 expect Str.contains(records(expect_solution), "\"outcome\":\"bonus\"")
 expect Str.contains(view(late_switch), "MAIN route")
-# Level 2: forks at 2 (NORTH) and 4 (SOUTH) on a 6-segment rail.
+# Level 2: forks at segments 2 and 4 on a 6-segment rail.
 level2 = update(expect_solution, 1, "next")
 expect level2.level == 2 and level2.position == 0 and track_len(2) == 6
 level2_win = List.fold(["switch", "step", "step", "switch", "step", "step", "step", "step"], level2, |m, e| update(m, 1, e))
@@ -446,8 +687,8 @@ expect restore(snapshot(level2_win)) == { ..level2_win, history: [], last: "" }
 expect restore("CC1:411") == { ..expect_solution, history: [], last: "" }
 expect restore("CC2:2:0602") == { ..level2_win, history: [], last: "" }
 expect restore("CC2:1:0411") == { ..expect_solution, history: [], last: "" }
-expect Str.contains(view(update(level2, 1, "step")), "FORK NEXT: needs NORTH")
-expect update(level2_win, 1, "reset") == level2
+expect Str.contains(view(update(level2, 1, "step")), "FORK NEXT!") and !Str.contains(view(update(level2, 1, "step")), "needs NORTH")
+expect update(level2_win, 1, "reset").level == 2 and update(level2_win, 1, "reset").debt == 50
 
 # Arcade quarter: a full win (level 1 perfect, then level 2 perfect via
 # next) and a full lose (both level-2 forks missed -> derailed, next/step
@@ -455,23 +696,24 @@ expect update(level2_win, 1, "reset") == level2
 expect score(expect_solution) == 200 and expect_solution.hull == 2 and expect_solution.streak == 1
 expect Str.contains(view(expect_solution), "WIN: arrived on the BONUS route")
 expect Str.contains(view(init(0)), "GOAL: hit all 1 fork(s)")
-expect Str.contains(view(init(0)), "Buttons: [switch] [step] [hint] [undo] [reset] [next] [help]")
+expect Str.contains(view(init(0)), "Buttons: [switch] [step] [hint] [reset] [help]")
 level2_lose = List.fold(["step", "step", "switch", "step", "step"], level2, |m, e| update(m, 1, e))
 expect level2_lose.phase == "derailed" and level2_lose.position == 4 and level2_lose.hull == 0 and level2_lose.bonus == 0 and level2_lose.streak == 0
 expect Str.contains(view(level2_lose), "DERAILED") and Str.contains(view(level2_lose), "DANGER: DERAILED")
-expect update(level2_lose, 1, "next") == level2_lose and update(level2_lose, 1, "step") == level2_lose and update(level2_lose, 1, "switch") == level2_lose
+expect update(level2_lose, 1, "next").phase == "derailed" and update(level2_lose, 1, "step").position == 4 and update(level2_lose, 1, "switch").polarity == level2_lose.polarity and Str.contains(view(update(level2_lose, 1, "undo")), "Undo cannot reopen")
 expect Str.contains(records(level2_lose), "\"outcome\":\"derailed\"")
 level2_retry = update(level2_lose, 1, "reset")
-expect level2_retry == level2
+expect level2_retry.level == 2 and level2_retry.position == 0 and level2_retry.hull == 2 and level2_retry.attempts == 1
 expect List.fold(["switch", "step", "step", "switch", "step", "step", "step", "step"], level2_retry, |m, e| update(m, 1, e)).phase == "finished"
 # One miss survives on hull 1 with DANGER up; undo restores hull/streak.
 level2_one_miss = List.fold(["step", "step"], level2, |m, e| update(m, 1, e))
 expect level2_one_miss.hull == 1 and level2_one_miss.phase == "riding" and Str.contains(view(level2_one_miss), "FORK MISSED!")
 expect Str.contains(view(level2_one_miss), "DANGER: hull 1")
-expect update(level2_one_miss, 1, "undo").hull == 2
-# DANGER + hint at a mismatched fork, and hint after fixing polarity.
+expect update(level2_one_miss, 1, "undo").hull == 2 and update(level2_one_miss, 1, "undo").debt == 25
+# FORK NEXT without leaking polarity; DANGER once hull is 1 at a fork.
 danger_state = update(level2, 1, "step")
-expect Str.contains(view(danger_state), "DANGER: fork next needs NORTH (+)")
+expect Str.contains(view(danger_state), "FORK NEXT!") and !Str.contains(view(danger_state), "DANGER:")
+expect Str.contains(view(update(level2_one_miss, 1, "step")), "DANGER: hull 1 and a fork is next")
 expect Str.contains(view(update(danger_state, 1, "hint")), "HINT: switch (P) to NORTH (+)")
 expect Str.contains(view(update(update(danger_state, 1, "switch"), 1, "h")), "HINT: polarity already matches")
 expect Str.contains(layout(init(0), 360, 640), "\"label\":\"Hint\"")
@@ -505,3 +747,37 @@ expect {
         and Str.contains(view(init(0)), "Controls: P switch polarity")
         and Str.contains(layout(init(0), 360, 640), "\"label\":\"Help\"")
 }
+
+# Second-pass oracles: canonical input, dead-control notices, costed and
+# capped hint/undo, anti-farm reset, seed variation, grades, snapshot
+# suffix/forgery, level cap, and a button-label-only win.
+button_win = List.fold(["[switch]", "[step]", "[step]", "[step]", "[step]"], init(0), |m, e| update(m, 1, e))
+expect button_win.phase == "finished" and button_win.route == "bonus" and update(button_win, 1, "[next]").level == 2
+expect update(init(0), 1, "  [Switch] ").polarity == 1 and update(init(0), 1, "STEP").position == 1 and update(init(0), 1, "tap:step").position == 1
+expect update(init(0), 1, "switch now").position == 0 and update(init(0), 1, "switch now").polarity == 0 and update(init(0), 1, "switch now").debt == 0 and Str.contains(view(update(init(0), 1, "switch now")), "Ignored input")
+expect Str.contains(view(update(init(0), 1, "warp")), "Ignored input") and Str.contains(view(update(init(0), 1, "next")), "Next is locked")
+expect Str.contains(view(update(init(0), 1, "switch")), "[undo]") and Str.contains(view(expect_solution), "Buttons: [next] [reset] [help]") and Str.contains(view(level2_lose), "Buttons: [reset] [help]")
+expect !Str.contains(layout(init(0), 360, 640), "\"label\":\"Next level\"") and !Str.contains(layout(init(0), 360, 640), "\"label\":\"Undo\"") and Str.contains(layout(expect_solution, 360, 640), "\"label\":\"Next level\"") and !Str.contains(layout(expect_solution, 360, 640), "\"label\":\"Switch polarity\"")
+hinted = update(init(0), 1, "hint")
+expect hinted.hints == 1 and hinted.debt == 50 and score(hinted) == 0 and update(hinted, 1, "hint").debt == 50 and !update(hinted, 1, "hint").show_hint
+expect update(hinted, 1, "reset").hints == 1 and update(hinted, 1, "reset").debt == 50
+hint_cap = List.fold(["hint", "switch", "hint", "switch", "hint", "switch", "hint"], init(0), |m, e| update(m, 1, e))
+expect hint_cap.hints == 3 and hint_cap.debt == 150 and Str.contains(view(hint_cap), "Hint cap reached") and !Str.contains(view(hint_cap), "[hint]")
+undo_cap = List.fold(["switch", "undo", "switch", "undo", "switch", "undo", "switch", "undo"], init(0), |m, e| update(m, 1, e))
+expect undo_cap.undos == 3 and undo_cap.debt == 75 and undo_cap.polarity == 1 and Str.contains(view(undo_cap), "Undo cap reached")
+expect update(expect_solution, 1, "undo").phase == "finished" and Str.contains(view(update(init(0), 1, "undo")), "Nothing to undo")
+abandoned = update(update(init(0), 1, "step"), 1, "reset")
+expect abandoned.position == 0 and abandoned.debt == 25 and abandoned.attempts == 1
+hinted_win = List.fold(["hint", "switch", "step", "step", "step", "step"], init(0), |m, e| update(m, 1, e))
+expect hinted_win.phase == "finished" and score(hinted_win) == 150 and grade(hinted_win) == "A"
+expect grade(expect_solution) == "S" and grade(late_switch) == "C" and grade(level2_lose) == "F" and Str.contains(view(level2_lose), "GRADE F")
+expect init(1).polarity == 1 and List.fold(["step", "step"], init(2), |m, e| update(m, 1, e)).bonus == 1 and List.fold(["step", "step"], init(0), |m, e| update(m, 1, e)).bonus == 0
+seeded_win = List.fold(["switch", "step", "step", "step", "step"], init(3), |m, e| update(m, 1, e))
+expect seeded_win.phase == "finished" and update(seeded_win, 1, "next").seed == 3 and update(seeded_win, 1, "reset").seed == 3
+expect snapshot(expect_solution) == "CC2:1:0411" and snapshot(hinted) == "CC2:1:0000:0:1:0:50:0:0" and restore(snapshot(hinted)).debt == 50 and restore(snapshot(hinted)).hints == 1
+expect restore("CC2:2:0600") == init(0) and restore("CC9:2:0602") == init(0) and restore("CC2:1:0000:0:9:0:0:0:0") == init(0)
+streak_state = List.fold(["step", "step", "step", "step"], level2, |m, e| update(m, 1, e))
+expect streak_state.bonus == 1 and streak_state.streak == 1 and restore(snapshot(streak_state)) == { ..streak_state, history: [], last: "" }
+campaign_win = restore("CC2:9:2009")
+expect campaign_win.phase == "finished" and grade(campaign_win) == "S" and Str.contains(view(campaign_win), "campaign complete") and update(campaign_win, 1, "next").level == 9 and Str.contains(view(campaign_win), "Buttons: [reset] [help]")
+expect Str.contains(records(expect_solution), "\"grade\":\"S\"") and Str.contains(records(level2_win), "\"bonus\":true")

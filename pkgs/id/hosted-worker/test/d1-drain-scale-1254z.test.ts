@@ -158,13 +158,16 @@ test("drainRehomedEventLog refuses unsafe drains without touching source and sum
   await assert.rejects(
     () => drainRehomedEventLog(fakeSource, incompleteTarget, { eventLog: "d1", rehomedAt: flipIso }, readyNow),
     (err: unknown) =>
-      err instanceof DrainError &&
-      err.code === "drain_target_missing" &&
-      err.sampleMissingIds?.length === 2,
+      err instanceof DrainError && err.code === "drain_target_missing" && err.sampleMissingIds?.length === 2,
   );
   assert.equal(drainedCalls, 0);
 
-  const report = await drainRehomedEventLog(fakeSource, completeTarget, { eventLog: "d1", rehomedAt: flipIso }, readyNow);
+  const report = await drainRehomedEventLog(
+    fakeSource,
+    completeTarget,
+    { eventLog: "d1", rehomedAt: flipIso },
+    readyNow,
+  );
   assert.equal(drainedCalls, 1);
   assert.equal(totalDrainedRecords(report), 4);
   assert.equal(isEmptyDrainReport(report), false);

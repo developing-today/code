@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from roc_app_packaging_parity import APPS_DIR, app_errors, check, main
+from roc_app_packaging_parity import APPS_DIR, UNBUILT, app_errors, check, main
 
 FULL = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini",
         "roc-telnet", "roc-ssh"]
@@ -42,8 +42,8 @@ class PackagingParity(unittest.TestCase):
         for name in folders:
             (folder / name).mkdir()
             (folder / name / "main.roc").write_text("app [main] {}\n", encoding="utf-8")
-        if build and "web" in folders:
-            (folder / "web" / "build.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        for name in folders if build else ():
+            (folder / name / "build.sh").write_text("#!/bin/sh\n", encoding="utf-8")
         return folder
 
     def test_consistent_app_passes(self):
@@ -64,6 +64,22 @@ class PackagingParity(unittest.TestCase):
         self.assertIn("webby: declares roc-web-wasm but has no web/build.sh", errors)
         self.assertIn("webby: declares roc-web-wasm but has no [interfaces.web]", errors)
         self.assertTrue(any("wasm_bundle should be 'web/webby-web.wasm'" in e for e in errors))
+
+    def test_stdio_and_world_need_build_scripts(self):
+        folder = self.app("unbuilt", manifest("unbuilt", FULL))
+        (folder / "stdio" / "build.sh").unlink()
+        (folder / "program" / "build.sh").unlink()
+        self.assertEqual(app_errors(folder), [
+            "unbuilt: declares roc-stdio but has no stdio/build.sh",
+            "unbuilt: declares roc-world but has no program/build.sh",
+        ])
+
+    def test_unbuilt_list_is_current(self):
+        # Each listed target still has its entry point and still has no
+        # build script; one that builds again comes off the list (#32247).
+        for app_id, folder in sorted(UNBUILT):
+            self.assertTrue((APPS_DIR / app_id / folder / "main.roc").is_file(), (app_id, folder))
+            self.assertFalse((APPS_DIR / app_id / folder / "build.sh").is_file(), (app_id, folder))
 
     def test_line_surfaces_need_the_world_program(self):
         supported = [item for item in FULL if item != "roc-world"]

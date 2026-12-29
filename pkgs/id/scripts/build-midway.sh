@@ -45,6 +45,12 @@ export ROC="${ROC:-roc}"
 # cached build: Sonar Hunt's stdio binary builds once and then crashes the
 # compiler on every rebuild (#29667). Every build here starts cold.
 source "$id_root/examples/roc-toolchain.sh"
+# id-sprites' Gallery module is generated, not checked in. An app that
+# imports the package (from any of its entry points or shared modules)
+# needs it before any of its targets builds.
+if grep -qs 'packages/id-sprites/package.roc' ../*/main.roc; then
+  bash "$id_root/packages/id-sprites/ensure-gallery.sh"
+fi
 case "$target" in
 web)
   platform=roc-web-wasm
@@ -58,7 +64,13 @@ stdio)
   if [[ ! -f $id_root/examples/roc-stdio/targets/x64musl/libhost.a ]]; then
     bash "$id_root/examples/roc-stdio/build-host.sh"
   fi
-  exec "$ROC" build --no-cache main.roc --target=x64musl --output="$id-stdio"
+  # Three large games stall or crash LLVM here too (#32247): use the
+  # dev backend, as their web and world modules do.
+  stdio_compiler=()
+  case "$id" in
+  abyss-ledger | bloodline-ascent | star-sector-bbs) stdio_compiler=(--opt=dev) ;;
+  esac
+  exec "$ROC" build --no-cache main.roc --target=x64musl "${stdio_compiler[@]}" --output="$id-stdio"
   ;;
 esac
 if [[ ! -f $id_root/examples/$platform/targets/wasm32/host.wasm ]]; then
@@ -70,19 +82,21 @@ fi
 # only for this guest, including its larger dev-backend data section.
 # Ghost Armada's web module needs 8,454,608 bytes. Add one 64 KiB page.
 memory=8454144
-if [[ $target == web && $id == ghost-armada ]]; then memory=8519680; fi
+# Its world program needs 8,463,744 bytes, so it gets the same page.
+if [[ ($target == web || $target == program) && $id == ghost-armada ]]; then memory=8519680; fi
 if [[ $id == abyss-ledger ]]; then memory=9437184; fi
 compiler=()
 passes=(-Os)
 # Bloodline Ascent also needs the dev backend. The pinned LLVM build segfaults.
+# Their world programs stall LLVM too (#32247).
 case "$target/$id" in
-web/abyss-ledger | web/bloodline-ascent | web/deck-delver | web/star-sector-bbs | web/chomper-maze)
+web/abyss-ledger | web/bloodline-ascent | web/deck-delver | web/star-sector-bbs | web/chomper-maze | program/abyss-ledger | program/bloodline-ascent | program/star-sector-bbs)
   compiler=(--opt=dev)
   passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
   ;;
 esac
 # Reduce the large dev module without the full -Os pipeline.
-if [[ $target == web && ($id == abyss-ledger || $id == bloodline-ascent) ]]; then
+if [[ ($target == web || $target == program) && ($id == abyss-ledger || $id == bloodline-ascent) ]]; then
   passes+=(--precompute --optimize-instructions --simplify-locals --vacuum --coalesce-locals --reorder-locals --remove-unused-module-elements)
 fi
 "$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory="$memory" "${compiler[@]}" --output="$out"

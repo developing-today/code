@@ -28,13 +28,13 @@ case-insensitive. Horizontal edges are `h <row> <col>`, with row 1 to n+1
 `v <row> <col>`, with row 1 to n and col 1 to n+1 (the line of points left of
 cell column `col`).
 
-| Surface     | Action                                                                                                                                 |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| stdio, text | `line h 2 3` draws an edge, `cross v 1 4` crosses one out, `clear h 2 3` makes it unknown again                                        |
-| stdio, text | `undo` takes back a move (never refunds a hint); `hint` fixes one wrong edge (−75 points, limited per puzzle); `check` reports contradictions |
-| stdio, text | `next` after a win banks the score and deals seed+1 one size larger; after a loss it skips to seed+1 at the same size. Before either it explains why not |
+| Surface     | Action                                                                                                                                                                           |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stdio, text | `line h 2 3` draws an edge, `cross v 1 4` crosses one out, `clear h 2 3` makes it unknown again                                                                                  |
+| stdio, text | `undo` takes back a move (never refunds a hint); `hint` fixes one wrong edge (−75 points, limited per puzzle); `check` reports contradictions                                    |
+| stdio, text | `next` after a win banks the score and deals seed+1 one size larger; after a loss it skips to seed+1 at the same size. Before either it explains why not                         |
 | stdio, text | `reset` repeats the deal, keeping level, banked score and hints already spent (no hint/reset farming); `new <seed> [0\|5\|7\|10]` starts a fresh campaign (`0` selects any size) |
-| web, world  | Primary click cycles an edge unknown, loop, crossed; secondary click crosses or clears it. Pointer `x` and `y` count lattice positions |
+| web, world  | Primary click cycles an edge unknown, loop, crossed; secondary click crosses or clears it. Pointer `x` and `y` count lattice positions                                           |
 
 Pointer coordinates run from 0 to 2n each way: points sit at even `x` and
 even `y`, a horizontal edge at odd `x` and even `y`, and a vertical edge at
@@ -99,12 +99,13 @@ are the way out, both keeping the level and banked score.
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `slitherlink` (`version = "0.1.0"`,
-  `[program] kind = "roc-world"`, `source = "program/"`, web adapter route
-  `/slitherlink`, `wasm_bundle = "web/slitherlink-web.wasm"`).
+- **App ID / Route**: `slitherlink` (`name = "Slitherlink"`, `version = "0.1.0"`,
+  `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`,
+  `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`,
+  `route = "/slitherlink"`, `wasm_bundle = "web/slitherlink-web.wasm"`).
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   (`default_surface = "text"`, `line_mode = true`).
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`).
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc:843`; 54 inline `expect` checks).
 
 From the repository root (remote CI is the supported verification path):
 
@@ -125,5 +126,13 @@ node pkgs/id/apps/slitherlink/test-web.mjs
 
 All game rules live in `game/Game.roc`; the three entrypoints (`program/main.roc`,
 `web/main.roc`, and `stdio/main.roc` exposing `Game.stdio_program`) only expose it.
+
+## Host ABI & Platform Contracts
+
+- **Plaza ABI v1 (`program/main.roc`, `roc-world`):** Targets [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`plaza_*`, v1: `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) via [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) with `program = Game.program`.
+- **Web Wasm ABI v1 (`web/main.roc`, `roc-web-wasm`):** Targets [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`web_*`, v1) via [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) with `program = Game.program`, producing `web/slitherlink-web.wasm` matching `app.toml` `wasm_bundle`.
+- **Native stdio (`stdio/main.roc`, `roc-stdio`):** Targets the native `x64musl` 3-callback stdio platform in [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`roc_init`, `roc_update`, `roc_view`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)) with `program = Game.stdio_program`.
+- **Capability & `wants` protocol:** Pure guest (`purity = "pure"`, `permissions = []` in `app.toml`); `wants = |_model| "{}"` at `game/Game.roc:843` issues no subscriptions or capability requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md). `snapshot`/`restore` (`game/Game.roc:902`–`931`) encode version-2 (and accept legacy version-1) JSON `utf8-text-v1` checkpoints.
+- **Text-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "text"` and `line_mode = true`.
 
 Arcade flow (lanes RR + VH, tightened in lane YK): a campaign of escalating puzzles — solving banks the score and `next` deals seed+1 one size larger at the next level with a tighter move budget and fewer hints; spending the budget loses, and `next`/`reset` skip (same size) or retry without dropping level, banked score or hints already spent, so hint/reset cycles cannot walk the solution out for free. Live score (50 per satisfied non-zero clue + solved bonus, −75 per hint, −25 per contradiction) with an S/A/B/C/D/F grade and clues/moves/hints progress in the view and `records`, a `GOAL:` line and the state-aware `Buttons:` row (labels are the exact typed commands, dead buttons omitted), `undo` (replays history one move shorter, even after the win, never refunding a hint), limited `hint` (fixes the first edge disagreeing with the unique solution, recorded as the canonical move), `check`/`DANGER:` contradiction feedback from the clues alone, a notice line explaining every invalid or refused command, and snapshot validation that rejects forged campaign fields.

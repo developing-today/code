@@ -29,11 +29,20 @@
 //!
 //! Client interface (frozen v1):
 //!   repo-queue dispatch --repo <owner/name> --command '<cmd>'
-//!       [--ref SHA] [--runner auto|github|blacksmith]
+//!       [--ref SHA] [--runner auto|github]
 //!       [--surface ID] [--push-nix-cache] [--actions-cache KEY:PATH]
 //!       [--laptop-tiers TIER[,TIER...]]
 //!       [--allow-paid-blacksmith MINUTES] [--laptop-busy]
 //!       [--dispatch] [--json] [--registry PATH]
+//!
+//! Blacksmith was backed out on 2026-12-28 (Drew's order): the
+//! cascade's tier 2 is commented out, the shipped registry carries
+//! the Blacksmith surface as status "disabled", and the placement
+//! coordinator refuses Blacksmith claims. `--runner blacksmith`
+//! dies in decide(); `--allow-paid-blacksmith` and
+//! `--assume-blacksmith-used` are still parsed (frozen v1) but
+//! inert. The Blacksmith adapter and budget accounting remain for
+//! status/settle of sessions dispatched before the disable.
 //!     Dry-run unless --dispatch. Prints the decision and, when a
 //!     session is written, its handle.
 //!   repo-queue session inspect HANDLE [--json] | status HANDLE | result HANDLE |
@@ -546,17 +555,21 @@ fn resolve_portable_run_reference(reference: &str, registry: &Value, gh: &dyn Gh
                 "{repo} is not a registered Fleet GitHub Actions runner repository"
             ))
         })?;
-    let token = surface_token(&surface, gh).ok_or_else(|| {
-        Die(format!(
-            "no GitHub token is available to read runner {repo}"
-        ))
-    })?;
-    let (status, run) = gh.api(
-        "GET",
-        &format!("/repos/{repo}/actions/runs/{run_id}"),
-        &token,
-        None,
-    )?;
+    let path = format!("/repos/{repo}/actions/runs/{run_id}");
+    let ambient = gh.ambient_read_token();
+    // Portable status is a GitHub read, not a placement or dispatch operation.
+    // A public run needs neither the native broker nor the runner's App.
+    let (mut status, mut run) = gh.api("GET", &path, ambient.as_deref().unwrap_or(""), None)?;
+    let access_error = |status| matches!(status, 401 | 403 | 404 | 429);
+    if access_error(status) && ambient.is_some() {
+        (status, run) = gh.api("GET", &path, "", None)?;
+    }
+    if access_error(status) {
+        // Preserve authenticated reads of private runner repositories.
+        if let Some(token) = surface_token(&surface, gh).filter(|t| Some(t) != ambient.as_ref()) {
+            (status, run) = gh.api("GET", &path, &token, None)?;
+        }
+    }
     if status != 200 {
         return die(format!(
             "cannot read Fleet run {reference} (GitHub API HTTP {status})"
@@ -871,7 +884,28 @@ pub fn decide(
         }
     }
 
+    // Blacksmith is disabled (2026-12-28, Drew's order — backed out
+    // org-wide): a job pinning the Blacksmith runner dies here with
+    // the reason, instead of queueing forever or failing workflow
+    // validation downstream. Blacksmith surfaces are likewise
+    // unselectable below: the pin branch refuses them, followup
+    // affinity releases them, and tier 2 is commented out.
+    if job.runner == "blacksmith" {
+        return die(
+            "runner=blacksmith is disabled: Blacksmith was backed out on \
+             2026-12-28; use --runner github or auto",
+        );
+    }
+
     if let Some(pin) = &job.surface_pin {
+        if let Some(s) = find_surface(registry, pin) {
+            if surf_str(s, "kind") == "blacksmith" {
+                return die(format!(
+                    "pinned surface {pin} is ineligible: Blacksmith surfaces \
+                     are disabled (backed out 2026-12-28)"
+                ));
+            }
+        }
         let ad = match adapters.get(pin) {
             Some(ad) => ad,
             None => return die(format!("--surface {pin}: no such surface in the registry")),
@@ -891,7 +925,12 @@ pub fn decide(
     // falls through when the owner is full or has a material backlog.
     if let Some(preferred) = &job.preferred_surface {
         if let Some(surface) = find_surface(registry, preferred) {
-            if let Some(ad) = adapters.get(preferred) {
+            if surf_str(surface, "kind") == "blacksmith" {
+                reasoning.push(format!(
+                    "followup affinity released from {preferred}: Blacksmith \
+                     surfaces are disabled (backed out 2026-12-28)"
+                ));
+            } else if let Some(ad) = adapters.get(preferred) {
                 let (ok, why) = ad.eligible(job, ctx, gh);
                 let cap = ad.capacity(job, ctx);
                 let owner = surf_str(surface, "owner");
@@ -997,7 +1036,7 @@ pub fn decide(
         // may still be picked — deterministically, and with the
         // uncertainty named in the receipt. Unread load never
         // authorizes paid overage: this tier is free GitHub-hosted
-        // capacity only, and tier 2 (Blacksmith) is not reached on
+        // capacity only, and tier 2 (Blacksmith, disabled) is not reached on
         // the strength of an unknown.
         tier1_unknown.sort_by(|a, b| {
             a.0.cmp(&b.0)
@@ -1020,26 +1059,35 @@ pub fn decide(
         .push("tier1 exhausted: no eligible GitHub-hosted surface has a free slot".to_string());
 
     // Tier 2 — Blacksmith within budget (org surfaces only).
-    for s in &surfaces {
-        if surf_str(s, "kind") != "blacksmith" {
-            continue;
-        }
-        let id = surf_str(s, "id").to_string();
-        let ad = &adapters[&id];
-        let (ok, why) = ad.eligible(job, ctx, gh);
-        if !ok {
-            reasoning.push(format!("tier2 skip {id}: {why}"));
-            continue;
-        }
-        let cap = ad.capacity(job, ctx);
-        reasoning.push(format!("tier2 candidate {id}: {}", cap.summary));
-        if cap.remaining_total_minutes.unwrap_or(0.0) > 0.0 {
-            reasoning.push(format!("tier2 pick {id}: budget remains"));
-            let surface = s.clone();
-            return Ok((adapter_for(&surface), reasoning));
-        }
-    }
-    reasoning.push("tier2 exhausted: Blacksmith budget spent or ineligible".to_string());
+    // DISABLED 2026-12-28 (Drew's order; Blacksmith backed out
+    // org-wide): the tier is commented out so the cascade can never
+    // select a Blacksmith surface. The shipped registry also carries
+    // the surface as status "disabled" and the placement coordinator
+    // refuses Blacksmith claims, so no layer offers it. The
+    // BlacksmithAdapter and the budget accounting remain in the tree
+    // for status/settle of sessions dispatched before the disable.
+    // Re-enable by restoring this block and the registry status.
+    reasoning.push("tier2 disabled: Blacksmith backed out 2026-12-28".to_string());
+    // for s in &surfaces {
+    //     if surf_str(s, "kind") != "blacksmith" {
+    //         continue;
+    //     }
+    //     let id = surf_str(s, "id").to_string();
+    //     let ad = &adapters[&id];
+    //     let (ok, why) = ad.eligible(job, ctx, gh);
+    //     if !ok {
+    //         reasoning.push(format!("tier2 skip {id}: {why}"));
+    //         continue;
+    //     }
+    //     let cap = ad.capacity(job, ctx);
+    //     reasoning.push(format!("tier2 candidate {id}: {}", cap.summary));
+    //     if cap.remaining_total_minutes.unwrap_or(0.0) > 0.0 {
+    //         reasoning.push(format!("tier2 pick {id}: budget remains"));
+    //         let surface = s.clone();
+    //         return Ok((adapter_for(&surface), reasoning));
+    //     }
+    // }
+    // reasoning.push("tier2 exhausted: Blacksmith budget spent or ineligible".to_string());
 
     // Tier 3 — Codespaces (last resort; needs laptop saturation).
     for s in &surfaces {
@@ -1566,12 +1614,14 @@ fn blacksmith_reconcile_handles(store: &Value, registry: &Value) -> Vec<String> 
 }
 
 const DISPATCH_USAGE: &str = "usage: repo-queue dispatch --repo <owner/name> --command '<cmd>' \
-[--ref REF] [--runner auto|github|blacksmith] [--platform linux|macos] [--container IMAGE] \
+[--ref REF] [--runner auto|github] [--platform linux|macos] [--container IMAGE] \
 [--surface ID] [--followup HANDLE|OWNER/REPO#RUN_ID] [--push-nix-cache] \
 [--actions-cache KEY:PATH] [--actions-cache-restore-key PREFIX]... \
 [--laptop-tiers TIER[,TIER...]] \
 [--allow-paid-blacksmith MINUTES] [--timeout-minutes 5-120] \
-[--laptop-busy] [--dispatch] [--json] [--registry PATH]\nDry-run unless --dispatch; prints the placement decision.";
+[--laptop-busy] [--dispatch] [--json] [--registry PATH]\nDry-run unless --dispatch; prints the placement decision. \
+--runner blacksmith is refused (Blacksmith backed out 2026-12-28); \
+--allow-paid-blacksmith is still parsed but inert.";
 
 fn run_dispatch(args: &[String]) -> R<i32> {
     let (cli, rest) = extract_common(args)?;
@@ -2584,6 +2634,10 @@ mod tests {
         posts: RefCell<Vec<(String, Value)>>,
         user_token: Option<String>,
         post_tokens: RefCell<Vec<String>>,
+        ambient_read_token: Option<String>,
+        run_read_tokens: RefCell<Vec<String>>,
+        forbidden_run_read_tokens: Vec<String>,
+        mint_calls: RefCell<Vec<String>>,
     }
 
     impl Default for FakeGh {
@@ -2601,12 +2655,17 @@ mod tests {
                 posts: RefCell::new(Vec::new()),
                 user_token: None,
                 post_tokens: RefCell::new(Vec::new()),
+                ambient_read_token: None,
+                run_read_tokens: RefCell::new(Vec::new()),
+                forbidden_run_read_tokens: Vec::new(),
+                mint_calls: RefCell::new(Vec::new()),
             }
         }
     }
 
     impl Gh for FakeGh {
-        fn mint_token(&self, _repo: &str) -> Option<String> {
+        fn mint_token(&self, repo: &str) -> Option<String> {
+            self.mint_calls.borrow_mut().push(repo.to_string());
             if self.tokens_ok {
                 Some("installation-token".to_string())
             } else {
@@ -2615,6 +2674,9 @@ mod tests {
         }
         fn user_token(&self) -> Option<String> {
             self.user_token.clone()
+        }
+        fn ambient_read_token(&self) -> Option<String> {
+            self.ambient_read_token.clone()
         }
         fn api(
             &self,
@@ -2697,6 +2759,10 @@ mod tests {
             }
             if let Some(id_str) = path.rsplit('/').next() {
                 if let Ok(id) = id_str.parse::<i64>() {
+                    self.run_read_tokens.borrow_mut().push(token.to_string());
+                    if self.forbidden_run_read_tokens.iter().any(|t| t == token) {
+                        return Ok((404, json!({"message": "not found"})));
+                    }
                     if let Some(run) = self.runs_by_id.get(&id) {
                         return Ok((200, run.clone()));
                     }
@@ -2880,8 +2946,16 @@ mod tests {
         assert_eq!(pick(&reg, &j, &c, &gh).as_deref(), Some("org-run"));
     }
 
+    /// Oracle for the 2026-12-28 Blacksmith disable: with tier 1
+    /// full and the Blacksmith budget nearly untouched, the cascade
+    /// must NOT pick the Blacksmith surface — it stays queued and
+    /// the reasoning names the disable. The fixture registry keeps
+    /// the surface at status "active" on purpose: decide() must
+    /// refuse Blacksmith even against a registry that still lists
+    /// it active (the shipped registry's "disabled" status is a
+    /// second, independent layer).
     #[test]
-    fn tier2_blacksmith_inside_budget() {
+    fn blacksmith_tier2_disabled_never_picked() {
         let reg = registry();
         let gh = FakeGh::default();
         let c = ctx(
@@ -2889,9 +2963,11 @@ mod tests {
             100.0,
             false,
         );
-        assert_eq!(
-            pick(&reg, &job(), &c, &gh).as_deref(),
-            Some("fleet-org-blacksmith")
+        let (ad, reasoning) = decide(&reg, &job(), &c, &gh).unwrap();
+        assert!(ad.is_none());
+        assert!(
+            reasoning.iter().any(|r| r.contains("tier2 disabled")),
+            "{reasoning:?}"
         );
     }
 
@@ -2938,8 +3014,11 @@ mod tests {
         assert_eq!(pick(&reg, &job(), &c, &gh2), None);
     }
 
+    /// Oracle for the 2026-12-28 Blacksmith disable: a paid
+    /// allowance no longer reopens anything — with the budget spent
+    /// and tier 1 full, the job stays queued.
     #[test]
-    fn paid_blacksmith_allowance_reopens_tier2() {
+    fn paid_blacksmith_allowance_no_longer_reopens_anything() {
         let reg = registry();
         let gh = FakeGh::default();
         let mut j = job();
@@ -2949,14 +3028,14 @@ mod tests {
             3000.0,
             false,
         );
-        assert_eq!(
-            pick(&reg, &j, &c, &gh).as_deref(),
-            Some("fleet-org-blacksmith")
-        );
+        assert_eq!(pick(&reg, &j, &c, &gh), None);
     }
 
+    /// Oracle for the 2026-12-28 Blacksmith disable: pinning the
+    /// Blacksmith runner dies in decide() with the reason, even
+    /// with every surface idle.
     #[test]
-    fn runner_pin_blacksmith_skips_tier1() {
+    fn runner_pin_blacksmith_is_refused() {
         let reg = registry();
         let gh = FakeGh::default();
         let mut j = job();
@@ -2966,10 +3045,11 @@ mod tests {
             0.0,
             false,
         );
-        assert_eq!(
-            pick(&reg, &j, &c, &gh).as_deref(),
-            Some("fleet-org-blacksmith")
-        );
+        let err = match decide(&reg, &j, &c, &gh) {
+            Ok(_) => panic!("runner=blacksmith must die"),
+            Err(e) => e,
+        };
+        assert!(err.0.contains("disabled"), "{}", err.0);
     }
 
     #[test]
@@ -2994,24 +3074,28 @@ mod tests {
         assert!(err2.0.contains("no such surface"), "{}", err2.0);
     }
 
+    /// Oracle for the 2026-12-28 Blacksmith disable: pinning the
+    /// Blacksmith surface dies as ineligible regardless of budget
+    /// position or paid allowance — the budget is never consulted.
     #[test]
-    fn pinned_blacksmith_budget_spent_is_ineligible() {
+    fn pinned_blacksmith_surface_refused_regardless_of_budget() {
         let reg = registry();
         let gh = FakeGh::default();
         let mut j = job();
         j.surface_pin = Some("fleet-org-blacksmith".to_string());
         let c = ctx(&[], 3000.0, false);
         let err = match decide(&reg, &j, &c, &gh) {
-            Ok(_) => panic!("pinned blacksmith with spent budget must die"),
+            Ok(_) => panic!("pinned blacksmith must die"),
             Err(e) => e,
         };
-        assert!(err.0.contains("budget spent"), "{}", err.0);
+        assert!(err.0.contains("ineligible"), "{}", err.0);
+        assert!(err.0.contains("disabled"), "{}", err.0);
         j.allow_paid_blacksmith = 250.0;
-        let (ad, _r) = decide(&reg, &j, &c, &gh).unwrap();
-        assert_eq!(
-            surf_str(ad.unwrap().surface(), "id"),
-            "fleet-org-blacksmith"
-        );
+        let err = match decide(&reg, &j, &c, &gh) {
+            Ok(_) => panic!("pinned blacksmith must die even with an allowance"),
+            Err(e) => e,
+        };
+        assert!(err.0.contains("disabled"), "{}", err.0);
     }
 
     #[test]
@@ -3681,6 +3765,7 @@ mod tests {
         let reg = registry();
         let reference = "developing-today/code#12345";
         let gh = FakeGh {
+            tokens_ok: false,
             runs_by_id: Map2::from([(
                 12345,
                 json!({
@@ -3699,10 +3784,67 @@ mod tests {
         assert_eq!(rec["run_id"], json!(12345));
         assert_eq!(rec["surface"], json!("org-run"));
         assert_eq!(rec["state"], json!("succeeded"));
+        assert_eq!(gh.run_read_tokens.borrow().as_slice(), [""]);
+        assert!(gh.mint_calls.borrow().is_empty());
+        assert!(gh.posts.borrow().is_empty());
         assert_eq!(
             rec["run_url"],
             json!("https://github.com/developing-today/code/actions/runs/12345")
         );
+    }
+
+    #[test]
+    fn portable_run_reference_uses_only_ambient_auth_when_it_succeeds() {
+        let gh = FakeGh {
+            ambient_read_token: Some("ambient-actions-read".into()),
+            runs_by_id: Map2::from([(12345, json!({"status": "in_progress"}))]),
+            ..Default::default()
+        };
+
+        let rec = resolve_portable_run_reference("developing-today/code#12345", &registry(), &gh)
+            .unwrap();
+        assert_eq!(rec["state"], json!("running"));
+        assert_eq!(
+            gh.run_read_tokens.borrow().as_slice(),
+            ["ambient-actions-read"]
+        );
+        assert!(gh.mint_calls.borrow().is_empty());
+        assert!(gh.posts.borrow().is_empty());
+    }
+
+    #[test]
+    fn portable_run_reference_can_read_public_run_without_minting_after_credential_miss() {
+        let gh = FakeGh {
+            ambient_read_token: Some("limited-actions-read".into()),
+            forbidden_run_read_tokens: vec!["limited-actions-read".into()],
+            runs_by_id: Map2::from([(12345, json!({"status": "in_progress"}))]),
+            ..Default::default()
+        };
+
+        resolve_portable_run_reference("developing-today/code#12345", &registry(), &gh).unwrap();
+        assert_eq!(
+            gh.run_read_tokens.borrow().as_slice(),
+            ["limited-actions-read", ""]
+        );
+        assert!(gh.mint_calls.borrow().is_empty());
+        assert!(gh.posts.borrow().is_empty());
+    }
+
+    #[test]
+    fn portable_run_reference_can_read_private_run_with_existing_surface_auth() {
+        let gh = FakeGh {
+            forbidden_run_read_tokens: vec![String::new()],
+            runs_by_id: Map2::from([(12345, json!({"status": "in_progress"}))]),
+            ..Default::default()
+        };
+
+        resolve_portable_run_reference("developing-today/code#12345", &registry(), &gh).unwrap();
+        assert_eq!(
+            gh.run_read_tokens.borrow().as_slice(),
+            ["", "installation-token"]
+        );
+        assert_eq!(gh.mint_calls.borrow().as_slice(), ["developing-today/code"]);
+        assert!(gh.posts.borrow().is_empty());
     }
 
     #[test]

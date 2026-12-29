@@ -17,9 +17,14 @@ import kit.Record
 # flag knocks it down. Rocks stop everything. Knock down every flag to win;
 # if the chain dies first, the course is lost. After a win, N (next) deals
 # the next course one level harder (capped at Hard; V at a fresh course can
-# cycle back down); after a loss it deals the next course at the same level.
-# Retry restores the exact pre-tip setup (at a score penalty per extra tip),
-# reset deals this course fresh, and Z lifts every placed piece into the box.
+# cycle back down); after a loss it deals the next course one level easier
+# (floored at Easy), so a loss eases instead of inviting seed-farming at
+# the same level. Retry restores the exact pre-tip setup (at a score
+# penalty per extra tip); reset deals this course fresh but KEEPS the spent
+# tips (encoded as r markers on the tape), so reset cannot shed the retry
+# penalty or the grade cost of a tip already seen. Z lifts every placed
+# piece into the box. Unknown/junk input is an ERROR that changes nothing
+# but the notice line.
 # Every refusal sets `msg`, shown as a Notice line; it is the one field a
 # snapshot does not carry (the tape records accepted inputs only).
 Event : { due : U64, ball : Bool, cell : U64, dir : U64 }
@@ -354,22 +359,32 @@ retry = |m| {
     { ..rebuilt, setup_path: m.setup_path, tries: m.tries, msg: "", path: "${m.setup_path}r" }
 }
 
+## Reset deals this course fresh but preserves spent tips as r markers:
+## the board and tape restart, the penalty and grade cost do not. The
+## snapshot format is unchanged (the r markers are legacy tape), and a
+## restored reset replays to exactly this state.
+reset_course : Model -> Model
+reset_course = |m| play(start(m.seed, m.difficulty), Str.join_with(List.repeat("r", m.tries), ""))
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw_key| {
     key = normalize(raw_key)
     capped = Str.count_utf8_bytes(m.path) >= max_path
-    if key == "reset" { start(m.seed, m.difficulty) }
+    known = RocCap.is_beat(key) or List.any(["reset", "retry", "n", "tick", "r", "x", "v", "f", "c", "z", "1", "2", "3", "4", "5", "w", "a", "s", "d"], |k| k == key)
+    if !known {
+        refuse(m, "ERROR: unknown command \"${raw_key}\" - move w/a/s/d, lay 1-5 or f, clear c/z, tip x, level v. Nothing changed.")
+    } else if key == "reset" { reset_course(m) }
     else if key == "retry" {
         if m.running or m.phase != "in_progress" { retry(m) }
         else { refuse(m, "Nothing to retry yet - tip (x) first; z lifts pieces, reset deals a fresh course.") }
     } else if key == "n" {
         if m.phase == "won" { start(m.seed + 1, if m.difficulty >= 3 { 3 } else { m.difficulty + 1 }) }
-        else if m.phase != "in_progress" or capped { start(m.seed + 1, m.difficulty) }
-        else { refuse(m, "Finish this course first - next opens once the chain has run (or the tape is full).") }
+        else if m.phase == "lost" { start(m.seed + 1, if m.difficulty <= 1 { 1 } else { m.difficulty - 1 }) }
+        else { refuse(m, "Finish this course first - next opens once the chain has run; a full tape is reset, not skipped.") }
     } else if m.phase != "in_progress" {
         refuse(m, "This course is over - retry restores your setup, next deals a new course, reset replays fresh.")
     } else if capped {
-        refuse(m, "Tape full (${max_path.to_str()} inputs) - next deals a new course, reset replays this one.")
+        refuse(m, "Tape full (${max_path.to_str()} inputs) - reset replays this course (spent tips kept); next does not skip it.")
     } else if RocCap.is_beat(key) {
         if m.running { tick({ ..m, msg: "", path: "${m.path}." }) }
         else { refuse(m, "The chain is not running - lay pieces, then tip (x) to start it.") }
@@ -393,7 +408,7 @@ update = |m, _pid, raw_key| {
     else if key == "4" { set_piece(m, fork, key) }
     else if key == "5" { set_piece(m, ball, key) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { steer(m, key) }
-    else { refuse(m, "Unknown command \"${raw_key}\" - move w/a/s/d, lay 1-5 or f, clear c/z, tip x, level v.") }
+    else { refuse(m, "ERROR: unknown command \"${raw_key}\" - move w/a/s/d, lay 1-5 or f, clear c/z, tip x, level v. Nothing changed.") }
 }
 
 wants : Model -> Str
@@ -414,14 +429,16 @@ points = |m|
         50 * m.difficulty * List.count_if(m.field, |f| f == downed)
     }
 
-## Grade for a finished course: S is a first-tip win using at most half the
-## box, A at most three quarters, B any other win; a loss grades C if it
+## Grade for a finished course: S is a first-tip win using at most three
+## quarters of the box (the old half-box bar sat below known winning
+## builds, so S was effectively unreachable), A is any other first-tip win
+## or an efficient repeat win, B any other win; a loss grades C if it
 ## downed a flag, D if it downed none. Unfinished courses grade "-".
 grade : Model -> Str
 grade = |m|
     if m.phase == "won" {
-        if m.tries <= 1 and m.used * 2 <= budget(m.difficulty) { "S" }
-        else if m.used * 4 <= budget(m.difficulty) * 3 { "A" }
+        if m.tries <= 1 and m.used * 4 <= budget(m.difficulty) * 3 { "S" }
+        else if m.tries <= 1 or m.used * 4 <= budget(m.difficulty) * 3 { "A" }
         else { "B" }
     } else if m.phase == "lost" {
         if List.count_if(m.field, |f| f == downed) > 0 { "C" } else { "D" }
@@ -461,8 +478,10 @@ board = |m| {
 notice : Model -> Str
 notice = |m| {
     left = List.count_if(m.field, |f| f == flag)
-    if m.phase == "won" { "*** YOU WIN! Every flag is down! Grade ${grade(m)} - Score ${points(m).to_str()} pts. Next deals a harder course. ***" }
-    else if m.phase == "lost" { "*** CHAIN DIED - ${left.to_str()} flag(s) still standing. Grade ${grade(m)} - Score ${points(m).to_str()} pts. Retry restores your setup (-100 pts per extra tip). ***" }
+    won_next = if m.difficulty >= 3 { "another Hard" } else { "a harder" }
+    lost_next = if m.difficulty <= 1 { "another Easy" } else { "an easier" }
+    if m.phase == "won" { "*** YOU WIN! Every flag is down! Grade ${grade(m)} - Score ${points(m).to_str()} pts. Next deals ${won_next} course. ***" }
+    else if m.phase == "lost" { "*** CHAIN DIED - ${left.to_str()} flag(s) still standing. Grade ${grade(m)} - Score ${points(m).to_str()} pts. Retry restores your setup (-100 pts per extra tip); next deals ${lost_next} course. ***" }
     else if m.running { "The chain is running - ${left.to_str()} flag(s) still standing." }
     else if placed(m) >= budget(m.difficulty) { "Box empty: clear (c) or clear-all (z) to reuse pieces." }
     else if m.tries > 0 { "Setup restored after ${m.tries.to_str()} tip(s) - adjust it, then tip (x) again. Each extra tip costs 100 pts on a win." }
@@ -472,16 +491,35 @@ notice = |m| {
 
 ## Declared verbatim for the default-controls deck: every bracketed token is
 ## a command exactly as typed, and the row only offers moves that are live
-## in this state (no dead next mid-course, no level once building starts).
+## in this state - no placement on the starter/a rock/a flag/a full box, no
+## move into an edge, no piece key for the piece already there, no clear
+## off a piece, no level once building starts, no reset of a fresh course.
+only : Bool, Str -> List(Str)
+only = |live, token| if live { [token] } else { [] }
+
 buttons : Model -> Str
-buttons = |m|
-    if m.phase == "won" { "Buttons: [next] [retry] [reset]" }
-    else if m.phase == "lost" { "Buttons: [retry] [next] [reset]" }
-    else if m.running { "Buttons: [tick] [retry] [reset]" }
-    else if Str.count_utf8_bytes(m.path) >= max_path { "Buttons: [next] [reset]" }
-    else if m.path == "" { "Buttons: [up] [down] [left] [right] [1] [2] [3] [4] [5] [f] [x] [v] [reset]" }
-    else if placed(m) > 0 { "Buttons: [up] [down] [left] [right] [1] [2] [3] [4] [5] [f] [c] [z] [x] [reset]" }
-    else { "Buttons: [up] [down] [left] [right] [1] [2] [3] [4] [5] [f] [x] [reset]" }
+buttons = |m| {
+    w = width(m.difficulty)
+    x = m.cursor % w
+    y = m.cursor / w
+    f = field_at(m, m.cursor)
+    capped = Str.count_utf8_bytes(m.path) >= max_path
+    tokens =
+        if m.phase == "won" { ["[next]", "[retry]", "[reset]"] }
+        else if m.phase == "lost" { ["[retry]", "[next]", "[reset]"] }
+        else if m.running { List.concat(List.concat(only(!capped, "[tick]"), ["[retry]"]), ["[reset]"]) }
+        else if capped { ["[reset]"] }
+        else {
+            moves = List.concat(List.concat(only(y > 0, "[up]"), only(y + 1 < height(m.difficulty), "[down]")), List.concat(only(x > 0, "[left]"), only(x + 1 < w, "[right]")))
+            lay = if blocked(m) == "" {
+                List.concat(List.concat(List.concat(only(f != domino, "[1]"), only(f != slash, "[2]")), List.concat(only(f != backslash, "[3]"), only(f != fork, "[4]"))), List.concat(only(f != ball, "[5]"), ["[f]"]))
+            } else { [] }
+            tidy = List.concat(only(m.cursor != m.starter and standing(f), "[c]"), only(placed(m) > 0, "[z]"))
+            tail = List.concat(["[x]"], List.concat(only(m.path == "", "[v]"), only(m.path != "", "[reset]")))
+            List.concat(List.concat(moves, lay), List.concat(tidy, tail))
+        }
+    "Buttons: ${Str.join_with(tokens, " ")}"
+}
 
 view : Model -> Str
 view = |m| {
@@ -496,8 +534,12 @@ view = |m| {
         else if m.running { "Watch the chain (tick advances it in the terminal)" }
         else if m.path == "" { "WASD/arrows move  1-5 lay D / \\ Y o  F cycle  C clear  Z clear-all  X tip  V level" }
         else { "WASD/arrows move  1-5 lay D / \\ Y o  F cycle  C clear  Z clear-all  X tip" }
-    told = if m.msg == "" { notice(m) } else { "${notice(m)}\nNotice: ${m.msg}" }
-    "DOMINO TOPPLE  ${level(m)}  course ${(m.seed + 1).to_str()}/${seed_count.to_str()}  tick ${m.clock.to_str()}  Score ${points(m).to_str()} pts\n${goal}\n${danger}\n${status}\n${board(m)}\n${told}\n${hint}\n${buttons(m)}"
+    told = if m.msg == "" { notice(m) } else if Str.starts_with(m.msg, "ERROR") { "${notice(m)}\n${m.msg}" } else { "${notice(m)}\nNotice: ${m.msg}" }
+    base = if m.difficulty == 1 { 600 } else if m.difficulty == 2 { 1000 } else { 1500 }
+    score_line = "SCORE: ${points(m).to_str()} pts (win pays ${base.to_str()} + ${(10 * m.difficulty).to_str()}/unused piece - 100/extra tip; each flag down pays ${(50 * m.difficulty).to_str()} on a loss)"
+    s_cap = budget(m.difficulty) * 3 / 4
+    grade_line = "GRADE: ${grade(m)} (S = first-tip win with at most ${s_cap.to_str()} pieces; A = first-tip or at most ${s_cap.to_str()}-piece win; B = other win; C/D = loss with/without a flag)"
+    "DOMINO TOPPLE  ${level(m)}  course ${(m.seed + 1).to_str()}/${seed_count.to_str()}  tick ${m.clock.to_str()}  Score ${points(m).to_str()} pts\n${goal}\n${danger}\n${score_line}\n${grade_line}\n${status}\n${board(m)}\n${told}\n${hint}\n${buttons(m)}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -605,12 +647,12 @@ expect {
 expect update(start(0, 3), 1, "reset") == start(0, 3) and update(start(0, 3), 1, "retry").msg != ""
 expect {
     lost = play(init(0), "x..")
-    update(lost, 1, "next") == start(1, 2) and update(lost, 1, "n") == start(1, 2) and update(lost, 1, "[retry]").path == "r" and update(lost, 1, "retry").phase == "in_progress"
+    update(lost, 1, "next") == start(1, 1) and update(lost, 1, "n") == start(1, 1) and update(lost, 1, "[retry]").path == "r" and update(lost, 1, "retry").phase == "in_progress"
 }
 ## A win escalates: next after winning Normal deals Hard; Hard stays Hard.
 expect update(play(init(0), route_zero), 1, "next") == start(1, 3)
 ## View carries score, button row and end banners with the way onward.
-expect Str.contains(view(init(0)), "Score 0 pts") and Str.contains(view(init(0)), "Buttons: [up]") and Str.contains(view(init(0)), "[v] [reset]") and !Str.contains(view(play(init(0), "s")), "[v]")
+expect Str.contains(view(init(0)), "Score 0 pts") and Str.contains(view(init(0)), "Buttons: [up] [down] [left] [right] [x] [v]") and !Str.contains(view(play(init(0), "s")), "[v]")
 expect Str.contains(view(play(init(0), route_zero)), "YOU WIN!") and Str.contains(view(play(init(0), route_zero)), "Buttons: [next] [retry] [reset]")
 expect Str.contains(view(play(init(0), "x..")), "3 flag(s) still standing") and Str.contains(view(play(init(0), "x..")), "Buttons: [retry] [next] [reset]")
 
@@ -625,18 +667,18 @@ expect update(init(0), 1, "c").msg != "" and update(init(0), 1, "z").msg != "" a
 expect update(play(init(0), "s"), 1, "v").msg != "" and update(play(init(0), "s1"), 1, "1").msg != ""
 expect update(play(init(0), repeat("w", 20)), 1, "w").msg != ""
 expect update(play(init(0), "x"), 1, "s").msg != "" and update(play(init(0), "x"), 1, "s").path == "x"
-expect Str.contains(update(init(0), 1, "bogus").msg, "Unknown command") and update(init(0), 1, "bogus").path == ""
-expect Str.contains(view(update(init(0), 1, "bogus")), "Notice: Unknown command")
+expect Str.contains(update(init(0), 1, "bogus").msg, "ERROR: unknown command") and update(init(0), 1, "bogus").path == ""
+expect Str.contains(view(update(init(0), 1, "bogus")), "ERROR: unknown command")
 expect Str.contains(view(init(0)), "GOAL:") and Str.contains(view(init(0)), "DANGER:")
 expect {
     capped = play(init(0), repeat("sw", 450))
-    Str.count_utf8_bytes(capped.path) == 900 and update(capped, 1, "f").msg != "" and update(capped, 1, "next") == start(1, 2)
+    Str.count_utf8_bytes(capped.path) == 900 and update(capped, 1, "f").msg != "" and update(capped, 1, "next").msg != "" and update(capped, 1, "next").path == capped.path and Str.contains(view(capped), "Buttons: [reset]")
 }
 
 ## Bracketed button tokens and mixed case canonicalise before the tape.
 expect update(init(0), 1, "[down]") == update(init(0), 1, "s") and update(init(0), 1, "Down") == update(init(0), 1, "s")
 expect field_at(update(play(init(0), "s"), 1, "[4]"), 136) == fork
-expect update(play(init(0), "x.."), 1, "NEXT") == start(1, 2) and update(play(init(0), "sf"), 1, "[reset]") == init(0)
+expect update(play(init(0), "x.."), 1, "NEXT") == start(1, 1) and update(play(init(0), "sf"), 1, "[reset]") == init(0)
 expect Str.contains(view(play(init(0), "x")), "Buttons: [tick] [retry] [reset]")
 
 ## Retry restores the pre-tip setup (not a wiped board), costs score on the
@@ -657,9 +699,9 @@ expect restore("${snapshot(play(init(0), "x.."))}r") == init(0)
 ## Scoring and grade scale with level; records carry both additively.
 expect {
     won = play(init(0), route_zero)
-    grade(won) == "A" and points({ ..won, difficulty: 1 }) == 630 and points({ ..won, difficulty: 3 }) == 2010
+    grade(won) == "S" and points({ ..won, difficulty: 1 }) == 630 and points({ ..won, difficulty: 3 }) == 2010
 }
-expect grade(play(init(0), "x..")) == "D" and Str.contains(records(play(init(0), route_zero)), "\"grade\":\"A\"")
+expect grade(play(init(0), "x..")) == "D" and Str.contains(records(play(init(0), route_zero)), "\"grade\":\"S\"")
 expect Str.contains(records(play(init(0), "sf")), "\"pieces\":1")
 
 ## Button-only path: the route_zero win pressed as verbatim Buttons: tokens
@@ -677,3 +719,58 @@ expect {
     out.phase == "won" and points(out) == 1220 and out.path == play(init(0), route_zero).path
 }
 expect press(init(0), [["x"], many_keys("tick", 2)]).phase == "lost"
+
+## Arcade-quarter second pass: reset cannot shed a spent tip. A lost (or
+## won, or running) course reset fresh keeps tries on the legacy r tape, so
+## rebuilding the identical winning setup scores as a second tip, grades
+## below S, locks level, and round-trips through the unchanged snapshot.
+expect {
+    lost = play(init(0), "x..")
+    back = update(lost, 1, "reset")
+    again = play(back, route_zero)
+    back.tries == 1 and back.path == "r" and placed(back) == 0 and restore(snapshot(back)) == back
+        and update(back, 1, "v").msg != "" and again.phase == "won" and again.tries == 2
+        and points(again) == 1120 and grade(again) == "A" and restore(snapshot(again)) == again
+}
+expect {
+    running = play(init(0), "sfx")
+    back = update(running, 1, "reset")
+    back.tries == 1 and back.path == "r" and !back.running and restore(snapshot(back)) == back
+}
+## Loss eases, win escalates, both clamped; next never skips a live course.
+expect update(play(start(0, 3), "x.."), 1, "next") == start(1, 2)
+expect update(play(start(0, 1), "x.."), 1, "next") == start(1, 1)
+expect update({ ..play(init(0), route_zero), difficulty: 3 }, 1, "next") == start(1, 3)
+expect update(play(init(0), "sf"), 1, "next").msg != "" and update(play(init(0), "sf"), 1, "next").path == "sf"
+## Junk (incl. hint/quit/empty/double-key) is ERROR and zero-change but msg,
+## in every phase; it never enters the tape or snapshot.
+expect {
+    base = play(init(0), "sf")
+    List.all(["bogus", "hint", "quit", "", "xx", " x", "[hint]"], |junk| {
+        out = update(base, 1, junk)
+        Str.starts_with(out.msg, "ERROR") and { ..out, msg: "" } == base and snapshot(out) == snapshot(base)
+    })
+}
+expect {
+    lost = play(init(0), "x..")
+    out = update(lost, 1, "hint")
+    Str.starts_with(out.msg, "ERROR") and { ..out, msg: "" } == lost
+}
+## Buttons are live-only: starter/rock/flag squares offer no placement,
+## edges offer no move that way, the piece already laid is not re-offered,
+## and clear only appears on a placed piece.
+expect !Str.contains(view(init(0)), "[1]") and !Str.contains(view(init(0)), "[f]") and !Str.contains(view(init(0)), "[reset]")
+expect Str.contains(view(play(init(0), "s")), "[1] [2] [3] [4] [5] [f] [x] [reset]") and !Str.contains(view(play(init(0), "s")), "[c]")
+expect Str.contains(view(play(init(0), "s1")), "[2] [3] [4] [5] [f] [c] [z]") and !Str.contains(view(play(init(0), "s1")), "[1]")
+expect !Str.contains(view(play(init(0), repeat("w", 20))), "[up]")
+expect !Str.contains(view({ ..init(0), cursor: 24 }), "[1]") and !Str.contains(view({ ..init(0), cursor: 80 }), "[f]")
+## SCORE/GRADE lines are always present; S is reachable by the known win,
+## A by its repeat, B by an inefficient repeat, C/D by losses.
+expect Str.contains(view(init(0)), "SCORE: 0 pts") and Str.contains(view(init(0)), "GRADE: -")
+expect Str.contains(view(play(init(0), route_zero)), "GRADE: S") and Str.contains(view(play(init(0), "x..")), "GRADE: D")
+expect grade({ ..play(init(0), route_zero), tries: 2, used: 24 }) == "B"
+expect grade({ ..play(init(0), "x.."), field: List.set(play(init(0), "x..").field, 2, downed) ?? [] }) == "C"
+## Snapshot forgery gains nothing: forged r markers only add penalty, and
+## forged level/next/reset words do not replay to themselves.
+expect restore("DT1102r").tries == 1 and restore("DT1102rr").tries == 2
+expect restore("DT1102v") == init(0) and restore("DT1102next") == init(0) and restore("DT1102reset") == init(0)

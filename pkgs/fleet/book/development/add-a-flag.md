@@ -90,3 +90,7 @@ cargo test --workspace
 ```
 
 Remember its one blind spot: it does not cross-check `TOP_USAGE`. Check that line yourself.
+
+## See also
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical cross-surface inventory of scheduled fleet jobs, timers, and CI workflows when a new flag is wired into recurring automation.

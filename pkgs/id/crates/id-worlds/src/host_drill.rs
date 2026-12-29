@@ -727,7 +727,7 @@ pub async fn delete_world(
     let sets = list_sets(&snapshot_root, world)?;
     let snapshot_sets_removed = sets.len();
     remove_sets(&sets)?;
-    let _ = std::fs::remove_dir(world_snapshot_dir(&snapshot_root, world));
+    let _ = std::fs::remove_dir(world_snapshot_dir(&snapshot_root, world)?);
     // §3.1: the live state, then the host file's record of it.
     let live_dir = root.join(world);
     let live_state_removed = live_dir.is_dir();

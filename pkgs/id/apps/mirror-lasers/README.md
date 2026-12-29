@@ -41,19 +41,44 @@ From the repository root, through Fleet:
 nix develop ./pkgs/id --command roc test pkgs/id/apps/mirror-lasers/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/web/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/mirror-lasers/test-web.mjs
 nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/stdio/build.sh
 ```
 
-All rules and records live in `game/Game.roc`; the world, web, and stdio files
-are thin adapters over the same deterministic program.
+Build outputs and verification:
 
-## Platforms & Capabilities
+- `program/build.sh` builds `program/mirror-lasers.wasm` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`).
+- `web/build.sh` builds `web/mirror-lasers-web.wasm` with the same WASM pipeline and checks `wasm_size_budget mirror-lasers mirror-lasers-web.wasm`.
+- `test-web.mjs` instantiates `web/mirror-lasers-web.wasm` via `../../examples/roc-web-wasm/web/runtime.mjs` and verifies the seed-0 route, deterministic replay, checkpoint resume, tampered-snapshot rejection, and completion records/view (zero ANSI ESC bytes).
+- `stdio/build.sh` builds `stdio/mirror-lasers-stdio` (`--target=x64musl`).
+- All three build scripts reject extra arguments (`exit 2`), and `test-web.mjs` throws on unexpected CLI arguments.
 
-Declared in `app.toml` and `game/Game.roc`:
+All rules and records live in `game/Game.roc`; `program/main.roc` and
+`web/main.roc` export `Game.program`, while `stdio/main.roc` exports
+`Game.stdio_program` as thin adapters over the same deterministic program.
+
+## Host ABI & Platform Contracts
+
+Declared in [`app.toml`](app.toml) and verified against `game/Game.roc` and the platform adapters:
 
 - **Identity & genres:** `id = "mirror-lasers"`, `name = "Mirror Lasers"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
 - **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/mirror-lasers"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & input:** `default_surface = "text"`, `line_mode = true`
-- **Web WASM bundle:** `web/mirror-lasers-web.wasm`
-- **Capabilities & tests:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 22 inline `expect` checks in `game/Game.roc`)
+- **Surface & input:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/mirror-lasers-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc:545`; 22 inline `expect` checks)
+- **Adapter bindings:** `program/main.roc` and `web/main.roc` export `Game.program`; `stdio/main.roc` exports `Game.stdio_program`
+
+## Scheduled CI coverage
+
+Daily scheduled and manual verification runs in the
+[`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) workflow
+(`17 7 * * *` UTC and `workflow_dispatch`, `board-games` job,
+`timeout-minutes: 60`), which executes:
+
+- `nix develop ./pkgs/id --command roc test` on [`program/main.roc`](program/main.roc)
+- `nix develop ./pkgs/id --command bash` on [`program/build.sh`](program/build.sh)
+- `nix develop ./pkgs/id --command bash` on [`web/build.sh`](web/build.sh)
+- `nix develop ./pkgs/id --command bash` on [`stdio/build.sh`](stdio/build.sh)
+
+See [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+for the repository-wide schedule inventory.

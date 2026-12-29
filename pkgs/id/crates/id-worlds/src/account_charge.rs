@@ -46,7 +46,7 @@ pub enum ChargeMode {
 /// One world's entry in the account registry: an explicit account
 /// override, a charging-mode opt-in, or both.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct WorldChargeConfig {
     /// The account this world's burns are charged to, overriding
     /// every other resolution step. `None` = no explicit override.
@@ -60,7 +60,7 @@ pub struct WorldChargeConfig {
 /// (option (b) of the ownership decision). World ids are the same
 /// charge keys the composition layer installs on each guest.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct WorldAccountRegistry {
     /// Per-world charge configuration, by world id.
     pub worlds: BTreeMap<String, WorldChargeConfig>,
@@ -838,5 +838,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn account_charge_configs_reject_unknown_fields() {
+        let cfg = WorldChargeConfig::default();
+        let mut cfg_val = serde_json::to_value(&cfg).expect("serialize WorldChargeConfig");
+        assert_eq!(
+            serde_json::from_value::<WorldChargeConfig>(cfg_val.clone())
+                .expect("roundtrip WorldChargeConfig"),
+            cfg
+        );
+        cfg_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<WorldChargeConfig>(cfg_val)
+            .expect_err("WorldChargeConfig must reject unknown fields");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
+
+        let reg = WorldAccountRegistry::default();
+        let mut reg_val = serde_json::to_value(&reg).expect("serialize WorldAccountRegistry");
+        assert_eq!(
+            serde_json::from_value::<WorldAccountRegistry>(reg_val.clone())
+                .expect("roundtrip WorldAccountRegistry"),
+            reg
+        );
+        reg_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<WorldAccountRegistry>(reg_val)
+            .expect_err("WorldAccountRegistry must reject unknown fields");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 }

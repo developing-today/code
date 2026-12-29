@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use id_worlds::world_replication_net::{
-    REPLICATION_ALPN, REPLICA_FRAME_TIMEOUT, ReplicationRequest,
+    REPLICA_FRAME_TIMEOUT, REPLICATION_ALPN, ReplicationRequest,
 };
 use id_worlds::world_store::{
     MAX_JOURNAL_BYTES, ModuleDir, WORLD_TOMBSTONE_FILE, WorldTombstoneRecord, read_world_tombstone,

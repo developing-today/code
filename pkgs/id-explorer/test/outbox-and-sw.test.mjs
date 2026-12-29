@@ -10,7 +10,7 @@ function loadServiceWorker({ online = true, precached = new Map() } = {}) {
     if (!stores.has(name)) stores.set(name, new Map());
     return stores.get(name);
   };
-  const shell = ensureStore("id-launchpad-shell-v10");
+  const shell = ensureStore("id-launchpad-shell-v11");
   for (const [k, v] of precached) shell.set(k, v);
 
   const caches = {
@@ -196,7 +196,7 @@ test("store/sw.js install precaches core Store shell, community static imports, 
   for (const url of communityRefs) {
     assert.ok(fetchCalls.includes(url), `Expected referenced community import to be precached: ${url}`);
   }
-  assert.equal(stores.has("id-launchpad-shell-v10"), true);
+  assert.equal(stores.has("id-launchpad-shell-v11"), true);
 });
 
 test("store/sw.js activate deletes only older owned caches", async () => {
@@ -211,6 +211,7 @@ test("store/sw.js activate deletes only older owned caches", async () => {
   stores.set("id-launchpad-shell-v8", new Map());
   stores.set("id-launchpad-shell-v9", new Map());
   stores.set("id-launchpad-shell-v10", new Map());
+  stores.set("id-launchpad-shell-v11", new Map());
   stores.set("id-launchpad-assets-v1", new Map());
   stores.set("id-launchpad-assets-v2", new Map());
   stores.set("id-launchpad-assets-v3", new Map());
@@ -233,7 +234,8 @@ test("store/sw.js activate deletes only older owned caches", async () => {
   assert.equal(stores.has("id-launchpad-shell-v7"), false);
   assert.equal(stores.has("id-launchpad-shell-v8"), false);
   assert.equal(stores.has("id-launchpad-shell-v9"), false);
-  assert.equal(stores.has("id-launchpad-shell-v10"), true);
+  assert.equal(stores.has("id-launchpad-shell-v10"), false);
+  assert.equal(stores.has("id-launchpad-shell-v11"), true);
   assert.equal(stores.has("id-launchpad-assets-v1"), false);
   assert.equal(stores.has("id-launchpad-assets-v2"), false);
   assert.equal(stores.has("id-launchpad-assets-v3"), false);
@@ -268,7 +270,7 @@ test("oracle (#27706, #27740): store/sw.js offline navigation ignores decoy entr
   }
 
   // Real shell cache fallback still works when present.
-  stores.get("id-launchpad-shell-v10").set("https://launchpad.test/try/store/", new Response("real-shell", { status: 200 }));
+  stores.get("id-launchpad-shell-v11").set("https://launchpad.test/try/store/", new Response("real-shell", { status: 200 }));
   let okResp;
   listeners.get("fetch")({
     request: { method: "GET", url: "https://launchpad.test/try/store/decoy", mode: "navigate", headers: new Headers() },
@@ -278,7 +280,7 @@ test("oracle (#27706, #27740): store/sw.js offline navigation ignores decoy entr
   assert.equal(await (await okResp).text(), "real-shell");
 
   // Offline static UI asset falls back to precached SHELL_CACHE entry when ASSET_CACHE is empty.
-  stores.get("id-launchpad-shell-v10").set("https://launchpad.test/try/store/store.mjs", new Response("precached-store-mjs", { status: 200 }));
+  stores.get("id-launchpad-shell-v11").set("https://launchpad.test/try/store/store.mjs", new Response("precached-store-mjs", { status: 200 }));
   let assetResp;
   listeners.get("fetch")({
     request: { method: "GET", url: "https://launchpad.test/try/store/store.mjs", mode: "cors", headers: new Headers() },
@@ -288,11 +290,11 @@ test("oracle (#27706, #27740): store/sw.js offline navigation ignores decoy entr
   assert.equal(await (await assetResp).text(), "precached-store-mjs");
 });
 
-test("regression: store/sw.js deletes stale v4 on activate and preserves newer v5 runtime UI modules over v10 shell offline", async () => {
+test("regression: store/sw.js deletes stale v4 on activate and preserves newer v5 runtime UI modules over v11 shell offline", async () => {
   const storeUrl = "https://launchpad.test/try/store/store.mjs";
   const peopleUrl = "https://launchpad.test/try/community/people.mjs";
 
-  // (a) Upgrade from stale ASSET_CACHE v4 to fresh SHELL_CACHE v10: activate deletes v4, so v10 wins offline.
+  // (a) Upgrade from stale ASSET_CACHE v4 to fresh SHELL_CACHE v11: activate deletes v4, so v11 wins offline.
   {
     const { listeners, stores } = loadServiceWorker({ online: false });
     stores.set(
@@ -302,8 +304,8 @@ test("regression: store/sw.js deletes stale v4 on activate and preserves newer v
         [peopleUrl, new Response("stale-asset-v4-people-mjs", { status: 200 })],
       ]),
     );
-    stores.get("id-launchpad-shell-v10").set(storeUrl, new Response("fresh-shell-v10-store-mjs", { status: 200 }));
-    stores.get("id-launchpad-shell-v10").set(peopleUrl, new Response("fresh-shell-v10-people-mjs", { status: 200 }));
+    stores.get("id-launchpad-shell-v11").set(storeUrl, new Response("fresh-shell-v11-store-mjs", { status: 200 }));
+    stores.get("id-launchpad-shell-v11").set(peopleUrl, new Response("fresh-shell-v11-people-mjs", { status: 200 }));
 
     let activateWait;
     listeners.get("activate")({ waitUntil: (p) => { activateWait = p; } });
@@ -311,8 +313,8 @@ test("regression: store/sw.js deletes stale v4 on activate and preserves newer v
 
     assert.equal(stores.has("id-launchpad-assets-v4"), false, "Expected activate to delete stale id-launchpad-assets-v4");
     for (const [url, expected] of [
-      [storeUrl, "fresh-shell-v10-store-mjs"],
-      [peopleUrl, "fresh-shell-v10-people-mjs"],
+      [storeUrl, "fresh-shell-v11-store-mjs"],
+      [peopleUrl, "fresh-shell-v11-people-mjs"],
     ]) {
       let resp;
       listeners.get("fetch")({
@@ -320,11 +322,11 @@ test("regression: store/sw.js deletes stale v4 on activate and preserves newer v
         respondWith: (p) => { resp = p; },
         waitUntil: () => {},
       });
-      assert.equal(await (await resp).text(), expected, `Expected fresh SHELL_CACHE v10 after v4 deletion for ${url}`);
+      assert.equal(await (await resp).text(), expected, `Expected fresh SHELL_CACHE v11 after v4 deletion for ${url}`);
     }
   }
 
-  // (b) Newer runtime update cached in ASSET_CACHE v5 beats older install-time SHELL_CACHE v10 offline (no silent downgrade).
+  // (b) Newer runtime update cached in ASSET_CACHE v5 beats older install-time SHELL_CACHE v11 offline (no silent downgrade).
   {
     const { listeners, stores } = loadServiceWorker({ online: false });
     stores.set(
@@ -334,8 +336,8 @@ test("regression: store/sw.js deletes stale v4 on activate and preserves newer v
         [peopleUrl, new Response("newer-runtime-v5-people-mjs", { status: 200 })],
       ]),
     );
-    stores.get("id-launchpad-shell-v10").set(storeUrl, new Response("older-shell-v10-store-mjs", { status: 200 }));
-    stores.get("id-launchpad-shell-v10").set(peopleUrl, new Response("older-shell-v10-people-mjs", { status: 200 }));
+    stores.get("id-launchpad-shell-v11").set(storeUrl, new Response("older-shell-v11-store-mjs", { status: 200 }));
+    stores.get("id-launchpad-shell-v11").set(peopleUrl, new Response("older-shell-v11-people-mjs", { status: 200 }));
 
     for (const [url, expected] of [
       [storeUrl, "newer-runtime-v5-store-mjs"],

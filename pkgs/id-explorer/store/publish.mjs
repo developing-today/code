@@ -1,4 +1,11 @@
 import { inspectPackageFile } from "./wasm-preview.mjs";
+import { ALLOWED_SPDX_TOKENS, checkSpdxPolicy, defaultRegistry } from "../platforms/system-registry.mjs";
+
+export const CARTRIDGE_LICENSE_STATES = Object.freeze(["declared", "detected", "disagreement", "unknown"]);
+const HEX_40_RE = /^[0-9a-f]{40}$/;
+const HEX_64_RE = /^[0-9a-f]{64}$/;
+const GITHUB_COMMIT_PIN_RE = /^\/[^/]+\/[^/]+\/(?:tree|blob|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
+const RAW_GITHUB_COMMIT_PIN_RE = /^\/[^/]+\/[^/]+\/([0-9a-f]{40})\/.+$/;
 
 // All markup here is static. Catalog and user strings only enter text nodes or
 // input values, including when filling in a new version of a group publication.
@@ -24,8 +31,8 @@ const pageTemplate = `
   <button type="button">Remove page</button>
 `;
 
-// Browser-safe mirror of GENRE_CATALOG in ../src/store.mjs (build-starter.sh
-// copies store/ standalone without src/). Keep sorted and excluding "default".
+// Single canonical source of truth for GENRE_CATALOG (shared with ../src/store.mjs
+// and ./store.mjs without duplicating the list). Keep sorted and excluding "default".
 export const GENRE_CATALOG = Object.freeze([
   "action", "action-roguelike", "adventure", "arcade", "automation",
   "bbs-door", "beat-em-up", "board", "bot-wars", "bullet-heaven",
@@ -38,7 +45,7 @@ export const GENRE_CATALOG = Object.freeze([
   "survivors-like", "tabletop", "tactics", "utility",
 ]);
 const GENRE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const RESERVED_PROTO = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+const RESERVED_PROTO = new Set(["__proto__", "constructor", "prototype", "tostring", "valueof", "hasownproperty"]);
 
 function isValidGenreSlug(value) {
   return typeof value === "string" && value.length >= 1 && value.length <= 32 &&
@@ -63,7 +70,7 @@ const formTemplate = `
   <div class="pub-grid">
     <label>Publish as *<select name="namespace" required></select></label>
     <label>Listing type *<select name="kind">
-      <option value="app">App</option><option value="platform">Platform</option>
+      <option value="app">App</option><option value="platform">Platform</option><option value="cartridge">Cartridge (VM / Retro ROM)</option>
     </select></label>
   </div>
   <p class="pub-role"></p>
@@ -85,6 +92,57 @@ const formTemplate = `
     <small class="pub-preview" role="status"></small>
   </label>
   ${text("launch", "Hosted app URL", 1024, 'type="url" placeholder="https://example.org/app"', "Optional external link for launching in a browser.")}
+  <fieldset class="pub-cartridge" hidden>
+    <legend>Cartridge metadata</legend>
+    <div class="pub-grid">
+      <label>System *<select name="systemId" disabled>
+        <option value="">Choose a system…</option>
+      </select></label>
+      ${text("profileId", "Profile ID", 64, 'disabled placeholder="Auto-filled from system"')}
+    </div>
+    <div class="pub-grid">
+      <label>SPDX license *<input name="spdx" maxlength="128" list="pub-spdx-list" disabled placeholder="MIT, CC0-1.0, Apache-2.0"></label>
+      <datalist id="pub-spdx-list"></datalist>
+      <label>License state *<select name="licenseState" disabled>
+        <option value="declared">Declared</option>
+        <option value="detected">Detected</option>
+        <option value="disagreement">Disagreement</option>
+        <option value="unknown">Unknown</option>
+      </select></label>
+    </div>
+    ${text("upstreamUrl", "Upstream source URL", 1024, 'type="url" disabled placeholder="https://github.com/org/repo/tree/<40-char-sha>"', "Optional. GitHub URLs must use a 40-char commit SHA, not a branch or tag.")}
+    ${text("upstreamRevision", "Upstream commit SHA", 40, 'disabled placeholder="40-character lowercase hex SHA"')}
+    ${text("vendorUrl", "Vendor mirror URL", 1024, 'type="url" disabled placeholder="https://github.com/developing-today-vendored/repo/tree/<40-char-sha>"', "Optional commit-SHA pinned mirror URL.")}
+    ${text("vendorRevision", "Vendor commit SHA", 40, 'disabled placeholder="Optional 40-character lowercase hex SHA"')}
+    ${text("cartridgeSha256", "Cartridge SHA-256 *", 64, 'disabled placeholder="Auto-filled when you choose a cartridge file"')}
+  </fieldset>
+  <details class="pub-provenance">
+    <summary>Compile from source, license files &amp; repository provenance</summary>
+    <div class="pub-stack">
+      <label>Source files (compile in live runtime)
+        <input type="file" name="sourceFiles" multiple>
+        <small>Upload cartridge source (.8o, .tal, .p8, .nx, .lua, .py, .asm, etc.) or Roc source (.roc).</small>
+      </label>
+      <div class="pub-grid">
+        ${text("sourceEntry", "Source entry path", 256, 'placeholder="main.8o or apps/my-app/web/main.roc"')}
+        <button type="button" class="pub-compile-btn">Compile from source</button>
+      </div>
+      <small class="pub-compile-status" role="status"></small>
+      <label>Exact license file(s) (hashed &amp; linked in provenance graph)
+        <input type="file" name="licenseFiles" class="pub-license-files" multiple>
+        <small>Upload exact LICENSE / NOTICE files (e.g., LICENSE-MIT, LICENSE-APACHE-2.0). Identical files deduplicate to one graph object.</small>
+      </label>
+      ${text("provenanceSpdx", "SPDX license identifier(s)", 128, 'list="pub-spdx-list" placeholder="MIT OR Apache-2.0"', "Links uploaded license files and this release to canonical SPDX graph nodes.")}
+      <div class="pub-grid">
+        ${text("repoFullName", "Repository (org/repo)", 128, 'placeholder="developing-today/code"')}
+        ${text("commitSha", "Git commit SHA", 40, 'placeholder="40-character lowercase hex SHA"')}
+      </div>
+      <div class="pub-grid">
+        ${text("repoUrl", "GitHub repository URL", 1024, 'type="url" placeholder="https://github.com/org/repo"')}
+        ${text("dtRepoUrl", "DT / Cloudflare repo URL (optional)", 1024, 'type="url" placeholder="https://git.security.cab/org/repo.git"')}
+      </div>
+    </div>
+  </details>
   <fieldset>
     <legend>Compatibility</legend>
     ${text("platforms", "Supported platforms *", 700, 'required placeholder="Web, Terminal, Native, Android"')}
@@ -131,8 +189,101 @@ const formTemplate = `
 `;
 
 function invalid(field, message) {
-  field.closest("details")?.setAttribute("open", "");
+  field?.closest?.("details")?.setAttribute("open", "");
   throw Object.assign(new Error(message), { field });
+}
+
+function extractGitHubCommitSha(href) {
+  if (!href) return "";
+  const parsed = new URL(href);
+  if (parsed.hostname === "github.com" || parsed.hostname === "www.github.com") {
+    const match = GITHUB_COMMIT_PIN_RE.exec(parsed.pathname);
+    return match ? match[1] : "";
+  }
+  if (parsed.hostname === "raw.githubusercontent.com") {
+    const match = RAW_GITHUB_COMMIT_PIN_RE.exec(parsed.pathname);
+    return match ? match[1] : "";
+  }
+  return "";
+}
+
+const VENDORED_GITHUB_COMMIT_PIN_RE =
+  /^https:\/\/github\.com\/developing-today-vendored\/[^/]+\/(?:tree|blob|commit)\/[0-9a-f]{40}(?:\/.*)?$/;
+
+function hasUnsafeUrlPathSegments(rawUrl, pathname) {
+  const pathsToCheck = [pathname];
+  if (typeof rawUrl === "string") {
+    const schemeIdx = rawUrl.indexOf("://");
+    if (schemeIdx >= 0) {
+      const rest = rawUrl.slice(schemeIdx + 3);
+      const pathStart = rest.search(/[/?#\\]/);
+      if (pathStart >= 0 && rest[pathStart] !== "?" && rest[pathStart] !== "#") {
+        const afterHost = rest.slice(pathStart);
+        const endIdx = afterHost.search(/[?#]/);
+        const rawPath = endIdx >= 0 ? afterHost.slice(0, endIdx) : afterHost;
+        if (rawPath.includes("\\")) return true;
+        pathsToCheck.push(rawPath);
+      }
+    }
+  }
+  for (const p of pathsToCheck) {
+    for (const seg of p.split("/")) {
+      let decoded = seg;
+      try { decoded = decodeURIComponent(seg); } catch {}
+      let decodedTwice = decoded;
+      try { decodedTwice = decodeURIComponent(decoded); } catch {}
+      for (const candidate of [seg, decoded, decodedTwice]) {
+        if (
+          candidate === "." ||
+          candidate === ".." ||
+          candidate.includes("/") ||
+          candidate.includes("\\") ||
+          /[\x00-\x1f\x7f]/.test(candidate)
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function validateCommitUrlField(field, label) {
+  const raw = field?.value?.trim?.() ?? "";
+  if (!raw) return "";
+  if (/[\x00-\x1f\x7f]/.test(raw)) {
+    invalid(field, "Use an HTTPS address without control characters for " + label + ".");
+  }
+  let parsed = null;
+  try { parsed = new URL(raw); } catch {}
+  if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.href.length > 1024) {
+    invalid(field, "Use an HTTPS address for " + label + ".");
+  }
+  if (parsed.hostname.endsWith(".")) {
+    invalid(field, "Hostname for " + label + " must not end with a trailing dot.");
+  }
+  if (hasUnsafeUrlPathSegments(raw, parsed.pathname)) {
+    invalid(field, "URL path for " + label + " must not contain dot or encoded separator segments.");
+  }
+  if (label === "vendorUrl") {
+    if (!VENDORED_GITHUB_COMMIT_PIN_RE.test(parsed.href)) {
+      invalid(
+        field,
+        "vendorUrl must be pinned to a 40-character commit SHA under https://github.com/developing-today-vendored/<repo>/(tree|blob|commit)/<sha>.",
+      );
+    }
+    return parsed.href;
+  }
+  if (parsed.hostname === "github.com" || parsed.hostname === "www.github.com") {
+    if (!GITHUB_COMMIT_PIN_RE.test(parsed.pathname)) {
+      invalid(field, "GitHub URL for " + label + " must be pinned to a 40-character commit SHA.");
+    }
+  } else if (parsed.hostname === "raw.githubusercontent.com") {
+    if (!RAW_GITHUB_COMMIT_PIN_RE.test(parsed.pathname)) {
+      invalid(field, "GitHub URL for " + label + " must be pinned to a 40-character commit SHA.");
+    }
+  }
+  return parsed.href;
 }
 
 function listOf(field) {
@@ -179,7 +330,7 @@ export async function putRelease(command, api) {
   }
 }
 
-export function bindReleasePreview(input, preview, inspect = inspectPackageFile) {
+export function bindReleasePreview(input, preview, inspect = inspectPackageFile, onInspect = null) {
   let inspectSeq = 0;
   const onChange = async () => {
     const seq = ++inspectSeq;
@@ -190,6 +341,7 @@ export function bindReleasePreview(input, preview, inspect = inspectPackageFile)
       const info = await inspect(file);
       if (seq !== inspectSeq) return;
       preview.textContent = info.summary + " · sha256 " + info.sha256.slice(0, 12) + "…";
+      if (typeof onInspect === "function") onInspect(info);
     } catch {
       if (seq !== inspectSeq) return;
       preview.textContent = "Could not inspect package locally.";
@@ -201,6 +353,14 @@ export function bindReleasePreview(input, preview, inspect = inspectPackageFile)
 
 // The server rechecks publisher rights and every field when saving. Namespace
 // choices and locks here keep updates targeted to the intended listing.
+export function publicationUsage({ usage, limits }) {
+  return [
+    `${usage.apps} of ${limits.apps} listings`,
+    `${usage.storageBytes} of ${limits.storageBytes} package bytes`,
+    `${usage.uploadsPerMinute} of ${limits.uploadsPerMinute} uploads in the last minute`,
+  ].join(" · ") + ". Includes pending reservations.";
+}
+
 export function publishForm(container, data, submit, existing, apiCall) {
   const form = document.createElement("form");
   form.className = "pub-form";
@@ -217,7 +377,109 @@ export function publishForm(container, data, submit, existing, apiCall) {
   const pages = form.querySelector(".pub-pages");
   const add = form.querySelector(".pub-add");
 
-  bindReleasePreview(field("release"), preview);
+  let compiledRelease = null;
+  const compileBtn = form.querySelector(".pub-compile-btn");
+  const compileStatus = form.querySelector(".pub-compile-status");
+
+  async function readUploadedFiles(fileList) {
+    const out = [];
+    for (const f of Array.from(fileList || [])) {
+      if (!f) continue;
+      out.push({
+        path: f.webkitRelativePath || f.name,
+        filename: f.name,
+        base64: await encode(f),
+      });
+    }
+    return out;
+  }
+
+  function readProvenanceMetadata() {
+    const isCartridge = field("kind")?.value === "cartridge";
+    const spdxVal = isCartridge
+      ? (field("spdx")?.value?.trim?.() ?? "")
+      : (field("provenanceSpdx")?.value?.trim?.() ?? "");
+    const repoFullName = field("repoFullName")?.value?.trim?.() ?? "";
+    const repoUrl = field("repoUrl")?.value?.trim?.() ?? "";
+    const dtRepoUrl = field("dtRepoUrl")?.value?.trim?.() ?? "";
+    const commitSha = field("commitSha")?.value?.trim?.() ?? "";
+    const sourceEntry = field("sourceEntry")?.value?.trim?.() ?? "";
+    return { spdxVal, repoFullName, repoUrl, dtRepoUrl, commitSha, sourceEntry };
+  }
+
+  if (compileBtn && apiCall) {
+    compileBtn.onclick = async () => {
+      const srcInput = field("sourceFiles");
+      const srcFiles = srcInput?.files;
+      if (!srcFiles || !srcFiles.length) {
+        if (compileStatus) compileStatus.textContent = "Choose at least one source file to compile.";
+        return;
+      }
+      compileBtn.disabled = true;
+      if (compileStatus) compileStatus.textContent = "Compiling from source…";
+      try {
+        const files = await readUploadedFiles(srcFiles);
+        const licenseFiles = await readUploadedFiles(field("licenseFiles")?.files);
+        const meta = readProvenanceMetadata();
+        const isCartridge = field("kind")?.value === "cartridge";
+        const payload = {
+          op: "compile_source",
+          targetKind: isCartridge ? "cartridge" : "roc",
+          ...(isCartridge && field("systemId")?.value ? { systemId: field("systemId").value } : {}),
+          ...(meta.sourceEntry ? { entry: meta.sourceEntry } : {}),
+          files,
+          ...(meta.spdxVal ? { spdx: meta.spdxVal } : {}),
+          ...(licenseFiles.length ? { licenseFiles } : {}),
+          ...(meta.repoFullName || meta.repoUrl ? {
+            repo: {
+              ...(meta.repoFullName ? { fullName: meta.repoFullName } : {}),
+              ...(meta.repoUrl ? { githubUrl: meta.repoUrl } : {}),
+            },
+          } : {}),
+          ...(meta.dtRepoUrl ? { dtRepo: meta.dtRepoUrl } : {}),
+          ...(meta.commitSha ? { commit: meta.commitSha } : {}),
+        };
+        const res = await apiCall(payload);
+        if (res?.ok && res.artifactBase64) {
+          compiledRelease = {
+            base64: res.artifactBase64,
+            sha256: res.artifactSha256,
+            filename: res.artifactFilename || "release.bin",
+            size: res.artifactSize || 0,
+            graphIds: res.graphIds || null,
+          };
+          const shaField = field("cartridgeSha256");
+          if (shaField && res.artifactSha256) shaField.value = res.artifactSha256;
+          const relField = field("release");
+          if (relField) relField.required = false;
+          if (compileStatus) {
+            compileStatus.textContent =
+              `Compiled ${compiledRelease.filename} (${compiledRelease.size} B · sha256 ${(res.artifactSha256 || "").slice(0, 12)}…)`;
+          }
+        } else if (res?.status === "isolated-build-required") {
+          compiledRelease = null;
+          if (compileStatus) {
+            const key = res.buildPlan?.planKey || res.buildPlan?.buildKey || "";
+            compileStatus.textContent =
+              `Isolated builder required for this target; source & license provenance graph recorded${key ? ` (plan ${key.slice(0, 12)}…)` : ""}.`;
+          }
+        } else {
+          compiledRelease = null;
+          if (compileStatus) compileStatus.textContent = res?.error || "Source compilation failed.";
+        }
+      } catch (e) {
+        compiledRelease = null;
+        if (compileStatus) compileStatus.textContent = e?.message || "Source compilation failed.";
+      } finally {
+        compileBtn.disabled = false;
+      }
+    };
+  }
+
+  bindReleasePreview(field("release"), preview, inspectPackageFile, info => {
+    const shaField = field("cartridgeSha256");
+    if (shaField && info?.sha256) shaField.value = info.sha256;
+  });
 
   function appendPage(page) {
     if (pages.children.length >= 5) return;
@@ -243,6 +505,18 @@ export function publishForm(container, data, submit, existing, apiCall) {
   const genreSelect = field("primaryGenre");
   for (const slug of GENRE_CATALOG) {
     genreSelect.add(new Option(genreLabel(slug), slug));
+  }
+  const systemSelect = field("systemId");
+  if (systemSelect && typeof systemSelect.add === "function") {
+    for (const sys of defaultRegistry.list()) {
+      systemSelect.add(new Option(`${sys.displayName} (${sys.systemId})`, sys.systemId));
+    }
+  }
+  const spdxList = form.querySelector("#pub-spdx-list");
+  if (spdxList && typeof spdxList.append === "function") {
+    for (const token of ALLOWED_SPDX_TOKENS) {
+      spdxList.append(new Option(token, token));
+    }
   }
   if (existing) {
     form.querySelector("h2").textContent = "Publish a new version";
@@ -276,22 +550,75 @@ export function publishForm(container, data, submit, existing, apiCall) {
   } else {
     field("namespace").value = data.actor.id;
   }
+  if ((data.privateAllowances || data.publicAllowances) && apiCall) {
+    const usage = document.createElement("p");
+    usage.setAttribute("role", "status");
+    form.querySelector(".pub-limit").after(usage);
+    let request = 0;
+    async function loadUsage() {
+      const current = ++request;
+      const namespace = field("namespace").value;
+      usage.textContent = "Checking publication limits…";
+      try {
+        const result = await apiCall({ op: "allowance", namespace });
+        if (current === request) usage.textContent = publicationUsage(result);
+      } catch {
+        if (current === request) usage.textContent = "Publication limits unavailable.";
+      }
+    }
+    field("namespace").addEventListener("change", loadUsage);
+    void loadUsage();
+  }
+  const cartridgeBox = form.querySelector(".pub-cartridge");
+  const CARTRIDGE_FIELD_NAMES = [
+    "systemId", "profileId", "spdx", "licenseState",
+    "upstreamUrl", "upstreamRevision", "vendorUrl", "vendorRevision", "cartridgeSha256",
+  ];
+  const REQUIRED_CARTRIDGE_FIELDS = new Set(["systemId", "spdx", "licenseState", "cartridgeSha256"]);
+  function syncProfileFromSystem() {
+    const sysField = field("systemId");
+    const profField = field("profileId");
+    if (!sysField || !profField) return;
+    const desc = defaultRegistry.get(sysField.value);
+    if (desc) profField.value = desc.profileId;
+  }
+  function updateKindFields() {
+    const isCartridge = field("kind")?.value === "cartridge";
+    if (cartridgeBox) cartridgeBox.hidden = !isCartridge;
+    for (const name of CARTRIDGE_FIELD_NAMES) {
+      const el = field(name);
+      if (!el) continue;
+      el.disabled = !isCartridge;
+      if (REQUIRED_CARTRIDGE_FIELDS.has(name)) el.required = isCartridge;
+    }
+    if (isCartridge && !field("profileId")?.value) syncProfileFromSystem();
+  }
   function updateHelp() {
     const group = field("namespace").value !== data.actor.id;
+    const kindVal = field("kind").value;
+    const kindHelp = kindVal === "platform"
+      ? "For a platform, list its supported hosts, such as Linux and Android."
+      : kindVal === "cartridge"
+        ? "For a cartridge, select the target VM system and attach the ROM/cartridge file."
+        : "For an app, list the platforms it runs on, such as Web and Terminal.";
     form.querySelector(".pub-role").textContent = (group
       ? "You’re publishing for a group. Other authorized members can update this listing."
-      : "This release belongs to your personal ID.") + " " + (field("kind").value === "platform"
-      ? "For a platform, list its supported hosts, such as Linux and Android."
-      : "For an app, list the platforms it runs on, such as Web and Terminal.");
+      : "This release belongs to your personal ID.") + " " + kindHelp;
   }
   function updateShards() {
     const input = field("shards");
     input.disabled = field("topology").value !== "sharded";
     input.parentElement.hidden = input.disabled;
   }
-  field("namespace").onchange = field("kind").onchange = updateHelp;
+  field("namespace").onchange = updateHelp;
+  field("kind").onchange = () => {
+    updateHelp();
+    updateKindFields();
+  };
+  if (systemSelect) systemSelect.onchange = syncProfileFromSystem;
   field("topology").onchange = updateShards;
   updateShards();
+  updateKindFields();
   updateHelp();
 
   form.addEventListener("invalid", event => {
@@ -303,8 +630,14 @@ export function publishForm(container, data, submit, existing, apiCall) {
     error.textContent = "";
     const original = send.textContent;
     try {
-      const file = field("release").files[0];
-      if (!file || !file.size || file.size > maxBytes) {
+      const file = field("release")?.files?.[0];
+      if (!file && !compiledRelease) {
+        invalid(field("release"), "Choose a nonempty release file no larger than " + maxLabel + ".");
+      }
+      if (file && (!file.size || file.size > maxBytes)) {
+        invalid(field("release"), "Choose a nonempty release file no larger than " + maxLabel + ".");
+      }
+      if (!file && compiledRelease && compiledRelease.size > maxBytes) {
         invalid(field("release"), "Choose a nonempty release file no larger than " + maxLabel + ".");
       }
       const listing = {};
@@ -334,9 +667,80 @@ export function publishForm(container, data, submit, existing, apiCall) {
       listing.primaryGenre = primaryGenre;
       listing.genres = [primaryGenre, ...extraGenres];
       for (const key of ["image", "video", "launch"]) {
-        if (listing[key] && new URL(listing[key]).protocol !== "https:") {
-          invalid(field(key), "Use an HTTPS address for hosted apps and media.");
+        if (listing[key]) {
+          let parsed = null;
+          try { parsed = new URL(listing[key]); } catch {}
+          if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password) {
+            invalid(field(key), "Use an HTTPS address for hosted apps and media.");
+          }
         }
+      }
+      if (listing.kind === "cartridge") {
+        const sysField = field("systemId");
+        const systemId = sysField?.value?.trim?.() ?? "";
+        const sysDesc = defaultRegistry.get(systemId);
+        if (!sysDesc) invalid(sysField, "Choose a registered VM system for this cartridge.");
+        const profField = field("profileId");
+        const rawProfileId = profField?.value?.trim?.() ?? "";
+        const profileId = rawProfileId || sysDesc.profileId;
+        if (profileId !== sysDesc.profileId) {
+          invalid(profField, "Profile ID must match the selected system profile (" + sysDesc.profileId + ").");
+        }
+        const spdxField = field("spdx");
+        const spdx = spdxField?.value?.trim?.() ?? "";
+        const spdxCheck = checkSpdxPolicy(spdx);
+        if (!spdxCheck.ok) invalid(spdxField, spdxCheck.reason);
+        const stateField = field("licenseState");
+        const licenseState = stateField?.value?.trim?.() ?? "";
+        if (!CARTRIDGE_LICENSE_STATES.includes(licenseState)) {
+          invalid(stateField, "Choose a valid license state.");
+        }
+        const upUrlField = field("upstreamUrl");
+        const upstreamUrl = validateCommitUrlField(upUrlField, "upstreamUrl");
+        const upRevField = field("upstreamRevision");
+        const upstreamRevision = upRevField?.value?.trim?.() ?? "";
+        if (upstreamUrl || upstreamRevision) {
+          if (!upstreamUrl) {
+            invalid(upUrlField, "Upstream source URL is required when an upstream commit SHA is provided.");
+          }
+          if (!HEX_40_RE.test(upstreamRevision)) {
+            invalid(upRevField, "Upstream commit SHA must be a 40-character lowercase hex SHA.");
+          }
+          const upstreamSha = extractGitHubCommitSha(upstreamUrl);
+          if (upstreamSha && upstreamSha !== upstreamRevision) {
+            invalid(upRevField, "Upstream commit SHA must match the commit SHA in the upstream GitHub URL.");
+          }
+        }
+        const venUrlField = field("vendorUrl");
+        const vendorUrl = validateCommitUrlField(venUrlField, "vendorUrl");
+        const venRevField = field("vendorRevision");
+        const vendorRevision = venRevField?.value?.trim?.() ?? "";
+        if (vendorUrl || vendorRevision) {
+          if (!vendorUrl) {
+            invalid(venUrlField, "Vendor mirror URL is required when a vendor commit SHA is provided.");
+          }
+          if (!HEX_40_RE.test(vendorRevision)) {
+            invalid(venRevField, "Vendor commit SHA must be a 40-character lowercase hex SHA.");
+          }
+          const vendorSha = extractGitHubCommitSha(vendorUrl);
+          if (vendorSha && vendorSha !== vendorRevision) {
+            invalid(venRevField, "Vendor commit SHA must match the commit SHA in the vendor GitHub URL.");
+          }
+        }
+        const shaField = field("cartridgeSha256");
+        const cartridgeSha256 = shaField?.value?.trim?.() ?? "";
+        if (!HEX_64_RE.test(cartridgeSha256)) {
+          invalid(shaField, "Cartridge SHA-256 must be a 64-character lowercase hex digest.");
+        }
+        listing.systemId = systemId;
+        listing.profileId = profileId;
+        listing.spdx = spdx;
+        listing.licenseState = licenseState;
+        if (upstreamUrl) listing.upstreamUrl = upstreamUrl;
+        if (upstreamRevision) listing.upstreamRevision = upstreamRevision;
+        if (vendorUrl) listing.vendorUrl = vendorUrl;
+        if (vendorRevision) listing.vendorRevision = vendorRevision;
+        listing.cartridgeSha256 = cartridgeSha256;
       }
       for (const key of ["platforms", "required", "optional"]) listing[key] = listOf(field(key));
       if (!listing.platforms.length) invalid(field("platforms"), "Enter at least one supported platform.");
@@ -355,16 +759,55 @@ export function publishForm(container, data, submit, existing, apiCall) {
         item.name === listing.name.normalize("NFC"))) {
         invalid(field("name"), "This name already exists here. Open the listing to publish a new version.");
       }
+      const extraProvenance = {};
+      const provMeta = readProvenanceMetadata();
+      const srcFilesList = field("sourceFiles")?.files;
+      if (srcFilesList && srcFilesList.length > 0) {
+        extraProvenance.sourceFiles = await readUploadedFiles(srcFilesList);
+        if (provMeta.sourceEntry) extraProvenance.sourceEntry = provMeta.sourceEntry;
+      }
+      const licFilesList = field("licenseFiles")?.files;
+      if (licFilesList && licFilesList.length > 0) {
+        extraProvenance.licenseFiles = await readUploadedFiles(licFilesList);
+      }
+      if (listing.kind !== "cartridge" && provMeta.spdxVal) {
+        const spdxCheck = checkSpdxPolicy(provMeta.spdxVal);
+        if (!spdxCheck.ok) invalid(field("provenanceSpdx"), spdxCheck.reason);
+        extraProvenance.spdx = provMeta.spdxVal;
+      }
+      if (provMeta.repoFullName || provMeta.repoUrl) {
+        extraProvenance.repo = {
+          ...(provMeta.repoFullName ? { fullName: provMeta.repoFullName } : {}),
+          ...(provMeta.repoUrl ? { githubUrl: provMeta.repoUrl } : {}),
+        };
+      }
+      if (provMeta.dtRepoUrl) {
+        extraProvenance.dtRepo = provMeta.dtRepoUrl;
+      }
+      if (provMeta.commitSha) {
+        if (!HEX_40_RE.test(provMeta.commitSha)) {
+          invalid(field("commitSha"), "Git commit SHA must be a 40-character lowercase hex SHA.");
+        }
+        extraProvenance.commit = provMeta.commitSha;
+      }
       send.disabled = true;
       form.setAttribute("aria-busy", "true");
-      if (file.size > 1048576) {
+      if (file && file.size > 1048576) {
         send.textContent = "Checking file…";
         const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
         const sha256 = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,"0")).join("");
         send.textContent = "Uploading package…";
         await submit({ op: "prepare", listing, filename: file.name, size: file.size, sha256, file });
+      } else if (file) {
+        await submit({ op: "publish", listing, base64: await encode(file), filename: file.name, ...extraProvenance });
       } else {
-        await submit({ op: "publish", listing, base64: await encode(file), filename: file.name });
+        await submit({
+          op: "publish",
+          listing,
+          base64: compiledRelease.base64,
+          filename: compiledRelease.filename,
+          ...extraProvenance,
+        });
       }
     } catch (cause) {
       error.textContent = cause.message || "Could not publish. Please try again.";

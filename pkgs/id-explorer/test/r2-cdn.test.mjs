@@ -535,7 +535,7 @@ test("ORA-CONFIG-JSONC: wrangler.launchpad.jsonc stays valid JSONC with active b
   assert.deepEqual(cfg.r2_buckets.map((b) => b.binding), ["GRAPH_BLOBS", "PACKAGES"]);
   assert.deepEqual(
     cfg.durable_objects.bindings.map((b) => b.name),
-    ["STORE", "SUPER_WORLD"],
+    ["STORE", "SUPER_WORLD", "LEDGER"],
   );
 });
 

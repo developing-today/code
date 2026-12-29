@@ -22,12 +22,14 @@ Numbers accept decimal (optionally negative), `0x` hex, `0o` octal and `0b` bina
 
 ## Build and test
 
+From the repository root using the pinned `pkgs/id` Nix development shell:
+
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-printf 'width 8\nset 0x81\nrol 1\n' | ./stdio/calc-prog-stdio
+nix develop ./pkgs/id --command roc test pkgs/id/apps/calc-prog/core/main.roc  # 61 inline expect checks in core/App.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/calc-prog && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/calc-prog && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/calc-prog && bash stdio/build.sh'
+printf 'width 8\nset 0x81\nrol 1\n' | ./pkgs/id/apps/calc-prog/stdio/calc-prog-stdio
 ```
 
 ## Challenge mode
@@ -39,3 +41,21 @@ Use the register freely, then `check` submits it. A wrong check costs one of 3 l
 The view declares a state-aware verbatim button row for the default-controls deck — `Buttons: [challenge] [help] [reset]` before a campaign, `Buttons: [check] [hint] [help] [reset]` during a round (the hint button disappears once hints are spent), `Buttons: [next] [help] [reset]` after a win/loss/completion — listing only commands that do something right now. The text box and Quake terminal drive the same commands: case, `[brackets]`, a leading `/` and aliases (`submit`, `clue`, `continue`, `again`, `load`, `toggle`, `byteswap`, `clr`, `?`) all canonicalise to the same verbs. Unknown, empty, malformed or argument-misplaced commands are refused with a message naming the problem and change nothing.
 
 Challenge state is in records (round/score/lives/state/hints/grade/hint-debt) and snapshots. Snapshots are additive: legacy snapshots without a seed, and with the old 4-field or 8-field game string, still restore as calculator-plus-challenge, and debt-free game strings encode byte-identically to the 8-field form (hint debt appends a 9th field only when owed); implausible challenge state (round 0, score banked before any win, lives above the round's allowance, campaign-complete off round 5, a finisher with no moves, unknown state) is discarded rather than trusted, with the calculator itself preserved.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `core/App.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (`purity = "pure"`, `permissions = []`).

@@ -579,6 +579,33 @@ fn document_html_metadata(root: &SemanticDocNode) -> (&str, &'static str) {
     (language, direction)
 }
 
+/// Per-document state used only by native HTML lowering.
+struct HtmlLowerContext<'a> {
+    options: &'a HtmlLowerOptions,
+    tab_groups: BTreeMap<String, usize>,
+}
+
+impl<'a> HtmlLowerContext<'a> {
+    fn new(options: &'a HtmlLowerOptions) -> Self {
+        Self {
+            options,
+            tab_groups: BTreeMap::new(),
+        }
+    }
+
+    fn tab_anchor_base(&mut self, slug: String) -> String {
+        let count = self.tab_groups.entry(slug.clone()).or_default();
+        *count += 1;
+        if *count == 1 {
+            format!("id-tabs-{slug}")
+        } else {
+            // A separate prefix cannot collide with a user title's legacy
+            // id-tabs-* group, even if that title contains numeric suffixes.
+            format!("id-tab-group-{slug}-{count}")
+        }
+    }
+}
+
 /// Lower a [`SemanticDoc`] into native semantic HTML5 + ARIA **without WASM**
 /// and **without any terminal emulator**.
 ///
@@ -588,7 +615,7 @@ fn document_html_metadata(root: &SemanticDocNode) -> (&str, &'static str) {
 #[must_use]
 pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String {
     let mut body = String::new();
-    lower_html_node(&doc.root, opts, &mut body);
+    lower_html_node(&doc.root, &mut HtmlLowerContext::new(opts), &mut body);
     if !doc.actions.is_empty() {
         body.push_str("<nav class=\"id-actions\" aria-label=\"Actions\">");
         for act in &doc.actions {
@@ -658,7 +685,7 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
 fn lower_html_body(
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
     if let Some(t) = text {
@@ -674,7 +701,7 @@ fn write_html_wrapped(
     open_attrs: &str,
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
     let _ = write!(out, "<{tag}{open_attrs}>");
@@ -691,7 +718,7 @@ fn write_html_titled_region(
     attrs: &BTreeMap<String, String>,
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
     let title = attr_non_empty(attrs, "title");
@@ -710,7 +737,7 @@ fn write_html_titled_region(
     let _ = write!(out, "</{tag}>");
 }
 
-fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut String) {
+fn lower_html_node(node: &SemanticDocNode, opts: &mut HtmlLowerContext<'_>, out: &mut String) {
     match node {
         SemanticDocNode::Text(s) => out.push_str(&escape_html(s)),
         SemanticDocNode::Element {
@@ -790,10 +817,13 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                     .or_else(|| attr(attrs, "href"))
                     .and_then(sanitize_url)
                     .unwrap_or_else(|| "#".to_owned());
-                // #22028: a link with no text and no children has no
-                // accessible name (WCAG 2.4.4/4.1.2); name it from its
-                // title/label attr, else from the destination itself.
-                let named = text.as_deref().is_some_and(has_visible_text) || !children.is_empty();
+                // Blank text children cannot name a link (#22028). Preserve
+                // names supplied by element children, such as an image's alt.
+                let named = text.as_deref().is_some_and(has_visible_text)
+                    || children.iter().any(|child| match child {
+                        SemanticDocNode::Text(s) => has_visible_text(s),
+                        SemanticDocNode::Element { .. } => true,
+                    });
                 if named {
                     let _ = write!(out, "<a href=\"{}\">", escape_html(&href));
                 } else {
@@ -831,17 +861,17 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                             || u.starts_with("https://") =>
                     {
                         (
-                            sanitize_url(u).unwrap_or_else(|| opts.action_route.clone()),
+                            sanitize_url(u).unwrap_or_else(|| opts.options.action_route.clone()),
                             None,
                         )
                     }
                     Some(u) if u.contains(':') && sanitize_url(u).is_none() => {
-                        (opts.action_route.clone(), None)
+                        (opts.options.action_route.clone(), None)
                     }
                     Some(logical) if !logical.is_empty() => {
-                        (opts.action_route.clone(), Some(logical))
+                        (opts.options.action_route.clone(), Some(logical))
                     }
-                    _ => (opts.action_route.clone(), None),
+                    _ => (opts.options.action_route.clone(), None),
                 };
                 let open = logical_action.map_or_else(
                     || format!(" method=\"post\" action=\"{}\"", escape_html_attr(&action)),
@@ -945,7 +975,9 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                     .map(String::as_str)
                     .filter(|f| has_visible_text(f))
                     .unwrap_or("Interactive app");
-                if embed_kind.eq_ignore_ascii_case("wasm") && opts.wasm_embed_script.is_some() {
+                if embed_kind.eq_ignore_ascii_case("wasm")
+                    && opts.options.wasm_embed_script.is_some()
+                {
                     let _ = write!(
                         out,
                         "<roc-wasm-app data-app=\"{a}\" data-slot=\"{s}\" data-mode=\"{m}\" src=\"{u}\">\
@@ -979,7 +1011,11 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 let alt = if decorative {
                     ""
                 } else {
-                    attrs.get("alt").map(String::as_str).unwrap_or("")
+                    attrs
+                        .get("alt")
+                        .map(String::as_str)
+                        .filter(|text| has_visible_text(text))
+                        .unwrap_or("")
                 };
                 if let Some(src) = attrs.get("src").and_then(|u| sanitize_url(u)) {
                     let hidden = if decorative {
@@ -1175,7 +1211,7 @@ fn lower_html_v2(
     attrs: &BTreeMap<String, String>,
     text: Option<&str>,
     children: &[SemanticDocNode],
-    opts: &HtmlLowerOptions,
+    opts: &mut HtmlLowerContext<'_>,
     out: &mut String,
 ) {
     use crate::semantic_v2 as v2;
@@ -1415,7 +1451,11 @@ fn lower_html_v2(
 
 /// A `tree` or `tree-item` child: a `tree-item` renders as its own
 /// `<li>`; anything else is wrapped in one so the list stays valid.
-fn lower_html_tree_child(child: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut String) {
+fn lower_html_tree_child(
+    child: &SemanticDocNode,
+    opts: &mut HtmlLowerContext<'_>,
+    out: &mut String,
+) {
     match child {
         SemanticDocNode::Element { kind, .. } if kind == "tree-item" => {
             lower_html_node(child, opts, out);
@@ -2299,6 +2339,10 @@ mod tests {
                         "src".into(),
                         "https://example.com/c.png".into(),
                     )])),
+                    image(BTreeMap::from([
+                        ("src".into(), "https://example.com/d.png".into()),
+                        ("alt".into(), " \t ".into()),
+                    ])),
                     image(BTreeMap::from([("alt".into(), "  ".into())])),
                     image(BTreeMap::from([("alt".into(), "A dog".into())])),
                 ],
@@ -2316,6 +2360,10 @@ mod tests {
         );
         assert!(
             html.contains("<img src=\"https://example.com/c.png\" alt=\"\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<img src=\"https://example.com/d.png\" alt=\"\">"),
             "{html}"
         );
         assert!(!html.contains("alt=\"image\""), "{html}");
@@ -2495,6 +2543,47 @@ mod tests {
     }
 
     #[test]
+    fn native_html_link_names_distinguish_blank_and_readable_text_children() {
+        let link = |to: &str, label: Option<&str>, child: &str| {
+            let mut attrs = BTreeMap::from([("to".into(), to.into())]);
+            if let Some(label) = label {
+                attrs.insert("label".into(), label.into());
+            }
+            SemanticDocNode::Element {
+                kind: "link".into(),
+                attrs,
+                text: None,
+                children: vec![SemanticDocNode::Text(child.into())],
+            }
+        };
+        let doc = SemanticDoc {
+            title: "Links".into(),
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    link("/settings", Some("Settings"), " \t "),
+                    link("/inbox", None, " "),
+                    link("/help", Some("Override"), "Help"),
+                ],
+            },
+            actions: vec![],
+        };
+
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(
+            html.contains(r#"<a href="/settings" aria-label="Settings">"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"<a href="/inbox" aria-label="/inbox">"#),
+            "{html}"
+        );
+        assert!(html.contains(r#"<a href="/help">Help</a>"#), "{html}");
+    }
+
+    #[test]
     fn native_html_meter_and_sparkline_invisible_labels_fall_back() {
         // Control/BiDi-only label/title/unit render empty once
         // escape_html strips them (#22028): the v2 kinds must fall
@@ -2648,7 +2737,11 @@ mod tests {
                 children: vec![SemanticDocNode::Text("A & B".into())],
             };
             let mut out = String::new();
-            lower_html_node(&node, &HtmlLowerOptions::default(), &mut out);
+            lower_html_node(
+                &node,
+                &mut HtmlLowerContext::new(&HtmlLowerOptions::default()),
+                &mut out,
+            );
             assert_eq!(
                 out,
                 "<div class=\"id-split\" data-direction=\"v\">A &amp; B</div>"

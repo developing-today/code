@@ -21,7 +21,9 @@ blocked, blocked_by)` — one row per accepted chat message, **never
 - `chat_mutes(actor, muted_by, at, expires)` — mod mutes.
 
 Each entry is scoped by chat level (`global`/`room`/`say`/`yell`/
-`whisper`) and cabinet (the game id the speaker was playing, or
+`whisper`/`cabinet`, defined by `CHAT_LOG_LEVELS`) and cabinet (the
+game id the speaker was playing, validated as
+`/^[a-z0-9][a-z0-9_-]{0,79}$/` lowercased via `normalizeCabinet`, or
 `super` for the arcade itself), so every cabinet and every level has
 its own readable log. Whispers are archived but readable only by their
 author and by mods.
@@ -29,9 +31,11 @@ author and by mods.
 ## Viewing
 
 Menu → **Chat logs**: filter by level and/or cabinet, page backwards
-with **Older messages**. Wire: `{type:'chat-log', request, op:'page',
-channel?, cabinet?, before?, limit?}` → `{entries, next, mod}`,
-newest first, `before` is an exclusive seq cursor.
+with **Older messages**. Wire (rate cost `5`): `{type:'chat-log',
+request, op:'page', channel?, cabinet?, before?, limit?}` →
+`{entries, next, mod, actor}`, newest first; `before` is an exclusive
+seq cursor, and `limit` is clamped to `1..100` (default `50` via
+`clampChatLogLimit`).
 
 ## Moderation
 
@@ -44,8 +48,10 @@ each log entry:
   archive (tombstone row keeps seq cursors stable), scrubs the rolling
   events copy, and broadcasts `chat-blocked` so live clients drop it.
 - `op:'mute', peer, minutes?` — the muted user's chat is neither
-  broadcast nor archived; they get a notice. No `minutes` means until
-  unmuted (`op:'unmute'`, `op:'mutes'` lists current mutes).
+  broadcast nor archived; they get a notice. Positive `minutes` is
+  capped at 30 days (`43200` minutes), self-mutes are rejected, and
+  omitting `minutes` mutes until unmuted (`op:'unmute'` returns
+  `{unmuted, wasMuted}`; `op:'mutes'` lists up to `100` active mutes).
 
 Personal blocks/reports in `safety.mjs` are unchanged and stay private.
 

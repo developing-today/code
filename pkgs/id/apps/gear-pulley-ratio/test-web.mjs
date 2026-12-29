@@ -6,6 +6,9 @@ import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/gear-pulley-ratio-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
+// The challenge HUD and button rows the app adds are not part of a result.
+const resultLines = () =>
+  app.records().lines.filter((line) => !/^(Challenge Score:|GOAL:|Buttons:)/.test(line));
 const scaled = (n, places) => {
   const unit = 10n ** places;
   const frac = String(n % unit).padStart(Number(places), "0").replace(/0+$/, "");
@@ -30,12 +33,12 @@ function belt(d1, d2, c) {
 let tested = 0;
 function check(command, expected) {
   app.update(1, command);
-  const lines = app.records().lines;
+  const lines = resultLines();
   assert.deepEqual(lines, expected, command);
   assert.equal(snapshotBody(app.snapshot()), command);
   app.update(1, "reset");
   app.restore(command);
-  assert.deepEqual(app.records().lines, lines, command);
+  assert.deepEqual(resultLines(), lines, command);
   tested++;
 }
 check("gear 12 36 900", ["Ratio 3.00:1 reduction", "Output 300 RPM from 900 RPM", "Torque about 3.00 times the input, before losses"]);

@@ -66,15 +66,17 @@ addEventListener('keydown',e=>{
 addEventListener('keyup',e=>keys.delete(e.code))
 const navControls=[...document.querySelectorAll('nav button[id="left"], nav button[id="right"], nav button[id="brake"], nav button[id="action"]')]
 function cancel(){tap=false;stickX=0;steerStick?.reset();keys.clear();pointers.clear();for(const b of navControls)b.classList.remove('down')}
+const dropPointer=e=>pointers.delete(e.pointerId)
 for(const el of [canvas,...navControls]){
   el.onpointerdown=e=>{
-    if(paused)return
+    if(paused||(e.button!==undefined&&e.button!==0))return
     if(el.id==="action")tap=true
     e.preventDefault();try{el.setPointerCapture?.(e.pointerId)}catch{}
-    pointers.set(e.pointerId,{id:el.id,x:e.clientX,start:e.clientX})
+    const x=Number.isFinite(e.clientX)?e.clientX:NaN
+    pointers.set(e.pointerId,{id:el.id,x,start:x})
   }
-  el.onpointermove=e=>{const p=pointers.get(e.pointerId);if(p)p.x=e.clientX}
-  el.onlostpointercapture=el.onpointerup=el.onpointercancel=e=>pointers.delete(e.pointerId)
+  el.onpointermove=e=>{const p=pointers.get(e.pointerId);if(p&&Number.isFinite(e.clientX))p.x=e.clientX}
+  el.onlostpointercapture=el.onpointerup=el.onpointercancel=dropPointer
   el.oncontextmenu=e=>e.preventDefault()
 }
 const steerHost=$('#steer-stick')
@@ -88,7 +90,10 @@ if(steerHost && typeof steerHost.addEventListener==='function'){
     onChange:st=>{ stickX=st.x },
   })
 }
+addEventListener('pointerup',dropPointer)
+addEventListener('pointercancel',dropPointer)
 addEventListener('blur',pause)
+addEventListener('pagehide',pause)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()})
 const poly=(color,...xy)=>{
   c.fillStyle=color;c.beginPath();c.moveTo(xy[0],xy[1])
@@ -198,7 +203,7 @@ function resize(){
 function frame(now){
   if(!paused){
     const held=new Set([...keys].map(k=>commands[k]));let drag=0
-    for(const p of pointers.values()){if(p.id)held.add(p.id);else drag=clip((p.x-p.start)/55,-1,1)}
+    for(const p of pointers.values()){if(p.id)held.add(p.id);else if(Number.isFinite(p.x)&&Number.isFinite(p.start))drag=clip((p.x-p.start)/55,-1,1)}
     for(const b of navControls)b.classList.toggle('down',held.has(b.id))
     acc+=Math.min(.1,(now-last)/1000)
     while(acc>=1/60&&!s.finished){step(s,1/60,stickX+drag+Number(held.has('right'))-Number(held.has('left')),tap||held.has('action'),held.has('brake'));tap=false;acc-=1/60}

@@ -1,3 +1,9 @@
+# ABI.md drift-audit note (2026-12-27, Refs #20792, Refs #20785):
+# Pure Roc 3-stage storm clock-tower arcade module (`Model`, `RocJson`,
+# `RocText`) with zero FFI exports or Roc host ABI shims.
+# Verified zero drift against `pkgs/id/examples/roc-world/ABI.md`,
+# `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
+
 import lib.RocJson
 import lib.RocText
 
@@ -973,6 +979,11 @@ hint = |m| {
     target = stage_depth(m.stage)
     flood_at = flood_limit(m)
     left = if flood_at >= m.ticks { flood_at - m.ticks } else { 0 }
+    # Grate geometry mirrors on odd seeds (shift == 1), so opening sides flip.
+    side_far_right = if m.shift == 1 { "far left" } else { "far right" }
+    side_far_left = if m.shift == 1 { "far right" } else { "far left" }
+    side_left = if m.shift == 1 { "right of centre" } else { "left of centre" }
+    side_right = if m.shift == 1 { "left of centre" } else { "right of centre" }
     if m.paused { "PAUSED - Resume, Help, or Restart" }
     else if m.phase == "landed" and m.stage < max_stage { "Soft landing (grade ${grade(m)})! Next: Stage ${(m.stage + 1).to_str()} (${stage_name(m.stage + 1)}), or Retry for a better grade" }
     else if m.phase == "landed" { "GRAND DIVE CLEAR (grade ${grade(m)})! Next Loop dives a harder storm" }
@@ -995,17 +1006,17 @@ hint = |m| {
     else if left <= 3 { "DANGER: Flood seals the exit in ${left.to_str()} beat(s) - dive S/X now" }
     else if m.gusts == 0 { "Find ^ before the exit - no cushion, no soft landing!" }
     else if m.depth + 5 >= target { "Save a gust for landing at =" }
-    else if m.stage >= 3 and m.depth >= 32 and m.depth < 36 { "Final grate at 36: opening far right, gust cushions #" }
+    else if m.stage >= 3 and m.depth >= 32 and m.depth < 36 { "Final grate at 36: opening ${side_far_right}, gust cushions #" }
     else if m.stage >= 2 and m.depth >= 26 and m.depth < 30 {
-        if m.stage == 2 { "Final grate at 30: opening far left, gust cushions #" }
-        else { "Grate at 30: opening far left" }
+        if m.stage == 2 { "Final grate at 30: opening ${side_far_left}, gust cushions #" }
+        else { "Grate at 30: opening ${side_far_left}" }
     }
     else if m.depth >= 20 and m.depth < 24 {
-        if m.stage == 1 { "Final grate at 24: opening left of centre, gust cushions #" }
-        else { "Grate at 24: opening left of centre" }
+        if m.stage == 1 { "Final grate at 24: opening ${side_left}, gust cushions #" }
+        else { "Grate at 24: opening ${side_left}" }
     }
-    else if m.depth >= 12 and m.depth < 16 { "Grate at 16: opening right of centre" }
-    else if m.depth >= 4 and m.depth < 8 { "Grate at 8: opening left of centre" }
+    else if m.depth >= 12 and m.depth < 16 { "Grate at 16: opening ${side_right}" }
+    else if m.depth >= 4 and m.depth < 8 { "Grate at 8: opening ${side_left}" }
     else if m.stage >= 2 and m.combo >= 2 { "Combo x${m.combo.to_str()} - collect ^ to bank it" }
     else { "X blasts through # for 3 rows" }
 }
@@ -1191,7 +1202,9 @@ restore = |text| {
                     played = play(init(shift), RocText.text_of(List.drop_first(bytes, 4 + count)))
                     # The last tick can end a run with commands still buffered.
                     # Restoring those bytes is not a new input to a finished run.
-                    m = { ..played, pending: sanitize_cmds(queued, max_pending_bytes) }
+                    # R2 is only emitted with an empty notice. Queuing input
+                    # after a tick can have cleared its transient notice.
+                    m = { ..played, pending: sanitize_cmds(queued, max_pending_bytes), notice: "" }
                     if snapshot(m) == text { m } else { init(0) }
                 }
             }
@@ -1732,3 +1745,13 @@ expect {
     and forged_debt19.hint_debt == 300 and forged_debt19.mercy == 2 and forged_debt19.loop == 12
     and restore(snapshot(forged_bells19)) == forged_bells19
 }
+
+# Oracle 20: grate hints follow mirrored geometry on odd seeds.
+expect {
+    even20 = { ..init(0), depth: 5, ticks: 3, gusts: 1 }
+    odd20 = { ..init(1), depth: 5, ticks: 3, gusts: 1 }
+    Str.contains(hint(even20), "Grate at 8: opening left of centre")
+    and Str.contains(hint(odd20), "Grate at 8: opening right of centre")
+}
+
+expect snapshot(restore("R213assw.dsws")) == "R213assw.dsws"

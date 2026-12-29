@@ -27,6 +27,13 @@ import lib.RocText
 # commands are answered with a note line, never silence. A click on a
 # court row moves the paddle on that half to centre on it, and
 # "time.tick" events (or "tick") advance the ball.
+#
+# ABI drift audit (2026-12-26): pure Roc game module exposing `Game.program`
+# with the 8-callback `init`/`update`/`view`/`layout`/`records`/`wants`/
+# `snapshot`/`restore` contract matching `pkgs/id/examples/roc-world/ABI.md`
+# and `pkgs/id/examples/roc-web-wasm/ABI.md` (distinct from the 3-callback
+# stdio ABI in `pkgs/id/examples/roc-stdio/platform.roc`); no direct host
+# FFI exports and zero drift.
 
 Model : {
     seed : U64,

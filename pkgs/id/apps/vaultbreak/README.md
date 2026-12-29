@@ -12,9 +12,9 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 columns) line-mode design suppor
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
-- `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
+- `program/main.roc` + `program/build.sh` — `roc-world` platform entrypoint (`Game.program`).
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
-- `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
+- `stdio/main.roc` + `stdio/build.sh` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 
 ## Vault Symbols
 
@@ -31,14 +31,14 @@ g replay ghost path        X prior bust marker (id-replay-overlay)
 
 | Command                               | Effect                                                                                                                                              |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `w/a/s/d/e` / `move <n\|s\|e\|w>`       | Move one cardinal cell (costs 1 trace; uncloaked active `S` costs 3 trace)                                                                          |
-| `pulse` / `f`                               | Expand `id-spatial` FOV scan to radius 6 for this turn (costs 1 trace, no score)                                                                    |
-| `hack` / `x`                                | Interact with adjacent/current target: `V` Core (extract & clear), `I` ICE (disable, +50), `S` Sensor (disable, +25), `R` Relay (+4 net trace, +35) |
-| `cloak` / `z`                               | Engage 2-turn stealth (ignores sensors & ICE detection; 2 charges per vault)                                                                        |
+| `w/a/s/d/e` / `move <n\|s\|e\|w>`     | Move one cardinal cell (costs 1 trace; uncloaked active `S` costs 3 trace)                                                                          |
+| `pulse` / `f`                         | Expand `id-spatial` FOV scan to radius 6 for this turn (costs 1 trace, no score)                                                                    |
+| `hack` / `x`                          | Interact with adjacent/current target: `V` Core (extract & clear), `I` ICE (disable, +50), `S` Sensor (disable, +25), `R` Relay (+4 net trace, +35) |
+| `cloak` / `z`                         | Engage 2-turn stealth (ignores sensors & ICE detection; 2 charges per vault)                                                                        |
 | `wait` / `.`                          | Wait 1 turn while ICE patrols and trace counts down                                                                                                 |
 | `overlay [on\|off\|<tick>]`           | Toggle multi-replay ghost overlay (`g`) and bust markers (`X`), or seek playhead                                                                    |
-| `retry`                               | Record active/failed attempt to `id-replay-overlay` and restart vault with ghosts visible; after a bust, +2 trace relief (cap +6)                    |
-| `next` / `vault <1\|2\|3\|4\|custom>` | Advance only after clearing; vaults unlock in order (locked vaults refuse). Clearing all 4 then `next` starts a tighter-trace cycle                  |
+| `retry`                               | Record active/failed attempt to `id-replay-overlay` and restart vault with ghosts visible; after a bust, +2 trace relief (cap +6)                   |
+| `next` / `vault <1\|2\|3\|4\|custom>` | Advance only after clearing; vaults unlock in order (locked vaults refuse). Clearing all 4 then `next` starts a tighter-trace cycle                 |
 
 Every view ends with a state-aware `Buttons:` row listing exact commands
 the default-controls deck can send verbatim, only actions valid right now
@@ -50,25 +50,25 @@ tape as the equivalent typed command. The header always shows `GOAL:`,
 
 ### Architect Mode (`mode build`)
 
-| Command                                                      | Effect                                                          |
-| ------------------------------------------------------------ | --------------------------------------------------------------- |
-| `mode build` / `build`                                       | Enter Architect Mode to design the custom 11x7 security vault   |
-| `set <x> <y> <wall\|floor\|sensor\|ice\|relay\|core\|entry>` | Place tile or patrol ICE (re-validates via `GridPath.shortest`) |
-| `validate`                                                   | Run `id-pathfinding` solvability check and update `valid_vault` |
+| Command                                                      | Effect                                                                                                                     |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `mode build` / `build`                                       | Enter Architect Mode to design the custom 11x7 security vault                                                              |
+| `set <x> <y> <wall\|floor\|sensor\|ice\|relay\|core\|entry>` | Place tile or patrol ICE (re-validates via `GridPath.shortest`)                                                            |
+| `validate`                                                   | Run `id-pathfinding` solvability check and update `valid_vault`                                                            |
 | `publish`                                                    | Publish custom vault (rejected if sealed/unsolvable or trivial: core path < 6 steps; +40 score only on first-ever publish) |
-| `preset <1\|2\|3\|4>`                                        | Copy a preset vault blueprint into Architect Mode               |
-| `mode breach` / `custom`                                     | Return to Breach Mode or launch the published custom vault      |
+| `preset <1\|2\|3\|4>`                                        | Copy a preset vault blueprint into Architect Mode                                                                          |
+| `mode breach` / `custom`                                     | Return to Breach Mode or launch the published custom vault                                                                 |
 
 ### System
 
-| Command          | Effect                                                  |
-| ---------------- | ------------------------------------------------------- |
+| Command          | Effect                                                                                                   |
+| ---------------- | -------------------------------------------------------------------------------------------------------- |
 | `seed <n>`       | Re-initialize deterministically with seed `n % 1000000`; seed shifts ICE patrol phase (`seed % 3` steps) |
-| `graph`          | Toggle `id.vaultbreak/v1:...` graph triples view        |
-| `legend` / `map` | Toggle symbol legend                                    |
-| `records`        | Toggle raw JSON export (`stdio_program` and `view`)     |
-| `reset`          | Reset session for current seed                          |
-| `help` / `?`     | Toggle command help                                     |
+| `graph`          | Toggle `id.vaultbreak/v1:...` graph triples view                                                         |
+| `legend` / `map` | Toggle symbol legend                                                                                     |
+| `records`        | Toggle raw JSON export (`stdio_program` and `view`)                                                      |
+| `reset`          | Reset session for current seed                                                                           |
+| `help` / `?`     | Toggle command help                                                                                      |
 
 ## Presets (4 Escalating Vaults + Custom)
 
@@ -103,18 +103,21 @@ Emits a single compact JSON object containing:
 
 ## Verification
 
+From the repository root (remote CI is the supported verification path; `roc test` runs the 55 inline `expect` checks in `game/Game.roc`):
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/vaultbreak/game/main.roc
-roc check pkgs/id/apps/vaultbreak/program/main.roc
-roc check pkgs/id/apps/vaultbreak/web/main.roc
-roc check pkgs/id/apps/vaultbreak/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/vaultbreak/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/vaultbreak/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/vaultbreak/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/vaultbreak/stdio/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app vaultbreak
 ```
 
+`program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`.
+
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/vaultbreak/app.toml` (`id = "vaultbreak"`, `version = "0.1.0"`, `route = "/vaultbreak"`)
+- **Manifest:** `pkgs/id/apps/vaultbreak/app.toml` (`id = "vaultbreak"`, `name = "Vaultbreak"`, `version = "0.1.0"`, `primary_genre = "stealth-puzzle"`, `genres = ["stealth-puzzle", "strategy", "cyberpunk"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/vaultbreak"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/vaultbreak-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` `wants` returns the empty v1 envelope `{"v":1,"subscribe":[],"requests":[]}`; graph triples are emitted passively in `records` JSON)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (55 `expect` checks via `roc test pkgs/id/apps/vaultbreak/game/main.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc:1704` emits `wants = |_m| "{}"` with zero runtime host subscriptions or capability requests, `layout` delegates directly to `view`, and graph triples are emitted passively in `records` JSON under `graph_records` — note the manifest contract tension between `purity = "pure"` + non-empty `permissions` and empty `wants`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (55 `expect` checks via `nix develop ./pkgs/id --command roc test pkgs/id/apps/vaultbreak/game/main.roc`)

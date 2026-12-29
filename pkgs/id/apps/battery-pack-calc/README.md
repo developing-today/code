@@ -24,20 +24,18 @@ Scoring is live out of 100: 45 points for voltage and 45 for capacity (each prop
 - `status` repeats the goal, score and warning as a message.
 - The calculator itself is unchanged underneath: any `pack …` entry still shows cells, voltage, capacity, energy, optional C-rate current and the matched-cell warning, whether or not it solves the round. `example` loads the worked example as a demo only — it sets no best score, uses no attempt and cannot be banked with `next` even where it fits (type the pack yourself to solve); where the demo is the exact fit it is charged the full hint debt — all three tiers, 45 banked points less any hints already spent, so it is never a cheaper answer key than hinting (and refused once hints are spent), reloading a loaded demo is refused, and it refuses to overwrite a solved pack. A solved pack is likewise locked against further `pack` entries until `next` or `reset`. `reset` restarts the current round keeping round, solved total, banked points, best, and the hints and attempts already spent (so it cannot refund hint costs; a lost round eases by +2 relief misses per loss, cap +4, with its debt kept); only the explicit `reset all` returns to a fresh round 1, and even that keeps the seed variant and any hint debt already spent, so hint-then-reset cannot refund a reveal.
 
-## Manifest & Capabilities (`app.toml`)
+## Host ABI & Platform Contracts
 
-- **App ID / Version:** `battery-pack-calc` (`0.1.0`)
-- **Program:** `kind = "roc-world"`, `source = "program/"`
-- **Web interface:** `mode = "adapter"`, `route = "/battery-pack-calc"`
-- **WASM bundle:** `web/battery-pack-calc-web.wasm`
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface / input:** `default_surface = "semantic"`, `line_mode = true`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []`
-- **Runtime `wants` (`core/App.roc`):** emits `{}`.
+Declared in `pkgs/id/apps/battery-pack-calc/app.toml` and verified against `core/App.roc` and the host adapters (conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md)):
+
+- **Manifest & Routing:** `id = "battery-pack-calc"`, `name = "Battery Pack Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/battery-pack-calc"`), `wasm_bundle = "web/battery-pack-calc-web.wasm"`.
+- **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:32` (244 inline `expect` tests; `program` exports the 8-field `roc-world` record wrapped with `Panel.keep_status`, and `layout` renders via `Panel.with_help(panel(model), "Try an example")`).
+- **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = App.program`; `stdio/main.roc` exports `program = App.stdio_program`.
 
 ## Commands, Records & Snapshots
 
-Inputs are single-line commands capped at `160` UTF-8 bytes (`Commands.read(raw, 160)`). Before dispatch — and therefore before any tape, command-log or snapshot recording — input is canonicalised: ASCII is lowercased, tabs/newlines become spaces, space runs collapse, and the first word is mapped through the alias table (`[Hint]`/`clue`/`tip` → `hint`, `[Next]`/`advance`/`continue` → `next` (no single-letter alias, so a stray keypress cannot advance), `[Status]`/`score`/`goal`/`challenge` → `status`, `[Reset]`/`restart`/`clear` → `reset`, `[Example]`/`demo` → `example`, `[Help]`/`?` → `help`, `build`/`design`/`calc` → `pack`). Over-cap input passes through untouched so the dispatcher's own cap and feedback still apply, and newlines are preserved so pasted multi-line input is refused ("Enter one command at a time") instead of being joined into one command.
+Inputs are single-line commands capped at `160` UTF-8 bytes (`Commands.dispatch(model, input, 160, ...)`). Before dispatch — and therefore before any tape, command-log or snapshot recording — input is canonicalised (`canonical` in `core/App.roc`): ASCII is lowercased, tabs become spaces, space runs collapse, and the first word is mapped through the alias table (`[Hint]`/`clue`/`tip` → `hint`, `[Next]`/`advance`/`continue` → `next` (no single-letter alias, so a stray keypress cannot advance), `[Status]`/`score`/`goal`/`challenge` → `status`, `[Reset]`/`restart`/`clear` → `reset`, `[Example]`/`demo` → `example`, `[Help]`/`?` → `help`, `build`/`design`/`calc` → `pack`). Over-cap input passes through untouched so the dispatcher's own cap and feedback still apply, and newlines are preserved so pasted multi-line input is refused ("Enter one command at a time") instead of being joined into one command.
 
 - `pack <cell_v> <cell_ah> <series> <parallel> [crate]`: compute pack totals (and optional continuous current limit), and score the pack against the current round. A correct-cell miss uses one of 6 attempts; the sixth loses the round.
 - `hint`: escalating hint for the current round (no arguments, three maximum, -15 banked points each).
@@ -64,7 +62,3 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/battery-pack-calc/program/buil
 nix develop ./pkgs/id --command bash pkgs/id/apps/battery-pack-calc/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/battery-pack-calc/stdio/build.sh
 ```
-
-## Manifest metadata
-
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/battery-pack-calc` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/battery-pack-calc-web.wasm"`.

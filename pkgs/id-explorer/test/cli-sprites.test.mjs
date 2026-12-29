@@ -1165,3 +1165,17 @@ test("regression (4A–4H): playhouse defaultBoard() parses real Game.roc views 
   }
 });
 
+test("oracle: cli-sprites handles null-prototype/Symbol inputs, case-insensitive epidemic-grid '.', and overflowing draw coords", () => {
+  assert.equal(
+    resolveCliGameType("unknown-slug", [Object.create(null), Symbol("r")], { genres: [Object.create(null), Symbol("g"), "roguelike"] }),
+    "roguelike",
+  );
+  assert.equal(resolveCliSprite("roguelike", Object.create(null)), null);
+  assert.equal(resolveCliSprite("roguelike", Symbol("t")), null);
+  assert.equal(resolveCliSprite("sim-sandbox", ".", { id: "EPIDEMIC-GRID" })?.name, "person_recovered");
+  assert.equal(resolveCliSprite("sim-sandbox", ".", { id: " epidemic-grid " })?.name, "person_recovered");
+  const rec = makeRoundRectOnlyRecorder();
+  assert.equal(drawPixelSprite(rec.c, CLI_SPRITE_LIBRARY.hero_knight, 1e308, 1e308, 1e308, 1e308), false);
+});
+
+

@@ -107,8 +107,7 @@ fn validate_enforces_ranges_disjoint_lists_and_single_line_warnings() {
     assert!(bad_tier.validate().is_err());
 
     let mut duplicate_preferred = realtime_declaration();
-    duplicate_preferred.preferred_carriers =
-        vec![DeliveryCarrier::Quic, DeliveryCarrier::Quic];
+    duplicate_preferred.preferred_carriers = vec![DeliveryCarrier::Quic, DeliveryCarrier::Quic];
     assert!(duplicate_preferred.validate().is_err());
 
     let mut overlap = realtime_declaration();

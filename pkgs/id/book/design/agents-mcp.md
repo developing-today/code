@@ -90,9 +90,8 @@ The four generations describe an agent that connects, joins and acts. Connecting
 
 ## What exists today
 
-Grounding, from the web/MCP survey for this book (checkout `1ccb4a19457`, 2026-11-23):
-
 Grounding, verified against `pkgs/id` (`afd50e1815c`, 2026-12-22):
+
 - Shipped: a library-level translator and policy point in `crates/id-caps/src/mcp_bridge.rs` and `crates/id-caps/src/mcp_policy.rs`, exercised by `pkgs/id/tests/mcp_bridge_e2e.rs` and `pkgs/id/tests/mcp_spike_e2e.rs`. The translator is authority-free: it converts one MCP tool call into a shell-contract client frame (JSON), a locally rendered answer from observed server frames, or a session close. It holds no credentials; the only secret-named value it touches is the agent's own join capability, passed through into the `join` frame — the value itself is never printed in this book, only its name.
 - Shipped: 7 v1 tools in a pinned order — `world.join`, `world.leave`, `screen.read`, `screen.subscribe`, `object.inspect`, `program.invoke`, `chat.post`. The unsupported `presence.set` was removed in #22376: presence is connection-scoped, established by join and ended by closing, with no separate presence frame. Five names are forbidden as tools, matching the v1 design's five non-tools: `capability.mint`, `credential.read`, `audit.mutate`, `world.export`, `host.exec`. The full tool table is in [The MCP bridge](../reference/mcp.md).
 - Shipped: the policy layer. A policy session wraps a bridge session and enforces, in order, the capability-ceiling check, a quota charge before execution, and exactly one hash-chained, journal-key-signed audit event per action, refusals included. It enforces the stale-decision rule on `screen_revision` and per-tool sliding-window rate limits. Quota exhaustion parks the agent with the world event whose kind is `agent_parked` and reason `quota_exhausted`. `world.leave` is never refused by ceiling or quota and is charged nothing, but it is audited.

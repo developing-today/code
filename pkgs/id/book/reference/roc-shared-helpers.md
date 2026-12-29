@@ -15,6 +15,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 | Need                                                  | Call                                                              |
 | ----------------------------------------------------- | ----------------------------------------------------------------- |
 | Bytes to text, or `""` if not UTF-8                   | `RocText.text_of(bytes)`                                          |
+| Read a byte at an index, or `0` if out of bounds      | `RocText.byte_at(bytes, index)`                                   |
 | Trim ASCII space, tab, CR and LF                      | `RocText.trim(text)`                                              |
 | ASCII lower or upper case                             | `RocText.lowercase(text)`, `RocText.uppercase(text)`              |
 | First space-separated word and the rest               | `RocText.split_first_word(text)`                                  |
@@ -25,6 +26,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 | Keep any text on one saved line                       | `RocText.escape_line(text)`, `RocText.unescape_line(text)`        |
 | The indices `0` to `n - 1`, or a run of integers      | `RocList.indices(n)`, `RocList.range(start, end)`                 |
 | Replace one list item, ignoring an index past the end | `RocList.replace_at(items, index, item)`                          |
+| Small `U64` min, max, distance and floor subtraction  | `RocNum.min_u64`, `max_u64`, `abs_diff`, `sub_floor`              |
 | Keep a step out of a dispatcher that compiles too big | `RocApart.run(either, value, step)`                               |
 
 ## JSON (`lib` and `json`)
@@ -35,6 +37,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 | Read a member's number with `U64.from_str`, or a fallback | `RocJson.get_number_u64_or(value, key, fallback)`                           |
 | Whether a member's number reads with `U64.from_str`       | `RocJson.has_number_u64(value, key)`                                        |
 | A number value read with `U64.from_str`, or a fallback    | `RocJson.as_number_u64_or(value, fallback)`                                 |
+| A string value, or a fallback                             | `RocJson.as_string_or(value, fallback)`                                     |
 | Read a member's number as at most N digits, or a fallback | `RocJson.get_digits_u64_or(value, key, max_digits, fallback)`               |
 | A member, or `Null`                                       | `RocJson.get_or_null(value, key)`                                           |
 | A member's array as strings, or a fallback                | `RocJson.get_strings_or(value, key, fallback)`                              |
@@ -43,6 +46,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 | Quote a string as a JSON token                            | `JsonText.quote(text)` with `json: "../../../packages/id-json/package.roc"` |
 | A mouse or touch release: button, click, cell             | `Pointer.read(event)`, then `.release`, `.button`, `.is_click`, `.x`, `.y`  |
 | A click event for a test to feed to `update`              | `Pointer.click(button, x, y)`                                               |
+| Pre-v2 viewer projection identity (`Seat`, `Role`, `Spectator`, `PublicArchive`) | `Viewer.is_eq`, `participant_id`, `is_seat`, `has_role`, `is_public`        |
 
 ## Seeds, hashes and games
 
@@ -72,7 +76,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 `HiddenView` returns `Redacted(length)` for a hidden hand and `FaceDown` for a
 hidden card, and conceals everything when the viewer or a mask is out of
 range. It only shapes what is shown: the host must still bind the viewer to
-a seat, and the full model must never be sent.
+a seat, and the full model must never be sent. Likewise, `Viewer` (`examples/roc-world/Viewer.roc`, exposed by `package.roc` and excluded from `platform.roc`'s 9-module ABI v1 surface) mirrors the pre-v2 viewer projection vocabulary in [`ABI.md`](../../examples/roc-world/ABI.md#viewer-projection-contract-pre-v2) without enabling ABI v2 entrypoints or authenticating the caller.
 
 The book's [app development guide](../development/app-development.md) walks
 through the Midway kit.
@@ -110,6 +114,7 @@ Alias: `util: "../../../packages/id-utility-kit/package.roc"`.
 | `pin a`/`pin b` and `compare`, listed in `extra_lines`                      | `WorkspaceCommands.pin(model, words, current, summary)`, `WorkspaceCommands.compare(model, words)` |
 | `pin a <seq>`, `pin b <seq>` and `pin clear` too                            | `WorkspaceCommands.pin_history(model, words, current, entry_of)`                                   |
 | A pinned slot as one line                                                   | `Workspace.format_slot(label, slot)`                                                               |
+| Build a history/pin entry from current state, command, and summary          | `Workspace.current_entry(ws, current, summary)`                                                    |
 | Whether a workspace is untouched, or holds one calculation                  | `Workspace.is_pristine(state)`, `Workspace.is_single_calculation(state, command)`                  |
 
 `WorkspaceCommands` works on any model with `workspace`, `ok`, `message`
@@ -130,11 +135,6 @@ snapshot, persistence_hint, rev, pinned, presets })`.
   `crates/id-core/src/idbundle_v2.rs`): `Backup.artifact(name, media_type, text)`,
   `Backup.manifest_json(app_id, backup_id, entries)`, and
   `Backup.digest(backup_id, instances, entries)`.
-
-Its `id.backup/v2` manifest: `Backup.manifest_json(app_id, backup_id,
-entries)`, with each entry from `Backup.artifact(name, media_type, text)` and
-the BLAKE3 manifest digest available directly via
-`Backup.digest(backup_id, instances, entries)`.
 
 ## Checks
 

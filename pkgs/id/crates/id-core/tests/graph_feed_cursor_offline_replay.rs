@@ -12,8 +12,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::graph::feed_cursor::{
-    FEED_CURSOR_VERSION, FIRST_PROJECTION_SEQ, FeedCursor, FeedCursorError, FeedEntry,
-    FeedLedger, FrontierPin, LedgerError, SourcePosition,
+    FEED_CURSOR_VERSION, FIRST_PROJECTION_SEQ, FeedCursor, FeedCursorError, FeedEntry, FeedLedger,
+    FrontierPin, LedgerError, SourcePosition,
 };
 
 fn key(byte: u8) -> [u8; 32] {

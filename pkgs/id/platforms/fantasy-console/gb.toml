@@ -1,13 +1,16 @@
-# Game Boy (DMG) homebrew platform declaration (Epic #31813, issue #31717).
+# Game Boy (DMG) homebrew cartridge machine declaration (Epic #31813,
+# issue #31717; classified as a cartridge machine under #32083).
 #
 # Written in the provider declaration format family (format_version = 1).
 # Clean-room MIT Sharp SM83 / LR35902 emulator compiled with Zig 0.16.0 to
 # import-free wasm32-freestanding WebAssembly (shared core with gbc.toml).
 # Firmware-free post-boot initialization — zero proprietary Nintendo boot ROM
-# or trademarked header logo bytes.
+# or trademarked header logo bytes. Not an ID/Roc app execution platform
+# (roc_app_platform = false).
 
 format_version = 1
-kind = "platform"
+kind = "cartridge-machine"
+roc_app_platform = false
 name = "gb"
 display_name = "Game Boy (DMG) Homebrew"
 version = 1
@@ -15,6 +18,12 @@ epoch = 1
 provenance = "host-attested-catalogue"
 
 companions = []
+
+[compatibility]
+upstream_name = "Game Boy (DMG)"
+tier = "homebrew-subset"
+guest_format = "Game Boy DMG homebrew ROM (.gb)"
+scope = "Clean-room Zig WASM Sharp SM83 firmware-free DMG homebrew subset (160x144, mappers ROM-only/MBC1/MBC3/MBC5, rejects CGB-only ROMs, no Nintendo boot ROM, audio omitted). Not an ID/Roc app platform."
 
 [components.display]
 kind = "framebuffer"

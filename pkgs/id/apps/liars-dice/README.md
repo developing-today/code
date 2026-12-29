@@ -27,19 +27,19 @@ The commitment is a plain SHA-256 in Roc, checked against the FIPS 180-2 test ve
 
 ## Commands
 
-| Command                 | Effect                                                |
-| ----------------------- | ----------------------------------------------------- |
-| `solo`, `cpu`           | Toggle computer seats after `p1` (viewer becomes `p1`) |
-| `as p1..p6\|spectator`  | Choose the viewer                                     |
-| `seats <2-6>`           | Set the number of seats before the first roll         |
+| Command                 | Effect                                                                           |
+| ----------------------- | -------------------------------------------------------------------------------- |
+| `solo`, `cpu`           | Toggle computer seats after `p1` (viewer becomes `p1`)                           |
+| `as p1..p6\|spectator`  | Choose the viewer                                                                |
+| `seats <2-6>`           | Set the number of seats before the first roll                                    |
 | `roll [salt]`           | Roll and commit; no salt picks one for the viewer, else 8 to 64 of `a-z 0-9 - _` |
-| `bid <quantity> <face>` | Raise the bid, on your turn                           |
-| `raise`                 | Make a sensible bid for the viewer, on its turn       |
-| `liar`, `call`          | Challenge the last bid, on your turn                  |
-| `hint`                  | Your count of the bid face and the expected count     |
-| `next`                  | After a game is over, start another (seed + 1)        |
-| `reset`                 | Start a new game with the same seats                  |
-| `help`, `quit`          | Show the commands, or end the session                 |
+| `bid <quantity> <face>` | Raise the bid, on your turn                                                      |
+| `raise`                 | Make a sensible bid for the viewer, on its turn                                  |
+| `liar`, `call`          | Challenge the last bid, on your turn                                             |
+| `hint`                  | Your count of the bid face and the expected count                                |
+| `next`                  | After a game is over, start another (seed + 1)                                   |
+| `reset`                 | Start a new game with the same seats                                             |
+| `help`, `quit`          | Show the commands, or end the session                                            |
 
 The stdio view carries a `[Solo] [Roll] [Raise] [Liar] [Hint] [Next]` button row.
 
@@ -54,7 +54,7 @@ Declared in `app.toml` and implemented in `core/App.roc`:
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop` (`core/App.roc` includes 41 inline `expect` tests):
+From `pkgs/id`, inside `nix develop` (`core/App.roc` includes 39 inline `expect` tests):
 
 ```sh
 roc test apps/liars-dice/core/main.roc

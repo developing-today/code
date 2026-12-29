@@ -281,7 +281,12 @@ fn validate_specializations_enforces_all_fail_closed_invariants() {
     );
 
     // Disallowed / unknown capabilities: wildcard, <unknown>, RegistryProbe, nonexistent.
-    for forbidden in ["*", UNKNOWN_CAP_USAGE_KEY, "RegistryProbe", "cap.does.not.exist"] {
+    for forbidden in [
+        "*",
+        UNKNOWN_CAP_USAGE_KEY,
+        "RegistryProbe",
+        "cap.does.not.exist",
+    ] {
         let m = sample_manifest(vec![sample_entry("export", "roc-world", forbidden)]);
         assert_eq!(
             validate_specializations(&m, None, &PROVIDER_REGISTRY),
@@ -331,7 +336,10 @@ fn canonical_digest_is_permutation_invariant_and_64_lowercase_hex() {
     );
     assert_eq!(m1.entry_count(), 2);
     assert_eq!(m1.entries_for_platform("roc-world").len(), 1);
-    assert_eq!(m1.max_divergence(), Some(DivergenceSeverity::FeatureExtended));
+    assert_eq!(
+        m1.max_divergence(),
+        Some(DivergenceSeverity::FeatureExtended)
+    );
     assert!(!m1.has_blocking_divergence());
 }
 
@@ -377,10 +385,14 @@ fn detect_parity_drift_covers_reflexivity_blocking_guards_and_capability_changes
     };
     let epoch_rep = detect_parity_drift(&snap_v1, &snap_regressed);
     assert!(epoch_rep.requires_blocking_action());
-    assert!(epoch_rep.findings.contains(&ParityDriftFinding::EpochRegression {
-        baseline_epoch: 5,
-        candidate_epoch: 4,
-    }));
+    assert!(
+        epoch_rep
+            .findings
+            .contains(&ParityDriftFinding::EpochRegression {
+                baseline_epoch: 5,
+                candidate_epoch: 4,
+            })
+    );
 
     // Same-epoch declaration equivocation is Blocking.
     let snap_equiv = PlatformParitySnapshot {
@@ -389,12 +401,10 @@ fn detect_parity_drift_covers_reflexivity_blocking_guards_and_capability_changes
     };
     let equiv_rep = detect_parity_drift(&snap_v1, &snap_equiv);
     assert!(equiv_rep.requires_blocking_action());
-    assert!(
-        equiv_rep
-            .findings
-            .iter()
-            .any(|f| matches!(f, ParityDriftFinding::SameEpochDeclarationEquivocation { .. }))
-    );
+    assert!(equiv_rep.findings.iter().any(|f| matches!(
+        f,
+        ParityDriftFinding::SameEpochDeclarationEquivocation { .. }
+    )));
 
     // Platform mismatch is Blocking.
     let snap_other_plat = PlatformParitySnapshot {
@@ -420,12 +430,20 @@ fn detect_parity_drift_covers_reflexivity_blocking_guards_and_capability_changes
     let drop_rep = detect_parity_drift(&snap_v1, &snap_v2_dropped);
     assert!(drop_rep.has_regressions());
     assert!(drop_rep.requires_blocking_action());
-    assert!(drop_rep.findings.contains(&ParityDriftFinding::ActiveCapabilityDropped {
-        entry_id: "export".to_owned(),
-        dropped_capabilities: BTreeSet::from(["fs.sandbox.write".to_owned()]),
-        broke_passing_preflight: true,
-    }));
-    assert!(drop_rep.render_summary().contains("Preflight no longer passes."));
+    assert!(
+        drop_rep
+            .findings
+            .contains(&ParityDriftFinding::ActiveCapabilityDropped {
+                entry_id: "export".to_owned(),
+                dropped_capabilities: BTreeSet::from(["fs.sandbox.write".to_owned()]),
+                broke_passing_preflight: true,
+            })
+    );
+    assert!(
+        drop_rep
+            .render_summary()
+            .contains("Preflight no longer passes.")
+    );
 
     // Restoring that capability in epoch 7 is Informational (non-regressive).
     let snap_v3_restored = PlatformParitySnapshot {
@@ -437,7 +455,10 @@ fn detect_parity_drift_covers_reflexivity_blocking_guards_and_capability_changes
     let restore_rep = detect_parity_drift(&snap_v2_dropped, &snap_v3_restored);
     assert!(restore_rep.has_drift());
     assert!(!restore_rep.has_regressions());
-    assert_eq!(restore_rep.highest_severity, ParityDriftSeverity::Informational);
+    assert_eq!(
+        restore_rep.highest_severity,
+        ParityDriftSeverity::Informational
+    );
     assert!(
         restore_rep
             .findings

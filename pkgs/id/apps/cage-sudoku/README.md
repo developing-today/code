@@ -64,22 +64,22 @@ snapshot tape entry before recording.
 
 ## Controls
 
-| Command                               | Effect                                                                |
-| ------------------------------------- | --------------------------------------------------------------------- |
-| `set <r> <c> <v>` (`put`, `s`, `place`, `fill`)        | Place digit `v` at 1-based row `r`, col `c`                           |
-| `clear <r> <c>` (`erase`, `del`, `remove`, `delete`)      | Clear cell `(r, c)` back to empty                                     |
-| `note <r> <c> <v>` (`mark`, `pencil`) | Toggle pencil mark `v` on a blank cell                                |
-| `notes`                               | Toggle detailed pencil notes overlay                                  |
-| `cages`                               | Toggle full cage target/operator legend                               |
-| `check` (`validate`, `verify`)        | Validate rows/cols/boxes/cages; report wrong cells, lives, hints left |
-| `hint` (`clue`)                       | Fix a wrong cell or fill a blank cell (campaign budget 4/10, reset-proof) |
-| `undo` (`back`)                       | Revert the previous edit (strikes/hints not refunded)                 |
-| `next` (`go`, `continue`)             | Next unsolved puzzle, keeping campaign progress and score             |
-| `puzzle <1..4>` / `mode <name>`       | Switch puzzle (`1=kenken`, `2=killer`, `3=classic`, `4=cage`)         |
-| `reset` (`restart`, `retry`)          | Retry the current puzzle; campaign, hints and grade spend are kept    |
-| `seed <n>`                            | Start a fresh campaign at deterministic seed `n`                      |
-| `records` (`export`, `json`)          | Toggle raw JSON export (`app_result` completion schema)               |
-| `help` / `?` / `rules`                | Toggle command help overlay                                           |
+| Command                                              | Effect                                                                    |
+| ---------------------------------------------------- | ------------------------------------------------------------------------- |
+| `set <r> <c> <v>` (`put`, `s`, `place`, `fill`)      | Place digit `v` at 1-based row `r`, col `c`                               |
+| `clear <r> <c>` (`erase`, `del`, `remove`, `delete`) | Clear cell `(r, c)` back to empty                                         |
+| `note <r> <c> <v>` (`mark`, `pencil`)                | Toggle pencil mark `v` on a blank cell                                    |
+| `notes`                                              | Toggle detailed pencil notes overlay                                      |
+| `cages`                                              | Toggle full cage target/operator legend                                   |
+| `check` (`validate`, `verify`)                       | Validate rows/cols/boxes/cages; report wrong cells, lives, hints left     |
+| `hint` (`clue`)                                      | Fix a wrong cell or fill a blank cell (campaign budget 4/10, reset-proof) |
+| `undo` (`back`)                                      | Revert the previous edit (strikes/hints not refunded)                     |
+| `next` (`go`, `continue`)                            | Next unsolved puzzle, keeping campaign progress and score                 |
+| `puzzle <1..4>` / `mode <name>`                      | Switch puzzle (`1=kenken`, `2=killer`, `3=classic`, `4=cage`)             |
+| `reset` (`restart`, `retry`)                         | Retry the current puzzle; campaign, hints and grade spend are kept        |
+| `seed <n>`                                           | Start a fresh campaign at deterministic seed `n`                          |
+| `records` (`export`, `json`)                         | Toggle raw JSON export (`app_result` completion schema)                   |
+| `help` / `?` / `rules`                               | Toggle command help overlay                                               |
 
 ## Export & Save Schemas
 
@@ -95,13 +95,20 @@ Single JSON object containing `app_id` (`"cage-sudoku"`), `seed`, `puzzle`, `puz
 ## Verification
 
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/cage-sudoku/game/main.roc
-roc check pkgs/id/apps/cage-sudoku/program/main.roc
-roc check pkgs/id/apps/cage-sudoku/web/main.roc
-roc check pkgs/id/apps/cage-sudoku/stdio/main.roc
+nix develop ./pkgs/id --command bash -c '
+  roc test pkgs/id/apps/cage-sudoku/game/main.roc &&
+  roc check pkgs/id/apps/cage-sudoku/program/main.roc &&
+  roc check pkgs/id/apps/cage-sudoku/web/main.roc &&
+  roc check pkgs/id/apps/cage-sudoku/stdio/main.roc &&
+  bash pkgs/id/apps/cage-sudoku/program/build.sh &&
+  bash pkgs/id/apps/cage-sudoku/web/build.sh &&
+  bash pkgs/id/apps/cage-sudoku/stdio/build.sh
+'
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app cage-sudoku
 ```
+
+- `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.
+- `roc test pkgs/id/apps/cage-sudoku/game/main.roc` runs the 46 inline `expect` checks in `game/Game.roc`.
 
 ## Host ABI & Platform Contracts
 
