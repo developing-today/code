@@ -8,15 +8,7 @@
  * following the same pattern as the theme preference in theme.ts.
  */
 
-export type MarkColor =
-  | "green"
-  | "cyan"
-  | "orange"
-  | "purple"
-  | "red"
-  | "yellow"
-  | "pink"
-  | "white";
+export type MarkColor = "green" | "cyan" | "orange" | "purple" | "red" | "yellow" | "pink" | "white";
 
 export const MARK_COLORS: readonly MarkColor[] = [
   "green",

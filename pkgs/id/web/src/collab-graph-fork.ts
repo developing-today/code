@@ -65,8 +65,10 @@ type History = { doc: string; revisions: Record<string, HistoryRow> };
 export function historyRevision(doc: string, tip: GraphDivergence["base"], row: HistoryRow, selected?: string) {
   const checkpoint = graphDocumentRevision(doc, tip);
   requireGraph(
-    row && row.checkpointObject === checkpoint.id &&
-      row.snapshot === checkpoint.file.hash && row.bytes === checkpoint.bytes.length,
+    row &&
+      row.checkpointObject === checkpoint.id &&
+      row.snapshot === checkpoint.file.hash &&
+      row.bytes === checkpoint.bytes.length,
     "history checkpoint",
   );
   let published = checkpoint;
@@ -74,13 +76,21 @@ export function historyRevision(doc: string, tip: GraphDivergence["base"], row: 
     const { receipt } = row.merge;
     const [base, left, right] = receipt.objects;
     requireGraph(
-      receipt.objects.length === 3 && new Set(receipt.objects).size === 3 &&
-        row.parents.length === 2 && row.parents[0] !== row.parents[1] && receipt.target === row.object,
+      receipt.objects.length === 3 &&
+        new Set(receipt.objects).size === 3 &&
+        row.parents.length === 2 &&
+        row.parents[0] !== row.parents[1] &&
+        receipt.target === row.object,
       "history parents",
     );
     const source = graphRecord({
-      schema: "id.collab.merge-parents/v1", doc, base, left, right,
-      baseHead: receipt.base, parents: row.parents,
+      schema: "id.collab.merge-parents/v1",
+      doc,
+      base,
+      left,
+      right,
+      baseHead: receipt.base,
+      parents: row.parents,
     }).id;
     published = fileFor(tip.pm, source);
   }
@@ -103,9 +113,7 @@ export function graphDocumentBranches(
     const current = history?.(actor);
     if (history) requireGraph(current?.doc === path.doc && classification === "private", "history document");
     const revision = (tip: GraphDivergence["base"]) => ({
-      ...(current
-        ? historyRevision(path.doc, tip, current.revisions[tip.head])
-        : graphDocumentRevision(path.doc, tip)),
+      ...(current ? historyRevision(path.doc, tip, current.revisions[tip.head]) : graphDocumentRevision(path.doc, tip)),
       document: path.doc,
       classification,
     });

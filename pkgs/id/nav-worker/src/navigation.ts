@@ -20,11 +20,7 @@
 //   exactly like Vec::dedup_by after a stable sort.
 
 import { blake3 } from "../../../hosted-primitives/src/blake3.ts";
-import {
-  decodeCanonical,
-  encodeCanonical,
-  type CborValue,
-} from "../../../hosted-primitives/src/canonical-cbor.ts";
+import { decodeCanonical, encodeCanonical, type CborValue } from "../../../hosted-primitives/src/canonical-cbor.ts";
 
 /** Domain separator for request digests bound into cursors. */
 const REQUEST_DOMAIN = new TextEncoder().encode("id.graph.navigation.request.v1");
@@ -33,16 +29,7 @@ const REQUEST_DOMAIN = new TextEncoder().encode("id.graph.navigation.request.v1"
 export const NAV_CURSOR_VERSION = 2n;
 
 /** The v1 node types (record Decision 1), in declaration order. */
-export const NODE_KINDS = [
-  "note",
-  "board",
-  "post",
-  "reply",
-  "chat-thread",
-  "version",
-  "fork",
-  "actor",
-] as const;
+export const NODE_KINDS = ["note", "board", "post", "reply", "chat-thread", "version", "fork", "actor"] as const;
 export type NodeKind = (typeof NODE_KINDS)[number];
 
 /** The v1 edge types (record Decision 1), in declaration order. */
@@ -79,14 +66,9 @@ export function allows(kind: EdgeKind, from: NodeKind, to: NodeKind): boolean {
     case "shared-as":
       return from === "note" && to === "post";
     case "anchored-to":
-      return (
-        (from === "reply" && (to === "note" || to === "version")) ||
-        (from === "chat-thread" && isObject(to))
-      );
+      return (from === "reply" && (to === "note" || to === "version")) || (from === "chat-thread" && isObject(to));
     case "contains":
-      return (
-        (from === "board" && to === "post") || (from === "post" && to === "reply")
-      );
+      return (from === "board" && to === "post") || (from === "post" && to === "reply");
     case "authored-by":
       return isObject(from) && to === "actor";
     case "edited-as":
@@ -140,10 +122,7 @@ export function edgeId(edge: NavEdge): string {
   if (edge.part_anchor === null && !edge.disputed) {
     return `${edge.kind}:${edge.from}>${edge.to}`;
   }
-  const anchor =
-    edge.part_anchor === null
-      ? ""
-      : `@${edge.part_anchor.revision}#${edge.part_anchor.selector}`;
+  const anchor = edge.part_anchor === null ? "" : `@${edge.part_anchor.revision}#${edge.part_anchor.selector}`;
   return `${edge.kind}:${edge.from}>${edge.to}${anchor}:disputed=${edge.disputed}`;
 }
 
@@ -157,10 +136,7 @@ export class GraphError extends Error {
     | "MissingEndpoint"
     | "UntypedRelationship"
     | "InvalidEdgeMetadata";
-  constructor(
-    variant: GraphError["variant"],
-    message: string,
-  ) {
+  constructor(variant: GraphError["variant"], message: string) {
     super(message);
     this.variant = variant;
   }
@@ -223,17 +199,11 @@ export class NavGraph {
   insertEdge(edge: NavEdge): void {
     const fromNode = this.nodes.get(edge.from);
     if (fromNode === undefined) {
-      throw new GraphError(
-        "MissingEndpoint",
-        `edge names node \`${edge.from}\`, which the graph does not hold`,
-      );
+      throw new GraphError("MissingEndpoint", `edge names node \`${edge.from}\`, which the graph does not hold`);
     }
     const toNode = this.nodes.get(edge.to);
     if (toNode === undefined) {
-      throw new GraphError(
-        "MissingEndpoint",
-        `edge names node \`${edge.to}\`, which the graph does not hold`,
-      );
+      throw new GraphError("MissingEndpoint", `edge names node \`${edge.to}\`, which the graph does not hold`);
     }
     const from = fromNode.kind;
     const to = toNode.kind;
@@ -256,12 +226,7 @@ export class NavGraph {
         "a `anchored-to` edge has invalid metadata: part-anchor metadata is valid only on chat-thread anchored-to edges",
       );
     }
-    if (
-      edge.disputed &&
-      edge.kind !== "discusses" &&
-      edge.kind !== "anchored-to" &&
-      edge.kind !== "derived-from"
-    ) {
+    if (edge.disputed && edge.kind !== "discusses" && edge.kind !== "anchored-to" && edge.kind !== "derived-from") {
       throw new GraphError(
         "InvalidEdgeMetadata",
         `a \`${edge.kind}\` edge has invalid metadata: disputed edge metadata is valid only on ordinary chat anchor relations`,
@@ -287,17 +252,11 @@ export class NavGraph {
   insertDisputedThreadCandidate(thread: string, object: string): void {
     const fromNode = this.nodes.get(thread);
     if (fromNode === undefined) {
-      throw new GraphError(
-        "MissingEndpoint",
-        `edge names node \`${thread}\`, which the graph does not hold`,
-      );
+      throw new GraphError("MissingEndpoint", `edge names node \`${thread}\`, which the graph does not hold`);
     }
     const toNode = this.nodes.get(object);
     if (toNode === undefined) {
-      throw new GraphError(
-        "MissingEndpoint",
-        `edge names node \`${object}\`, which the graph does not hold`,
-      );
+      throw new GraphError("MissingEndpoint", `edge names node \`${object}\`, which the graph does not hold`);
     }
     if (fromNode.kind !== "chat-thread" || !isObject(toNode.kind)) {
       throw new GraphError(
@@ -457,11 +416,7 @@ export function requestDigest(request: Request, operation: Operation): Uint8Arra
 }
 
 /** An opaque continuation token for the next page of one request. */
-export function mintCursor(
-  digest: Uint8Array,
-  generation: bigint,
-  key: OrderKey,
-): Uint8Array {
+export function mintCursor(digest: Uint8Array, generation: bigint, key: OrderKey): Uint8Array {
   return encodeCanonical({
     kind: "array",
     value: [
@@ -475,11 +430,7 @@ export function mintCursor(
 }
 
 /** The order key this cursor resumes after — mirrors NavCursor::resume. */
-export function resumeCursor(
-  bytes: Uint8Array,
-  digest: Uint8Array,
-  generation: bigint,
-): OrderKey {
+export function resumeCursor(bytes: Uint8Array, digest: Uint8Array, generation: bigint): OrderKey {
   let value: CborValue;
   try {
     value = decodeCanonical(bytes);
@@ -552,10 +503,7 @@ function paginate<T>(
   fanoutCut: Truncation | null,
 ): Page<T> {
   const digest = requestDigest(request, operation);
-  const after =
-    request.cursor === null
-      ? null
-      : resumeCursor(request.cursor, digest, request.authority_generation);
+  const after = request.cursor === null ? null : resumeCursor(request.cursor, digest, request.authority_generation);
   candidates.sort((a, b) => compareKeys(a[0], b[0]));
   const deduped: [OrderKey, T][] = [];
   for (const candidate of candidates) {
@@ -572,12 +520,8 @@ function paginate<T>(
   } else {
     truncated = fanoutCut;
   }
-  const pageSize = Math.min(
-    Math.max(request.page_size, 1),
-    Math.max(bounds.max_page_size, 1),
-  );
-  const visible =
-    after === null ? rest : rest.filter(([key]) => compareKeys(key, after) > 0);
+  const pageSize = Math.min(Math.max(request.page_size, 1), Math.max(bounds.max_page_size, 1));
+  const visible = after === null ? rest : rest.filter(([key]) => compareKeys(key, after) > 0);
   const items: T[] = [];
   let last: OrderKey | null = null;
   let index = 0;
@@ -586,10 +530,7 @@ function paginate<T>(
     last = key;
     items.push(item);
   }
-  const next =
-    index < visible.length && last !== null
-      ? mintCursor(digest, request.authority_generation, last)
-      : null;
+  const next = index < visible.length && last !== null ? mintCursor(digest, request.authority_generation, last) : null;
   return { items, next, truncated };
 }
 
@@ -611,8 +552,7 @@ function visibleSteps(
     steps.push([edge, node]);
   }
   steps.sort((a, b) => {
-    if (a[0].created_at !== b[0].created_at)
-      return a[0].created_at < b[0].created_at ? -1 : 1;
+    if (a[0].created_at !== b[0].created_at) return a[0].created_at < b[0].created_at ? -1 : 1;
     return compareIds(edgeId(a[0]), edgeId(b[0]));
   });
   let cut: Truncation | null = null;
@@ -631,12 +571,7 @@ function stepCandidates(steps: [NavEdge, NavNode][]): [OrderKey, Step][] {
 }
 
 /** `neighbors(node, edgeTypes?, direction)` — mirrors neighbors(). */
-export function neighbors(
-  graph: NavGraph,
-  request: Request,
-  canSee: CanSee,
-  bounds: Bounds,
-): Page<Step> {
+export function neighbors(graph: NavGraph, request: Request, canSee: CanSee, bounds: Bounds): Page<Step> {
   visibleTarget(graph, request.target, canSee);
   const [steps, cut] = visibleSteps(
     graph,
@@ -650,12 +585,7 @@ export function neighbors(
 }
 
 /** `backlinks(node)` — mirrors backlinks(). */
-export function backlinks(
-  graph: NavGraph,
-  request: Request,
-  canSee: CanSee,
-  bounds: Bounds,
-): Page<Step> {
+export function backlinks(graph: NavGraph, request: Request, canSee: CanSee, bounds: Bounds): Page<Step> {
   visibleTarget(graph, request.target, canSee);
   const [steps, cut] = visibleSteps(
     graph,
@@ -670,11 +600,7 @@ export function backlinks(
 
 /** The thread a post or reply belongs to: a post is its own thread; a
  * reply's thread is the visible post that contains it. */
-function threadRoot(
-  graph: NavGraph,
-  node: NavNode,
-  canSee: CanSee,
-): NavNode | undefined {
+function threadRoot(graph: NavGraph, node: NavNode, canSee: CanSee): NavNode | undefined {
   if (node.kind === "post" || node.kind === "chat-thread") return node;
   if (node.kind === "reply") {
     for (const [edge, parent] of graph.incident(node.id, "in")) {
@@ -687,24 +613,12 @@ function threadRoot(
 }
 
 /** `threads-for-object(object)` — mirrors threads_for_object(). */
-export function threadsForObject(
-  graph: NavGraph,
-  request: Request,
-  canSee: CanSee,
-  bounds: Bounds,
-): Page<NavNode> {
+export function threadsForObject(graph: NavGraph, request: Request, canSee: CanSee, bounds: Bounds): Page<NavNode> {
   const target = visibleTarget(graph, request.target, canSee);
   const roots = new Map<string, NavNode>();
   const own = threadRoot(graph, target, canSee);
   if (own !== undefined) roots.set(own.id, { ...own });
-  const [outgoing, outCut] = visibleSteps(
-    graph,
-    target.id,
-    "out",
-    (kind) => kind === "shared-as",
-    canSee,
-    bounds,
-  );
+  const [outgoing, outCut] = visibleSteps(graph, target.id, "out", (kind) => kind === "shared-as", canSee, bounds);
   const [incoming, inCut] = visibleSteps(
     graph,
     target.id,
@@ -745,12 +659,7 @@ export function threadsForObject(
 }
 
 /** `history-for-object(object)` — mirrors history_for_object(). */
-export function historyForObject(
-  graph: NavGraph,
-  request: Request,
-  canSee: CanSee,
-  bounds: Bounds,
-): Page<Step> {
+export function historyForObject(graph: NavGraph, request: Request, canSee: CanSee, bounds: Bounds): Page<Step> {
   visibleTarget(graph, request.target, canSee);
   const [versions, versionCut] = visibleSteps(
     graph,
@@ -760,21 +669,8 @@ export function historyForObject(
     canSee,
     bounds,
   );
-  const [forks, forkCut] = visibleSteps(
-    graph,
-    request.target,
-    "in",
-    (kind) => kind === "forked-from",
-    canSee,
-    bounds,
-  );
-  return paginate(
-    stepCandidates([...versions, ...forks]),
-    request,
-    "history",
-    bounds,
-    versionCut ?? forkCut,
-  );
+  const [forks, forkCut] = visibleSteps(graph, request.target, "in", (kind) => kind === "forked-from", canSee, bounds);
+  return paginate(stepCandidates([...versions, ...forks]), request, "history", bounds, versionCut ?? forkCut);
 }
 
 /** The answer to a bounded path query. */
@@ -803,16 +699,9 @@ export function path(
   while (queue.length > 0) {
     const [current, depth] = queue.shift()!;
     if (depth === depthCap) {
-      const hasDeeper = graph
-        .incident(current, request.direction)
-        .some(([edge, other]) => {
-          return (
-            admits(request, edge.kind) &&
-            canSee(other) &&
-            graph.node(other) !== undefined &&
-            !seen.has(other)
-          );
-        });
+      const hasDeeper = graph.incident(current, request.direction).some(([edge, other]) => {
+        return admits(request, edge.kind) && canSee(other) && graph.node(other) !== undefined && !seen.has(other);
+      });
       if (hasDeeper && truncated === null) {
         truncated = { bound: "depth", limit: depthCap };
       }

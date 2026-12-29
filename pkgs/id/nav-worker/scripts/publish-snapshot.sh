@@ -33,39 +33,73 @@ dry_run=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --snapshot)
-      [ $# -ge 2 ] || { echo "publish-snapshot: --snapshot needs a value" >&2; usage; exit 2; }
-      snapshot="$2"; shift 2 ;;
-    --snapshot=*)
-      snapshot="${1#--snapshot=}"; shift ;;
-    --bucket)
-      [ $# -ge 2 ] || { echo "publish-snapshot: --bucket needs a value" >&2; usage; exit 2; }
-      bucket="$2"; shift 2 ;;
-    --bucket=*)
-      bucket="${1#--bucket=}"; shift ;;
-    --key)
-      [ $# -ge 2 ] || { echo "publish-snapshot: --key needs a value" >&2; usage; exit 2; }
-      key="$2"; shift 2 ;;
-    --key=*)
-      key="${1#--key=}"; shift ;;
-    --dry-run)
-      dry_run=1; shift ;;
-    *)
-      echo "publish-snapshot: unaccounted argument: $1" >&2; usage; exit 2 ;;
+  --snapshot)
+    [ $# -ge 2 ] || {
+      echo "publish-snapshot: --snapshot needs a value" >&2
+      usage
+      exit 2
+    }
+    snapshot="$2"
+    shift 2
+    ;;
+  --snapshot=*)
+    snapshot="${1#--snapshot=}"
+    shift
+    ;;
+  --bucket)
+    [ $# -ge 2 ] || {
+      echo "publish-snapshot: --bucket needs a value" >&2
+      usage
+      exit 2
+    }
+    bucket="$2"
+    shift 2
+    ;;
+  --bucket=*)
+    bucket="${1#--bucket=}"
+    shift
+    ;;
+  --key)
+    [ $# -ge 2 ] || {
+      echo "publish-snapshot: --key needs a value" >&2
+      usage
+      exit 2
+    }
+    key="$2"
+    shift 2
+    ;;
+  --key=*)
+    key="${1#--key=}"
+    shift
+    ;;
+  --dry-run)
+    dry_run=1
+    shift
+    ;;
+  *)
+    echo "publish-snapshot: unaccounted argument: $1" >&2
+    usage
+    exit 2
+    ;;
   esac
 done
 
 if [ -z "$snapshot" ]; then
-  echo "publish-snapshot: --snapshot is required" >&2; usage; exit 2
+  echo "publish-snapshot: --snapshot is required" >&2
+  usage
+  exit 2
 fi
 if [ ! -f "$snapshot" ]; then
-  echo "publish-snapshot: snapshot file not found: $snapshot" >&2; exit 1
+  echo "publish-snapshot: snapshot file not found: $snapshot" >&2
+  exit 1
 fi
 if ! grep -q '"snapshot_version"[[:space:]]*:[[:space:]]*1' "$snapshot"; then
-  echo "publish-snapshot: $snapshot is not a version-1 snapshot envelope" >&2; exit 1
+  echo "publish-snapshot: $snapshot is not a version-1 snapshot envelope" >&2
+  exit 1
 fi
 if ! command -v wrangler >/dev/null 2>&1; then
-  echo "publish-snapshot: wrangler is not on PATH" >&2; exit 1
+  echo "publish-snapshot: wrangler is not on PATH" >&2
+  exit 1
 fi
 
 if [ "$dry_run" -eq 1 ]; then
