@@ -299,7 +299,7 @@
       "protected_environments": ["desktop-commander-production"],
       "health_url": "https://commander.security.cab/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "3aa6dce73f9ed00dbf4da9003f1a37725460999d",
+      "last_deployed_commit": "23d6265152f172f30dd82b36dccffea8ea4b78d2",
       "baseline_missing": false,
       "secrets_referenced": [
         "BRIDGE_ACCESS_CLIENT_ID",
