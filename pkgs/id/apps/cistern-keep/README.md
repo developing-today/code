@@ -60,7 +60,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/cistern-keep/stdio/build.sh
 
 This app implements the canonical host ABI contracts documented in
 [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
-[`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol),
+[`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md),
 [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and
 [`roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig):
 

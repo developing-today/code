@@ -37,9 +37,13 @@ Declared in `app.toml`:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/ice-crown/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app ice-crown
 ```
 
 ## Host ABI & Platform Contracts

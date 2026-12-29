@@ -14,10 +14,14 @@ Declared in `app.toml`:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/http-status-ref/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/http-status-ref/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/http-status-ref/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/http-status-ref/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/http-status-ref/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/http-status-ref/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/http-status-ref/stdio/build.sh
 node pkgs/id/apps/http-status-ref/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app http-status-ref
 ```
 
 ## Commands & Input Limits
