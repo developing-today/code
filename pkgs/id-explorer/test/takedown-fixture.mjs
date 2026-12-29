@@ -27,7 +27,42 @@ export const submit = (actor, data, overrides) => signControl(actor.keys.private
   at: Date.now(), nonce: crypto.randomUUID(), operation: "request-takedown", data, ...overrides,
 });
 
-export async function fixture(t, { circles = false, accountHost = false, sharedReview = false, mail = false, outlet, channel } = {}) {
+// In-memory mailbox RPC, only in the disposable account fixture. The
+// first address misses so both lookups have to use the trusted catalog.
+function reviewMailbox(owner) {
+  owner.evidenceCalls = [];
+  return {
+    idFromName: name => name,
+    get: address => ({
+      async evidence(ref, actor, part) {
+        owner.evidenceCalls.push({ address, ref, actor, part });
+        if (address !== "dmca@developing-today.com" || owner.mailMode === "missing") return null;
+        if (owner.mailMode === "withdraw") owner.noMail = true;
+        if (part === "summary") return Response.json({
+          bytes: 2, parts: 1, extraction: "complete", ambiguous: false,
+          ...(owner.mailMode === "extra" && { sender: "private" }),
+        });
+        if (part !== null && part !== 0) throw Error("No such document");
+        let i = 0;
+        const bytes = part === null ? [41, 42] : [82];
+        return new Response(new ReadableStream({
+          pull(controller) {
+            if (i === 1 && owner.mailMode === "interrupt") owner.revoked = ref;
+            controller.enqueue(Uint8Array.of(bytes[i++]));
+            if (i === bytes.length) controller.close();
+          },
+          cancel() { owner.mailCancelled = true; },
+        }, { highWaterMark: 0 }), { headers: {
+          "content-type": owner.mailMode === "active" ? "text/html" : "application/octet-stream",
+          "content-disposition": "inline", "x-sender": "private",
+        } });
+      },
+    }),
+  };
+}
+
+export async function fixture(t, { circles = false, accountHost = false, sharedReview = false,
+  mail = false, mailReview = false, outlet, channel } = {}) {
   const admin = await pair();
   const operator = "u-" + Buffer.from(await crypto.subtle.exportKey("raw", admin.publicKey)).toString("hex");
   const { outputFiles } = await build({
@@ -45,6 +80,7 @@ export async function fixture(t, { circles = false, accountHost = false, sharedR
       import { descriptor, digest, unpack } from "./graph/pack.mjs";
       import { loadBatch } from "./graph/batch.mjs";
       const proof = n => digest(Uint8Array.of(n));
+      ${reviewMailbox.toString()}
       const wall = Date.now;
       let offset = 0;
       Date.now = () => wall() + offset;
@@ -83,6 +119,7 @@ export async function fixture(t, { circles = false, accountHost = false, sharedR
             reportableAccount: (actor, id) => id !== this.unfollowable &&
               { id, proof: proof(39), classification: this.sealed === id ? "private" : "public" },
             canReadReview: (actor, ref) => ref !== this.revoked,
+            canReadMail: (actor, ref) => !this.noMail && actor === "${operator}" && !!retained?.(ref),
             goodStanding: () => !this.badStanding,
             takedownPeer: home => home === this.peer,
             peerChannel: (home, actor) => env.OUTBOX && home === this.peer && actor === "${operator}" && {
@@ -133,7 +170,9 @@ export async function fixture(t, { circles = false, accountHost = false, sharedR
               this.administration ??= new AdministrationFixture(this.storage, this.accounts, "${operator}", cases);
               return this.administration.admin;
             } : null;
+            const mailboxes = ${!!mailReview} ? reviewMailbox(this) : null;
             const host = origin => createTakedownHost(this.accounts, {
+              mailboxes,
               origin, trust, admit: () => true, circleFollows: ${!!circles}, bindAdministration,
             });
             this.host = host("${origin}");
@@ -268,6 +307,34 @@ export async function fixture(t, { circles = false, accountHost = false, sharedR
               return Response.json(await this.circles.open(request, this.intake.notifications, value));
             else if (op === "refuse-post") this.refusePost = value;
             else if (op === "notifications") return Response.json(await this.intake.notifications.handle(request, value));
+            else if (this.evidenceCalls && op === "mail-calls") return Response.json(this.evidenceCalls);
+            else if (this.evidenceCalls && op === "mail-mode") {
+              this.mailMode = value;
+              this.noMail = value === "deny";
+            }
+            else if (this.evidenceCalls && op === "probe-mail") {
+              this.mailMode = interrupt;
+              this.mailCancelled = false;
+              this.revoked = null;
+              const reply = await this.host.handle(new Request("${origin}/private/takedowns", {
+                method: "POST", headers: { cookie: request.headers.get("cookie"), origin: "${origin}",
+                  "content-type": "application/json" },
+                body: JSON.stringify({ actor: session.id, op: "mail-file", value }),
+              }));
+              if (reply.status !== 200) return Response.json({ status: reply.status });
+              const reader = reply.body.getReader();
+              const first = (await reader.read()).value[0];
+              if (interrupt === "cancel") {
+                await reader.cancel();
+                return Response.json({ first, cancelled: this.mailCancelled });
+              }
+              if (interrupt === "logout")
+                authority.sql("DELETE FROM web_sessions WHERE hash=?", session.sessionHash);
+              if (interrupt === "demote") this.demoted = true;
+              let blocked = false;
+              try { await reader.read(); } catch { blocked = true; }
+              return Response.json({ first, blocked });
+            }
             else if (this.notifyMail && op === "mail-deliver") {
               this.failDelivery = interrupt === "fail-delivery";
               try { return Response.json({ id: this.notifyMail(value) }); }
