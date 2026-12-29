@@ -117,9 +117,16 @@ fn relay_sinks_rejects_non_http_queries_fragments_whitespace_and_duplicates() {
     assert!(RelaySinks::new(["https://relay.example.net#frag"]).is_err());
     assert!(RelaySinks::new(["https://relay.example.net/path with space"]).is_err());
     assert!(RelaySinks::new(["https:///no-host"]).is_err());
-    assert!(RelaySinks::new([DEVELOPING_TODAY_RELAY, &format!("{DEVELOPING_TODAY_RELAY}///")]).is_err());
+    assert!(
+        RelaySinks::new([
+            DEVELOPING_TODAY_RELAY,
+            &format!("{DEVELOPING_TODAY_RELAY}///")
+        ])
+        .is_err()
+    );
 
-    let normalized = RelaySinks::new([format!("{DEVELOPING_TODAY_RELAY}///")]).expect("valid relay");
+    let normalized =
+        RelaySinks::new([format!("{DEVELOPING_TODAY_RELAY}///")]).expect("valid relay");
     assert_eq!(normalized.bases(), [DEVELOPING_TODAY_RELAY]);
 }
 

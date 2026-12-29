@@ -4,12 +4,12 @@ Zero-dependency pure Roc package for in-app economies, peer-to-peer trading, and
 auction houses. All balances and prices use integer minor units (`U64`) with
 explicit overflow checks and no floating-point arithmetic.
 
-Use `econ: "../package.roc"` in a sibling consumer such as
+Use `econ: "../package.roc"` ([`package.roc`](package.roc)) in a sibling consumer such as
 [the tests](tests/package.roc).
 
 ## Modules
 
-- **`Currency`** — Multi-currency accounts using `U64` minor units (`u64_max`,
+- **[`Currency`](Currency.roc)** — Multi-currency accounts using `U64` minor units (`u64_max`,
   `max_decimals` = `18`), bank setup and queries (`empty`, `register_currency`,
   `has_currency`, `get_currency`, `balance_of`), checked
   `checked_add` / `checked_sub` / `checked_mul_bps`, atomic `mint` / `burn` /
@@ -18,7 +18,7 @@ Use `econ: "../package.roc"` in a sibling consumer such as
   (`total_supply`, `total_minted`, `total_burned`, `supply_conserved`, full
   ledger replay via `conserved`), and decimal display formatting
   (`format_minor`, `format_amount`).
-- **`Trade`** — Atomic two-phase user-to-user trade state machine
+- **[`Trade`](Trade.roc)** — Atomic two-phase user-to-user trade state machine
   (`Open` → `Locked` → `Confirmed` → `Executed` / `Cancelled`) driven via
   `open`, `empty_offer`, `validate_offer`, `offer_changed`, `lock`, `unlock`,
   `confirm`, `cancel`, and `apply`. Any `offer_changed` event unconditionally
@@ -27,7 +27,7 @@ Use `econ: "../package.roc"` in a sibling consumer such as
   (`item_balance`, `add_item`, `total_item_supply`) pair with `validate_escrow`
   and `execute` to reject duplicate items, zero quantities, stale revisions,
   overflow, and unavailable currency or items without mutating prior state.
-- **`Auction`** — Timed listings (`Status`: `Active`, `Sold`, `Buyout`,
+- **[`Auction`](Auction.roc)** — Timed listings (`Status`: `Active`, `Sold`, `Buyout`,
   `ExpiredUnsold`, `Cancelled`) backed by a `Currency.Bank` escrow account via
   `new_house`, `create_listing`, `get_listing`, `minimum_next_bid`,
   `effective_price`, `place_bid`, `buyout`, `settle_expired`, and
@@ -44,9 +44,15 @@ Use `econ: "../package.roc"` in a sibling consumer such as
 
 ## Tests
 
+From the repository root:
+
 ```sh
-cd pkgs/id/packages/id-economy
-roc test tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-economy/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-economy/package.roc
 ```
 
-`tests/package.roc` exposes `package [Consumer] { econ: "../package.roc" }`; `tests/EconomyCurrency0225z.roc` is present in `tests/` but is not yet listed in `tests/package.roc`.
+The [test manifest](tests/package.roc) imports [`package.roc`](package.roc) under the `econ` alias and runs [`tests/Consumer.roc`](tests/Consumer.roc) (33 `expect` assertions) and [`tests/EconomyCurrency0225z.roc`](tests/EconomyCurrency0225z.roc) (1 `expect` assertion), complementing 9 inline `expect` assertions across `Currency.roc` (1), `Trade.roc` (4), and `Auction.roc` (4) (43 total).
+
+## Scheduled CI & Fleet Registry
+
+Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) and checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).

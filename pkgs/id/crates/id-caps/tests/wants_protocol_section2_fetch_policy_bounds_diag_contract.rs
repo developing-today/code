@@ -109,7 +109,11 @@ fn fetch_policy_new_enforces_field_validation_precedence_and_empty_collection_re
                     "expected path_prefixes error, got: {msg}"
                 );
             }
-            other => return Err(format!("expected Policy path_prefixes error, got {other:?}")),
+            other => {
+                return Err(format!(
+                    "expected Policy path_prefixes error, got {other:?}"
+                ));
+            }
         }
     }
 
@@ -128,19 +132,15 @@ fn fetch_policy_admit_enforces_2048_byte_url_ceiling_precedence_and_rule_order()
             128,
             Some(5_000),
         ),
-        make_rule(
-            "api.example.com",
-            &["https"],
-            &["GET"],
-            &["/"],
-            4_096,
-            None,
-        ),
+        make_rule("api.example.com", &["https"], &["GET"], &["/"], 4_096, None),
     ])
     .map_err(|err| format!("valid policy should construct: {err}"))?;
 
     // Exact MAX_HTTP_FETCH_URL_BYTES (2048) is admitted; 2049 fails with BadUrl.
-    let exact_url = https_url_of_len("https://api.example.com/v1/weather/", MAX_HTTP_FETCH_URL_BYTES)?;
+    let exact_url = https_url_of_len(
+        "https://api.example.com/v1/weather/",
+        MAX_HTTP_FETCH_URL_BYTES,
+    )?;
     assert_eq!(exact_url.len(), MAX_HTTP_FETCH_URL_BYTES);
     let matched = policy
         .admit("GET", &exact_url)
@@ -246,7 +246,11 @@ fn redirect_chain_enforces_hop_limit_and_downgrade_precedence_and_pins_redirect_
             .map_err(|err| format!("expected hop {step} to succeed: {err}"))?;
     }
     assert_eq!(upgrade_chain.hops(), MAX_REDIRECT_HOPS);
-    for location in ["http://127.0.0.1/secret", "https://127.0.0.1/", "http://[::1]/"] {
+    for location in [
+        "http://127.0.0.1/secret",
+        "https://127.0.0.1/",
+        "http://[::1]/",
+    ] {
         assert_eq!(
             upgrade_chain.follow(&policy, location),
             Err(FetchRefusal::TooManyRedirects),
@@ -258,7 +262,8 @@ fn redirect_chain_enforces_hop_limit_and_downgrade_precedence_and_pins_redirect_
 }
 
 #[test]
-fn host_network_cidr_edges_and_recording_store_zero_ttl_overwrite_semantics() -> Result<(), String> {
+fn host_network_cidr_edges_and_recording_store_zero_ttl_overwrite_semantics() -> Result<(), String>
+{
     // Exact CIDR boundary pairs: (address, expected_is_host_network).
     let ipv4_edges = [
         (Ipv4Addr::new(0, 255, 255, 255), true),
@@ -285,11 +290,21 @@ fn host_network_cidr_edges_and_recording_store_zero_ttl_overwrite_semantics() ->
     let ipv6_edges = [
         (Ipv6Addr::new(0xfbff, 0, 0, 0, 0, 0, 0, 1), false),
         (Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 0), true),
-        (Ipv6Addr::new(0xfdff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff), true),
+        (
+            Ipv6Addr::new(
+                0xfdff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff,
+            ),
+            true,
+        ),
         (Ipv6Addr::new(0xfe00, 0, 0, 0, 0, 0, 0, 1), false),
         (Ipv6Addr::new(0xfe7f, 0, 0, 0, 0, 0, 0, 1), false),
         (Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0), true),
-        (Ipv6Addr::new(0xfebf, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff), true),
+        (
+            Ipv6Addr::new(
+                0xfebf, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff,
+            ),
+            true,
+        ),
         (Ipv6Addr::new(0xfec0, 0, 0, 0, 0, 0, 0, 1), false),
     ];
     for (addr, expected) in ipv6_edges {

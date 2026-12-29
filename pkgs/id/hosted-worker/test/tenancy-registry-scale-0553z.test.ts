@@ -101,8 +101,14 @@ describe("tenancy-registry scale & cryptographic rebind invariants (0553z)", () 
 
     // Fast-path malformed hex checks fail closed.
     assert.equal(await verifyRebindRecord(servicePub, { ...records[0], serviceSignature: "not-hex" }), false);
-    assert.equal(await verifyRebindRecord(servicePub, { ...records[0], newKeyCountersignature: "0".repeat(126) }), false);
-    assert.equal(await verifyRebindRecord(servicePub, { ...records[0], newIrohId: records[0].newIrohId.toUpperCase() }), false);
+    assert.equal(
+      await verifyRebindRecord(servicePub, { ...records[0], newKeyCountersignature: "0".repeat(126) }),
+      false,
+    );
+    assert.equal(
+      await verifyRebindRecord(servicePub, { ...records[0], newIrohId: records[0].newIrohId.toUpperCase() }),
+      false,
+    );
 
     // Tampered payload field fails service signature check.
     assert.equal(

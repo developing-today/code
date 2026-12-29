@@ -93,8 +93,8 @@ relying on color.
 ## Platform contract, state, and records
 
 [`app.toml`](./app.toml) registers `loom-loop` (`name = "Loom Loop"`,
-`version = "0.1.0"`, `primary_genre = "indie"`,
-`genres = ["indie", "strategy"]`) with `[program]` (`kind = "roc-world"`,
+`version = "0.1.0"`, `primary_genre = "puzzle"`,
+`genres = ["puzzle", "logic"]`) with `[program]` (`kind = "roc-world"`,
 `source = "program/"`) and `[interfaces.web]` (`mode = "adapter"`,
 `route = "/loom-loop"`). Under `[platforms]`, it declares
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
@@ -160,13 +160,17 @@ saved level, loom, and score, so they match live play.
   Exposes a custom `program = { init, update, view }` adapter (line 10)
   against
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc),
+  driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)),
   handling `state`, `records`, and `quit`/`exit` directly while forwarding
   other lines to `(Game.program.update)(model.game, 1, line)`.
   [`stdio/build.sh`](./stdio/build.sh) is a zero-argument standalone `x64musl`
   native build emitting `stdio/loom-loop-stdio`.
 - **Capabilities & wants ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**:
-  `wants` returns `"{}"` with no capability requests, matching
-  `purity = "pure"` and `permissions = []` in [`app.toml`](./app.toml).
+  `wants` (`game/Game.roc:504-505`, verified by `expect wants(init(0)) == "{}"`
+  at `game/Game.roc:780`; 42 inline `expect` checks total) returns `"{}"` with
+  no capability requests, matching `purity = "pure"` and `permissions = []` in
+  [`app.toml`](./app.toml) lines 22–23.
 
 ## Build and test
 

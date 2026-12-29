@@ -975,6 +975,7 @@ layout = |m, _w, _h| view(m)
 wants : Model -> Str
 wants = |m| {
     active = !over(m) and !idle(m) and !m.paused and !m.show_help
+    ms : U64
     ms =
         if m.circuit == 3 {
             240
@@ -1477,6 +1478,10 @@ expect {
 }
 expect run(["i", "tick"]).cpu == 2 and run(["w", "tick"]).cpu == 1 and run(["w", "j", "tick"]).cpu == 0 and run(["i", "w", "tick"]).cpu == 0
 expect update(finish, 1, "tick").a == finish.a and update(finish, 1, "tick").b == finish.b
+# The host accepts whole milliseconds only. Verify the closing quote too.
+expect Str.contains(wants(run(["w"])), "\"time.tick:300\"")
+expect Str.contains(wants(run(["c", "w"])), "\"time.tick:270\"")
+expect Str.contains(wants(run(["c", "c", "w"])), "\"time.tick:240\"")
 expect Str.contains(wants(finish), "\"subscribe\":[]")
 expect update(finish, 1, "reset").a == init(0).a and update(finish, 1, "reset").best_score == finish.best_score
 

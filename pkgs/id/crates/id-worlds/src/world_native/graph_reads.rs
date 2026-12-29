@@ -1,4 +1,4 @@
-//! One admitted graph range per native probe. The native guest has no
+//! One admitted scalar or range per native read. The native guest has no
 //! socket or file access. Only its host holds the pinned file and source.
 
 use std::io;
@@ -11,6 +11,8 @@ use serde_json::Value;
 
 use crate::world::{WorldEvent, WorldEventKind, WorldProgram};
 use crate::world_caps::{MAX_EVENT_BYTES, Request, parse_wants};
+
+pub mod scalar;
 
 const FRAME: usize = 44 * 1024;
 const MIN: usize = 16 << 10;
@@ -39,9 +41,9 @@ pub struct Limits {
 
 /// A single authorized public object, pinned by the trusted caller.
 pub struct Grant<'a> {
-    /// Exact descriptor ID in the app's grant.
+    /// Granted content or descriptor ID. Ranges require the descriptor.
     pub object: &'a str,
-    /// Pinned chunked file descriptor.
+    /// Pinned public file descriptor. Ranges require a chunked file.
     pub file: &'a Value,
     /// Publisher from the verified admission.
     pub publisher: &'a str,
@@ -165,14 +167,14 @@ impl Journal {
     }
 }
 
-fn token(value: &str) -> bool {
+pub(super) fn token(value: &str) -> bool {
     (1..=128).contains(&value.len())
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
-fn want(program: &mut dyn WorldProgram) -> Result<Request> {
+pub(super) fn want(program: &mut dyn WorldProgram) -> Result<Request> {
     let raw = program.wants()?.context("missing graph request")?;
     let mut wants = parse_wants(&raw)?;
     ensure!(
@@ -707,6 +709,27 @@ mod tests {
             })
         }
 
+        fn empty() -> Result<Self> {
+            // Keep the underlying store populated. Only the empty root is
+            // reachable and a read must never ask it for a group or chunk.
+            let mut fixture = Self::new()?;
+            let mut root: Manifest = serde_json::from_slice(&fixture.root.1)?;
+            root.hash = cid(&[]);
+            root.size = 0;
+            root.count = 0;
+            root.groups.clear();
+            fixture.root = node(MANIFEST, serde_json::to_vec(&root)?)?;
+            fixture.file = file(
+                &root.hash,
+                0,
+                "id.chunked/v1",
+                &[format!("id:chunks/v1/{}", fixture.root.0)],
+                "bytes",
+            )?;
+            fixture.object = validate(&fixture.file)?;
+            Ok(fixture)
+        }
+
         fn grant(&self) -> Grant<'_> {
             Grant {
                 object: &self.object,
@@ -870,6 +893,51 @@ mod tests {
     }
 
     #[test]
+    fn test_zero_length_read_checks_manifest_and_replays_one_terminal_event() -> Result<()> {
+        let full = Fixture::new()?;
+        let empty = Fixture::empty()?;
+        for (fixture, offset) in [(&empty, 0), (&full, 0), (&full, 7), (&full, SIZE)] {
+            let mut grant = fixture.grant();
+            grant.limits.output = 0;
+            grant.limits.effects = 1;
+            let mut guest = fixture.guest(offset, offset);
+            let journal = read(&mut guest, &grant, &mut |q| {
+                assert_eq!(q.kind, "manifest");
+                fixture.pull(q)
+            })?;
+            assert_eq!(journal.pulls, 1);
+            assert_eq!(journal.verified_chunks, 0);
+            assert_eq!(journal.bandwidth, fixture.root.1.len());
+            assert_eq!(guest.events.len(), 1);
+            assert_eq!(
+                serde_json::from_str::<Value>(&guest.events[0])?,
+                json!({"cap":"result","ok":true,"id":"read0","value":{
+                    "object":fixture.object,"ref":fixture.file["hash"],"offset":offset,
+                    "size":0,"encoding":"base64","data":"","done":true
+                }})
+            );
+            let mut offline = fixture.guest(offset, offset);
+            grant.limits.bandwidth = 0;
+            let reference = journal.reference()?;
+            replay(&mut offline, &grant, &journal, &reference)?;
+            assert_eq!(offline.events, guest.events);
+            grant.active = &|| false;
+            let mut denied = fixture.guest(offset, offset);
+            assert!(replay(&mut denied, &grant, &journal, &reference).is_err());
+            assert!(denied.events.is_empty());
+        }
+        let mut denied = empty.guest(0, 0);
+        let bad = read(&mut denied, &empty.grant(), &mut |q| {
+            let mut frame = empty.pull(q)?;
+            frame.bytes[0] ^= 1;
+            Ok(frame)
+        });
+        assert!(bad.is_err());
+        assert!(denied.events.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn test_range_fetches_only_the_covering_chunk_and_honors_exact_authority() -> Result<()> {
         let fixture = Fixture::new()?;
         let mut guest = fixture.guest(7, 26);
@@ -980,7 +1048,14 @@ mod tests {
         let web: Value = serde_json::from_slice(&output.stdout)?;
         let fixture = Fixture::new()?;
         assert_eq!(web["object"], fixture.object);
-        for (label, start, end) in [("full", 0, SIZE), ("range", 7, 26)] {
+        let empty = Fixture::empty()?;
+        for (fixture, label, start, end) in [
+            (&fixture, "full", 0, SIZE),
+            (&fixture, "range", 7, 26),
+            (&fixture, "eof", SIZE, SIZE),
+            (&fixture, "point", 7, 7),
+            (&empty, "empty", 0, 0),
+        ] {
             let mut guest = fixture.guest(start, end);
             let journal = read(&mut guest, &fixture.grant(), &mut |q| fixture.pull(q))?;
             let hashes: Vec<_> = guest
@@ -1005,6 +1080,38 @@ mod tests {
     #[cfg(all(feature = "sandbox-exec", target_os = "linux", target_arch = "x86_64"))]
     #[test]
     #[ignore = "requires the compiled x64musl Roc fixture and Linux Landlock"]
+    fn test_roc_native_worker_zero_length_and_offline_replay() -> Result<()> {
+        use crate::world_native::{NativeLimits, NativeProgram};
+
+        let path = std::env::var_os("ID_GRAPH_NATIVE_GUEST").context("missing native fixture")?;
+        for (fixture, offset) in [(Fixture::empty()?, 0), (Fixture::new()?, SIZE)] {
+            let oracle = fixture.guest(offset, offset);
+            let start = || {
+                NativeProgram::new(
+                    Path::new(&path),
+                    13,
+                    NativeLimits::default(),
+                    Some(&oracle.wants),
+                )
+            };
+            let mut guest = start()?;
+            let grant = fixture.grant();
+            let journal = read(&mut guest, &grant, &mut |q| fixture.pull(q))?;
+            let recorded = guest.records()?.context("missing final frame")?;
+            let value = serde_json::from_str::<Value>(&recorded)?;
+            assert_eq!(value["value"]["size"], 0);
+            assert_eq!(value["value"]["done"], true);
+            assert_eq!(value["value"]["offset"], offset);
+            let mut offline = start()?;
+            replay(&mut offline, &grant, &journal, &journal.reference()?)?;
+            assert_eq!(offline.records()?, Some(recorded));
+        }
+        Ok(())
+    }
+
+    #[cfg(all(feature = "sandbox-exec", target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    #[ignore = "requires the compiled x64musl Roc fixture and Linux Landlock"]
     fn test_roc_native_worker() -> Result<()> {
         use crate::world_native::{NativeLimits, NativeProgram};
 
@@ -1022,6 +1129,153 @@ mod tests {
         let actual = read(&mut native, &grant, &mut |q| fixture.pull(q))?;
         assert_eq!(actual.reference()?, expected.reference()?);
         assert_eq!(native.records()?.as_ref(), oracle.events.last());
+        Ok(())
+    }
+
+    fn scalar_guest(id: &str) -> Guest {
+        Guest {
+            wants: json!({"requests":[{
+                "cap":"graph.get","id":"read1","args":{"ref":id}
+            }]})
+            .to_string(),
+            events: Vec::new(),
+            revoke_on_final: None,
+        }
+    }
+
+    #[test]
+    fn test_scalar_content_and_descriptor_reads_are_scoped_and_replayable() -> Result<()> {
+        let fixture = Fixture::new()?;
+        let bytes = "café".as_bytes();
+        let content = cid(bytes);
+        let description = file(&content, bytes.len() as u64, "text", &[], "text")?;
+        let object = validate(&description)?;
+        for id in [&object, &content] {
+            let mut grant = Grant {
+                object: id,
+                file: &description,
+                ..fixture.grant()
+            };
+            let mut guest = scalar_guest(id);
+            let log = scalar::read(&mut guest, &grant, |requested, limit| {
+                assert_eq!(requested, id);
+                assert_eq!(limit, bytes.len());
+                Ok(Some(bytes.to_vec()))
+            })?;
+            assert_eq!(log.bandwidth, bytes.len());
+            assert_eq!(
+                serde_json::from_str::<Value>(&guest.events[0])?,
+                json!({
+                    "cap":"result","id":"read1","ok":true,
+                    "value":{"ref":content,"size":5,"encoding":"utf8","data":"café"}
+                })
+            );
+            let mut replay = scalar_guest(id);
+            grant.limits.bandwidth = 0;
+            log.replay(&mut replay, &grant)?;
+            assert_eq!(replay.events, guest.events);
+            grant.policy = "different";
+            assert!(log.replay(&mut replay, &grant).is_err());
+            grant.active = &|| false;
+            assert!(scalar::read(&mut replay, &grant, |_, _| unreachable!()).is_err());
+            assert_eq!(replay.events.len(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_scalar_refusals_are_events_and_cannot_be_replayed_for_another_id() -> Result<()> {
+        let fixture = Fixture::new()?;
+        let content = cid(b"good");
+        let description = file(&content, 4, "text", &[], "text")?;
+        let mut grant = Grant {
+            object: &content,
+            file: &description,
+            ..fixture.grant()
+        };
+        for (reason, data) in [
+            ("not_found", None),
+            ("bad_content", Some(b"evil".to_vec())),
+            ("result_too_large", None),
+        ] {
+            if reason == "result_too_large" {
+                grant.limits.output = 3;
+            }
+            let mut guest = scalar_guest(&content);
+            let log = scalar::read(&mut guest, &grant, |_, _| {
+                assert_ne!(reason, "result_too_large");
+                Ok(data)
+            })?;
+            let result: Value = serde_json::from_str(&guest.events[0])?;
+            assert_eq!(result["ok"], false);
+            assert_eq!(result["value"]["error"], reason);
+            let mut replay = scalar_guest(&content);
+            log.replay(&mut replay, &grant)?;
+            assert_eq!(replay.events, guest.events);
+            assert!(
+                log.replay(&mut scalar_guest(&fixture.object), &grant)
+                    .is_err()
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(all(feature = "sandbox-exec", target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    #[ignore = "requires the native Core Graph binary, Wasm and Node"]
+    fn test_scalar_core_graph_native_and_web() -> Result<()> {
+        use crate::world_native::{NativeLimits, NativeProgram};
+        let path = std::env::var_os("ID_GRAPH_CORE_NATIVE").context("missing Core Graph")?;
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../id-explorer/test/core-graph-read.mjs");
+        let output = Command::new("node").arg(script).output()?;
+        ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let web: Value = serde_json::from_slice(&output.stdout)?;
+        let fixture = Fixture::new()?;
+        let bytes = "café".as_bytes();
+        let content = cid(bytes);
+        let description = file(&content, bytes.len() as u64, "text", &[], "text")?;
+        let object = validate(&description)?;
+        for id in [&content, &object] {
+            let grant = Grant {
+                object: id,
+                file: &description,
+                ..fixture.grant()
+            };
+            let mut native =
+                NativeProgram::new(Path::new(&path), 13, NativeLimits::default(), None)?;
+            native.update(&WorldEvent {
+                sequence: 1,
+                participant_id: 1,
+                kind: WorldEventKind::Input(format!("inspect {id}").into_bytes()),
+            })?;
+            let snapshot = native.snapshot()?.context("no snapshot")?;
+            let mut oracle = scalar_guest(id);
+            scalar::read(&mut oracle, &grant, |_, _| Ok(Some(bytes.to_vec())))?;
+            assert_eq!(web[id.as_str()]["event"], oracle.events[0]);
+            let journal = scalar::read(&mut native, &grant, |_, _| Ok(Some(bytes.to_vec())))?;
+            let mut offline = NativeProgram::new(
+                Path::new(&path),
+                13,
+                NativeLimits::default(),
+                Some(&snapshot),
+            )?;
+            journal.replay(&mut offline, &grant)?;
+            assert_eq!(native.snapshot()?, offline.snapshot()?);
+            assert_eq!(native.records()?, offline.records()?);
+            assert_eq!(
+                web[id.as_str()]["snapshot"],
+                native.snapshot()?.context("missing save")?
+            );
+            assert_eq!(
+                web[id.as_str()]["records"],
+                native.records()?.context("missing records")?
+            );
+        }
         Ok(())
     }
 }

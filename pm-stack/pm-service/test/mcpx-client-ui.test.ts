@@ -97,8 +97,12 @@ test("the owner page is no-store, nonce bound, and has a parseable secret-handli
 
 test("actual PM worker respects session state, explicit enable flag, and the pinned Google owner", async () => {
   const env = environment();
-  expect((await handlePmServiceFetch(request(), env)).status).toBe(401);
-  expect((await handlePmServiceFetch(request("invalid"), env)).status).toBe(401);
+  const unauth = await handlePmServiceFetch(request(), env);
+  expect(unauth.status).toBe(302);
+  expect(unauth.headers.get("location")).toBe("/login?next=%2Fsettings%2Fmcpx-clients");
+  const invalid = await handlePmServiceFetch(request("invalid"), env);
+  expect(invalid.status).toBe(302);
+  expect(invalid.headers.get("location")).toBe("/login?next=%2Fsettings%2Fmcpx-clients");
   expect((await handlePmServiceFetch(request("valid"), { ...env, PM_MCPX_MANAGEMENT: undefined })).status).toBe(404);
   expect((await handlePmServiceFetch(request("valid"), environment({ providerSub: "other" }))).status).toBe(404);
   expect((await handlePmServiceFetch(request("valid"), environment({ roles: ["orchestrator"] }))).status).toBe(404);

@@ -44,15 +44,14 @@ test('Merge oracle: one play per run, local scores and offline replays survive a
   assert.deepEqual(personalPlays(appId,'local',[],[remote]),[])
 })
 
-test('Transport oracle: public and private rankings are separate, trust tiers survive, viewerRank surfaces and no raw account IDs render',async()=>{
+test('Transport oracle: public and private rankings are separate, verified_tier hides self_reported by default, opt-in reveals all tiers, viewerRank surfaces and no raw account IDs render',async()=>{
   const mine=cabinetHistoryRow(completed(90),appId,owner)
   const calls=[]
-  const response=await fetchCabinetScores({id:appId},{owner,fetchImpl:async(url,options)=>{
+  const mockHandler=async(url,options)=>{
     const u=new URL(url,'https://id.test'), own=u.searchParams.has('mine'), league=u.pathname==='/try/league/api'
     calls.push(url)
     assert.equal(options.credentials,(own||league)?'same-origin':'omit')
     if(league){
-      assert.equal(u.searchParams.get('trust'),'all')
       assert.equal(u.searchParams.get('aroundViewer'),'1')
     }
     return {ok:true,json:async()=>league?
@@ -68,20 +67,33 @@ test('Transport oracle: public and private rankings are separate, trust tiers su
         stepAssistedRows:[{score:45,trust:'step_assisted'}],
         offlineRows:[{score:56,trust:'offline'}]}:
       {items:own?[{...mine,local:false}]:[{appId,runId:'public123',endedAt:35,score:65,offline:true,displayName:' '+other+' '}]}}
-  }})
+  }
+
+  // Default fetch uses trust=verified_tier and hides self_reported/step_assisted/offline.
+  const defaultResponse=await fetchCabinetScores({id:appId},{owner,fetchImpl:mockHandler})
   assert.equal(calls.length,3)
-  assert.deepEqual(response.scores.map(r=>r.tier),['Verified','Self-reported','Step-assisted','Offline'])
-  assert.equal(response.scores[0].player,'Night')
-  assert.equal(response.totalPlayers,10000)
-  assert.equal(response.viewerRank?.rank,9420)
-  assert.equal(response.viewerRank?.totalPlayers,10000)
-  assert.equal(response.viewerWindow.length,1)
-  assert.equal(response.publicPlays,1)
-  assert.equal(response.replays[0].id,'public123')
-  assert.equal(response.replays[0].offline,true)
-  assert.equal(response.replays[0].player,'Player')
-  assert.equal(response.personal[0].score,90)
-  assert.ok(!JSON.stringify(response).includes(other))
+  const defaultLeagueUrl=new URL(calls.find(u=>u.startsWith('/try/league/api')),'https://id.test')
+  assert.equal(defaultLeagueUrl.searchParams.get('trust'),'verified_tier')
+  assert.equal(defaultLeagueUrl.searchParams.get('includeOffline'),null)
+  assert.equal(defaultLeagueUrl.searchParams.get('includeSelfReported'),null)
+  assert.deepEqual(defaultResponse.scores.map(r=>r.tier),['Verified'])
+  assert.equal(defaultResponse.scores[0].player,'Night')
+  assert.equal(defaultResponse.totalPlayers,10000)
+  assert.equal(defaultResponse.viewerRank?.rank,9420)
+  assert.equal(defaultResponse.viewerRank?.totalPlayers,10000)
+  assert.equal(defaultResponse.viewerWindow.length,1)
+  assert.equal(defaultResponse.publicPlays,1)
+  assert.equal(defaultResponse.replays[0].id,'public123')
+  assert.equal(defaultResponse.replays[0].offline,true)
+  assert.equal(defaultResponse.replays[0].player,'Player')
+  assert.ok(!JSON.stringify(defaultResponse).includes(other))
+
+  // Explicit opt-in returns all four tiers while still scrubbing raw account IDs.
+  const optInResponse=await fetchCabinetScores({id:appId},{owner,trust:'all',includeOffline:true,includeSelfReported:true,fetchImpl:mockHandler})
+  assert.deepEqual(optInResponse.scores.map(r=>r.tier),['Verified','Self-reported','Step-assisted','Offline'])
+  assert.equal(optInResponse.personal[0].score,90)
+  assert.ok(!JSON.stringify(optInResponse).includes(other))
+
   const offline=await fetchCabinetScores({id:appId},{owner,fetchImpl:async()=>{throw Error('offline')},readLocal:async()=>[mine]})
   assert.equal(offline.personal[0].score,90)
   assert.equal(offline.online,false)
@@ -95,7 +107,7 @@ test('League compatibility oracle: retry only unsupported first-page parameters,
     [400,'Invalid scope.',0,false],[403,unsupported,0,false],[503,unsupported,0,false],
   ]){
     const calls=[]
-    const data=await fetchCabinetScores({id:appId},{owner,offset,fetchImpl:async(url,opts)=>{
+    const data=await fetchCabinetScores({id:appId},{owner,offset,trust:'all',includeOffline:true,includeSelfReported:true,fetchImpl:async(url,opts)=>{
       const u=new URL(url,'https://id.test')
       if(u.pathname!=='/try/league/api')return {ok:true,json:async()=>({items:[]})}
       calls.push(u.searchParams)
@@ -103,13 +115,14 @@ test('League compatibility oracle: retry only unsupported first-page parameters,
       assert.equal(u.searchParams.get('trust'),'all')
       assert.equal(u.searchParams.get('scope'),appId)
       assert.equal(u.searchParams.get('includeOffline'),'1')
+      assert.equal(u.searchParams.get('includeSelfReported'),'1')
       if(calls.length===1)return {ok:false,status,json:async()=>({error})}
       return {ok:true,json:async()=>({scope:appId,rows:[],offlineRows:[{displayName:'Fern',score:72}]})}
     }})
     assert.equal(calls.length,retry?2:1)
     assert.ok(calls[0].has('limit')&&calls[0].has('aroundViewer'))
     if(retry){
-      assert.deepEqual([...calls[1].keys()],['scope','cohort','filter','trust','includeOffline'])
+      assert.deepEqual([...calls[1].keys()],['scope','cohort','filter','trust','includeSelfReported','includeOffline'])
       assert.deepEqual(data.scores.map(row=>[row.player,row.score,row.tier]),[['Fern',72,'Offline']])
       assert.equal(data.hasMore,false)
       assert.equal(data.viewerRank,null)

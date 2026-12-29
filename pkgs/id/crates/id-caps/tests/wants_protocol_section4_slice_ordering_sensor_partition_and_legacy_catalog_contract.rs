@@ -148,7 +148,9 @@ fn section4_3_legacy_host_catalog_and_client_segment_assembly_contract() {
 
     // CATALOG_ENTRIES starts with all 90 production entries followed immediately by
     // the 2 client entries (with any test-provider entry appended strictly after).
-    assert!(CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len());
+    assert!(
+        CATALOG_ENTRIES.len() >= PRODUCTION_CATALOG_ENTRIES.len() + CLIENT_CATALOG_ENTRIES.len()
+    );
     for (idx, entry) in PRODUCTION_CATALOG_ENTRIES.iter().enumerate() {
         assert_eq!(CATALOG_ENTRIES[idx].name, entry.name);
     }

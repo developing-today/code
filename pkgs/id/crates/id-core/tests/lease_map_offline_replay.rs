@@ -198,7 +198,12 @@ fn zero_duration_renewal_and_u64_max_saturation_never_overflow() {
         vec![
             (60, RenewOutcome::Failed(RenewFailure::Expired)),
             (61, RenewOutcome::Failed(RenewFailure::Expired)),
-            (62, RenewOutcome::Renewed { expires_at: u64::MAX }),
+            (
+                62,
+                RenewOutcome::Renewed {
+                    expires_at: u64::MAX
+                }
+            ),
         ]
     );
 

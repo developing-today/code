@@ -11,7 +11,10 @@ import {
 } from "../src/blob-holder-backfill.ts";
 import type { TenancyDatabase } from "../src/tenancy-registry.ts";
 
-function fakeMetaDb(initialState: HolderDriverState | null, bindings: string[] = []): {
+function fakeMetaDb(
+  initialState: HolderDriverState | null,
+  bindings: string[] = [],
+): {
   db: TenancyDatabase;
   meta: Map<string, string>;
 } {
@@ -86,10 +89,10 @@ function fakeHolderNamespace(opts: { delayMs?: number; mode?: string } = {}) {
               await new Promise((resolve) => setTimeout(resolve, opts.delayMs));
             }
             if (url.pathname.endsWith("/sweep")) {
-              return new Response(
-                JSON.stringify({ mode: opts.mode ?? "dry", marked: 1, due: 0, deleted: [] }),
-                { status: 200, headers: { "content-type": "application/json" } },
-              );
+              return new Response(JSON.stringify({ mode: opts.mode ?? "dry", marked: 1, due: 0, deleted: [] }), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              });
             }
             return new Response(JSON.stringify({ ok: true }), {
               status: 200,
@@ -132,10 +135,7 @@ test("holderTick rejects invalid concurrency values with RangeError", async () =
   const env: HolderDriverEnv = { TENANCY_DB: db, BLOB_HOLDERS: namespace };
 
   for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
-    await assert.rejects(
-      () => holderTick(env, noopUserStub, { concurrency: bad }),
-      RangeError,
-    );
+    await assert.rejects(() => holderTick(env, noopUserStub, { concurrency: bad }), RangeError);
   }
 });
 

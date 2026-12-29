@@ -20,7 +20,7 @@ evolution only, never on execution-budget behaviour.
   file header). Bytes path (Node) and module path (workerd) both supported.
 - `src/manifest.ts` — hosted loader: refuses `portability=native` and
   declared memory over the 64MB hosted ceiling (#2057), naming the reason.
-- `src/worker.ts` — one Durable Object per world; its SQLite `journal` table
+- `src/worker.ts` — one `WorldObject` Durable Object per world (bound as `WORLD` in `wrangler.toml`, migration `v1-sqlite`); its SQLite `journal` table
   is the source of truth. `POST /step` applies + journals (snapshot, view,
   records, hash); `GET /state` returns `{step, view, records, snapshotHash}`;
   `POST /cold-start` drops the in-memory guest so the next request restores
@@ -114,7 +114,7 @@ follow-up that does not gate this PoC.
 ## Scheduling and deployment posture
 
 - **Worker Cron Triggers**: neither [`wrangler.toml`](wrangler.toml) (`id-worker-poc`, SQLite
-  `WorldObject` Durable Object) nor [`d1-journal-poc/wrangler.toml`](d1-journal-poc/wrangler.toml)
+  `WorldObject` Durable Object bound as `WORLD`) nor [`d1-journal-poc/wrangler.toml`](d1-journal-poc/wrangler.toml)
   (`id-d1-journal-poc`, local-only placeholder D1 bindings) declares any
   Cloudflare `[triggers]` cron schedules.
 - **Platform inventory**: [`pm-stack/platform/workers.json`](../../../pm-stack/platform/workers.json) lists both

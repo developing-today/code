@@ -38,7 +38,10 @@ fn ledger_kind_ranges_and_allocator_monotonic_non_recycling_standards() -> Resul
     assert_eq!(LedgerKind::System.as_str(), "system");
     assert_eq!(LedgerKind::Tenancy.as_str(), "tenancy");
 
-    assert_eq!(LedgerKind::Currency.range(), (CURRENCY_RANGE_START, LEDGER_ID_MAX));
+    assert_eq!(
+        LedgerKind::Currency.range(),
+        (CURRENCY_RANGE_START, LEDGER_ID_MAX)
+    );
     assert_eq!(LedgerKind::System.range(), (1, SYSTEM_RANGE_END));
     assert_eq!(LedgerKind::Tenancy.range(), (1, SYSTEM_RANGE_END));
 
@@ -51,13 +54,19 @@ fn ledger_kind_ranges_and_allocator_monotonic_non_recycling_standards() -> Resul
 
     let mut alloc = Allocator::new(InMemoryStore::new());
     let cap_before = alloc.remaining_capacity(LedgerKind::Currency);
-    assert_eq!(alloc.next_candidate(LedgerKind::Currency), Some(CURRENCY_RANGE_START));
+    assert_eq!(
+        alloc.next_candidate(LedgerKind::Currency),
+        Some(CURRENCY_RANGE_START)
+    );
 
     let first = alloc.allocate(LedgerKind::Currency, "cur-std-1")?;
     let second = alloc.allocate(LedgerKind::Currency, "cur-std-2")?;
     assert_eq!(first, CURRENCY_RANGE_START);
     assert_eq!(second, CURRENCY_RANGE_START + 1);
-    assert_eq!(alloc.remaining_capacity(LedgerKind::Currency), cap_before - 2);
+    assert_eq!(
+        alloc.remaining_capacity(LedgerKind::Currency),
+        cap_before - 2
+    );
 
     let out_of_range = alloc.reserve_specific(LedgerKind::Currency, SYSTEM_RANGE_END, "bad");
     assert!(matches!(
@@ -73,7 +82,11 @@ fn ledger_kind_ranges_and_allocator_monotonic_non_recycling_standards() -> Resul
 
     let reserved_sys = 42_u32;
     alloc.reserve_specific(LedgerKind::Tenancy, reserved_sys, "tenant-42")?;
-    assert!(alloc.reserve_specific(LedgerKind::Tenancy, reserved_sys, "tenant-42-dup").is_err());
+    assert!(
+        alloc
+            .reserve_specific(LedgerKind::Tenancy, reserved_sys, "tenant-42-dup")
+            .is_err()
+    );
 
     Ok(())
 }
@@ -100,10 +113,20 @@ fn account_factory_deterministic_ids_and_transfer_code_boundaries() -> Result<()
     let mut cluster = RecordingCluster {
         created: BTreeSet::new(),
     };
-    let ensured_a =
-        Factory::ensure_account(&mut cluster, CURRENCY_RANGE_START, "alice", AccountKind::Holder, "")?;
-    let ensured_b =
-        Factory::ensure_account(&mut cluster, CURRENCY_RANGE_START, "alice", AccountKind::Holder, "")?;
+    let ensured_a = Factory::ensure_account(
+        &mut cluster,
+        CURRENCY_RANGE_START,
+        "alice",
+        AccountKind::Holder,
+        "",
+    )?;
+    let ensured_b = Factory::ensure_account(
+        &mut cluster,
+        CURRENCY_RANGE_START,
+        "alice",
+        AccountKind::Holder,
+        "",
+    )?;
     assert_eq!(ensured_a, h1);
     assert_eq!(ensured_b, h1);
     assert_eq!(cluster.created.len(), 1);
@@ -119,8 +142,16 @@ fn account_factory_deterministic_ids_and_transfer_code_boundaries() -> Result<()
 
     let bounded = [
         (ISSUANCE_START, ISSUANCE_END, TransferClass::Issuance),
-        (HOLDER_TRANSFER_START, HOLDER_TRANSFER_END, TransferClass::HolderTransfer),
-        (CONVERSION_LEG_START, CONVERSION_LEG_END, TransferClass::ConversionLeg),
+        (
+            HOLDER_TRANSFER_START,
+            HOLDER_TRANSFER_END,
+            TransferClass::HolderTransfer,
+        ),
+        (
+            CONVERSION_LEG_START,
+            CONVERSION_LEG_END,
+            TransferClass::ConversionLeg,
+        ),
         (FEE_START, FEE_END, TransferClass::Fee),
         (CORRECTION_START, CORRECTION_END, TransferClass::Correction),
         (

@@ -128,6 +128,13 @@ async function exercise(browsers, peer) {
     assert.equal(arrivals.size, 2);
     assert.deepEqual(joins, [[[0, 0], [5, 6]], [[0, 0], [2, 4]]]);
     assert.deepEqual(ranges, [[5], [2, 3]]);
+    if (hosted) {
+      // The authority withdraws an admitted member while both halves are
+      // live. The other editor stays connected until native host restart.
+      await hosted.withdraw(1);
+      await wait(b, 8, "Offline");
+      await wait(a, 8);
+    }
     const reopened = await native.request({ action: "restart" });
     await Promise.all(pages.map(page => wait(page, 8, "Offline")));
     assert.deepEqual(reopened.pm, final.pm);
@@ -140,13 +147,13 @@ async function exercise(browsers, peer) {
     }
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, []);
-    hosted?.check();
+    await hosted?.check();
     completed = true;
     console.log("ID app editors converged", { carrier: peer ? "iroh" : "WS",
       joins, ranges, presence, staleRefused: true, concurrent: arrivals.size, reopened: reopened.version, revoked: true });
   } finally {
     for (const page of pages) await page.context().close();
-    hosted?.close();
+    await hosted?.close();
     http.closeAllConnections();
     http.close();
     await native.close().catch(e => { if (completed) throw e; });

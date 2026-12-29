@@ -14,11 +14,11 @@ In bandwidth-constrained IoT and IEEE 802.15.4 LoWPAN deployments (RFC 7927, RFC
 
 ## 2. Applicability to CCNx Time TLVs
 
-| CCNx TLV | Standard RFC 8609 Format | RFC 9510 Update |
-| --- | --- | --- |
-| `T_INTLIFE` (Interest Lifetime) | Hop-by-hop variable-length integer (up to 64-bit; 1-byte previously linear 0-255 ms) | `Length = 1` now ALWAYS encodes the 1-byte compact logarithmic time code; other lengths follow RFC 8609 Section 3.4.1 |
-| `T_CACHETIME` (Recommended Cache Time) | Hop-by-hop fixed 8-byte absolute POSIX epoch timestamp (ms) | `Length = 1` now ALWAYS encodes a 1-byte compact **relative** time code; other lengths follow RFC 8609 Section 3.4.2 |
-| `T_SIGTIME` / `T_EXPIRY` | Content message 64-bit absolute timestamps inside security envelope | **Unchanged** (cannot be safely compressed without altering security envelope semantics) |
+| CCNx TLV                               | Standard RFC 8609 Format                                                             | RFC 9510 Update                                                                                                       |
+| -------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `T_INTLIFE` (Interest Lifetime)        | Hop-by-hop variable-length integer (up to 64-bit; 1-byte previously linear 0-255 ms) | `Length = 1` now ALWAYS encodes the 1-byte compact logarithmic time code; other lengths follow RFC 8609 Section 3.4.1 |
+| `T_CACHETIME` (Recommended Cache Time) | Hop-by-hop fixed 8-byte absolute POSIX epoch timestamp (ms)                          | `Length = 1` now ALWAYS encodes a 1-byte compact **relative** time code; other lengths follow RFC 8609 Section 3.4.2  |
+| `T_SIGTIME` / `T_EXPIRY`               | Content message 64-bit absolute timestamps inside security envelope                  | **Unchanged** (cannot be safely compressed without altering security envelope semantics)                              |
 
 Because `T_INTLIFE` and `T_CACHETIME` are hop-by-hop headers outside the signed content envelope, forwarders supporting RFC 9510 can freely translate between 1-byte compact time codes and standard RFC 8609 encodings. For `T_CACHETIME`, a forwarder converts the incoming relative time code to an absolute local expiration timestamp upon reception and computes a fresh relative time code upon retransmission.
 
@@ -65,16 +65,16 @@ To avoid floating-point multiplication/division on constrained MCUs, scaling sec
 ## 4. Reference Test Vectors (Appendix A)
 
 | Time Code | Time Value (seconds) |
-| --- | --- |
-| `0x00` | `0.0000000` |
-| `0x01` | `0.0078125` |
-| `0x04` | `0.0312500` |
-| `0x08` | `0.0625000` |
-| `0x15` | `0.2031250` |
-| `0x28` | `1.0000000` |
-| `0x30` | `2.0000000` |
-| `0xF8` | `67108864.0000000` |
-| `0xFF` | `125829120.0000000` |
+| --------- | -------------------- |
+| `0x00`    | `0.0000000`          |
+| `0x01`    | `0.0078125`          |
+| `0x04`    | `0.0312500`          |
+| `0x08`    | `0.0625000`          |
+| `0x15`    | `0.2031250`          |
+| `0x28`    | `1.0000000`          |
+| `0x30`    | `2.0000000`          |
+| `0xF8`    | `67108864.0000000`   |
+| `0xFF`    | `125829120.0000000`  |
 
 ## 5. IANA and Security Considerations
 

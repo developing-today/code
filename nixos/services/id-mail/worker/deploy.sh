@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploys the mail Worker from config.json. Pass --dry-run to validate without deploying.
+# Deploys the mail Worker from worker-config.json. Pass --dry-run to validate without deploying.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 repo_root=$(git rev-parse --show-toplevel)

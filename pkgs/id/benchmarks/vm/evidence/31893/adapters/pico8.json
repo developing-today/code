@@ -82,11 +82,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        3.024976,
-        2.924094,
-        2.406105
-      ],
+      "p95SamplesMs": [3.024976, 2.924094, 2.406105],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0

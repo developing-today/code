@@ -103,4 +103,17 @@ cd pkgs/id/packages/id-sim-sdk
 roc test tests/package.roc
 ```
 
-`tests/package.roc` exports 19 test modules (`Consumer`, `ComponentConsumer`, `DenseConsumer`, `EntitiesConsumer`, `FixedConsumer`, `KinematicsConsumer`, `MotionConsumer`, `SimSnapshotConsumer`, `SparseConsumer`, `DistanceConsumer`, `FixedSqrtConsumer`, `MagnitudeConsumer`, `DotConsumer`, `CrossConsumer`, `LerpConsumer`, `RadiusConsumer`, `CircleBoxConsumer`, `FirstMovesConsumer`, `KinematicsVecOpsConsumer`). `tests/Fixed0014z.roc` (3 `expect` assertions covering `sim.Fixed` bounds, rounding modes, checked `abs`/`negate`, and checked `div`/`sqrt`/`hypot`/`sum_products`/`difference_products`) is present in `tests/` but is not currently wired into `tests/package.roc`.
+The [consumer suite](tests/package.roc) exposes 20 test modules (`Consumer`,
+`ComponentConsumer`, `DenseConsumer`, `EntitiesConsumer`, `FixedConsumer`,
+`KinematicsConsumer`, `MotionConsumer`, `SimSnapshotConsumer`, `SparseConsumer`,
+`DistanceConsumer`, `FixedSqrtConsumer`, `MagnitudeConsumer`, `DotConsumer`,
+`CrossConsumer`, `LerpConsumer`, `RadiusConsumer`, `CircleBoxConsumer`,
+`FirstMovesConsumer`, `KinematicsVecOpsConsumer`, and `Fixed0014z`, covering
+fixed-point bounds, rounding, checked arithmetic, and invalid input handling).
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)

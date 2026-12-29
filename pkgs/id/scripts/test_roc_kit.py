@@ -92,6 +92,8 @@ elif sys.argv[1] == "test":
         log.write("test\\n")
 elif sys.argv[1] == "build":
     host = Path.cwd().name
+    if ("--no-cache" in sys.argv) != (host == "stdio"):
+        sys.exit(19)
     output = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--output="))
     if (root / "parallel").exists():
         Path(output).write_text(str(os.getppid()))

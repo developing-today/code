@@ -11,8 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 use id_caps::admission_lock::{
-    AdmissionFacts, LockExpr, NoLocks, Verb, decode_key_hex, evaluate, scope_by_name,
-    validate_lock,
+    AdmissionFacts, LockExpr, NoLocks, Verb, decode_key_hex, evaluate, scope_by_name, validate_lock,
 };
 use id_caps::parcel::{
     MAX_PARCEL_ID_BYTES, ParcelMap, ParcelPolicy, ParcelRecord, control_purpose, domain_ref,

@@ -131,9 +131,7 @@ describe("signed event decode and boundary hardening", () => {
   });
 
   it("verifies concurrent signed events across independent author keys cleanly", async () => {
-    const keys = await Promise.all(
-      Array.from({ length: 12 }, (_, idx) => importIdKey(makeSeed(20 + idx))),
-    );
+    const keys = await Promise.all(Array.from({ length: 12 }, (_, idx) => importIdKey(makeSeed(20 + idx))));
     const events = await Promise.all(
       keys.map((key, idx) =>
         signEvent(key, {

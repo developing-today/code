@@ -175,7 +175,7 @@ export function createSteamMethod({ storage, appId, publisherKey, returnUrl, buy
     });
   }
 
-  async function inspect(intent, reference, browserReturn, canCapture) {
+  async function inspect(intent, reference, browserReturn, canCapture, observe) {
     const saved = find(intent.purchase_id);
     match(intent, saved);
     requireValid(saved.reference === reference && saved.transaction_id);
@@ -183,9 +183,14 @@ export function createSteamMethod({ storage, appId, publisherKey, returnUrl, buy
     const result = await api("QueryTxn/v3", { orderid: saved.order_id });
     const status = checkItems(result, saved, intent);
     if (reversals.has(status)) {
-      sql("UPDATE steam_purchases SET reversal=? WHERE purchase=? AND reversal IS NULL",
-        reversals.get(status), intent.purchase_id);
-      return { status: "reversed", reason: find(intent.purchase_id).reversal };
+      // The purchase host commits this private cache entry with its own
+      // observation clock and reconciliation work before check() resolves.
+      const save = () => {
+        sql("UPDATE steam_purchases SET reversal=? WHERE purchase=? AND reversal IS NULL",
+          reversals.get(status), intent.purchase_id);
+        return find(intent.purchase_id).reversal;
+      };
+      return { status: "reversed", reason: observe ? observe(storage, save) : save() };
     }
     if (status === "Failed") return { status: "failed" };
     if (status === "Init") return { status: "pending" };
@@ -237,9 +242,9 @@ export function createSteamMethod({ storage, appId, publisherKey, returnUrl, buy
       const intent = intentOf(input);
       return serial(intent.purchase_id, () => start(intent));
     }),
-    check: safe((input, reference, { returned = false, canCapture } = {}) => {
+    check: safe((input, reference, { returned = false, canCapture } = {}, observe) => {
       const intent = intentOf(input);
-      return serial(intent.purchase_id, () => inspect(intent, reference, returned === true, canCapture));
+      return serial(intent.purchase_id, () => inspect(intent, reference, returned === true, canCapture, observe));
     }),
     validatesURL(url, purchase) {
       return graph(purchase) && typeof url === "string" && find(purchase)?.url === url;

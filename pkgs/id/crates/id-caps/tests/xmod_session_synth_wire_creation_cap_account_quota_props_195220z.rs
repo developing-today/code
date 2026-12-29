@@ -77,8 +77,10 @@ fn arb_source_event() -> impl Strategy<Value = SourceEvent> {
     prop_oneof![
         ("[a-z]{3,8}://[a-z0-9.-]{3,16}", any::<[u8; 32]>())
             .prop_map(|(url, capture)| SourceEvent::Fetch { url, capture }),
-        (arb_ident(), arb_ident())
-            .prop_map(|(network, message_id)| SourceEvent::Bridge { network, message_id }),
+        (arb_ident(), arb_ident()).prop_map(|(network, message_id)| SourceEvent::Bridge {
+            network,
+            message_id
+        }),
     ]
 }
 

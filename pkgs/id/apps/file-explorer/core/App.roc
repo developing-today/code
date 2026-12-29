@@ -8,7 +8,7 @@ import lib.RocText
 ## and capability-gated (`client.file.read`) scoped local filesystem.
 ##
 ## Features:
-## - Two-pane layout solved via `Layout.preset_side_panel` + `Layout.solve`.
+## - Two-pane layout via `Layout.preset_side_panel` + `Layout.collect_slots`.
 ## - ID store items with 64-hex BLAKE3 digests, tags, MIME types, sizes, and
 ##   canonical `open_with` viewer dispatch.
 ## - Scoped local filesystem disabled by default (`local_granted = false`),
@@ -305,8 +305,8 @@ update = |model, _pid, raw_ev| {
         match cmd {
             "" => model
             "list" => if zero_ok { apply_list(model) } else { junk(model, cmd) }
-            "select" => if one_ok { apply_select(model, arg1) } else { junk(model, cmd) }
-            "read" => if one_ok { apply_read(model, arg1) } else { junk(model, cmd) }
+            "select" => if one_ok { access_file(model, arg1, Bool.False) } else { junk(model, cmd) }
+            "read" => if one_ok { access_file(model, arg1, Bool.True) } else { junk(model, cmd) }
             "grant" => if one_ok { apply_grant(model, arg1) } else { junk(model, cmd) }
             "revoke" => if zero_ok { apply_revoke(model) } else { junk(model, cmd) }
             "tag" =>
@@ -372,29 +372,23 @@ apply_list = |model| {
     next_model(model, model.store_files, model.local_granted, model.selected, model.tag_filter, "", model.last_read_ok, model.last_read_content, model.last_open_app, reply, out_lines)
 }
 
-apply_select : Model, Str -> Model
-apply_select = |model, name| {
+# Both commands search the store first. Never construct the local list
+# for a denied request or disclose whether the requested local name exists.
+access_file : Model, Str, Bool -> Model
+access_file = |model, name, reading| {
     if name == "" {
-        reply_err(model, "missing_name")
+        reply_err(model, if reading { "missing_path" } else { "missing_name" })
     } else if is_path_traversal(name) {
         reply_err(model, "path_traversal_refused")
     } else {
         match find_item(model.store_files, name) {
-            Ok(it) => {
-                app_id = open_with_for(it.name)
-                reply = "SELECTED store:${it.name} open_with=${app_id}"
-                next_model(model, model.store_files, model.local_granted, it.name, model.tag_filter, "", model.last_read_ok, model.last_read_content, app_id, reply, [reply])
-            }
+            Ok(it) => file_reply(model, it, "store", reading)
             Err(_) =>
                 if !model.local_granted {
                     reply_err(model, "missing_file_read_grant")
                 } else {
                     match find_item(make_local_files({}), name) {
-                        Ok(it) => {
-                            app_id = open_with_for(it.name)
-                            reply = "SELECTED local:${it.name} open_with=${app_id}"
-                            next_model(model, model.store_files, model.local_granted, it.name, model.tag_filter, "", model.last_read_ok, model.last_read_content, app_id, reply, [reply])
-                        }
+                        Ok(it) => file_reply(model, it, "local", reading)
                         Err(_) => reply_err(model, "not_found")
                     }
                 }
@@ -402,31 +396,15 @@ apply_select = |model, name| {
     }
 }
 
-apply_read : Model, Str -> Model
-apply_read = |model, path| {
-    if path == "" {
-        reply_err(model, "missing_path")
-    } else if is_path_traversal(path) {
-        reply_err(model, "path_traversal_refused")
+file_reply : Model, FileItem, Str, Bool -> Model
+file_reply = |model, it, source, reading| {
+    if reading {
+        reply = "READ_OK ${it.name} ${Line.sanitize(it.content)}"
+        next_model(model, model.store_files, model.local_granted, it.name, model.tag_filter, "", Bool.True, it.content, model.last_open_app, reply, [reply])
     } else {
-        match find_item(model.store_files, path) {
-            Ok(it) => {
-                reply = "READ_OK ${it.name} ${Line.sanitize(it.content)}"
-                next_model(model, model.store_files, model.local_granted, it.name, model.tag_filter, "", Bool.True, it.content, model.last_open_app, reply, [reply])
-            }
-            Err(_) =>
-                if !model.local_granted {
-                    reply_err(model, "missing_file_read_grant")
-                } else {
-                    match find_item(make_local_files({}), path) {
-                        Ok(it) => {
-                            reply = "READ_OK ${it.name} ${Line.sanitize(it.content)}"
-                            next_model(model, model.store_files, model.local_granted, it.name, model.tag_filter, "", Bool.True, it.content, model.last_open_app, reply, [reply])
-                        }
-                        Err(_) => reply_err(model, "not_found")
-                    }
-                }
-        }
+        app_id = open_with_for(it.name)
+        reply = "SELECTED ${source}:${it.name} open_with=${app_id}"
+        next_model(model, model.store_files, model.local_granted, it.name, model.tag_filter, "", model.last_read_ok, model.last_read_content, app_id, reply, [reply])
     }
 }
 
@@ -915,22 +893,16 @@ settle_answer = |model, pick| {
     }
 }
 
-# --- Composable id-layout (preset_side_panel + solve) & Semantic UI --------
+# --- Composable id-layout and semantic UI ----------------------------------
 
-explorer_tree = |seed_dim| {
-    # Dynamic branch prevents Roc nightly's wasm32 specializer from exponentially
-    # unrolling recursive `Layout.solve` over a compile-time constant `LayoutNode`.
-    name = if seed_dim == 999999 { "single" } else { "side_panel" }
-    match Layout.preset(name) {
-        Ok(node) => node
-        Err(_) => Layout.preset_side_panel
-    }
-}
+# These two presets have only leaves and side panels. Each leaf gets a
+# slot even at zero area. The semantic renderer positions the panes, so the
+# guest needs the slot count, never a second set of pixel rectangles.
+explorer_tree = |width| if width == 999999 { Layout.preset_single } else { Layout.preset_side_panel }
 
 solve_pane_count : U64, U64 -> { count : U64, bp_str : Str }
-solve_pane_count = |width, height| {
+solve_pane_count = |width, _height| {
     w_u32 = clamp_u32(width, 1280)
-    h_u32 = clamp_u32(height, 800)
     bp = if w_u32 >= 200.U32 {
         Layout.breakpoint_px(w_u32)
     } else {
@@ -943,8 +915,7 @@ solve_pane_count = |width, height| {
         SM => "sm"
     }
     tree = explorer_tree(width)
-    solved = Layout.solve(tree, { x: 0.U32, y: 0.U32, width: w_u32, height: h_u32 })
-    { count: List.len(solved), bp_str: bp_str }
+    { count: List.len(Layout.collect_slots(tree)), bp_str: bp_str }
 }
 
 view : Model -> Str
@@ -1061,17 +1032,24 @@ stdio_view = |model|
 
 # --- Records, Snapshot, Restore (RocJson.encode) ---------------------------
 
-encode_file_item : FileItem -> RocJson
-encode_file_item = |it| {
+# FE1 snapshots store the content where public records carry the viewer.
+# Preserve both field orders and keep content out of the file inventory.
+encode_items : List(FileItem), Bool -> List(RocJson)
+encode_items = |items, saving| List.map(items, |it| {
+    detail = if saving {
+        { key: "content", value: RocJson.String(it.content) }
+    } else {
+        { key: "open_with", value: RocJson.String(open_with_for(it.name)) }
+    }
     RocJson.Object([
         { key: "name", value: RocJson.String(it.name) },
         { key: "blake3", value: RocJson.String(it.blake3) },
         { key: "tags", value: RocJson.from_strings(it.tags) },
         { key: "mime", value: RocJson.String(it.mime) },
         { key: "size", value: RocJson.Number(U64.to_str(it.size)) },
-        { key: "open_with", value: RocJson.String(open_with_for(it.name)) },
+        detail,
     ])
-}
+})
 
 records : Model -> Str
 records = |model| {
@@ -1088,8 +1066,8 @@ records = |model| {
         { key: "last_read_content", value: RocJson.String(model.last_read_content) },
         { key: "last_open_app", value: RocJson.String(model.last_open_app) },
         { key: "layout_panes", value: RocJson.Number(U64.to_str(solved.count)) },
-        { key: "store_files", value: RocJson.Array(List.map(s_items, encode_file_item)) },
-        { key: "local_files", value: RocJson.Array(List.map(l_items, encode_file_item)) },
+        { key: "store_files", value: RocJson.Array(encode_items(s_items, Bool.False)) },
+        { key: "local_files", value: RocJson.Array(encode_items(l_items, Bool.False)) },
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "last_reply", value: RocJson.String(model.last_reply) },
     ]
@@ -1126,16 +1104,7 @@ challenge_json_fields = |ch|
 
 snapshot : Model -> Str
 snapshot = |model| {
-    store_j = List.map(model.store_files, |it| {
-        RocJson.Object([
-            { key: "name", value: RocJson.String(it.name) },
-            { key: "blake3", value: RocJson.String(it.blake3) },
-            { key: "tags", value: RocJson.from_strings(it.tags) },
-            { key: "mime", value: RocJson.String(it.mime) },
-            { key: "size", value: RocJson.Number(U64.to_str(it.size)) },
-            { key: "content", value: RocJson.String(it.content) },
-        ])
-    })
+    store_j = encode_items(model.store_files, Bool.True)
     base_fields = [
         { key: "v", value: RocJson.String("FE1") },
         { key: "store_files", value: RocJson.Array(store_j) },
@@ -1339,9 +1308,15 @@ is_hex64 = |s| {
 # --- Unit Expect Tests -----------------------------------------------------
 
 expect {
-    # Composable id-layout preset_side_panel two-pane solve
+    # Compare the semantic pane count against the full rectangle solver,
+    # including the one-pane sentinel and narrow windows.
     solved = solve_pane_count(1280, 800)
     solved.count == 2 and solved.bp_str == "xl"
+        and List.all([0.U64, 1, 59, 60, 199, 200, 639, 640, 1024, 1280, 65536, 999999], |width| {
+            tree = explorer_tree(width)
+            rect = { x: 0.U32, y: 0.U32, width: clamp_u32(width, 1280), height: 800.U32 }
+            solve_pane_count(width, 800).count == List.len(Layout.solve(tree, rect))
+        })
 }
 
 expect {

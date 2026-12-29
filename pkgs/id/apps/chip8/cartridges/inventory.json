@@ -24,9 +24,7 @@
       "id": "1dcell",
       "cartridgeId": "chip8/1dcell",
       "title": "1D Cellular Automata",
-      "authors": [
-        "SharpenedSpoon"
-      ],
+      "authors": ["SharpenedSpoon"],
       "creator": "SharpenedSpoon",
       "releaseDate": "2014-10-26",
       "platform": "chip8",
@@ -51,9 +49,7 @@
       "id": "8ceattourny_d1",
       "cartridgeId": "chip8/8ceattourny_d1",
       "title": "8CE Attourny - Disc 1",
-      "authors": [
-        "SystemLogoff"
-      ],
+      "authors": ["SystemLogoff"],
       "creator": "SystemLogoff",
       "releaseDate": "2016-10-30",
       "platform": "chip8",
@@ -80,9 +76,7 @@
       "id": "8ceattourny_d2",
       "cartridgeId": "chip8/8ceattourny_d2",
       "title": "8CE Attourny - Disc 2",
-      "authors": [
-        "SystemLogoff"
-      ],
+      "authors": ["SystemLogoff"],
       "creator": "SystemLogoff",
       "releaseDate": "2016-10-30",
       "platform": "chip8",
@@ -109,9 +103,7 @@
       "id": "8ceattourny_d3",
       "cartridgeId": "chip8/8ceattourny_d3",
       "title": "8CE Attourny - Disc 3",
-      "authors": [
-        "SystemLogoff"
-      ],
+      "authors": ["SystemLogoff"],
       "creator": "SystemLogoff",
       "releaseDate": "2016-10-30",
       "platform": "chip8",
@@ -138,9 +130,7 @@
       "id": "BadKaiJuJu",
       "cartridgeId": "chip8/BadKaiJuJu",
       "title": "Bad Kaiju Ju",
-      "authors": [
-        "MattBooth"
-      ],
+      "authors": ["MattBooth"],
       "creator": "MattBooth",
       "releaseDate": "2015-08-24",
       "platform": "chip8",
@@ -161,9 +151,7 @@
       "id": "br8kout",
       "cartridgeId": "chip8/br8kout",
       "title": "Br8kout",
-      "authors": [
-        "SharpenedSpoon"
-      ],
+      "authors": ["SharpenedSpoon"],
       "creator": "SharpenedSpoon",
       "releaseDate": "2014-09-01",
       "platform": "chip8",
@@ -188,9 +176,7 @@
       "id": "carbon8",
       "cartridgeId": "chip8/carbon8",
       "title": "Carbon8",
-      "authors": [
-        "Chromatophore"
-      ],
+      "authors": ["Chromatophore"],
       "creator": "Chromatophore",
       "releaseDate": "2018-11-01",
       "platform": "chip8",
@@ -217,9 +203,7 @@
       "id": "caveexplorer",
       "cartridgeId": "chip8/caveexplorer",
       "title": "Cave Explorer",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2014-06-22",
       "platform": "chip8",
@@ -240,9 +224,7 @@
       "id": "chipquarium",
       "cartridgeId": "chip8/chipquarium",
       "title": "Chipquarium",
-      "authors": [
-        "mattmik"
-      ],
+      "authors": ["mattmik"],
       "creator": "mattmik",
       "releaseDate": "2016-10-31",
       "platform": "chip8",
@@ -273,9 +255,7 @@
       "id": "chipwar",
       "cartridgeId": "chip8/chipwar",
       "title": "ChipWar",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2014-06-06",
       "platform": "chip8",
@@ -296,9 +276,7 @@
       "id": "danm8ku",
       "cartridgeId": "chip8/danm8ku",
       "title": "Danm8ku",
-      "authors": [
-        "buffi"
-      ],
+      "authors": ["buffi"],
       "creator": "buffi",
       "releaseDate": "2015-10-31",
       "platform": "chip8",
@@ -323,9 +301,7 @@
       "id": "dinorun",
       "cartridgeId": "chip8/dinorun",
       "title": "Dino Run",
-      "authors": [
-        "Andrezinrc"
-      ],
+      "authors": ["Andrezinrc"],
       "creator": "Andrezinrc",
       "releaseDate": "2026-05-25",
       "platform": "chip8",
@@ -356,9 +332,7 @@
       "id": "down8",
       "cartridgeId": "chip8/down8",
       "title": "down8",
-      "authors": [
-        "tinaun"
-      ],
+      "authors": ["tinaun"],
       "creator": "tinaun",
       "releaseDate": "2015-10-28",
       "platform": "chip8",
@@ -382,9 +356,7 @@
       "id": "flightrunner",
       "cartridgeId": "chip8/flightrunner",
       "title": "Flight Runner",
-      "authors": [
-        "TodPunk"
-      ],
+      "authors": ["TodPunk"],
       "creator": "TodPunk",
       "releaseDate": "2014-11-01",
       "platform": "chip8",
@@ -405,9 +377,7 @@
       "id": "fuse",
       "cartridgeId": "chip8/fuse",
       "title": "Fuse",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2016-10-27",
       "platform": "chip8",
@@ -434,9 +404,7 @@
       "id": "ghostEscape",
       "cartridgeId": "chip8/ghostEscape",
       "title": "Ghost Escape",
-      "authors": [
-        "TomRintjema"
-      ],
+      "authors": ["TomRintjema"],
       "creator": "TomRintjema",
       "releaseDate": "2016-10-29",
       "platform": "chip8",
@@ -463,9 +431,7 @@
       "id": "glitchGhost",
       "cartridgeId": "chip8/glitchGhost",
       "title": "Glitch Ghost",
-      "authors": [
-        "JackieKircher"
-      ],
+      "authors": ["JackieKircher"],
       "creator": "JackieKircher",
       "releaseDate": "2014-10-29",
       "platform": "chip8",
@@ -489,9 +455,7 @@
       "id": "horseWorldOnline",
       "cartridgeId": "chip8/horseWorldOnline",
       "title": "Horse World Online",
-      "authors": [
-        "TomRintjema"
-      ],
+      "authors": ["TomRintjema"],
       "creator": "TomRintjema",
       "releaseDate": "2014-10-28",
       "platform": "chip8",
@@ -516,9 +480,7 @@
       "id": "knumberknower",
       "cartridgeId": "chip8/knumberknower",
       "title": "Knumber Knower",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2023-10-28",
       "platform": "chip8",
@@ -549,9 +511,7 @@
       "id": "masquer8",
       "cartridgeId": "chip8/masquer8",
       "title": "Masquer8",
-      "authors": [
-        "Chromatophore"
-      ],
+      "authors": ["Chromatophore"],
       "creator": "Chromatophore",
       "releaseDate": "2015-10-30",
       "platform": "chip8",
@@ -576,9 +536,7 @@
       "id": "mastermind",
       "cartridgeId": "chip8/mastermind",
       "title": "Mastermind",
-      "authors": [
-        "WilliamDonnelly"
-      ],
+      "authors": ["WilliamDonnelly"],
       "creator": "WilliamDonnelly",
       "releaseDate": "2015-11-08",
       "platform": "chip8",
@@ -603,9 +561,7 @@
       "id": "mato8",
       "cartridgeId": "chip8/mato8",
       "title": "Mato8",
-      "authors": [
-        "nortti"
-      ],
+      "authors": ["nortti"],
       "creator": "nortti",
       "releaseDate": "2023-01-14",
       "platform": "chip8",
@@ -626,9 +582,7 @@
       "id": "mini-lights-out",
       "cartridgeId": "chip8/mini-lights-out",
       "title": "Mini Lights Out",
-      "authors": [
-        "tobiasvl"
-      ],
+      "authors": ["tobiasvl"],
       "creator": "tobiasvl",
       "releaseDate": "2019-10-04",
       "platform": "chip8",
@@ -651,9 +605,7 @@
       "id": "octoachip8story",
       "cartridgeId": "chip8/octoachip8story",
       "title": "Octo: a Chip 8 Story",
-      "authors": [
-        "SystemLogoff"
-      ],
+      "authors": ["SystemLogoff"],
       "creator": "SystemLogoff",
       "releaseDate": "2015-10-29",
       "platform": "chip8",
@@ -678,9 +630,7 @@
       "id": "octojam10title",
       "cartridgeId": "chip8/octojam10title",
       "title": "Octojam 10 Title",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2023-10-01",
       "platform": "chip8",
@@ -711,9 +661,7 @@
       "id": "octojam1title",
       "cartridgeId": "chip8/octojam1title",
       "title": "Octojam 1 Title",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2014-09-29",
       "platform": "chip8",
@@ -737,9 +685,7 @@
       "id": "octojam2title",
       "cartridgeId": "chip8/octojam2title",
       "title": "Octojam 2 Title",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2015-09-21",
       "platform": "chip8",
@@ -764,9 +710,7 @@
       "id": "octojam3title",
       "cartridgeId": "chip8/octojam3title",
       "title": "Octojam 3 Title",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2016-09-25",
       "platform": "chip8",
@@ -793,9 +737,7 @@
       "id": "octojam4title",
       "cartridgeId": "chip8/octojam4title",
       "title": "Octojam 4 Title",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2017-09-23",
       "platform": "chip8",
@@ -822,9 +764,7 @@
       "id": "octojam5title",
       "cartridgeId": "chip8/octojam5title",
       "title": "Octojam 5 Title",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2018-09-24",
       "platform": "chip8",
@@ -851,9 +791,7 @@
       "id": "octojam6title",
       "cartridgeId": "chip8/octojam6title",
       "title": "Octojam 6 Title",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2019-09-07",
       "platform": "chip8",
@@ -880,9 +818,7 @@
       "id": "octojam7title",
       "cartridgeId": "chip8/octojam7title",
       "title": "Octojam 7 Title",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2020-08-07",
       "platform": "chip8",
@@ -913,9 +849,7 @@
       "id": "octojam8title",
       "cartridgeId": "chip8/octojam8title",
       "title": "Octojam 8 Title",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2021-10-01",
       "platform": "chip8",
@@ -946,9 +880,7 @@
       "id": "octojam9title",
       "cartridgeId": "chip8/octojam9title",
       "title": "Octojam 9 Title",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2022-10-01",
       "platform": "chip8",
@@ -979,9 +911,7 @@
       "id": "octorancher",
       "cartridgeId": "chip8/octorancher",
       "title": "Octo Rancher",
-      "authors": [
-        "SystemLogoff"
-      ],
+      "authors": ["SystemLogoff"],
       "creator": "SystemLogoff",
       "releaseDate": "2018-10-30",
       "platform": "chip8",
@@ -1008,9 +938,7 @@
       "id": "outlaw",
       "cartridgeId": "chip8/outlaw",
       "title": "Outlaw",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2014-07-17",
       "platform": "chip8",
@@ -1031,9 +959,7 @@
       "id": "petdog",
       "cartridgeId": "chip8/petdog",
       "title": "Pet Dog",
-      "authors": [
-        "SystemLogoff"
-      ],
+      "authors": ["SystemLogoff"],
       "creator": "SystemLogoff",
       "releaseDate": "2015-10-31",
       "platform": "chip8",
@@ -1058,11 +984,7 @@
       "id": "piper",
       "cartridgeId": "chip8/piper",
       "title": "Piper",
-      "authors": [
-        "Aeris",
-        "JordanMecom",
-        "LillianWang"
-      ],
+      "authors": ["Aeris", "JordanMecom", "LillianWang"],
       "creator": "Aeris, JordanMecom, LillianWang",
       "releaseDate": "2017-01-23",
       "platform": "chip8",
@@ -1089,9 +1011,7 @@
       "id": "pumpkindressup",
       "cartridgeId": "chip8/pumpkindressup",
       "title": "Pumpkin \"Dreess\" Up",
-      "authors": [
-        "SystemLogoff"
-      ],
+      "authors": ["SystemLogoff"],
       "creator": "SystemLogoff",
       "releaseDate": "2015-11-01",
       "platform": "chip8",
@@ -1116,9 +1036,7 @@
       "id": "RPS",
       "cartridgeId": "chip8/RPS",
       "title": "RPS",
-      "authors": [
-        "SystemLogoff"
-      ],
+      "authors": ["SystemLogoff"],
       "creator": "SystemLogoff",
       "releaseDate": "2015-10-25",
       "platform": "chip8",
@@ -1143,9 +1061,7 @@
       "id": "slipperyslope",
       "cartridgeId": "chip8/slipperyslope",
       "title": "Slippery Slope",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2018-10-31",
       "platform": "chip8",
@@ -1172,9 +1088,7 @@
       "id": "snek",
       "cartridgeId": "chip8/snek",
       "title": "Snek",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2021-10-01",
       "platform": "chip8",
@@ -1205,9 +1119,7 @@
       "id": "spacejam",
       "cartridgeId": "chip8/spacejam",
       "title": "Spacejam!",
-      "authors": [
-        "WilliamDonnelly"
-      ],
+      "authors": ["WilliamDonnelly"],
       "creator": "WilliamDonnelly",
       "releaseDate": "2015-10-30",
       "platform": "chip8",
@@ -1232,9 +1144,7 @@
       "id": "spaceracer",
       "cartridgeId": "chip8/spaceracer",
       "title": "Space Racer",
-      "authors": [
-        "WilliamDonnelly"
-      ],
+      "authors": ["WilliamDonnelly"],
       "creator": "WilliamDonnelly",
       "releaseDate": "2017-10-30",
       "platform": "chip8",
@@ -1261,9 +1171,7 @@
       "id": "spockpaperscissors",
       "cartridgeId": "chip8/spockpaperscissors",
       "title": "Spock Paper Scissors",
-      "authors": [
-        "fontz"
-      ],
+      "authors": ["fontz"],
       "creator": "fontz",
       "releaseDate": "2020-11-01",
       "platform": "chip8",
@@ -1294,9 +1202,7 @@
       "id": "superpong",
       "cartridgeId": "chip8/superpong",
       "title": "Super Pong",
-      "authors": [
-        "offstatic"
-      ],
+      "authors": ["offstatic"],
       "creator": "offstatic",
       "releaseDate": "2021-10-15",
       "platform": "chip8",
@@ -1327,9 +1233,7 @@
       "id": "tank",
       "cartridgeId": "chip8/tank",
       "title": "Tank!",
-      "authors": [
-        "Rectus"
-      ],
+      "authors": ["Rectus"],
       "creator": "Rectus",
       "releaseDate": "2018-10-31",
       "platform": "chip8",
@@ -1350,9 +1254,7 @@
       "id": "tick",
       "cartridgeId": "chip8/tick",
       "title": "Tick",
-      "authors": [
-        "StanislavDidus"
-      ],
+      "authors": ["StanislavDidus"],
       "creator": "StanislavDidus",
       "releaseDate": "2026-08-11",
       "platform": "chip8",
@@ -1383,9 +1285,7 @@
       "id": "tombstontipp",
       "cartridgeId": "chip8/tombstontipp",
       "title": "TOMB STON TIPP",
-      "authors": [
-        "TomRintjema"
-      ],
+      "authors": ["TomRintjema"],
       "creator": "TomRintjema",
       "releaseDate": "2018-10-12",
       "platform": "chip8",
@@ -1414,9 +1314,7 @@
       "id": "wdl",
       "cartridgeId": "chip8/wdl",
       "title": "WDL",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2022-10-10",
       "platform": "chip8",
@@ -1447,9 +1345,7 @@
       "id": "applejak",
       "cartridgeId": "chip8/applejak",
       "title": "Applejak",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2020-10-07",
       "platform": "schip",
@@ -1473,16 +1369,14 @@
         "touchInputMode": "none"
       },
       "tickrate": 100,
-      "description": "",
+      "description": "High-resolution Super-CHIP arcade action game where you guide Applejak through fast-paced obstacles and collect targets.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
       "id": "binding",
       "cartridgeId": "chip8/binding",
       "title": "The Binding of COSMAC",
-      "authors": [
-        "buffi"
-      ],
+      "authors": ["buffi"],
       "creator": "buffi",
       "releaseDate": "2016-10-21",
       "platform": "schip",
@@ -1509,9 +1403,7 @@
       "id": "blackrainbow",
       "cartridgeId": "chip8/blackrainbow",
       "title": "Black Rainbow",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2016-11-01",
       "platform": "schip",
@@ -1531,16 +1423,14 @@
       },
       "keyMap": {},
       "tickrate": 20,
-      "description": "",
+      "description": "Atmospheric Super-CHIP action-adventure game set across monochrome high-resolution stages with tight movement and hazards.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
       "id": "bulb",
       "cartridgeId": "chip8/bulb",
       "title": "Bulb",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2020-10-15",
       "platform": "schip",
@@ -1564,16 +1454,14 @@
         "touchInputMode": "none"
       },
       "tickrate": 100,
-      "description": "",
+      "description": "Super-CHIP puzzle game built around lighting bulbs and solving compact spatial logic challenges.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
       "id": "chipcross",
       "cartridgeId": "chip8/chipcross",
       "title": "Chipcross",
-      "authors": [
-        "buffi"
-      ],
+      "authors": ["buffi"],
       "creator": "buffi",
       "releaseDate": "2018-10-15",
       "platform": "schip",
@@ -1593,16 +1481,14 @@
       },
       "keyMap": {},
       "tickrate": 20,
-      "description": "",
+      "description": "Super-CHIP nonogram logic puzzle where you reveal hidden pixel pictures on a grid using row and column numeric clues.",
       "auditNotes": "Original title; write original desc avoiding Nintendo 'Picross' trademark."
     },
     {
       "id": "dodge",
       "cartridgeId": "chip8/dodge",
       "title": "Dodge",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2021-10-01",
       "platform": "schip",
@@ -1626,16 +1512,14 @@
         "touchInputMode": "swipe"
       },
       "tickrate": 1000,
-      "description": "",
+      "description": "Fast-reflex Super-CHIP survival arcade game where you weave through incoming waves of falling hazards.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
       "id": "DVN8",
       "cartridgeId": "chip8/DVN8",
       "title": "DVN8",
-      "authors": [
-        "SystemLogoff"
-      ],
+      "authors": ["SystemLogoff"],
       "creator": "SystemLogoff",
       "releaseDate": "2017-10-30",
       "platform": "schip",
@@ -1655,16 +1539,14 @@
       },
       "keyMap": {},
       "tickrate": 20,
-      "description": "",
+      "description": "High-resolution Super-CHIP reflex and pattern-evasion arcade game with crisp monochrome visuals.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
       "id": "eaty",
       "cartridgeId": "chip8/eaty",
       "title": "Eaty The Alien",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2015-10-31",
       "platform": "schip",
@@ -1682,16 +1564,14 @@
       },
       "keyMap": {},
       "tickrate": 200,
-      "description": "",
+      "description": "Super-CHIP arcade game starring Eaty the Alien as you chomp pickups and outmaneuver stage hazards.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
       "id": "gradsim",
       "cartridgeId": "chip8/gradsim",
       "title": "Grad School Simulator 2014",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2014-09-15",
       "platform": "schip",
@@ -1708,16 +1588,14 @@
       },
       "keyMap": {},
       "tickrate": 20,
-      "description": "",
+      "description": "Tongue-in-cheek Super-CHIP life-simulation game about balancing research, stamina, and deadlines in graduate school.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
       "id": "horseyJump",
       "cartridgeId": "chip8/horseyJump",
       "title": "Horsey Jump",
-      "authors": [
-        "LarissaR"
-      ],
+      "authors": ["LarissaR"],
       "creator": "LarissaR",
       "releaseDate": "2015-10-30",
       "platform": "schip",
@@ -1735,16 +1613,14 @@
       },
       "keyMap": {},
       "tickrate": 20,
-      "description": "",
+      "description": "Super-CHIP jumping arcade game where you time leaps over approaching hurdles to chase a high score.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
       "id": "knight",
       "cartridgeId": "chip8/knight",
       "title": "Knight",
-      "authors": [
-        "simonpacis"
-      ],
+      "authors": ["simonpacis"],
       "creator": "simonpacis",
       "releaseDate": "2016-10-07",
       "platform": "schip",
@@ -1764,16 +1640,14 @@
       },
       "keyMap": {},
       "tickrate": 200,
-      "description": "",
+      "description": "Super-CHIP grid-movement puzzle and action game inspired by classic knight-move board challenges.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
       "id": "mondrian",
       "cartridgeId": "chip8/mondrian",
       "title": "Mondri8",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2014-09-25",
       "platform": "schip",
@@ -1790,16 +1664,14 @@
       },
       "keyMap": {},
       "tickrate": 100,
-      "description": "",
+      "description": "Super-CHIP geometric puzzle and visual art toy inspired by modernist grid compositions.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
       "id": "mrworm",
       "cartridgeId": "chip8/mrworm",
       "title": "Mr Worm",
-      "authors": [
-        "rmmh"
-      ],
+      "authors": ["rmmh"],
       "creator": "rmmh",
       "releaseDate": "2014-08-10",
       "platform": "schip",
@@ -1816,16 +1688,14 @@
       },
       "keyMap": {},
       "tickrate": 20,
-      "description": "",
+      "description": "Super-CHIP arcade tunnel-runner where you steer a growing worm through winding caves without colliding.",
       "auditNotes": "Original title; write original desc avoiding TI-89 reference if desired."
     },
     {
       "id": "nokiatemplate",
       "cartridgeId": "chip8/nokiatemplate",
       "title": "Nokia 3310 Template",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2020-01-20",
       "platform": "schip",
@@ -1854,9 +1724,7 @@
       "id": "octogon",
       "cartridgeId": "chip8/octogon",
       "title": "Super Octogon",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2021-10-30",
       "platform": "schip",
@@ -1880,16 +1748,14 @@
         "touchInputMode": "swipe"
       },
       "tickrate": 200,
-      "description": "",
+      "description": "High-speed Super-CHIP geometric survival game where you rotate around a central polygon to slip through closing walls.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
       "id": "octopeg",
       "cartridgeId": "chip8/octopeg",
       "title": "Octopeg",
-      "authors": [
-        "Chromatophore"
-      ],
+      "authors": ["Chromatophore"],
       "creator": "Chromatophore",
       "releaseDate": "2015-10-29",
       "platform": "schip",
@@ -1914,9 +1780,7 @@
       "id": "octovore",
       "cartridgeId": "chip8/octovore",
       "title": "Octovore",
-      "authors": [
-        "JackieKircher"
-      ],
+      "authors": ["JackieKircher"],
       "creator": "JackieKircher",
       "releaseDate": "2015-11-02",
       "platform": "schip",
@@ -1934,16 +1798,14 @@
       },
       "keyMap": {},
       "tickrate": 120,
-      "description": "",
+      "description": "Super-CHIP arcade survival game where you devour targets and evade hazards across a high-resolution playfield.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
       "id": "rockto",
       "cartridgeId": "chip8/rockto",
       "title": "Rockto",
-      "authors": [
-        "SupSuper"
-      ],
+      "authors": ["SupSuper"],
       "creator": "SupSuper",
       "releaseDate": "2014-11-01",
       "platform": "schip",
@@ -1964,9 +1826,7 @@
       "id": "sens8tion",
       "cartridgeId": "chip8/sens8tion",
       "title": "Sens8tion",
-      "authors": [
-        "Chromatophore"
-      ],
+      "authors": ["Chromatophore"],
       "creator": "Chromatophore",
       "releaseDate": "2016-11-01",
       "platform": "schip",
@@ -1993,9 +1853,7 @@
       "id": "snake",
       "cartridgeId": "chip8/snake",
       "title": "Snake",
-      "authors": [
-        "TimoTriisa"
-      ],
+      "authors": ["TimoTriisa"],
       "creator": "TimoTriisa",
       "releaseDate": "2014-10-11",
       "platform": "schip",
@@ -2012,16 +1870,14 @@
       },
       "keyMap": {},
       "tickrate": 15,
-      "description": "",
+      "description": "High-resolution Super-CHIP rendition of the classic growing-serpent food-collection arcade game.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
       "id": "squad",
       "cartridgeId": "chip8/squad",
       "title": "Squad",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2020-10-25",
       "platform": "schip",
@@ -2045,16 +1901,14 @@
         "touchInputMode": "none"
       },
       "tickrate": 500,
-      "description": "",
+      "description": "Super-CHIP tactical arcade action game where you maneuver a unit through waves of enemies.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
       "id": "sub8",
       "cartridgeId": "chip8/sub8",
       "title": "Sub-Terr8nia",
-      "authors": [
-        "your name here"
-      ],
+      "authors": ["your name here"],
       "creator": "your name here",
       "releaseDate": "2017-08-31",
       "platform": "schip",
@@ -2081,9 +1935,7 @@
       "id": "supersquare",
       "cartridgeId": "chip8/supersquare",
       "title": "Super Square",
-      "authors": [
-        "tann"
-      ],
+      "authors": ["tann"],
       "creator": "tann",
       "releaseDate": "2014-11-04",
       "platform": "schip",
@@ -2103,16 +1955,14 @@
       },
       "keyMap": {},
       "tickrate": 500,
-      "description": "",
+      "description": "Relentless Super-CHIP geometric reflex game where you rotate around a spinning center to dodge closing square barriers.",
       "auditNotes": "Original title; write original desc avoiding 'Super Hexagon' trademark."
     },
     {
       "id": "sweetcopter",
       "cartridgeId": "chip8/sweetcopter",
       "title": "Sw8 Copter",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2014-09-02",
       "platform": "schip",
@@ -2136,9 +1986,7 @@
       "id": "turnover77",
       "cartridgeId": "chip8/turnover77",
       "title": "Turnover '77",
-      "authors": [
-        "your name here"
-      ],
+      "authors": ["your name here"],
       "creator": "your name here",
       "releaseDate": "2014-08-31",
       "platform": "schip",
@@ -2163,9 +2011,7 @@
       "id": "ultimatetictactoe",
       "cartridgeId": "chip8/ultimatetictactoe",
       "title": "Ultimate Tic-tac-toe",
-      "authors": [
-        "your name here"
-      ],
+      "authors": ["your name here"],
       "creator": "your name here",
       "releaseDate": "2014-09-01",
       "platform": "schip",
@@ -2190,9 +2036,7 @@
       "id": "anEveningToDieFor",
       "cartridgeId": "chip8/anEveningToDieFor",
       "title": "An Evening to Die For",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2019-10-22",
       "platform": "xochip",
@@ -2213,16 +2057,14 @@
       },
       "keyMap": {},
       "tickrate": 500,
-      "description": "",
+      "description": "XO-CHIP murder-mystery deduction adventure where you explore rooms, gather clues, and identify the culprit before time runs out.",
       "auditNotes": "Original title; write original desc avoiding 'Sleuth' reference."
     },
     {
       "id": "businessiscontagious",
       "cartridgeId": "chip8/businessiscontagious",
       "title": "Business Is Contagious",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2020-02-05",
       "platform": "xochip",
@@ -2246,16 +2088,14 @@
         "touchInputMode": "gamepad"
       },
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP satirical strategy and arcade game about managing a rapidly spreading corporate craze.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
       "id": "chickenScratch",
       "cartridgeId": "chip8/chickenScratch",
       "title": "Chicken Scratch",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2020-10-28",
       "platform": "xochip",
@@ -2279,16 +2119,14 @@
         "touchInputMode": "none"
       },
       "tickrate": 500,
-      "description": "",
+      "description": "XO-CHIP multi-color maze-chase arcade game where you dash through corridors collecting pellets while dodging pursuing foes.",
       "auditNotes": "Original title; write original desc avoiding 'Pac-Man' trademark."
     },
     {
       "id": "civiliz8n",
       "cartridgeId": "chip8/civiliz8n",
       "title": "Civiliz8n",
-      "authors": [
-        "tann"
-      ],
+      "authors": ["tann"],
       "creator": "tann",
       "releaseDate": "2016-09-26",
       "platform": "xochip",
@@ -2308,16 +2146,14 @@
       },
       "keyMap": {},
       "tickrate": 100,
-      "description": "",
+      "description": "XO-CHIP turn-based miniature empire-building strategy game with resource management and map expansion.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
       "id": "expedition",
       "cartridgeId": "chip8/expedition",
       "title": "Expedition.",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2021-01-06",
       "platform": "xochip",
@@ -2341,16 +2177,14 @@
         "touchInputMode": "none"
       },
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP exploration and survival adventure charting unknown terrain with multi-plane pixel art and audio.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
       "id": "flutterby",
       "cartridgeId": "chip8/flutterby",
       "title": "Flutter By",
-      "authors": [
-        "TomRintjema"
-      ],
+      "authors": ["TomRintjema"],
       "creator": "TomRintjema",
       "releaseDate": "2019-10-08",
       "platform": "xochip",
@@ -2370,16 +2204,14 @@
       },
       "keyMap": {},
       "tickrate": 7,
-      "description": "",
+      "description": "XO-CHIP arcade flight game guiding a nimble butterfly through scrolling obstacles with colorful multi-plane graphics.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
       "id": "garlicscape",
       "cartridgeId": "chip8/garlicscape",
       "title": "Into The GarlicScape",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2020-08-01",
       "platform": "xochip",
@@ -2403,16 +2235,14 @@
         "touchInputMode": "none"
       },
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP whimsical action-adventure journeying through a quirky multi-color world packed with puzzles and hazards.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
       "id": "jub8-1",
       "cartridgeId": "chip8/jub8-1",
       "title": "jub8 Song 1",
-      "authors": [
-        "your name here"
-      ],
+      "authors": ["your name here"],
       "creator": "your name here",
       "releaseDate": "2016-08-31",
       "platform": "xochip",
@@ -2439,9 +2269,7 @@
       "id": "jub8-2",
       "cartridgeId": "chip8/jub8-2",
       "title": "jub8 Song 2",
-      "authors": [
-        "your name here"
-      ],
+      "authors": ["your name here"],
       "creator": "your name here",
       "releaseDate": "2016-08-31",
       "platform": "xochip",
@@ -2468,9 +2296,7 @@
       "id": "jub8-3",
       "cartridgeId": "chip8/jub8-3",
       "title": "jub8 Song 3",
-      "authors": [
-        "your name here"
-      ],
+      "authors": ["your name here"],
       "creator": "your name here",
       "releaseDate": "2016-08-31",
       "platform": "xochip",
@@ -2497,9 +2323,7 @@
       "id": "jub8-4",
       "cartridgeId": "chip8/jub8-4",
       "title": "jub8 Song 4",
-      "authors": [
-        "your name here"
-      ],
+      "authors": ["your name here"],
       "creator": "your name here",
       "releaseDate": "2016-08-31",
       "platform": "xochip",
@@ -2526,9 +2350,7 @@
       "id": "jub8-5",
       "cartridgeId": "chip8/jub8-5",
       "title": "jub8 Song 5",
-      "authors": [
-        "your name here"
-      ],
+      "authors": ["your name here"],
       "creator": "your name here",
       "releaseDate": "2016-08-31",
       "platform": "xochip",
@@ -2555,9 +2377,7 @@
       "id": "jub8-6",
       "cartridgeId": "chip8/jub8-6",
       "title": "jub8 Song 6",
-      "authors": [
-        "your name here"
-      ],
+      "authors": ["your name here"],
       "creator": "your name here",
       "releaseDate": "2016-08-31",
       "platform": "xochip",
@@ -2584,9 +2404,7 @@
       "id": "keshaWasBiird",
       "cartridgeId": "chip8/keshaWasBiird",
       "title": "Kesha Was Biird",
-      "authors": [
-        "Kesha"
-      ],
+      "authors": ["Kesha"],
       "creator": "Kesha",
       "releaseDate": "2016-10-31",
       "platform": "xochip",
@@ -2606,16 +2424,14 @@
       },
       "keyMap": {},
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP arcade flight challenge starring Kesha navigating airborne hazards with crisp multi-plane sprites.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
       "id": "keshaWasBird",
       "cartridgeId": "chip8/keshaWasBird",
       "title": "Kesha Was Bird",
-      "authors": [
-        "Kesha"
-      ],
+      "authors": ["Kesha"],
       "creator": "Kesha",
       "releaseDate": "2016-01-21",
       "platform": "xochip",
@@ -2633,16 +2449,14 @@
       },
       "keyMap": {},
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP colorful arcade game featuring Kesha flapping and dodging through tight aerial courses.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
       "id": "keshaWasNiiinja",
       "cartridgeId": "chip8/keshaWasNiiinja",
       "title": "Kesha Was Niiinja",
-      "authors": [
-        "Kesha"
-      ],
+      "authors": ["Kesha"],
       "creator": "Kesha",
       "releaseDate": "2017-10-31",
       "platform": "xochip",
@@ -2662,16 +2476,14 @@
       },
       "keyMap": {},
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP fast-paced ninja action platformer featuring Kesha leaping and dashing through trap-filled stages.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
       "id": "octoma",
       "cartridgeId": "chip8/octoma",
       "title": "Octoma",
-      "authors": [
-        "Cratmang"
-      ],
+      "authors": ["Cratmang"],
       "creator": "Cratmang",
       "releaseDate": "2021-10-25",
       "platform": "xochip",
@@ -2695,16 +2507,14 @@
         "touchInputMode": "none"
       },
       "tickrate": 10000,
-      "description": "",
+      "description": "XO-CHIP top-down tile-based fantasy role-playing adventure with overworld exploration, dungeons, and turn-based encounters.",
       "auditNotes": "Original title; write original desc avoiding 'Ultima' trademark."
     },
     {
       "id": "octopaint",
       "cartridgeId": "chip8/octopaint",
       "title": "Octo paint",
-      "authors": [
-        "your name here"
-      ],
+      "authors": ["your name here"],
       "creator": "your name here",
       "releaseDate": "2016-06-12",
       "platform": "xochip",
@@ -2729,9 +2539,7 @@
       "id": "OctoPartyMix",
       "cartridgeId": "chip8/OctoPartyMix",
       "title": "Octo Party Mix!",
-      "authors": [
-        "Cratmang"
-      ],
+      "authors": ["Cratmang"],
       "creator": "Cratmang",
       "releaseDate": "2020-10-29",
       "platform": "xochip",
@@ -2755,16 +2563,14 @@
         "touchInputMode": "swipe"
       },
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP rapid-fire microgame anthology challenging your reflexes across a quick succession of quirky mini-challenges.",
       "auditNotes": "Original title; write original desc avoiding 'WarioWare' trademark."
     },
     {
       "id": "ordinaryidlegarden",
       "cartridgeId": "chip8/ordinaryidlegarden",
       "title": "Ordinary Idle Garden",
-      "authors": [
-        "Cratmang"
-      ],
+      "authors": ["Cratmang"],
       "creator": "Cratmang",
       "releaseDate": "2021-02-05",
       "platform": "xochip",
@@ -2788,16 +2594,14 @@
         "touchInputMode": "none"
       },
       "tickrate": 200,
-      "description": "",
+      "description": "XO-CHIP relaxing incremental gardening simulation where you plant, tend, and expand a thriving pixel garden.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
       "id": "redOctober",
       "cartridgeId": "chip8/redOctober",
       "title": "Red October V",
-      "authors": [
-        "Kesha"
-      ],
+      "authors": ["Kesha"],
       "creator": "Kesha",
       "releaseDate": "2018-10-31",
       "platform": "xochip",
@@ -2817,16 +2621,14 @@
       },
       "keyMap": {},
       "tickrate": 10000,
-      "description": "",
+      "description": "Original XO-CHIP fantasy role-playing adventure featuring multi-plane graphics, exploration, and party combat.",
       "auditNotes": "RPG; verify title does not imply Tom Clancy endorsement."
     },
     {
       "id": "sk8",
       "cartridgeId": "chip8/sk8",
       "title": "SK8 H8 1988",
-      "authors": [
-        "Willfor"
-      ],
+      "authors": ["Willfor"],
       "creator": "Willfor",
       "releaseDate": "2015-10-28",
       "platform": "xochip",
@@ -2844,17 +2646,14 @@
       },
       "keyMap": {},
       "tickrate": 20,
-      "description": "",
+      "description": "XO-CHIP retro 1988-styled skateboarding arcade game with tricks, ramps, and scrolling street obstacles.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
       "id": "skyward",
       "cartridgeId": "chip8/skyward",
       "title": "Skyward",
-      "authors": [
-        "tann",
-        "JackieKircher"
-      ],
+      "authors": ["tann", "JackieKircher"],
       "creator": "tann, JackieKircher",
       "releaseDate": "2016-11-01",
       "platform": "xochip",
@@ -2874,16 +2673,14 @@
       },
       "keyMap": {},
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP vertical ascent platformer where you climb ever higher through floating ledges and aerial hazards.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
       "id": "superneatboy",
       "cartridgeId": "chip8/superneatboy",
       "title": "Super NeatBoy",
-      "authors": [
-        "JohnEarnest"
-      ],
+      "authors": ["JohnEarnest"],
       "creator": "JohnEarnest",
       "releaseDate": "2020-08-01",
       "platform": "xochip",
@@ -2907,16 +2704,14 @@
         "touchInputMode": "none"
       },
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP precision action platformer with tight wall-jumps, hazards, and bite-sized obstacle courses.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
       "id": "superOctoTrackXO",
       "cartridgeId": "chip8/superOctoTrackXO",
       "title": "Super Octo Track XO",
-      "authors": [
-        "TomRintjema"
-      ],
+      "authors": ["TomRintjema"],
       "creator": "TomRintjema",
       "releaseDate": "2015-10-15",
       "platform": "xochip",
@@ -2934,16 +2729,14 @@
       },
       "keyMap": {},
       "tickrate": 100,
-      "description": "",
+      "description": "XO-CHIP rhythm and music-tracker showcase with multi-plane visuals and custom waveform audio playback.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
       "id": "t8nks",
       "cartridgeId": "chip8/t8nks",
       "title": "T8NKS",
-      "authors": [
-        "your name here"
-      ],
+      "authors": ["your name here"],
       "creator": "your name here",
       "releaseDate": "2015-08-31",
       "platform": "xochip",
@@ -2968,9 +2761,7 @@
       "id": "trucksimul8or",
       "cartridgeId": "chip8/trucksimul8or",
       "title": "Truck Simul8or",
-      "authors": [
-        "buffi"
-      ],
+      "authors": ["buffi"],
       "creator": "buffi",
       "releaseDate": "2015-07-28",
       "platform": "xochip",
@@ -2988,16 +2779,14 @@
       },
       "keyMap": {},
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP highway driving and cargo-delivery simulation game with multi-plane road visuals and traffic hazards.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
       "id": "wonkypong",
       "cartridgeId": "chip8/wonkypong",
       "title": "Wonky Pong",
-      "authors": [
-        "TomRintjema"
-      ],
+      "authors": ["TomRintjema"],
       "creator": "TomRintjema",
       "releaseDate": "2018-11-01",
       "platform": "xochip",

@@ -36,7 +36,10 @@ fn auth(identity: &str, signing_key: &SigningKey, scopes: &[&str]) -> SignerAuth
     SignerAuthorization {
         identity: identity.to_owned(),
         verifying_key: signing_key.verifying_key().to_bytes(),
-        scopes: scopes.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>(),
+        scopes: scopes
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<BTreeSet<_>>(),
     }
 }
 
@@ -64,7 +67,10 @@ fn every_ingress_path_enforces_identical_fail_closed_checks_without_mutation() {
         // 1. Unsigned envelope is refused on every path (including Local and Loopback).
         let mut unsigned = sign_envelope(&alice, "alice", "world.alpha", b"hello", eid, now);
         unsigned.signature = None;
-        assert_eq!(gate.admit(path, &unsigned, now), Err(RejectReason::Unsigned));
+        assert_eq!(
+            gate.admit(path, &unsigned, now),
+            Err(RejectReason::Unsigned)
+        );
         assert_eq!(gate.admitted_count(), 0);
 
         // 2. Unknown signer fails closed before signature verification.
@@ -156,7 +162,10 @@ fn cross_path_replay_and_re_signed_same_event_id_are_rejected() {
     assert_eq!(admission.path, IngressPath::Local);
     assert_eq!(admission.event_id, eid);
     assert!(gate.is_admitted(&eid));
-    assert_eq!(gate.admitted_digest(&eid), Some(&payload_digest(b"payload-v1")));
+    assert_eq!(
+        gate.admitted_digest(&eid),
+        Some(&payload_digest(b"payload-v1"))
+    );
 
     // Replaying the exact envelope on every other ingress path returns Replay.
     for path in IngressPath::ALL {
@@ -172,7 +181,10 @@ fn cross_path_replay_and_re_signed_same_event_id_are_rejected() {
         Err(RejectReason::Replay)
     );
     assert_eq!(gate.admitted_count(), 1);
-    assert_eq!(gate.admitted_digest(&eid), Some(&payload_digest(b"payload-v1")));
+    assert_eq!(
+        gate.admitted_digest(&eid),
+        Some(&payload_digest(b"payload-v1"))
+    );
 }
 
 #[test]

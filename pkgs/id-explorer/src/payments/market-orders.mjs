@@ -38,12 +38,20 @@ function pack(body) {
   return { id: descriptor(file), file, bytes };
 }
 
-function feeFor(amount, { bps, flat }) {
+export function feeFor(amount, { bps, flat }) {
   check(Number.isSafeInteger(bps) && bps >= 0 && bps <= 10000);
   const price = amountOf(amount);
   const fee = price * BigInt(bps) / 10000n + amountOf(flat, true);
   check(fee <= price);
   return String(fee);
+}
+
+// Both seller and holder commit to these exact graph objects. The
+// wallet reconstructs this ID independently before signing the debit.
+export function marketOpening(operator, offer, acceptance) {
+  const copy = ({ id, record, signature }) => ({ id, record, signature });
+  return { schema, operator, offer: copy(offer),
+    listing: offer.record.listing === null ? null : copy(offer.listing), acceptance };
 }
 
 function opened(id, body) {
@@ -198,7 +206,7 @@ export class MarketOrders {
     return epoch(now) && order.at <= now && now < order.valid_until && this.#active(order) === true;
   }
 
-  async open(offer, input) {
+  async open(offer, input, current = () => true) {
     check(isMarketOffer(offer));
     const signed = exact(input, ["record", "signature"]);
     const r = exact(signed.record, ["offer", "actor", "nonce", "at", "fees"]);
@@ -217,15 +225,13 @@ export class MarketOrders {
     const existing = retry();
     if (existing) return existing;
     const acceptance = await verifyMarketAcceptance(offer, captured, this.#now());
-    const copy = ({ id, record, signature }) => ({ id, record, signature });
-    const body = { schema, operator: this.#operator, offer: copy(offer),
-      listing: offer.record.listing === null ? null : copy(offer.listing), acceptance };
+    const body = marketOpening(this.#operator, offer, acceptance);
     const { id } = pack(body);
     return this.#storage.transactionSync(() => {
       const concurrent = retry();
       if (concurrent) return concurrent;
       const now = this.#now();
-      check(epoch(now) && r.at <= now && offer.record.at <= r.at && now < offer.record.valid_until &&
+      check(current() === true && epoch(now) && r.at <= now && offer.record.at <= r.at && now < offer.record.valid_until &&
         offer.current() === true && r.actor === (offer.record.actor === offer.record.buyer ?
           offer.record.seller : offer.record.buyer));
       const policy = this.#fees(offer.record.unit);

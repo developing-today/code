@@ -26,11 +26,11 @@ Unlike monolithic IPFS daemons (which bundle DHT routing, IPLD codecs, bitswap, 
 
 ### 3.2 Subsystem Comparison
 
-| Crate | Core Primitive | Underlying Algorithm / Format | Consistency & Delivery Model | Primary Use Case |
-| :--- | :--- | :--- | :--- | :--- |
-| **`iroh-blobs`** | Immutable byte streams & hash sequences | BLAKE3 Merkle trees + `bao-tree` (16 KiB chunk-group outboards) | Cryptographically verified per-chunk; resumable partial downloads | Large assets, snapshots, cartridge bundles, patch archives |
-| **`iroh-gossip`** | Unordered topic broadcast (`TopicId` = 32-byte hash) | **HyParView** (partial membership) + **PlumTree** (eager push tree + lazy `IHAVE`/`IWANT` repair) | Best-effort eventual delivery; no persistence or global ordering | Live presence, doc-update notifications, ephemeral room state |
-| **`iroh-docs`** | Multi-author mutable KV namespaces | Signed `(namespace, author, key) -> (hash, len, timestamp)` entries + set reconciliation + `iroh-blobs` payload fetch | Eventual convergence (LWW per `(author, key)`), gossip-assisted live sync | Shared metadata indexes, collaborative workspace state |
+| Crate             | Core Primitive                                       | Underlying Algorithm / Format                                                                                         | Consistency & Delivery Model                                              | Primary Use Case                                              |
+| :---------------- | :--------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------ | :------------------------------------------------------------ |
+| **`iroh-blobs`**  | Immutable byte streams & hash sequences              | BLAKE3 Merkle trees + `bao-tree` (16 KiB chunk-group outboards)                                                       | Cryptographically verified per-chunk; resumable partial downloads         | Large assets, snapshots, cartridge bundles, patch archives    |
+| **`iroh-gossip`** | Unordered topic broadcast (`TopicId` = 32-byte hash) | **HyParView** (partial membership) + **PlumTree** (eager push tree + lazy `IHAVE`/`IWANT` repair)                     | Best-effort eventual delivery; no persistence or global ordering          | Live presence, doc-update notifications, ephemeral room state |
+| **`iroh-docs`**   | Multi-author mutable KV namespaces                   | Signed `(namespace, author, key) -> (hash, len, timestamp)` entries + set reconciliation + `iroh-blobs` payload fetch | Eventual convergence (LWW per `(author, key)`), gossip-assisted live sync | Shared metadata indexes, collaborative workspace state        |
 
 ### 3.3 `iroh-gossip` Membership & Bootstrap
 

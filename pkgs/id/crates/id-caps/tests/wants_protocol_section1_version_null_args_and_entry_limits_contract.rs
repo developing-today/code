@@ -102,12 +102,16 @@ fn request_id_control_char_and_utf8_byte_length_asymmetry_and_doc_size_boundary(
     );
 
     // request.cap and subscribe specs allow control characters at parse time and enforce byte length.
-    assert!(parse_wants(r#"{"subscribe":["spec\tctrl"],"requests":[{"id":"r1","cap":"cap\tctrl"}]}"#).is_ok());
+    assert!(
+        parse_wants(r#"{"subscribe":["spec\tctrl"],"requests":[{"id":"r1","cap":"cap\tctrl"}]}"#)
+            .is_ok()
+    );
 
     // 32 two-byte UTF-8 chars ("é") = 64 bytes (ok); +1 ASCII byte = 65 bytes (err).
     let utf8_64 = "é".repeat(32);
     assert_eq!(utf8_64.len(), MAX_NAME_BYTES);
-    let ok_utf8 = format!(r#"{{"subscribe":["{utf8_64}"],"requests":[{{"id":"r1","cap":"{utf8_64}"}}]}}"#);
+    let ok_utf8 =
+        format!(r#"{{"subscribe":["{utf8_64}"],"requests":[{{"id":"r1","cap":"{utf8_64}"}}]}}"#);
     assert!(parse_wants(&ok_utf8).is_ok());
 
     let over_utf8 = format!(r#"{{"subscribe":["{utf8_64}x"]}}"#);

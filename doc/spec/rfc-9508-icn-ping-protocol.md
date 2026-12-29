@@ -35,11 +35,11 @@ RFC 9508 defines an Experimental Ping protocol for Information-Centric Networkin
 
 ### 2.3 CCNx Echo Reply Codes
 
-| Value | Name | Triggering Condition |
-| --- | --- | --- |
-| `0x01` | `T_ECHO_RETURN_FORWARDER` | Target base name matched a forwarder's administrative name |
+| Value  | Name                        | Triggering Condition                                                             |
+| ------ | --------------------------- | -------------------------------------------------------------------------------- |
+| `0x01` | `T_ECHO_RETURN_FORWARDER`   | Target base name matched a forwarder's administrative name                       |
 | `0x02` | `T_ECHO_RETURN_APPLICATION` | Target base name matched (LNPM) a FIB entry pointing to a local application face |
-| `0x03` | `T_ECHO_RETURN_OBJECT` | Target base name matched a Content Object residing in the forwarder's CS |
+| `0x03` | `T_ECHO_RETURN_OBJECT`      | Target base name matched a Content Object residing in the forwarder's CS         |
 
 ## 3. NDN Packet Formats
 

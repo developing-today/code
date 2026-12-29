@@ -59,16 +59,17 @@ fn anonymous_access_enforces_default_closed_and_spectator_read_ceiling() {
     assert_eq!(closed_read, Err(AnonymousError::NotEnabled));
     assert_eq!(AnonymousError::NotEnabled.class(), "not_enabled");
 
-    let spectator = AnonymousAccess::spectator([
-        "/native/weather".to_owned(),
-        "/docs/guide".to_owned(),
-    ]);
+    let spectator =
+        AnonymousAccess::spectator(["/native/weather".to_owned(), "/docs/guide".to_owned()]);
     assert!(spectator.is_enabled());
     assert_eq!(spectator.route_count(), 2);
     assert!(spectator.allows_read_route("/native/weather"));
     assert!(!spectator.allows_read_route("/admin"));
 
-    assert_eq!(spectator.authorize("/native/weather", GuestAction::Read), Ok(()));
+    assert_eq!(
+        spectator.authorize("/native/weather", GuestAction::Read),
+        Ok(())
+    );
     assert_eq!(
         spectator.authorize("/native/weather", GuestAction::Write),
         Err(AnonymousError::ExceedsCeiling)
@@ -79,7 +80,10 @@ fn anonymous_access_enforces_default_closed_and_spectator_read_ceiling() {
         spectator.authorize("/admin", GuestAction::Read),
         Err(AnonymousError::RouteNotDeclared)
     );
-    assert_eq!(AnonymousError::RouteNotDeclared.class(), "route_not_declared");
+    assert_eq!(
+        AnonymousError::RouteNotDeclared.class(),
+        "route_not_declared"
+    );
 }
 
 #[test]

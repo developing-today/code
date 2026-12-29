@@ -21,14 +21,14 @@ RFC 9515 updates RFC 7854 by lowering the registration bar for the `32768-65530`
 
 Within the IANA `BGP Monitoring Protocol (BMP) Parameters` registry group, the following six registries have their `32768-65530` range revised from `Specification Required` to `First Come First Served`:
 
-| Registry Name | Affected Range | Previous Policy | New Policy (RFC 9515) |
-| --- | --- | --- | --- |
-| `BMP Statistics Types` | `32768-65530` | Specification Required | First Come First Served |
-| `BMP Initiation and Peer Up Information TLVs` | `32768-65530` | Specification Required | First Come First Served |
-| `BMP Termination Message TLVs` | `32768-65530` | Specification Required | First Come First Served |
-| `BMP Termination Message Reason Codes` | `32768-65530` | Specification Required | First Come First Served |
-| `BMP Route Mirroring TLVs` | `32768-65530` | Specification Required | First Come First Served |
-| `BMP Route Mirroring Information Codes` | `32768-65530` | Specification Required | First Come First Served |
+| Registry Name                                 | Affected Range | Previous Policy        | New Policy (RFC 9515)   |
+| --------------------------------------------- | -------------- | ---------------------- | ----------------------- |
+| `BMP Statistics Types`                        | `32768-65530`  | Specification Required | First Come First Served |
+| `BMP Initiation and Peer Up Information TLVs` | `32768-65530`  | Specification Required | First Come First Served |
+| `BMP Termination Message TLVs`                | `32768-65530`  | Specification Required | First Come First Served |
+| `BMP Termination Message Reason Codes`        | `32768-65530`  | Specification Required | First Come First Served |
+| `BMP Route Mirroring TLVs`                    | `32768-65530`  | Specification Required | First Come First Served |
+| `BMP Route Mirroring Information Codes`       | `32768-65530`  | Specification Required | First Come First Served |
 
 All other ranges (including the `Standards Action` ranges and reserved/experimental values defined in RFC 7854) remain unchanged.
 

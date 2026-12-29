@@ -220,3 +220,7 @@ every deleted blob that no published row names.
 `unknown_namespace`, `backup_target_exists`, `not_a_snapshot`, …) ·
 2 usage error · 69 unavailable (`central_not_configured`,
 `identity_unavailable`, `no_blob_placement`, …).
+
+## Related: fleet schedule registry
+
+Scheduled fleet jobs that back up, reconcile, or inspect `fleet kv` namespaces across hosts and Cloudflare surfaces are indexed in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md). Keep that registry up to date in the same pass whenever scheduling or retiring automated `fleet kv` tasks.

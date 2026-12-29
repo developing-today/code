@@ -35,7 +35,8 @@ fn make_currency(
 }
 
 #[test]
-fn offline_replay_enforces_never_recycle_and_currency_ledger_constraints() -> Result<(), StoreError> {
+fn offline_replay_enforces_never_recycle_and_currency_ledger_constraints() -> Result<(), StoreError>
+{
     let mut store = InMemoryStore::new();
     let sys_id = 7u32;
     let cur_id = CURRENCY_RANGE_START;
@@ -143,7 +144,10 @@ fn offline_replay_enforces_grant_and_account_uniqueness_and_snapshot_isolation()
         granted_by: Some("admin".to_owned()),
     };
     store.insert_grant(grant.clone())?;
-    assert_eq!(store.insert_grant(grant.clone()), Err(StoreError::DuplicateGrant));
+    assert_eq!(
+        store.insert_grant(grant.clone()),
+        Err(StoreError::DuplicateGrant)
+    );
 
     let account = AccountRecord {
         account_id: "acct-001".to_owned(),

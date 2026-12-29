@@ -1,10 +1,108 @@
 import { withTarget } from "../community/target.mjs";
-import { WebWasmApp } from "../runtime.mjs";
 import { profiles } from "./profiles.mjs";
 
+const COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
+const FORBIDDEN_REF_RE = /\/(?:tree|blob)\/(?:main|master)(?:\/|$)|\/refs\/(?:heads|tags)\//i;
+const GITHUB_PATH_RE = /^\/[^/]+\/[^/]+\/(?:tree|blob|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
+const RAW_GITHUB_PATH_RE = /^\/[^/]+\/[^/]+\/([0-9a-f]{40})\/.+$/;
+const FORBIDDEN_URL_CHARS_RE = /[\u0000-\u001f\u007f\\\s"'<>]/;
+
+export const DEFAULT_SOURCE_COMMIT = "cf1e57b238dff7da2bb4ef33a8fcd92c9882cfd2";
+
+function hasSafePathSegments(pathname) {
+  for (const seg of pathname.split("/")) {
+    if (seg === "." || seg === "..") return false;
+    let decoded;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      return false;
+    }
+    let decodedTwice = decoded;
+    try {
+      decodedTwice = decodeURIComponent(decoded);
+    } catch {
+      // decoded contains a literal '%' (e.g. from '%25'), not a double-encoded sequence
+    }
+    for (const candidate of [decoded, decodedTwice]) {
+      if (
+        candidate === "." ||
+        candidate === ".." ||
+        candidate.includes("/") ||
+        candidate.includes("\\") ||
+        /[\u0000-\u001f\u007f]/.test(candidate)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function sanitizeRelativeRepoPath(rawPath) {
+  if (typeof rawPath !== "string") return "";
+  const trimmed = rawPath.trim().replace(/^\/+|\/+$/g, "");
+  if (!trimmed || FORBIDDEN_URL_CHARS_RE.test(trimmed) || /[?#]/.test(trimmed)) return "";
+  for (const seg of trimmed.split("/")) {
+    if (!seg || seg === "." || seg === "..") return "";
+  }
+  if (!hasSafePathSegments("/" + trimmed)) return "";
+  return trimmed;
+}
+
+function safeCommitPinnedHttpsUrl(value) {
+  if (typeof value !== "string") return null;
+  const s = value.trim();
+  if (!s || FORBIDDEN_URL_CHARS_RE.test(s)) return null;
+  if (!/^https:\/\//i.test(s)) return null;
+  const afterScheme = s.slice("https://".length);
+  const rawAuthority = afterScheme.split(/[/?#]/, 1)[0];
+  if (!rawAuthority || rawAuthority.includes("@")) return null;
+  const slashIdx = afterScheme.indexOf("/");
+  if (slashIdx !== -1) {
+    const rawPath = afterScheme.slice(slashIdx).split(/[?#]/, 1)[0];
+    if (!hasSafePathSegments(rawPath)) return null;
+  }
+  let parsed;
+  try {
+    parsed = new URL(s);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  if (!parsed.hostname) return null;
+  if (parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host.endsWith(".")) return null;
+  const path = parsed.pathname;
+  if (!hasSafePathSegments(path)) return null;
+  if (FORBIDDEN_REF_RE.test(path)) return null;
+  if (host === "github.com" || host === "www.github.com") {
+    if (!GITHUB_PATH_RE.test(path)) return null;
+  } else if (host === "raw.githubusercontent.com") {
+    if (!RAW_GITHUB_PATH_RE.test(path)) return null;
+  } else if (!path.split("/").some((seg) => COMMIT_SHA_RE.test(seg))) {
+    return null;
+  }
+  return s;
+}
+
+export function buildPlatformSourceUrl(profile, commitSha = DEFAULT_SOURCE_COMMIT) {
+  const explicit = safeCommitPinnedHttpsUrl(profile?.sourceUrl);
+  if (explicit) return explicit;
+  const sha = [profile?.sourceCommit, commitSha, DEFAULT_SOURCE_COMMIT].find(
+    (candidate) => typeof candidate === "string" && COMMIT_SHA_RE.test(candidate),
+  );
+  const cleanPath = sanitizeRelativeRepoPath(profile?.path);
+  if (!cleanPath) {
+    return `https://github.com/developing-today/code/tree/${sha}/pkgs/id-explorer/platforms`;
+  }
+  return `https://github.com/developing-today/code/tree/${sha}/pkgs/id/${cleanPath}`;
+}
+
 const $ = selector => document.querySelector(selector);
-const screen = $("#screen");
-const profile = profiles.find(p => p.id === new URL(location.href).searchParams.get("id"));
+let screen = null;
+let profile = null;
 function button(label, action) {
   const b = document.createElement("button");
   b.type = "button";
@@ -106,6 +204,7 @@ async function plaza(p) {
 }
 
 async function webGuest(p) {
+  const { WebWasmApp } = await import("../runtime.mjs");
   let app = await WebWasmApp.load(p.file);
   const update = value=>app.update(1,value);
   let draw;
@@ -289,8 +388,37 @@ async function main() {
     clsEl.hidden = false;
   }
   $("#instructions").textContent = profile.instructions;
-  $("#source").href = "https://github.com/developing-today/code/tree/main/pkgs/id/"+profile.path;
-  $("#source").hidden = false;
+  const rawQueryCommit = new URL(location.href).searchParams.get("commit");
+  const queryCommit = rawQueryCommit && COMMIT_SHA_RE.test(rawQueryCommit) ? rawQueryCommit : undefined;
+  const sourceLink = $("#source");
+  if (sourceLink) {
+    sourceLink.href = buildPlatformSourceUrl(profile, queryCommit);
+    sourceLink.hidden = false;
+    const vendorUrl = safeCommitPinnedHttpsUrl(profile.vendorUrl);
+    if (vendorUrl && sourceLink.parentNode) {
+      let vendorLink = $("#vendor-source");
+      if (!vendorLink) {
+        vendorLink = document.createElement("a");
+        vendorLink.id = "vendor-source";
+        vendorLink.target = "_blank";
+        vendorLink.rel = "noopener noreferrer";
+        vendorLink.textContent = "Vendor Mirror ↗";
+        sourceLink.parentNode.insertBefore(vendorLink, sourceLink.nextSibling);
+      }
+      vendorLink.href = vendorUrl;
+    }
+    if (!queryCommit && typeof fetch === "function") {
+      fetch("/version")
+        .then((res) => (res.ok ? res.json() : null))
+        .then((info) => {
+          const sha = info && typeof info.version === "string" ? info.version.trim() : "";
+          if (COMMIT_SHA_RE.test(sha)) {
+            sourceLink.href = buildPlatformSourceUrl(profile, sha);
+          }
+        })
+        .catch(() => {});
+    }
+  }
   if (profile.command) {
     $("#native").hidden = false;
     $("#native pre").textContent = profile.command;
@@ -300,7 +428,13 @@ async function main() {
   else await webGuest(profile);
   document.body.dataset.ready = profile.id;
 }
-main().catch(error=>{
-  $("#title").textContent = "Unable to load preview";
-  $("#error").textContent = error.message;
-});
+if (typeof document !== "undefined" && typeof location !== "undefined") {
+  screen = $("#screen");
+  profile = profiles.find(p => p.id === new URL(location.href).searchParams.get("id"));
+  main().catch(error=>{
+    const titleEl = $("#title");
+    const errEl = $("#error");
+    if (titleEl) titleEl.textContent = "Unable to load preview";
+    if (errEl) errEl.textContent = error.message;
+  });
+}

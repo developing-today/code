@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use id_grants::{
-    AccessRequest, Decision, Delegation, Duration, Grant, GrantError, GrantId, GrantSet,
-    Operation, Requester, Scope, Subject,
+    AccessRequest, Decision, Delegation, Duration, Grant, GrantError, GrantId, GrantSet, Operation,
+    Requester, Scope, Subject,
 };
 
 fn requester(identity: &str) -> Requester {

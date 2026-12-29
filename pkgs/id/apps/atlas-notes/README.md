@@ -28,7 +28,6 @@ In the browser, keep the Reader A ID session selected and choose **Create Reader
 
 Build the launcher and its session authority with `cargo build --locked -p id-core --bin id-atlas-notes -p id-directory --bin id-atlas-notes-access`. The Atlas workspace builds the optional search service with `cargo build --locked -p atlas-search --bin atlas-search`. To install the launcher from a source checkout, install both `id-atlas-notes` and `id-atlas-notes-access` and retain the unpacked app directory. Run the builds through Fleet when working in this repository.
 
-
 ## Arcade challenge
 
 A local eight-round quiz about the access model above — grants, revocation,
@@ -265,7 +264,7 @@ for the synthetic round-trip, boundary, malformed-input and current-access oracl
 
 ### Find a private shelf collection
 
-Run `python3 shelf.py PATH --collections` from this directory to see local
+Run `python3 pkgs/id/apps/atlas-notes/shelf.py PATH --collections` from the repo root to see local
 collection names and IDs without reading any source. If the page includes
 `next_after`, pass that ID to `--after` for the next page. Use a returned ID
 with `--collection ID` (without `--collections`) to list that collection's

@@ -68,15 +68,7 @@
       "additionalProperties": false,
       "properties": {
         "tier": {
-          "enum": [
-            "browser-wasm",
-            "wasmtime-aot",
-            "wasmtime-interp",
-            "wasmi",
-            "native",
-            "tui",
-            "android-webview"
-          ]
+          "enum": ["browser-wasm", "wasmtime-aot", "wasmtime-interp", "wasmi", "native", "tui", "android-webview"]
         },
         "isolation": { "enum": ["isolated", "emulated", "physical"] },
         "locality": { "enum": ["local", "remote-hosted", "offline", "native"] },
@@ -86,10 +78,7 @@
         "guestHash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
         "supportedMode": { "enum": ["full", "degraded"] },
         "degradedReason": {
-          "oneOf": [
-            { "type": "string", "minLength": 1 },
-            { "type": "null" }
-          ]
+          "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }]
         }
       },
       "if": {
@@ -177,56 +166,30 @@
         "artifactBytes": { "type": "integer", "minimum": 0 },
         "firstPlayableMs": { "type": "number", "minimum": 0 },
         "cpuWallRatio": {
-          "oneOf": [
-            { "type": "number", "minimum": 0 },
-            { "type": "null" }
-          ]
+          "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }]
         }
       }
     },
     "remotePhases": {
       "type": "object",
-      "required": [
-        "state",
-        "workerMs",
-        "doMs",
-        "d1Ms",
-        "queueMs",
-        "networkMs",
-        "wallEqualsCpuClaimed"
-      ],
+      "required": ["state", "workerMs", "doMs", "d1Ms", "queueMs", "networkMs", "wallEqualsCpuClaimed"],
       "additionalProperties": false,
       "properties": {
         "state": { "enum": ["measured", "unknown"] },
         "workerMs": {
-          "oneOf": [
-            { "type": "number", "minimum": 0 },
-            { "type": "null" }
-          ]
+          "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }]
         },
         "doMs": {
-          "oneOf": [
-            { "type": "number", "minimum": 0 },
-            { "type": "null" }
-          ]
+          "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }]
         },
         "d1Ms": {
-          "oneOf": [
-            { "type": "number", "minimum": 0 },
-            { "type": "null" }
-          ]
+          "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }]
         },
         "queueMs": {
-          "oneOf": [
-            { "type": "number", "minimum": 0 },
-            { "type": "null" }
-          ]
+          "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }]
         },
         "networkMs": {
-          "oneOf": [
-            { "type": "number", "minimum": 0 },
-            { "type": "null" }
-          ]
+          "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }]
         },
         "wallEqualsCpuClaimed": { "const": false }
       },
@@ -260,10 +223,7 @@
         "targetFrameMs": { "type": "number", "exclusiveMinimum": 0 },
         "maxGuestP95Ms": { "type": "number", "exclusiveMinimum": 0 },
         "maxActionLatencyMs": {
-          "oneOf": [
-            { "type": "number", "exclusiveMinimum": 0 },
-            { "type": "null" }
-          ]
+          "oneOf": [{ "type": "number", "exclusiveMinimum": 0 }, { "type": "null" }]
         },
         "passed": { "type": "boolean" },
         "noSilentTickSkip": { "type": "boolean" },
@@ -289,13 +249,7 @@
       }
     },
     "status": {
-      "enum": [
-        "ok",
-        "budget-exceeded",
-        "physical-pending",
-        "unsupported-runtime",
-        "quota-refused"
-      ]
+      "enum": ["ok", "budget-exceeded", "physical-pending", "unsupported-runtime", "quota-refused"]
     }
   }
 }

@@ -9,8 +9,7 @@
 use id_caps::cap_class::{CLASS_CHAT_WRITE, CLASS_NONE, CLASS_UNKNOWN, CLASS_WORLD_RECORDS};
 use id_caps::ceiling_audit::{
     CeilingAuditFinding, audit_declared_purity, audit_default_registry,
-    audit_default_registry_with_purity_ceiling, audit_registry,
-    audit_registry_with_purity_ceiling,
+    audit_default_registry_with_purity_ceiling, audit_registry, audit_registry_with_purity_ceiling,
 };
 use id_caps::world_caps::{
     ArgumentSchema, DefaultCeiling, PROVIDER_REGISTRY, ProviderKind, ProviderManifest,
@@ -102,12 +101,16 @@ fn offline_replay_unknown_class_and_side_contract_violations_flag_without_silent
     // Unclassified provider in default ceiling must raise both IncludedAtEntry and UndescribableInDefaultCeiling.
     let mystery_findings: Vec<CeilingAuditFinding> =
         audit.findings_for("mystery.cap").copied().collect();
-    assert!(mystery_findings.contains(&CeilingAuditFinding::IncludedAtEntry {
-        name: "mystery.cap",
-    }));
-    assert!(mystery_findings.contains(&CeilingAuditFinding::UndescribableInDefaultCeiling {
-        name: "mystery.cap",
-    }));
+    assert!(
+        mystery_findings.contains(&CeilingAuditFinding::IncludedAtEntry {
+            name: "mystery.cap",
+        })
+    );
+    assert!(
+        mystery_findings.contains(&CeilingAuditFinding::UndescribableInDefaultCeiling {
+            name: "mystery.cap",
+        })
+    );
 
     // Host provider squatting in client.* namespace raises SideContractViolation even when excluded.
     let squat_findings: Vec<CeilingAuditFinding> =
@@ -125,9 +128,11 @@ fn offline_replay_unknown_class_and_side_contract_violations_flag_without_silent
     // Client-side provider included in default ceiling raises both IncludedAtEntry and SideContractViolation.
     let client_findings: Vec<CeilingAuditFinding> =
         audit.findings_for("client.default.leak").copied().collect();
-    assert!(client_findings.contains(&CeilingAuditFinding::IncludedAtEntry {
-        name: "client.default.leak",
-    }));
+    assert!(
+        client_findings.contains(&CeilingAuditFinding::IncludedAtEntry {
+            name: "client.default.leak",
+        })
+    );
     assert!(client_findings.iter().any(|f| matches!(
         f,
         CeilingAuditFinding::SideContractViolation {

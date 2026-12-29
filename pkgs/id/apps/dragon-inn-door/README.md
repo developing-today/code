@@ -13,7 +13,7 @@ Pure, zero-I/O, escape-free line-mode design (`app.toml`: `id = "dragon-inn-door
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
 - `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
-- `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`; `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`).
+- `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`). The web build optimizes for size, validates the WASM and checks its byte budget.
 - `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 - Zero ANSI escape bytes (`0x1B`) are emitted by `view`, `layout`, or `stdio_view`.
 
@@ -38,33 +38,33 @@ Pure, zero-I/O, escape-free line-mode design (`app.toml`: `id = "dragon-inn-door
 
 ## Controls
 
-| Command                                                     | Effect                                                                                            |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `go <inn\|forest\|armory\|bank\|healer\|master\|dragon>`    | Travel between town locations (outside combat; aliases `tavern`, `woods`, `shop`, `yard`, `lair`) |
-| `forest` / `fight` / `f`                                    | Start a seeded forest encounter (costs 1 daily fight)                                             |
-| `attack` / `a`                                              | Strike in forest combat, master duel, or Red Dragon fight                                         |
-| `heal` / `h`                                                | Drink a Red Tonic (or full heal for 15g at Apothecary)                                            |
-| `flee` / `run`                                              | Escape combat or forfeit the active duel back to the Inn                                          |
-| `buy <item>`                                                | Buy `dagger`, `short_sword`, `long_sword`, `dragon_bane`, `leather`, `chain`, `plate`, or `tonic` |
-| `equip <item>`                                              | Equip a weapon or armor piece from the bag                                                        |
-| `inv` / `inventory` / `bag`                                 | Toggle inventory & equipped stats view                                                            |
-| `bank deposit\|dep\|d <amt>` / `bank withdraw\|wd\|w <amt>` | Move `GLD` between purse (`hero`) and savings (`vault`)                                           |
-| `rest`                                                      | Rest at the Red Dragon Inn (10g full restore, or a free hearth nap only up to half HP if broke)                        |
-| `talk`                                                      | Speak with the local NPC; accepts available quests & turns in completed quests                    |
-| `quests` / `journal`                                        | Toggle quest journal view (`q_forest` -> `q_troll`, `q_master`, `q_dragon`)                       |
-| `forage` / `brew` / `repair` / `story`                      | Daily `id-dragon-inn` tavern turns (3/day)                                                        |
-| `order <provisions\|preserves\|crates>`                     | Dispatch cellar commissions once `renown >= 4`                                                    |
-| `challenge`                                                 | Duel Master Turgon to advance to the next level                                                   |
-| `dragon`                                                    | Face Vermithrax the Red (3 phases, enrage tick 18, Flame Breath telegraphs)                       |
-| `nextday` / `next day`                                      | Advance via `Inn.tomorrow`, refreshing 10 daily fights & 3 tavern turns                           |
-| `hint` / `goal` / `objective`                               | Name the next objective with the exact command to type (capped at 20 per saga, -25 score each; the view shows only the `GOAL:` line plus hint price/remaining) |
-| `next` / `rematch`                                          | After a win/loss: start a new hero on day 1 (prestige/wins and assist debt carry over; after a win the dragon, forest foes, and deadline get harder). Mid-run it acts as `hint` (same cap/cost) |
+| Command                                                     | Effect                                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `go <inn\|forest\|armory\|bank\|healer\|master\|dragon>`    | Travel between town locations (outside combat; aliases `tavern`, `woods`, `shop`, `yard`, `lair`)                                                                                                                                                            |
+| `forest` / `fight` / `f`                                    | Start a seeded forest encounter (costs 1 daily fight)                                                                                                                                                                                                        |
+| `attack` / `a`                                              | Strike in forest combat, master duel, or Red Dragon fight                                                                                                                                                                                                    |
+| `heal` / `h`                                                | Drink a Red Tonic (or full heal for 15g at Apothecary)                                                                                                                                                                                                       |
+| `flee` / `run`                                              | Escape combat or forfeit the active duel back to the Inn                                                                                                                                                                                                     |
+| `buy <item>`                                                | Buy `dagger`, `short_sword`, `long_sword`, `dragon_bane`, `leather`, `chain`, `plate`, or `tonic`                                                                                                                                                            |
+| `equip <item>`                                              | Equip a weapon or armor piece from the bag                                                                                                                                                                                                                   |
+| `inv` / `inventory` / `bag`                                 | Toggle inventory & equipped stats view                                                                                                                                                                                                                       |
+| `bank deposit\|dep\|d <amt>` / `bank withdraw\|wd\|w <amt>` | Move `GLD` between purse (`hero`) and savings (`vault`)                                                                                                                                                                                                      |
+| `rest`                                                      | Rest at the Red Dragon Inn (10g full restore, or a free hearth nap only up to half HP if broke)                                                                                                                                                              |
+| `talk`                                                      | Speak with the local NPC; accepts available quests & turns in completed quests                                                                                                                                                                               |
+| `quests` / `journal`                                        | Toggle quest journal view (`q_forest` -> `q_troll`, `q_master`, `q_dragon`)                                                                                                                                                                                  |
+| `forage` / `brew` / `repair` / `story`                      | Daily `id-dragon-inn` tavern turns (3/day)                                                                                                                                                                                                                   |
+| `order <provisions\|preserves\|crates>`                     | Dispatch cellar commissions once `renown >= 4`                                                                                                                                                                                                               |
+| `challenge`                                                 | Duel Master Turgon to advance to the next level                                                                                                                                                                                                              |
+| `dragon`                                                    | Face Vermithrax the Red (3 phases, enrage tick 18, Flame Breath telegraphs)                                                                                                                                                                                  |
+| `nextday` / `next day`                                      | Advance via `Inn.tomorrow`, refreshing 10 daily fights & 3 tavern turns                                                                                                                                                                                      |
+| `hint` / `goal` / `objective`                               | Name the next objective with the exact command to type (capped at 20 per saga, -25 score each; the view shows only the `GOAL:` line plus hint price/remaining)                                                                                               |
+| `next` / `rematch`                                          | After a win/loss: start a new hero on day 1 (prestige/wins and assist debt carry over; after a win the dragon, forest foes, and deadline get harder). Mid-run it acts as `hint` (same cap/cost)                                                              |
 | `undo`                                                      | Take back the last recorded command (capped at 20 per saga, -25 score each; works after a win/loss and on a full tape). The removed command is replaced on the tape by an `assist` marker, so the debt survives `reset`/`next`/restore and is never refunded |
-| `graph`                                                     | Toggle `id.dragon-inn-door/v1:...` graph triples view                                             |
-| `legend` / `map` / `help` / `?`                             | Toggle town legend or command help                                                                |
-| `records`                                                   | Toggle raw JSON export (`stdio_program` and `view`)                                               |
-| `tick`                                                      | No-op (leaves game state unchanged)                                                               |
-| `reset`                                                     | Fresh hero preserving the saga setup: seed, wins (dragon difficulty/deadline), prestige, and assist debt/caps; recorded on the tape like `next` (refused at a full tape, where `undo` makes room)                                                              |
+| `graph`                                                     | Toggle `id.dragon-inn-door/v1:...` graph triples view                                                                                                                                                                                                        |
+| `legend` / `map` / `help` / `?`                             | Toggle town legend or command help                                                                                                                                                                                                                           |
+| `records`                                                   | Toggle raw JSON export (`stdio_program` and `view`)                                                                                                                                                                                                          |
+| `tick`                                                      | No-op (leaves game state unchanged)                                                                                                                                                                                                                          |
+| `reset`                                                     | Fresh hero preserving the saga setup: seed, wins (dragon difficulty/deadline), prestige, and assist debt/caps; recorded on the tape like `next` (refused at a full tape, where `undo` makes room)                                                            |
 
 ## Progression
 
@@ -96,7 +96,7 @@ Emits a single valid JSON object including:
 
 ## Verification
 
-From the repository root (`game/Game.roc` defines 54 inline `expect` tests; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are checked in):
+From the repository root (`game/Game.roc` defines 58 inline `expect` tests; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are checked in):
 
 ```bash
 nix develop ./pkgs/id --command roc test pkgs/id/apps/dragon-inn-door/game/main.roc
@@ -106,6 +106,7 @@ nix develop ./pkgs/id --command roc check pkgs/id/apps/dragon-inn-door/stdio/mai
 nix develop ./pkgs/id --command bash pkgs/id/apps/dragon-inn-door/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/dragon-inn-door/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/dragon-inn-door/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/dragon-inn-door/test-web.mjs
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app dragon-inn-door
 ```
 
@@ -120,7 +121,7 @@ Declared in `app.toml`:
 - **Identity:** `id = "dragon-inn-door"`, `name = "Dragon Inn Door"`, `version = "0.1.0"`, `primary_genre = "bbs-door"`, `genres = ["bbs-door", "rpg", "adventure"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/dragon-inn-door"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/dragon-inn-door-web.wasm"`)
-- **Purity & wants:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc:2284` declares `wants = |_m| "{}"`; 54 inline `expect` checks in `game/Game.roc`; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`)
+- **Purity & wants:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` declares `wants = |_m| "{}"`; 58 inline `expect` checks in `game/Game.roc`; `program/build.sh` and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`, while `web/build.sh` uses the size-optimized compiler and validates the browser module against its existing budget)
 
 ## Host ABI & Platform Contracts
 
@@ -138,3 +139,4 @@ Declared in `app.toml`:
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity (`app.toml` vs `game/Game.roc`, manifest-vs-code discrepancy noted)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `app.toml` declares `purity = "pure"` alongside non-empty `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc:2254-2255`) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (graph triples are emitted inline in `records`; `Game.program` at `game/Game.roc:90`, `Game.stdio_program` at `game/Game.roc:97`, 58 inline `expect` checks).

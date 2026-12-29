@@ -65,14 +65,18 @@ Declared in `app.toml` (`id = "connect-four"`, `name = "Connect Four"`, `version
 
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/connect-four"` (`wasm_bundle = "web/connect-four-web.wasm"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface, capabilities & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` at `game/Game.roc:988` (`103` inline `expect` tests; plus `7` inline `expect` tests in `stdio/main.roc`, `110` total)
+- **Surface, capabilities & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` at `game/Game.roc:987-988` (`103` inline `expect` tests; plus `7` inline `expect` tests in `stdio/main.roc`, `110` total)
 
 From the repository root, through Fleet:
 
 ```sh
-# Unit tests (game/Game.roc via game/main.roc, and stdio/main.roc)
+# Unit tests and type/manifest checks (game/Game.roc via game/main.roc, and stdio/main.roc)
 nix develop ./pkgs/id --command roc test pkgs/id/apps/connect-four/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/connect-four/stdio/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/connect-four/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/connect-four/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/connect-four/stdio/main.roc
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app connect-four
 
 # roc-world module (program/connect-four.wasm)
 nix develop ./pkgs/id --command bash pkgs/id/apps/connect-four/program/build.sh
@@ -111,7 +115,13 @@ id world join HOST_NODE --capability TOKEN       # then: /input 33  (drops in co
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (local `{ init, update, view }` adapter wrapping `Game.program`) targeting the native `x64musl` 3-callback stdio platform
+  (local `{ init, update, view }` adapter at `stdio/main.roc:19` wrapping `Game.program`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:987-988` returns `wants = |_model| "{}"`
+  (zero runtime host subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
+  matching [`app.toml`](app.toml) (`app.toml:22-23`, `purity = "pure"`, `permissions = []`; `Game.program` at
+  `game/Game.roc:72-82`, 103 inline `expect` checks).

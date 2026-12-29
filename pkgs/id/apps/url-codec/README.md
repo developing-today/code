@@ -8,7 +8,7 @@ Level 1 is five rounds — decode a path, decode a form query value where `+` me
 
 ## Hosts and checks
 
-Use `example` to try it and `reset` to start over. Declared in `app.toml` (`id = "url-codec"`, `name = "URL and Percent-Encoding Workbench"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/url-codec"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/url-codec-web.wasm"`, `purity = "pure"`, `permissions = []`), all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) run the same pure Roc program (`wants = |_model| "{}"` at `core/App.roc:160`, 57 inline `expect` tests in `core/App.roc`) and request no permissions. A host can save the snapshot string, which contains the original inputs in plain text.
+Use `example` to try it and `reset` to start over. Declared in `app.toml` (`id = "url-codec"`, `name = "URL and Percent-Encoding Workbench"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/url-codec"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/url-codec-web.wasm"`, `purity = "pure"`, `permissions = []`), all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) run the same pure Roc program (`wants = |_model| "{}"` at `core/App.roc:159-160`, 57 inline `expect` tests in `core/App.roc`; see [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md)) and request no permissions. A host can save the snapshot string, which contains the original inputs in plain text.
 
 From the repository root (remote CI is the supported verification path):
 
@@ -18,8 +18,17 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/url-codec/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/url-codec/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/url-codec/stdio/build.sh
 ```
+
 ## Host ABI & Platform Contracts
 
-- **Core entrypoint & purity:** `core/App.roc` exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:160`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
-- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/url-codec-web.wasm`) bind `App.program`; `stdio/main.roc` (`roc-stdio`) binds `App.stdio_program`.
+See [`roc-world` ABI.md](../../examples/roc-world/ABI.md), [`roc-web-wasm` ABI.md](../../examples/roc-web-wasm/ABI.md), [`roc-stdio` README](../../examples/roc-stdio/README.md), and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) for the shared host ABI and capability-request contracts. All three standalone `build.sh` scripts reject arguments with exit `2` (`program/build.sh` and `web/build.sh` also run `wasm-tools strip` & `validate`, and `web/build.sh` enforces `wasm_size_budget`).
+
+- **Core entrypoint & purity:** `core/App.roc` exports `App.program` (`core/App.roc:9-19`) and `App.stdio_program` (`core/App.roc:21-30`) with `wants = |_model| "{}"` (`core/App.roc:159-160`), matching `app.toml:22-23` (`purity = "pure"`, `permissions = []`) per [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol) (57 inline `expect` tests in `core/App.roc`).
+- **Host adapters:** `program/main.roc` binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and `web/main.roc` binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (bundle `web/url-codec-web.wasm`) exporting `App.program`; `stdio/main.roc` binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) exporting `App.stdio_program` (driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/url-codec"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).
+
+## Fleet Schedule & CI Governance
+
+- **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
+- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

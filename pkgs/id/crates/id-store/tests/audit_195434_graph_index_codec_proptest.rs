@@ -69,14 +69,18 @@ fn arb_type_time_entry() -> impl Strategy<Value = TypeTimeEntry> {
 }
 
 fn arb_author_seq_entry() -> impl Strategy<Value = AuthorSeqEntry> {
-    (arb_bytes32(), arb_bytes32(), any::<u64>(), arb_assertion_key()).prop_map(
-        |(graph, author_pk, seq, key)| AuthorSeqEntry {
+    (
+        arb_bytes32(),
+        arb_bytes32(),
+        any::<u64>(),
+        arb_assertion_key(),
+    )
+        .prop_map(|(graph, author_pk, seq, key)| AuthorSeqEntry {
             graph,
             author_pk,
             seq,
             key,
-        },
-    )
+        })
 }
 
 fn arb_willow_entry() -> impl Strategy<Value = WillowEntry> {

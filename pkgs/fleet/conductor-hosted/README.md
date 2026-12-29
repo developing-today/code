@@ -75,6 +75,21 @@ the Worker). Reads fall back to the laptop conductor log over the
 standing laptop route when the door is unreachable, and say so;
 writes have no laptop fallback and fail loudly.
 
+## Worker configuration
+
+`wrangler.toml` declares the hosted Worker (`name = "fleet-conductor-hosted"`,
+`main = "src/index.ts"`, `compatibility_date = "2025-09-15"`,
+`workers_dev = true`, `[observability] enabled = true`) with:
+
+- `DB` (`[[d1_databases]]`) — D1 binding for `database_name = "fleet-conductor"`
+  (`database_id = "2b1edc83-5c7f-4bbe-ae87-589a8f06bdb8"`,
+  `migrations_dir = "migrations"`, including `migrations/0001_hosted_meta.sql`
+  for `conductor_hosted_meta`).
+- `CF_VERSION_METADATA` (`[version_metadata]`) — fallback version metadata
+  binding read by `/health` and `/version`.
+- `[triggers] crons = ["*/15 * * * *"]` — every-15-minute hosted control-plane
+  tick.
+
 ## Deploy / rollback
 
 CF-1 versions standard only: `.github/workflows/cf-worker-versions-release.yml`,

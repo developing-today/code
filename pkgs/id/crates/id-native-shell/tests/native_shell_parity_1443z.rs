@@ -25,13 +25,17 @@ fn paste_and_resize_frame_bounds_enforce_contract_ceilings() -> Result<(), Strin
     }
 
     let over_paste = "a".repeat(MAX_PASTE_BYTES + 1);
-    if !matches!(paste_frame(&over_paste), Err(FrameError::PasteTooLarge { .. })) {
+    if !matches!(
+        paste_frame(&over_paste),
+        Err(FrameError::PasteTooLarge { .. })
+    ) {
         return Err("oversized paste was not rejected with FrameError::PasteTooLarge".to_owned());
     }
 
     let ok_resize = resize_frame(MAX_RESIZE_WIDTH, MAX_RESIZE_HEIGHT)
         .map_err(|e| format!("max valid resize rejected: {e:?}"))?;
-    if ok_resize != json!({"type": "resize", "width": MAX_RESIZE_WIDTH, "height": MAX_RESIZE_HEIGHT})
+    if ok_resize
+        != json!({"type": "resize", "width": MAX_RESIZE_WIDTH, "height": MAX_RESIZE_HEIGHT})
     {
         return Err(format!("unexpected resize frame: {ok_resize}"));
     }
@@ -72,7 +76,9 @@ fn native_shell_session_frames_and_fallback_presentation() -> Result<(), String>
     }
 
     let join = agent_join_frame("cap-desktop", None);
-    if join["type"] != "join" || join["capability"] != "cap-desktop" || join["agent_profile"] != true
+    if join["type"] != "join"
+        || join["capability"] != "cap-desktop"
+        || join["agent_profile"] != true
     {
         return Err(format!("unexpected agent_join_frame: {join}"));
     }

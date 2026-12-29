@@ -43,7 +43,9 @@ fn publish_and_read_back_leaves_only_canonical_genesis_file() {
         genesis.to_record_bytes().expect("encode record bytes")
     );
     assert_eq!(
-        std::fs::read_dir(publisher.dir()).expect("read dir").count(),
+        std::fs::read_dir(publisher.dir())
+            .expect("read dir")
+            .count(),
         1
     );
 }

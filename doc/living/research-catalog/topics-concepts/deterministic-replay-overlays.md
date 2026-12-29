@@ -62,8 +62,8 @@ Replaying an input stream across browsers, OSes, or future releases fails silent
 ## Supplemental: Relevance to `developing-today/code`
 
 - **Mandated by `#28438` (Spec 1/3)** and scaffolded in Wave 2 (`doc/roc-arcade-program/STATUS.md`):
-  - `pkgs/id/packages/id-replay-overlay/` (zero-dependency pure Roc package on `main`, exporting `Overlay` with canonical JSON schema `"id.replay-overlay/v1"` and fixed-point playback controls).
-  - `pkgs/id-explorer/player/replay-viewer.mjs` (browser replay viewer), with 10 apps referencing replay overlays in `pkgs/id/apps/*/app.toml` (`arc-sling`, `axiom-blocks`, `chain-blobs`, `chomper-maze`, `daily-lexicon`, `echo-spire`, `ghost-armada`, `orb-merge`, `stix-slice`, `tetromino-well`).
+  - `pkgs/id/packages/id-replay-overlay/` (pure Roc package on `main` depending on `id-foundation` via `package.roc`, exporting `Overlay` with canonical JSON schema `"id.replay-overlay/v1"` and fixed-point playback controls).
+  - `pkgs/id-explorer/player/replay-viewer.mjs` (browser replay viewer), with 12 apps referencing replay overlays in `pkgs/id/apps/*/app.toml` (10 declaring `"replay-overlay"` in `genres`: `arc-sling`, `axiom-blocks`, `chain-blobs`, `chomper-maze`, `daily-lexicon`, `echo-spire`, `ghost-armada`, `orb-merge`, `stix-slice`, `tetromino-well`; plus `street-brawler` and `vaultbreak` in `description`).
 - **Concrete Next Actions**:
   1. Add optional **periodic keyframe + pose-trace caching** and **state-hash checkpoints** to `id-replay-overlay` / `replay-viewer.mjs` so scrubbing long runs stays `< 2 ms` and 50+ stacked ghosts render at 60 FPS on Android WebView without spawning multiple Wasm instances.
   2. Pin every `id-run-v1` replay envelope to the exact Roc Wasm module hash so legacy runs degrade cleanly to pose-trace playback if a game's physics version increments.

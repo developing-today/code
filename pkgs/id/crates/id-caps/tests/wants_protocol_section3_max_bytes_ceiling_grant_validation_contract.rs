@@ -9,8 +9,8 @@
 use std::collections::BTreeSet;
 
 use id_caps::world_caps::{
-    CapError, CapLedger, CapUsage, Decision, MAX_EVENT_BYTES, UNKNOWN_CAP_USAGE_KEY,
-    is_sensor_cap, result_event, validate_ceiling_names, validate_grant_names,
+    CapError, CapLedger, CapUsage, Decision, MAX_EVENT_BYTES, UNKNOWN_CAP_USAGE_KEY, is_sensor_cap,
+    result_event, validate_ceiling_names, validate_grant_names,
 };
 
 #[test]

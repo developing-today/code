@@ -190,10 +190,7 @@ test("issueCredential clamps TTL bounds and scales across 100 concurrent issuanc
     });
     assert.equal(res.ok, true);
     if (res.ok) {
-      assert.equal(
-        res.expiresAt,
-        new Date(fixedNow.getTime() + expectedTtls[i] * 1000).toISOString(),
-      );
+      assert.equal(res.expiresAt, new Date(fixedNow.getTime() + expectedTtls[i] * 1000).toISOString());
     }
   }
   assert.deepEqual(observedTtls, expectedTtls);
@@ -208,7 +205,10 @@ test("issueCredential clamps TTL bounds and scales across 100 concurrent issuanc
       }),
     ),
   );
-  assert.equal(concurrent.every((r) => r.ok), true);
+  assert.equal(
+    concurrent.every((r) => r.ok),
+    true,
+  );
   assert.equal(credentials.size, ttlInputs.length + 100);
 });
 

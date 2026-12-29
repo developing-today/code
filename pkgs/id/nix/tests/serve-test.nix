@@ -61,8 +61,8 @@
 
         # ── Discovery home page renders ────────────────────────────────────
         html = server.succeed(f"curl -sf {BASE}/")
-        assert "<title>Home - id</title>" in html, f"[port {port}] Home page missing title: {html[:200]}"
-        assert "Browse files" in html, f"[port {port}] Home page missing files link: {html[:200]}"
+        assert "<title>ID Default View</title>" in html, f"[port {port}] Home page missing title: {html[:200]}"
+        assert "Browse local files" in html, f"[port {port}] Home page missing files link: {html[:200]}"
 
         # ── Static assets served ──────────────────────────────────────────
         server.succeed(f"curl -sf -o /dev/null {BASE}/assets/manifest.json")

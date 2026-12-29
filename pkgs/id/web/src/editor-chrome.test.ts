@@ -103,10 +103,30 @@ describe("initEditorChrome (DOM wiring)", () => {
   it("never collapses while focus is inside the chrome (no focus trap)", () => {
     const page = buildPage();
     const chrome = initEditorChrome(page, { idleMs: 1000 });
-    (document.getElementById("hdr-btn") as HTMLElement).focus();
-    page.dispatchEvent(new Event("focusin", { bubbles: true }));
+    const hdrBtn = document.getElementById("hdr-btn") as HTMLElement;
+    hdrBtn.focus();
+    hdrBtn.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     vi.advanceTimersByTime(5000);
     expect(chrome.state).toBe("expanded");
+    chrome.destroy();
+  });
+
+  it("does not expand collapsed chrome when focus moves inside the editor", () => {
+    const page = buildPage();
+    const editor = page.querySelector("#editor") as HTMLElement;
+    const img = document.createElement("figure");
+    img.tabIndex = 0;
+    editor.appendChild(img);
+
+    const chrome = initEditorChrome(page, { idleMs: 1000 });
+    vi.advanceTimersByTime(1000);
+    expect(chrome.state).toBe("collapsed");
+    expect(page.classList.contains(CHROME_COLLAPSED_CLASS)).toBe(true);
+
+    img.focus();
+    img.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(chrome.state).toBe("collapsed");
+    expect(page.classList.contains(CHROME_COLLAPSED_CLASS)).toBe(true);
     chrome.destroy();
   });
 

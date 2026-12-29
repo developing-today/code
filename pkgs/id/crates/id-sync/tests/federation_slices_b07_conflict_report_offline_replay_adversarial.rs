@@ -185,14 +185,20 @@ fn divergence_creates_report_and_blocks_silent_wrong_key_and_redundant_merges() 
             body: b"branch-b".to_vec(),
         },
     );
-    let report_id = match store.ingest(IngressPath::Remote, &b_env, "bob", 106).unwrap() {
+    let report_id = match store
+        .ingest(IngressPath::Remote, &b_env, "bob", 106)
+        .unwrap()
+    {
         IngestOutcome::Conflict(id) => id,
         other => panic!("expected Conflict, got {other:?}"),
     };
     assert!(store.is_diverged(&obj));
     assert_eq!(store.open_report(&obj), Some(report_id));
     let expected_key = conflict_key(&[e_a, e_b]);
-    assert_eq!(store.report(&report_id).unwrap().report.conflict_key(), expected_key);
+    assert_eq!(
+        store.report(&report_id).unwrap().report.conflict_key(),
+        expected_key
+    );
 
     // Silent merge (resolves: None) is refused with ResolutionRequired.
     let silent_merge = signed_version(
@@ -249,7 +255,9 @@ fn divergence_creates_report_and_blocks_silent_wrong_key_and_redundant_merges() 
     );
     assert_eq!(
         store.ingest(IngressPath::Local, &single_parent_res, "alice", 112),
-        Err(IngestError::NotAResolution { named: expected_key })
+        Err(IngestError::NotAResolution {
+            named: expected_key
+        })
     );
 
     // Redundant-parent merge (base + descendant a) is refused with RedundantParents.
@@ -322,7 +330,9 @@ fn three_way_divergence_supersedes_prior_report_and_expire_never_drops_open_repo
                 body: body.to_vec(),
             },
         );
-        let _ = store.ingest(IngressPath::Local, &env, "alice", 200).unwrap();
+        let _ = store
+            .ingest(IngressPath::Local, &env, "alice", 200)
+            .unwrap();
     }
 
     let open_id = store.open_report(&obj).unwrap();

@@ -8,14 +8,14 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const script = readFileSync(join(root, "build-starter.sh"), "utf8");
-const PAGES = ["player", "store", "super", "platforms"];
+const PAGES = ["player", "store", "super", "platforms", "system"];
 
 // Run the script's own copy lines for these pages. Bundled and generated
 // modules are recorded by name, since building them needs esbuild and Roc.
 function stage(source = script) {
   const dir = mkdtempSync(join(tmpdir(), "staged-imports-"));
   const copies = source.split("\n").map(line => line.trim()).filter(line =>
-    /^(?:mkdir -p .*"\$dest\/platforms|mkdir -p "\$dest\/(?:player|store|super)|cp -r (?:community|platforms\/fixtures)\/|cp (?:player|store|super|platforms|src)\/|cp platforms\/(?:adapters|notices)\/|cp "\$web\/web\/"\{renderer|cp "\$dest\/runtime\.mjs"|cp \.\.\/id\/examples\/roc-web-wasm\/web\/runtime\.mjs)/.test(line));
+    /^(?:mkdir -p .*"\$dest\/(?:platforms|system)|mkdir -p "\$dest\/(?:player|store|super|system)|cp -r (?:community|platforms\/fixtures)\/|cp (?:player|store|super|platforms|system|src)\/|cp platforms\/(?:adapters|notices)\/|cp "\$web\/web\/"\{renderer|cp "\$dest\/runtime\.mjs"|cp \.\.\/id\/examples\/roc-web-wasm\/web\/runtime\.mjs)/.test(line));
   execFileSync("bash", ["-euo", "pipefail", "-c",
     'dest="$1"; web=../id/examples/roc-web-wasm; mkdir -p "$dest"/{community,realms}\n' + copies.join("\n"),
     "stage", dir], { cwd: root });
@@ -44,13 +44,17 @@ function missing({ dir, generated }) {
 
 test("oracle: every static import of the player, store, Super and platforms is staged by build-starter.sh", () => {
   const staged = stage();
-  try { assert.deepEqual(missing(staged), []); }
+  try {
+    assert.deepEqual(missing(staged), []);
+    for (const entry of ["sandbox", "worker"])
+      assert.ok(staged.generated.has("player/isolation/" + entry + ".mjs"), "missing isolation bundle " + entry);
+  }
   finally { rmSync(staged.dir, { recursive: true, force: true }); }
 });
 
 test("the staging check notices a platform module the script forgets to copy", () => {
   const staged = stage(script.replace("diagnostics-panel,", ""));
-  try { assert.deepEqual(missing(staged), ["player/player.mjs -> platforms/diagnostics-panel.mjs"]); }
+  try { assert.deepEqual(missing(staged), ["player/player.mjs -> platforms/diagnostics-panel.mjs", "system/system.mjs -> platforms/diagnostics-panel.mjs"]); }
   finally { rmSync(staged.dir, { recursive: true, force: true }); }
 });
 

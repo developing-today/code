@@ -135,6 +135,7 @@ pub mod numeric_registry;
 pub mod oidc_http;
 pub mod oidc_relying_party;
 pub mod opaque_accounts;
+pub mod ordered_cache;
 pub mod policy;
 pub mod port_adapter;
 pub mod range;

@@ -4,10 +4,10 @@
 use ed25519_dalek::SigningKey;
 use id_worlds::world::{
     JOURNAL_VERSION, MAX_JOURNAL_VERSION, MAX_REPLICATION_PAYLOAD_BYTES,
-    REPLICATION_ENVELOPE_VERSION, REPLICATION_FRAME_MAGIC, ReplicationCursor,
-    ReplicationEnvelope, ReplicationError, ReplicationKind, ReplicationTracker,
-    SESSION_NONCE_BYTES, SignedReplicationEnvelope, advance_cursor, chain_base_cursor,
-    chain_payload, frame_digest, payload_digest, split_entry_payload,
+    REPLICATION_ENVELOPE_VERSION, REPLICATION_FRAME_MAGIC, ReplicationCursor, ReplicationEnvelope,
+    ReplicationError, ReplicationKind, ReplicationTracker, SESSION_NONCE_BYTES,
+    SignedReplicationEnvelope, advance_cursor, chain_base_cursor, chain_payload, frame_digest,
+    payload_digest, split_entry_payload,
 };
 use proptest::prelude::*;
 
@@ -34,11 +34,14 @@ fn arb_kind() -> impl Strategy<Value = ReplicationKind> {
 }
 
 fn arb_line_bytes() -> impl Strategy<Value = Vec<u8>> {
-    prop::collection::vec(prop::num::u8::ANY.prop_filter("non-newline", |&b| b != b'\n'), 1..=64)
-        .prop_map(|mut line| {
-            line.push(b'\n');
-            line
-        })
+    prop::collection::vec(
+        prop::num::u8::ANY.prop_filter("non-newline", |&b| b != b'\n'),
+        1..=64,
+    )
+    .prop_map(|mut line| {
+        line.push(b'\n');
+        line
+    })
 }
 
 proptest! {

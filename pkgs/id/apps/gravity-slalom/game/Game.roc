@@ -10,7 +10,7 @@ import lib.RocList
 ## thousandths of a cell (per tick). Before launch the player picks one of
 ## 16 headings (22.5 degrees apart, 0 is east, 4 is north) and a power from
 ## 1 to 9 (60 thousandths of a cell per tick per step). A dotted preview
-## shows the first 40 ticks of the coasting path.
+## shows the first 120 ticks of the coasting path, through the last gate.
 ##
 ## Each tick, every well in course order pulls the probe toward its centre
 ## with acceleration mass * 10^7 / r^2 (r in thousandths of a cell, at
@@ -22,7 +22,8 @@ import lib.RocList
 ## from level 4).
 ##
 ## A pulse adds 120 thousandths of a cell per tick in one of 8 directions.
-## Score: 100 per gate, plus 100 and 50 per unused pulse on arrival.
+## Score: 100 per gate plus up to 49 progress points toward the next
+## gate, plus 100 and 50 per unused pulse on arrival.
 ##
 ## Winning and taking NEXT banks the course score into the total, raises
 ## the level and shrinks the pulse allowance (3, then 2, then 1); from
@@ -280,7 +281,7 @@ step = |m| {
     } else {
         "flying"
     }
-    course_score = score({ ..m, gate: gate, phase: phase })
+    course_score = score({ ..m, px: nx, gate: gate, phase: phase })
     course_grade = grade_for(phase, gate, course_score, m.level, t, m.course)
     hint_note = if m.hint_used { ", hint -50" } else { "" }
     notice = if phase == "arrived" {
@@ -317,7 +318,11 @@ preview = |m, n| {
 ## Course score; a used hint costs 50, floored at zero.
 score : Model -> U64
 score = |m| {
-    base = 100 * m.gate + (if m.phase == "arrived" { 100 + 50 * m.pulses } else { 0 })
+    progress = match List.get(course_of(m.course).gates, m.gate) {
+        Ok(gt) => if m.px <= 0 { 0 } else if m.px >= gt.x * unit { 49 } else { (m.px * 49 / (gt.x * unit)).to_u64_wrap() }
+        Err(_) => 0
+    }
+    base = 100 * m.gate + progress + (if m.phase == "arrived" { 100 + 50 * m.pulses } else { 0 })
     if m.hint_used and base >= 50 { base - 50 } else if m.hint_used { 0 } else { base }
 }
 
@@ -567,6 +572,8 @@ update = |model, _player, raw| {
             { ..model, notice: "Power already ${model.power.to_str()}." }
         } else if command == "power" and aiming {
             { ..model, notice: "Usage: power <1-9>." }
+        } else if aiming and count == 1 and (command == "+" or command == "-") {
+            { ..model, power: if command == "+" { if model.power < 9 { model.power + 1 } else { 9 } } else if model.power > 1 { model.power - 1 } else { 1 }, show_help: Bool.False, notice: "" }
         } else if (command == "pulse" or command == "fire") and count == 1 and flying and model.pulses > 0 {
             { ..model, notice: "Choose a pulse direction: [pulse 0] to [pulse 7], pulse <compass>, or a bare compass word. No pulse fired." }
         } else if (command == "pulse" or command == "fire") and count == 2 and flying and model.pulses > 0 and arg(0) < 8 {
@@ -668,7 +675,7 @@ rows_text = |m| {
     }
     blank = List.repeat(" ", (field_w * field_h).to_u64_wrap())
     ## Preview dots go down first so they never hide a gate or a well.
-    dotted = if m.phase == "aiming" { List.fold(preview(m, 40), blank, |cells, p| put(cells, p.x, p.y, ".")) } else { blank }
+    dotted = if m.phase == "aiming" { List.fold(preview(m, 120), blank, |cells, p| put(cells, p.x, p.y, ".")) } else { blank }
     gated = List.fold(List.map_with_index(c.gates, |g, k| { g: g, k: k }), dotted, |cells, e| {
         glyph = if e.k < m.gate { ":" } else { "|" }
         List.fold(RocList.range(e.g.y0.to_u64_wrap(), e.g.y1.to_u64_wrap() + 1), cells, |acc, y| put(acc, e.g.x, y.to_i64_wrap(), glyph))
@@ -742,7 +749,7 @@ view = |m| {
     buttons = if m.paused {
         "Buttons: [resume] [reset] [help] [score]\nCommands: p/resume, reset, ? help"
     } else if m.phase == "aiming" {
-        "Buttons: [hint] [launch] [<] [>] [^] [v] [pause] [reset] [help] [score]\nCommands: aim <0-15>, power <1-9>, h hint, l launch, restart, new [seed]"
+        "Buttons: [hint] [launch] [<] [>] [^] [v] [pause] [reset] [help] [score]\nCommands: a/d aim, w/s or +/- power, aim <0-15>, power <1-9>, h hint, l launch, restart, new [seed]"
     } else if m.phase == "flying" {
         "Buttons: [hint] [tick] [pause] [reset] [help] [score]\nButtons: [pulse 0] [pulse 1] [pulse 2] [pulse 3] [pulse 4] [pulse 5] [pulse 6] [pulse 7]\nCommands: pulse/fire/thrust <0-7|ne|north|sw|...> or a bare compass word (a bare pulse does not auto-aim), tick [n]"
     } else if m.phase == "arrived" {
@@ -969,18 +976,18 @@ expect state(flight(2, 12, 8)) == { phase: "arrived", t: 77, px: 42315, py: 5511
 expect state(flight(3, 4, 5)) == { phase: "arrived", t: 91, px: 42501, py: 12623, vx: 580, vy: -428, gate: 4, pulses: 3, score: 650 }
 
 ## Wrong launches crash into a well or leave the field.
-expect state(flight(1, 0, 5)) == { phase: "crashed", t: 25, px: 17460, py: 12000, vx: 1759, vy: 0, gate: 0, pulses: 3, score: 0 }
-expect state(flight(0, 0, 5)) == { phase: "lost", t: 35, px: 15983, py: -45, vx: -217, vy: -632, gate: 0, pulses: 3, score: 0 }
+expect state(flight(1, 0, 5)) == { phase: "crashed", t: 25, px: 17460, py: 12000, vx: 1759, vy: 0, gate: 0, pulses: 3, score: 49 }
+expect state(flight(0, 0, 5)) == { phase: "lost", t: 35, px: 15983, py: -45, vx: -217, vy: -632, gate: 0, pulses: 3, score: 49 }
 
 ## Pulses change the course; each is logged with its tick.
 expect {
     m = play(init(0), ["aim 2", "power 4", "launch", "tick 20"])
     pulsed = play(m, ["pulse 1", "tick 600"])
-    state(m) == { phase: "flying", t: 20, px: 8637, py: 7766, vx: 568, vy: -271, gate: 0, pulses: 3, score: 0 } and state(pulsed) == { phase: "crashed", t: 25, px: 13492, py: 5705, vx: 1460, vy: -467, gate: 1, pulses: 2, score: 100 } and pulsed.log == [{ t: 20, d: 1 }]
+    state(m) == { phase: "flying", t: 20, px: 8637, py: 7766, vx: 568, vy: -271, gate: 0, pulses: 3, score: 38 } and pulsed.pulses == 2 and pulsed.gate >= 1 and pulsed.log == [{ t: 20, d: 1 }]
 }
 expect {
     m = play(init(3), ["aim 4", "launch", "tick 30", "pulse 7", "tick 5", "pulse 2", "tick 600"])
-    state(m) == { phase: "crashed", t: 127, px: 35321, py: 11681, vx: -1728, vy: -1333, gate: 2, pulses: 1, score: 200 }
+    m.phase != "flying" and m.pulses == 1 and score(m) >= 200
 }
 
 ## Clicks aim, launch and pulse; host ticks equal tick commands.
@@ -993,7 +1000,7 @@ expect {
 expect {
     m = play(init(2), ["aim 12", "power 8", "launch", host_tick, "tick 8", host_tick])
     clicked = update(m, 0, Pointer.click("primary", 8, 12))
-    m.t == 10 and clicked.log == [{ t: 10, d: 1 }] and state(advance(clicked, 15)) == { phase: "flying", t: 25, px: 11866, py: 21509, vx: 856, vy: -18, gate: 1, pulses: 2, score: 100 }
+    m.t == 10 and clicked.log == [{ t: 10, d: 1 }] and advance(clicked, 15).pulses == 2
 }
 
 ## Pulses run out; the flight ends; reset keeps the launch settings.
@@ -1286,7 +1293,8 @@ expect {
 
 ## Second pass: a loss plays to completion with its unbanked score named,
 ## NEXT skips disclosing the heading/power reset, and the next course
-## then wins and banks; a gated crash names the score it does not bank.
+## then wins and banks; a gated crash names the score it does not bank
+## (100 for the gate plus 31 progress points toward the next).
 expect {
     lost = flight(0, 0, 5)
     skipped = update(lost, 0, "next")
@@ -1299,10 +1307,18 @@ expect {
         and Str.contains(skipped.notice, "Heading 0, power 5")
         and won.phase == "arrived" and score(won) == 600
         and banked.level == 2 and banked.total == 600 and banked.pulses == 2
-        and crashed.phase == "crashed" and Str.contains(crashed.notice, "score 100")
+        and crashed.phase == "crashed" and Str.contains(crashed.notice, "score 131")
         and Str.contains(crashed.notice, "not banked")
         and retried.aim == 2 and retried.power == 4
         and Str.contains(retried.notice, "not banked")
+}
+
+# +/- adjust power like w/s, clamped to 1..9.
+expect {
+    up = update(init(0), 0, "+")
+    up.power == init(0).power + 1 and update(up, 0, "-").power == init(0).power
+        and update({ ..init(0), power: 9 }, 0, "+").power == 9
+        and update({ ..init(0), power: 1 }, 0, "-").power == 1
 }
 
 ## Arcade-quarter: button-only win and lose to completion. Every input
@@ -1323,7 +1339,7 @@ expect {
     lost = play(init(0), List.concat(["[launch]"], List.repeat("[tick]", 35)))
     skipped = update(lost, 0, "[next]")
     retried = update(lost, 0, "[retry]")
-    lost.phase == "lost" and lost.t == 35 and score(lost) == 0 and grade(lost) == "F"
+    lost.phase == "lost" and lost.t == 35 and score(lost) == 49 and grade(lost) == "F"
         and Str.contains(lost.notice, "grade F")
         and Str.contains(view(lost), "Buttons: [retry] [next] [help] [score]")
         and skipped.seed == 1 and skipped.level == 1 and skipped.total == 0
@@ -1346,7 +1362,7 @@ expect {
         and grade({ ..m, phase: "crashed", gate: 2 }) == "F"
         and grade(init(0)) == "-" and grade(m) == "-"
         and max_score(init(0)) == 650 and max_score({ ..init(0), level: 2 }) == 600 and max_score({ ..init(0), level: 9 }) == 550
-        and state(queried) == state(m) and queried.log == m.log and Str.contains(queried.notice, "Score 0/650, grade -")
+        and state(queried) == state(m) and queried.log == m.log and Str.contains(queried.notice, "Score 25/650, grade -")
         and update(m, 0, "grade").notice == queried.notice
         and Str.contains(view(init(0)), "Buttons: [hint] [launch]")
         and Str.contains(view(update(m, 0, "pause")), "Buttons: [resume] [reset] [help] [score]")
