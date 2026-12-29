@@ -37,13 +37,13 @@ Declared in `app.toml` (`id = "capacitor-code"`, `name = "Capacitor and Inductor
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 
 ```sh
-roc test core/main.roc
-roc check program/main.roc
-roc check web/main.roc
-roc check stdio/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ../.. --command roc test core/main.roc
+nix develop ../.. --command roc check program/main.roc
+nix develop ../.. --command roc check web/main.roc
+nix develop ../.. --command roc check stdio/main.roc
+nix develop ../.. --command bash program/build.sh
+nix develop ../.. --command bash web/build.sh
+nix develop ../.. --command bash stdio/build.sh
 python3 -I ../../scripts/roc_app_census.py --check --app capacitor-code
 ```
 

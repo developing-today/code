@@ -100,6 +100,8 @@ From the repository root (remote CI is the supported verification path;
 `game/Game.roc` defines 38 inline `expect` tests):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/stunt-bike-trials/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/stunt-bike-trials/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/stunt-bike-trials/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/stunt-bike-trials/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/stunt-bike-trials/web/main.roc
@@ -143,5 +145,9 @@ independent JavaScript port after every command.
 
 ## Scheduled CI coverage
 
-Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-and checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml).
+- [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) —
+  authoritative inventory of scheduled CI workflows and cron cadences.
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) —
+  nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) —
+  nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
