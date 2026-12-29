@@ -463,7 +463,8 @@ proptest! {
                 Ok(_) => return Err(TestCaseError::fail("expected non-ambient refusal")),
             };
             prop_assert_ne!(refusal.kind, ImpurityKind::AmbientRead);
-            prop_assert!(!format!("{refusal}").is_empty());
+            let refusal_text = format!("{refusal}");
+            prop_assert!(!refusal_text.is_empty());
         } else if add_unclassified_impure {
             let refusal = match res {
                 Err(err) => err,

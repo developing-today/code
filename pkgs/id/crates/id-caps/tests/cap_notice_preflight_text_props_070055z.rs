@@ -70,7 +70,9 @@ proptest! {
         prop_assert!(!notice.uncomputable);
         prop_assert_eq!(notice.fetch_source_lines().len(), 1);
         if let Some(ms) = lifetime_opt {
-            prop_assert!(notice.fetch_source_lines()[0].contains(&format!("{ms} ms")));
+            let expected_ms = format!("{ms} ms");
+            let has_ms = notice.fetch_source_lines()[0].contains(&expected_ms);
+            prop_assert!(has_ms);
         }
 
         // Only client-side classes are deniable; server-side classes carry no controls.

@@ -7,13 +7,13 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
-use id_caps::account_quota::{Quota, QuotaLedgerStore};
+use id_caps::agent_quota_ledger::QuotaLedgerStore;
 use id_caps::mcp_bridge::{BridgeSession, v1_tool_definitions};
-use id_caps::mcp_policy::{CapabilityCeiling, RoleGrant};
+use id_caps::mcp_policy::{CapabilityCeiling, Quota, RoleGrant};
 use id_caps::portal::{
-    MAX_PORTAL_MESSAGE_BYTES, PORTAL_RATE_LIMIT, PORTAL_RATE_WINDOW_MS, PortalGrantState,
-    PortalGrants, PortalRateWindow, PortalRefusal, audit_for_deliver, audit_for_refusal,
-    audit_for_send, check_portal_message,
+    MAX_PORTAL_MESSAGE_BYTES, PORTAL_RATE_LIMIT, PORTAL_RATE_WINDOW_MS, PORTAL_SEND_ACTION,
+    PortalGrantState, PortalGrants, PortalRateWindow, PortalRefusal, audit_for_deliver,
+    audit_for_refusal, audit_for_send, check_portal_message,
 };
 use id_caps::role_config::QuotaClass;
 use id_caps::world_agents::{
@@ -53,8 +53,7 @@ fn make_grant(world: &str, agent: [u8; 32], role: &str) -> RoleGrant {
             budget: Quota {
                 frames: 64,
                 tool_calls: 64,
-                bytes_in: 65_536,
-                bytes_out: 65_536,
+                program_invocations: 64,
             },
             replenishment: None,
         },
@@ -90,20 +89,20 @@ proptest! {
 
         match (sender_state, receiver_state) {
             (None, _) => {
-                prop_assert!(matches!(res, Err(PortalRefusal::SenderNotGranted { .. })));
+                prop_assert!(matches!(res, Err(PortalRefusal::SenderNotGranted { .. })), "expected Err(PortalRefusal::SenderNotGranted)");
             }
             (Some(PortalGrantState::Revoked), _) => {
-                prop_assert!(matches!(res, Err(PortalRefusal::SenderRevoked { .. })));
+                prop_assert!(matches!(res, Err(PortalRefusal::SenderRevoked { .. })), "expected Err(PortalRefusal::SenderRevoked)");
             }
             (Some(PortalGrantState::Granted), None) => {
-                prop_assert!(matches!(res, Err(PortalRefusal::PeerNotGranted { .. })));
+                prop_assert!(matches!(res, Err(PortalRefusal::PeerNotGranted { .. })), "expected Err(PortalRefusal::PeerNotGranted)");
             }
             (Some(PortalGrantState::Granted), Some(PortalGrantState::Revoked)) => {
-                prop_assert!(matches!(res, Err(PortalRefusal::PeerRevoked { .. })));
+                prop_assert!(matches!(res, Err(PortalRefusal::PeerRevoked { .. })), "expected Err(PortalRefusal::PeerRevoked)");
             }
             (Some(PortalGrantState::Granted), Some(PortalGrantState::Granted)) => {
                 if msg_bytes > MAX_PORTAL_MESSAGE_BYTES {
-                    prop_assert!(matches!(res, Err(PortalRefusal::MessageTooLarge { .. })));
+                    prop_assert!(matches!(res, Err(PortalRefusal::MessageTooLarge { .. })), "expected Err(PortalRefusal::MessageTooLarge)");
                 } else {
                     prop_assert_eq!(res, Ok(()));
                 }
@@ -116,14 +115,20 @@ proptest! {
         prop_assert!(matches!(
             check_portal_message(&self_grants, &self_grants, &from_world, &from_world, 1),
             Err(PortalRefusal::SenderNotGranted { .. })
-        ));
+        ), "expected Err(PortalRefusal::SenderNotGranted)");
 
         let send_audit = audit_for_send(&from_world, &to_world, msg_bytes);
         let deliver_audit = audit_for_deliver(&from_world, &to_world, msg_bytes);
         prop_assert_ne!(send_audit.action, deliver_audit.action);
         if let Err(refusal) = res {
-            let ref_audit = audit_for_refusal(&from_world, &to_world, &refusal);
-            prop_assert_eq!(ref_audit.refusal_code.as_deref(), Some(refusal.code()));
+            let ref_audit = audit_for_refusal(
+                PORTAL_SEND_ACTION,
+                &refusal,
+                &from_world,
+                &to_world,
+                msg_bytes,
+            );
+            prop_assert_eq!(ref_audit.parameters["refusal"].as_str(), Some(refusal.code()));
         }
     }
 

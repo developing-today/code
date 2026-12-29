@@ -250,7 +250,7 @@ proptest! {
         let rem_before = sched.pool_remaining();
         let over = vec6(alloc_before.compute_fuel + 1, 0, 0, 0, 0, 0);
         let over_res = sched.release_allocation("alpha", over);
-        prop_assert!(matches!(over_res, Err(QuotaCapError::OverRelease { .. })));
+        prop_assert!(matches!(over_res, Err(QuotaCapError::OverRelease { .. })), "expected Err(QuotaCapError::OverRelease)");
         prop_assert_eq!(sched.tenant_allocated("alpha"), Some(alloc_before));
         prop_assert_eq!(sched.pool_remaining(), rem_before);
         prop_assert!(sched.conservation_invariant_holds());
@@ -333,7 +333,7 @@ proptest! {
             1 => {
                 // Fence regression must be rejected.
                 let reg = sched.advance_fence_epoch(&lease.lease_id(), 1);
-                prop_assert!(matches!(reg, Err(QuotaCapError::FenceEpochRegression { .. })));
+                prop_assert!(matches!(reg, Err(QuotaCapError::FenceEpochRegression { .. })), "expected Err(QuotaCapError::FenceEpochRegression)");
                 // Advancing past epoch 2 reclaims held capacity.
                 let Ok(reclaimed) = sched.advance_fence_epoch(&lease.lease_id(), 3) else {
                     prop_assert!(false, "fence advance failed");

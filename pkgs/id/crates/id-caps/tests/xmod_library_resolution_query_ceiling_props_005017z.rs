@@ -192,7 +192,7 @@ proptest! {
         prop_assert!(record.is_resolved());
         prop_assert_eq!(record.refusal(), None);
         prop_assert!(!record.declared_only);
-        prop_assert_eq!(record.checked_surface, Some(surface));
+        prop_assert_eq!(record.checked_surface.clone(), Some(surface));
         prop_assert_eq!(record.closure_len(), 3);
         prop_assert_eq!(record.closure[0].hash.as_str(), "h-root");
 
@@ -479,7 +479,7 @@ proptest! {
         let res = orig.attenuate(new_exp, feed_frontier(new_seq));
         if new_exp > orig_exp {
             prop_assert_eq!(
-                res,
+                res.clone(),
                 Err(CeilingAttenuateError::LaterExpiry {
                     cap_expires_at: orig_exp,
                     requested: new_exp,
@@ -489,7 +489,7 @@ proptest! {
                 prop_assert_eq!(err.code(), "cap_later_expiry");
             }
         } else if new_seq > orig_seq {
-            prop_assert_eq!(res, Err(CeilingAttenuateError::RaisedCeiling));
+            prop_assert_eq!(res.clone(), Err(CeilingAttenuateError::RaisedCeiling));
             if let Err(err) = res {
                 prop_assert_eq!(err.code(), "cap_raised_ceiling");
             }
@@ -512,7 +512,7 @@ proptest! {
 
         // Incomparable ceiling is always refused when expiry does not widen.
         let incomp = orig.attenuate(orig_exp, other_frontier(new_seq));
-        prop_assert_eq!(incomp, Err(CeilingAttenuateError::IncomparableCeiling));
+        prop_assert_eq!(incomp.clone(), Err(CeilingAttenuateError::IncomparableCeiling));
         if let Err(err) = incomp {
             prop_assert_eq!(err.code(), "cap_incomparable_ceiling");
         }
@@ -542,7 +542,7 @@ proptest! {
 
         // 1. Expired beats wrong query and above-ceiling frontier.
         let err_exp = serve_within_ceiling(&cap, &q_b, &snap, &above, &Profile::INITIAL, expires_at);
-        prop_assert_eq!(err_exp, Err(CeilingServeError::Expired));
+        prop_assert_eq!(err_exp.clone(), Err(CeilingServeError::Expired));
         if let Err(err) = err_exp {
             prop_assert_eq!(err.class(), "cap_expired");
             prop_assert!(err.is_cap_refusal());
@@ -551,7 +551,7 @@ proptest! {
 
         // 2. DigestMismatch beats above-ceiling and incomparable frontier when not expired.
         let err_digest = serve_within_ceiling(&cap, &q_b, &snap, &incomp, &Profile::INITIAL, active_now);
-        prop_assert_eq!(err_digest, Err(CeilingServeError::DigestMismatch));
+        prop_assert_eq!(err_digest.clone(), Err(CeilingServeError::DigestMismatch));
         if let Err(err) = err_digest {
             prop_assert_eq!(err.class(), "cap_digest_mismatch");
             prop_assert!(err.is_cap_refusal());
@@ -560,7 +560,7 @@ proptest! {
 
         // 3. AboveCeiling when non-expired and query matches.
         let err_above = serve_within_ceiling(&cap, &q_a, &snap, &above, &Profile::INITIAL, active_now);
-        prop_assert_eq!(err_above, Err(CeilingServeError::AboveCeiling));
+        prop_assert_eq!(err_above.clone(), Err(CeilingServeError::AboveCeiling));
         if let Err(err) = err_above {
             prop_assert_eq!(err.class(), "cap_above_freshness_ceiling");
             prop_assert!(err.is_cap_refusal());
@@ -569,7 +569,7 @@ proptest! {
 
         // 4. IncomparableFrontier when non-expired and query matches.
         let err_incomp = serve_within_ceiling(&cap, &q_a, &snap, &incomp, &Profile::INITIAL, active_now);
-        prop_assert_eq!(err_incomp, Err(CeilingServeError::IncomparableFrontier));
+        prop_assert_eq!(err_incomp.clone(), Err(CeilingServeError::IncomparableFrontier));
         if let Err(err) = err_incomp {
             prop_assert_eq!(err.class(), "cap_frontier_incomparable");
             prop_assert!(err.is_cap_refusal());

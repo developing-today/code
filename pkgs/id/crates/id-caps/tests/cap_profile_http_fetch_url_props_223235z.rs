@@ -51,17 +51,15 @@ proptest! {
 
         let doc_a = CapRequirementsDoc {
             schema_version: 1,
-            required: CapExpr::Cap { cap: a.to_owned() },
+            required: CapExpr::atom(a.to_owned()),
             optional: Vec::new(),
         };
         let doc_ab = CapRequirementsDoc {
             schema_version: 1,
-            required: CapExpr::AllOf {
-                items: vec![
-                    CapExpr::Cap { cap: a.to_owned() },
-                    CapExpr::Cap { cap: b.to_owned() },
-                ],
-            },
+            required: CapExpr::AllOf(vec![
+                CapExpr::atom(a.to_owned()),
+                CapExpr::atom(b.to_owned()),
+            ]),
             optional: Vec::new(),
         };
         let prof_a = TypedCapProfile::from_doc(&doc_a)
@@ -101,10 +99,14 @@ proptest! {
             .map_err(|e| TestCaseError::fail(format!("port entry validation failed: {e}")))?;
         prop_assert_eq!(&valid_port_entry, &entry_with_port);
 
-        prop_assert!(validate_http_fetch_entry(&format!("https://{host_lower}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{host_lower}/{path_seg}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("user@{host_lower}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("*.{host_lower}")).is_err());
+        let scheme_entry = format!("https://{host_lower}");
+        prop_assert!(validate_http_fetch_entry(&scheme_entry).is_err());
+        let path_entry = format!("{host_lower}/{path_seg}");
+        prop_assert!(validate_http_fetch_entry(&path_entry).is_err());
+        let user_entry = format!("user@{host_lower}");
+        prop_assert!(validate_http_fetch_entry(&user_entry).is_err());
+        let wildcard_entry = format!("*.{host_lower}");
+        prop_assert!(validate_http_fetch_entry(&wildcard_entry).is_err());
 
         let url = format!("https://{host_lower}/{path_seg}");
         prop_assert!(validate_http_fetch_url(&url).is_ok());

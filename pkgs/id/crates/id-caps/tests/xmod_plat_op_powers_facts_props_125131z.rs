@@ -169,10 +169,14 @@ proptest! {
             } else {
                 Absence::MissingCapabilities(vec!["gpu.compute".to_owned()])
             };
-            prop_assert!(composed.degraded.contains(&Degraded {
+            let accelerator_degraded = composed.degraded.contains(&Degraded {
                 component: "accelerator".to_owned(),
                 why: expected_why,
-            }));
+            });
+            prop_assert!(
+                accelerator_degraded,
+                "expected accelerator to be degraded with the expected reason"
+            );
         }
 
         match mode {

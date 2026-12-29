@@ -179,7 +179,7 @@ proptest! {
         prop_assert!(matches!(
             session.verify_definitions(&defs),
             Err(BridgeError::DefinitionChanged { expected, .. }) if expected == pinned
-        ));
+        ), "expected Err(BridgeError::DefinitionChanged)");
         prop_assert_eq!(
             session.tool_action("world.join", &json!({ "capability": "cap-1" })),
             Err(BridgeError::Terminated)

@@ -134,8 +134,8 @@ proptest! {
         prop_assert!(eval.envelope_level >= eval.host_reducer_level);
         prop_assert!(eval.envelope_level >= eval.child_level);
         prop_assert_eq!(
-            eval.disclosure,
-            EmbedDisclosure::Separate { host, child }
+            &eval.disclosure,
+            &EmbedDisclosure::Separate { host, child }
         );
         prop_assert!(eval.exfiltration_warnings.is_empty());
         prop_assert!(eval.unannotated.is_empty());
@@ -167,8 +167,8 @@ proptest! {
         prop_assert!(eval.host_reducer_level >= profile_purity_level(&host, &PROVIDER_REGISTRY));
         prop_assert!(eval.host_reducer_level >= eval.child_level);
         prop_assert_eq!(
-            eval.disclosure,
-            EmbedDisclosure::Union {
+            &eval.disclosure,
+            &EmbedDisclosure::Union {
                 merged: host.upsert(&child),
             }
         );
@@ -284,12 +284,12 @@ proptest! {
         if !host_certified {
             prop_assert!(eval.refusals.contains(&EmbedRefusal::UncertifiedScan {
                 side: "host".to_owned(),
-            }));
+            }), "expected EmbedRefusal::UncertifiedScan for host side");
         }
         if !child_certified {
             prop_assert!(eval.refusals.contains(&EmbedRefusal::UncertifiedScan {
                 side: "child".to_owned(),
-            }));
+            }), "expected EmbedRefusal::UncertifiedScan for child side");
         }
     }
 

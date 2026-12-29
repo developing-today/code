@@ -120,7 +120,7 @@ proptest! {
         } else {
             let err = check.unwrap_err();
             prop_assert_eq!(
-                err,
+                err.clone(),
                 PlatformRefusal::EpochNotForward {
                     previous: prev_epoch,
                     offered: epoch,
@@ -133,7 +133,7 @@ proptest! {
         let mut tampered_sig = signed_gem.clone();
         tampered_sig.signature[flip_idx] ^= 0x01;
         let sig_err = tampered_sig.verify_signature().unwrap_err();
-        prop_assert_eq!(sig_err, PlatformRefusal::BadSignature);
+        prop_assert_eq!(sig_err.clone(), PlatformRefusal::BadSignature);
         prop_assert_eq!(sig_err.code(), "bad_signature");
 
         // Mutating the signed payload after signing must fail verification.
@@ -164,21 +164,21 @@ proptest! {
         let mut d_fmt = base.clone();
         d_fmt.format_version = bad_format;
         let e_fmt = validate_platform_declaration(&d_fmt, None).unwrap_err();
-        prop_assert_eq!(e_fmt, PlatformRefusal::UnsupportedFormat(bad_format));
+        prop_assert_eq!(e_fmt.clone(), PlatformRefusal::UnsupportedFormat(bad_format));
         prop_assert_eq!(e_fmt.code(), "unsupported_format");
 
         // Blank platform name.
         let mut d_name = base.clone();
         d_name.platform = "   ".to_owned();
         let e_name = validate_platform_declaration(&d_name, None).unwrap_err();
-        prop_assert_eq!(e_name, PlatformRefusal::EmptyField("platform"));
+        prop_assert_eq!(e_name.clone(), PlatformRefusal::EmptyField("platform"));
         prop_assert_eq!(e_name.code(), "empty_field");
 
         // Expiry <= issued_at rejected; expiry > issued_at accepted and inclusive at boundary.
         let mut d_exp_bad = base.clone();
         d_exp_bad.expires_at = Some(issued_at);
         let e_exp = validate_platform_declaration(&d_exp_bad, None).unwrap_err();
-        prop_assert_eq!(e_exp, PlatformRefusal::ExpiryNotAfterIssue);
+        prop_assert_eq!(e_exp.clone(), PlatformRefusal::ExpiryNotAfterIssue);
         prop_assert_eq!(e_exp.code(), "expiry_not_after_issue");
 
         let mut d_exp_ok = base.clone();
@@ -209,14 +209,14 @@ proptest! {
         let mut d_cap = base.clone();
         d_cap.offered_capabilities.push(unknown_cap.clone());
         let e_cap = validate_platform_declaration(&d_cap, None).unwrap_err();
-        prop_assert_eq!(e_cap, PlatformRefusal::UnknownCapability(unknown_cap));
+        prop_assert_eq!(e_cap.clone(), PlatformRefusal::UnknownCapability(unknown_cap));
         prop_assert_eq!(e_cap.code(), "unknown_capability");
 
         // Reserved extensions mismatch rejected.
         let mut d_res = base;
         d_res.reserved_extensions.pop();
         let e_res = validate_platform_declaration(&d_res, None).unwrap_err();
-        prop_assert_eq!(e_res, PlatformRefusal::ReservedExtensionsMismatch);
+        prop_assert_eq!(e_res.clone(), PlatformRefusal::ReservedExtensionsMismatch);
         prop_assert_eq!(e_res.code(), "reserved_extensions_mismatch");
     }
 
@@ -442,7 +442,7 @@ proptest! {
         prop_assert!(composed_a.has_request_tag(cap_rand));
         prop_assert!(composed_a.has_result_tag(cap_time));
         prop_assert!(composed_a.has_result_tag(cap_rand));
-        prop_assert!(composed_a.cap_result.contains("Refused({ code : Str })"));
+        prop_assert!(composed_a.cap_result.contains("Refused({ code : Str })"), "expected cap_result to contain the Str refusal tag");
     }
 
     /// Suite 7: `roc_cap_req` fails closed on choice expressions (`AnyOf` /

@@ -11,9 +11,9 @@ use id_caps::mcp_attach::{
     RemovabilityPolicy,
 };
 use id_caps::query_ceiling::{CeilingAttenuateError, CeilingQueryCap};
-use id_core::freshness::{FreshnessFrontier, InputFrontier, InputId};
+use id_core::freshness::{Frontier as FreshnessFrontier, InputFrontier, InputId};
 use id_core::graph::query::{Query, TermPattern, TriplePattern, Variable};
-use id_core::graph::snapshot::LogicalGraphId;
+use id_core::signed_envelope::LogicalGraphId;
 use proptest::prelude::*;
 
 struct PrefixResolver {

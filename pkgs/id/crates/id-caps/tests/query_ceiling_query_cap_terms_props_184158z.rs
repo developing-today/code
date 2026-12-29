@@ -8,7 +8,8 @@ use id_caps::query_cap_terms::{
 };
 use id_caps::query_ceiling::{CeilingAttenuateError, CeilingQueryCap};
 use id_core::freshness::{Frontier as FreshnessFrontier, InputFrontier, InputId};
-use id_core::graph::query::{Frontier as GraphFrontier, Query, TermPattern, TriplePattern, Variable};
+use id_core::graph::cursor::Frontier as GraphFrontier;
+use id_core::graph::query::{Query, TermPattern, TriplePattern, Variable};
 use id_core::graph::read_freshness::FreshnessContract;
 use id_core::signed_envelope::LogicalGraphId;
 use proptest::prelude::*;
@@ -93,7 +94,7 @@ proptest! {
         let att = parent.attenuate(child_exp, feed_frontier(child_seq));
         if child_exp > parent_exp {
             prop_assert_eq!(
-                att,
+                att.clone(),
                 Err(CeilingAttenuateError::LaterExpiry {
                     cap_expires_at: parent_exp,
                     requested: child_exp,
@@ -103,7 +104,7 @@ proptest! {
                 prop_assert_eq!(err.code(), "cap_later_expiry");
             }
         } else if child_seq > parent_seq {
-            prop_assert_eq!(att, Err(CeilingAttenuateError::RaisedCeiling));
+            prop_assert_eq!(att.clone(), Err(CeilingAttenuateError::RaisedCeiling));
             if let Err(err) = att {
                 prop_assert_eq!(err.code(), "cap_raised_ceiling");
             }
@@ -122,7 +123,7 @@ proptest! {
 
         // Disjoint input frontier is always incomparable when expiry is valid.
         let incomp = parent.attenuate(parent_exp, other_frontier(child_seq));
-        prop_assert_eq!(incomp, Err(CeilingAttenuateError::IncomparableCeiling));
+        prop_assert_eq!(incomp.clone(), Err(CeilingAttenuateError::IncomparableCeiling));
         if let Err(err) = incomp {
             prop_assert_eq!(err.code(), "cap_incomparable_ceiling");
         }
@@ -169,7 +170,7 @@ proptest! {
         let Some(query) = query_for_graph(graph_byte) else {
             return Err(TestCaseError::fail("valid variable name 's' rejected"));
         };
-        let cap = QueryCap::issue(graph_id(graph_byte), &query, GraphFrontier::EMPTY, parent_exp);
+        let cap = QueryCap::issue(graph_id(graph_byte), &query, GraphFrontier([0u8; 32]), parent_exp);
         let terms = QueryCapTerms::new(cap, "ns.alpha", parent_fresh, parent_mode);
 
         // Empty narrowing is an exact identity.
@@ -184,7 +185,7 @@ proptest! {
             mode: Some(child_mode),
         });
         if child_exp > parent_exp {
-            prop_assert!(matches!(res, Err(TermsAttenuateError::Expiry(_))));
+            prop_assert!(matches!(res, Err(TermsAttenuateError::Expiry(_))), "expected Err(TermsAttenuateError::Expiry)");
         } else if !freshness_narrows(child_fresh, parent_fresh) {
             prop_assert_eq!(
                 res,

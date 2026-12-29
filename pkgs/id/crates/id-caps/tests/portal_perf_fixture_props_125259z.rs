@@ -166,8 +166,8 @@ proptest! {
 
         let r1 = f1.run_batch();
         let r2 = f2.run_batch();
-        prop_assert_eq!(r1, r2);
         prop_assert!(r1.is_ok());
+        prop_assert_eq!(r1, r2);
     }
 
     #[test]
@@ -186,13 +186,14 @@ fn portal_audit_shapes_and_fixture_constants_are_stable() {
     let d = audit_for_deliver("alpha", "beta", 64);
     assert_eq!(d.action, PORTAL_DELIVER_ACTION);
     let r = audit_for_refusal(
-        "alpha",
-        "beta",
-        64,
+        PORTAL_SEND_ACTION,
         &PortalRefusal::RateLimited {
             limit: PORTAL_RATE_LIMIT,
             window_ms: PORTAL_RATE_WINDOW_MS,
         },
+        "alpha",
+        "beta",
+        64,
     );
     assert_eq!(r.action, PORTAL_SEND_ACTION);
     assert_eq!(ECS_WORKLOAD_FIXTURE_ID, "entity-iteration-query");

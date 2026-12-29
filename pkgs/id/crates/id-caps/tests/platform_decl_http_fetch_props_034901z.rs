@@ -53,7 +53,7 @@ proptest! {
 
         // Same or higher previous epoch must be refused as EpochNotForward.
         let non_forward = signed.verify_and_validate(Some(epoch));
-        prop_assert!(matches!(non_forward, Err(PlatformRefusal::EpochNotForward { .. })));
+        prop_assert!(matches!(non_forward, Err(PlatformRefusal::EpochNotForward { .. })), "expected Err(PlatformRefusal::EpochNotForward)");
 
         // Tampering any signature byte fails verification.
         let mut tampered = signed;

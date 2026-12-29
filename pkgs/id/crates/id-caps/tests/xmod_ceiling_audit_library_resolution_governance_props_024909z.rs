@@ -7,14 +7,13 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 use id_caps::ceiling_audit::{
     CeilingAuditFinding, audit_declared_purity, audit_default_registry,
     audit_default_registry_with_purity_ceiling,
 };
 use id_caps::governance::GovernanceScopes;
-use id_caps::library_manifest::LibraryManifest;
+use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest, PlatformRequirement};
 use id_caps::library_resolution::{
     CheckedSurface, ImportRequest, ImportSource, ManifestRegistry, RegistryEntry,
     ResolutionRefusal, UrlPinError, resolve_import, resolve_import_with_url_bytes,
@@ -70,25 +69,32 @@ impl ManifestRegistry for MapRegistry {
 }
 
 fn parse_manifest(name: &str, version: &str, reqs: &[(&str, Option<u32>)]) -> Result<LibraryManifest, String> {
-    let mut text = String::new();
-    let _ = writeln!(text, "library \"{name}\" version=\"{version}\" {{");
-    let _ = writeln!(text, "    kind \"source-library\"");
-    let _ = writeln!(text, "    build-mode \"compile-in\"");
-    let _ = writeln!(text, "    hash \"blake3:9f2a\"");
-    let _ = writeln!(text, "    license \"MIT\"");
-    if !reqs.is_empty() {
-        let _ = writeln!(text, "    platform {{");
-        for (req, pin) in reqs {
-            if let Some(ver) = pin {
-                let _ = writeln!(text, "        requires \"{req}\" version={ver}");
-            } else {
-                let _ = writeln!(text, "        requires \"{req}\"");
-            }
-        }
-        let _ = writeln!(text, "    }}");
-    }
-    let _ = writeln!(text, "}}");
-    LibraryManifest::parse(&text).map_err(|err| format!("{err}"))
+    // Build the manifest value directly. The text parser now fail-closes on
+    // any pin that differs from the production catalog version (#5956 §1),
+    // so text manifests can no longer express the arbitrary pin combinations
+    // these resolution properties exercise; pin consistency is a resolution
+    // concern, and resolve_import still refuses inconsistent pins. The value
+    // built here is exactly what the previous text produced: a source-library
+    // / compile-in manifest with the same name, version, hash and license.
+    Ok(LibraryManifest {
+        name: name.to_owned(),
+        version: version.to_owned(),
+        kind: LibraryKind::SourceLibrary,
+        build_mode: BuildMode::CompileIn,
+        hash: "blake3:9f2a".to_owned(),
+        license: "MIT".to_owned(),
+        requirements: reqs
+            .iter()
+            .map(|(name, pin)| PlatformRequirement {
+                name: (*name).to_owned(),
+                version_pin: *pin,
+            })
+            .collect(),
+        subtypes: Vec::new(),
+        attachments: Vec::new(),
+        migrations: Vec::new(),
+        source_url: None,
+    })
 }
 
 fn arb_purity_level() -> impl Strategy<Value = PurityLevel> {

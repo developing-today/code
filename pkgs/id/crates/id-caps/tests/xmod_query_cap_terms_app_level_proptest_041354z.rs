@@ -18,7 +18,7 @@ use id_caps::query_cap::QueryCap;
 use id_caps::query_cap_terms::{
     Narrowing, QueryCapTerms, ReadMode, TermsAttenuateError, freshness_narrows,
 };
-use id_core::graph::LogicalGraphId;
+use id_core::signed_envelope::LogicalGraphId;
 use id_core::graph::cursor::Frontier as HashFrontier;
 use id_core::graph::query::{Query, TermPattern, TriplePattern, Variable};
 use id_core::graph::read_freshness::FreshnessContract;
@@ -111,7 +111,7 @@ proptest! {
         let cap = QueryCap::issue(
             LogicalGraphId::new([graph_byte; 32]),
             &query,
-            HashFrontier::from_bytes([graph_byte; 32]),
+            HashFrontier([graph_byte; 32]),
             base_exp,
         );
         let parent_f = FreshnessContract::RequireFreshProof { max_age_ms: parent_age };
@@ -135,7 +135,7 @@ proptest! {
             }),
             mode: None,
         });
-        prop_assert!(matches!(bad_f, Err(TermsAttenuateError::LooserFreshness { .. })));
+        prop_assert!(matches!(bad_f, Err(TermsAttenuateError::LooserFreshness { .. })), "expected Err(TermsAttenuateError::LooserFreshness)");
 
         // Widening OneShot -> Live fails.
         if let Ok(oneshot_terms) = ok {

@@ -8,10 +8,9 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::preflight::{
-    DeclaredSide, OfferedSide, PreflightRefusal, ScannedSide, ShortfallNode, ShortfallReason,
-    preflight,
-};
+use id_caps::cap_agreement::PreflightRefusal;
+use id_caps::cap_expr::{ShortfallNode, ShortfallReason};
+use id_caps::preflight::{DeclaredSide, OfferedSide, ScannedSide, preflight};
 use id_caps::preflight_text::{render_compatibility, render_refusal};
 use id_caps::task_delegation::{
     Assignee, DELEGATION_STATES, TaskDelegation, delegation_board,
@@ -63,7 +62,7 @@ proptest! {
         let node = ShortfallNode::Atom {
             cap: cap_name,
             param: None,
-            reason: ShortfallReason::NotOffered,
+            reason: ShortfallReason::NotOfferedByHost,
             detail: "diagnostic".to_owned(),
         };
         let refusal = PreflightRefusal {

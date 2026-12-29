@@ -111,6 +111,6 @@ proptest! {
         };
         prop_assert_eq!(req_absent.platform, platform);
         prop_assert_eq!(req_absent.missing.len(), 2);
-        prop_assert_eq!(req_absent.missing[0].component, component);
+        prop_assert_eq!(req_absent.missing[0].component.clone(), component);
     }
 }

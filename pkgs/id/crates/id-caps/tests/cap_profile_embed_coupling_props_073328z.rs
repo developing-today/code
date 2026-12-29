@@ -155,19 +155,19 @@ proptest! {
         if !host_certified {
             prop_assert!(eval.refusals.contains(&EmbedRefusal::UncertifiedScan {
                 side: "host".to_owned(),
-            }));
+            }), "expected EmbedRefusal::UncertifiedScan for host");
         }
         if !child_certified {
             prop_assert!(eval.refusals.contains(&EmbedRefusal::UncertifiedScan {
                 side: "child".to_owned(),
-            }));
+            }), "expected EmbedRefusal::UncertifiedScan for child");
         }
         if !waive {
             let mut expected_set = BTreeSet::new();
             expected_set.insert(unknown_name);
             prop_assert!(eval.refusals.contains(&EmbedRefusal::UnannotatedProviders {
                 names: expected_set,
-            }));
+            }), "expected EmbedRefusal::UnannotatedProviders");
         }
     }
 
@@ -194,7 +194,7 @@ proptest! {
         let eval = evaluate_embed(&host, &child, &channels, &BTreeSet::new(), &PROVIDER_REGISTRY);
 
         prop_assert_eq!(eval.kind, EmbedKind::DataCoupled);
-        prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }));
+        prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }), "expected EmbedDisclosure::Union");
         prop_assert_eq!(eval.host_reducer_level, eval.envelope_level);
 
         let expect_warn = direction.carries_host_data() && child_has_fetch;

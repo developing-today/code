@@ -53,7 +53,7 @@ proptest! {
             approve_percent: approve_pct,
         };
         // Zero eligible voters can never meet any valid threshold.
-        prop_assert!(!th.met_by(Tally { eligible: 0, approve, reject }));
+        prop_assert!(!th.met_by(Tally { eligible: 0, approve, reject }), "zero eligible voters must not meet the threshold");
 
         let base_approve = approve.min(eligible);
         let base_reject = reject.min(eligible - base_approve);
@@ -164,7 +164,7 @@ proptest! {
         let over = meter.charge(&policy, &role, start_secs);
         prop_assert!(over.is_exhausted());
         prop_assert_eq!(meter.remaining(&policy, &role, start_secs), Some(0));
-        prop_assert_eq!(meter.exhausted(&policy, &role, start_secs).len(), 1);
+        prop_assert_eq!(meter.exhausted(&policy, start_secs).len(), 1);
 
         // At start_secs + window_secs the window resets cleanly.
         let after = meter.charge(&policy, &role, start_secs + window_secs);

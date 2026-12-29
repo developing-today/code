@@ -234,7 +234,7 @@ proptest! {
         let previous = epoch.saturating_add(extra_prev);
         let err = validate_world_facts(&facts, &platform, Some(previous));
         prop_assert_eq!(
-            err,
+            err.clone(),
             Err(WorldFactsRefusal::EpochNotForward {
                 previous,
                 offered: epoch,
@@ -247,7 +247,7 @@ proptest! {
         let mut bad_expiry = facts;
         bad_expiry.expires_at = Some(issued_at.saturating_sub(back_delta));
         let exp_err = validate_world_facts(&bad_expiry, &platform, None);
-        prop_assert_eq!(exp_err, Err(WorldFactsRefusal::ExpiryNotAfterIssue));
+        prop_assert_eq!(exp_err.clone(), Err(WorldFactsRefusal::ExpiryNotAfterIssue));
         if let Err(refusal) = exp_err {
             prop_assert_eq!(refusal.code(), "expiry_not_after_issue");
         }
@@ -388,7 +388,7 @@ proptest! {
             (String::from("X-Internal-Secret"), String::from("drop-me")),
         ];
         let filtered = filter_response_headers(
-            raw_headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+            raw_headers.iter().map(|(k, v)| (k.as_str(), v.as_bytes())),
         );
         prop_assert!(filtered.len() <= MAX_HTTP_RESPONSE_HEADERS);
         prop_assert_eq!(filtered.get(safe_resp).map(String::as_str), Some("ok-value"));

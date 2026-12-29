@@ -6,7 +6,7 @@
 //! - Seed: Gemini|2026-12-27T20:34:00Z|2026-12-27T14:34:00-06:00
 //! - Refs #4403, Refs #25105
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use id_caps::cap_baseline::{BaselineHistoryKind, CapBaseline};
 use id_caps::cap_class::CAP_CLASS_TABLE_VERSION;
@@ -102,10 +102,14 @@ proptest! {
         let empty = BTreeSet::new();
         let base_classes = message_set(&PROVIDER_REGISTRY, &base_caps, &empty);
         let next_classes = message_set(&PROVIDER_REGISTRY, &next_caps, &empty);
+        let base_classes_owned: BTreeSet<String> =
+            base_classes.iter().map(|s| (*s).to_owned()).collect();
+        let next_classes_owned: BTreeSet<String> =
+            next_classes.iter().map(|s| (*s).to_owned()).collect();
         let baseline = CapBaseline::establish(
             "world-prop",
             "rel-1",
-            base_classes,
+            base_classes_owned,
             CAP_CLASS_TABLE_VERSION,
             BaselineHistoryKind::Accept,
             "2026-12-27T20:34:00Z",
@@ -129,17 +133,17 @@ proptest! {
         }
 
         let no_denied: BTreeSet<&str> = BTreeSet::new();
-        let dc = apply_choice(NoticeChoice::DontConnect, &notice, &next_classes, &no_denied);
+        let dc = apply_choice(NoticeChoice::DontConnect, &notice, &next_classes_owned, &no_denied);
         prop_assert!(!dc.connects);
         prop_assert!(dc.remembered.is_none());
         prop_assert!(!dc.load_bearing_refusal);
 
-        let once = apply_choice(NoticeChoice::ConnectOnce, &notice, &next_classes, &no_denied);
+        let once = apply_choice(NoticeChoice::ConnectOnce, &notice, &next_classes_owned, &no_denied);
         prop_assert!(once.connects);
         prop_assert!(once.remembered.is_none());
         prop_assert!(!once.load_bearing_refusal);
 
-        let rem = apply_choice(NoticeChoice::ConnectAndRemember, &notice, &next_classes, &no_denied);
+        let rem = apply_choice(NoticeChoice::ConnectAndRemember, &notice, &next_classes_owned, &no_denied);
         prop_assert!(rem.connects);
         prop_assert!(rem.remembered.is_some());
         prop_assert!(!rem.load_bearing_refusal);
@@ -156,7 +160,7 @@ proptest! {
         alt_byte in 1u8..=255u8,
     ) {
         let mut toml_buf = String::from("[dependencies.pinned]\n");
-        let mut store: BTreeMap<ContentId, Vec<u8>> = BTreeMap::new();
+        let mut store: HashMap<ContentId, Vec<u8>> = HashMap::new();
         let mut pin_map: BTreeMap<String, ContentId> = BTreeMap::new();
 
         for (name, bytes) in &entries {
@@ -198,7 +202,7 @@ proptest! {
         prop_assert_ne!(closure1.closure_key(), closure_alt.closure_key());
 
         let missing_res = parsed.verify(&program, &dispatch, |_| None);
-        prop_assert!(matches!(missing_res, Err(PinnedDepError::Missing { .. })));
+        prop_assert!(matches!(missing_res, Err(PinnedDepError::Missing { .. })), "expected Err(PinnedDepError::Missing)");
 
         let mismatch_res = parsed.verify(&program, &dispatch, |cid| {
             store.get(cid).map(|b| {
@@ -207,7 +211,7 @@ proptest! {
                 tampered
             })
         });
-        prop_assert!(matches!(mismatch_res, Err(PinnedDepError::Mismatch { .. })));
+        prop_assert!(matches!(mismatch_res, Err(PinnedDepError::Mismatch { .. })), "expected Err(PinnedDepError::Mismatch)");
     }
 
     #[test]
@@ -233,7 +237,7 @@ proptest! {
         prop_assert!(matches!(
             import.verify(&dispatch, &bad_payload),
             Err(PinnedDepError::Mismatch { .. })
-        ));
+        ), "expected Err(PinnedDepError::Mismatch)");
         prop_assert_eq!(import.status(), RequirementStatus::DeclaredNotChecked);
 
         let ok = import.verify(&dispatch, &payload);

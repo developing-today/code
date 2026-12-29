@@ -241,11 +241,11 @@ proptest! {
         );
 
         // Forbidden entry shapes are rejected.
-        prop_assert!(validate_http_fetch_entry(&format!("https://{host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{host}/path")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("user@{host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("*.{host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{host}:{bad_port}")).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("https://{}", host)).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("{}/path", host)).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("user@{}", host)).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("*.{}", host)).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("{}:{}", host, bad_port)).is_err());
     }
 
     #[test]
@@ -260,7 +260,7 @@ proptest! {
         let creds_url = format!("https://user:pass@{host}/api");
         let ftp_url = format!("ftp://{host}/file");
 
-        prop_assert_eq!(validate_http_fetch_url(&https_default).unwrap(), host);
+        prop_assert_eq!(validate_http_fetch_url(&https_default).unwrap(), host.clone());
         prop_assert!(validate_http_fetch_url(&creds_url).is_err());
         prop_assert!(validate_http_fetch_url(&ftp_url).is_err());
 

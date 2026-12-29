@@ -120,7 +120,7 @@ proptest! {
             prop_assert!(matches!(
                 err.axis.as_str(),
                 "frames" | "tool_calls" | "program_invocations"
-            ));
+            ), "matches assertion failed");
             Quota::zero()
         };
         prop_assert_eq!(ledger.spend_at(open_ts), expected_spend);
@@ -203,9 +203,8 @@ proptest! {
         // JSON round-trip preserves ledger state and rejects unknown fields.
         let encoded = serde_json::to_string(&ledger).unwrap();
         let decoded: AgentQuotaLedger = serde_json::from_str(&encoded).unwrap();
-        prop_assert_eq!(decoded, ledger);
-
         let mut raw_val = serde_json::to_value(&decoded).unwrap();
+        prop_assert_eq!(decoded, ledger);
         raw_val
             .as_object_mut()
             .unwrap()
@@ -505,9 +504,12 @@ proptest! {
         prop_assert_eq!(host.as_str(), domain.as_str());
 
         // Reject http/https schemes, credentials, and fragments.
-        prop_assert!(validate_ws_url(&format!("https://{domain}/{path}")).is_none());
-        prop_assert!(validate_ws_url(&format!("{scheme}://user:pass@{domain}/{path}")).is_none());
-        prop_assert!(validate_ws_url(&format!("{scheme}://{domain}/{path}#frag")).is_none());
+        let https_url = format!("https://{domain}/{path}");
+        prop_assert!(validate_ws_url(&https_url).is_none());
+        let cred_url = format!("{scheme}://user:pass@{domain}/{path}");
+        prop_assert!(validate_ws_url(&cred_url).is_none());
+        let frag_url = format!("{scheme}://{domain}/{path}#frag");
+        prop_assert!(validate_ws_url(&frag_url).is_none());
 
         // Bare connect applies defaults.
         let bare = validate_ws_connect(&json!({ "url": url })).unwrap();
@@ -572,7 +574,8 @@ proptest! {
 
         // Allowlist matches bare host on default port and rejects unrelated explicit port.
         prop_assert!(ws_entry_admits(&domain, &url));
-        prop_assert!(!ws_entry_admits(&format!("{domain}:8443"), &url));
+        let port_entry = format!("{domain}:8443");
+        prop_assert!(!ws_entry_admits(&port_entry, &url));
 
         // Negotiated subprotocol must be None or exact member of offered list.
         prop_assert_eq!(check_negotiated_protocol(&full.protocols, None).unwrap(), None);
@@ -623,7 +626,8 @@ proptest! {
         prop_assert_eq!(default_conn.protocol, NetProtocol::Tls);
 
         // Allowlist requires explicit host:port; bare web host never admits net.connect.
-        prop_assert!(net_entry_admits(&format!("{domain}:{port}"), &conn));
+        let host_port = format!("{domain}:{port}");
+        prop_assert!(net_entry_admits(&host_port, &conn));
         prop_assert!(!net_entry_admits(&domain, &conn));
 
         // Port 0 and > 65535 are rejected with port_invalid; unknown protocol fails.

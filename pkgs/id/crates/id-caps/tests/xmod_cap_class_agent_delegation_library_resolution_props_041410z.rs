@@ -233,7 +233,8 @@ proptest! {
             // Expiry boundary: valid iff check_time < expires_at.
             let check_time = now.saturating_add(elapsed);
             let (res, evt) = verify_join_audited(&binding, Some(&delegation), "w1", check_time);
-            prop_assert_eq!(evt.proof_ref.as_deref(), Some(delegation.proof_ref().as_str()));
+            let proof_ref = delegation.proof_ref();
+            prop_assert_eq!(evt.proof_ref.as_deref(), Some(proof_ref.as_str()));
             if check_time < delegation.expires_at {
                 prop_assert!(res.is_ok());
                 prop_assert_eq!(evt.outcome.as_str(), "granted");

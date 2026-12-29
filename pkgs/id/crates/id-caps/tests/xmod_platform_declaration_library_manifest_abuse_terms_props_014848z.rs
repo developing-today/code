@@ -15,6 +15,7 @@ use id_caps::abuse_terms::{
 };
 use id_caps::declaration::ProviderIdentity;
 use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest};
+use id_caps::world_caps::PRODUCTION_CATALOG_ENTRIES;
 use id_caps::platform_declaration::{
     PlatformDeclaration, PlatformRefusal, SignedPlatformDeclaration,
     gemini_platform_declaration, roc_world_platform_declaration, validate_platform_declaration,
@@ -28,6 +29,16 @@ const VALID_CATALOG_REQS: &[&str] = &[
     "chat.say",
     "world.info",
 ];
+
+/// The production catalog version a requirement name currently carries;
+/// manifest pins are valid only at exactly this version (#5956 §1).
+fn catalog_version(name: &str) -> u32 {
+    PRODUCTION_CATALOG_ENTRIES
+        .iter()
+        .find(|entry| entry.name == name)
+        .map(|entry| entry.version)
+        .expect("VALID_CATALOG_REQS names catalog entries")
+}
 
 fn signing_key(seed_byte: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed_byte; 32])
@@ -221,6 +232,21 @@ proptest! {
         };
 
         let text = render_manifest(&name, &version, kind_str, mode_str, &[]);
+        // Kind and build mode must agree (#5969 §5): dll mode goes with a
+        // dll-library, compile-in with a source-library, dual with either.
+        // Mismatched pairs now fail closed at parse instead of parsing.
+        let agrees = matches!(
+            (expected_kind, expected_mode),
+            (LibraryKind::DllLibrary, BuildMode::Dll | BuildMode::Dual)
+                | (LibraryKind::SourceLibrary, BuildMode::CompileIn | BuildMode::Dual)
+        );
+        if !agrees {
+            prop_assert!(
+                LibraryManifest::parse(&text).is_err(),
+                "mismatched kind/build-mode must fail closed"
+            );
+            return Ok(());
+        }
         match LibraryManifest::parse(&text) {
             Ok(parsed) => {
                 prop_assert_eq!(parsed.name.as_str(), name.as_str());
@@ -253,8 +279,12 @@ proptest! {
         let mut expected_names: BTreeSet<&str> = BTreeSet::new();
         for (bit, &cap_name) in VALID_CATALOG_REQS.iter().enumerate() {
             if (mask & (1_u8 << bit)) != 0 {
+                // A pin is only meaningful at the catalog's own version:
+                // the parser now fail-closes on any other pin (#5956 §1),
+                // so valid manifests pin the catalog version. pin_ver is
+                // exercised separately below as the wrong-pin case.
                 let pin = if (pin_mask & (1_u8 << bit)) != 0 {
-                    Some(pin_ver)
+                    Some(catalog_version(cap_name))
                 } else {
                     None
                 };
@@ -275,6 +305,22 @@ proptest! {
             }
             Err(err) => {
                 prop_assert!(false, "expected valid manifest to parse, got {err}");
+            }
+        }
+
+        // A pin that differs from the catalog version fails closed (#5956 §1).
+        if let Some((cap_name, _)) = reqs.iter().find(|(_, pin)| pin.is_some()) {
+            if pin_ver != catalog_version(cap_name) {
+                let wrong_pin_reqs: Vec<(&str, Option<u32>)> =
+                    vec![(cap_name, Some(pin_ver))];
+                let wrong_pin_text = render_manifest(
+                    "cap-lib",
+                    "1.2.3",
+                    "source-library",
+                    "compile-in",
+                    &wrong_pin_reqs,
+                );
+                prop_assert!(LibraryManifest::parse(&wrong_pin_text).is_err());
             }
         }
 

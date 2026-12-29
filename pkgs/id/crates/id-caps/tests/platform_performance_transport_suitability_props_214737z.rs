@@ -96,7 +96,7 @@ proptest! {
         prop_assert!(matches!(
             classify_performance_evidence(&decl, Some(&signed)),
             Ok(PerformanceEvidenceStatus::Verified(_))
-        ));
+        ), "expected Ok(PerformanceEvidenceStatus::Verified)");
 
         let mut tampered = signed;
         tampered.evidence.minimum_updates_per_second = min_ups.saturating_add(1);
@@ -122,8 +122,7 @@ proptest! {
             sample_evidence(&decl, measured_ups, 5),
             &key,
         );
-        let status = assess_update_budget(&decl, Some(&signed), required_ups)
-            .map_err(|e| TestCaseError::fail(format!("assess_update_budget failed: {e}")))?;
+        let status = assess_update_budget(&decl, Some(&signed), "runner-x86_64-a", required_ups);
         prop_assert_eq!(status.meets_budget(), measured_ups >= required_ups);
     }
 
@@ -192,8 +191,7 @@ proptest! {
             sample_evidence(&pdecl, u64::from(tick_hz), 5),
             &key,
         );
-        let budget = assess_update_budget(&pdecl, Some(&signed), u64::from(tick_hz))
-            .map_err(|e| TestCaseError::fail(format!("budget failed: {e}")))?;
+        let budget = assess_update_budget(&pdecl, Some(&signed), "runner-x86_64-a", u64::from(tick_hz));
         prop_assert!(budget.meets_budget());
     }
 }

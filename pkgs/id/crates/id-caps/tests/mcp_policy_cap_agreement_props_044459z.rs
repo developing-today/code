@@ -99,8 +99,7 @@ proptest! {
         let budget = Quota {
             frames: 64,
             tool_calls: 64,
-            bytes_in: 65_536,
-            bytes_out: 65_536,
+            program_invocations: 64,
         };
         let grant = make_grant(&["world.read", "world.chat"], budget);
         let mut session = PolicySession::new(grant, bridge, host_key, now);
@@ -108,7 +107,7 @@ proptest! {
         // Disallowed tool is refused and logged.
         for i in 0..extra_calls {
             let outcome = session.act("world.admin_nuke", &json!({}), now + i as u64);
-            prop_assert!(matches!(outcome, PolicyOutcome::Refused(_)));
+            prop_assert!(matches!(outcome, PolicyOutcome::Refused(_)), "expected PolicyOutcome::Refused");
         }
 
         // Narrowing ceiling succeeds; audit chain verifies cleanly.

@@ -36,7 +36,7 @@ proptest! {
         prop_assert!(matches!(
             Namespace::new(&"a".repeat(MAX_NAMESPACE_LEN + 1)),
             Err(NameError::TooLong { .. })
-        ));
+        ), "expected Err(NameError::TooLong)");
         prop_assert_eq!(Namespace::new(&format!("{seg_a} {seg_b}")), Err(NameError::BadChar(' ')));
 
         let kind = ObjectKind::new(&kind_raw)
@@ -46,7 +46,7 @@ proptest! {
         prop_assert!(matches!(
             ObjectKind::new(&"k".repeat(MAX_KIND_LEN + 1)),
             Err(NameError::TooLong { .. })
-        ));
+        ), "expected Err(NameError::TooLong)");
         prop_assert_eq!(ObjectKind::new("UpperBad"), Err(NameError::BadChar('U')));
 
         let a = CreationRights::from_bits(raw_a)

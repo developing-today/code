@@ -113,7 +113,7 @@ proptest! {
                 prop_assert!(false, "declared-only import must refuse when require_checked is true");
             }
         } else {
-            prop_assert!(matches!(verdict.outcome, GateOutcome::Admitted { .. }));
+            prop_assert!(matches!(verdict.outcome, GateOutcome::Accepted), "expected GateOutcome::Accepted");
             prop_assert!(verdict.diagnostic.is_none());
         }
     }
@@ -148,7 +148,7 @@ proptest! {
         };
         let verdict = check_import(&rec, &PROVIDER_REGISTRY, &inputs);
         if !on_platform || !in_world {
-            prop_assert!(matches!(verdict.outcome, GateOutcome::Refused(_)));
+            prop_assert!(matches!(verdict.outcome, GateOutcome::Refused(_)), "expected GateOutcome::Refused");
             if let Some(diag) = &verdict.diagnostic {
                 prop_assert_eq!(diag.code, IMPORT_REQUIREMENT_UNMET);
                 prop_assert!(!diag.to_string().is_empty());

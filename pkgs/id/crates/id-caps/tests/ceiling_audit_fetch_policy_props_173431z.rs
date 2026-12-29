@@ -15,7 +15,7 @@ use id_caps::fetch_policy::{
     RedirectChain, check_response_size, resolved_address_is_host_network,
     strip_credential_headers,
 };
-use id_caps::world_caps::PurityLevel;
+use id_caps::world_caps::{PROVIDER_REGISTRY, PurityLevel};
 use proptest::prelude::*;
 
 fn simple_rule(host: &str, max_bytes: u64) -> FetchAllowRule {
@@ -91,7 +91,7 @@ proptest! {
         prop_assert!(matches!(
             chain.follow(&policy, "http://api.example.com/next"),
             Err(FetchRefusal::Downgrade(_))
-        ));
+        ), "expected Err(FetchRefusal::Downgrade)");
         prop_assert_eq!(chain.hops(), 0);
 
         // Following valid HTTPS redirects caps strictly at MAX_REDIRECT_HOPS.
@@ -112,8 +112,8 @@ proptest! {
     fn ceiling_audit_purity_ceiling_monotonicity(
         level in prop::sample::select(vec![
             PurityLevel::L1Pure,
-            PurityLevel::L2ScopedRead,
-            PurityLevel::L3ScopedEffect,
+            PurityLevel::L2ReproducibleWithDeps,
+            PurityLevel::L3JournalPure,
             PurityLevel::UnscopedImpure,
         ])
     ) {
@@ -125,7 +125,7 @@ proptest! {
             prop_assert_eq!(purity_count, 0);
         }
         // Tighter declared purity never reduces the number of findings on empty vs non-empty sets.
-        let empty_findings = audit_declared_purity(level, &BTreeSet::new());
+        let empty_findings = audit_declared_purity(&PROVIDER_REGISTRY, &[]);
         prop_assert!(empty_findings.is_empty());
     }
 }

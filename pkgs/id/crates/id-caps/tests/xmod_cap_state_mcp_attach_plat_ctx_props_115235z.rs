@@ -29,7 +29,7 @@ fn arb_shortfall_reason() -> impl Strategy<Value = ShortfallReason> {
         Just(ShortfallReason::ParamNarrowingViolation),
         Just(ShortfallReason::IncompatibleMerge),
         Just(ShortfallReason::EmptyChoice),
-        Just(ShortfallReason::DepthLimit),
+        Just(ShortfallReason::DepthLimitExceeded),
     ]
 }
 
@@ -195,12 +195,12 @@ proptest! {
             2 => {
                 event.agreement_hash = "   ".to_owned();
                 let json = event.to_json().map_err(|e| TestCaseError::fail(format!("{e}")))?;
-                prop_assert!(matches!(CapStateEvent::from_json(&json), Err(CapStateError::Json(_))));
+                prop_assert!(matches!(CapStateEvent::from_json(&json), Err(CapStateError::Json(_))), "expected Err(CapStateError::Json)");
             }
             3 => {
                 event.granted.insert("  ".to_owned(), BTreeMap::new());
                 let json = event.to_json().map_err(|e| TestCaseError::fail(format!("{e}")))?;
-                prop_assert!(matches!(CapStateEvent::from_json(&json), Err(CapStateError::Json(_))));
+                prop_assert!(matches!(CapStateEvent::from_json(&json), Err(CapStateError::Json(_))), "expected Err(CapStateError::Json)");
             }
             4 => {
                 event.optional.insert(
@@ -212,7 +212,7 @@ proptest! {
                     },
                 );
                 let json = event.to_json().map_err(|e| TestCaseError::fail(format!("{e}")))?;
-                prop_assert!(matches!(CapStateEvent::from_json(&json), Err(CapStateError::Json(_))));
+                prop_assert!(matches!(CapStateEvent::from_json(&json), Err(CapStateError::Json(_))), "expected Err(CapStateError::Json)");
             }
             _ => {
                 event.optional.insert(
@@ -224,7 +224,7 @@ proptest! {
                     },
                 );
                 let json = event.to_json().map_err(|e| TestCaseError::fail(format!("{e}")))?;
-                prop_assert!(matches!(CapStateEvent::from_json(&json), Err(CapStateError::Json(_))));
+                prop_assert!(matches!(CapStateEvent::from_json(&json), Err(CapStateError::Json(_))), "expected Err(CapStateError::Json)");
             }
         }
     }

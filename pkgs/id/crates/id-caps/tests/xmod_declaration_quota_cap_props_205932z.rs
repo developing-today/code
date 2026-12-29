@@ -340,7 +340,8 @@ proptest! {
         // Suspend hides from discovery view while keeping grant-binding resolution intact.
         prop_assert_eq!(registry.suspend(&d1), Ok(()));
         prop_assert!(registry.declaration_view().is_empty());
-        prop_assert_eq!(registry.resolve_tuple(&identity, "cap.echo", v1).as_deref(), Some(d1.as_str()));
+        let resolved_suspended = registry.resolve_tuple(&identity, "cap.echo", v1);
+        prop_assert_eq!(resolved_suspended.as_deref(), Some(d1.as_str()));
 
         // Resume restores discovery visibility.
         prop_assert_eq!(registry.resume(&d1), Ok(()));
@@ -353,9 +354,11 @@ proptest! {
             return Err(TestCaseError::fail("v1 record must remain fetchable"));
         };
         prop_assert_eq!(rec1.state, LifecycleState::Superseded);
-        prop_assert_eq!(registry.resolve_tuple(&identity, "cap.echo", v1).as_deref(), Some(d1.as_str()));
+        let resolved_v1 = registry.resolve_tuple(&identity, "cap.echo", v1);
+        prop_assert_eq!(resolved_v1.as_deref(), Some(d1.as_str()));
         prop_assert_eq!(registry.declaration_view().len(), 1);
-        prop_assert_eq!(registry.declaration_view()[0].digest.as_str(), d2.as_str());
+        let view_after_live = registry.declaration_view();
+        prop_assert_eq!(view_after_live[0].digest.as_str(), d2.as_str());
 
         // Forged withdrawal under wrong key must be refused.
         let forged = SignedWithdrawal::sign(identity, "node-1".to_owned(), 1, v1 + v_step, &wrong_key);
@@ -485,7 +488,7 @@ proptest! {
 
         for (entry, digest) in PROVIDER_REGISTRY.entries().iter().zip(digests.iter()) {
             let projected = project_static(entry);
-            prop_assert_eq!(projected.digest(), *digest);
+            prop_assert_eq!(projected.digest(), digest.clone());
             let Some(rec) = registry.fetch_by_digest(digest) else {
                 return Err(TestCaseError::fail("projected static record missing"));
             };

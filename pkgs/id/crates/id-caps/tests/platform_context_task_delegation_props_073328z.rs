@@ -110,10 +110,10 @@ proptest! {
                 prop_assert!(child.granted().is_subset(ctx.granted()));
                 prop_assert_eq!(child.granted(), &narrowed);
             } else {
-                prop_assert!(matches!(narrow_res, Err(ContextError::Widening(_))));
+                prop_assert!(matches!(narrow_res, Err(ContextError::Widening(_))), "expected Err(ContextError::Widening)");
             }
         } else {
-            prop_assert!(matches!(grant_res, Err(ContextError::Ceiling(_))));
+            prop_assert!(matches!(grant_res, Err(ContextError::Ceiling(_))), "expected Err(ContextError::Ceiling)");
         }
     }
 
@@ -234,7 +234,7 @@ proptest! {
         } else {
             prop_assert!(rel.is_ok());
             if let Some(a) = tasks.assignment(BOARD, item) {
-                prop_assert_eq!(a.claimant, None);
+                prop_assert!(a.claimant.is_none());
             }
         }
         // Verify TASK_ACT_CHARGE is non-zero tool_calls=1.

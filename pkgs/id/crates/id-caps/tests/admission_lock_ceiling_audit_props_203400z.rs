@@ -51,8 +51,8 @@ fn purity_level_strategy() -> impl Strategy<Value = PurityLevel> {
     prop_oneof![
         Just(PurityLevel::L1Pure),
         Just(PurityLevel::L2ReproducibleWithDeps),
-        Just(PurityLevel::L3ReadOnlyWorld),
-        Just(PurityLevel::L4StateMutating),
+        Just(PurityLevel::L3JournalPure),
+        Just(PurityLevel::L4GraphContained),
         Just(PurityLevel::L5FetchImpure),
         Just(PurityLevel::UnscopedImpure),
     ]
@@ -166,7 +166,7 @@ proptest! {
         prop_assert!(matches!(
             validate_references(&self_ref, &LockExpr::Lock(self_ref.clone()), &table),
             Err(LockError::Cycle(_))
-        ));
+        ), "expected Err(LockError::Cycle)");
 
         let oversized = " ".repeat(MAX_LOCK_DOC_BYTES + 1);
         prop_assert_eq!(parse_lock_doc(&oversized), Err(LockError::TooLarge));
@@ -178,7 +178,7 @@ proptest! {
         p2 in purity_level_strategy(),
     ) {
         let base = audit_default_registry();
-        prop_assert_eq!(base, audit_registry(&PROVIDER_REGISTRY));
+        prop_assert_eq!(base.clone(), audit_registry(&PROVIDER_REGISTRY));
         prop_assert!(!base.entries.is_empty());
 
         let (lo, hi) = if p1 <= p2 { (p1, p2) } else { (p2, p1) };

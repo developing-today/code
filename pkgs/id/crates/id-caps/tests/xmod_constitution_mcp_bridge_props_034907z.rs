@@ -81,13 +81,13 @@ proptest! {
                 prop_assert!(matches!(
                     outcome,
                     Outcome::NoticePending { .. } | Outcome::NotPassed | Outcome::AwaitsAdmin
-                ));
+                ), "expected Outcome::NoticePending");
             }
             Authority::Community => {
                 prop_assert!(matches!(
                     outcome,
                     Outcome::NoticePending { .. } | Outcome::NotPassed | Outcome::Effective { .. }
-                ));
+                ), "expected Outcome::NoticePending");
             }
         }
     }
@@ -470,14 +470,14 @@ proptest! {
                 tool: "program.invoke",
                 ..
             })
-        ));
+        ), "expected Err(BridgeError::InvalidArguments)");
         prop_assert!(matches!(
             session.tool_action("screen.subscribe", &serde_json::json!({})),
             Err(BridgeError::InvalidArguments {
                 tool: "screen.subscribe",
                 ..
             })
-        ));
+        ), "expected Err(BridgeError::InvalidArguments)");
     }
 
     #[test]
@@ -614,7 +614,7 @@ proptest! {
                     }),
                 )
                 .map_err(|err| TestCaseError::fail(format!("invoke failed: {err:?}")))?;
-            prop_assert!(matches!(action, ToolAction::SendFrame(_)));
+            prop_assert!(matches!(action, ToolAction::SendFrame(_)), "expected ToolAction::SendFrame");
         }
     }
 }

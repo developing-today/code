@@ -61,7 +61,8 @@ proptest! {
         let url = format!("{scheme}://{host}/{path_seg}");
         prop_assert_eq!(validate_ws_url(&url), Some(host.clone()));
         prop_assert!(ws_entry_admits(&host, &url));
-        prop_assert!(!ws_entry_admits(&format!("other-{host}"), &url));
+        let other_host = format!("other-{host}");
+        prop_assert!(!ws_entry_admits(&other_host, &url));
 
         // Fragments, credentials, and non-ws schemes are refused.
         prop_assert_eq!(validate_ws_url(&format!("{url}#frag")), None);
@@ -78,7 +79,7 @@ proptest! {
         let val = serde_json::to_value(&args)
             .map_err(|e| TestCaseError::fail(format!("to_value failed: {e}")))?;
         let parsed = validate_ws_connect(&val)
-            .map_err(|e| TestCaseError::fail(format!("validate_ws_connect failed: {e}")))?;
+            .map_err(|e| TestCaseError::fail(format!("validate_ws_connect failed: {e:?}")))?;
         prop_assert_eq!(parsed.host, host);
         prop_assert_eq!(parsed.max_message_bytes, msg_cap);
         prop_assert_eq!(parsed.idle_timeout_ms, idle_ms);
@@ -94,7 +95,7 @@ proptest! {
         let default_val = serde_json::to_value(&default_args)
             .map_err(|e| TestCaseError::fail(format!("to_value default failed: {e}")))?;
         let default_parsed = validate_ws_connect(&default_val)
-            .map_err(|e| TestCaseError::fail(format!("validate default failed: {e}")))?;
+            .map_err(|e| TestCaseError::fail(format!("validate default failed: {e:?}")))?;
         prop_assert_eq!(default_parsed.max_message_bytes, DEFAULT_WS_CLIENT_MESSAGE_BYTES);
         prop_assert_eq!(default_parsed.idle_timeout_ms, DEFAULT_WS_IDLE_TIMEOUT_MS);
 

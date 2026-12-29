@@ -122,7 +122,7 @@ proptest! {
                 let snap = reg.begin_tick();
                 prop_assert!(snap.is_attached("ent-1", "lib-1"));
             } else {
-                prop_assert!(matches!(res, Err(AttachRefusal::NotAuthorized { .. })));
+                prop_assert!(matches!(res, Err(AttachRefusal::NotAuthorized { .. })), "expected Err(AttachRefusal::NotAuthorized)");
                 let snap = reg.begin_tick();
                 prop_assert!(!snap.is_attached("ent-1", "lib-1"));
             }

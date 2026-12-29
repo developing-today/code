@@ -206,7 +206,15 @@ proptest! {
                 prop_assert!(imp.contains(granted));
             }
             None => {
-                prop_assert!(!imp.contains(requested));
+                // Refusal has exactly three sources in the current
+                // contract: requested names bits outside ALL_BITS, the
+                // holder lacks DELEGATE, or requested is not a subset of
+                // the implied set. The strategy only draws recognized
+                // bits, so refusal implies one of the latter two.
+                prop_assert!(
+                    !imp.contains(requested)
+                        || !parent.contains(GovernanceScopes::DELEGATE)
+                );
             }
         }
     }

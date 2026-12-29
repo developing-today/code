@@ -127,8 +127,8 @@ proptest! {
         prop_assert_eq!(ver, 1);
         prop_assert_eq!(store.version(), 1);
         prop_assert_eq!(store.profile(), &valid_profile);
-        prop_assert_eq!(store.to_json()["version"], json!(1));
-        prop_assert_eq!(store.to_json()["world"], json!(world));
+        prop_assert_eq!(store.to_json()["version"].clone(), json!(1));
+        prop_assert_eq!(store.to_json()["world"].clone(), json!(world));
 
         // All 4 attempts were audited as EVENT_PROFILE_SET.
         prop_assert_eq!(store.events().len(), 4);
@@ -371,8 +371,9 @@ proptest! {
         prop_assert_eq!(refusal.code, ISOLATION_BOUNDARY_VIOLATION);
         prop_assert_eq!(refusal.source_app.as_str(), src_app.as_str());
         prop_assert_eq!(refusal.target_app.as_str(), dst_app.as_str());
+        let cap_error = refusal.to_cap_error();
         prop_assert_eq!(
-            refusal.to_cap_error().reason().map(String::as_str),
+            cap_error.reason().map(String::as_str),
             Some(ISOLATION_BOUNDARY_VIOLATION)
         );
         prop_assert!(

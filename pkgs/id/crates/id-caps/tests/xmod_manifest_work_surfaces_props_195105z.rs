@@ -293,7 +293,7 @@ proptest! {
         prop_assert!(matches!(
             tampered.verify_digest(),
             Err(PreflightManifestError::DigestMismatch { .. })
-        ));
+        ), "expected Err(PreflightManifestError::DigestMismatch)");
 
         // Parity card renders world_id and digest prefix.
         let card = manifest.render_parity_card("cli", &BTreeSet::new());
@@ -325,7 +325,7 @@ proptest! {
 
         // Stale seen_version is rejected.
         let stale = surfaces.claim(&registry, &p1, BOARD, item_id, 99, T0 + 2);
-        prop_assert!(matches!(stale, Err(SurfaceError::Stale { seen: 99, current: 1, .. })));
+        prop_assert!(matches!(stale, Err(SurfaceError::Stale { seen: 99, current: 1, .. })), "expected Err(SurfaceError::Stale)");
 
         // Valid claim by p1 succeeds and sets lease.
         let claim = match surfaces.claim(&registry, &p1, BOARD, item_id, 1, T0 + 2) {
@@ -340,7 +340,7 @@ proptest! {
 
         // Contention by p2 while lease is live fails with Contended.
         let contended = surfaces.claim(&registry, &p2, BOARD, item_id, 2, T0 + 3);
-        prop_assert!(matches!(contended, Err(SurfaceError::Contended { .. })));
+        prop_assert!(matches!(contended, Err(SurfaceError::Contended { .. })), "expected Err(SurfaceError::Contended)");
 
         // Non-holder release fails with NotHolder.
         let bad_release = surfaces.release(&registry, &p2, BOARD, item_id, T0 + 3);
@@ -424,7 +424,7 @@ proptest! {
         prop_assert!(matches!(
             surfaces.review_document(&registry, &owner, DOC_APPEND, ReviewState::Approved, 0, T0 + 4),
             Err(SurfaceError::StaleDecision(_))
-        ));
+        ), "expected Err(SurfaceError::StaleDecision)");
         prop_assert_eq!(
             surfaces.review_document(&registry, &owner, DOC_APPEND, ReviewState::Approved, 1, T0 + 4),
             Ok(())
@@ -473,7 +473,7 @@ proptest! {
         if let Ok(view) = surfaces.document(&registry, &owner, DOC_LWW, T0 + 9) {
             prop_assert_eq!(view.content, text2);
             prop_assert_eq!(view.history.len(), 2);
-            prop_assert_eq!(view.history[1].replaced, Some(text1));
+            prop_assert_eq!(view.history[1].replaced.clone(), Some(text1));
         } else {
             prop_assert!(false, "lww document view failed");
         }
@@ -506,14 +506,14 @@ proptest! {
         prop_assert!(matches!(
             fresh,
             Ok(CatchUp::Diffs { through, ref changes }) if through == latest_rev && changes.is_empty()
-        ));
+        ), "expected Ok(CatchUp::Diffs)");
 
         // When total changes exceed retained, catching up from rev 0 falls back to Snapshot.
         let from_zero = surfaces.catch_up(&registry, &p1, &surface, 0, T0 + 101);
         if latest_rev > u64::try_from(retained).unwrap_or(0) {
-            prop_assert!(matches!(from_zero, Ok(CatchUp::Snapshot { .. })));
+            prop_assert!(matches!(from_zero, Ok(CatchUp::Snapshot { .. })), "expected Ok(CatchUp::Snapshot)");
         } else {
-            prop_assert!(matches!(from_zero, Ok(CatchUp::Diffs { .. })));
+            prop_assert!(matches!(from_zero, Ok(CatchUp::Diffs { .. })), "expected Ok(CatchUp::Diffs)");
         }
 
         // Cross-module world isolation: a RoleRegistry for OTHER_WORLD is rejected with UngrantedRole.

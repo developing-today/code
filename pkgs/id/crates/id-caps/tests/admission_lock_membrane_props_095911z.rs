@@ -147,8 +147,8 @@ proptest! {
         // Deriving from a revoked handle is refused.
         prop_assert!(matches!(
             m.derive(target, Boundary::Embed, "chat.say"),
-            Err(MembraneError::RevokedHandle(h)) if h == target
-        ));
+            Err(MembraneError::Revoked(h)) if h == target
+        ), "expected Err(MembraneError::Revoked)");
     }
 
     #[test]

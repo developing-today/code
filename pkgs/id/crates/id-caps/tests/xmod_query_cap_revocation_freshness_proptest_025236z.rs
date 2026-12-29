@@ -11,7 +11,7 @@ use id_caps::revocation_freshness::{
     FreshnessContract, FreshnessRefusal, NamespaceContracts, PolicyPosition, decide,
 };
 use id_core::freshness::{Frontier as FreshnessFrontier, InputFrontier, InputId};
-use id_core::graph::LogicalGraphId;
+use id_core::signed_envelope::LogicalGraphId;
 use id_core::graph::cursor::Frontier as HashFrontier;
 use id_core::graph::query::{Query, TermPattern, TriplePattern, Variable};
 use proptest::prelude::*;
@@ -48,7 +48,7 @@ proptest! {
     ) {
         let query = make_query(graph_byte)?;
         let graph = LogicalGraphId::new([graph_byte; 32]);
-        let pin = HashFrontier::from_bytes([pin_byte; 32]);
+        let pin = HashFrontier([pin_byte; 32]);
         let cap = QueryCap::issue(graph, &query, pin, base_exp);
 
         prop_assert_eq!(cap.is_expired(now), now >= base_exp);
@@ -68,7 +68,7 @@ proptest! {
             bad,
             Err(AttenuateError::LaterExpiry { cap_expires_at, requested })
                 if cap_expires_at == base_exp && requested == base_exp + later_delta
-        ));
+        ), "expected Err(AttenuateError::LaterExpiry)");
 
         // Converting to QueryPathCap preserves query membership; empty path set is rejected.
         let path_cap = QueryPathCap::from_cap(&cap);
@@ -76,7 +76,7 @@ proptest! {
         prop_assert_eq!(path_cap.is_expired(now), cap.is_expired(now));
 
         let empty_res = QueryPathCap::issue(graph, &[], pin, base_exp);
-        prop_assert!(matches!(empty_res, Err(PathIssueError::EmptyPathSet)));
+        prop_assert!(matches!(empty_res, Err(PathIssueError::EmptyPathSet)), "expected Err(PathIssueError::EmptyPathSet)");
     }
 
     #[test]
@@ -124,7 +124,7 @@ proptest! {
         // max_age refuses unconfirmed with NeverConfirmed.
         let age_contract = FreshnessContract::max_age(max_age);
         let d_unconf = decide(&ns, &age_contract, &pos_unconf, now);
-        prop_assert!(matches!(d_unconf.refusal(), Some(FreshnessRefusal::NeverConfirmed)));
+        prop_assert!(matches!(d_unconf.refusal(), Some(FreshnessRefusal::NeverConfirmed)), "expected Some");
 
         // max_age serves confirmed iff elapsed <= max_age.
         let d_conf = decide(&ns, &age_contract, &pos_conf, now);
@@ -135,7 +135,7 @@ proptest! {
                 d_conf.refusal(),
                 Some(FreshnessRefusal::Stale { age_secs, max_age_secs })
                     if *age_secs == elapsed && *max_age_secs == max_age
-            ));
+            ), "expected Some");
         }
 
         // NamespaceContracts routes declared namespace to its contract.

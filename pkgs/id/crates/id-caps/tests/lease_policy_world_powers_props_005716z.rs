@@ -11,7 +11,7 @@ use id_caps::lease_policy::{
     MAX_POLICY_RENEWAL_DELEGATION_DEPTH, MAX_POLICY_TTL_MS, OwnershipScope, PolicyViolation,
 };
 use id_caps::world_powers::{MUTED_TAG, WorldPowers, power_to_change_tag};
-use id_core::lease::LeaseDomain;
+use id_core::jini_lease::LeaseDomain;
 use proptest::prelude::*;
 
 fn lease_domain_strategy() -> impl Strategy<Value = LeaseDomain> {

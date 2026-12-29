@@ -16,7 +16,7 @@ use id_caps::parcel::{
     ActorGrant, ParcelError, ParcelMap, ParcelPolicy, ParcelRecord, WorldLayer, account_key_valid,
     control_purpose, domain_ref, effective_at, parcel_id_valid, room_id_valid,
 };
-use id_caps::preflight::PreflightRefusal;
+use id_caps::cap_agreement::PreflightRefusal;
 use id_caps::preflight_text::render_refusal;
 use id_caps::world_scopes::WorldScopes;
 use proptest::prelude::*;
@@ -51,7 +51,7 @@ proptest! {
             policy: ParcelPolicy::default(),
         };
         let dup = ParcelMap::new(vec![rec.clone(), rec]);
-        prop_assert!(matches!(dup, Err(ParcelError::DuplicateId(ref d)) if d == &id));
+        prop_assert!(matches!(dup, Err(ParcelError::DuplicateId(ref d)) if d == &id), "expected Err(ParcelError::DuplicateId)");
 
         if missing_parent != id {
             let orphan = ParcelRecord {
@@ -65,7 +65,7 @@ proptest! {
                 res,
                 Err(ParcelError::UnknownParent { ref parcel, ref parent })
                     if parcel == &id && parent == &missing_parent
-            ));
+            ), "expected Err(ParcelError::UnknownParent)");
         }
     }
 
@@ -96,13 +96,13 @@ proptest! {
             world_banned.insert(actor_key.clone());
         }
         let world = WorldLayer {
-            scopes: WorldScopes::ENTER,
+            scopes: WorldScopes::JOIN,
             script_caps: BTreeSet::from(["kv.read".to_owned()]),
             banned: world_banned,
         };
         let actor = ActorGrant {
             key: actor_key,
-            scopes: WorldScopes::ENTER,
+            scopes: WorldScopes::JOIN,
             expiries_ms: vec![exp1, exp2],
         };
 
@@ -111,11 +111,11 @@ proptest! {
         prop_assert_eq!(eff.expires_at_ms, Some(earliest));
         if banned_in_world {
             prop_assert!(eff.banned_by.is_some());
-            prop_assert!(!eff.allows(WorldScopes::ENTER, 0));
+            prop_assert!(!eff.allows(WorldScopes::JOIN, 0));
         } else {
             prop_assert!(eff.banned_by.is_none());
-            prop_assert!(eff.allows(WorldScopes::ENTER, earliest.saturating_sub(1)));
-            prop_assert!(!eff.allows(WorldScopes::ENTER, earliest));
+            prop_assert!(eff.allows(WorldScopes::JOIN, earliest.saturating_sub(1)));
+            prop_assert!(!eff.allows(WorldScopes::JOIN, earliest));
         }
     }
 

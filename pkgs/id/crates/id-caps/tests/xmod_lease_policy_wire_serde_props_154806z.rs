@@ -132,7 +132,8 @@ proptest! {
 
         let expected = LeasePolicyError::LocalOwnershipCannotExpire { scope };
         prop_assert_eq!(expected.code(), "local_ownership_cannot_expire");
-        prop_assert!(!format!("{expected}").is_empty());
+        let expected_display = format!("{expected}");
+        prop_assert!(!expected_display.is_empty());
 
         prop_assert_eq!(scope.require_lease_domain(), Err(expected.clone()));
         prop_assert_eq!(table.policy_for_scope(scope), Err(expected.clone()));
@@ -206,7 +207,7 @@ proptest! {
                 violation: PolicyViolation::MaxTtlExceedsCeiling { .. },
                 ..
             })
-        ));
+        ), "expected Err(LeasePolicyError::InvalidPolicy)");
         prop_assert_eq!(&table, &snapshot);
 
         // ZeroRenewalMargin
@@ -230,7 +231,7 @@ proptest! {
                 violation: PolicyViolation::DelegationDepthExceedsCeiling { .. },
                 ..
             })
-        ));
+        ), "expected Err(LeasePolicyError::InvalidPolicy)");
         prop_assert_eq!(&table, &snapshot);
 
         // ZeroBatchSize and BatchSizeExceedsCeiling
@@ -250,7 +251,7 @@ proptest! {
                 violation: PolicyViolation::BatchSizeExceedsCeiling { .. },
                 ..
             })
-        ));
+        ), "expected Err(LeasePolicyError::InvalidPolicy)");
         prop_assert_eq!(&table, &snapshot);
     }
 
@@ -412,7 +413,7 @@ proptest! {
         prop_assert!(matches!(
             table.verify_token_for_scope(scope, &token, &rev_ctx),
             Err(LeasePolicyError::LeaseRevoked { .. })
-        ));
+        ), "expected Err(LeasePolicyError::LeaseRevoked)");
 
         // Wrong grantor pin -> GrantorMismatch.
         let mut wrong_grantor = ok_ctx;
@@ -473,7 +474,7 @@ proptest! {
         prop_assert!(matches!(
             table.verify_token_for_scope(scope, &token, &exp_ctx),
             Err(LeasePolicyError::LeaseExpired { .. })
-        ));
+        ), "expected Err(LeasePolicyError::LeaseExpired)");
     }
 
     /// `CapExprToml` round-trips arbitrary `CapExpr` trees through JSON and
@@ -505,7 +506,7 @@ proptest! {
             op: Some("all_of".to_owned()),
             items: Some(Vec::new()),
         };
-        prop_assert!(matches!(both.to_cap_expr(), Err(CapExprParseError::MalformedNode(_))));
+        prop_assert!(matches!(both.to_cap_expr(), Err(CapExprParseError::MalformedNode(_))), "expected Err(CapExprParseError::MalformedNode)");
 
         // Malformed: neither cap nor op.
         let neither = CapExprToml {
@@ -514,7 +515,7 @@ proptest! {
             op: None,
             items: None,
         };
-        prop_assert!(matches!(neither.to_cap_expr(), Err(CapExprParseError::MalformedNode(_))));
+        prop_assert!(matches!(neither.to_cap_expr(), Err(CapExprParseError::MalformedNode(_))), "expected Err(CapExprParseError::MalformedNode)");
 
         // Malformed: atom with items.
         let atom_items = CapExprToml {
@@ -526,7 +527,7 @@ proptest! {
         prop_assert!(matches!(
             atom_items.to_cap_expr(),
             Err(CapExprParseError::MalformedNode(_))
-        ));
+        ), "expected Err(CapExprParseError::MalformedNode)");
 
         // Malformed: combinator with params or missing items.
         let op_params = CapExprToml {
@@ -538,7 +539,7 @@ proptest! {
         prop_assert!(matches!(
             op_params.to_cap_expr(),
             Err(CapExprParseError::MalformedNode(_))
-        ));
+        ), "expected Err(CapExprParseError::MalformedNode)");
         let op_no_items = CapExprToml {
             cap: None,
             params: None,
@@ -548,7 +549,7 @@ proptest! {
         prop_assert!(matches!(
             op_no_items.to_cap_expr(),
             Err(CapExprParseError::MalformedNode(_))
-        ));
+        ), "expected Err(CapExprParseError::MalformedNode)");
 
         // Unknown operator (no negation / non-monotonic ops allowed).
         let unknown_op = CapExprToml {
@@ -580,7 +581,7 @@ proptest! {
         prop_assert!(matches!(
             deep.to_cap_expr(),
             Err(CapExprParseError::DepthLimitExceeded { .. })
-        ));
+        ), "expected Err(CapExprParseError::DepthLimitExceeded)");
     }
 
     /// `CapRequirementsToml` round-trips valid documents, enforces
@@ -688,7 +689,7 @@ proptest! {
                 field: "platform_declaration.identity_hex",
                 ..
             })
-        ));
+        ), "expected Err(PreflightManifestError::InvalidField)");
 
         let bad_json = json.replacen('{', "{\"rogue_field\":true,", 1);
         prop_assert!(serde_json::from_str::<PlatformDeclarationWire>(&bad_json).is_err());
