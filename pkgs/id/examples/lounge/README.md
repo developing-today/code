@@ -48,7 +48,11 @@ grant `time.tick` (via `--world-cap time.tick` or `id world caps --grant time.ti
   [`../roc-world/ABI.md`](../roc-world/ABI.md) via
   [`../roc-world/platform.roc`](../roc-world/platform.roc).
 - Uses the capability protocol on participant `0` (`wants` `"v": 1` envelope
-  and `utf8-text-v1` `snapshot`/`restore` preserving `RocCap` pending requests).
+  at `main.roc:86-92` subscribing to `players` and `time.tick:5000` and issuing
+  `chat.say` / `time.now` via `pf.RocCap`, with `utf8-text-v1` `snapshot`/`restore`
+  preserving pending requests), specified in
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../roc-world/ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol).
 - Distinct from the Web Wasm contract in
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_*`, v1) and the
   native `x64musl` 3-callback stdio platform in

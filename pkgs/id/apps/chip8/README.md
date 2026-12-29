@@ -16,14 +16,16 @@ A debugger can advance the delay and sound timers independently of instructions 
 
 `[accessibility]` declares `input_modalities = ["keypad"]`, `timing_pressure = "blocking-wait"`, `colour_dependence = "none"`, and `text_alternatives = "full"`.
 
-`game/Game.roc` emits the empty `wants` envelope `"{}"` and includes 27 inline `expect` checks.
+`game/Game.roc` emits the empty `wants` envelope `"{}"` (`game/Game.roc:1689-1690`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) and includes 31 inline `expect` checks.
 
 ## Hosts and Checks
 
 Run these commands in the pinned ID build environment on a Fleet runner from `pkgs/id/apps/chip8/`:
 
 ```sh
+roc check game/main.roc
 roc test game/main.roc
+python3 ../../scripts/roc_app_census.py --check
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
@@ -34,6 +36,13 @@ python3 scripts/smoke_chip8_roms.py
 - `web/build.sh` builds, optimizes, strips, validates, and checks `wasm_size_budget` on `web/chip8-web.wasm` (`--target=wasm32 --wasm-memory=8454144`).
 - `stdio/build.sh` builds `stdio/chip8-stdio` (`--target=x64musl`); `stdio/main.roc` exposes line commands `help`/`?`, `records`/`regs`/`state`, `snapshot`, `restore <json>`, `quit`/`exit`, and VM input lines.
 - `python3 scripts/smoke_chip8_roms.py` exercises the three clean fixtures in `fixtures/` through `stdio/chip8-stdio`.
+
+### Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program`) targeting the Plaza Wasm32 ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)).
+- **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`Game.program`) targeting the Web Wasm ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)) at route `/chip8` (`web/chip8-web.wasm`).
+- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`{ init, update, view }` wrapping `Game.program`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants protocol**: `game/Game.roc:1689-1690` returns `"{}"`, matching `purity = "pure"` and `permissions = []` in `app.toml` ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
 
 ## Arcade cartridges
 

@@ -26,8 +26,11 @@ outcome and the link list.
 ./build.sh
 ```
 
-`main.roc` imports `pf.RocJson` and `pf.Screen` on `../roc-world/platform.roc`
-and ignores host events (participant 0). `build.sh` sources
+`main.roc` imports `pf.RocJson` and `pf.Screen` on `../roc-world/platform.roc`,
+ignores host events (participant 0), and emits `wants = |_model| "{}"`
+(`main.roc:140-141`; no subscriptions or runtime capability requests under
+[`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+and [`../roc-world/ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)). `build.sh` sources
 `../roc-toolchain.sh` (enforcing `../../nix/roc-version`), builds
 `../roc-world/build-host.sh`, compiles `main.roc` with
 `--target=wasm32 --wasm-memory=8454144`, shrinks with

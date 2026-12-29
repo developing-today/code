@@ -70,11 +70,19 @@ node pkgs/id/apps/lights-out/test-web.mjs
 
 All game rules live in `game/Game.roc`; the three entrypoints only expose it.
 
-## Manifest metadata (`app.toml`)
+## Manifest & Platforms
 
-- **App:** `lights-out` (`Lights Out`, `0.1.0`), `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
-- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/lights-out"`
+Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Game.roc):
+
+- **Identity & metadata:** `id = "lights-out"`, `name = "Lights Out"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
+- **Program entrypoint:** `[program]` `kind = "roc-world"`, `source = "program/"`
+- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/lights-out"`, `wasm_bundle = "web/lights-out-web.wasm"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lights-out-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` exports the 8-field `program` record — `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore` — with `wants = |_model| "{}"` and 24 `expect` tests, plus `test-web.mjs`)
-- **Living specifications & stdio:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `stdio/main.roc` binds `Game.stdio_program`
+- **Surface & I/O:** `default_surface = "text"`, `line_mode = true`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:432` sets `wants = |_model| "{}"`; 24 inline `expect` tests plus [`test-web.mjs`](test-web.mjs))
+
+## Host ABI & Platform Contracts
+
+- **`roc-world` & `roc-web-wasm`:** [`program/main.roc`](program/main.roc) and [`web/main.roc`](web/main.roc) bind the 8-field `Game.program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md), [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **`roc-stdio`:** [`stdio/main.roc`](stdio/main.roc) binds `Game.stdio_program` directly for line-mode terminal play.
+- **Host build scripts:** [`program/build.sh`](program/build.sh), [`web/build.sh`](web/build.sh), and [`stdio/build.sh`](stdio/build.sh) build `program/lights-out.wasm`, `web/lights-out-web.wasm`, and `stdio/lights-out-stdio`.

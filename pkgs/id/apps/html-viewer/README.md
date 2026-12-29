@@ -69,9 +69,21 @@ From the repository root inside `nix develop ./pkgs/id`:
 
 ```bash
 nix develop ./pkgs/id --command roc test pkgs/id/apps/html-viewer/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app html-viewer
 ```
 
 The build scripts emit `program/html-viewer.wasm`, `web/html-viewer-web.wasm`, and `stdio/html-viewer-stdio`.
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

@@ -27,18 +27,30 @@ From the repository root inside the `pkgs/id` Nix development shell:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cart-runner/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/cart-runner/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/cart-runner/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/cart-runner/stdio/build.sh
 nix develop ./pkgs/id --command node pkgs/id/apps/cart-runner/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app cart-runner
 ```
 
 ## Host ABI & Platform Contracts
 
-- **Specs:** [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), [`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) (and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Entrypoints:**
   - `program/main.roc` binds `Game.program` (`game/Game.roc:39-49`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc).
   - `web/main.roc` binds `Game.program` (`game/Game.roc:39-49`) against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc).
-  - `stdio/main.roc` wraps `Game.program` (`game/Game.roc:39-49`) with `Inspect.stdio_full(Game.program, "cart-runner")` from [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig).
+  - `stdio/main.roc:12` wraps `Game.program` (`game/Game.roc:39-49`) with `Inspect.stdio_full(Game.program, "cart-runner")` from [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig).
 - **Capability Wants:** `game/Game.roc:456-459` emits `{"v":1,"subscribe":["time.tick:<tick_ms>"],"requests":[]}` while `model.phase == "playing" and !model.paused`, and `"{}"` otherwise, matching `app.toml:22-23` (`purity = "impure"`, `permissions = ["time.tick"]`; 18 inline `expect` checks in `game/Game.roc`).
 - **Build Scripts:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` accept no arguments (exiting with status `2` on unexpected arguments) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
