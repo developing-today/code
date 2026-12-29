@@ -27,6 +27,7 @@ import {
   admit,
   admitTwoPlane,
   advanceManifest,
+  budgetHeadroom,
   checkContractVersion,
   checkPlacementGeneration,
   checkReadAtWatermark,
@@ -815,4 +816,24 @@ test("two planes: journal appends ride the reserve, and only their own plane's h
   const shed = admitTwoPlane({ op: "write", delta: 1, target: "do", planes: planes(10, 92) });
   assert.equal(shed.ok, false);
   if (!shed.ok && shed.refusal.kind === "limit") assert.equal(shed.refusal.backend, "d1");
+});
+
+test("ladderStep, admit, and budgetHeadroom fail closed on non-finite numbers", () => {
+  assert.equal(ladderStep(Number.NaN, 100), "refused");
+  assert.equal(ladderStep(10, Number.NaN), "refused");
+  assert.equal(ladderStep(Number.POSITIVE_INFINITY, 100), "refused");
+  assert.equal(ladderStep(-5, 100), "normal");
+  const nanDelta = admit({
+    op: "journal_append",
+    delta: Number.NaN,
+    used: 10,
+    ceiling: 100,
+    store: A,
+    backend: "do_sqlite",
+  });
+  assert.equal(nanDelta.ok, false);
+  if (!nanDelta.ok && nanDelta.refusal.kind === "limit") assert.equal(nanDelta.refusal.threshold, 1);
+  assert.deepEqual(budgetHeadroom(25, 100), { remainingBytes: 75, ratio: 0.25, journalReserveBytes: 10 });
+  assert.deepEqual(budgetHeadroom(10, null), { remainingBytes: null, ratio: null, journalReserveBytes: null });
+  assert.deepEqual(budgetHeadroom(Number.NaN, 100), { remainingBytes: 0, ratio: 1, journalReserveBytes: 0 });
 });

@@ -4,6 +4,8 @@
 //! `roc_view` provided by the Roc app and exports hidden runtime symbols
 //! `roc_alloc`, `roc_dealloc`, `roc_realloc`, `roc_dbg`, `roc_expect_failed`,
 //! and `roc_crashed` (writes `[crash] ...` to stderr and exits with code `2`).
+//! Distinct from the Wasm host contracts in `../../../roc-world/ABI.md`
+//! (`plaza_*`, v1) and `../../../roc-web-wasm/ABI.md` (`web_*`, v1).
 //!
 //! Protocol:
 //! - Strictly validates `ID_DISPLAY` (`auto` | `alternate` | `primary` | `text`,

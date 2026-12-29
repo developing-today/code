@@ -59,3 +59,10 @@ time series in TSDB memory. ID instrumentation should enforce hard cardinality r
 - **Cardinality Budget**: Keep total active series per ID node under a predictable
   ceiling (e.g., < 5,000 series) and review new label additions in PRs just like
   schema changes.
+  | Dimension | Classic Explicit-Bucket Histogram | Prometheus Native / OTel Exponential Histogram |
+  | --- | --- | --- |
+  | Bucket boundaries | Manually configured upfront (`[0.005, 0.01, ..., 10.0]`) | Automatically scaled logarithmic buckets (`base = 2**(2**(-scale))`) |
+  | Tail-latency accuracy | Blind outside configured range; coarse between wide boundaries | Preserves relative precision across orders of magnitude without manual tuning |
+  | Downscaling / merging | Incompatible if two services choose different bucket arrays | Perfect subsetting: higher-scale buckets fold cleanly into lower scales |
+  | Wire & storage cost | One time series per bucket (`le` label) | Single sparse native histogram sample (protobuf / OTLP) |
+  | Ecosystem compatibility | Universal (Prometheus text & OpenMetrics) | Supported in Prometheus native protobuf & OTLP; scale valid in `[-4, 8]` for Prometheus |

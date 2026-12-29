@@ -37,7 +37,7 @@
 #     a recent dir and the run's own date are never pruned.
 #   * journal window — with a cursor 3 days old, journalctl is
 #     called with --since at the cursor, not at 24h ago.
-#   * upload failure — a forced R2 copyto failure exits non-zero and
+#   * upload failure — a forced backup-Drive copyto failure exits non-zero and
 #     leaves the journal marker un-advanced.
 #   * prune listing failure (#1035) — stubbed rclone lsf exits
 #     non-zero: the run fails naming the remote listing step, the
@@ -119,9 +119,9 @@ shift || true
 case "$cmd" in
   copyto)
     case "$2" in
-      r2bak:*)
-        if [[ "${RCLONE_FAIL:-}" == "R2" ]]; then
-          echo "stub rclone: forced R2 failure" >&2
+      backupdrive:*)
+        if [[ "${RCLONE_FAIL:-}" == "OFFSITE" ]]; then
+          echo "stub rclone: forced backup Drive failure" >&2
           exit 42
         fi
         ;;
@@ -319,7 +319,7 @@ if [[ "$(find "$TMP_ROOT/happy/rclone-store" -type f | wc -l)" -eq 2 ]]; then
 else
   fail "happy: expected 2 offsite copies, found: $(find "$TMP_ROOT/happy/rclone-store" -type f)"
 fi
-if grep -q "OK openclaw $RUN_DATE backed up to local + R2 + Drive" "$TMP_ROOT/happy.log"; then
+if grep -q "OK openclaw $RUN_DATE backed up to local + backup Drive + Drive" "$TMP_ROOT/happy.log"; then
   ok "happy: success line printed"
 else
   fail "happy: no success line in log: $(cat "$TMP_ROOT/happy.log")"
@@ -347,7 +347,7 @@ ln -s ../libdir "$RUN_HOME/.openclaw/acpx/vendor/live-dir-link"
 ln -s ../../session.log "$RUN_HOME/.openclaw/acpx/vendor/live-file-link"
 run_backup dangling-link
 DL_ARCHIVE="$RUN_HOME/backups/openclaw/$RUN_DATE/openclaw-$RUN_DATE.tar.zst"
-if [[ $RC -eq 0 ]] && grep -q "OK openclaw $RUN_DATE backed up to local + R2 + Drive" "$TMP_ROOT/dangling-link.log"; then
+if [[ $RC -eq 0 ]] && grep -q "OK openclaw $RUN_DATE backed up to local + backup Drive + Drive" "$TMP_ROOT/dangling-link.log"; then
   ok "dangling-link: run with dangling links into tmp/ succeeded"
 else
   fail "dangling-link: expected exit 0 and the full OK line, got rc=$RC; log: $(cat "$TMP_ROOT/dangling-link.log")"
@@ -462,7 +462,7 @@ if [[ $RC -ne 0 ]]; then
 else
   fail "lsf-fail: expected non-zero exit, got 0; log: $(cat "$TMP_ROOT/lsf-fail.log")"
 fi
-if grep -q 'openclaw-backup: FAILED prune listing failed on R2' "$TMP_ROOT/lsf-fail.log"; then
+if grep -q 'openclaw-backup: FAILED prune listing failed on backup Drive' "$TMP_ROOT/lsf-fail.log"; then
   ok "lsf-fail: FAILED line names the remote and the listing step"
 else
   fail "lsf-fail: no FAILED prune-listing line: $(cat "$TMP_ROOT/lsf-fail.log")"
@@ -479,7 +479,7 @@ else
 fi
 copytos="$(grep -c '^copyto' "$TMP_ROOT/lsf-fail/rclone-calls.log" 2>/dev/null || true)"
 if [[ $copytos -eq 1 ]]; then
-  ok "lsf-fail: only the R2 copy (before its prune) was attempted; Drive never ran"
+  ok "lsf-fail: only the offsite copy (before its prune) was attempted; Drive never ran"
 else
   fail "lsf-fail: expected exactly 1 copyto attempt, got $copytos"
 fi
@@ -502,13 +502,13 @@ fi
 
 # --- upload failure leaves the cursor un-advanced -------------------------------
 setup_home upload-fail
-FAIL_MODE="R2"
+FAIL_MODE="OFFSITE"
 run_backup upload-fail
 FAIL_MODE=""
-if [[ $RC -ne 0 ]] && grep -q 'FAILED R2 upload failed' "$TMP_ROOT/upload-fail.log"; then
-  ok "upload-fail: R2 failure exited non-zero with the FAILED line"
+if [[ $RC -ne 0 ]] && grep -q 'FAILED backup Drive upload failed' "$TMP_ROOT/upload-fail.log"; then
+  ok "upload-fail: backup Drive failure exited non-zero with the FAILED line"
 else
-  fail "upload-fail: expected non-zero + FAILED R2 line, got rc=$RC: $(cat "$TMP_ROOT/upload-fail.log")"
+  fail "upload-fail: expected non-zero + FAILED backup Drive line, got rc=$RC: $(cat "$TMP_ROOT/upload-fail.log")"
 fi
 if [[ $MARKER_AFTER == "$PRESET" ]]; then
   ok "upload-fail: journal marker unchanged at $PRESET"

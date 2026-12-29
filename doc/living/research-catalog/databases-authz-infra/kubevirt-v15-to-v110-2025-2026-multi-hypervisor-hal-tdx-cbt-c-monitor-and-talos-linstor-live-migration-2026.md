@@ -16,14 +16,14 @@ Between `v1.5.0` (March 2025) and **`v1.10.0`** (November 18, 2026), KubeVirt ev
 
 ## Release Trajectory (`v1.5.0`–`v1.10.0`)
 
-| Version | Release Date | K8s Alignment | Key Capabilities |
-| :--- | :--- | :--- | :--- |
-| **`v1.5.0`** | `2025-03-13` | `1.32` | Baseline 2025 LTS-era VM orchestration |
-| **`v1.7.0`** | `2025-11-27` | `1.34` | Follow-on to Nov 2025 Security Audit & EVPN cross-cluster live migration blog work |
-| **`v1.8.0`** | `2026-03-24` | `1.35` | Multi-hypervisor HAL, Intel TDX confidential computing, PCIe NUMA awareness, live NAD updates, `passt` promotion, CBT incremental backups, `ContainerPath` volumes, Mayastor NVMe-oF replicated block live migration |
-| **`v1.10.0`** | `2026-11-18` | `1.37` (N-2) | C-rewritten `virt-launcher-monitor` (~2 MiB, `#19240`), Alpha ARM64 UEFI Secure Boot (`#17135`), CBT overlays keyed by volume+PVC (`#19688`), `ContainerPath` Beta (`#19382`), `MDevVGPULiveMigration` gate (`#19546`) |
+| Version       | Release Date | K8s Alignment | Key Capabilities                                                                                                                                                                                                       |
+| :------------ | :----------- | :------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`v1.5.0`**  | `2025-03-13` | `1.32`        | Baseline 2025 LTS-era VM orchestration                                                                                                                                                                                 |
+| **`v1.7.0`**  | `2025-11-27` | `1.34`        | Follow-on to Nov 2025 Security Audit & EVPN cross-cluster live migration blog work                                                                                                                                     |
+| **`v1.8.0`**  | `2026-03-24` | `1.35`        | Multi-hypervisor HAL, Intel TDX confidential computing, PCIe NUMA awareness, live NAD updates, `passt` promotion, CBT incremental backups, `ContainerPath` volumes, Mayastor NVMe-oF replicated block live migration   |
+| **`v1.10.0`** | `2026-11-18` | `1.37` (N-2)  | C-rewritten `virt-launcher-monitor` (~2 MiB, `#19240`), Alpha ARM64 UEFI Secure Boot (`#17135`), CBT overlays keyed by volume+PVC (`#19688`), `ContainerPath` Beta (`#19382`), `MDevVGPULiveMigration` gate (`#19546`) |
 
-*Sources: [KubeVirt User Guide Release Notes](https://kubevirt.io/user-guide/release_notes/), [KubeVirt Blogs by Date](https://kubevirt.io/blogs/date.html), [This Month in KubeVirt: March 2026 — Portworx](https://portworx.com/blog/this-month-in-kubevirt-march-2026/).*
+_Sources: [KubeVirt User Guide Release Notes](https://kubevirt.io/user-guide/release_notes/), [KubeVirt Blogs by Date](https://kubevirt.io/blogs/date.html), [This Month in KubeVirt: March 2026 — Portworx](https://portworx.com/blog/this-month-in-kubevirt-march-2026/)._
 
 ## Core 2026 Architectural Shifts
 
@@ -39,15 +39,15 @@ Between `v1.5.0` (March 2025) and **`v1.10.0`** (November 18, 2026), KubeVirt ev
 
 ## Comparison: KubeVirt on Talos vs. IncusOS vs. XCP-ng
 
-| Dimension | KubeVirt `v1.10` on Talos `v1.13+` | IncusOS (`Incus 7.8+`) | XCP-ng (`8.3+` / Xen) |
-| :--- | :--- | :--- | :--- |
-| **Control Plane** | Kubernetes CRDs (`VirtualMachine`, `DataVolume`), GitOps-native | Immutable Linux appliance + `incus` API / OVN | XenAPI (`xapi`) + Xen Orchestra |
-| **Container + VM Unification** | Native: VMs and Pods share K8s scheduling, RBAC, NetworkPolicy, CSI | Strong: OCI app containers + system containers + KVM VMs | VM-centric (containers live inside guest VMs) |
-| **Block Storage HA** | LINSTOR/DRBD (`2.11+` QoS + consistency groups) or Mayastor NVMe-oF | Native LINSTOR driver or ZFS/Ceph | XOSTOR (LINSTOR/DRBD), NFS, iSCSI |
-| **Live Migration Networking** | Requires Kube-OVN / Multus L2 or EVPN to preserve VM IP | Native OVN logical switches | Native Xen bridge/VLAN + SDN |
-| **Operational Complexity** | Higher (K8s + CNI + CDI + CSI upgrades every ~4 months) | Low-to-moderate (single immutable OS + Incus) | Low-to-moderate (dedicated hypervisor team model) |
+| Dimension                      | KubeVirt `v1.10` on Talos `v1.13+`                                  | IncusOS (`Incus 7.8+`)                                   | XCP-ng (`8.3+` / Xen)                             |
+| :----------------------------- | :------------------------------------------------------------------ | :------------------------------------------------------- | :------------------------------------------------ |
+| **Control Plane**              | Kubernetes CRDs (`VirtualMachine`, `DataVolume`), GitOps-native     | Immutable Linux appliance + `incus` API / OVN            | XenAPI (`xapi`) + Xen Orchestra                   |
+| **Container + VM Unification** | Native: VMs and Pods share K8s scheduling, RBAC, NetworkPolicy, CSI | Strong: OCI app containers + system containers + KVM VMs | VM-centric (containers live inside guest VMs)     |
+| **Block Storage HA**           | LINSTOR/DRBD (`2.11+` QoS + consistency groups) or Mayastor NVMe-oF | Native LINSTOR driver or ZFS/Ceph                        | XOSTOR (LINSTOR/DRBD), NFS, iSCSI                 |
+| **Live Migration Networking**  | Requires Kube-OVN / Multus L2 or EVPN to preserve VM IP             | Native OVN logical switches                              | Native Xen bridge/VLAN + SDN                      |
+| **Operational Complexity**     | Higher (K8s + CNI + CDI + CSI upgrades every ~4 months)             | Low-to-moderate (single immutable OS + Incus)            | Low-to-moderate (dedicated hypervisor team model) |
 
-*Cross-reference: See [IncusOS with LINSTOR vs. Talos Linux and XCP-ng](./incusos-with-linstor-vs-talos-linux-and-xcp-ng-for-threadripper-homelab-2026.md) and [OpenEBS Mayastor vs. LINSTOR/DRBD on Talos](./openebs-mayastor-spdk-nvme-of-on-talos-linux-cfs-throttling-vs-linstor-drbd-2026.md) for storage benchmarks and Threadripper homelab tradeoffs.*
+_Cross-reference: See [IncusOS with LINSTOR vs. Talos Linux and XCP-ng](./incusos-with-linstor-vs-talos-linux-and-xcp-ng-for-threadripper-homelab-2026.md) and [OpenEBS Mayastor vs. LINSTOR/DRBD on Talos](./openebs-mayastor-spdk-nvme-of-on-talos-linux-cfs-throttling-vs-linstor-drbd-2026.md) for storage benchmarks and Threadripper homelab tradeoffs._
 
 ## Practical Guidance for `fleet` / Homelab Clusters
 

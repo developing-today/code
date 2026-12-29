@@ -157,3 +157,39 @@ test('client and room preserve chosen seat across a late join, strip invalid sea
   await send(player,{...pose,seat:{...right,facing:'bad'}})
   assert.deepEqual(peer().seat,right)
 })
+
+import {portraitTraits,portraitSVG,portraitBackSVG} from '../community/portraits.mjs'
+test('Front/back sprite oracle • every species and hat has a valid eye-free back SVG and art() uses headBack when facing away',t=>{
+  for(const base of portraitTraits.base){
+    const traits={base,hat:'None',outfit:'Scarf',gear:'None',pose:'Smile',effect:'None',background:'Sunburst',palette:'Lagoon'}
+    const back=portraitBackSVG('id-test',traits,120)
+    const front=portraitSVG('id-test',traits,120)
+    assert.ok(back.startsWith('<svg ')&&back.endsWith('</svg>'),`valid SVG for ${base}`)
+    assert.notEqual(back,front,`back view must differ from front for ${base}`)
+    assert.ok(back.includes('<g class="id-portrait-effect"></g>'),`effect anchor required for faceImage extraction (${base})`)
+  }
+  for(const hat of portraitTraits.hat){
+    const traits={base:'Fox',hat,outfit:'Scarf',gear:'None',pose:'Smile',effect:'None',background:'Sunburst',palette:'Lagoon'}
+    const back=portraitBackSVG('id-hat',traits,40)
+    assert.ok(back.startsWith('<svg ')&&back.endsWith('</svg>'),`valid hat back SVG for ${hat}`)
+  }
+  const face={localName:'g',hasAttribute:()=>true}
+  stub(t,'DOMParser',class {parseFromString(src){return {documentElement:{
+    src,
+    querySelector(){return {previousElementSibling:face}},replaceChildren(){},setAttribute(){}
+  }}}})
+  stub(t,'XMLSerializer',class {serializeToString(el){return el.src||'<svg/>'}})
+  const imgs=[]
+  stub(t,'Image',class {complete=true;naturalWidth=96;constructor(){imgs.push(this)}})
+  const profiles={decodePortrait:()=>({base:'Fox',hat:'Wizard'}),portraitSVG:()=>'<svg>FRONT</svg>',portraitBackSVG:()=>'<svg>BACK</svg>'}
+  const p={id:'fox-back',color:'#104088',avatar:'p2:test',x:550,y:1612}
+  const {avatar}=art({player:p,profiles,stage:()=>({still:true}),online:()=>true})
+  const frontDraw=draw(avatar,{...p,facing:'s'})
+  const backSit=draw(avatar,{...p,emote:'sit',seat:{x:550,y:1612,facing:'n'}})
+  const backWalk=draw(avatar,{...p,facing:'n'})
+  assert.equal(frontDraw.images.length,1)
+  assert.equal(backSit.images.length,1)
+  assert.equal(backWalk.images.length,1)
+  assert.notEqual(backSit.images[0],frontDraw.images[0],'north-facing chair must draw back image, not front image')
+  assert.equal(backSit.images[0],backWalk.images[0],'north walk and north chair share the same back image')
+})

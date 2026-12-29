@@ -29,3 +29,8 @@ Stdlib-only Python. Tests:
 ```
 python3 -m unittest discover -s pkgs/reports-index/tests -v
 ```
+
+CI runs this suite nightly (alongside `pkgs/lane-overlap-check`) in
+`.github/workflows/reports-index-lane-overlap-tests.yml` (`53 7 * * *`, daily
+07:53 UTC, plus `workflow_dispatch`; #17773), tracked in
+`doc/fleet-schedule-registry.md` (Surface 4).

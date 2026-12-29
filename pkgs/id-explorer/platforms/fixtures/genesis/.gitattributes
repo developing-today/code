@@ -1,0 +1,4 @@
+# Sega Mega Drive / Genesis binary ROM fixtures use the .md extension.
+# Mark them binary so Git does not apply text/EOL normalization to raw bytes.
+*.md -text binary
+README.md -binary text

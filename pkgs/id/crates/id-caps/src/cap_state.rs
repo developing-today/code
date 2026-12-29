@@ -26,7 +26,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::Error as _};
 
 use crate::cap_expr::{EvalOutcome, ParamVal, ShortfallNode, ShortfallReason};
 
@@ -41,6 +41,7 @@ pub const CAP_STATE_PARTICIPANT: u64 = 0;
 
 /// Resolution of one optional clause as the program sees it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapStateOptional {
     /// Whether the clause was granted.
     pub granted: bool,
@@ -57,6 +58,7 @@ pub struct CapStateOptional {
 /// Fields are declared in alphabetical order so the serialized text is
 /// canonical without relying on map ordering features.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapStateEvent {
     /// Lowercase hex agreement digest of the evaluation.
     pub agreement_hash: String,
@@ -159,6 +161,28 @@ impl CapStateEvent {
         if event.version != CAP_STATE_VERSION {
             return Err(CapStateError::UnsupportedVersion(event.version));
         }
+        if event.agreement_hash.trim().is_empty() {
+            return Err(CapStateError::Json(serde_json::Error::custom(
+                "cap_state agreement_hash must be non-empty",
+            )));
+        }
+        if event.granted.keys().any(|cap| cap.trim().is_empty()) {
+            return Err(CapStateError::Json(serde_json::Error::custom(
+                "cap_state granted capability names must be non-empty",
+            )));
+        }
+        for (clause_id, opt) in &event.optional {
+            if clause_id.trim().is_empty() {
+                return Err(CapStateError::Json(serde_json::Error::custom(
+                    "cap_state optional clause ids must be non-empty",
+                )));
+            }
+            if opt.granted && (opt.reason.is_some() || opt.degrade_note.is_some()) {
+                return Err(CapStateError::Json(serde_json::Error::custom(
+                    "cap_state granted optional clause must not carry reason or degrade_note",
+                )));
+            }
+        }
         Ok(event)
     }
 
@@ -172,6 +196,38 @@ impl CapStateEvent {
     #[must_use]
     pub fn optional_granted(&self, id: &str) -> bool {
         self.optional.get(id).is_some_and(|opt| opt.granted)
+    }
+
+    /// Number of granted capabilities in this bootstrap state.
+    #[must_use]
+    pub fn granted_count(&self) -> usize {
+        self.granted.len()
+    }
+
+    /// Number of optional clauses recorded in this bootstrap state.
+    #[must_use]
+    pub fn optional_count(&self) -> usize {
+        self.optional.len()
+    }
+
+    /// Narrowed parameters for a granted capability, if granted.
+    #[must_use]
+    pub fn granted_params(&self, cap: &str) -> Option<&BTreeMap<String, ParamVal>> {
+        self.granted.get(cap)
+    }
+
+    /// Machine-readable shortfall reason for an ungranted optional clause.
+    #[must_use]
+    pub fn optional_reason(&self, id: &str) -> Option<ShortfallReason> {
+        self.optional.get(id).and_then(|opt| opt.reason)
+    }
+
+    /// Manifest degrade note for an ungranted optional clause, if present.
+    #[must_use]
+    pub fn optional_degrade_note(&self, id: &str) -> Option<&str> {
+        self.optional
+            .get(id)
+            .and_then(|opt| opt.degrade_note.as_deref())
     }
 }
 
@@ -393,5 +449,104 @@ expr = { cap = "fs.sandbox.write" }
             first_reason(&ShortfallNode::AllOfFailed { children: vec![] }),
             None
         );
+    }
+
+    #[test]
+    fn from_json_rejects_unknown_fields_in_event_and_optional() {
+        let extra_root = r#"{"agreement_hash":"fixture","extra":true,"granted":{},"kind":"cap_state","optional":{},"version":1}"#;
+        assert!(matches!(
+            CapStateEvent::from_json(extra_root),
+            Err(CapStateError::Json(_))
+        ));
+        let extra_opt = r#"{"agreement_hash":"fixture","granted":{},"kind":"cap_state","optional":{"cache":{"granted":true,"smuggled":1}},"version":1}"#;
+        assert!(matches!(
+            CapStateEvent::from_json(extra_opt),
+            Err(CapStateError::Json(_))
+        ));
+    }
+
+    #[test]
+    fn from_json_rejects_blank_identifiers_and_contradictory_granted_optional() {
+        let blank_hash =
+            r#"{"agreement_hash":"   ","granted":{},"kind":"cap_state","optional":{},"version":1}"#;
+        assert!(matches!(
+            CapStateEvent::from_json(blank_hash),
+            Err(CapStateError::Json(_))
+        ));
+        let blank_cap = r#"{"agreement_hash":"fixture","granted":{" ": {}},"kind":"cap_state","optional":{},"version":1}"#;
+        assert!(matches!(
+            CapStateEvent::from_json(blank_cap),
+            Err(CapStateError::Json(_))
+        ));
+        let blank_opt = r#"{"agreement_hash":"fixture","granted":{},"kind":"cap_state","optional":{"": {"granted":true}},"version":1}"#;
+        assert!(matches!(
+            CapStateEvent::from_json(blank_opt),
+            Err(CapStateError::Json(_))
+        ));
+        let contradictory_reason = r#"{"agreement_hash":"fixture","granted":{},"kind":"cap_state","optional":{"cache":{"granted":true,"reason":"not_offered_by_host"}},"version":1}"#;
+        assert!(matches!(
+            CapStateEvent::from_json(contradictory_reason),
+            Err(CapStateError::Json(_))
+        ));
+        let contradictory_note = r#"{"agreement_hash":"fixture","granted":{},"kind":"cap_state","optional":{"cache":{"granted":true,"degrade_note":"offline"}},"version":1}"#;
+        assert!(matches!(
+            CapStateEvent::from_json(contradictory_note),
+            Err(CapStateError::Json(_))
+        ));
+    }
+
+    #[test]
+    fn cap_state_query_helpers_inspect_grants_and_optional_degradation() {
+        let mut granted = BTreeMap::new();
+        let mut params = BTreeMap::new();
+        params.insert("max_keys".to_owned(), ParamVal::Int(16));
+        granted.insert("kv.set".to_owned(), params);
+
+        let mut optional = BTreeMap::new();
+        optional.insert(
+            "cache".to_owned(),
+            CapStateOptional {
+                granted: false,
+                reason: Some(ShortfallReason::NotOfferedByHost),
+                degrade_note: Some("runs without local cache".to_owned()),
+            },
+        );
+        optional.insert(
+            "audio".to_owned(),
+            CapStateOptional {
+                granted: true,
+                reason: None,
+                degrade_note: None,
+            },
+        );
+
+        let event = CapStateEvent {
+            agreement_hash: "abcd".to_owned(),
+            granted,
+            kind: CAP_STATE_KIND.to_owned(),
+            optional,
+            version: CAP_STATE_VERSION,
+        };
+
+        assert_eq!(event.granted_count(), 1);
+        assert_eq!(event.optional_count(), 2);
+        assert_eq!(
+            event
+                .granted_params("kv.set")
+                .and_then(|p| p.get("max_keys")),
+            Some(&ParamVal::Int(16))
+        );
+        assert!(event.granted_params("chat.say").is_none());
+        assert_eq!(
+            event.optional_reason("cache"),
+            Some(ShortfallReason::NotOfferedByHost)
+        );
+        assert_eq!(
+            event.optional_degrade_note("cache"),
+            Some("runs without local cache")
+        );
+        assert_eq!(event.optional_reason("audio"), None);
+        assert_eq!(event.optional_degrade_note("audio"), None);
+        assert_eq!(event.optional_reason("missing"), None);
     }
 }

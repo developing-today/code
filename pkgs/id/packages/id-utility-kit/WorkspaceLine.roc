@@ -17,6 +17,31 @@
 import Workspace
 
 WorkspaceLine := {}.{
+    ## Active-entry pinning for single-line tools with an automatic slot.
+    ## The caller normalizes the argument and chooses its own output wording.
+    pin_auto = |workspace, count, slot, active| {
+        if count == 2 and slot == "clear" {
+            Cleared(Workspace.clear_slots(workspace))
+        } else if count > 2 or (count == 2 and slot != "a" and slot != "b") {
+            BadArguments
+        } else {
+            match active {
+                Err(NoActive) => MissingActive
+                Ok(entry) => {
+                    auto_a = match workspace.slot_a {
+                        Empty => Bool.True
+                        Pinned(_) => Bool.False
+                    }
+                    if slot == "a" or (count == 1 and auto_a) {
+                        Placed(Workspace.pin_slot_a(workspace, entry), "A", entry)
+                    } else {
+                        Placed(Workspace.pin_slot_b(workspace, entry), "B", entry)
+                    }
+                }
+            }
+        }
+    }
+
     apply = |model, words, app_id, hooks| {
         cmd = word(words, 0)
         if cmd == "presets" {

@@ -1,5 +1,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+// ABI scope: Rust host-side integration test verifying `SignedWorldFacts`
+// Ed25519 signing, canonical round-trip, forward-epoch validation, and
+// `roc_world_platform_declaration` capability binding in `id-caps`.
+// Exercises host Rust types only and invokes no Wasm32 guest exports from
+// `../../../examples/roc-world/ABI.md` (`plaza_*`),
+// `../../../examples/roc-web-wasm/ABI.md` (`web_*`), or
+// `../../../examples/roc-stdio/platform.roc`.
+
 use ed25519_dalek::SigningKey;
 use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::roc_world_platform_declaration;

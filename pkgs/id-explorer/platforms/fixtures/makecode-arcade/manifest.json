@@ -1,0 +1,152 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "makecode-arcade/sprite-dash",
+    "systemId": "makecode-arcade",
+    "profileId": "pxt-arcade-subset-v1",
+    "title": "Sprite Dash",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "dcf65928715da3eaaba1762b31d24fcd8442dd39850526b7e466ea8f04366a14",
+    "sizeBytes": 3271,
+    "description": "Original clean-room offline arcade block bundle with pixel-art hero and coin sprites, controller movement, collision scoring, sprite.say bubble, muted tone metadata, and arena border rendering.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/makecode-arcade.json",
+    "quirks": {},
+    "keyMap": {
+      "ArrowLeft": "Move hero left",
+      "ArrowRight": "Move hero right",
+      "ArrowUp": "Move hero up",
+      "ArrowDown": "Move hero down"
+    },
+    "deepLink": "/try/system/makecode-arcade/cart/sprite-dash/?sha256=dcf65928715d"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "makecode-arcade/proto-pollution",
+    "systemId": "makecode-arcade",
+    "profileId": "pxt-arcade-subset-v1",
+    "title": "Prototype Pollution Negative Fixture",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "678ac2a7566f0cc6d92b543284bf5d3bf0418b5055b7d8b670bb0c7d7ecf1576",
+    "sizeBytes": 153,
+    "description": "Negative security fixture embedding a raw __proto__ key.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/makecode-arcade.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/makecode-arcade/cart/proto-pollution/?sha256=678ac2a7566f"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "makecode-arcade/network-url",
+    "systemId": "makecode-arcade",
+    "profileId": "pxt-arcade-subset-v1",
+    "title": "Embedded URL Negative Fixture",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "4ea1158e9a7878d2735a9581b77550d807874e5fea2f567dcddc2a12ea9ace52",
+    "sizeBytes": 218,
+    "description": "Negative security fixture embedding an https:// URL rejected by offline bundle validation.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/makecode-arcade.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/makecode-arcade/cart/network-url/?sha256=4ea1158e9a78"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "makecode-arcade/deep-nested",
+    "systemId": "makecode-arcade",
+    "profileId": "pxt-arcade-subset-v1",
+    "title": "Deep Nesting Negative Fixture",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "e6a71ebaf652e201f80406d88dda632c9f575c60575e7c095f2a19862e0416e2",
+    "sizeBytes": 86,
+    "description": "Negative parser fixture exceeding the 32-level JSON nesting depth guard.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/makecode-arcade.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/makecode-arcade/cart/deep-nested/?sha256=e6a71ebaf652"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "makecode-arcade/huge-sprite",
+    "systemId": "makecode-arcade",
+    "profileId": "pxt-arcade-subset-v1",
+    "title": "Oversized Sprite Negative Fixture",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "e7998a2b667a616b3a2c46608c090c4699a720b5ac835578109d9b4b4d661661",
+    "sizeBytes": 5903,
+    "description": "Negative bounds fixture declaring a 70x70 sprite exceeding the 64x64 limit.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/makecode-arcade.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/makecode-arcade/cart/huge-sprite/?sha256=e7998a2b667a"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "makecode-arcade/infinite-loop",
+    "systemId": "makecode-arcade",
+    "profileId": "pxt-arcade-subset-v1",
+    "title": "Infinite Loop Guard",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "dcd10427bb23f3073c9a6b8893d091f797bac39222cccfdc025b7308a2559c91",
+    "sizeBytes": 288,
+    "description": "Negative fuel-budget fixture running while(true) to verify deterministic fuel_exhausted cutoff.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/makecode-arcade.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/makecode-arcade/cart/infinite-loop/?sha256=dcd10427bb23"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "makecode-arcade/bad-schema",
+    "systemId": "makecode-arcade",
+    "profileId": "pxt-arcade-subset-v1",
+    "title": "Bad Schema Negative Fixture",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "ebc6c289f421ebc23b4ba2045a0e3a594792b5d13af6c9c16dd919805009ef60",
+    "sizeBytes": 112,
+    "description": "Negative validation fixture with an unsupported schema identifier.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/makecode-arcade.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/makecode-arcade/cart/bad-schema/?sha256=ebc6c289f421"
+  }
+]

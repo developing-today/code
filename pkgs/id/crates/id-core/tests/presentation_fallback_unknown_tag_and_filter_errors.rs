@@ -12,7 +12,7 @@ fn f(s: &str) -> FilterRef {
 
 #[test]
 fn candidate_claiming_unlisted_tag_fails_with_adds_unknown_tag() {
-    let source_tags: BTreeSet<String> = ["sys.color.red".to_owned()].into_iter().collect();
+    let source_tags: BTreeSet<String> = std::iter::once("sys.color.red".to_owned()).collect();
     let extra_tags: BTreeSet<String> = ["sys.color.red".to_owned(), "sys.extra".to_owned()]
         .into_iter()
         .collect();

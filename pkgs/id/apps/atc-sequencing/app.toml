@@ -2,7 +2,7 @@
 id = "atc-sequencing"
 name = "Tower Control"
 version = "0.1.0"
-description = "Sequence safe landings in a deterministic fuel-and-separation puzzle."
+description = "Sequence safe landings through three shifts, then climb the endless tower on a faster clock."
 primary_genre = "simulation"
 genres = ["simulation", "sandbox"]
 

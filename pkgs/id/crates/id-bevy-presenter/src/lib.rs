@@ -14,6 +14,8 @@
 //! - [`app`]: the bridge in a Bevy app, the local avatar's moves with
 //!   predicted presentation that reconciles or snaps back, the 2D sprite
 //!   surface and audio cues.
+//! - [`focus`]: a synthetic, public-only focus tour for the desktop
+//!   presenter simulator.
 //! - [`host`]: the demo arena the binary serves in `host` mode.
 //! - [`world_host`] and [`journal_store`]: the host posture (slice 5,
 //!   #13706), where the Bevy process also runs the world's gate and its

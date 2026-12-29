@@ -1,5 +1,8 @@
 // Browser reference for ../flock-lab/src/model.rs. Keep tick math integral.
 // Only initialization uses BigInt, to reproduce the native SplitMix64 sequence.
+// Parses `FLOCK1` steering rows emitted by `flock-roc`; invokes no Wasm32 ABI
+// exports (`../roc-web-wasm/ABI.md`, `../roc-world/ABI.md`) or stdio callbacks
+// (`../roc-stdio/platform.roc`) directly.
 function splitMix64(seed) {
   const wrap = n => BigInt.asUintN(64, n);
   return n => {

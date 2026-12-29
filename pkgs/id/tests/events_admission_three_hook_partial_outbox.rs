@@ -1,4 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Integration test for `EventsAdmission` three-hook partial outbox delivery
+//! and targeted retry of failed outbox hooks.
+//!
+//! ABI drift audit (2026-12-25): pure Rust admission-pipeline test with no
+//! FFI exports or Roc platform ABI surface (verified against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`).
 
 mod common;
 

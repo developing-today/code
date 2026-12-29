@@ -1,3 +1,6 @@
+// ABI boundary: pure JS node:test oracle suite for ./engine.mjs and ./saves.mjs;
+// invokes no Wasm guest exports from ../../roc-world/ABI.md (`plaza_*`, v1),
+// ../../roc-web-wasm/ABI.md (`web_*`, v1), or ../../roc-stdio/platform.roc.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { WIDTH, HEIGHT, MAX_BIRDS, createFlock, stepFlock } from "./engine.mjs";

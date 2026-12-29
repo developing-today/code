@@ -96,3 +96,21 @@ The windows table is unchanged. Tenant Worker scripts have no `TENANCY_DB` bindi
 - After a rebind commits, the front door forgets its cached row and posts to the binding's UserDO, in the jurisdiction its tenant row names, to drop the verified stamp. A new ID key takes effect on the next request.
 - Tenant lifecycle writes do not drop yet. `TenantOpsDO` may reach the user namespace only from its platform transfer, and a routing-boundary test enforces that. Lifecycle changes rely on the 10-second verify age, and writes always read fresh, so a suspended or export-only tenant's writes are refused at once.
 - Production turns the cache on at 30 seconds (`REGISTRY_CACHE_TTL_MS` in `wrangler.deploy.toml`). With no `HOSTED_DIRECTORY` and no tenant Worker namespace bound there, a cached GET or HEAD reaches its UserDO without a central read.
+
+## 2026-12-24T09:20:00Z Update: small writes use the cache (#30040)
+
+- A request with a body may now route on a cached row when its declared `content-length` is at most 1 MiB (`REGISTRY_REPLAY_BODY_MAX`). Only then does the front door read the body into memory, so the retry on `409 registry_stale` can send it again. A body of unknown length, or a larger one, reads the registry fresh and streams, as before.
+- The front door marks a request it routed on a cached row with `x-hosted-registry-cached`, stripped from clients. The UserDO trusts its verified stamp for such a write for at most 1 second (`REGISTRY_WRITE_VERIFY_MAX_AGE_MS`), not 10. Writes that the front door routed on a fresh read keep the 10-second rule, so nothing changes while the cache is off.
+- The window for writes after a suspension, an export-only switch or a delete is therefore about a second, where it was none. The stamp check runs before any route, so a write refused as stale has had no effect, and its retry on the fresh row is refused by the lifecycle check.
+- The central database is now read for writes about once a second for each busy tenant object, rather than once per write.
+
+## 2026-12-24T12-40-00Z Update: what is left
+
+With #30042, every data-plane request that production routes to the hosted worker's UserDO can use the cache: bodyless ones, and writes with a declared body of at most 1 MiB. The central registry is read on a cache miss, after a drop or a stale route, and about once a second for a busy object's writes. Slice 5, tenant Worker scripts, is tracked in #30203; production binds no tenant Worker namespace yet, so no live tenant takes that path.
+
+## 2026-12-24T23-40-00Z Update: slice 5, tenant Worker scripts
+
+- Each uploaded tenant script gets a cross-script `TENANT_OPS` binding to the hosted worker's `TenantOpsDO`. Its UserDO reads its stamp from `GET /v1/tenant/registry-stamp` there, which answers the stamp only when the row names the asking database, and 404s anything that came through the front door.
+- `RegistryStampCheck.checkStamp` takes a stamp reader, so the hosted UserDO (from `TENANCY_DB`) and a tenant script (from `TenantOpsDO`) share the same verify-age and drop rules.
+- The UserDO marks an answer it verified with `x-hosted-registry-verified`. The front door now forwards the stamp to tenant scripts as well, but caches a tenant script's row only once an answer carries that header. A script built before this, or one that could not reach `TenantOpsDO`, keeps the fresh read.
+- Tenant lifecycle writes still rely on the verify age to reach tenant scripts, as they do for the hosted UserDO.

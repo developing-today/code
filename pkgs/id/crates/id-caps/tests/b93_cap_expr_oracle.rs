@@ -61,7 +61,7 @@ fn validate_requirements_doc_rejects_bad_version_duplicate_optional_and_depth() 
 }
 
 #[test]
-fn evaluate_requirements_fails_closed_on_empty_choice_and_wildcard() {
+fn evaluate_requirements_fails_closed_on_empty_choice_and_wildcard() -> Result<(), String> {
     let offers = CapOfferSet::new();
     let denied = BTreeSet::new();
     let ctx = EvalContext {
@@ -81,7 +81,7 @@ fn evaluate_requirements_fails_closed_on_empty_choice_and_wildcard() {
         EvalOutcome::Unsatisfied {
             shortfall: ShortfallNode::Atom { reason, .. },
         } => assert_eq!(reason, ShortfallReason::EmptyChoice),
-        other => panic!("expected EmptyChoice, got {other:?}"),
+        other => return Err(format!("expected EmptyChoice, got {other:?}")),
     }
 
     let wildcard = CapRequirementsDoc {
@@ -93,8 +93,14 @@ fn evaluate_requirements_fails_closed_on_empty_choice_and_wildcard() {
         EvalOutcome::Unsatisfied {
             shortfall: ShortfallNode::Atom { reason, .. },
         } => assert_eq!(reason, ShortfallReason::UnknownCapability),
-        other => panic!("expected UnknownCapability for wildcard, got {other:?}"),
+        other => {
+            return Err(format!(
+                "expected UnknownCapability for wildcard, got {other:?}"
+            ));
+        }
     }
+
+    Ok(())
 }
 
 #[test]

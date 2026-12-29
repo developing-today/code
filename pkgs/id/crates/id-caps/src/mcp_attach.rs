@@ -269,11 +269,18 @@ impl McpAttachRegistry {
             }
             match resolver.resolve(target) {
                 McpResolution::Mcp { endpoint } => {
+                    let endpoint = endpoint.trim();
+                    if endpoint.is_empty() {
+                        report
+                            .unresolved
+                            .push((target.to_owned(), "empty MCP endpoint".to_owned()));
+                        continue;
+                    }
                     self.staged.insert(
                         target.to_owned(),
                         Staged::Attach(McpAttachment {
                             target: target.to_owned(),
-                            endpoint,
+                            endpoint: endpoint.to_owned(),
                             origin,
                         }),
                     );
@@ -329,7 +336,7 @@ impl McpAttachRegistry {
                 }
             }
         }
-        self.tick += 1;
+        self.tick = self.tick.saturating_add(1);
         McpTickSnapshot {
             tick: self.tick,
             list_changed: self.applied != before,
@@ -466,5 +473,54 @@ mod tests {
             reg.detach("mcp:none").unwrap_err(),
             McpDetachRefusal::NotAttached
         );
+    }
+
+    #[test]
+    fn empty_or_whitespace_endpoint_is_rejected_and_not_staged() {
+        struct BlankEndpoint;
+        impl McpPublicationResolver for BlankEndpoint {
+            fn resolve(&self, _target: &str) -> McpResolution {
+                McpResolution::Mcp {
+                    endpoint: "   ".to_owned(),
+                }
+            }
+        }
+
+        let mut reg = McpAttachRegistry::new(RemovabilityPolicy::default());
+        let report = reg.attach(["mcp:blank"], AttachOrigin::AdminRuntime, &BlankEndpoint);
+        assert!(report.staged.is_empty());
+        assert_eq!(
+            report.unresolved,
+            vec![("mcp:blank".to_owned(), "empty MCP endpoint".to_owned())]
+        );
+        assert!(!reg.has_staged());
+        let snap = reg.begin_tick();
+        assert!(!snap.list_changed);
+        assert!(snap.get("mcp:blank").is_none());
+    }
+
+    #[test]
+    fn runtime_attach_cannot_overwrite_non_removable_config_entry() {
+        let mut reg = McpAttachRegistry::new(RemovabilityPolicy::default());
+        reg.attach(["mcp:cfg"], AttachOrigin::Config, &Fake);
+        reg.begin_tick();
+
+        let report = reg.attach(["mcp:cfg"], AttachOrigin::AdminRuntime, &Fake);
+        assert_eq!(report.already_attached, vec!["mcp:cfg"]);
+        assert!(report.staged.is_empty());
+        assert_eq!(
+            reg.detach("mcp:cfg").unwrap_err(),
+            McpDetachRefusal::NotRemovable {
+                origin: AttachOrigin::Config
+            }
+        );
+    }
+
+    #[test]
+    fn begin_tick_saturates_at_u64_max() {
+        let mut reg = McpAttachRegistry::new(RemovabilityPolicy::default());
+        reg.tick = u64::MAX;
+        let snap = reg.begin_tick();
+        assert_eq!(snap.tick, u64::MAX);
     }
 }

@@ -1,0 +1,15 @@
+{
+  "description": "PM unified-search backend Worker (#30595): fans one query out to Atlas (ask-the-ledger), the Drive patch exchange (drive-door), and GitHub, returning results grouped by source. Holds every source credential as a Worker secret so the PM APK holds none.",
+  "devDependencies": {
+    "cf": "1.3.0",
+    "wrangler": "4.177.0"
+  },
+  "name": "pm-search-door",
+  "private": true,
+  "scripts": {
+    "deploy": "echo 'release through the cf-worker versions release workflow instead of wrangler deploy' >&2; exit 1",
+    "dev": "wrangler dev"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

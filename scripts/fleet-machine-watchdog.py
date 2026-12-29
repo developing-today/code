@@ -260,8 +260,11 @@ def queue_last_done(fleet_path):
     except (OSError, subprocess.TimeoutExpired, UnicodeError):
         return None, "fleet queue credential lookup unavailable"
     token = result.stdout.strip()
-    if result.returncode or not token or not token.isascii() or any(
-        not 33 <= ord(char) <= 126 for char in token
+    if (
+        result.returncode
+        or not token
+        or not token.isascii()
+        or any(not 33 <= ord(char) <= 126 for char in token)
     ):
         return None, "fleet queue credential unavailable"
 
@@ -272,9 +275,9 @@ def queue_last_done(fleet_path):
     )
     request = urllib.request.Request(
         "https://d1-gateway.developing-today.workers.dev/db/fleet-queue/v2/pipeline",
-        data=json.dumps({
-            "requests": [{"type": "execute", "stmt": {"sql": sql}}, {"type": "close"}]
-        }).encode(),
+        data=json.dumps(
+            {"requests": [{"type": "execute", "stmt": {"sql": sql}}, {"type": "close"}]}
+        ).encode(),
         headers={
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
@@ -495,7 +498,9 @@ def main(argv=None):
     if now is None:
         parser.error(f"--now {args.now!r} is not ISO-8601 UTC (YYYY-MM-DDTHH:MM:SSZ)")
 
-    fleet_path = args.fleet or shutil.which("fleet") or os.path.expanduser("~/tools/fleet")
+    fleet_path = (
+        args.fleet or shutil.which("fleet") or os.path.expanduser("~/tools/fleet")
+    )
     fleet_cmd = [fleet_path] if args.transport == "fleet-shell" else []
 
     try:

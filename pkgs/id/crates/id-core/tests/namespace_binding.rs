@@ -191,6 +191,27 @@ fn envelope_binds_namespace_graph_predecessor_and_payload_profile() {
 }
 
 #[test]
+fn envelope_rejects_spurious_subject_field() {
+    let key = SigningKey::from_bytes(&[0x73; 32]);
+    let opened = pinned_binding(200, None)
+        .sign("upstream-publisher", &key)
+        .unwrap();
+    let dispatch = ProfileDispatch::default();
+
+    let mut with_subject_body = opened.envelope().body.clone();
+    with_subject_body.subject = Some(*opened.envelope().body.payload_id.content_id());
+    let with_subject =
+        Envelope::sign(with_subject_body, opened.envelope().payload.clone(), &key).unwrap();
+    assert!(matches!(
+        open(with_subject, &dispatch),
+        Err(NamespaceBindingError::Invalid {
+            field: "subject",
+            ..
+        })
+    ));
+}
+
+#[test]
 fn follow_current_binding_is_unpinned_and_payload_schema_is_versioned() {
     let binding = NamespaceBinding::new(
         LogicalGraphId::new([0x11; 32]),

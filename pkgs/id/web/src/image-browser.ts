@@ -7,6 +7,7 @@
 
 import type { Schema } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
+import { altTextFromFileName } from "./image-node-view";
 import { fetchWorldGet } from "./world-http";
 
 // ============================================================================
@@ -298,7 +299,7 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
         card.setAttribute("aria-pressed", "true");
         if (selectedImage !== img) {
           selectedImage = img;
-          alt.value = img.name.trim();
+          alt.value = altTextFromFileName(img.name);
           decorative.checked = false;
         }
         updateInsertState();

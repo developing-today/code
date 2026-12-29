@@ -333,3 +333,29 @@ expect {
         }
     }))
 }
+
+## Frame length, edit count and edit offset each cross a wire-size boundary.
+expect {
+    List.all([127.U64, 128, 129], |size| {
+        before = List.repeat(0.U8, size)
+        all_changed = List.repeat(1.U8, size)
+        last_changed = List.append(List.take_first(before, size - 1), 1)
+        match (
+            FrameDelta.measure_between(before, all_changed, size),
+            FrameDelta.encode_between(before, all_changed, size),
+            FrameDelta.measure_between(before, last_changed, size),
+            FrameDelta.encode_between(before, last_changed, size),
+        ) {
+            (Ok(dense), Ok(dense_wire), Ok(sparse), Ok(sparse_wire)) =>
+                match (dense.smaller, sparse.smaller) {
+                    (FrameDelta.Storage.Raw, FrameDelta.Storage.Sparse) =>
+                        dense.changed == size and sparse.changed == 1
+                        and dense.raw_bytes == size and sparse.raw_bytes == size
+                        and dense.sparse_bytes == List.len(dense_wire)
+                        and sparse.sparse_bytes == List.len(sparse_wire)
+                    _ => Bool.False
+                }
+            _ => Bool.False
+        }
+    })
+}

@@ -1052,7 +1052,18 @@ export function resolveTaggedCell(
   startAt: FallbackRung,
   sourceFilters: string[],
 ): ResolvedTaggedCellData | null {
-  if (!isValidTaggedCell(cell) || !plan || plan.glyph?.kind !== "glyph") return null;
+  if (!isValidTaggedCell(cell)) return null;
+  return resolveValidatedTaggedCell(cell, index, plan, startAt, sourceFilters);
+}
+
+function resolveValidatedTaggedCell(
+  cell: TaggedScreenCell,
+  index: number,
+  plan: FallbackPlanData,
+  startAt: FallbackRung,
+  sourceFilters: string[],
+): ResolvedTaggedCellData | null {
+  if (!plan || plan.glyph?.kind !== "glyph") return null;
   if (plan.glyph.glyph.trim() === "" || plan.glyph.glyph === "?") return null;
   const sourceTags = new Set(cell.tags);
   const candidates: Array<[FallbackRung, FallbackCandidateData | null | undefined]> = [
@@ -1099,7 +1110,9 @@ export function taggedRenderData(
   for (let index = 0; index < surface.cells.length; index++) {
     const plan = plans.get(index);
     if (!plan) continue;
-    const resolved = resolveTaggedCell(surface.cells[index], index, plan, startAt, sourceFilters);
+    // The whole surface was validated above, so skip resolveTaggedCell's
+    // per-cell validation pass for these already-validated cells.
+    const resolved = resolveValidatedTaggedCell(surface.cells[index], index, plan, startAt, sourceFilters);
     if (!resolved) return null;
     out.push(resolved);
   }

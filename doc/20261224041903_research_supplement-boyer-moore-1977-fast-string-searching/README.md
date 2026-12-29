@@ -7,8 +7,8 @@
 ## Citation
 
 - **Authors**: Robert S. Boyer and J. Strother Moore
-- **Title**: *A Fast String Searching Algorithm*
-- **Venue**: *Communications of the ACM* (CACM), Vol. 20, No. 10, October 1977, pp. 762-772
+- **Title**: _A Fast String Searching Algorithm_
+- **Venue**: _Communications of the ACM_ (CACM), Vol. 20, No. 10, October 1977, pp. 762-772
 
 ## Core Algorithmic Insight
 

@@ -37,3 +37,8 @@ This supplement synthesizes zero-copy scatter-gather I/O buffer wrappers and vec
 
 - [`std::io::IoSlice` -- Rust Documentation](https://doc.rust-lang.org/std/io/struct.IoSlice.html)
 - [`std::io::IoSliceMut` -- Rust Documentation](https://doc.rust-lang.org/beta/std/io/struct.IoSliceMut.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Silent data truncation on framing writes | Assuming a single `write_vectored` call flushes all `IoSlice` segments atomically | Loop until all slices are drained, tracking total bytes written and advancing slice cursors across short writes and `ErrorKind::Interrupted` |
+  | Panic in custom advancement loops | Calling `IoSlice::advance(n)` with `n > slice.len()` across slice boundaries | Consume full slices first (`n -= s.len()`) before calling `advance` on the remaining head slice |
+  | Unnecessary intermediate `Vec<u8>` copies | Concatenating protocol frames (length prefix + header + payload) before writing to sockets/files | Assemble `&[IoSlice::new(hdr), IoSlice::new(body)]` and dispatch via `write_vectored` when the underlying writer supports vectored I/O |

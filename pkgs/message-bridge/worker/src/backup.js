@@ -17,12 +17,19 @@
 //     so an import never reports success over a mixed or half
 //     emptied store (schema drift is a stop, not a partial copy).
 //   - runBackup(env, store): the scheduled and manual path — dump the
-//     store and land it in the BRIDGE_BACKUP R2 bucket as
-//     exports/<stamp>.json, with exports/latest.json beside it and
-//     the summary in the object metadata.
+//     store and land it in the dedicated backup Drive (the 0x111dev
+//     grant, held as the GOOGLE_* Worker secrets) under
+//     "R2 Migration (2026-12-21)" / "message-bridge-backup" /
+//     "exports", as <stamp>.json with latest.json beside it. The
+//     backup originally landed in the BRIDGE_BACKUP R2 bucket
+//     (message-bridge-backup); the Drive leg dual-wrote alongside it
+//     during R2 → Drive migration phase 2, a scheduled Drive cycle
+//     was verified on 2026-12-24, and the R2 leg was removed the
+//     same day — Drive is the only backup target now, and a run
+//     without the grant configured fails closed.
 //
 // The restore drill (recorded on #14951): deploy this same Worker as
-// a scratch namespace bound to the same bucket, POST
+// a scratch namespace carrying the same GOOGLE_* secrets, POST
 // /api/<token>/backup-import there, and read the state back through
 // its own API — the production namespace is never written to.
 
@@ -193,43 +200,167 @@ export function importBridgeState(sql, payload) {
   return counts;
 }
 
-/** One backup run: dump the store, land it in R2 under its stamp and
- *  as the latest export. Fails closed when the bucket is unbound. */
+/** One backup run: dump the store, land it in the backup Drive
+ *  under its stamp and as the latest export. Fails closed when the
+ *  Drive grant is not configured, and a Drive failure fails the
+ *  run — Drive is the only backup target since the R2 leg was
+ *  removed (2026-12-24), so there is no second copy to hide behind. */
 export async function runBackup(env, store) {
-  if (!env?.BRIDGE_BACKUP) throw new Error("backup: BRIDGE_BACKUP R2 binding is not configured");
+  if (!driveConfigured(env)) throw new Error("backup: Drive backup grant is not configured (GOOGLE_* secrets missing)");
   const payload = await store.backupExport();
   const summary = summarizeBackup(payload);
   const body = JSON.stringify(payload);
   const key = exportKeyOf(payload.exported_at);
-  const metadata = {
-    exported_at: payload.exported_at,
-    rows: String(summary.rows),
-    tables: String(summary.table_count),
-  };
-  await env.BRIDGE_BACKUP.put(key, body, { customMetadata: metadata });
-  await env.BRIDGE_BACKUP.put(LATEST_KEY, body, { customMetadata: metadata });
-  return { key, bytes: body.length, exported_at: payload.exported_at, ...summary };
+  const drive = await runDriveBackup(env, key, body);
+  return { key, bytes: body.length, exported_at: payload.exported_at, ...summary, drive };
 }
 
-/** The latest export's summary from its R2 object metadata, or null. */
+// ---------------------------------------------------------------------
+// Drive target: the two export objects, written to the dedicated
+// backup Drive (the 0x111dev grant, held as the GOOGLE_* Worker
+// secrets) under the migration tree the phase-1 copy produced —
+// folder "R2 Migration (2026-12-21)" / "message-bridge-backup" /
+// "exports", files named exactly like the old R2 keys' basenames.
+// Same pattern as the r2-drive-mover Worker: refresh-token exchange
+// per run, plain Drive API calls, no state. This was the Drive leg
+// of the phase-2 dual-write until the R2 leg was removed on
+// 2026-12-24; it is the whole backup now.
+
+export const DRIVE_BACKUP_FOLDER = ["R2 Migration (2026-12-21)", "message-bridge-backup", "exports"];
+const DRIVE_API = "https://www.googleapis.com/drive/v3";
+const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3";
+
+export function driveConfigured(env) {
+  return Boolean(env?.GOOGLE_CLIENT_ID && env?.GOOGLE_CLIENT_SECRET && env?.GOOGLE_REFRESH_TOKEN);
+}
+
+async function driveAccessToken(env) {
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: env.GOOGLE_CLIENT_ID,
+      client_secret: env.GOOGLE_CLIENT_SECRET,
+      refresh_token: env.GOOGLE_REFRESH_TOKEN,
+      grant_type: "refresh_token",
+    }),
+  });
+  if (!res.ok) throw new Error(`backup: Drive token exchange failed (${res.status})`);
+  const data = await res.json();
+  if (!data.access_token) throw new Error("backup: Drive token exchange returned no access token");
+  return data.access_token;
+}
+
+async function driveJson(token, url, init = {}) {
+  const res = await fetch(url, {
+    ...init,
+    headers: { authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
+  });
+  if (!res.ok) throw new Error(`backup: Drive API ${init.method ?? "GET"} ${url.split("?")[0]} failed (${res.status})`);
+  return res.status === 204 ? null : res.json();
+}
+
+const driveList = (token, q) =>
+  driveJson(token, `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id,name)&supportsAllDrives=true`);
+
+const driveNameEq = (name) => `name = '${name.replace(/'/g, "\\'")}'`;
+
+async function driveFolderId(token, name, parentId) {
+  const found = await driveList(
+    token,
+    `${driveNameEq(name)} and '${parentId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+  );
+  if (found.files?.length) return found.files[0].id;
+  const created = await driveJson(token, `${DRIVE_API}/files?fields=id&supportsAllDrives=true`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder", parents: [parentId] }),
+  });
+  return created.id;
+}
+
+async function driveExportsFolderId(token) {
+  let parent = "root";
+  for (const part of DRIVE_BACKUP_FOLDER) parent = await driveFolderId(token, part, parent);
+  return parent;
+}
+
+/** Create the file, or replace its content when a namesake exists. */
+async function drivePutFile(token, folderId, name, body) {
+  const found = await driveList(token, `${driveNameEq(name)} and '${folderId}' in parents and trashed = false`);
+  const existing = found.files?.[0];
+  if (existing) {
+    const res = await fetch(`${DRIVE_UPLOAD_API}/files/${existing.id}?uploadType=media`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body,
+    });
+    if (!res.ok) throw new Error(`backup: Drive media update for ${name} failed (${res.status})`);
+    return existing.id;
+  }
+  const boundary = "message-bridge-backup";
+  const multipart =
+    `--${boundary}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n` +
+    `${JSON.stringify({ name, parents: [folderId] })}\r\n` +
+    `--${boundary}\r\ncontent-type: application/json\r\n\r\n${body}\r\n--${boundary}--`;
+  const created = await driveJson(token, `${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id&supportsAllDrives=true`, {
+    method: "POST",
+    headers: { "content-type": `multipart/related; boundary=${boundary}` },
+    body: multipart,
+  });
+  return created.id;
+}
+
+/** The Drive half of one backup run: the stamped export and
+ *  latest.json, mirroring the R2 objects of the same run. */
+export async function runDriveBackup(env, key, body) {
+  const token = await driveAccessToken(env);
+  const folderId = await driveExportsFolderId(token);
+  const fileName = key.split("/").pop();
+  const stamped = await drivePutFile(token, folderId, fileName, body);
+  const latest = await drivePutFile(token, folderId, "latest.json", body);
+  return { folder: DRIVE_BACKUP_FOLDER.join("/"), files: { [fileName]: stamped, "latest.json": latest } };
+}
+
+/** Download one export file's body from the Drive exports folder
+ *  by basename, or null when no such file exists. */
+async function driveReadFile(env, name) {
+  const token = await driveAccessToken(env);
+  const folderId = await driveExportsFolderId(token);
+  const found = await driveList(token, `${driveNameEq(name)} and '${folderId}' in parents and trashed = false`);
+  const file = found.files?.[0];
+  if (!file) return null;
+  const res = await fetch(`${DRIVE_API}/files/${file.id}?alt=media`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(`backup: Drive download of ${name} failed (${res.status})`);
+  return res.text();
+}
+
+/** The latest export's summary, read back from the Drive
+ *  latest.json payload itself, or null when none exists (or the
+ *  Drive grant is not configured). */
 export async function latestBackup(env) {
-  if (!env?.BRIDGE_BACKUP) return null;
-  const head = await env.BRIDGE_BACKUP.head(LATEST_KEY);
-  if (!head) return null;
-  const md = head.customMetadata ?? {};
+  if (!driveConfigured(env)) return null;
+  const body = await driveReadFile(env, "latest.json");
+  if (body === null) return null;
+  const payload = JSON.parse(body);
+  const summary = summarizeBackup(payload);
   return {
     key: LATEST_KEY,
-    exported_at: md.exported_at ?? null,
-    rows: md.rows !== undefined ? Number(md.rows) : null,
-    tables: md.tables !== undefined ? Number(md.tables) : null,
-    bytes: head.size ?? null,
+    exported_at: payload.exported_at ?? null,
+    rows: summary.rows,
+    tables: summary.table_count,
+    bytes: body.length,
   };
 }
 
-/** Read one export object (default: the latest) back into a payload. */
+/** Read one export (default: the latest) from the backup Drive
+ *  back into a payload. Keys keep their R2-era shape
+ *  (exports/<stamp>.json); only the basename names the Drive file. */
 export async function readBackup(env, key = LATEST_KEY) {
-  if (!env?.BRIDGE_BACKUP) throw new Error("backup: BRIDGE_BACKUP R2 binding is not configured");
-  const obj = await env.BRIDGE_BACKUP.get(key);
-  if (!obj) throw new Error(`backup: no export object at ${key}`);
-  return JSON.parse(await obj.text());
+  if (!driveConfigured(env)) throw new Error("backup: Drive backup grant is not configured (GOOGLE_* secrets missing)");
+  const body = await driveReadFile(env, key.split("/").pop());
+  if (body === null) throw new Error(`backup: no export at ${key} in the backup Drive`);
+  return JSON.parse(body);
 }

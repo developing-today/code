@@ -784,6 +784,16 @@ id hosted custody --url https://id.example --binding <HEX>
 
 Prints `custody binding=<HEX> saved=<N> pending=<N> accepted=<N> retained-until=<N> refused=<N>` followed by one `item id=<ID> state=<STATE> peer=<PEER|->` line per tracked record, or pretty-printed JSON with `--json`.
 
+### `hosted export`
+
+Exports everything the hosted store holds (#29830): every signed object and every blob the objects cite, read a page at a time so a store of any size can leave. It writes `objects.json` (the objects in the `ExportObject` wire shape, sorted by hash) and one file per cited blob under `blobs/`, named by its SHA-256, into `--out`. If the store changes between pages, the export starts again, up to three times. Every object and blob is checked against its hash.
+
+```
+id hosted export --url https://id.example --binding <HEX> --out <DIR>
+```
+
+Prints `export objects=<N> blobs=<N> watermark=<N> pages=<N> out=<DIR>`, or one JSON object with `--json`. Fails, exit `1`, if `--out` already holds an `objects.json`, or if the store keeps changing.
+
 Failures: a wrong key or binding fails with the instance's error; an invalid `--direction` fails with `invalid --direction `<value>`; expected push|pull|both`, exit `1`; any refused event in `push`, `pull`, or `sync` fails the command, exit `1`, after the summary prints, so a script never mistakes a partial transfer for a complete one.
 
 ## `id`
@@ -1330,15 +1340,15 @@ With `--opaque`, prompts for the password once and runs an OPAQUE login; the wra
 id login enrol --server <URL> (--opaque <ACCOUNT_ID> | --oidc) --recovery-commitment <HEX> [--custody <PROFILE>] [--client] [--json]
 ```
 
-| Flag                    | Argument   | Default       | Meaning                                                                                 |
-| ----------------------- | ---------- | ------------- | --------------------------------------------------------------------------------------- |
-| `--server`              | URL        | required      | The authorizer's base URL: https, or http on a loopback host.                           |
-| `--opaque`              | account ID | none          | Log in with this OPAQUE (password) account identifier.                                  |
-| `--oidc`                | switch     | off           | Log in with the authorizer's OIDC provider instead of a password.                       |
-| `--recovery-commitment` | hex        | required      | SHA-256 of the identity's current recovery set, as 64 hex digits.                       |
-| `--custody`             | profile    | `b-user-held` | The custody profile the identity was set up under (`a-service-held`, `b-user-held`, …). |
-| `--client`              | switch     | off           | Enrol the client key instead of the server key.                                         |
-| `--json`                | switch     | off           | Print JSON instead of lines (the family-level flag).                                    |
+| Flag                    | Argument   | Default       | Meaning                                                                                                                   |
+| ----------------------- | ---------- | ------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `--server`              | URL        | required      | The authorizer's base URL: https, or http on a loopback host.                                                             |
+| `--opaque`              | account ID | none          | Log in with this OPAQUE (password) account identifier.                                                                    |
+| `--oidc`                | switch     | off           | Log in with the authorizer's OIDC provider instead of a password.                                                         |
+| `--recovery-commitment` | hex        | required      | SHA-256 of the identity's current recovery set, as 64 hex digits.                                                         |
+| `--custody`             | profile    | `b-user-held` | The custody profile the identity was set up under (`a-service-held`, `b-user-held`, `c-security-code`, `d-pseudo-login`). |
+| `--client`              | switch     | off           | Enrol the client key instead of the server key.                                                                           |
+| `--json`                | switch     | off           | Print JSON instead of lines (the family-level flag).                                                                      |
 
 Exactly one of `--opaque` and `--oidc` is required.
 

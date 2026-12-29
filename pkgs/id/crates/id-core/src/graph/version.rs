@@ -48,7 +48,7 @@ pub fn succeeds_predicate() -> Term {
 /// A deterministic total order over object references (kind, hash
 /// profile, digest), used so every listing comes out in the same order.
 #[must_use]
-pub fn ref_order_key(reference: &ObjectRef) -> (u8, u8, [u8; 32]) {
+pub const fn ref_order_key(reference: &ObjectRef) -> (u8, u8, [u8; 32]) {
     let (kind, id) = match reference {
         ObjectRef::Content(id) => (1, id),
         ObjectRef::Envelope(id) => (2, id.content_id()),

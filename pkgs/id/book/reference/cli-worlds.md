@@ -59,7 +59,7 @@ Failures: a missing `--name` or an unknown `--role` value is a clap error, exit 
 
 ## `install`
 
-Uploads a compiled Wasm module built for the `id` Roc world ABI and activates it on the host.
+Uploads a compiled Wasm module built for the `id` Roc world ABI ([Plaza ABI v1](../../examples/roc-world/ABI.md): 16 `plaza_*` exports for full [`platform.roc`](../../examples/roc-world/platform.roc) guests, or 15 `plaza_*` exports for capability-free [`platform-pure.roc`](../../examples/roc-world/platform-pure.roc) guests) and activates it on the host.
 
 ```
 id world install <NODE> <MODULE> [--admin-token <TOKEN>] [OPTIONS]
@@ -79,7 +79,7 @@ $ id world install 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abc
     ./toy-world.wasm
 ```
 
-Failures: a missing module file fails before any upload, exit `1`; the file is read and size-checked locally first, and a module over the world module size limit fails with `module exceeds <N> bytes`, exit `1`. A wrong admin token is refused by the host, exit `1`. A module not built for the Roc world ABI is refused by the host, exit `1`.
+Failures: a missing module file fails before any upload, exit `1`; the file is read and size-checked locally first, and a module over the world module size limit fails with `module exceeds <N> bytes`, exit `1`. A wrong admin token is refused by the host, exit `1`. A module not built for the Roc world ABI (or failing v1 startup admission via `plaza_abi_version` and optional `plaza_compiler_dialect_version` / `plaza_state_codec_version`; see [`ABI.md`](../../examples/roc-world/ABI.md)) is refused by the host, exit `1`.
 
 ## `records`
 
@@ -190,6 +190,22 @@ To compare the file with a digest obtained separately, add
 `--expect-manifest-digest HEX` (64 lowercase hex characters). A mismatch
 produces no report in either mode, even for an internally valid file.
 Matching this pin does not check who supplied the digest or authorize a join.
+
+### Inspect an asset cutoff offline
+
+The repository's `asset_budget_probe` example previews a declared asset slot using measurements you supply. It is not an `id world` subcommand, does not load assets, and does not change or prove the behavior of a deployed shell. Run the example binary from a Fleet build for the revision that owns the manifest:
+
+```sh
+"$PROBE" app.toml example-world main costs.json shell-cutoff.json
+```
+
+The arguments are manifest path, app ID, requested slot ID, costs file, then an optional shell cutoff file. Each input must be a regular file of at most 256 KiB. In this illustrative observation file, `main` and `lite` must correspond to declared slots, and `lite` must be the manifest's fallback for `main`:
+
+```json
+{ "main": { "blob_bytes": 120 }, "lite": { "blob_bytes": 40 } }
+```
+
+With a shell cutoff file containing `{"max_blob_bytes":90}` and no other active cutoffs, the nested `choice.choice` is `fallback` and `primary_shortfalls` records the primary excess. The report says `observations: caller_supplied` and `assets_loaded: false`. App and shell limits apply to both candidates, each with its own slot limit. An omitted observation field is unknown, not zero. If an active limit cannot be assessed for the primary and no definite excess is known, the result is `no_qualified_asset`; the fallback is not used to guess past missing primary evidence. A missing primary observation object or an unknown requested slot is an input error, not a selection result.
 
 ## `join`
 
@@ -382,7 +398,7 @@ id world dev <DIR> [OPTIONS]
 | Flag                  | Argument               | Default                                                                   | Meaning                                                                                                                                                                                                                                                                                                                                                |
 | --------------------- | ---------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `<DIR>`               | directory path         | required                                                                  | App directory holding the app's `main.roc` and its sibling `.roc` sources.                                                                                                                                                                                                                                                                             |
-| `--platform`          | directory              | the platform path `main.roc` declares, resolved against the app directory | World platform directory (or its `platform.roc` file).                                                                                                                                                                                                                                                                                                 |
+| `--platform`          | directory              | the platform path `main.roc` declares, resolved against the app directory | World platform directory (or its [`platform.roc`](../../examples/roc-world/platform.roc) / [`platform-pure.roc`](../../examples/roc-world/platform-pure.roc) file).                                                                                                                                                                                                                                                                                                 |
 | `--roc`               | binary                 | `ID_ROC_BIN`, then the bundled toolchain lookup the host compiler uses    | Roc compiler binary. This flag has no clap environment fallback of its own; the default resolution consults `ID_ROC_BIN`.                                                                                                                                                                                                                              |
 | `--seed`              | integer                | `1`                                                                       | Deterministic seed for the scratch world's guest initializer.                                                                                                                                                                                                                                                                                          |
 | `--input`             | text                   | — (none)                                                                  | Input to send to the scratch world after launch, as the dev guest; repeatable, in order. The view is reported after each input.                                                                                                                                                                                                                        |
@@ -471,7 +487,7 @@ id world new <DIR> [--name <NAME>]
 | `<DIR>`  | directory path | required | Directory to create. It must be absent or empty. |
 | `--name` | string         | `world`  | App name used in the README and the Wasm output. |
 
-Behaviour: writes `main.roc`, `build.sh` and `README.md` into the directory. The platform path in the scaffold points at `../roc-world/platform.roc`, so create the directory next to a checkout of the `examples/roc-world` platform.
+Behaviour: writes `main.roc`, `build.sh` and `README.md` into the directory. The platform path in the scaffold points at [`../roc-world/platform.roc`](../../examples/roc-world/platform.roc) (see [`ABI.md`](../../examples/roc-world/ABI.md) for the Plaza ABI v1 contract and capability-free [`platform-pure.roc`](../../examples/roc-world/platform-pure.roc)), so create the directory next to a checkout of the `examples/roc-world` platform.
 
 Example:
 
@@ -681,3 +697,22 @@ $ id world list 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ```
 
 Failures: an unreachable host fails the command, exit `1`.
+
+## `lookup`
+
+Fetches a world's signed announcement from pkarr relays by its world ID, verifies the signature, and prints it as JSON (`#10706`). Pairs with `id world announce` (covered in [World commands: administering and verifying](cli-worlds-admin.md)).
+
+```
+id world lookup <WORLD_ID> [--relay <URL>...]
+```
+
+| Flag         | Argument          | Default                        | Meaning                                  |
+| ------------ | ----------------- | ------------------------------ | ---------------------------------------- |
+| `<WORLD_ID>` | 64 hex characters | required positional            | The world ID to look up on pkarr relays. |
+| `--relay`    | URL               | developing-today default relay | A pkarr relay base URL; repeatable.      |
+
+```
+$ id world lookup 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+```
+
+Failures: a malformed world ID, an unreachable relay, a missing announcement, or a failed signature verification exits `1`.

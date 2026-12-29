@@ -2225,7 +2225,7 @@ ATTESTATION_HEADER = "release-attestation:v1"
 # .github/scripts/release-gate.sh (which mirrors main-broken.yml's
 # workflow_run.workflows list). Renaming a watched workflow means
 # updating all three places together — the same instruction the gate
-# script carries. mcpx runs on every main push. The other workflows
+# script carries. mcpx requires a push on the release SHA. The other workflows
 # are scheduled or manually dispatched.
 WATCHED_WORKFLOWS = [
     "nix ci",
@@ -2515,17 +2515,18 @@ def _judge_runs(runs, workflow, commit, repo):
 
 
 def _judge_push_runs(runs, workflow, commit):
-    """The gate script's push rules, for a watched workflow that has
-    regained a push trigger: an exact-SHA run judges; a path-filtered
-    workflow with no run on the SHA falls back to its latest push run
-    on main; any other workflow without an exact-SHA run refuses."""
+    """Only workflows explicitly eligible for fallback can use an older
+    push. MCPX filters paths but requires a push on the release commit."""
     exact = [r for r in runs if r.get("head_sha") == commit]
     if exact:
         run = _runs_by_recency(exact)[0]
     elif workflow in PATH_FILTERED_WORKFLOWS and runs:
         run = _runs_by_recency(runs)[0]
     else:
-        raise ReleaseError(f"{workflow}: no push run on the release commit")
+        raise ReleaseError(
+            f"{workflow}: no push run on the release commit {commit} "
+            "(exact-SHA run required; older runs cannot qualify)"
+        )
     if run.get("status") != "completed" or run.get("conclusion") != "success":
         raise ReleaseError(
             f"{workflow}: push run {run.get('id')} on {run.get('head_sha')} "

@@ -12,24 +12,23 @@ name: cf-container-hello
 # rule, and the production validator's SSRF refusals. Several pins are
 # source-shape checks that produce no other signal when broken. This
 # workflow runs the single documented command (`npm test`, i.e.
-# python3 -m unittest discover -s test -p 'test_*.py') on every change
-# to the package.
+# python3 -m unittest discover -s test -p 'test_*.py') on the nightly
+# schedule (`17 7 * * *` UTC) and on `workflow_dispatch`.
 #
-# Cross-package trigger: the suite loads the production crawl
+# Cross-package coverage: the suite loads the production crawl
 # validator from pkgs/lab-ops-hub/container/app.py (repo-root
-# relative), so a change to that file can break this suite and is a
-# trigger path below even though it lives in another package.
+# relative), so nightly runs on `main` also catch regressions from
+# changes to that file even though it lives in another package.
 #
 # The suite imports the production crawler validator, which uses the
 # pinned dependency in pkgs/lab-ops-hub/container/requirements.txt. That
 # Python dependency is installed directly; no npm packages are needed.
 
 on:
-  # Restored (#7716): the blanket trigger removal (5a94833ea3) left
-  # this suite dispatch-only, so the #955 hardening pins had no
-  # signal on the changes that can break them -- the package itself
-  # and the cross-package validator it loads. Path-gated to exactly
-  # those changes, per the header above and .github/ci-policy.md.
+  # Nightly schedule + manual dispatch only (per .github/ci-policy.md
+  # "Nightly main CI"): #7716 restored automated coverage after the
+  # blanket trigger removal (5a94833ea3), and the 2026-11-16 policy
+  # moved automated runs from push/path triggers to the nightly schedule.
   schedule:
     # Nightly instead of on every push to main (Drew, 2026-11-16; see
     # .github/ci-policy.md "Nightly main CI").
@@ -39,11 +38,11 @@ on:
 permissions:
   contents: read
 
-# Push-to-main runs each get their own group (keyed by run_id), so a
-# later merge can never cancel — or displace a pending — verification
-# run for an earlier merge: every merged tree gets its own completed
-# run. Pull-request runs keep sharing a per-ref group, so a new push
-# to a PR still supersedes its stale run (#392).
+# Runs are triggered only by the nightly schedule (`17 7 * * *` UTC)
+# and `workflow_dispatch` (no `push` or `pull_request` triggers; see
+# .github/ci-policy.md). The shared ref-keyed concurrency expression
+# below is retained from the repo template (#392) so overlapping runs
+# on the same ref supersede stale in-progress executions.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true

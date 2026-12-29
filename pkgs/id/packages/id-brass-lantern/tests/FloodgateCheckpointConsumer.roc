@@ -1,3 +1,9 @@
+# ABI.md drift-audit note (2026-12-27, Refs #20792, Refs #20785):
+# Pure Roc `expect` test module for `brass.Floodgate` and
+# `brass.FloodgateCheckpoint` (`snapshot`, `restore`) with zero FFI exports
+# or Roc host ABI shims. Verified zero drift against `pkgs/id/examples/roc-world/ABI.md`,
+# `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
+
 import brass.Floodgate
 import brass.FloodgateCheckpoint
 

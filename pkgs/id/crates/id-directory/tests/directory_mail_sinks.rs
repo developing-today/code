@@ -1,3 +1,8 @@
+// ABI scope: pure Rust id-directory mail sink integration test (`OutboxSink`, `SmtpSink`).
+// Outside the Wasm32 guest FFI boundaries in `pkgs/id/examples/roc-world/ABI.md`
+// (Plaza ABI v1) and `pkgs/id/examples/roc-web-wasm/ABI.md` (Web Wasm ABI v1);
+// defines no FFI exports, host shims, or Roc platform bindings.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::fs;

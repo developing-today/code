@@ -80,12 +80,12 @@ impl CustodyState {
     /// contract; they are pinned character-for-character by the
     /// tests below.
     #[must_use]
-    pub fn as_wire(self) -> &'static str {
+    pub const fn as_wire(self) -> &'static str {
         match self {
-            CustodyState::Saved => "saved",
-            CustodyState::Pending => "pending",
-            CustodyState::Accepted => "accepted",
-            CustodyState::RetainedUntil => "retained-until",
+            Self::Saved => "saved",
+            Self::Pending => "pending",
+            Self::Accepted => "accepted",
+            Self::RetainedUntil => "retained-until",
         }
     }
 
@@ -93,7 +93,7 @@ impl CustodyState {
     /// verbatim states fails closed (`None`): an unknown or
     /// paraphrased word is never mapped onto a vaguer known state.
     #[must_use]
-    pub fn from_wire(word: &str) -> Option<CustodyState> {
+    pub fn from_wire(word: &str) -> Option<Self> {
         CUSTODY_STATES
             .iter()
             .copied()
@@ -106,10 +106,10 @@ impl CustodyState {
     /// not custody, and unknown tags assert nothing this module
     /// recognises — both yield `None`.
     #[must_use]
-    pub fn from_receipt_kind(tag: u8) -> Option<CustodyState> {
+    pub const fn from_receipt_kind(tag: u8) -> Option<Self> {
         match tag {
-            TAG_ACCEPTED => Some(CustodyState::Accepted),
-            TAG_RETAINED_UNTIL => Some(CustodyState::RetainedUntil),
+            TAG_ACCEPTED => Some(Self::Accepted),
+            TAG_RETAINED_UNTIL => Some(Self::RetainedUntil),
             _ => None,
         }
     }

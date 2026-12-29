@@ -52,6 +52,11 @@ done
 mkdir -p "$TMP/pkgs/id/crates/id-android-remote"
 cp -r "$REPO/pkgs/id/android" "$TMP/pkgs/id/android"
 cp -r "$REPO/pkgs/id/crates/id-android-remote/src" "$TMP/pkgs/id/crates/id-android-remote/src"
+mkdir -p "$TMP/pkgs/id/contract"
+cp "$REPO/pkgs/id/contract/iroh-relay-ping-hosts.v1.json" "$TMP/pkgs/id/contract/"
+mkdir -p "$TMP/pkgs/id-explorer/player/club"
+cp "$REPO/pkgs/id-explorer/player/club/iroh-relays.mjs" \
+  "$TMP/pkgs/id-explorer/player/club/"
 rm -rf "$TMP/pkgs/id/android/evidence"
 SHELL_CHECK="$TMP/pkgs/id/android/check-android-shell.sh"
 MANIFEST="$TMP/pkgs/id/android/app/src/main/AndroidManifest.xml"
@@ -322,10 +327,10 @@ for jdk_tool in javac java; do
   printf '#!/bin/sh\nexit 0\n' >"$TMP/jdk-stubbin/$jdk_tool"
   chmod +x "$TMP/jdk-stubbin/$jdk_tool"
 done
-if PATH="$TMP/jdk-stubbin:$PATH" timeout 60 bash "$SHELL_CHECK" >/dev/null 2>&1; then
+if manifest_comment_out="$(PATH="$TMP/jdk-stubbin:$PATH" timeout 60 bash "$SHELL_CHECK" 2>&1)"; then
   echo "ok: manifest comment mentioning VpnService does not false-fail"
 else
-  note_fail "manifest comment mentioning VpnService false-fails the structural check"
+  note_fail "manifest comment mentioning VpnService false-fails the structural check: $manifest_comment_out"
 fi
 rm -f "$MANIFEST"
 cp "$TMP/manifest.orig" "$MANIFEST"
@@ -430,17 +435,32 @@ case "$*" in
   fi
   ;;
 "shell input tap "*)
-  touch "$ADB_STATE/tapped"
+  read -r _ _ _ x y <<<"$*"
+  if [[ $y == 205 ]]; then touch "$ADB_STATE/tapped"; fi
+  if ((y < 50)); then printf 'host\n' >"$ADB_STATE/selected-field"
+  elif ((y < 110)); then printf 'name\n' >"$ADB_STATE/selected-field"
+  elif ((y < 170)); then printf 'cap\n' >"$ADB_STATE/selected-field"
+  fi
+  ;;
+"shell input text "*)
+  read -r _ _ _ value <<<"$*"
+  value=${value#\'}
+  value=${value%\'}
+  field=$(cat "$ADB_STATE/selected-field" 2>/dev/null || true)
+  [[ -n $field ]] && printf '%s' "$value" >"$ADB_STATE/$field"
   ;;
 "shell input "*) exit 0 ;;
 "exec-out screencap "*) printf 'PNG-stub' ;;
 "exec-out uiautomator "*)
   connect_bounds="[0,180][500,230]"
   [[ ${ADB_MODE:-} == negative ]] && connect_bounds="[-100,180][100,230]"
+  host=$(cat "$ADB_STATE/host" 2>/dev/null || true)
+  name=$(cat "$ADB_STATE/name" 2>/dev/null || true)
+  cap=$(cat "$ADB_STATE/cap" 2>/dev/null || true)
   plays="plays=0"
   [[ -e $ADB_STATE/tapped ]] && plays="plays=1"
   cat <<XML
-<hierarchy><node text="" content-desc="World host address" bounds="[0,0][500,50]"/><node text="" content-desc="World name" bounds="[0,60][500,110]"/><node text="" content-desc="World join capability" bounds="[0,120][500,170]"/><node text="Connect" content-desc="" bounds="$connect_bounds"/><node text="Connected to live app" content-desc="" bounds="[0,240][500,290]"/><node text="$plays" content-desc="" bounds="[0,300][1000,600]"/></hierarchy>
+<hierarchy><node text="$host" content-desc="World host address" bounds="[0,0][500,50]"/><node text="$name" content-desc="World name" bounds="[0,60][500,110]"/><node text="$cap" content-desc="World join capability" bounds="[0,120][500,170]"/><node text="Connect" content-desc="" bounds="$connect_bounds"/><node text="Connected to live app" content-desc="" bounds="[0,240][500,290]"/><node text="$plays" content-desc="" bounds="[0,300][1000,600]"/></hierarchy>
 UI hierarchy dumped to: /dev/tty
 XML
   ;;

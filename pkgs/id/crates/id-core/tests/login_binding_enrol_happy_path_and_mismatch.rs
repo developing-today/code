@@ -45,7 +45,7 @@ fn enrol_succeeds_once_and_rejects_account_mismatch_or_duplicate() {
     assert_eq!(registry.bound_key(&acct_a), None);
 
     let session_a = AuthenticatedAccount::from_verified_login(acct_a.clone());
-    let stored = registry.enrol(&session_a, signed.clone()).unwrap();
+    let stored = registry.enrol(&session_a, signed).unwrap();
     assert_eq!(
         stored.statement.id_public_key,
         sk.verifying_key().to_bytes()
@@ -56,7 +56,7 @@ fn enrol_succeeds_once_and_rejects_account_mismatch_or_duplicate() {
     );
 
     let sk2 = key(4);
-    let signed2 = SignedBinding::enrol(gen1_statement(acct_a.clone(), &sk2), &sk2).unwrap();
+    let signed2 = SignedBinding::enrol(gen1_statement(acct_a, &sk2), &sk2).unwrap();
     assert_eq!(
         registry.enrol(&session_a, signed2),
         Err(BindingError::AlreadyBound)

@@ -12,6 +12,7 @@ import type { Schema } from "prosemirror-model";
 import { Plugin, PluginKey } from "prosemirror-state";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import { insertPoint } from "prosemirror-transform";
+import { altTextFromFileName } from "./image-node-view";
 
 // ============================================================================
 // Constants
@@ -647,7 +648,8 @@ function insertUploadedImage(session: UploadSession, id: string, result: UploadR
     insertTr.setMeta(imageUploadKey, { type: "remove", id } satisfies PlaceholderAction);
     const imageNode = view.state.schema.nodes.image.create({
       src: result.url,
-      alt: result.name || session.fileName,
+      // #26259: humanized file-name alt, never the raw file name.
+      alt: altTextFromFileName(result.name || session.fileName),
     });
     insertTr.insert(pos, imageNode);
     if (lifetime && !lifetime.active) return true;
