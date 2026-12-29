@@ -94,8 +94,22 @@ to 512`, `ERROR turn exceeds checkpoint length`).
   (see [`../roc-stdio/README.md`](../roc-stdio/README.md)). `init : U64 -> Model`
   ignores the host `U64` seed and always starts on `Stage.Chase`.
 - Distinct from the Wasm host contracts in
-  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1): the
-  3-callback `roc-stdio` platform omits `layout`, `records`, `wants` (see
+  [`../roc-world/ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)
+  (Plaza ABI v1) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md)
+  (Web Wasm ABI v1): the 3-callback `roc-stdio` platform omits `layout`,
+  `records`, `wants` (see
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
   `snapshot`, and `restore`.
+- Standalone example with no `app.toml` manifest.
+- [`smoke.py`](smoke.py) verifies all eight native transcript markers in order:
+  `ID_CHOMPER_MAZE_NATIVE_OK`, `ID_CHOMPER_MAZE_CHECKPOINT_OK`,
+  `ID_CHOMPER_MAZE_MOVE_PREVIEW_OK`, `ID_CHOMPER_MAZE_POWER_DRILL_OK`,
+  `ID_CHOMPER_MAZE_RECORDS_OK`, `ID_CHOMPER_MAZE_AUDIT_OK`,
+  `ID_CHOMPER_MAZE_HELD_INPUT_OK`, and `ID_CHOMPER_MAZE_TOUCH_CONTACTS_OK`.
+
+## Scheduled CI coverage
+
+Tracked in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+under the `id` workspace CI workflow
+([`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)).
