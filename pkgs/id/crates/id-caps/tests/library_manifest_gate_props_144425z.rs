@@ -10,7 +10,7 @@ use id_caps::library_gate::{
 };
 use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest, PlatformRequirement};
 use id_caps::library_resolution::{CheckedSurface, ImportSource, ResolutionOutcome, ResolutionRecord};
-use id_caps::world_caps::PROVIDER_REGISTRY;
+use id_caps::world_caps::{PRODUCTION_CATALOG_ENTRIES, PROVIDER_REGISTRY};
 use proptest::prelude::*;
 
 fn make_record(requirements: Vec<PlatformRequirement>, declared_only: bool) -> ResolutionRecord {
@@ -67,9 +67,20 @@ proptest! {
 
     #[test]
     fn manifest_platform_requirements_and_version_pins_roundtrip(
-        req_name in "[a-z]{2,8}\\.[a-z]{2,8}",
-        pin in 1u32..100,
+        req_name in prop::sample::select(vec![
+            "time.now", "chat.say", "kv.get", "kv.set", "http.fetch", "records.read",
+            "world.info", "device.info",
+        ]),
     ) {
+        // Current contract (library_manifest.rs): parse fail-closes on
+        // requirement names with no catalog entry and on pins that differ
+        // from the catalog version, so the property must draw a real
+        // catalog entry and pin exactly its catalog version.
+        let pin = PRODUCTION_CATALOG_ENTRIES
+            .iter()
+            .find(|e| e.name == req_name)
+            .map(|e| e.version)
+            .ok_or_else(|| TestCaseError::fail("selected name missing from catalog"))?;
         let text = format!(
             "library \"pinned-lib\" version=\"1.0.0\" {{\n\
              \tkind \"source-library\"\n\
@@ -85,8 +96,8 @@ proptest! {
         prop_assert!(parsed.is_ok());
         if let Ok(m) = parsed {
             prop_assert!(!m.is_pure());
-            prop_assert!(m.requires(&req_name));
-            prop_assert_eq!(m.pinned_version(&req_name), Some(pin));
+            prop_assert!(m.requires(req_name));
+            prop_assert_eq!(m.pinned_version(req_name), Some(pin));
         }
     }
 

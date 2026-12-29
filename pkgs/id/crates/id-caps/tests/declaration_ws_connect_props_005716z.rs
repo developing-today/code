@@ -83,7 +83,7 @@ proptest! {
         prop_assert_eq!(parsed.host, host);
         prop_assert_eq!(parsed.max_message_bytes, msg_cap);
         prop_assert_eq!(parsed.idle_timeout_ms, idle_ms);
-        prop_assert_eq!(parsed.protocols, proto_vec);
+        prop_assert_eq!(parsed.protocols.clone(), proto_vec);
 
         // Omitted caps fall back to defaults.
         let default_args = WsConnectArgs {

@@ -142,9 +142,17 @@ proptest! {
 
         let valid_tick = (1..=MAX_TICK_HZ).contains(&tick_hz);
         let valid_rtt = (1..=MAX_COMFORTABLE_RTT_MS).contains(&max_rtt);
-        let valid_tier = (1..=MAX_CARRIER_TIER).contains(&tier);
+        // Current contract (transport_suitability.rs): tier 0 is allowed
+        // (only tier > MAX_CARRIER_TIER is refused), and an Async app
+        // declares no target_tick_hz, so any Some(tick_hz) is refused
+        // for Async regardless of range.
+        let valid_tier = tier <= MAX_CARRIER_TIER;
+        let valid_class_tick = class != LatencyClass::Async;
 
-        prop_assert_eq!(s.validate().is_ok(), valid_tick && valid_rtt && valid_tier);
+        prop_assert_eq!(
+            s.validate().is_ok(),
+            valid_tick && valid_rtt && valid_tier && valid_class_tick
+        );
     }
 
     #[test]

@@ -237,7 +237,7 @@ proptest! {
 
         // Platforms are canonically sorted and deduplicated.
         prop_assert_eq!(
-            manifest.supported_platforms,
+            manifest.supported_platforms.clone(),
             vec!["cli".to_owned(), "web-html".to_owned()]
         );
         prop_assert_eq!(manifest.verify_digest(), Ok(()));
@@ -335,7 +335,7 @@ proptest! {
                 return Ok(());
             }
         };
-        prop_assert_eq!(claim.holder, p1);
+        prop_assert_eq!(claim.holder, p1.clone());
         prop_assert_eq!(claim.epoch, 1);
 
         // Contention by p2 while lease is live fails with Contended.

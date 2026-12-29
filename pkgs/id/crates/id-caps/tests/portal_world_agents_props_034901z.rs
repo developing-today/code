@@ -104,7 +104,7 @@ proptest! {
                 if msg_bytes > MAX_PORTAL_MESSAGE_BYTES {
                     prop_assert!(matches!(res, Err(PortalRefusal::MessageTooLarge { .. })), "expected Err(PortalRefusal::MessageTooLarge)");
                 } else {
-                    prop_assert_eq!(res, Ok(()));
+                    prop_assert_eq!(res.clone(), Ok(()));
                 }
             }
         }

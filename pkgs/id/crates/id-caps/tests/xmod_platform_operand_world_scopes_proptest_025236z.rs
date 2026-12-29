@@ -64,11 +64,25 @@ proptest! {
         parent in arb_scopes(),
         requested in arb_scopes(),
     ) {
+        // Current production contract (world_scopes.rs `attenuate`):
+        // `Some(requested)` iff the parent holds DELEGATE, `requested`
+        // keeps JOIN, and `requested` is a subset of the parent's
+        // *implied* set (CHAT implies HISTORY, so a CHAT parent may
+        // delegate HISTORY even though it does not literally contain it).
         let att = parent.attenuate(requested);
-        if parent.contains(requested) {
-            prop_assert_eq!(att, Some(requested));
+        let expected_att = if parent.contains(WorldScopes::DELEGATE)
+            && requested.contains(WorldScopes::JOIN)
+            && parent.implied().contains(requested)
+        {
+            Some(requested)
         } else {
-            prop_assert_eq!(att, None);
+            None
+        };
+        prop_assert_eq!(att, expected_att);
+        // Never widens beyond the implied parent set.
+        if let Some(granted) = att {
+            prop_assert!(parent.implied().contains(granted));
+            prop_assert!(granted.contains(WorldScopes::JOIN));
         }
 
         let names: Vec<&'static str> = parent.names().collect();

@@ -146,7 +146,10 @@ proptest! {
     ) {
         let key_hex = to_hex_lower(key);
         let neg_key = LockExpr::Not(Box::new(LockExpr::Key(key_hex)));
-        prop_assert_eq!(validate_lock(&neg_key), Err(LockError::NegatedPresentedFact));
+        // Current contract (admission_lock.rs): `not` may wrap world-held
+        // atoms such as Key/Member/Role/Tag; only subject-presented Scope
+        // and indirect Lock atoms are unnegatable.
+        prop_assert_eq!(validate_lock(&neg_key), Ok(()));
 
         let neg_scope = LockExpr::Not(Box::new(LockExpr::Scope("join".to_owned())));
         prop_assert_eq!(validate_lock(&neg_scope), Err(LockError::NegatedPresentedFact));

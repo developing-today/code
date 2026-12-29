@@ -94,7 +94,12 @@ proptest! {
         window_secs in prop_oneof![0_u32..=5, 1_u32..=MAX_WINDOW_SECS, (MAX_WINDOW_SECS + 1)..=(MAX_WINDOW_SECS + 50)],
     ) {
         let rate = RateTerms::new(burst, window_secs);
-        let expected_ok = (1..=MAX_BURST).contains(&burst) && (1..=MAX_WINDOW_SECS).contains(&window_secs);
+        // Production `RateTerms::validate` also refuses burst < window_secs:
+        // the evaluator refills in whole units/sec, so such a term would
+        // refill at zero per second and never recover.
+        let expected_ok = (1..=MAX_BURST).contains(&burst)
+            && (1..=MAX_WINDOW_SECS).contains(&window_secs)
+            && burst >= window_secs;
         prop_assert_eq!(rate.validate().is_ok(), expected_ok);
 
         let terms = AbuseTerms { chat: rate };
@@ -309,7 +314,9 @@ proptest! {
         let parsed = HttpMethod::parse(&raw);
         prop_assert_eq!(parsed, Ok(method));
 
-        let expected_body = matches!(method, HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch);
+        // Production `allows_body` is `!matches!(self, Get)` — DELETE may
+        // carry a body; only GET may not.
+        let expected_body = !matches!(method, HttpMethod::Get);
         let expected_idem = matches!(method, HttpMethod::Get | HttpMethod::Put | HttpMethod::Delete);
         prop_assert_eq!(method.allows_body(), expected_body);
         prop_assert_eq!(method.idempotent(), expected_idem);
@@ -403,12 +410,17 @@ proptest! {
         let validated_bindings = validate_host_header_bindings(&[binding]);
         prop_assert!(validated_bindings.is_ok());
         if let Ok(bindings) = validated_bindings {
-            prop_assert_eq!(bindings_for(&bindings, "api.example.com").len(), 1);
-            prop_assert!(bindings_for(&bindings, "other.example.com").is_empty());
+            // Production `bindings_for` takes a request URL and matches it
+            // via `http_fetch_entry_admits(&binding.entry, url)`, not a
+            // bare host name.
+            prop_assert_eq!(bindings_for(&bindings, "https://api.example.com/status").len(), 1);
+            prop_assert!(bindings_for(&bindings, "https://other.example.com/status").is_empty());
         }
 
+        // Construct a validate()-clean term from the generated values:
+        // production also requires burst >= window_secs (see above).
         let abuse = AbuseTerms {
-            chat: RateTerms::new(burst, window_secs),
+            chat: RateTerms::new(burst.max(window_secs), window_secs),
         };
         prop_assert!(abuse.validate().is_ok());
 

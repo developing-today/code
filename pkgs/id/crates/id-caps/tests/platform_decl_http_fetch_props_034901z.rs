@@ -115,9 +115,11 @@ proptest! {
             Some(p) => format!("https://{norm_host}:{p}/{path_seg}"),
             None => format!("https://{norm_host}/{path_seg}"),
         };
+        // Current contract (http_fetch_url.rs): validate_http_fetch_url
+        // returns the normalized host, not a canonical URL.
         let canon_url = validate_http_fetch_url(&url)
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
-        prop_assert!(canon_url.starts_with("https://"));
+        prop_assert_eq!(canon_url, norm_host);
         prop_assert!(http_fetch_entry_admits(&canon_entry, &url));
 
         let src = HttpFetchSource {

@@ -615,7 +615,7 @@ proptest! {
             conn.protocol,
             if use_tcp { NetProtocol::Tcp } else { NetProtocol::Tls }
         );
-        prop_assert_eq!(conn.entry, format!("{domain}:{port}"));
+        prop_assert_eq!(conn.entry.clone(), format!("{domain}:{port}"));
 
         // Omitting protocol defaults to TLS.
         let default_conn = validate_net_connect(&json!({
@@ -648,7 +648,7 @@ proptest! {
         let (ns_sock, ns_data) =
             validate_net_send(&json!({ "socket": socket, "data": b64 })).unwrap();
         prop_assert_eq!(ns_sock, socket);
-        prop_assert_eq!(ns_data, b64);
+        prop_assert_eq!(ns_data.clone(), b64);
 
         let too_big_net = "A".repeat((MAX_NET_SEND_BYTES / 3 + 1) * 4);
         let net_big_err =

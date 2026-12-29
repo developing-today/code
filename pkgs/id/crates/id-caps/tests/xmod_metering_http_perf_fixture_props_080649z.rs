@@ -234,18 +234,27 @@ proptest! {
         prop_assert_eq!(&normalized, &host);
         prop_assert_eq!(normalize_http_fetch_host(&normalized), normalized);
 
-        prop_assert_eq!(validate_http_fetch_entry(&upper_fqdn).unwrap(), host);
+        prop_assert_eq!(validate_http_fetch_entry(&upper_fqdn).unwrap(), host.clone());
+        let with_port_entry = format!("{upper_fqdn}:{port}");
+        let expected_with_port = format!("{host}:{port}");
         prop_assert_eq!(
-            validate_http_fetch_entry(&format!("{upper_fqdn}:{port}")).unwrap(),
-            format!("{host}:{port}")
+            validate_http_fetch_entry(&with_port_entry).unwrap(),
+            expected_with_port
         );
 
-        // Forbidden entry shapes are rejected.
-        prop_assert!(validate_http_fetch_entry(&format!("https://{}", host)).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{}/path", host)).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("user@{}", host)).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("*.{}", host)).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{}:{}", host, bad_port)).is_err());
+        // Forbidden entry shapes are rejected. (Hoisted out of
+        // prop_assert!: its concat!-based message stringification
+        // breaks on nested format! with format arguments.)
+        let https_entry = format!("https://{host}");
+        let path_entry = format!("{host}/path");
+        let user_entry = format!("user@{host}");
+        let wildcard_entry = format!("*.{host}");
+        let bad_port_entry = format!("{host}:{bad_port}");
+        prop_assert!(validate_http_fetch_entry(&https_entry).is_err());
+        prop_assert!(validate_http_fetch_entry(&path_entry).is_err());
+        prop_assert!(validate_http_fetch_entry(&user_entry).is_err());
+        prop_assert!(validate_http_fetch_entry(&wildcard_entry).is_err());
+        prop_assert!(validate_http_fetch_entry(&bad_port_entry).is_err());
     }
 
     #[test]

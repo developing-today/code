@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use id_caps::ceiling_audit::{
-    audit_declared_purity, audit_default_registry, audit_default_registry_with_purity_ceiling,
+    CeilingAuditFinding, audit_declared_purity, audit_default_registry,
+    audit_default_registry_with_purity_ceiling,
 };
 use id_caps::fetch_policy::{
     CREDENTIAL_HEADERS, FetchAllowRule, FetchPolicy, FetchRefusal, MAX_REDIRECT_HOPS,
@@ -122,7 +123,29 @@ proptest! {
         prop_assert_eq!(base.entries.len(), bounded.entries.len());
         let purity_count = bounded.purity_findings().count();
         if level == PurityLevel::UnscopedImpure {
-            prop_assert_eq!(purity_count, 0);
+            // Current contract (ceiling_audit.rs): a default-ceiling entry
+            // at UnscopedImpure ALWAYS raises
+            // UnscopedImpureInDefaultCeiling, even under an UnscopedImpure
+            // ceiling; only DefaultCeilingBreaksPureBaseline goes to zero.
+            let breaks_count = bounded
+                .findings
+                .iter()
+                .filter(|f| {
+                    matches!(
+                        f,
+                        CeilingAuditFinding::DefaultCeilingBreaksPureBaseline { .. }
+                    )
+                })
+                .count();
+            prop_assert_eq!(breaks_count, 0);
+            let unscoped_count = bounded
+                .entries
+                .iter()
+                .filter(|e| {
+                    e.in_default_ceiling && e.min_purity_level == PurityLevel::UnscopedImpure
+                })
+                .count();
+            prop_assert_eq!(purity_count, unscoped_count);
         }
         // Tighter declared purity never reduces the number of findings on empty vs non-empty sets.
         let empty_findings = audit_declared_purity(&PROVIDER_REGISTRY, &[]);

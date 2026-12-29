@@ -74,7 +74,17 @@ proptest! {
             .map_err(|e| TestCaseError::fail(format!("parse failed: {e}")))?;
         prop_assert_eq!(parsed.to_string(), text);
         prop_assert!(LibraryVersion::parse("not-a-version").is_err());
-        prop_assert!(LibraryVersion::parse("1.2").is_err());
+        // Current contract (library_attach.rs): parse accepts
+        // MAJOR[.MINOR[.PATCH]] with missing components defaulting to 0,
+        // so "1.2" is 1.2.0 rather than an error; extra components and
+        // empty components are still refused.
+        prop_assert_eq!(
+            LibraryVersion::parse("1.2").map(|v| v.to_string()),
+            Ok("1.2.0".to_owned())
+        );
+        prop_assert!(LibraryVersion::parse("1.2.3.4").is_err());
+        prop_assert!(LibraryVersion::parse("1..3").is_err());
+        prop_assert!(LibraryVersion::parse("").is_err());
     }
 
     #[test]
