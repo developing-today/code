@@ -151,15 +151,15 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("serialize Document failed: {err}")))?;
         let tag_json = serde_json::to_string(&ContentKind::Tag)
             .map_err(|err| TestCaseError::fail(format!("serialize Tag failed: {err}")))?;
-        prop_assert_eq!(doc_json, ""document"");
-        prop_assert_eq!(tag_json, ""tag"");
+        prop_assert_eq!(doc_json, "\"document\"");
+        prop_assert_eq!(tag_json, "\"tag\"");
 
         let active_json = serde_json::to_string(&MembershipState::Active)
             .map_err(|err| TestCaseError::fail(format!("serialize Active failed: {err}")))?;
         let voided_json = serde_json::to_string(&MembershipState::Voided)
             .map_err(|err| TestCaseError::fail(format!("serialize Voided failed: {err}")))?;
-        prop_assert_eq!(active_json, ""active"");
-        prop_assert_eq!(voided_json, ""voided"");
+        prop_assert_eq!(active_json, "\"active\"");
+        prop_assert_eq!(voided_json, "\"voided\"");
 
         if bad_variant != "document" && bad_variant != "tag" {
             let val = serde_json::Value::String(bad_variant.clone());
