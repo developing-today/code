@@ -60,10 +60,7 @@ function json(body: string, status: number, headers?: HeadersInit): Response {
 }
 
 function wireError(code: string, message: string, status: number): Response {
-  return json(
-    `{"result":"error","code":${JSON.stringify(code)},"message":${JSON.stringify(message)}}`,
-    status,
-  );
+  return json(`{"result":"error","code":${JSON.stringify(code)},"message":${JSON.stringify(message)}}`, status);
 }
 
 /** Timing-safe bearer check: digests compare in constant time and an
@@ -145,19 +142,13 @@ export default {
       return nav(request, env);
     }
     if (request.method === "GET" && url.pathname === "/version") {
-      return json(
-        JSON.stringify({ service: "id-nav", version: env.VERSION ?? "dev" }),
-        200,
-      );
+      return json(JSON.stringify({ service: "id-nav", version: env.VERSION ?? "dev" }), 200);
     }
     if (request.method === "GET" && url.pathname === "/healthz") {
       return json(JSON.stringify({ ok: true }), 200);
     }
     if (request.method === "GET" && url.pathname === "/") {
-      return json(
-        JSON.stringify({ service: "id-nav", version: env.VERSION ?? "dev" }),
-        200,
-      );
+      return json(JSON.stringify({ service: "id-nav", version: env.VERSION ?? "dev" }), 200);
     }
     return json(`{"error":"not_found"}`, 404);
   },

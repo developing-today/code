@@ -423,9 +423,7 @@
     "requests": [
       {
         "wire": {
-          "edge_kinds": [
-            "references"
-          ],
+          "edge_kinds": ["references"],
           "op": "neighbors",
           "target": "note"
         }
@@ -484,9 +482,7 @@
     "requests": [
       {
         "wire": {
-          "edge_kinds": [
-            "bogus"
-          ],
+          "edge_kinds": ["bogus"],
           "op": "neighbors",
           "target": "note"
         }
