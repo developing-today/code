@@ -119,7 +119,7 @@ proptest! {
         // returns the normalized host, not a canonical URL.
         let canon_url = validate_http_fetch_url(&url)
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
-        prop_assert_eq!(canon_url, norm_host);
+        prop_assert_eq!(canon_url, norm_host.clone());
         prop_assert!(http_fetch_entry_admits(&canon_entry, &url));
 
         let src = HttpFetchSource {
