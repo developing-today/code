@@ -223,7 +223,10 @@ pub(crate) fn verb_park(t: &TursoBackend, req: &Value) -> Value {
     }
     let delay_seconds = req_i64(req, "delay_seconds").unwrap_or(1200);
     if delay_seconds < 0 {
-        return fail(2, "park_task: delay_seconds must be non-negative".to_string());
+        return fail(
+            2,
+            "park_task: delay_seconds must be non-negative".to_string(),
+        );
     }
     let (not_before, park_kind) = match req_str(req, "not_before") {
         Some(nb) => (nb.to_string(), "absolute"),

@@ -19,12 +19,18 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 - **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/pinwheel-pier"`, `wasm_bundle = "web/pinwheel-pier-web.wasm"`
 - **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & I/O:** `default_surface = "text"`, `line_mode = true`
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:318` `wants = |m|` returns `"{}"` while inactive/idle and `{"v":1,"subscribe":["time.tick:<tempo>"],"requests":[]}` while active, with 430/360/300 ms tempo by beat)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:317-318` `wants = |m|` returns `"{}"` while inactive/idle and `{"v":1,"subscribe":["time.tick:<tempo>"],"requests":[]}` while active, with 430/360/300 ms tempo by beat)
 
 Run unit tests and host builds from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pinwheel-pier/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pinwheel-pier/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pinwheel-pier/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pinwheel-pier/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pinwheel-pier/stdio/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/pinwheel-pier/game/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app pinwheel-pier
 nix develop ./pkgs/id --command bash pkgs/id/apps/pinwheel-pier/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/pinwheel-pier/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/pinwheel-pier/stdio/build.sh
@@ -34,7 +40,13 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/pinwheel-pier/stdio/build.sh
 
 ## Host ABI & Platform Contracts
 
-- **`roc-world` ABI & WANTS:** `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md). [`program/main.roc`](program/main.roc) and [`web/main.roc`](web/main.roc) bind `Game.program`, while [`stdio/main.roc`](stdio/main.roc) wraps it via `Inspect.stdio(Game.program)` from [`id-midway-kit`](../../packages/id-midway-kit/package.roc).
+- **`roc-world` ABI & WANTS:** `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) ([capability protocol](../../examples/roc-world/ABI.md#capability-protocol)) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md). [`program/main.roc`](program/main.roc) ([`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)) and [`web/main.roc`](web/main.roc) ([`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc), [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)) bind `Game.program`, while [`stdio/main.roc`](stdio/main.roc) ([`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md)) wraps it via `Inspect.stdio(Game.program)` from [`id-midway-kit`](../../packages/id-midway-kit/package.roc).
 - **Host build scripts:** [`program/build.sh`](program/build.sh), [`web/build.sh`](web/build.sh), and [`stdio/build.sh`](stdio/build.sh) all delegate to [`pkgs/id/scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
 Arcade pass 3 (lane WZ tranche FV): state-aware Buttons rows (no dead Next while live, no dead game keys after a result) plus a free Help button; whitespace-trimmed dispatch (lone space still flips) with serve/unicode-arrow aliases; DANGER row-7 warnings that never advise a recharging flip; hint paid on a drain/result beat is acknowledged; queued keys display as button names; view lines shortened to a sane width; the published seed-zero solution tape was removed from this README. Physics, scoring, and the P2/P1 snapshot formats are unchanged, so legacy snapshots replay identically. Arcade pass 2 (lane WM tranche FI): the advertised `[<][Brake][>] [Flip]` buttons were dead (capitalised/word commands were case-sensitive and `<`/`>` unmapped) — dispatch is now case-insensitive with a verbatim `Buttons:` row; silent invalid/queue-full/cooldown/next-early/round-over inputs now notice; queued keys no longer survive a result and break snapshot restore; 16-on-a-drain wins; tempo and flip recharge escalate after halfway; paid tape-recorded hint added. Arcade pass (lane RJ): inputs queue three deep between beats (a tilt+flip is no longer dropped), arrows/brake/flip/enter/space aliases canonicalise to the tape keys, button row in view, drained-out notice corrected, and `next` after a result switches table. Snapshots are P2 (queue length + queue + tape); P1 saves still restore.
+
+## Fleet Schedule & CI Governance
+
+- Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

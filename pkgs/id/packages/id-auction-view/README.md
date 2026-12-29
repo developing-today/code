@@ -32,16 +32,15 @@ This package does not place, price, authorize, or settle any bids.
 
 ## Testing
 
-The package test harness lives in [`tests/package.roc`](tests/package.roc)
-(`package [Consumer] { auction: "../package.roc" }`) with 8 `expect` cases in
-[`tests/Consumer.roc`](tests/Consumer.roc) covering empty snapshots, ranking
-and tie-break ordering, paginated `offset`/`limit` slicing, out-of-range
-offsets, and all five `Failure` variants (`BadLimit`, `TooManyBids`, `BadBid`,
-`DuplicateId`, `DuplicateSequence`).
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-auction-view/tests/Consumer.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-auction-view/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-auction-view/tests/package.roc
 ```
+
+- [`package.roc`](package.roc) exports `[BidTable]` with zero package dependencies (`0` inline `expect` assertions in [`BidTable.roc`](BidTable.roc)).
+- [`tests/package.roc`](tests/package.roc) (`package [Consumer] { auction: "../package.roc" }`) runs `8` `expect` cases in [`tests/Consumer.roc`](tests/Consumer.roc) covering empty snapshots, ranking and tie-break ordering, paginated `offset`/`limit` slicing, out-of-range offsets, and all five `Failure` variants (`BadLimit`, `TooManyBids`, `BadBid`, `DuplicateId`, `DuplicateSequence`).
 
 ## Scheduled CI & Fleet Registry
 
