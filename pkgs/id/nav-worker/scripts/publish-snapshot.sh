@@ -103,9 +103,9 @@ if ! command -v wrangler >/dev/null 2>&1; then
 fi
 
 if [ "$dry_run" -eq 1 ]; then
-  echo "wrangler r2 object put $bucket/$key --file $snapshot --content-type application/json"
+  echo "wrangler r2 object put $bucket/$key --file $snapshot --content-type application/json --remote"
   exit 0
 fi
 
-wrangler r2 object put "$bucket/$key" --file "$snapshot" --content-type application/json
+wrangler r2 object put "$bucket/$key" --file "$snapshot" --content-type application/json --remote
 echo "published $snapshot to r2://$bucket/$key"
