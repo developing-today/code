@@ -164,11 +164,12 @@ fn sessions_line() -> String {
 /// nothing is ever swept from a misread listing.
 fn parse_listing(out: &str) -> Result<(u64, Vec<TmuxSession>), String> {
     let mut lines = out.lines();
-    let now = lines
+    let now: u64 = lines
         .next()
         .and_then(|line| line.strip_prefix("now "))
         .and_then(|v| v.trim().parse().ok())
-        .ok_or("the listing does not start with the laptop's clock")?;
+        .filter(|&v| v > 0)
+        .ok_or("the listing does not start with a positive laptop clock")?;
     let mut sessions = Vec::new();
     for line in lines.filter(|line| !line.is_empty()) {
         let mut parts = line.splitn(3, ' ');
@@ -177,6 +178,9 @@ fn parse_listing(out: &str) -> Result<(u64, Vec<TmuxSession>), String> {
         else {
             return Err(format!("unreadable tmux listing line: {line:?}"));
         };
+        if name.is_empty() || name.chars().any(char::is_control) {
+            return Err(format!("unreadable tmux session name in: {line:?}"));
+        }
         sessions.push(TmuxSession {
             name: name.to_string(),
             attached: attached
@@ -203,7 +207,7 @@ fn fleet_sessions(sessions: &[TmuxSession]) -> Vec<&TmuxSession> {
 fn sweep_targets(now: u64, sessions: &[TmuxSession], idle_for_s: u64) -> Vec<&TmuxSession> {
     fleet_sessions(sessions)
         .into_iter()
-        .filter(|s| s.attached == 0 && now.saturating_sub(s.activity) > idle_for_s)
+        .filter(|s| s.attached == 0 && s.activity > 0 && now > s.activity && now - s.activity > idle_for_s)
         .collect()
 }
 
@@ -211,10 +215,18 @@ fn sweep_targets(now: u64, sessions: &[TmuxSession], idle_for_s: u64) -> Vec<&Tm
 /// time, that the session still has no attached client, and targets
 /// the exact name (`=name`), so a prefix match never reaches another
 /// session. A name without the `fleet-` prefix is never included.
+fn is_safe_fleet_session_name(name: &str) -> bool {
+    name.len() > FLEET_SESSION_PREFIX.len()
+        && name.starts_with(FLEET_SESSION_PREFIX)
+        && !name.chars().any(|c| c.is_control() || c == ':')
+}
+
 fn sweep_line(names: &[&str]) -> String {
+    let mut seen = std::collections::BTreeSet::new();
     names
         .iter()
-        .filter(|name| name.starts_with(FLEET_SESSION_PREFIX))
+        .copied()
+        .filter(|name| is_safe_fleet_session_name(name) && seen.insert(*name))
         .map(|name| {
             let target = shell_quote(&format!("={name}"));
             format!(
@@ -372,9 +384,13 @@ fn parse_session_args(verb: &str, args: &[String]) -> Result<SessionArgs, String
             }
             "--dry-run" if verb == "sweep" && inline.is_none() => parsed.dry_run = true,
             "--timeout" => {
-                parsed.timeout_s = value("--timeout")?
+                let parsed_timeout: u64 = value("--timeout")?
                     .parse()
                     .map_err(|_| format!("{verb}: --timeout must be seconds"))?;
+                if parsed_timeout == 0 {
+                    return Err(format!("{verb}: --timeout must be more than zero"));
+                }
+                parsed.timeout_s = parsed_timeout;
             }
             _ => return Err(format!("{verb}: unexpected argument {a}")),
         }
@@ -536,15 +552,23 @@ fn parse_exec_args(args: &[String]) -> Result<ExecArgs, String> {
             cwd = Some(v.to_string());
         } else if a == "--timeout" {
             i += 1;
-            timeout_s = args
+            let parsed_timeout: u64 = args
                 .get(i)
                 .ok_or("exec: --timeout needs a value")?
                 .parse()
                 .map_err(|_| "exec: --timeout must be seconds".to_string())?;
+            if parsed_timeout == 0 {
+                return Err("exec: --timeout must be more than zero".to_string());
+            }
+            timeout_s = parsed_timeout;
         } else if let Some(v) = a.strip_prefix("--timeout=") {
-            timeout_s = v
+            let parsed_timeout: u64 = v
                 .parse()
                 .map_err(|_| "exec: --timeout must be seconds".to_string())?;
+            if parsed_timeout == 0 {
+                return Err("exec: --timeout must be more than zero".to_string());
+            }
+            timeout_s = parsed_timeout;
         } else {
             return Err(format!(
                 "exec: unexpected argument {a} (command goes after --)"
@@ -772,5 +796,52 @@ esac
             .output()
             .expect("sh runs");
         assert_eq!(String::from_utf8(out.stdout).unwrap(), "task-22655");
+    }
+
+    #[test]
+    fn parse_listing_refuses_zero_clock_and_control_char_names() {
+        assert!(parse_listing("now 0\n0 1 fleet-a\n").is_err());
+        assert!(parse_listing("now 100\n0 10 fleet-a\x1b[31m\n").is_err());
+        assert!(parse_listing("now 100\n0 10 fleet-a\r\n").is_ok());
+        assert!(parse_listing("now 100\n0 10 fleet-a\tbad\n").is_err());
+    }
+
+    #[test]
+    fn sweep_targets_skips_zero_and_future_activity_timestamps() {
+        let sessions = [
+            session("fleet-zero", 0, 0),
+            session("fleet-future", 0, 2_000),
+            session("fleet-valid", 0, 500),
+        ];
+        let swept: Vec<_> = sweep_targets(1_000, &sessions, 60)
+            .into_iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(swept, ["fleet-valid"]);
+    }
+
+    #[test]
+    fn sweep_line_deduplicates_and_rejects_unsafe_fleet_names() {
+        let line = sweep_line(&[
+            "fleet-a",
+            "fleet-a",
+            "fleet-",
+            "fleet-bad:0",
+            "fleet-esc\x1b",
+            "work",
+        ]);
+        assert_eq!(line.matches("kill-session").count(), 1);
+        assert!(line.contains("=fleet-a"));
+        assert!(!line.contains("fleet-bad:0"));
+        assert!(!line.contains("work"));
+    }
+
+    #[test]
+    fn parse_args_refuses_zero_timeout() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(parse_session_args("sessions", &args(&["--timeout", "0"])).is_err());
+        assert!(parse_session_args("sweep", &args(&["--idle-for=5m", "--timeout=0"])).is_err());
+        assert!(super::parse_exec_args(&args(&["--timeout", "0", "--", "hostname"])).is_err());
+        assert!(super::parse_exec_args(&args(&["--timeout=0", "--", "hostname"])).is_err());
     }
 }
