@@ -85,7 +85,7 @@ The `program/`, `web/` and `stdio/` adapters each wrap `core/App.roc` and produc
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs**: [roc-world/ABI.md#capability-protocol](../../examples/roc-world/ABI.md#capability-protocol) (Wasm32 8-callback Plaza guest ABI v1: `plaza_*`, `plaza_abi_version() -> 1`, compiled to `program/ohms-led-divider.wasm`), [roc-web-wasm/ABI.md#capability-protocol](../../examples/roc-web-wasm/ABI.md#capability-protocol) (browser Web Wasm ABI v1: `web_*`), and [roc-stdio/README.md](../../examples/roc-stdio/README.md) (stdio host adapter driven by [stdio_host.zig](../../examples/roc-stdio/host/src/stdio_host.zig)).
+- **Canonical ABI specs**: [roc-world/ABI.md#capability-protocol](../../examples/roc-world/ABI.md#capability-protocol) (Wasm32 8-callback Plaza guest ABI v1: `plaza_*`, `plaza_abi_version() -> 1`, compiled to `program/ohms-led-divider.wasm`), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser Web Wasm ABI v1: `web_*`), and [roc-stdio/README.md](../../examples/roc-stdio/README.md) (stdio host adapter driven by [stdio_host.zig](../../examples/roc-stdio/host/src/stdio_host.zig)).
 - **Capabilities (`wants`) protocol**: [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) — `wants` in [core/App.roc](core/App.roc) (`core/App.roc:127-128`, `wants = |_model| "{}"`) returns `"{}"` unconditionally, matching `purity = "pure"` and `permissions = []` in [app.toml](app.toml) (`app.toml:22-23`).
 - **Platform bindings**:
   - [program/main.roc](program/main.roc) — binds `App.program` (`core/App.roc:65-75`) to [roc-world/platform.roc](../../examples/roc-world/platform.roc).
