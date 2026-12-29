@@ -22,6 +22,35 @@ from `#5766`): every `services.nix` target is cross-referenced here via
   `pm-stack/platform/workers.json`, tracked `wrangler` configs, secret-name
   hygiene, and deterministic ordering.
 
+## Cloudflare tooling — the wrangler ban (#35124)
+
+Wrangler is banned (Drew's ruling, 2026-12-28); only the `cf` CLI is used for
+Cloudflare work. The census of record, the verified cf equivalent map, and the
+conversion order live in
+[#35124](https://github.com/developing-today/code/issues/35124); the toolchain
+doc is
+[`doc/platform/toolchains/cloudflare-wrangler.md`](../doc/platform/toolchains/cloudflare-wrangler.md)
+(kept path; now the cf toolchain doc).
+
+Converted and proven so far:
+
+- **id-nav publisher** — `pkgs/id/nav-worker/scripts/publish-snapshot.sh`
+  uploads via `cf r2 objects put` (PR #35122, proven end to end).
+- **developing-today/nix-cache** — its own repo: dev/schema scripts and README
+  converted, wrangler devDependency removed (nix-cache PR #36).
+
+Still in flight, and deliberately **not** rewritten in the registry data
+below: the per-unit `build.tool: "wrangler"` values in `deploy/units.json` and
+the `wrangler_config` fields in `deploy/workers-migration-matrix.json`
+describe deploy paths that still run wrangler today — the cf-worker release
+system (census cluster A), the standalone deploy scripts (B), and the
+token-bridge helpers (C). Each converts with its own item and live proof, and
+its registry entry updates in the same change; a registry entry that claimed
+`cf` before its path converted would be planning fiction. The shared set
+`pkgs.cf-wrangler` keeps its name and globs until the wrangler supply
+(`pkgs/wrangler/`, cluster F) retires last. The one recorded exception is
+`wrangler d1 export` (cold-store reaper, cluster G): cf has no d1 export.
+
 ## Commands
 
 Run via `fleet`:

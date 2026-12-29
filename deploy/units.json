@@ -45,7 +45,7 @@
     },
     "pkgs.cf-wrangler": {
       "globs": ["pkgs/cf/**", "pkgs/wrangler/**"],
-      "explain": "Pinned Cloudflare CLI and Wrangler packages used by Worker deploys.",
+      "explain": "Pinned Cloudflare CLI (cf) and Wrangler packages used by Worker deploys. Wrangler is banned (#35124, 2026-12-28): this set keeps its name and globs while the still-unconverted deploy paths (census clusters A-C) run, and the wrangler package supply retires last (cluster F) once they convert to cf.",
       "affects": "users"
     },
     "ci.delivery": {
