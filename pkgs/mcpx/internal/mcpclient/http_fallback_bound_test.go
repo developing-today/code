@@ -172,7 +172,7 @@ func TestSendSSEUnchanged(t *testing.T) {
 // joined event payload exceeds HTTPBodyLimit, with no partial frame delivered.
 func TestSendSSEEventLimitRejectsCombinedData(t *testing.T) {
 	const valuesPerLine = 20000
-	values := make([]string, 520000)
+	values := make([]string, 530000)
 	for i := range values {
 		values[i] = "0"
 	}
@@ -186,7 +186,9 @@ func TestSendSSEEventLimitRejectsCombinedData(t *testing.T) {
 		if start == 0 {
 			line = `{"jsonrpc":"2.0","id":1,"result":{"values":[` + line
 		}
-		if end == len(values) {
+		if end != len(values) {
+			line += ","
+		} else {
 			line += "]}}"
 		}
 		lines = append(lines, "data: "+line)
@@ -208,7 +210,7 @@ func TestSendSSEEventLimitRejectsCombinedData(t *testing.T) {
 	}()
 	select {
 	case got := <-done:
-		if got.err == nil || !strings.Contains(got.err.Error(), strconv.Itoa(defaults.HTTPBodyLimit)) {
+		if got.err == nil || !strings.Contains(got.err.Error(), strconv.Itoa(int(defaults.HTTPBodyLimit))) {
 			t.Fatalf("oversized SSE event result = (%d bytes, %v), want bounded error", len(got.b), got.err)
 		}
 		if len(got.b) != 0 {
