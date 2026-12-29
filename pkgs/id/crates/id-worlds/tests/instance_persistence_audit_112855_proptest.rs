@@ -266,7 +266,12 @@ proptest! {
     #[test]
     fn prop_replay_recorder_keyframes_sealing_flush_and_resume(
         instance_id in arb_slug(),
-        raw_kf_interval in 0_u32..=5_u32,
+        // Header domain starts at 1: ReplayRecorder::start persists the
+        // header via init_replay, whose validate() rejects
+        // keyframe_interval == 0 (id-store instance_persistence
+        // store.rs init_replay -> header.validate()); the recorder's own
+        // clamp (instance_persistence/mod.rs:400) governs cadence only.
+        raw_kf_interval in 1_u32..=5_u32,
         raw_seg_limit in 0_u64..=6_u64,
         frame_count in 1_u64..=16_u64,
         extra_after_resume in 1_u64..=4_u64,

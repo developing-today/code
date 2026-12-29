@@ -287,7 +287,7 @@ proptest! {
             prop_assert!(matches!(
                 builder.add_world(bad_id, bad_j.as_bytes()),
                 Err(GrowthError::Malformed { ref world_id, line: 2 }) if world_id == bad_id
-            ), "expected Malformed { line: 2 }");
+            ), "expected Malformed {{ line: 2 }}");
 
             let view = builder.finish();
             let actual_ids: Vec<String> = view.worlds.iter().map(|w| w.world_id.clone()).collect();
