@@ -38,7 +38,6 @@ use super::{
 /// it.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
-EAD
 /// Upper bound on JSON-RPC messages parsed from a single HTTP or SSE reply body
 /// so a replayed or malformed stream cannot trigger unbounded fanout.
 const MAX_REPLY_MESSAGES: usize = 1024;
