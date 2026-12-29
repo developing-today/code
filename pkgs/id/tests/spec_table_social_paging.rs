@@ -8,8 +8,7 @@
 //! `ItemExceedsBudget`, and missing objects on resumed pages.
 
 use id_core::graph::social::{
-    SocialObject, SocialObjectKind, TraversalEntry, TraversalMark, TraversalProfile, entry_cost,
-    traverse,
+    SocialObject, SocialObjectKind, TraversalEntry, TraversalMark, TraversalProfile, traverse,
 };
 use id_core::graph::social_envelope::SOCIAL_SCHEMA_VERSION;
 use id_core::graph::social_paging::{PagingError, traverse_page};
@@ -63,7 +62,8 @@ fn spec_table_paged_walk_matches_unbounded_traverse() {
         max_visited: 100,
         max_bytes: 1_000_000,
     };
-    let expected = traverse(&objects, &oid(0), &full_profile, allow_all).unwrap();
+    let expected = traverse(&objects, &oid(0), &full_profile, allow_all);
+    assert!(expected.complete);
 
     for page_limit in [1usize, 2, 3, 5] {
         let paged_profile = TraversalProfile {
@@ -92,7 +92,7 @@ fn spec_table_paged_walk_matches_unbounded_traverse() {
             }
         }
 
-        assert_eq!(combined, expected, "page_limit {page_limit}");
+        assert_eq!(combined, expected.entries, "page_limit {page_limit}");
         assert!(page_count >= 1);
     }
 }
@@ -104,7 +104,9 @@ fn spec_table_depth_folding_and_error_conditions() {
         make_obj(1, Some(0), 8),
         make_obj(2, Some(1), 8),
     ];
-    let item_cost = entry_cost(&chain[0]);
+    // The documented per-entry charge (social.rs): two digests plus the
+    // author claim bytes. entry_cost itself is pub(super) on main.
+    let item_cost = 32 + 32 + chain[0].author.len();
 
     let missing_root = traverse_page(
         &chain,
