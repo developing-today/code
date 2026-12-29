@@ -10,7 +10,7 @@ import { tag } from "./fixture.mjs";
 import { version, worldPolicy } from "./world-fixture.mjs";
 
 const require = createRequire(import.meta.url);
-const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+const { Miniflare, convertV4MiniflareOptions } = require("miniflare");
 
 async function actor(name, code) {
   const { outputFiles } = await build({
