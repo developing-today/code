@@ -170,7 +170,7 @@ proptest! {
         } else {
             decoded
         };
-        prop_assert_eq!(recovered, rgba);
+        prop_assert_eq!(&recovered, &rgba);
 
         // Size mismatch must fail closed.
         let short_slice = &recovered[..recovered.len().saturating_sub(1)];

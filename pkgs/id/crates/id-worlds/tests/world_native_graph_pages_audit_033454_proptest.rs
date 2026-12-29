@@ -159,18 +159,20 @@ proptest! {
         let items: Vec<String> = (0..count)
             .map(|i| cid(&[u8::try_from(i).unwrap_or(0)]))
             .collect();
-        let expected_visible: Vec<String> = items
-            .iter()
-            .enumerate()
-            .filter(|(idx, _)| (mask & (1u16 << idx)) != 0)
-            .map(|(_, id)| id.clone())
-            .collect();
+        // Current production contract: `visible` is a fail-closed revocation
+        // predicate, not a filter. Session::open requires visible(object)
+        // (graph_pages.rs Session::open) and Session::answer refuses a whole
+        // page when any item on it is not visible (graph_pages.rs eligible
+        // check); production's own test_page_grants_limits_and_cursors
+        // asserts a hidden item makes run() fail. The pagination half
+        // therefore runs with every item visible; the mask picks one item
+        // for the fail-closed half below.
+        let expected_visible: Vec<String> = items.clone();
 
-        let Ok(snapshot) = Snapshot::pin(&query, items, count) else {
+        let Ok(snapshot) = Snapshot::pin(&query, items.clone(), count) else {
             return Err(TestCaseError::fail("snapshot pin failed"));
         };
-        let visible_set = expected_visible.clone();
-        let visible_fn = |id: &str| visible_set.iter().any(|v| v == id);
+        let visible_fn = |_: &str| true;
 
         let grant = Grant {
             snapshot: &snapshot,
@@ -206,7 +208,7 @@ proptest! {
             return Err(TestCaseError::fail("Journal::reference failed"));
         };
 
-        let mut replay_reader = PageReader::new(snapshot.reference().to_owned(), query, page_limit);
+        let mut replay_reader = PageReader::new(snapshot.reference().to_owned(), query.clone(), page_limit);
         let Ok(mut replay_session) = Session::open(&grant, Some((&journal, &jref))) else {
             return Err(TestCaseError::fail("replay Session::open failed"));
         };
@@ -217,5 +219,40 @@ proptest! {
         }
         prop_assert_eq!(&replay_reader.events, &reader.events);
         prop_assert_eq!(&replay_reader.collected, &expected_visible);
+
+        // Fail-closed half: hiding one item (chosen by mask) refuses the
+        // session at or before the page that would have delivered it, and
+        // only the whole pages before that page are delivered.
+        let hidden_idx = (mask as usize) % count;
+        let hidden = items[hidden_idx].clone();
+        let visible2 = |id: &str| id != hidden;
+        let grant2 = Grant {
+            snapshot: &snapshot,
+            object: snapshot.reference(),
+            publisher: "host",
+            app: "viewer",
+            build_sha256: BUILD_SHA,
+            policy: "viewer-policy",
+            visible: &visible2,
+            max_page: 20,
+            limits: default_limits(),
+        };
+        let mut reader2 = PageReader::new(snapshot.reference().to_owned(), query, page_limit);
+        let Ok(mut session2) = Session::open(&grant2, None) else {
+            return Err(TestCaseError::fail("fail-closed Session::open failed"));
+        };
+        let mut refused = false;
+        for _ in 0..32 {
+            if session2.answer(&mut reader2).is_err() {
+                refused = true;
+                break;
+            }
+            if reader2.cursor.is_null() {
+                break;
+            }
+        }
+        prop_assert!(refused);
+        let hidden_page_start = hidden_idx - (hidden_idx % page_limit);
+        prop_assert_eq!(&reader2.collected, &items[..hidden_page_start]);
     }
 }

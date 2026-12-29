@@ -72,7 +72,7 @@ proptest! {
         use_content_cid in any::<bool>(),
     ) {
         let content = cid(&bytes);
-        let Ok(description) = file(&content, bytes.len() as u64, "bin", &[], "bin") else {
+        let Ok(description) = file(&content, bytes.len() as u64, "bin", &[], "bytes") else {
             return Err(TestCaseError::fail("file descriptor creation failed"));
         };
         let Ok(descriptor_id) = validate(&description) else {
@@ -132,7 +132,7 @@ proptest! {
         mode in 0u8..3u8,
     ) {
         let content = cid(&bytes);
-        let Ok(description) = file(&content, bytes.len() as u64, "bin", &[], "bin") else {
+        let Ok(description) = file(&content, bytes.len() as u64, "bin", &[], "bytes") else {
             return Err(TestCaseError::fail("file descriptor creation failed"));
         };
         let Ok(descriptor_id) = validate(&description) else {
@@ -196,7 +196,7 @@ proptest! {
         bytes in proptest::collection::vec(any::<u8>(), 2..64),
     ) {
         let content = cid(&bytes);
-        let Ok(description) = file(&content, bytes.len() as u64, "bin", &[], "bin") else {
+        let Ok(description) = file(&content, bytes.len() as u64, "bin", &[], "bytes") else {
             return Err(TestCaseError::fail("file descriptor creation failed"));
         };
         let Ok(descriptor_id) = validate(&description) else {

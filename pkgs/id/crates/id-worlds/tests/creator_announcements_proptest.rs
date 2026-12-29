@@ -121,7 +121,7 @@ proptest! {
             .evaluate(fire_ms.saturating_add(20), &worlds, &mut delivery, None)
             .unwrap();
         prop_assert_eq!(out3, vec![EvaluationOutcome::Delivered { id: id.clone() }]);
-        prop_assert_eq!(delivery.delivered_ids, vec![id.clone()]);
+        prop_assert_eq!(&delivery.delivered_ids, &vec![id.clone()]);
 
         let out4 = log
             .evaluate(fire_ms.saturating_add(30), &worlds, &mut delivery, None)

@@ -106,7 +106,7 @@ proptest! {
         let idx1 = build_reference_index(vec![(h1, world_a.clone())], |_| Vec::new());
         let idx2 = build_reference_index(vec![(h2, world_b.clone())], |_| Vec::new());
 
-        let gate = RefreshingWorlds::new(FoldedWorlds::new(Worlds::default(), idx1));
+        let gate = RefreshingWorlds::new(FoldedWorlds::new(Worlds::empty(), idx1));
         prop_assert_eq!(gate.indexed_blob_count(), 1);
         prop_assert!(gate.is_blob_indexed(&h1));
         prop_assert!(!gate.is_blob_indexed(&h2));
@@ -123,7 +123,7 @@ proptest! {
         prop_assert!(!gate.is_blob_indexed(&h2));
 
         // Successful try_refresh swaps live view without altering earlier snapshot.
-        let ok: Result<(), &str> = gate.try_refresh(Ok(FoldedWorlds::new(Worlds::default(), idx2)));
+        let ok: Result<(), &str> = gate.try_refresh(Ok(FoldedWorlds::new(Worlds::empty(), idx2)));
         prop_assert_eq!(ok, Ok(()));
         prop_assert!(!gate.is_blob_indexed(&h1));
         prop_assert!(gate.is_blob_indexed(&h2));

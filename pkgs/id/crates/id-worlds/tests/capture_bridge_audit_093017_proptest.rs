@@ -129,7 +129,18 @@ proptest! {
         let Ok(mut file) = OpenOptions::new().append(true).open(&path) else {
             return Err(TestCaseError::fail("failed to open ring for tail append"));
         };
-        if file.write_all(&tail_junk).is_err() || file.flush().is_err() {
+        // A torn tail is the prefix of a record whose write was cut short:
+        // seq + declared length + a partial payload (the production torn-tail
+        // test in capture_bridge_seal_and_replay.rs uses exactly this shape).
+        // Bare random bytes whose bytes 8..12 declare an impossible length
+        // (> MAX_FRAME_BYTES) are an altered record, not a torn one, and
+        // recover fails closed on them (capture_bridge.rs record_len).
+        let next_seq = 1u64.saturating_add(frames.len() as u64);
+        let mut torn_tail = Vec::new();
+        torn_tail.extend_from_slice(&next_seq.to_le_bytes());
+        torn_tail.extend_from_slice(&100u32.to_le_bytes());
+        torn_tail.extend_from_slice(&tail_junk);
+        if file.write_all(&torn_tail).is_err() || file.flush().is_err() {
             return Err(TestCaseError::fail("failed to write torn tail"));
         }
         drop(file);
@@ -140,7 +151,7 @@ proptest! {
         let Ok(expected_count) = u32::try_from(frames.len()) else {
             return Err(TestCaseError::fail("frame count overflow"));
         };
-        let Ok(expected_dropped) = u64::try_from(tail_junk.len()) else {
+        let Ok(expected_dropped) = u64::try_from(tail_junk.len().saturating_add(12)) else {
             return Err(TestCaseError::fail("tail len overflow"));
         };
         prop_assert_eq!(stats.frames_recovered, expected_count);
@@ -148,8 +159,8 @@ proptest! {
         prop_assert_eq!(recovered.pending(), frames.as_slice());
     }
 
-    /// Recovering a non-empty ring with a different MAC key fails closed with
-    /// `CaptureError::Tampered` on the first sequence number.
+    /// Recovering a multi-record ring with a different MAC key fails closed
+    /// with `CaptureError::Tampered` on the first sequence number.
     #[test]
     fn capture_ring_wrong_mac_key_fails_closed(
         mac_key in any::<[u8; 32]>(),
@@ -166,7 +177,14 @@ proptest! {
         let Ok(mut ring) = CaptureRing::create(&path, mac_key, cfg, first_seq, anchor) else {
             return Err(TestCaseError::fail("CaptureRing::create failed"));
         };
-        if ring.append(&frame, 100).is_err() || ring.flush().is_err() {
+        // Two records: a lone unverifiable final record is dropped as torn
+        // (capture_bridge.rs module doc / recover); a bad record followed by
+        // more data fails closed as Tampered. Production's own wrong-key test
+        // (capture_bridge_seal_and_replay.rs) likewise uses multiple frames.
+        if ring.append(&frame, 100).is_err()
+            || ring.append(&frame, 101).is_err()
+            || ring.flush().is_err()
+        {
             return Err(TestCaseError::fail("append/flush failed"));
         }
         drop(ring);

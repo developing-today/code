@@ -115,8 +115,8 @@ proptest! {
         prop_assert_eq!(view.totals.published, 1);
         prop_assert_eq!(view.totals.drafts, 1);
         prop_assert_eq!(
-            view.announcements,
-            Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
+            &view.announcements,
+            &Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
         );
         prop_assert_eq!(view.index.source, IndexSource::Fresh);
 

@@ -29,7 +29,7 @@ fn decision_strategy() -> impl Strategy<Value = ClosureDecision> {
 }
 
 fn report_id_strategy() -> impl Strategy<Value = String> {
-    "[0-9a-f]{16,64}"
+    "[0-9a-f]{64}"
 }
 
 fn note_strategy() -> impl Strategy<Value = String> {

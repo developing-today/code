@@ -248,7 +248,7 @@ proptest! {
         // Torn trailing line preserves preceding entries and flags journal_torn_tail
         let mut torn = encode_journal(&[
             JournalEntry::Created {
-                world_id: world_a,
+                world_id: world_a.clone(),
                 version: MAX_JOURNAL_VERSION,
             },
             JournalEntry::Revoked {

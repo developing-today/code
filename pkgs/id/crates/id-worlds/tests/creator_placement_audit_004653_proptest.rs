@@ -136,6 +136,9 @@ proptest! {
     ) {
         let now_ms = 500 * DAY_MS;
         let expected = compute_signals(&facts, now_ms);
+        // `expected` is moved into `served` below; the recomputed oracle is
+        // re-derived deterministically for the discrepancy comparison.
+        let expected_recomputed = compute_signals(&facts, now_ms);
         prop_assert!(verify_served(&expected, &facts, now_ms).is_ok());
 
         prop_assume!(flip_continuity || flip_recency || flip_transparency);
@@ -161,10 +164,10 @@ proptest! {
         match res {
             Ok(()) => return Err(TestCaseError::fail("mutated served signals must fail verify_served")),
             Err(discrepancy) => {
-                prop_assert_eq!(discrepancy.identity, facts.identity);
+                prop_assert_eq!(&discrepancy.identity, &facts.identity);
                 prop_assert_eq!(&discrepancy.mismatched, &expected_kinds);
-                prop_assert_eq!(discrepancy.served, served);
-                prop_assert_eq!(discrepancy.recomputed, expected);
+                prop_assert_eq!(&discrepancy.served, &served);
+                prop_assert_eq!(&discrepancy.recomputed, &expected_recomputed);
 
                 let encoded = serde_json::to_string(&discrepancy)
                     .map_err(|err| TestCaseError::fail(format!("serialize discrepancy failed: {err}")))?;

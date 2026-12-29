@@ -103,7 +103,7 @@ proptest! {
         ops in prop::collection::vec(any::<bool>(), 1..8),
     ) {
         let rt = current_thread_rt()?;
-        let (hub, key, moderator) = moderated_hub(&world_name, "top-secret", [key_byte; 32])?;
+        let (hub, key, moderator) = rt.block_on(async { moderated_hub(&world_name, "top-secret", [key_byte; 32]) })?;
         let target = format!("/world/{world_name}/tags/{moderator}/muted");
         let now = now_unix_ms();
 
@@ -157,7 +157,7 @@ proptest! {
         verb in arb_verb(),
     ) {
         let rt = current_thread_rt()?;
-        let (hub, key, _) = moderated_hub(&world_name, "top-secret", [key_byte; 32])?;
+        let (hub, key, _) = rt.block_on(async { moderated_hub(&world_name, "top-secret", [key_byte; 32]) })?;
         let now = now_unix_ms();
         let target = format!("/world/{world_name}/locks/{verb}");
         let lock_val = serde_json::json!({"role": "moderator"});
@@ -187,7 +187,7 @@ proptest! {
         ],
     ) {
         let rt = current_thread_rt()?;
-        let (hub, _, _) = moderated_hub(&world_name, "top-secret", [9; 32])?;
+        let (hub, _, _) = rt.block_on(async { moderated_hub(&world_name, "top-secret", [9; 32]) })?;
         let res = rt.block_on(admission_http(
             &hub,
             Some(&world_name),
@@ -217,7 +217,7 @@ proptest! {
         cap in "[a-z]{1,12}",
     ) {
         let rt = current_thread_rt()?;
-        let (hub, _, _) = moderated_hub("canonical-lobby", "top-secret", [5; 32])?;
+        let (hub, _, _) = rt.block_on(async { moderated_hub("canonical-lobby", "top-secret", [5; 32]) })?;
         let res = rt.block_on(admission_http(
             &hub,
             Some(&missing_world),
@@ -236,7 +236,7 @@ proptest! {
         unknown_scope in "zz[a-z]{3,8}",
     ) {
         let rt = current_thread_rt()?;
-        let (hub, _, moderator) = moderated_hub(&world_name, "top-secret", [11; 32])?;
+        let (hub, _, moderator) = rt.block_on(async { moderated_hub(&world_name, "top-secret", [11; 32]) })?;
 
         let mut speak_ver = 0_u64;
         let mut enter_ver = 0_u64;

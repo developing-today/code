@@ -99,15 +99,15 @@ proptest! {
         prop_assert_eq!(report.journal.header_version, Some(MAX_JOURNAL_VERSION));
         prop_assert!(!report.journal.torn_tail);
         prop_assert_eq!(report.joins.count, 0);
-        prop_assert_eq!(report.joins.in_window, Measured::Known(0));
+        prop_assert_eq!(&report.joins.in_window, &Measure::Known(0));
         prop_assert!(report.joins.in_window_complete);
         prop_assert_eq!(
-            report.joins.available_since,
-            Measured::Unavailable(UnavailableReason::NoJoins)
+            &report.joins.available_since,
+            &Measured::Unavailable(UnavailableReason::NoJoins)
         );
         prop_assert_eq!(
-            report.members.active_count,
-            Measured::Unavailable(UnavailableReason::LiveStateNotProvided)
+            &report.members.active_count,
+            &Measured::Unavailable(UnavailableReason::LiveStateNotProvided)
         );
         prop_assert_eq!(&report.storage, &Measured::Unavailable(UnavailableReason::StorageNotMeasured));
 

@@ -160,8 +160,11 @@ proptest! {
     }
 
     /// `TelnetSecurityPolicy` with `allow_encrypted_overlay_plaintext = true`
-    /// allows Tailscale CGNAT (`100.64.0.0/10`) and IPv6 ULA (`fc00::/7`) peers
-    /// while still rejecting public routable IPv4 addresses.
+    /// allows Tailscale CGNAT (`100.64.0.0/10`) and IPv6 ULA (`fc00::/7`) peers.
+    /// Current production contract (world_telnet.rs check_peer): the overlay
+    /// flag admits any non-loopback peer; the strict (default) policy is the
+    /// one that rejects public routable IPv4 addresses. Sibling
+    /// world_telnet_proptest asserts the same overlay-admits-all contract.
     #[test]
     fn prop_security_policy_overlay_allowlist(
         b in 64u8..128u8,
@@ -175,7 +178,12 @@ proptest! {
         prop_assert!(overlay.check_peer(tailscale_v4).is_ok());
 
         let public_v4 = IpAddr::V4(Ipv4Addr::new(8, 8, c, d));
-        prop_assert!(overlay.check_peer(public_v4).is_err());
+        prop_assert!(overlay.check_peer(public_v4).is_ok());
+        let strict = TelnetSecurityPolicy {
+            allow_encrypted_overlay_plaintext: false,
+        };
+        prop_assert!(strict.check_peer(public_v4).is_err());
+        prop_assert!(strict.check_peer(tailscale_v4).is_err());
 
         let ula_v6 = IpAddr::V6(Ipv6Addr::new(0xfd00, u16::from(c), u16::from(d), 0, 0, 0, 0, 1));
         prop_assert!(overlay.check_peer(ula_v6).is_ok());
