@@ -126,3 +126,82 @@ test("account host rejects unbound authority, switched sessions and out-of-scope
   assert.deepEqual(await operator.client.call("queue"), []);
   assert.equal(host.policy.inspect({ target: proof(5) }).takedowns.length, 0);
 });
+
+test("public reads share the signed catalog, ignore account privilege and recheck visibility on every request", async t => {
+  const { reporter, operator, host, packet, accounts, trust } = await catalog(t);
+  const path = "/takedowns/log", request = () => new Request(origin + path);
+  const options = { origin, trust, admit: () => true, admitPublicLog: () => true };
+  assert.equal((await host.handle(request())).status, 404);
+  assert.throws(() => createTakedownHost(accounts, options));
+  let visible = true, username = "owner-one", allowed = false;
+  trust.publicTarget = target => ({ ...target, username, classification: visible ? "public" : "internal" });
+  const shared = createTakedownHost(accounts, { ...options, admitPublicLog: () => allowed });
+  assert.equal((await shared.handle(request())).status, 429);
+  allowed = true;
+  assert.equal((await shared.handle(new Request("https://other.test" + path))).status, 404);
+  const empty = { cases: [], after: null };
+  async function read(user) {
+    const headers = user ? { cookie: user.request().headers.get("cookie") } : {};
+    const response = await shared.handle(new Request(origin + path, { headers }));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    return response.json();
+  }
+  const write = user => takedownTransport(user.principal, (path, init) => shared.handle(
+    new Request(origin + path, { ...init, headers: { ...init.headers, origin,
+      cookie: user.request().headers.get("cookie") } })));
+  const reporterView = write(reporter);
+  const filing = await reporterView.submit("/takedown", packet);
+  assert.deepEqual(await read(), empty);
+  const { call } = write(operator);
+  const [{ id: caseId }] = await call("queue");
+  const decision = await call("decide", await operator.sign("decide-takedown", {
+    filing: filing.id, item: 0, state: "suspended", prior: null,
+    rationale: "abusive-content", reason: "Private determination",
+  }));
+  const log = await read();
+  assert.deepEqual(log, await read(operator));
+  const [entry] = log.cases[0].entries;
+  assert.equal(entry.provenance, decision.id);
+  assert.equal(entry.username, username);
+  assert.equal(entry.hash, proof(5));
+  assert.equal(entry.caseId, caseId);
+  assert.equal(entry.action, "suspended");
+  assert.equal(entry.status, "stands");
+  assert.equal(entry.rationale, "abusive-content");
+  for (const secret of [reporter.actor, operator.actor, "Private determination", "Private allegation"])
+    assert.equal(JSON.stringify(log).includes(secret), false);
+
+  visible = false;
+  assert.deepEqual(await read(), empty);
+  assert.deepEqual(await read(operator), empty);
+  assert.equal(shared.policy.inspect({ target: proof(5) }).withheld, true);
+  visible = true;
+  username = "owner-two";
+  assert.equal("username" in (await read()).cases[0].entries[0], false);
+  username = "owner-one";
+  assert.deepEqual(await read(), log);
+  const change = mode => operator.sign("set-takedown-publicity", {
+    caseId, prior: decision.id, mode, reason: "Private request",
+  });
+  // Even an exceptional host authorization cannot include a T4 reporter.
+  trust.allowDisclosure = () => true;
+  await assert.rejects(call("moderate", await change("include-accuser")));
+  const hidden = await call("moderate", await change("anonymize"));
+  const redacted = await read();
+  assert.deepEqual(redacted.cases[0].entries.map(row => row.provenance), [decision.id, hidden.id]);
+  assert.equal(JSON.stringify(redacted).includes(username), false);
+  assert.equal(JSON.stringify(redacted).includes("Private request"), false);
+  assert.deepEqual(redacted, await read(operator));
+
+  // A new private item seals the entire merged matter without deleting
+  // the signed history or changing the first item's serving policy.
+  trust.subject = item => ({ ...item, proof: proof(3), classification: "private" });
+  const data = { ...packet.signed.event.data, targets: [{ scope: "object", id: proof(6), namespace: null }] };
+  const signed = await reporter.sign("request-takedown", data);
+  await reporterView.submit("/takedown", { signed, contact: null });
+  assert.deepEqual(await read(), empty);
+  assert.deepEqual(await read(operator), empty);
+  assert.equal((await call("reports", { id: caseId })).reports.length, 2);
+  assert.equal(shared.policy.inspect({ target: proof(5) }).withheld, true);
+});

@@ -38,8 +38,9 @@ function dispatch(intake, request, op, value) {
   }
 }
 
-export function createTakedownHost(accounts, { origin, trust, admit }) {
+export function createTakedownHost(accounts, { origin, trust, admit, admitPublicLog = null }) {
   if (!(accounts instanceof PublisherAccounts) || typeof admit !== "function" ||
+    (admitPublicLog !== null && (typeof admitPublicLog !== "function" || typeof trust?.publicTarget !== "function")) ||
     new URL(origin).origin !== origin || new URL(origin).protocol !== "https:" ||
     !["key", "operator", "ceiling", "goodStanding", "subject", "evidence", "assess", "objectOwner",
       "reconsider"].every(name => typeof trust?.[name] === "function"))
@@ -54,8 +55,18 @@ export function createTakedownHost(accounts, { origin, trust, admit }) {
   const policy = new TakedownPolicy(accounts.namespaces);
   async function handle(request) {
     const url = new URL(request.url);
+    if (url.origin !== origin || url.hash) return refuse(404);
+    // An explicit public budget and independent target projection are
+    // required. Never consult login cookies or elevate an operator view.
+    if (url.pathname === "/takedowns/log") {
+      if (!admitPublicLog) return refuse(404);
+      try {
+        if (admitPublicLog() !== true) return refuse(429);
+        return intake.publicLogResponse(request);
+      } catch { return refuse(503); }
+    }
     const form = url.pathname === formPaths.filing || url.pathname === formPaths.official;
-    if (url.origin !== origin || url.search || url.hash || (!form && url.pathname !== reviewPath)) return refuse(404);
+    if (url.search || (!form && url.pathname !== reviewPath)) return refuse(404);
     if (request.method !== "POST") return refuse(405);
     if (request.headers.get("origin") !== origin) return refuse(403);
     if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")
