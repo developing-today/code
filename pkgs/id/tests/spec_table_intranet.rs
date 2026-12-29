@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
-use id_core::boundary::{AssuranceLevel, DeclarationId, EnforcementPoint, FailureBehaviour};
+use id_core::boundary::{AssuranceLevel, BoundaryDeclaration, EnforcementPoint, FailureBehaviour};
 use id_core::intranet::{
     Assertion, BreakGlass, BreakGlassError, BreakGlassPolicy, ConsentModel, DegradedOutcome,
     Escrow, EscrowError, EscrowPolicy, IntranetDeclaration, IntranetError, NetworkEvidence,
@@ -15,7 +15,7 @@ use id_core::intranet::{
 
 fn base_declaration() -> IntranetDeclaration {
     IntranetDeclaration {
-        boundary: DeclarationId("corp-intranet".to_owned()),
+        boundary: BoundaryDeclaration::default().id,
         version: 1,
         satisfying: [NetworkMechanism::MtlsIdentity].into_iter().collect(),
         required_points: BTreeSet::new(),
@@ -24,7 +24,7 @@ fn base_declaration() -> IntranetDeclaration {
         overlay_peers: BTreeSet::new(),
         mtls_identities: ["alice@corp.example".to_owned()].into_iter().collect(),
         idp_issuers: BTreeSet::new(),
-        idp_min_assurance: AssuranceLevel::Medium,
+        idp_min_assurance: AssuranceLevel::OrgAttested,
         failure: FailureBehaviour::Deny,
         step_up: StepUpPolicy::default(),
         degraded: Some(DegradedOutcome::FailClosed),
@@ -106,7 +106,7 @@ fn intranet_declaration_validation_error_matrix() {
     let mut req_point_empty = base_declaration();
     req_point_empty
         .required_points
-        .insert(EnforcementPoint::Edge);
+        .insert(EnforcementPoint::Login);
     assert_eq!(
         req_point_empty.validate(),
         Err(IntranetError::RequiredPointWithoutMechanisms)
@@ -132,7 +132,7 @@ fn escrow_consent_revocation_and_break_glass_rules() {
     let assertion = Assertion {
         subject: "alice".to_owned(),
         claim_kind: "dept".to_owned(),
-        assurance: AssuranceLevel::High,
+        assurance: AssuranceLevel::ProviderVerified,
         issuer: "idp.corp".to_owned(),
         recipient: "svc.corp".to_owned(),
         opaque_ref: "ref-001".to_owned(),

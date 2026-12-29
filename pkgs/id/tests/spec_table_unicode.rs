@@ -10,7 +10,7 @@
 //! - Ordinary ASCII, whitespace, C0/C1 controls, and immediate neighbor codepoints
 //!   outside each Cf range return `false`.
 
-use id_core::unicode::is_format_char;
+use id_core::is_format_char;
 
 #[test]
 fn spec_table_unicode_format_char_inclusive_endpoints() {
