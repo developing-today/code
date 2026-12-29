@@ -225,7 +225,8 @@ test("file transport uses a live publisher binding and accounts for the authenti
   assert.equal((await send("store", new Uint8Array(bytes.length))).status, 403);
   assert.equal((await send("store", bytes.subarray(1))).status, 403);
   assert.equal((await send("store", bytes)).status, 204);
-  assert.equal((await send("pin")).status, 204);
+  assert.equal((await send("pin", new Uint8Array([1]), { extra: { "content-length": "0" } })).status, 403);
+  assert.equal((await send("pin", new Uint8Array())).status, 204);
   assert.equal((await send("replica")).status, 204);
   for (const action of ["drop", "configure", "serve?account=" + a.id])
     assert.equal((await send(action)).status, 403);

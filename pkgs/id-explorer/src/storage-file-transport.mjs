@@ -51,8 +51,15 @@ export async function publicationTransfer(request, { origin, resolveFile, sessio
     publication && stableId.test(publication) && !request.headers.has("content-encoding") &&
     !request.headers.has("range"));
   const store = action === "store";
-  check(store ? request.headers.get("content-type") === "application/octet-stream" : request.body === null);
+  if (store) check(request.headers.get("content-type") === "application/octet-stream");
+  else if (request.body !== null) {
+    // Workers can send an empty POST as a stream. Check its contents too.
+    const length = request.headers.get("content-length");
+    check(length === null || length === "0");
+    for await (const part of request.body) check(part.byteLength === 0);
+  }
   const grant = await resolveFile(actor(session), publication, action);
+  check(grant);
   const { namespace, object, file } = grant;
   check(typeof namespace === "string" && stableId.test(namespace) && file.kind === "file" &&
     descriptor(file) === object && typeof grant.current === "function");
