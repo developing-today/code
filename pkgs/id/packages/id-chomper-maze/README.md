@@ -9,7 +9,7 @@ still lets the ghost move. Blocked commands leave the state untouched.
 Pellets award 10, power pellets award 50 and power lasts four turns including
 pickup. A powered contact awards 200 and respawns the ghost. Unpowered
 contact loses; the final pellet otherwise wins without another ghost move.
-This package has no clock, terminal, sprites, or hosted game.
+This package is the pure zero-dependency rules core (no clock, terminal, or sprites); the companion `roc-stdio` terminal host lives in [`../../examples/chomper-maze-stdio/README.md`](../../examples/chomper-maze-stdio/README.md).
 
 Ghost decisions use one flood of the player's connected area, adding each
 reachable cell to the frontier once. Ghost selection preserves the existing
@@ -31,6 +31,23 @@ would put the player in danger can still be legal.
   space, one `P`, one `G`, closed border, at least one pellet) or returns
   `Err(Failure.BadLayout)`.
 - `Maze.remaining(state)` counts remaining pellets and power pellets.
-- `Maze.legal_moves(state)` returns accepted directions without advancing a turn.
+- `Maze.legal_moves(state) -> Try(List(Direction), Failure)` validates the state (returning `Err(Failure.BadState)` if malformed) and returns accepted directions without advancing a turn.
 - `Maze.play(state, direction)` validates state/openness and evaluates one turn,
   returning `Err(Finished)`, `Err(BadState)`, or `Err(Blocked)` on refusal.
+## Testing
+
+Run with the repository-pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-chomper-maze/tests/package.roc
+```
+
+The [consumer test manifest](tests/package.roc) exposes `Consumer`.
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).
