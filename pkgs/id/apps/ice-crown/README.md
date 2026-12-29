@@ -36,14 +36,16 @@ Declared in `app.toml`:
 - **Build & test:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh` (and `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `../../../packages/id-midway-kit/package.roc`). From the repository root:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/ice-crown/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/ice-crown/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/ice-crown/game/main.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app ice-crown
 nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/stdio/build.sh
-python3 -I pkgs/id/scripts/roc_app_census.py --check --app ice-crown
 ```
 
 ## Host ABI & Platform Contracts
@@ -78,3 +80,4 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` exchange contract for manifest drift series.
