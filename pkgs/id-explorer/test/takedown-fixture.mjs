@@ -27,7 +27,7 @@ export const submit = (actor, data, overrides) => signControl(actor.keys.private
   at: Date.now(), nonce: crypto.randomUUID(), operation: "request-takedown", data, ...overrides,
 });
 
-export async function fixture(t, { circles = false, accountHost = false, outlet, channel } = {}) {
+export async function fixture(t, { circles = false, accountHost = false, sharedReview = false, outlet, channel } = {}) {
   const admin = await pair();
   const operator = "u-" + Buffer.from(await crypto.subtle.exportKey("raw", admin.publicKey)).toString("hex");
   const { outputFiles } = await build({
@@ -126,16 +126,25 @@ export async function fixture(t, { circles = false, accountHost = false, outlet,
                 basis: ref?.id, credible: event.data.reason !== "unassessed" };
             },
           };
-          if (${!!accountHost}) this.host = createTakedownHost(this.accounts, {
-            origin: "${origin}", trust, admit: () => true, circleFollows: ${!!circles},
-          });
-          else this.intake = new TakedownIntake(this.accounts, trust);
+          if (${!!accountHost || !!sharedReview}) {
+            const bindAdministration = ${!!sharedReview} ? cases => {
+              this.administration ??= new AdministrationFixture(this.storage, this.accounts, "${operator}", cases);
+              return this.administration.admin;
+            } : null;
+            const host = origin => createTakedownHost(this.accounts, {
+              origin, trust, admit: () => true, circleFollows: ${!!circles}, bindAdministration,
+            });
+            this.host = host("${origin}");
+            if (${!!sharedReview}) this.pm = host("https://pm.test");
+          } else this.intake = new TakedownIntake(this.accounts, trust);
           this.policy = this.host?.policy ?? new TakedownPolicy(this.accounts.namespaces);
         }
         async fetch(request) {
           const path = new URL(request.url).pathname;
-          if (this.host && (path === "/private/takedowns" || Object.values(formPaths).includes(path)))
-            return this.host.handle(request);
+          if (this.host && (path === "/private/takedowns" || Object.values(formPaths).includes(path))) {
+            const pm = this.pm && new URL(request.url).origin === "https://pm.test";
+            return (pm ? this.pm : this.host).handle(request);
+          }
           if (path === "/takedowns/log") return this.intake.publicLogResponse(request);
           if (path === "/private/takedowns/notices") return this.intake.receivePeerDelivery(request);
           if (path === "/try/store/auth") return this.accounts.handle(request);
@@ -345,9 +354,16 @@ export async function fixture(t, { circles = false, accountHost = false, outlet,
     if (!response.ok) assert.fail(response.status + " " + await response.text());
     return response.json();
   }
-  function client(user) {
-    return takedownTransport(() => user, (path, options) => runtime.dispatchFetch(origin + path, {
-      ...options, headers: { ...options.headers, origin, cookie: user.cookie },
+  function accountRequest(user, url, options) {
+    const site = new URL(url).origin;
+    assert.ok(site === origin || (sharedReview && site === "https://pm.test"));
+    return runtime.dispatchFetch(url, {
+      ...options, headers: { ...options.headers, cookie: user.cookie },
+    });
+  }
+  function client(user, site = origin) {
+    return takedownTransport(() => user, (path, options) => accountRequest(user, site + path, {
+      ...options, headers: { ...options.headers, origin: site },
     }));
   }
   async function publicLog(query = {}, method = "GET") {
@@ -371,9 +387,14 @@ export async function fixture(t, { circles = false, accountHost = false, outlet,
     assert.equal(response.headers.get("cache-control"), "no-store");
     return packet ? response.json() : response.text();
   }
-  async function login(keys) {
-    const user = await signIn(runtime, keys);
-    return { ...user, keys, ...await send(user, "id") };
+  async function login(keys, site = origin) {
+    const user = await signIn(runtime, keys, site);
+    if (site === origin) return { ...user, keys, ...await send(user, "id") };
+    const response = await accountRequest(user, site + "/fixture", {
+      method: "POST", headers: { origin: site }, body: JSON.stringify({ op: "id" }),
+    });
+    assert.equal(response.status, 200);
+    return { ...user, keys, ...await response.json() };
   }
   // Exercise the real ID device challenge and session path. Only the
   // status and presence of a session are returned to the assertion.
@@ -415,5 +436,6 @@ export async function fixture(t, { circles = false, accountHost = false, outlet,
     return response.json();
   }
   await restart();
-  return { endpoint: async () => (await runtime.ready).origin, send, client, publicLog, restart, login, signInFrom, pairFrom, people, form, circle, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
+  return { ...(sharedReview && { accountRequest }),
+    endpoint: async () => (await runtime.ready).origin, send, client, publicLog, restart, login, signInFrom, pairFrom, people, form, circle, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
 }
