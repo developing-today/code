@@ -167,7 +167,7 @@ export const midway = new Map([
     [["a","Prev"],["d","Next"],["x","Cross"]])],
   ["crown-crossing", clubGame("boards","Solo","Crown Crossing",
     "Move A up the court against the CPU. Walk straight or capture diagonally. Reach the far rank or block every rival pawn to win, then choose Next for a harder court.",
-    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Walk"],["z","Take L"],["f","Take R"],["hint","Hint −15"],["next","Next"]])],
+    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Walk"],["z","Take L"],["f","Take R"],["hint","Hint −15"],["help","Help"],["next","Next"]])],
   ["orchard-eights", clubGame("cards","Solo","Orchard Eights",
     "Match the centre card by rank or active suit. Choose the next suit before playing a wild eight. Draw or pass only when blocked.",
     [["a","Left"],["d","Right"],["w","Suit"],["x","Play"],["z","Draw"]])],
@@ -311,7 +311,7 @@ export function gameKey(key) {
   if (arrow >= 0) return arrows[arrow][0];
   // Word commands that a touch button sends as is. No keyboard event's key is
   // spelled in lower case like these, so they never shadow a typed key.
-  if (["reset","tick","end","bot","jump","slide","next","hint","wait"].includes(key)) return key;
+  if (["reset","tick","end","bot","jump","slide","next","hint","help","wait"].includes(key)) return key;
   return /^[a-z]$/i.test(key) ? key.toLowerCase() : null;
 }
 
