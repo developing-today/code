@@ -119,7 +119,6 @@ fn overflow_latches_and_emits_sorted_cancellations_on_drain() {
             pointer_id: 7,
             x: 0,
             y: 0,
-            at_ms: u64::try_from(step).unwrap_or(0) + 3,
         }));
     }
     assert_eq!(queue.remaining_capacity(), 0);
@@ -130,7 +129,6 @@ fn overflow_latches_and_emits_sorted_cancellations_on_drain() {
         pointer_id: 7,
         x: 0,
         y: 0,
-        at_ms: 999,
     }));
     assert!(queue.is_overflowed());
     assert!(!queue.can_push_fling());

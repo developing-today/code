@@ -55,12 +55,24 @@ fn blob_put_frame_enforces_size_bounds_and_matches_receipt_contract() -> Result<
         }
     );
 
+    // The receipt reader does not validate the hash's shape: the host
+    // checks the claimed hash against the bytes (see blobs.rs and its
+    // unit test using hash "ab"), so a short host hash reads back as-is.
     let short_hash = json!({
         "type": "blob_stored",
         "hash": "deadbeef",
         "size": 4,
     });
-    assert!(blob_receipt(&short_hash).is_err());
+    assert_eq!(
+        blob_receipt(&short_hash)?,
+        BlobReceipt {
+            hash: "deadbeef".to_owned(),
+            size: 4,
+        }
+    );
+    // What the contract does refuse: a missing hash or a missing size.
+    assert!(blob_receipt(&json!({"type": "blob_stored", "size": 4})).is_err());
+    assert!(blob_receipt(&json!({"type": "blob_stored", "hash": "deadbeef"})).is_err());
     Ok(())
 }
 

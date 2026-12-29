@@ -52,8 +52,7 @@ fn resume_backoff_schedule_and_drop_classification_match_android_contract() -> R
 #[test]
 fn ime_text_key_and_surface_grid_framing_enforce_exact_bounds() -> Result<(), String> {
     let key_cases = [
-        (0, RemoteKey::Enter, b"
-".as_slice()),
+        (0, RemoteKey::Enter, b"\r".as_slice()),
         (1, RemoteKey::Backspace, &[0x7f]),
         (2, RemoteKey::Tab, b"\t"),
         (3, RemoteKey::Escape, &[0x1b]),

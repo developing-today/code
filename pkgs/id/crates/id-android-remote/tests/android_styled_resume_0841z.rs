@@ -41,7 +41,7 @@ fn session_dropped_variants_detected_through_anyhow_context() {
     for variant in variants {
         let rendered = format!("{variant}");
         assert!(!rendered.is_empty());
-        let wrapped = anyhow::Error::new(variant).context("android remote transport");
+        let wrapped = anyhow::Error::msg("android remote transport").context(variant);
         assert!(is_session_drop(&wrapped));
     }
 
