@@ -56,11 +56,11 @@ Predecessor record: `doc/2026-11-09T04-43-05Z_design_id5788_build_variants.md`
 
 ## Validation
 
-`python3 -I validate.py` passes against the current tree: all 9 non-default
-root Cargo features are accounted for (6 shipped catalogued — `world-state`
+`python3 -I validate.py` passes against the current tree: all 10 non-default
+root Cargo features are accounted for (7 shipped catalogued — `world-state`
 with compatibility alias `world`, `sandbox-exec` with compatibility alias
-`sandbox`, `ssh→ssh-serve`, `web`, `dht`, and `currency-registry-postgres` —
-plus `currency-poc-tb` declared unrepresentable); every shipped forwarding
+`sandbox`, `ssh→ssh-serve`, `web`, `dht`, `currency-registry-postgres`, and
+`postgres-profile` — plus `currency-poc-tb` declared unrepresentable); every shipped forwarding
 exists in its seam crate today (`id-web/sandbox` test-only gate removed in
 S2); `requires` acyclic; groups consistent; all 7 profiles resolve with at
 most one selected member per group; the golden vector's feature set equals
@@ -101,7 +101,8 @@ blocked by the upstream `cargo check -p id-store` failure tracked in #14315.
   user-profile mechanism are its first acceptance inputs.
 - S10 implements `roc-composer` with `rust` as its compile
   prerequisite and the conventions boundary as a hard constraint.
+
 ## Scheduled verification & fleet registry
 
-- **Workspace CI workflow:** [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) runs on a daily `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch` (`10–360 min` per-job timeouts covering `pkgs/id` workspace verification).
+- **Workspace CI workflow:** [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) runs on a daily `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch` (`5–60 min` per-job timeouts covering `pkgs/id` workspace verification).
 - **Fleet schedule registry:** Indexed under Surface 4 in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).

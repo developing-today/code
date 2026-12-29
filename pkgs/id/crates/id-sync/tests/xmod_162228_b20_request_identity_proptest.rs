@@ -14,13 +14,15 @@ fn arb_binding(issued_at: u64, expires_at: u64) -> impl Strategy<Value = QueryBi
         prop::collection::vec(any::<u8>(), 0..=48),
         any::<u32>(),
     )
-        .prop_map(move |(query_digest, scope, initial_max_hops)| QueryBinding {
-            query_digest,
-            scope,
-            issued_at,
-            expires_at,
-            initial_max_hops,
-        })
+        .prop_map(
+            move |(query_digest, scope, initial_max_hops)| QueryBinding {
+                query_digest,
+                scope,
+                issued_at,
+                expires_at,
+                initial_max_hops,
+            },
+        )
 }
 
 fn make_binding(

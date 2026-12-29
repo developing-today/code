@@ -52,11 +52,11 @@ Declared in `app.toml` (`id = "paint-plan"`, `name = "Paint Plan"`, `version = "
 
 ## Checks
 
-Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/paint-plan/core/main.roc  # 37 inline expect checks in core/App.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/paint-plan && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/paint-plan && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/paint-plan && bash stdio/build.sh'
 ```

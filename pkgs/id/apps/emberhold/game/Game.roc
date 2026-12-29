@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 # Emberhold. Reassign two of the three settlers freely, then order one
 # shift. A shift harvests, feeds everyone, heats the fort in winter, and
@@ -628,15 +629,12 @@ records = |m| {
 pad3 : U64 -> Str
 pad3 = |n| if n < 10 { "00${n.to_str()}" } else if n < 100 { "0${n.to_str()}" } else { n.to_str() }
 
-pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
-
 snapshot_suffix : Model -> Str
 snapshot_suffix = |m|
     if m.debt == hint_total(m.hints) and m.restarts == 0 {
         if m.hints == 0 { "" } else { "!${m.hints.to_str()}" }
     } else {
-        "!${m.hints.to_str()}${pad3(m.debt)}${pad2(m.restarts)}"
+        "!${m.hints.to_str()}${pad3(m.debt)}${RocText.zero_pad(m.restarts, 2)}"
     }
 
 snapshot : Model -> Str

@@ -1,3 +1,10 @@
+//! ABI.md drift audit (20261227-072155, base b17567ca2286): verified zero ABI drift
+//! against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`. Pure safe Rust cross-module proptest
+//! for `id_sync::federation::slices` (`b22`, `b23`, `b24`, `b32`) with zero `unsafe`
+//! blocks, zero FFI exports, and zero Roc host ABI bindings.
+//! Refs #20792, Refs #20785.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use std::collections::{BTreeMap, BTreeSet};

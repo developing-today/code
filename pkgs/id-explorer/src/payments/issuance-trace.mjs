@@ -275,7 +275,7 @@ function replay(unit, trueUnit, entitlements, exchange, treasury) {
         line(to, amount);
         if (kind === "conversion") {
           check(leg.target_unit === trueUnit && graphId(leg.exchange_id) &&
-            await exchange({ ...context, purchase_id, amount: leg.amount }) === true);
+            await exchange({ ...context, purchase_id, amount: leg.amount, issuance_tx: origin.tx_id }) === true);
           exchanges.add(leg.exchange_id);
           merge(exchanged, moving);
         } else {

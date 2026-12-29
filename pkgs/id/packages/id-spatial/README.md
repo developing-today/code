@@ -216,4 +216,13 @@ The package exports `GridLine`, `Visibility`, `FieldOfView`, `Fog`,
 - `RectBounds.roc` (10 `expect` assertions) — 2D integer AABB helpers (`Rect`; `make`, `right`, `bottom`, `area`, `is_empty`, `contains_point`, `intersects`, `intersection`, `inset`).
 
 The consumer package includes `ChunkGrid0629z` and `RectBounds0014z`.
-`SpatialGeometry2009z` and `VisibilityHit0400z` remain outside the test manifest.
+`SpatialGeometry2009z` and `VisibilityHit0400z` cover fog geometry,
+visibility prefixes, blockers and corner occlusion.
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

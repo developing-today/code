@@ -53,8 +53,23 @@ EVENTS_BROKER_URL = "https://queue-broker.security.cab"
 # the sink table itself; the direct INSERT in sink.ts remains the
 # outage fallback (unset this var to revert to it).
 
+# Check orchestrator (#34661 one-time checklist, item 3 — enabled
+# 2026-12-28 on Drew's order): "on" turns on automatic check dispatch
+# on push / pull_request webhooks (index.ts gates both on this exact
+# value). App 5612056 carries Checks: Read & Write, accepted on the
+# developing-today, developing-today-forks, and dezren39 installations.
+CHECK_ORCHESTRATOR_ENABLED = "on"
+
 # The d1-gateway Worker's Gateway entrypoint (pkgs/d1-gateway/worker).
 [[services]]
 binding = "D1GW"
 service = "d1-gateway"
 entrypoint = "Gateway"
+
+# GitHub App check-run orchestrator vars:
+#   CHECK_ORCHESTRATOR_ENABLED   = "on" to auto-dispatch checks on push/PR webhooks
+#                                  (set to "on" in [vars] above, 2026-12-28, #34661)
+#   CHECK_ORCHESTRATOR_REPOS     = comma-separated repo allowlist (defaults to FLEET_REPOS)
+#   CHECK_BLACKSMITH_FALLBACK_MS = queued-time ms before Blacksmith falls back to ubuntu-24.04 (default 300000)
+# Requires GitHub App (5612056) permissions: Checks (Read & Write) + webhook events
+# `check_run` and `check_suite` for GitHub UI "Re-run" manual triggers.

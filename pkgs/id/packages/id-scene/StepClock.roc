@@ -1,3 +1,9 @@
+# ABI.md drift audit (2026-12-28, base e5b81e7828bc):
+# Audited against pkgs/id/examples/roc-world/ABI.md and
+# pkgs/id/examples/roc-world/platform.roc.
+# Pure Roc StepClock simulation timing module; zero FFI exports
+# or Roc host ABI shims.
+# Status: zero ABI drift (Refs #20792, Refs #20785).
 import foundation.Ascii
 ## Split elapsed time into a bounded batch of simulation ticks and a fractional remainder.
 StepClock := {}.{

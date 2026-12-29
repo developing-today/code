@@ -308,6 +308,49 @@ describe("committed attrs on mouse-up", () => {
     expect(committed?.attrs.width).toBe(240);
     expect(committed?.attrs.height).toBe(120);
   });
+
+  it("zero-delta click on a resize handle does not commit width/height attrs", () => {
+    const { view } = createViewWithImage();
+    views.push(view);
+    const unsized = richSchema.nodes.image.create({
+      src: "/blob/fakehash?filename=test.png",
+      alt: "original alt",
+    });
+    const { nv, img } = createNodeView(view, unsized);
+    nodeViews.push(nv);
+    img.style.width = "110px";
+    img.style.height = "20px";
+
+    const initialDoc = view.state.doc;
+    const handle = nv.dom.querySelector<HTMLElement>(".pm-image-resize-nw");
+    expect(handle).not.toBeNull();
+    mouse(handle as Element, "mousedown", 100);
+    mouse(document, "mouseup", 100);
+
+    expect(view.state.doc).toBe(initialDoc);
+  });
+
+  it("zero-delta mousemove on a resize handle does not commit width/height attrs", () => {
+    const { view } = createViewWithImage();
+    views.push(view);
+    const unsized = richSchema.nodes.image.create({
+      src: "/blob/fakehash?filename=test.png",
+      alt: "original alt",
+    });
+    const { nv, img } = createNodeView(view, unsized);
+    nodeViews.push(nv);
+    img.style.width = "110px";
+    img.style.height = "20px";
+
+    const initialDoc = view.state.doc;
+    const handle = nv.dom.querySelector<HTMLElement>(".pm-image-resize-se");
+    expect(handle).not.toBeNull();
+    mouse(handle as Element, "mousedown", 100);
+    mouse(document, "mousemove", 100);
+    mouse(document, "mouseup", 100);
+
+    expect(view.state.doc).toBe(initialDoc);
+  });
 });
 
 // ── update() src sync (#1392) ─────────────────────────────────────

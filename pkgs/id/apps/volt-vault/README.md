@@ -32,7 +32,7 @@ Supports both compact canonical `VV1...` replay snapshots (classic Tower 1–3 r
 
 ## Platforms, build, and test
 
-Per `app.toml` (`id = "volt-vault"`, `name = "Volt Vault"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "platform", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/volt-vault"`), this app declares `purity = "impure"`, `permissions = ["time.tick"]` (`wants` at `game/Game.roc:120`), `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/volt-vault-web.wasm"`, and targets `roc-world`, `roc-web-wasm`, and `roc-stdio` from the shared `game/Game.roc` package (120 inline `expect` checks):
+Per `app.toml` (`id = "volt-vault"`, `name = "Volt Vault"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "platform", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/volt-vault"`), this app declares `purity = "impure"`, `permissions = ["time.tick"]` (`wants` at `game/Game.roc:119-129` via `RocCap.beat_subscription(active, raw_ms)`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/volt-vault-web.wasm"`, and targets `roc-world`, `roc-web-wasm`, and `roc-stdio` from the shared `game/Game.roc` package (120 inline `expect` checks):
 
 ```sh
 roc test pkgs/id/apps/volt-vault/game/main.roc
@@ -57,3 +57,10 @@ bash pkgs/id/apps/volt-vault/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`wants`, `game/Game.roc:119-129`)**: calls
+  `RocCap.beat_subscription(active, raw_ms)` (`time.tick:<raw_ms>` starting
+  at 600/420/300 ms for Easy/Normal/Hard, −60 ms per tower stage, −40 ms
+  in Overload, 120 ms floor; `{}` when idle, paused, help open, or finished),
+  conforming to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+  matching `purity = "impure"` and `permissions = ["time.tick"]` in `app.toml`.

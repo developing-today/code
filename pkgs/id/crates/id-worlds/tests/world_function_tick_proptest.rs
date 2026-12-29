@@ -170,12 +170,16 @@ proptest! {
             |_hash| None,
         )
         .err();
-        prop_assert!(matches!(
+        let is_dup = matches!(
             dup_err,
             Some(FunctionTickDriverCheckpointError::DuplicateBinding {
                 user: ref u,
                 name: ref n,
             }) if u == &user && n == &name
-        ));
+        );
+        prop_assert!(
+            is_dup,
+            "expected DuplicateBinding for {user}/{name}, got {dup_err:?}"
+        );
     }
 }

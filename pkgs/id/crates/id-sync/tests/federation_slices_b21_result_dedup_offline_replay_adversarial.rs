@@ -35,11 +35,20 @@ fn offline_replay_result_set_merges_provenance_and_rejects_conflicting_body_dige
     let peer_2: PeerKey = [0x02u8; 32];
     let peer_3: PeerKey = [0x03u8; 32];
 
-    assert_eq!(set.register(rid, body_a, peer_1, vec![1, 2]), Registration::New);
+    assert_eq!(
+        set.register(rid, body_a, peer_1, vec![1, 2]),
+        Registration::New
+    );
     // Same body from another responder merges provenance without replacing first.
-    assert_eq!(set.register(rid, body_a, peer_2, vec![3, 4]), Registration::Merged);
+    assert_eq!(
+        set.register(rid, body_a, peer_2, vec![3, 4]),
+        Registration::Merged
+    );
     // Duplicate responder proof keeps original proof (or_insert semantics).
-    assert_eq!(set.register(rid, body_a, peer_1, vec![9, 9]), Registration::Merged);
+    assert_eq!(
+        set.register(rid, body_a, peer_1, vec![9, 9]),
+        Registration::Merged
+    );
     // Conflicting body digest for the same ResultId is rejected; first body stands.
     assert_eq!(
         set.register(rid, body_b, peer_3, vec![5, 6]),
@@ -91,7 +100,12 @@ fn offline_replay_coordinator_attaches_in_flight_and_reuses_original_reservation
     let caller_resv: ReservationId = [0x99u8; 32];
 
     let v1 = coord.observe(req, orig_resv, 100, 10);
-    assert_eq!(v1, ShortCircuit::NewWork { reservation: orig_resv });
+    assert_eq!(
+        v1,
+        ShortCircuit::NewWork {
+            reservation: orig_resv
+        }
+    );
     assert!(v1.requires_execution());
     assert!(!v1.is_short_circuited());
 
@@ -187,7 +201,10 @@ fn offline_replay_evicted_results_never_rerun_and_block_late_completion() {
         Err(DedupError::OutcomeConflict)
     );
     // At exact expiry boundary now == expires_at, verdict becomes Expired.
-    assert_eq!(coord.observe(req, [0xFFu8; 32], 100, 100), ShortCircuit::Expired);
+    assert_eq!(
+        coord.observe(req, [0xFFu8; 32], 100, 100),
+        ShortCircuit::Expired
+    );
 }
 
 #[test]
@@ -199,24 +216,36 @@ fn offline_replay_expiry_boundary_and_capacity_fail_closed_with_auto_prune() {
     let stale: RequestId = [0x84u8; 32];
 
     // Pre-expired fresh request is rejected without consuming capacity.
-    assert_eq!(coord.observe(stale, [0x01u8; 32], 50, 50), ShortCircuit::Expired);
+    assert_eq!(
+        coord.observe(stale, [0x01u8; 32], 50, 50),
+        ShortCircuit::Expired
+    );
     assert!(coord.is_empty());
 
     assert_eq!(
         coord.observe(r1, [0x11u8; 32], 50, 10),
-        ShortCircuit::NewWork { reservation: [0x11u8; 32] }
+        ShortCircuit::NewWork {
+            reservation: [0x11u8; 32]
+        }
     );
     assert_eq!(
         coord.observe(r2, [0x22u8; 32], 100, 10),
-        ShortCircuit::NewWork { reservation: [0x22u8; 32] }
+        ShortCircuit::NewWork {
+            reservation: [0x22u8; 32]
+        }
     );
-    assert_eq!(coord.observe(r3, [0x33u8; 32], 200, 49), ShortCircuit::LedgerFull);
+    assert_eq!(
+        coord.observe(r3, [0x33u8; 32], 200, 49),
+        ShortCircuit::LedgerFull
+    );
     assert_eq!(coord.len(), 2);
 
     // At now == 50, r1 is expired and auto-pruned during observe(r3), allowing r3.
     assert_eq!(
         coord.observe(r3, [0x33u8; 32], 200, 50),
-        ShortCircuit::NewWork { reservation: [0x33u8; 32] }
+        ShortCircuit::NewWork {
+            reservation: [0x33u8; 32]
+        }
     );
     assert_eq!(coord.len(), 2);
 }

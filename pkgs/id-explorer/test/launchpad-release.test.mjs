@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { matchesGlob } from "node:path";
 import { tmpdir } from "node:os";
@@ -24,6 +25,16 @@ test("oracle: only pending push builds coalesce, active builds and explicit rele
   assert.ok(top.includes("group: id-launchpad-build-${{ github.event_name == 'push' && 'main' || github.run_id }}"));
   assert.match(top, /\nconcurrency:\n  group: [^\n]+\n  cancel-in-progress: false\n/);
   assert.doesNotMatch(top, /\n  queue: max/);
+});
+
+test("oracle: a stalled shard checkout cannot consume the browser compiler budget", () => {
+  const shards = workflow.split("\n  browser-modules:\n")[1].split("\n  apps:\n")[0];
+  assert.match(shards, /\n    timeout-minutes: 120\n/);
+  const checkout = shards.split("\n      - uses: actions\/checkout@")[1].split("\n      - ")[0];
+  assert.match(checkout, /^[0-9a-f]{40}[^\n]*\n        timeout-minutes: 5(?:\n|$)/);
+  assert.doesNotMatch(checkout, /continue-on-error/);
+  const compile = shards.split("\n      - name: Compile browser modules\n")[1].split("\n      - ")[0];
+  assert.doesNotMatch(compile, /timeout-minutes/);
 });
 
 test("oracle: the release candidate measures payments alone and gates on every Node test exactly once", t => {
@@ -341,8 +352,52 @@ test("census reads candidate files and joins them to bounded read-only endpoint 
     assert.equal(report.serviceIds[0], "catalog-api");
     assert.equal(report.deployedWebCount, 1);
     assert.equal(report.retrieval.catalog, "browser-user-agent-fallback");
+    // A parsed-only adapter cannot attest which bytes it read.
+    assert.equal(report.deployedCatalogSha256, null);
+    assert.equal(report.catalogBytesMatch, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("oracle: the release command checks exact catalog bytes even when revision and app IDs agree", t => {
+  const dir = mkdtempSync(tmpdir() + "/launchpad-bytes-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const sha = "a".repeat(40);
+  const slot = { id: "core-graph", title: "Graph 🖼", sourceCommit: sha, wasmSha256: "b".repeat(64) };
+  const bundle = JSON.stringify([slot]);
+  const digest = text => createHash("sha256").update(text).digest("hex");
+  writeFileSync(dir + "/roster.json", JSON.stringify([{ id: slot.id, platforms: ["Web"] }]));
+  writeFileSync(dir + "/bundle.json", bundle);
+  // Exercise the actual fetch reader, fallback and exit status, never a live Worker.
+  writeFileSync(dir + "/fetch.mjs", `
+    globalThis.fetch = async (url, options) => {
+      if (options.method !== "GET" || options.cache !== "no-store") throw Error("expected a fresh read");
+      if (url === "https://launchpad.example/version") return Response.json({ version: process.env.REVISION });
+      if (url !== "https://launchpad.example/catalog.json") throw Error("unexpected URL");
+      if (!options.headers["user-agent"]) return new Response(null, { status: 429 });
+      return new Response(process.env.CATALOG);
+    };
+  `);
+  for (const [catalog, enforce, exit] of [
+    [bundle, true, 0],
+    [JSON.stringify([{ ...slot, wasmSha256: "c".repeat(64) }]), true, 3],
+    [JSON.stringify([{ ...slot, sourceCommit: "d".repeat(40) }]), true, 3],
+    [bundle + "\n", true, 3],
+    [bundle + "\n", false, 0],
+  ]) {
+    const result = spawnSync(process.execPath, [
+      "--import", dir + "/fetch.mjs", "release-census.mjs", "--candidate-sha", sha,
+      "--roster", dir + "/roster.json", "--bundled-catalog", dir + "/bundle.json",
+      "--version-url", "https://launchpad.example/version", "--catalog-url", "https://launchpad.example/catalog.json",
+      ...(enforce ? ["--fail-on-drift"] : []),
+    ], { cwd: new URL("..", import.meta.url), encoding: "utf8", env: { REVISION: sha, CATALOG: catalog } });
+    assert.equal(result.status, exit, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.bundledCatalogSha256, digest(bundle));
+    assert.equal(report.deployedCatalogSha256, digest(catalog));
+    assert.equal(report.catalogBytesMatch, bundle === catalog);
+    assert.equal(report.retrieval.catalog, "browser-user-agent-fallback");
   }
 });
 

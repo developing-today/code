@@ -58,8 +58,7 @@ fn arb_atom_lock() -> impl Strategy<Value = LockExpr> {
             Just("member".to_owned()),
         ]
         .prop_map(LockExpr::Role),
-        prop_oneof![Just("muted".to_owned()), Just("verified".to_owned())]
-            .prop_map(LockExpr::Tag),
+        prop_oneof![Just("muted".to_owned()), Just("verified".to_owned())].prop_map(LockExpr::Tag),
     ]
 }
 

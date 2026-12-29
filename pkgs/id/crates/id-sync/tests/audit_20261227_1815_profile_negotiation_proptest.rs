@@ -21,8 +21,11 @@ fn arb_profile() -> impl Strategy<Value = WireProfile> {
 }
 
 fn arb_room_id() -> impl Strategy<Value = String> {
-    prop::collection::vec(prop_oneof![b'a'..=b'z', b'0'..=b'9', Just(b'-'), Just(b'_')], 1..=24)
-        .prop_map(|bytes| bytes.into_iter().map(char::from).collect())
+    prop::collection::vec(
+        prop_oneof![b'a'..=b'z', b'0'..=b'9', Just(b'-'), Just(b'_')],
+        1..=24,
+    )
+    .prop_map(|bytes| bytes.into_iter().map(char::from).collect())
 }
 
 #[test]

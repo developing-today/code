@@ -51,7 +51,10 @@ expect {
         Ok(span) => {
             new_bytes = Str.to_utf8(after)
             inserted = List.take_first(List.drop_first(new_bytes, span.start), span.new_end - span.start)
-            EditSpan.replace_range(before, span.start, span.old_end, Str.from_utf8_lossy(inserted)) == Ok(after)
+            match EditSpan.replace_range(before, span.start, span.old_end, Str.from_utf8_lossy(inserted)) {
+                Ok(reconstructed) => reconstructed == after
+                Err(_) => Bool.False
+            }
         }
     })
 }
@@ -71,8 +74,10 @@ expect {
             Err(EditSpan.ReplaceFailure.SplitScalar),
             Err(EditSpan.ReplaceFailure.SplitScalar),
         ) =>
-            EditSpan.slice_exact(sample, emoji.start, emoji.stop) == Ok("🙂")
-                and EditSpan.slice_exact(sample, euro.start, euro.stop) == Ok("€")
+            match (EditSpan.slice_exact(sample, emoji.start, emoji.stop), EditSpan.slice_exact(sample, euro.start, euro.stop)) {
+                (Ok(face), Ok(currency)) => face == "🙂" and currency == "€"
+                _ => Bool.False
+            }
         _ => Bool.False
     }
 }

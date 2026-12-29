@@ -3,6 +3,11 @@ import input.DirectionInput
 ## Public package regression tests for `input.DirectionInput`.
 DirectionInput0014z := {}.{}
 
+axes_are = |state, x, y| {
+    axes = DirectionInput.axes(state)
+    axes.x == x and axes.y == y
+}
+
 ## Per-source isolation: releasing one source leaves another source's same direction held.
 expect {
     s0 = DirectionInput.start({})
@@ -14,7 +19,7 @@ expect {
     !kb.east
         and pad.east
         and DirectionInput.is_held(s3, DirectionInput.Direction.East)
-        and DirectionInput.axes(s3) == { x: 1, y: 0 }
+        and axes_are(s3, 1, 0)
 }
 
 ## Diagonal movement across all three sources and opposite-axis cancellation.
@@ -23,8 +28,8 @@ expect {
     s1 = DirectionInput.set(s0, DirectionInput.Source.Keyboard, DirectionInput.Direction.North, Bool.True)
     s2 = DirectionInput.set(s1, DirectionInput.Source.Touch, DirectionInput.Direction.West, Bool.True)
     s3 = DirectionInput.set(s2, DirectionInput.Source.Pad, DirectionInput.Direction.South, Bool.True)
-    DirectionInput.axes(s2) == { x: -1, y: -1 }
-        and DirectionInput.axes(s3) == { x: -1, y: 0 }
+    axes_are(s2, -1, -1)
+        and axes_are(s3, -1, 0)
         and DirectionInput.is_held(s3, DirectionInput.Direction.North)
         and DirectionInput.is_held(s3, DirectionInput.Direction.South)
         and !DirectionInput.is_neutral(s3)
@@ -39,7 +44,7 @@ expect {
     after_pad = DirectionInput.cancel(s3, DirectionInput.Source.Pad)
     after_all = DirectionInput.cancel_all(after_pad)
     after_clear = DirectionInput.clear_all(s3)
-    DirectionInput.axes(after_pad) == { x: 0, y: 0 }
+    axes_are(after_pad, 0, 0)
         and DirectionInput.is_neutral(after_pad)
         and DirectionInput.any_held(after_pad)
         and !DirectionInput.is_held(after_pad, DirectionInput.Direction.South)

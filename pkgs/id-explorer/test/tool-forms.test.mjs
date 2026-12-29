@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { collectQuickActions, createToolForm, fieldType, resolveToolDescriptor } from "../player/touch/tool-form.mjs";
+import { collectQuickActions, createToolForm, fieldType, legacyLedFormCommand, resolveToolDescriptor } from "../player/touch/tool-form.mjs";
 import { jobCommands, readJob, safeText, tools } from "../player/touch/tools.mjs";
 
 test("a job line gives its name, fields and command", () => {
@@ -297,3 +297,12 @@ test("oracle: restored snapshot commands select matching tool jobs and inputs", 
 
 
 
+
+test("legacy OHMS1 LED form only fills matching milliamp values without altering the snapshot", () => {
+  const base={v:"OHMS1",game_on:0,input:"led supply=5 vf=2 i=20mA"};
+  assert.equal(legacyLedFormCommand(base),"led supply=5 vf=2 i=20mA count=1");
+  assert.equal(base.input,"led supply=5 vf=2 i=20mA");
+  assert.equal(legacyLedFormCommand({...base,input:"led supply=9 vf=2 i=15mA count=2"}),"led supply=9 vf=2 i=15mA count=2");
+  for (const snapshot of [{...base,game_on:1},{...base,v:"other"},{...base,input:"led supply=5 vf=2 i=0.02A"},{...base,input:"led supply=5 vf=2 i=20mA trailing"}])
+    assert.equal(legacyLedFormCommand(snapshot),"");
+});

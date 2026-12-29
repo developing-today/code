@@ -26,7 +26,12 @@ fn to_lower_hex(bytes: &[u8; 32]) -> String {
     out
 }
 
-fn arb_world_row(world_id: String, joins_issued: u64, joins_revoked: u64, program_runs: u64) -> WorldDashboard {
+fn arb_world_row(
+    world_id: String,
+    joins_issued: u64,
+    joins_revoked: u64,
+    program_runs: u64,
+) -> WorldDashboard {
     WorldDashboard {
         world_id,
         journal_bytes: 128,

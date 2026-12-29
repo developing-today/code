@@ -9,6 +9,7 @@ import kit.Commands
 import kit.Panel
 import shared.Portions
 import util.Workspace
+import util.WorkspaceLine
 import lib.RocText
 
 App := {}.{
@@ -1036,31 +1037,11 @@ handle_history = |model, words| {
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
     slot = Commands.arg(words, 1)
-    if List.len(words) == 2 and slot == "clear" {
-        { ..model, workspace: Workspace.clear_slots(model.workspace), ok: Bool.True, message: "Cleared comparison slots." }
-    } else if List.len(words) > 2 or (List.len(words) == 2 and slot != "a" and slot != "b") {
-        { ..model, ok: Bool.False, message: "Use pin, pin a, pin b, or pin clear." }
-    } else {
-        match active_entry(model) {
-            Err(NoActive) => { ..model, ok: Bool.False, message: "Run a calculation before pinning a slot." }
-            Ok(entry) => {
-                target = if List.len(words) == 1 {
-                    match model.workspace.slot_a {
-                        Empty => "a"
-                        Pinned(_) => "b"
-                    }
-                } else {
-                    slot
-                }
-                if target == "a" {
-                    next_ws = Workspace.pin_slot_a(model.workspace, entry)
-                    { ..model, workspace: next_ws, ok: Bool.True, message: "Pinned slot A: ${entry.input} (${entry.summary})." }
-                } else {
-                    next_ws = Workspace.pin_slot_b(model.workspace, entry)
-                    { ..model, workspace: next_ws, ok: Bool.True, message: "Pinned slot B: ${entry.input} (${entry.summary})." }
-                }
-            }
-        }
+    match WorkspaceLine.pin_auto(model.workspace, List.len(words), slot, active_entry(model)) {
+        Cleared(workspace) => { ..model, workspace, ok: Bool.True, message: "Cleared comparison slots." }
+        BadArguments => { ..model, ok: Bool.False, message: "Use pin, pin a, pin b, or pin clear." }
+        MissingActive => { ..model, ok: Bool.False, message: "Run a calculation before pinning a slot." }
+        Placed(workspace, label, entry) => { ..model, workspace, ok: Bool.True, message: "Pinned slot ${label}: ${entry.input} (${entry.summary})." }
     }
 }
 
@@ -1753,4 +1734,17 @@ expect {
     calc_after = update(g0, 1, "change 75 40 20")
     l2.game_ppm_tenths == 450 and small.game_ppm_tenths == 409 and
         calc_after.ok and lines(calc_after) == ["Nitrate reduction: 50%", "Water change: 37.50 L"]
+}
+
+
+## Automatic pin fills A then B; bad input leaves both slots unchanged.
+expect {
+    ready = update(init(0), 1, "change 75 40 20")
+    first = update(ready, 1, "pin")
+    second = update(first, 1, "pin")
+    bad = update(second, 1, "pin invalid")
+    Str.starts_with(first.message, "Pinned slot A:") and
+        Str.starts_with(second.message, "Pinned slot B:") and
+        Workspace.has_comparison(second.workspace) and
+        !bad.ok and bad.workspace == second.workspace
 }

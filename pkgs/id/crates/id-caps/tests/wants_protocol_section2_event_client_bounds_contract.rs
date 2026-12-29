@@ -93,8 +93,7 @@ fn records_result_page_budget_fits_inside_max_event_bytes_with_max_name_id() -> 
     let page_payload = "p".repeat(MAX_RECORDS_RESULT_PAGE_BYTES);
     let event = result_event(&max_id, Ok(serde_json::json!(page_payload)));
     assert!(event.len() <= MAX_EVENT_BYTES);
-    let parsed: serde_json::Value =
-        serde_json::from_str(&event).map_err(|err| err.to_string())?;
+    let parsed: serde_json::Value = serde_json::from_str(&event).map_err(|err| err.to_string())?;
     assert_eq!(parsed["ok"], true);
     assert_eq!(parsed["id"], max_id);
 

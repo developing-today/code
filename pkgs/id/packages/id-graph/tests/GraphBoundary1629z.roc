@@ -6,10 +6,10 @@ GraphBoundary1629z := {}.{}
 
 Item := { value : U8 }.{}
 
-decode_item : List(U8) -> Try(Item, [BadItem])
+decode_item : List(U8) -> Try(Item, [InvalidRow])
 decode_item = |bytes| match bytes {
     [v] => Ok({ value: v })
-    _ => Err(BadItem)
+    _ => Err(InvalidRow)
 }
 
 item_query : Graph.GraphQuery(Item)
@@ -23,7 +23,7 @@ expect Graph.is_descriptor_id("content/raw-blake3-256.0123456789abcdef0123456789
 
 # Planning limits: exact operation and byte-budget boundaries.
 expect {
-    ops = [Graph.GraphOperation.BoolProperty("n1", "pinned", Bool.True)]
+    ops = [Graph.Operation.BoolProperty("n1", "pinned", Bool.True)]
     match Graph.plan(ops) {
         Ok(json) => {
             size = List.len(Str.to_utf8(json))

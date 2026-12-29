@@ -75,6 +75,7 @@ Quest : {
 }
 
 Model : {
+    local_only : Bool,
     albums : List(Album),
     media : List(MediaItem),
     events : U64,
@@ -151,7 +152,9 @@ max_media_bytes = 268435456
 
 init : U64 -> Model
 init = |seed| {
+    local_only = seed == 18446744073709551615
     m0 = {
+        local_only,
         albums: [{ id: "default", title: "Camera Roll" }],
         media: [],
         events: 0,
@@ -160,7 +163,7 @@ init = |seed| {
         outcome: "init",
         stdio_reply: "",
         arcade: idle_arcade,
-        seed: seed,
+        seed: if local_only { 0 } else { seed },
     }
     { ..m0, stdio_reply: "READY instagram media=0 | ${hud_text(m0)} | ${buttons_text(m0)}" }
 }
@@ -171,7 +174,12 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+update = |model, pid, ev|
+    if model.local_only and pid == 0 {
+        model
+    } else {
+        Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+    }
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -855,7 +863,12 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"media\"],\"requests\":[]}"
+wants = |model|
+    if model.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"media\"],\"requests\":[]}"
+    }
 
 records : Model -> Str
 records = |model| {
@@ -879,6 +892,7 @@ encode_media = |m| {
 
 snapshot : Model -> Str
 snapshot = |model| {
+    mode_field = if model.local_only { ",\"local_only\":true" } else { "" }
     a_j = Str.join_with(List.map(model.albums, encode_album), ",")
     m_j = Str.join_with(List.map(model.media, encode_media), ",")
     arc = model.arcade
@@ -888,7 +902,7 @@ snapshot = |model| {
         ",\"arcade\":${Line.json_quote(encode_arcade(arc))}"
     }
     seed_part = if model.seed == 0 { "" } else { ",\"seed\":${U64.to_str(model.seed)}" }
-    "{\"v\":\"IG1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"albums\":[${a_j}],\"media\":[${m_j}]${arcade_part}${seed_part}}"
+    "{\"v\":\"IG1\"${mode_field},\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"albums\":[${a_j}],\"media\":[${m_j}]${arcade_part}${seed_part}}"
 }
 
 restore : Str -> Model
@@ -913,6 +927,7 @@ restore = |text| match RocJson.decode(text) {
             restored_model = {
                 albums: albums,
                 media: media,
+                local_only: RocJson.get_bool_or(doc, "local_only", Bool.False),
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
@@ -1480,4 +1495,25 @@ expect {
     and grade_d.arcade.phase == "lost"
     and Str.contains(view(grade_d), "GRADE D")
     and Str.contains(view(grade_d), "DANGER: out of lives")
+}
+
+# The reserved launch uses the normal seed-zero rules without live inputs.
+expect {
+    live_start = init(0)
+    local_start = init(18446744073709551615)
+    join_event = "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":7,\"name\":\"Ann\"}}"
+    played = update(local_start, 1, "album Travel")
+    saved = snapshot(played)
+    loaded = restore(saved)
+    local_start == { ..live_start, local_only: Bool.True }
+    and wants(live_start) == "{\"v\":1,\"subscribe\":[\"media\"],\"requests\":[]}"
+    and wants(restore(snapshot(live_start))) == wants(live_start)
+    and !(Str.contains(snapshot(live_start), "local_only"))
+    and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(local_start, 0, join_event) == local_start
+    and wants(played) == wants(local_start)
+    and wants(loaded) == wants(local_start)
+    and snapshot(loaded) == saved
+    and records(loaded) == records(played)
+    and List.len(loaded.albums) == 2
 }

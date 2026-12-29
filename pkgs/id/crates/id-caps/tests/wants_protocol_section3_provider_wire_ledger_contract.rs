@@ -138,12 +138,16 @@ fn result_event_counts_utf8_and_escaped_bytes_and_strips_reason_on_overflow() ->
 }
 
 #[test]
-fn http_request_and_ws_net_refusals_reuse_stable_section3_codes_with_advisory_reasons()
--> Result<()> {
+fn http_request_and_ws_net_refusals_reuse_stable_section3_codes_with_advisory_reasons() -> Result<()>
+{
     // All `http_request` validation refusals map to `bad_args` + snake_case reason.
     let http_cases: [(&str, Value, &str); 7] = [
         ("h-args", json!({}), "malformed_args"),
-        ("h-url", json!({"url": "ftp://example.com"}), "malformed_url"),
+        (
+            "h-url",
+            json!({"url": "ftp://example.com"}),
+            "malformed_url",
+        ),
         (
             "h-method",
             json!({"url": "https://example.com", "method": "TRACE"}),
@@ -182,7 +186,11 @@ fn http_request_and_ws_net_refusals_reuse_stable_section3_codes_with_advisory_re
     // refusals reuse `bad_args` / `failed` and emit 5-key wire events.
     let ws_cases: [(&str, Value, &str); 6] = [
         ("w-args", json!({}), "malformed_args"),
-        ("w-url", json!({"url": "http://example.com"}), "malformed_url"),
+        (
+            "w-url",
+            json!({"url": "http://example.com"}),
+            "malformed_url",
+        ),
         (
             "w-proto-bad",
             json!({"url": "wss://example.com", "protocols": ["bad proto"]}),
@@ -231,7 +239,11 @@ fn http_request_and_ws_net_refusals_reuse_stable_section3_codes_with_advisory_re
     assert_five_key_refusal_wire("w-close", ws_close_err, "bad_args", "malformed_args")?;
 
     let net_cases: [(&str, Value, &str); 3] = [
-        ("n-port", json!({"host": "example.com", "port": 0}), "port_invalid"),
+        (
+            "n-port",
+            json!({"host": "example.com", "port": 0}),
+            "port_invalid",
+        ),
         (
             "n-proto",
             json!({"host": "example.com", "port": 443, "protocol": "udp"}),

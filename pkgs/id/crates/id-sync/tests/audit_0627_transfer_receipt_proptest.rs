@@ -183,9 +183,7 @@ fn transfer_outcome_variants_have_unique_lowercase_labels_and_hashes() {
         let label = outcome.as_str();
         assert!(!label.is_empty());
         assert!(
-            label
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b == b'_'),
+            label.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
             "unexpected label format: {label}"
         );
         assert!(labels.insert(label));

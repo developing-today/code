@@ -7,6 +7,20 @@
  */
 const AGENT_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const MIN_TOKEN_LENGTH = 16;
+const FORBIDDEN_AGENT_IDS = new Set(["__proto__", "constructor", "prototype"]);
+const INVALID_TOKEN_CHARS = /[\s\x00-\x1f\x7f]/;
+
+function isSafeAgentId(agentId: string): boolean {
+  return (
+    AGENT_ID.test(agentId) &&
+    !FORBIDDEN_AGENT_IDS.has(agentId) &&
+    !Object.prototype.hasOwnProperty.call(Object.prototype, agentId)
+  );
+}
+
+function isValidTokenSecret(token: unknown): token is string {
+  return typeof token === "string" && token.length >= MIN_TOKEN_LENGTH && !INVALID_TOKEN_CHARS.test(token);
+}
 
 export type AgentTokenConfig = Record<string, string>;
 
@@ -25,13 +39,7 @@ export function parseAgentTokenConfig(raw: string): AgentTokenConfig | null {
   const seenTokens = new Set<string>();
   const config: AgentTokenConfig = {};
   for (const [agentId, token] of entries) {
-    if (
-      !AGENT_ID.test(agentId) ||
-      agentId === "__proto__" ||
-      typeof token !== "string" ||
-      token.length < MIN_TOKEN_LENGTH
-    )
-      return null;
+    if (!isSafeAgentId(agentId) || !isValidTokenSecret(token)) return null;
     if (seenTokens.has(token)) return null;
     seenTokens.add(token);
     config[agentId] = token;
@@ -63,7 +71,7 @@ export async function authenticateMcpAgent(
   agentTokens?: string,
 ): Promise<string | null> {
   const presented = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
-  if (!presented) return null;
+  if (!presented || INVALID_TOKEN_CHARS.test(presented)) return null;
 
   if (agentTokens !== undefined) {
     const parsed = parseAgentTokenConfig(agentTokens);
@@ -75,5 +83,7 @@ export async function authenticateMcpAgent(
     return matched;
   }
 
-  return gateToken && (await equalSecret(presented, gateToken)) ? "hosted-per-user" : null;
+  return gateToken.length > 0 && !INVALID_TOKEN_CHARS.test(gateToken) && (await equalSecret(presented, gateToken))
+    ? "hosted-per-user"
+    : null;
 }

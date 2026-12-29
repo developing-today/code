@@ -11,6 +11,7 @@ export const MAX_DELEGATION_DEPTH = 64; // id-grants::MAX_DELEGATION_DEPTH
 // Managing publish grants does not confer direct authority to publish.
 // No role has an ownership, transfer or grant-of-ownership operation.
 const roles = new Map([
+  ["preview", { operations: ["preview"], issues: [], depth: 0 }],
   ["publish", { operations: ["publish"], issues: [], depth: 0 }],
   ["manage-delegates", { operations: ["manage-delegates"], issues: ["publish"], depth: 1 }],
   ["admin", { operations: ["publish", "manage-delegates", "admin"],
@@ -49,7 +50,7 @@ function covers(prefix, path) {
   return prefix === "" || path === prefix || path.startsWith(prefix + "/");
 }
 
-function area(input, create) {
+function area(input, create, preview = false) {
   const row = fields(input, areaFields);
   const { namespace, prefix, role, recipient, start } = row;
   check(typeof namespace === "string" && stableId.test(namespace) && pathIn(namespace, prefix));
@@ -57,6 +58,8 @@ function area(input, create) {
   const end = create && row.end === undefined ? start + DEFAULT_GRANT_MS : row.end;
   const depth = create && row.depth === undefined ? roles.get(role).depth : row.depth;
   check(natural(end) && start < end && natural(depth) && depth <= MAX_DELEGATION_DEPTH);
+  check((role === "preview") === preview);
+  check(!preview || (prefix !== "" && depth === 0 && row.end !== undefined));
   check(role !== "publish" || depth === 0);
   return Object.freeze({ namespace, prefix, role, recipient, start, end, depth });
 }
@@ -78,12 +81,19 @@ export function attenuates(parent, child) {
   } catch { return false; }
 }
 
+// A private choice to view one group's draft can never be encoded as a
+// namespace grant, delegated or inferred from a publisher role.
+export function previewArea(input) {
+  return area(input, true, true);
+}
+
 export function permits(grant, action) {
   try {
-    const scope = area(grant, false);
     const { namespace, path, operation, at, recipient } = fields(action, actionFields);
+    const scope = area(grant, false, operation === "preview");
     return namespace === scope.namespace && recipient === scope.recipient &&
       natural(at) && scope.start <= at && at < scope.end && roles.get(scope.role).operations.includes(operation) &&
-      pathIn(namespace, path) && (path !== "" || operation !== "publish") && covers(scope.prefix, path);
+      pathIn(namespace, path) && (path !== "" || operation !== "publish") &&
+      (operation === "preview" ? scope.prefix === path : covers(scope.prefix, path));
   } catch { return false; }
 }

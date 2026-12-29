@@ -30,7 +30,10 @@ test("the runner rejects an empty suite and propagates a newly added failure", (
   delete env.NODE_TEST_CONTEXT;
   const run = () => {
     const result = spawnSync(process.execPath, [join(root, "scripts/run-tests.mjs")], {
-      cwd, env, encoding: "utf8", timeout: 30000,
+      cwd,
+      env,
+      encoding: "utf8",
+      timeout: 30000,
     });
     assert.ifError(result.error);
     assert.equal(result.signal, null);

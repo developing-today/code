@@ -56,19 +56,21 @@ fn arb_body() -> impl Strategy<Value = ReceiptBody> {
         0u64..50_000u64,
     )
         .prop_map(
-            |(rid, claim, pd, signer, sk, rk, scope, issued_at, epoch, pol, vf, span)| ReceiptBody {
-                receipt_id: bytes32(rid),
-                claim,
-                payload_digest: bytes32(pd),
-                signer,
-                signer_key: bytes32(sk),
-                recipient_key: bytes32(rk),
-                scope,
-                issued_at,
-                epoch,
-                policy_digest: bytes32(pol),
-                valid_from: vf,
-                valid_until: vf.saturating_add(span),
+            |(rid, claim, pd, signer, sk, rk, scope, issued_at, epoch, pol, vf, span)| {
+                ReceiptBody {
+                    receipt_id: bytes32(rid),
+                    claim,
+                    payload_digest: bytes32(pd),
+                    signer,
+                    signer_key: bytes32(sk),
+                    recipient_key: bytes32(rk),
+                    scope,
+                    issued_at,
+                    epoch,
+                    policy_digest: bytes32(pol),
+                    valid_from: vf,
+                    valid_until: vf.saturating_add(span),
+                }
             },
         )
 }

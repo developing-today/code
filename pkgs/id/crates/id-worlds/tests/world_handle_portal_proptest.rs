@@ -1,8 +1,6 @@
 #![allow(missing_docs)]
 
-use id_worlds::world::{
-    PortalGrantState, PortalSendError, WorldCore, WorldHandle, WorldLimits,
-};
+use id_worlds::world::{PortalGrantState, PortalSendError, WorldCore, WorldHandle, WorldLimits};
 use proptest::prelude::*;
 
 fn peer_world_id() -> impl Strategy<Value = String> {

@@ -1763,3 +1763,21 @@ expect {
     game_round(m) == 1 and game_debt(m) == 25 and current(m).stack == [] and current(m).angle == "deg"
 }
 expect game_debt(run(List.concat(["challenge"], List.repeat("restart", 12)))) == 500
+
+## Ten-place display is not the saved stack precision. Exercise positive
+## and negative half-away ties, carry and negative-zero suppression.
+expect fmt10(1.234567890049999999) == "1.23456789"
+expect fmt10(1.23456789005) == "1.2345678901"
+expect fmt10(1.234567890050000001) == "1.2345678901"
+expect fmt10(-1.234567890049999999) == "-1.23456789"
+expect fmt10(-1.23456789005) == "-1.2345678901"
+expect fmt10(-1.234567890050000001) == "-1.2345678901"
+expect fmt10(9.99999999995) == "10"
+expect fmt10(-9.99999999995) == "-10"
+expect fmt10(-0.000000000049999999) == "0"
+expect fmt10(-0.00000000005) == "-0.0000000001"
+expect {
+    saved = snapshot(run(["1.234567890049999999"]))
+    reopened = restore(saved)
+    current(reopened).stack == [1.234567890049999999] and snapshot(reopened) == saved
+}

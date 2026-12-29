@@ -63,7 +63,11 @@ fn self_signed_tls_identity_builds_acceptor_with_valid_sha256_fingerprint()
     assert!(!tls.cert_der.is_empty());
     assert!(!tls.key_der.is_empty());
     assert_eq!(tls.sha256_fingerprint.len(), 64);
-    assert!(tls.sha256_fingerprint.chars().all(|c| c.is_ascii_hexdigit()));
+    assert!(
+        tls.sha256_fingerprint
+            .chars()
+            .all(|c| c.is_ascii_hexdigit())
+    );
 
     let _acceptor = build_tls_acceptor(&tls)?;
     Ok(())

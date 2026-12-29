@@ -87,19 +87,10 @@ test("aggregateUsageMeters scales across 5,000 tenant snapshots and rejects inva
     blobBytes: expectedBlobBytes,
     bridgeBytes: expectedBridgeBytes,
   });
-  assert.equal(
-    totalUsageBytes(aggregated),
-    expectedKvBytes + expectedBlobBytes + expectedBridgeBytes,
-  );
+  assert.equal(totalUsageBytes(aggregated), expectedKvBytes + expectedBlobBytes + expectedBridgeBytes);
 
-  assert.throws(
-    () => aggregateUsageMeters([{ ...EMPTY_USAGE_METER, kvBytes: -1 }]),
-    RangeError,
-  );
-  assert.throws(
-    () => aggregateUsageMeters([{ ...EMPTY_USAGE_METER, blobCount: 1.5 }]),
-    RangeError,
-  );
+  assert.throws(() => aggregateUsageMeters([{ ...EMPTY_USAGE_METER, kvBytes: -1 }]), RangeError);
+  assert.throws(() => aggregateUsageMeters([{ ...EMPTY_USAGE_METER, blobCount: 1.5 }]), RangeError);
   assert.throws(
     () =>
       aggregateUsageMeters([

@@ -1,0 +1,15 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "n64",
+  "component": "clean-room-n64-r4300i-wasm-core-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/ares-emulator/ares/tree/620acad1fa87ad7e04abc1994621e21932693064",
+  "revision": "620acad1fa87ad7e04abc1994621e21932693064",
+  "vendorUrl": "https://github.com/developing-today-vendored/ares/tree/620acad1fa87ad7e04abc1994621e21932693064",
+  "vendorRevision": "620acad1fa87ad7e04abc1994621e21932693064",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room MIT Zig 0.16.0 wasm32-freestanding MIPS R4300i big-endian implementation matching repo NOTICE with direct firmware-free HLE boot (zero proprietary Nintendo IPL3 or CIC-NUS-6102 bytes). References architecture audit of ares-emulator/ares @ 620acad1fa87ad7e04abc1994621e21932693064 (ISC permissive license, commercial use permitted). Because this core and its fixtures are clean-room MIT with zero third-party code linked or vendored, spdx is \"MIT\" and copyleftFamily is \"none\".",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

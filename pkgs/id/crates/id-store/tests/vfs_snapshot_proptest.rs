@@ -2,6 +2,13 @@
 //! Property-based tests for `id_store::vfs_snapshot` export, verification,
 //! error handling, and orphan-scan classification invariants
 //! (H4 #14180, #18490, #20420, #4405).
+//!
+//! ABI drift-audit note: pure-Rust property-based test exercising
+//! `pkgs/id/crates/id-store/src/vfs_snapshot.rs` with zero FFI exports or host shims.
+//! Canonical Roc/WASM host ABI contracts live in `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and `pkgs/id/examples/roc-stdio/platform.roc`
+//! (Refs #20792, Refs #20785).
 
 use std::collections::BTreeMap;
 

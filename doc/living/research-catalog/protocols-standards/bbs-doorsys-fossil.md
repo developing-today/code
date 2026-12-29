@@ -36,7 +36,7 @@ revision: 3
 
 ## 4. Relevance to `developing-today/code` (`#28317`, `#28318`, `#28437`)
 
-- **Multi-Host Protocol Parity (`#28318`)**: Across `pkgs/id/apps/*/app.toml`, **`319/379`** apps currently declare all five classic/minimal hosts (`roc-telnet`, `roc-ssh`, `roc-gopher`, `roc-gemini`, and `roc-html`). `pkgs/id/apps/chess/app.toml` declares all 8 supported targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `line_mode = true`, `default_surface = "screen"`, and `permissions = ["players"]`. Standardizing a single minimal session descriptor (modeled on `DOOR.SYS`'s clean decoupling) keeps multi-host parity uniform across the ROC Arcade catalog.
+- **Multi-Host Protocol Parity (`#28318`)**: Across `pkgs/id/apps/*/app.toml`, **`319/382`** apps currently declare all five classic/minimal hosts (`roc-telnet`, `roc-ssh`, `roc-gopher`, `roc-gemini`, and `roc-html`). `pkgs/id/apps/chess/app.toml` declares all 8 supported targets (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `line_mode = true`, `default_surface = "screen"`, and `permissions = ["players"]`. Standardizing a single minimal session descriptor (modeled on `DOOR.SYS`'s clean decoupling) keeps multi-host parity uniform across the ROC Arcade catalog.
 - **80s/90s BBS Door Suite (`#28317`)**: Turn-based asynchronous door games (daily turn budgets, ANSI leaderboards, shared world state) map directly to `id.leaderboard/v1` and offline-resilient `id-store` persistence.
 - **Related Protocols**: [`gopher-gemini-spartan.md`](gopher-gemini-spartan.md) covers hypertext-minimal document protocols complementing telnet/SSH doors.
 

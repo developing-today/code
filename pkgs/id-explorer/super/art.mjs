@@ -3,6 +3,7 @@ import {poseClock} from './expressions.mjs'
 import {stitch} from './wardrobe.mjs'
 import {chairAt} from './play.mjs'
 import {cabinetScreenSourceRect,genreScreenMotif,resolveCabinetImageChain,resolvePrimaryGenre} from './cabinet.mjs'
+import {getFamilyAccentColor} from './warehouse-placement.mjs'
 
 // Super • original hotel sprites. Identity modules are optional during cold offline starts.
 export const SCALE_FACTORS = Object.freeze({ small: 0.82, medium: 1.0, large: 1.28 })
@@ -803,7 +804,8 @@ export function art(api,onReady) {
     const live=active.has(id)
     const t=reduced()?0:Math.floor(now/110)+n%36
     const {neon}=skinState()
-    const color=neon[n%neon.length], accent=neon[((n>>>12)+1)%neon.length]
+    const familyAccent=o.familyAccent||(game.vmFamily||game.origin==='web'?getFamilyAccentColor(game):null)
+    const color=familyAccent||neon[n%neon.length], accent=neon[((n>>>12)+1)%neon.length]
     const back=o.facing==='north'
     c.save()
     c.translate(o.x,o.y)

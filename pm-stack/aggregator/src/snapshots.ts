@@ -561,6 +561,8 @@ export async function withSnapshotStoreLock<T>(dir: string, fn: () => Promise<T>
 export interface SnapshotsRemote {
   /** Every observation, oldest first (rollups are a file-store artifact). */
   readAll(): Promise<SnapshotRecord[]>;
+  /** Optional bounded-cache read for dashboard renders only. */
+  readDashboard?(): Promise<SnapshotRecord[]>;
   /** Insert records, skipping duplicates by snapshot key. Returns how
    *  many were actually inserted. */
   append(records: readonly SnapshotRecord[]): Promise<number>;
@@ -610,9 +612,10 @@ export class SnapshotStore {
   }
 
   /** History grouped by service id, oldest first per service. */
-  async byService(): Promise<Record<string, SnapshotRecord[]>> {
+  async byService({ dashboard = false } = {}): Promise<Record<string, SnapshotRecord[]>> {
     const grouped = new Map<string, SnapshotRecord[]>();
-    for (const r of await this.readAll()) {
+    const records = dashboard && this.remote?.readDashboard ? await this.remote.readDashboard() : await this.readAll();
+    for (const r of records) {
       const records = grouped.get(r.serviceId) ?? [];
       records.push(r);
       grouped.set(r.serviceId, records);

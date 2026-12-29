@@ -40,13 +40,13 @@ public final class DownloadBridgeProtocol1926zTest {
 
         assertEquals(
                 DownloadBridgeProtocol.Kind.FINISH,
-                DownloadBridgeProtocol.parse("{"id":12,"op":"finish"}").kind);
+                DownloadBridgeProtocol.parse("{\"id\":12,\"op\":\"finish\"}").kind);
         assertEquals(
                 DownloadBridgeProtocol.Kind.ABORT,
-                DownloadBridgeProtocol.parse("{"id":12,"op":"abort"}").kind);
+                DownloadBridgeProtocol.parse("{\"id\":12,\"op\":\"abort\"}").kind);
 
         DownloadBridgeProtocol.BridgeMessage err = DownloadBridgeProtocol.parse(
-                "{"id":12,"op":"error","message":""}");
+                "{\"id\":12,\"op\":\"error\",\"message\":\"\"}");
         assertEquals(DownloadBridgeProtocol.Kind.ERROR, err.kind);
         assertEquals("Download failed.", err.error);
     }
@@ -56,8 +56,8 @@ public final class DownloadBridgeProtocol1926zTest {
         assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(null).kind);
         assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse("").kind);
         assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse("{not-json").kind);
-        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse("{"id":0,"op":"finish"}").kind);
-        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse("{"id":1,"op":"bogus"}").kind);
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse("{\"id\":0,\"op\":\"finish\"}").kind);
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse("{\"id\":1,\"op\":\"bogus\"}").kind);
 
         String tooBig = new JSONObject()
                 .put("id", 3)

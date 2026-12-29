@@ -2,8 +2,7 @@
 //! module-identity contract tests for `id-tui-shell` (Refs #12818).
 
 use id_tui_shell::frames::{
-    FrameError, MAX_CAPABILITY_BYTES, MAX_PASTE_BYTES, MAX_RESUME_TOKEN_BYTES, ModuleIdentity,
-    join,
+    FrameError, MAX_CAPABILITY_BYTES, MAX_PASTE_BYTES, MAX_RESUME_TOKEN_BYTES, ModuleIdentity, join,
 };
 use id_tui_shell::{
     CAPABILITY_STATEMENT_JSON, CONTRACT_NAME, CONTRACT_VERSION, capability_statement,
@@ -23,7 +22,9 @@ fn capability_statement_json_parses_and_matches_contract_identity() -> Result<()
     let stmt = capability_statement()
         .map_err(|e| format!("capability_statement() failed to parse embedded JSON: {e}"))?;
     if !stmt.is_object() {
-        return Err(format!("expected JSON object capability statement, got {stmt}"));
+        return Err(format!(
+            "expected JSON object capability statement, got {stmt}"
+        ));
     }
     Ok(())
 }
@@ -51,7 +52,10 @@ fn join_frame_bounds_and_module_identity_invariants() -> Result<(), String> {
     }
 
     let over_cap = "c".repeat(MAX_CAPABILITY_BYTES + 1);
-    if !matches!(join(&over_cap, None, None), Err(FrameError::OutOfContract(_))) {
+    if !matches!(
+        join(&over_cap, None, None),
+        Err(FrameError::OutOfContract(_))
+    ) {
         return Err("oversized capability was not rejected".to_owned());
     }
 

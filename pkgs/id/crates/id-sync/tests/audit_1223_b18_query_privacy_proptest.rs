@@ -36,31 +36,33 @@ fn arb_valid_disclose() -> impl Strategy<Value = Disclose> {
         1u64..=MAX_RETENTION_SECS,
         any::<bool>(),
     )
-        .prop_map(|(recipients, inc_limit, inc_deadline, inc_origin, retention_secs, want_relay)| {
-            let mut fields: BTreeSet<Field> = Field::REQUIRED.into_iter().collect();
-            if inc_limit {
-                fields.insert(Field::Limit);
-            }
-            if inc_deadline {
-                fields.insert(Field::Deadline);
-            }
-            if inc_origin {
-                fields.insert(Field::Origin);
-            }
-            let relay = want_relay && inc_origin;
-            let decision = if fields.len() == Field::ALL.len() {
-                Decision::Accepted
-            } else {
-                Decision::Mitigated
-            };
-            Disclose {
-                recipients,
-                fields,
-                retention_secs,
-                relay,
-                decision,
-            }
-        })
+        .prop_map(
+            |(recipients, inc_limit, inc_deadline, inc_origin, retention_secs, want_relay)| {
+                let mut fields: BTreeSet<Field> = Field::REQUIRED.into_iter().collect();
+                if inc_limit {
+                    fields.insert(Field::Limit);
+                }
+                if inc_deadline {
+                    fields.insert(Field::Deadline);
+                }
+                if inc_origin {
+                    fields.insert(Field::Origin);
+                }
+                let relay = want_relay && inc_origin;
+                let decision = if fields.len() == Field::ALL.len() {
+                    Decision::Accepted
+                } else {
+                    Decision::Mitigated
+                };
+                Disclose {
+                    recipients,
+                    fields,
+                    retention_secs,
+                    relay,
+                    decision,
+                }
+            },
+        )
 }
 
 proptest! {
@@ -246,7 +248,9 @@ fn policy_validation_error_paths_and_local_only_unconfigured_defaults() {
     );
     assert_eq!(
         PrivacyPolicy::new(m),
-        Err(PolicyError::NoRecipients { scope: scope.clone() })
+        Err(PolicyError::NoRecipients {
+            scope: scope.clone()
+        })
     );
 
     // 2. MissingRequired (Terms)
@@ -285,7 +289,9 @@ fn policy_validation_error_paths_and_local_only_unconfigured_defaults() {
     );
     assert_eq!(
         PrivacyPolicy::new(m),
-        Err(PolicyError::ZeroRetention { scope: scope.clone() })
+        Err(PolicyError::ZeroRetention {
+            scope: scope.clone()
+        })
     );
 
     // 4. RetentionAboveCeiling
@@ -302,7 +308,9 @@ fn policy_validation_error_paths_and_local_only_unconfigured_defaults() {
     );
     assert_eq!(
         PrivacyPolicy::new(m),
-        Err(PolicyError::RetentionAboveCeiling { scope: scope.clone() })
+        Err(PolicyError::RetentionAboveCeiling {
+            scope: scope.clone()
+        })
     );
 
     // 5. RelayNeedsOrigin
@@ -321,7 +329,9 @@ fn policy_validation_error_paths_and_local_only_unconfigured_defaults() {
     );
     assert_eq!(
         PrivacyPolicy::new(m),
-        Err(PolicyError::RelayNeedsOrigin { scope: scope.clone() })
+        Err(PolicyError::RelayNeedsOrigin {
+            scope: scope.clone()
+        })
     );
 
     // 6. DecisionMismatch (Accepted while withholding; Mitigated while disclosing all)
@@ -338,7 +348,9 @@ fn policy_validation_error_paths_and_local_only_unconfigured_defaults() {
     );
     assert_eq!(
         PrivacyPolicy::new(m),
-        Err(PolicyError::DecisionMismatch { scope: scope.clone() })
+        Err(PolicyError::DecisionMismatch {
+            scope: scope.clone()
+        })
     );
 
     let mut m = BTreeMap::new();
@@ -354,7 +366,9 @@ fn policy_validation_error_paths_and_local_only_unconfigured_defaults() {
     );
     assert_eq!(
         PrivacyPolicy::new(m),
-        Err(PolicyError::DecisionMismatch { scope: scope.clone() })
+        Err(PolicyError::DecisionMismatch {
+            scope: scope.clone()
+        })
     );
 
     // 7. LocalOnly and Unconfigured fail closed with zero sends.
@@ -380,6 +394,9 @@ fn policy_validation_error_paths_and_local_only_unconfigured_defaults() {
     };
     let rel_unconf = release(&policy, &q_unconf, &[peer], 10).unwrap();
     assert!(rel_unconf.sends.is_empty());
-    assert_eq!(rel_unconf.withheld.get(&peer), Some(&Withheld::Unconfigured));
+    assert_eq!(
+        rel_unconf.withheld.get(&peer),
+        Some(&Withheld::Unconfigured)
+    );
     assert_eq!(rel_unconf.summary().withheld_unconfigured, 1);
 }

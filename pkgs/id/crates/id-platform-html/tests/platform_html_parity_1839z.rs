@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Result, anyhow};
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use id_platform_html::{HtmlAppDriver, HtmlPlatformState, html_platform_router, render_view_to_html};
+use id_platform_html::{
+    HtmlAppDriver, HtmlPlatformState, html_platform_router, render_view_to_html,
+};
 use tower::ServiceExt;
 
 struct CounterDriver {
@@ -118,8 +120,7 @@ async fn router_serves_index_native_get_post_and_404_for_unknown_apps() -> Resul
         .await
         .map_err(|e| anyhow!("{e}"))?;
     assert_eq!(post_res.status(), StatusCode::OK);
-    let post_body =
-        String::from_utf8(to_bytes(post_res.into_body(), 1024 * 1024).await?.to_vec())?;
+    let post_body = String::from_utf8(to_bytes(post_res.into_body(), 1024 * 1024).await?.to_vec())?;
     assert!(post_body.contains("Value=6"));
 
     // Unknown app returns 404 on both GET and POST

@@ -35,15 +35,17 @@ export async function admitAppRelease(catalog, release, host, trusted) {
   const genesis = appGenesis(namespace, world, listing), app = genesis.id;
   const published = () => !signal.aborted && Date.now() < expires &&
     catalog.published(listing, publisher, build, revision);
-  check(publicKey(signer) && published());
+  const mayBind = () => published() && (trusted.currentPublisher === undefined ||
+    trusted.currentPublisher(publisher, listing) === true);
+  check(publicKey(signer) && mayBind());
   if (!registry.head(app)) {
     const info = { action: "bind", app, namespace, publisher: signer, world, path, version: 1,
       previous: null, at: Date.now(), ...(selfHostedKey === undefined ?
         { custody: "hosted" } : { custody: "self-hosted", key: selfHostedKey }) };
     await custody.publish(info, request => {
-      check(published());
+      check(mayBind());
       return signPublisher(request);
-    }, request => signExternal(app, selfHostedKey, "app-possession", request));
+    }, request => signExternal(app, selfHostedKey, "app-possession", request), mayBind);
   }
   const binding = registry.resolve(app);
   check(binding?.namespace === namespace && binding.publisher === signer && binding.world === world &&
@@ -63,7 +65,11 @@ export async function admitAppRelease(catalog, release, host, trusted) {
     publicationRevision: () => revision,
     published: () => current(),
   };
-  const runtime = connectedRelease(lens, identity, { ...host, async status(a, b, s, proof) {
+  const launchDelegate = Object.freeze({
+    binding, current, record: subject => issue("app-record", subject),
+    witnessed: (at, prior, signer) => registry.asOfTime(app, at, prior)?.key === signer,
+  });
+  const runtime = connectedRelease(lens, identity, { ...host, launchDelegate, async status(a, b, s, proof) {
     if (!current() || proof !== record) return "revoked";
     const result = await host.status(a, b, s, proof);
     return current() ? result : "revoked";
@@ -92,11 +98,12 @@ export async function admitAppRelease(catalog, release, host, trusted) {
   function challenge(purpose, resource) {
     check(current() && ["ops", "secrets"].includes(purpose) && graphId(resource));
     const until = Math.min(Date.now() + 30000, expires);
-    const subject = commitment("app-challenge", { purpose, resource, app, binding: id,
+    const statement = Object.freeze({ purpose, resource, app, binding: id,
       until, nonce: hex(crypto.getRandomValues(new Uint8Array(32))) });
+    const subject = commitment("app-challenge", statement);
     let used = false;
     return Object.freeze({
-      subject,
+      subject, statement,
       async accept(proof) {
         check(!used);
         used = true;

@@ -15,8 +15,7 @@ use id_caps::mcp_attach::{
 };
 use id_caps::world_caps::{CATALOG, PROVIDER_REGISTRY};
 use id_caps::world_limits::{
-    JOURNAL_ENTRY_OVERHEAD_BYTES, WorldMemoryBudget, WorldMemoryBudgetRefusal,
-    journal_entry_charge,
+    JOURNAL_ENTRY_OVERHEAD_BYTES, WorldMemoryBudget, WorldMemoryBudgetRefusal, journal_entry_charge,
 };
 use proptest::prelude::*;
 

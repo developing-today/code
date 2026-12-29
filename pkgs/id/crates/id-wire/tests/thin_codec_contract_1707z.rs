@@ -348,5 +348,8 @@ fn cursor_and_message_decoder_reject_invalid_utf8_and_trailing_bytes() {
     assert_eq!(decoded.room_id(), "lobby");
 
     payload.push(0x42);
-    assert_eq!(decode_thin_message(&payload), Err(ThinWireError::Trailing(1)));
+    assert_eq!(
+        decode_thin_message(&payload),
+        Err(ThinWireError::Trailing(1))
+    );
 }

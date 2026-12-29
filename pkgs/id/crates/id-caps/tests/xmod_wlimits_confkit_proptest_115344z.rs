@@ -10,9 +10,7 @@
 
 use id_caps::conformance_kit::{ConformanceReport, ConformanceSuite, run_core_conformance_kit};
 use id_caps::declaration::ProviderIdentity;
-use id_caps::platform_declaration::{
-    gemini_platform_declaration, roc_world_platform_declaration,
-};
+use id_caps::platform_declaration::{gemini_platform_declaration, roc_world_platform_declaration};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use id_caps::world_limits::{
     JOURNAL_ENTRY_OVERHEAD_BYTES, WorldMemoryBudget, journal_entry_charge,

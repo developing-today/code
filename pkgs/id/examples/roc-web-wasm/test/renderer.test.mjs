@@ -3062,3 +3062,115 @@ test("semantic/2: extreme finite meter and sparkline ranges remain usable", () =
   assert.equal(spark.textContent, "▁▅█");
   assert.equal(spark.getAttribute("aria-label"), "Extreme: min -1e308, max 1e308, last 1e308");
 });
+
+// Oracle: a scripted guest changes its clock after input and after a tick.
+// Steering must not postpone the next tick or start a second one.
+function dynamicClock(t) {
+  const timers = new Map(), delivered = [];
+  let subscribe = [];
+  t.mock.method(globalThis, "setInterval", (fire, ms) => {
+    timers.set(fire, ms);
+    return fire;
+  });
+  t.mock.method(globalThis, "clearInterval", fire => timers.delete(fire));
+  const guest = {
+    view: () => "Clock",
+    recordsRaw: () => "{}",
+    wants: () => ({ subscribe }),
+    update() { subscribe = ["time.tick:200", "time.tick:200"]; },
+    sendHostEvent(event) {
+      delivered.push(event.interval);
+      subscribe = event.interval === 200 ? ["time.tick:100"] : [];
+    },
+  };
+  return { guest, timers, delivered, request: values => { subscribe = values; } };
+}
+
+test("dynamic clock follows non-Midway subscriptions in the catalog without restarting on steering", async t => {
+  const { guest, timers, delivered } = dynamicClock(t);
+  const doc = new MockDocument(), elements = new Map();
+  doc.getElementById = id => {
+    if (!elements.has(id)) {
+      const element = doc.createElement("div");
+      element.focus = () => {};
+      elements.set(id, element);
+    }
+    return elements.get(id);
+  };
+  const previous = { document: globalThis.document, window: globalThis.window };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  });
+  globalThis.document = doc;
+  globalThis.window = { location: { hash: "#gravity-slalom" } };
+  t.mock.method(WebWasmApp, "load", async () => guest);
+  await import("../web/app.mjs");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(doc.getElementById("status-line").textContent, /Ready.*Gravity Slalom/);
+  const key = () => doc.getElementById("screen-host").dispatchEvent({ type: "keydown", key: "a" });
+  assert.equal(timers.size, 0);
+  key();
+  const [first] = timers.keys();
+  assert.deepEqual([...timers.values()], [200]);
+  key();
+  assert.deepEqual([...timers.keys()], [first]);
+  first();
+  assert.deepEqual([...timers.values()], [100]);
+  const [second] = timers.keys();
+  doc.getElementById("btn-tick-toggle").click();
+  assert.equal(timers.size, 0);
+  first();
+  second();
+  assert.deepEqual(delivered, [200]);
+  doc.getElementById("btn-tick-toggle").click();
+  assert.deepEqual([...timers.values()], [100]);
+  timers.keys().next().value();
+  assert.equal(timers.size, 0);
+  assert.equal(doc.getElementById("tick-controls").hidden, true);
+  doc.getElementById("btn-tick-step").click();
+  assert.deepEqual(delivered, [200, 100]);
+});
+
+test("dynamic clock in embeds rechecks changed intervals against grants and ends on disconnect", async t => {
+  const { guest, timers, delivered, request } = dynamicClock(t);
+  const registry = new MockCustomElementRegistry();
+  registerRocWasmApp(registry, "roc-wasm-app", createRocWasmAppElementClass(MockElement));
+  const mount = async caps => {
+    const el = new MockDocument(registry).createElement("roc-wasm-app");
+    el.setPool(new WasmSessionPool({ loader: async () => guest }));
+    el.setAttribute("caps", caps);
+    el.setAttribute("auto-tick", "true");
+    el.connectedCallback();
+    assert.ok(await el.loadUrl("./apps/example-web.wasm"));
+    return el;
+  };
+  const el = await mount("layout.self, time.tick:200");
+  assert.equal(timers.size, 0);
+  el.sendInput("go");
+  assert.deepEqual([...timers.values()], [200]);
+  const [first] = timers.keys();
+  el.sendInput("turn");
+  assert.deepEqual([...timers.keys()], [first]);
+  first();
+  assert.equal(timers.size, 0, "the requested 100 ms interval has no grant");
+  el.sendInput("go");
+  assert.deepEqual([...timers.values()], [200]);
+  const [second] = timers.keys();
+  el.disconnectedCallback();
+  assert.equal(timers.size, 0);
+  second();
+  assert.deepEqual(delivered, [200]);
+  el.destroy();
+
+  request(["time.tick:2147483648", "time.tick:200.0"]);
+  const broad = await mount("layout.self, time.tick");
+  assert.equal(timers.size, 0, "overflowing delays cannot become fast intervals");
+  request(Array.from({ length: 10 }, (_, index) => "time.tick:" + (100 + index)));
+  broad.render();
+  assert.deepEqual([...timers.values()], [100, 101, 102, 103, 104, 105, 106, 107]);
+  broad.destroy();
+  assert.equal(timers.size, 0);
+});

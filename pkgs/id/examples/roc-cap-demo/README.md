@@ -23,9 +23,11 @@ capability.
 `roc-cap-demo-test.sh` (wired into `pkgs/id/scripts/roc-test.sh`, i.e. the `roc-test`
 just recipe and flake check) runs:
 
-1. The library's `expect` tests (`roc test lib/main.roc`) and a
-   typecheck of the demo app (`roc check main.roc`) — the positive
-   path.
+1. The library's `5` inline `expect` tests in `lib/Greeter.roc`
+   (`nix develop ./pkgs/id --command roc test pkgs/id/examples/roc-cap-demo/lib/main.roc`)
+   and a typecheck of the demo app
+   (`nix develop ./pkgs/id --command roc check pkgs/id/examples/roc-cap-demo/main.roc`)
+   — the positive path.
 2. **Negative test A** — `main-missing-cap.roc`, the same app and
    library bound to the reduced platform
    `../roc-world/platform-no-caps.roc`, which does not expose
@@ -47,10 +49,19 @@ just that it fails.
 
 - Targets the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1: `init`, `update`,
   `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and its
-  capability protocol (`pid == 0` host `{"cap":"result",...}` delivery)
-  specified in [`../roc-world/ABI.md`](../roc-world/ABI.md) via
-  [`../roc-world/platform.roc`](../roc-world/platform.roc).
+  capability protocol (`pid == 0` host `{"cap":"result",...}` delivery and
+  `wants` `{"v":1,"requests":[...]}` emission in `lib/Greeter.roc:62-67` /
+  `main.roc:60-62`) specified in
+  [`../roc-world/ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)
+  and [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  via [`../roc-world/platform.roc`](../roc-world/platform.roc).
 - Distinct from the Web Wasm contract in
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_*`, v1) and the
   native `x64musl` 3-callback stdio platform in
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

@@ -197,9 +197,9 @@ img.ProseMirror-separator {
 }
 
 .editor-page.editor-chrome-collapsed .editor-inline-header:hover,
-.editor-page.editor-chrome-collapsed:focus-within .editor-inline-header,
+.editor-page.editor-chrome-collapsed .editor-inline-header:focus-within,
 .editor-page.editor-chrome-collapsed .editor-inline-footer:not(.floating):hover,
-.editor-page.editor-chrome-collapsed:focus-within .editor-inline-footer:not(.floating) {
+.editor-page.editor-chrome-collapsed .editor-inline-footer:not(.floating):focus-within {
   max-height: 64px;
   padding-top: revert;
   padding-bottom: revert;

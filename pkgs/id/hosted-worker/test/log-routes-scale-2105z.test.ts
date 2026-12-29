@@ -52,15 +52,7 @@ test("summarizeLogGroups aggregates 5,000 consumer group snapshots and exact lea
       lag: mod === 0 ? -5 : mod === 4 ? Number.NaN : mod * 10,
       lease_holder: mod === 0 ? null : `m-${i}`,
       lease_until:
-        mod === 0
-          ? null
-          : mod === 1
-            ? nowMs + 1
-            : mod === 2
-              ? nowMs
-              : mod === 3
-                ? nowMs - 1
-                : Number.POSITIVE_INFINITY,
+        mod === 0 ? null : mod === 1 ? nowMs + 1 : mod === 2 ? nowMs : mod === 3 ? nowMs - 1 : Number.POSITIVE_INFINITY,
     };
   });
 

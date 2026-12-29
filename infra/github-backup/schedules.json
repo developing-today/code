@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "description": "github-backup manager schedule store (#34346): when and where each owner's hosted archive caller runs. config.json stays the policy source (owners, tier rules, exclusions); this store owns schedules. Change a schedule ONLY through infra/github-backup/bin/manager_apply.py, which rewrites the cron line between the MANAGED SCHEDULE banners in the caller workflow and updates this file.",
+  "owners": [
+    {
+      "owner": "3d0d",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed"
+    },
+    {
+      "owner": "Cloistered",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed"
+    },
+    {
+      "owner": "Clustered-Computing",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed"
+    },
+    {
+      "owner": "IDEXX-UTDesign",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed"
+    },
+    {
+      "owner": "NixOS",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed Member-only org: mirrored by the sweep (readable), but the backup GitHub App cannot be installed here \u2014 no webhook coverage."
+    },
+    {
+      "owner": "SpongeScribe",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed"
+    },
+    {
+      "owner": "chip-rom",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed"
+    },
+    {
+      "owner": "chiplox",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed"
+    },
+    {
+      "owner": "developing-today",
+      "home_repo": "developing-today/code",
+      "workflow_file": "github-backup-archive-developing-today.yml",
+      "cron": "47 5 * * 1",
+      "enabled": true,
+      "notes": "Installed (wave 1, #34346): caller in developing-today/code calls the fleet reusable archive workflow. Monday 05:47 UTC, staggered away from dezren39."
+    },
+    {
+      "owner": "developing-today-fork",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed"
+    },
+    {
+      "owner": "developing-today-forks",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed"
+    },
+    {
+      "owner": "developing-today-vendored",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed Archive org (created 2026-11-04): vendored pure-clone forks moved here from developing-today, developing-today-fork and developing-today-forks; existing mirrors were ported to the new owner paths the same day so backups stay incremental. Backup App installed here (fleet-apps coverage verified 2026-11-12)."
+    },
+    {
+      "owner": "dezren3",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed"
+    },
+    {
+      "owner": "dezren39",
+      "home_repo": "dezren39/fleet",
+      "workflow_file": "github-backup-archive-dezren39.yml",
+      "cron": "13 6 * * 0",
+      "enabled": true,
+      "notes": "Installed (wave 1, #34346): caller in dezren39/fleet calls the fleet reusable archive workflow. Sunday 06:13 UTC."
+    },
+    {
+      "owner": "dezren39-dev",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed"
+    },
+    {
+      "owner": "drewry-pope",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed"
+    },
+    {
+      "owner": "sleep-atomic",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed"
+    },
+    {
+      "owner": "twitter-base",
+      "home_repo": null,
+      "workflow_file": null,
+      "cron": null,
+      "enabled": false,
+      "notes": "not yet installed"
+    }
+  ]
+}

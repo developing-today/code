@@ -34,7 +34,12 @@ fn arb_peer_class() -> impl Strategy<Value = PeerClass> {
     ]
 }
 
-fn make_policy(peer_id: PeerId, class: PeerClass, valid_from: Option<u64>, expires_at: Option<u64>) -> PeerPolicy {
+fn make_policy(
+    peer_id: PeerId,
+    class: PeerClass,
+    valid_from: Option<u64>,
+    expires_at: Option<u64>,
+) -> PeerPolicy {
     PeerPolicy {
         peer_id,
         class,
@@ -49,10 +54,8 @@ fn make_policy(peer_id: PeerId, class: PeerClass, valid_from: Option<u64>, expir
 
 fn arb_remotes() -> impl Strategy<Value = Vec<RemoteEntry>> {
     prop::collection::vec(
-        (arb_peer_id(), 0_u32..5_u32).prop_map(|(peer_id, priority)| RemoteEntry {
-            peer_id,
-            priority,
-        }),
+        (arb_peer_id(), 0_u32..5_u32)
+            .prop_map(|(peer_id, priority)| RemoteEntry { peer_id, priority }),
         0..=12,
     )
 }
@@ -368,11 +371,26 @@ proptest! {
 #[test]
 fn skip_reason_precedence_and_label_contracts() {
     let remotes = vec![
-        RemoteEntry { peer_id: "no-pol".to_owned(), priority: 1 },
-        RemoteEntry { peer_id: "no-pol".to_owned(), priority: 2 },
-        RemoteEntry { peer_id: "expired".to_owned(), priority: 1 },
-        RemoteEntry { peer_id: "send-only".to_owned(), priority: 1 },
-        RemoteEntry { peer_id: "disabled".to_owned(), priority: 1 },
+        RemoteEntry {
+            peer_id: "no-pol".to_owned(),
+            priority: 1,
+        },
+        RemoteEntry {
+            peer_id: "no-pol".to_owned(),
+            priority: 2,
+        },
+        RemoteEntry {
+            peer_id: "expired".to_owned(),
+            priority: 1,
+        },
+        RemoteEntry {
+            peer_id: "send-only".to_owned(),
+            priority: 1,
+        },
+        RemoteEntry {
+            peer_id: "disabled".to_owned(),
+            priority: 1,
+        },
     ];
     let mut policies = BTreeMap::new();
     policies.insert(
@@ -385,7 +403,12 @@ fn skip_reason_precedence_and_label_contracts() {
     );
     policies.insert(
         "disabled".to_owned(),
-        make_policy("disabled".to_owned(), PeerClass::FullyTrusted, Some(0), None),
+        make_policy(
+            "disabled".to_owned(),
+            PeerClass::FullyTrusted,
+            Some(0),
+            None,
+        ),
     );
     let mut disabled = BTreeSet::new();
     disabled.insert("no-pol".to_owned());

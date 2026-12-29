@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hermetic tests for hosted_watchdog.py (#15001 missed-run slice).
 
-Oracle: the watchdog judges only the probe's R2 heartbeat record —
+Oracle: the watchdog judges only the probe's backup heartbeat record —
 never the probe job's status. A heartbeat within the 26h cadence SLO
 is ok; an older heartbeat, or no heartbeat at all, is the distinct
 probe-missed signal; a heartbeat read that cannot run (or a record
@@ -16,6 +16,7 @@ Run: python3 infra/github-backup/tests/test_hosted_watchdog.py
 """
 
 import os
+import subprocess
 import sys
 import unittest
 from datetime import datetime, timezone
@@ -204,6 +205,45 @@ class FetchTests(unittest.TestCase):
         )
         hw._run = self.fake_run(stderr=stderr)
         self.assertIsNone(hw.fetch_heartbeat("supabase-backups"))
+
+
+class CutoverTests(unittest.TestCase):
+    def test_drive_heartbeat_publisher_cli(self):
+        result = subprocess.run(
+            [sys.executable, hw.__file__, "--print-drive-remote"],
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=5,
+        )
+        self.assertEqual(result.stdout.strip(), hw.DRIVE_REMOTE)
+        self.assertEqual(result.stderr, "")
+        self.assertFalse(hw.parse_args([]).r2_fallback)
+
+    def test_drive_hit_does_not_touch_r2(self):
+        from unittest.mock import patch
+
+        heartbeat = {"run_id": "drive"}
+        with patch.object(hw, "_fetch_remote", return_value=heartbeat) as fetch:
+            self.assertEqual(hw.real_fetcher("bucket", r2_fallback=True)(), heartbeat)
+            fetch.assert_called_once_with(hw.DRIVE_REMOTE)
+
+    def test_only_explicit_absence_allows_legacy_read(self):
+        from unittest.mock import patch
+
+        heartbeat = {"run_id": "r2"}
+        with patch.object(hw, "_fetch_remote", side_effect=[None, heartbeat]) as fetch:
+            self.assertEqual(hw.real_fetcher("bucket", r2_fallback=True)(), heartbeat)
+            self.assertEqual(fetch.call_count, 2)
+        with patch.object(
+            hw, "_fetch_remote", side_effect=RuntimeError("Drive forbidden")
+        ) as fetch:
+            with self.assertRaisesRegex(RuntimeError, "Drive forbidden"):
+                hw.real_fetcher("bucket", r2_fallback=True)()
+            fetch.assert_called_once_with(hw.DRIVE_REMOTE)
+        with patch.object(hw, "_fetch_remote", return_value=None) as fetch:
+            self.assertIsNone(hw.real_fetcher("bucket")())
+            fetch.assert_called_once_with(hw.DRIVE_REMOTE)
 
 
 class RunTests(unittest.TestCase):

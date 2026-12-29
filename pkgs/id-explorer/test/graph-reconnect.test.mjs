@@ -12,6 +12,8 @@ import { createPullSource } from "../graph/read-pull.mjs";
 import { drainReconnect, queueReconnect, receiveUpload, reconnectCheckpoints,
   serveReconnectBatch } from "../graph/reconnect.mjs";
 import { progressInternal, serveProgress } from "../src/progress.mjs";
+import { newRunSpan } from "../player/run-trace.mjs";
+import { runMeterStore } from "../src/run-meter-store.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
 const owner = "u-" + "a".repeat(64);
@@ -72,7 +74,13 @@ function progress(t) {
   };
 }
 
-async function scenario(t, drops) {
+async function scenario(t, drops, reconnectTrace, networkMeter) {
+  const actual = { push: 0, pull: 0 };
+  async function count(direction, result) {
+    const frame = await result;
+    actual[direction] += frame.bytes.length;
+    return frame;
+  }
   const open = disk(t), save = progress(t);
   const initial = open();
   const payload = JSON.stringify({ state: "move|north|🍀" + "A".repeat(260000) + "B".repeat(160000),
@@ -107,12 +115,12 @@ async function scenario(t, drops) {
     const source = createPullSource({ authorize: id => files.has(id), maxObjectBytes: common.maxObjectBytes,
       lookup: id => ({ file: files.get(id), store: partialStore(upstream) }) });
     return {
-      ...common, store: local, checkpoints,
+      ...common, store: local, checkpoints, reconnectTrace, networkMeter,
       async upload(request, pull) {
         uploads.push(request.object);
         const ack = await receiveUpload(server, request, query => {
           fragment("upload", query);
-          return pull(query);
+          return count("push", pull(query));
         });
         if (failure === "ack") interrupted();
         return ack;
@@ -123,7 +131,7 @@ async function scenario(t, drops) {
       },
       pull(query) {
         fragment("download", query);
-        return source(query);
+        return count("pull", source(query));
       },
     };
   }
@@ -147,7 +155,7 @@ async function scenario(t, drops) {
   const { local, upstream } = open();
   assert.deepEqual(local.get(last.file.hash), large);
   assert.deepEqual(upstream.get(write.file.hash), utf8.encode(payload));
-  return { result, history, chunks, local: local.snapshot(), upstream: upstream.snapshot() };
+  return { result, history, chunks, local: local.snapshot(), upstream: upstream.snapshot(), actual };
 }
 
 test("reopening after partial upload, lost ack and partial catch-up yields identical state and fragment traffic", async t => {
@@ -238,4 +246,61 @@ test("catch-up rechecks authority before exposing descriptors or pulling private
   server.describe = () => { current = "signed-out"; return file; };
   await assert.rejects(drainReconnect(host), { code: "catchup" });
   assert.equal(host.store.size, 0);
+});
+
+test("reconnect traces count delivered fragments, cache reuse and retries through a private meter", async t => {
+  const storage = catalogDb();
+  t.after(storage.close);
+  const site = { component: "host", deployment: "a".repeat(64), instance: "b".repeat(64) };
+  const parent = newRunSpan();
+  const tags = { appId: "fixture", buildSha256: "c".repeat(64), variantHash: "d".repeat(64),
+    cache: "cold", source: "reconnect-test" };
+  let read = true;
+  const options = { storage, tags, scope: "e".repeat(64),
+    allowed: (action, _scope, _tags, origin) => action === "receipts" ? read :
+      action !== "span" || origin.instance === site.instance };
+  const writer = runMeterStore(options).writer(site);
+  const requests = [];
+  const result = await scenario(t, ["upload", "ack", "download"], { parent, observe: writer },
+    { observe: row => requests.push(row) });
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(row => row.latencyMs >= 0));
+  assert.doesNotMatch(JSON.stringify(requests), /raw-blake3|object|owner|scope|policy/);
+  const reopened = runMeterStore(options);
+  const { spans } = reopened.spans();
+  assert.equal(spans.length, 8);
+  assert.equal(new Set(spans.map(row => row.spanId)).size, spans.length);
+  for (const row of spans) {
+    assert.equal(row.stage, "sync");
+    assert.equal(row.traceId, parent.traceId);
+    assert.equal(row.parentSpanId, parent.spanId);
+    assert.doesNotMatch(JSON.stringify(row), /private|device-a|move|content\/raw|account|progress|checkpoint/);
+  }
+  const [push, pull, batch] = ["push", "pull", "batch"].map(query =>
+    reopened.stages(900000, { query }).series[0]);
+  assert.equal(push.failed, 2);
+  assert.equal(pull.failed, 1);
+  assert.equal(batch.failed, 0);
+  assert.equal(batch.totals.requests, 2);
+  assert.ok(batch.totals.transferredBytes > 0);
+  assert.equal(push.totals.transferredBytes, result.actual.push);
+  assert.equal(pull.totals.transferredBytes, result.actual.pull);
+  assert.ok(pull.totals.cacheHits > 0 && pull.totals.cacheBytes > 0);
+  const finalPush = spans.filter(row => row.query === "push").at(-1);
+  assert.equal(finalPush.transferredBytes, 0, "a retried acknowledgement reuses the complete upstream object");
+  read = false;
+  assert.throws(() => reopened.spans());
+  assert.equal(reopened.stages(900000, { query: "pull" }).n, 3);
+  t.diagnostic(JSON.stringify({ push: push.totals, pull: pull.totals, batch: batch.totals }));
+});
+
+test("observer failure and a malformed trace do not change checkpoint or fragment traffic", async t => {
+  t.mock.method(Date, "now", () => 1700000000000);
+  t.mock.method(crypto, "randomUUID", () => "00000000-0000-4000-8000-000000000001");
+  const baseline = await scenario(t, []);
+  for (const trace of [{ observe() { throw Error("sink down"); } },
+    { observe: async () => { throw Error("sink down"); } },
+    { parent: { traceId: "incorrect" }, observe: assert.fail }]) {
+    assert.deepEqual(await scenario(t, [], trace), baseline);
+  }
 });

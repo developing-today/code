@@ -6,9 +6,7 @@ use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
 use id_core::memo_trust::{ReconstructReason, TrustLedger, VerificationPosture};
-use id_worlds::compile_credits::{
-    Admission, BucketLimits, CompileResult, CreditLedger, DAY_SECS,
-};
+use id_worlds::compile_credits::{Admission, BucketLimits, CompileResult, CreditLedger, DAY_SECS};
 use id_worlds::world_memo::{MemoEligibility, MemoValue};
 use id_worlds::world_memo_shared::{
     RefuseReason, SharedAdmission, SharedMemoOffer, admit_offer, audit_offer, shared_key,

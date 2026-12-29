@@ -3,7 +3,9 @@
 
 use id_worlds::world::{ModuleProvenance, ReplicationCursor};
 use id_worlds::world_cache::artifact_hash;
-use id_worlds::world_compile::{FunctionArtifact, FunctionBinding, FunctionInterface, FunctionShape};
+use id_worlds::world_compile::{
+    FunctionArtifact, FunctionBinding, FunctionInterface, FunctionShape,
+};
 use id_worlds::world_export::{
     CustodySet, EXPORT_FORMAT, ExportManifest, ExportSetKind, VerifiedExportSet, check_set_chain,
     prune_export_sets,

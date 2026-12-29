@@ -83,7 +83,7 @@ case "$sql" in
   "VACUUM INTO "*)
     dest="$(printf '%s' "$sql" | sed "s/^VACUUM INTO '//; s/';$//")"
     cp "$db" "$dest" ;;
-  "PRAGMA integrity_check;") echo "ok" ;;
+  "PRAGMA integrity_check;") echo "ok"; if [ "${SQLITE_TEST_BAD_INTEGRITY:-0}" = 1 ]; then echo "fixture corrupt page"; fi ;;
   *) echo "stub sqlite3: unexpected sql: $sql" >&2; exit 1 ;;
 esac
 exit 0
@@ -95,7 +95,7 @@ repo="\$(printf '%s\n' "\$@" | grep -A1 '^-r\$' | tail -1)"
 if [ "\$1" = "-r" ]; then shift 2; fi
 case "\$repo" in
   *:* )
-    if [ "\$1" = "check" ] && [ "\${RESTIC_STUB_FAIL_CHECK_R2:-0}" = "1" ]; then
+    if [ "\$1" = "check" ] && [ "\${RESTIC_STUB_FAIL_CHECK_DRIVE:-0}" = "1" ]; then
       echo "stub restic check error: pack deadbeef unreadable (injected, code#19725)" >&2
       exit 3
     fi
@@ -118,23 +118,23 @@ cmd="$1"; shift
 case "$cmd" in
   copyto)
     [ "${RCLONE_STUB_FAIL_COPYTO:-0}" = "1" ] && exit 1
-    dest="${2#drive:}"
+    dest="${2#backupdrive:}"
     mkdir -p "$root/$(dirname "$dest")"
     cp "$1" "$root/$dest" ;;
   cat)
-    p="${1#drive:}"
+    p="${1#backupdrive:}"
     cat "$root/$p" || exit 1
     [ "${RCLONE_STUB_CORRUPT_CAT:-0}" = "1" ] && printf 'x' ;;
   lsf)
     for last; do :; done
-    p="${last#drive:}"
+    p="${last#backupdrive:}"
     if [ -d "$root/$p" ]; then
       for d in "$root/$p"/*/; do
         [ -d "$d" ] && printf '%s/\n' "$(basename "$d")"
       done
     fi ;;
   purge)
-    p="${1#drive:}"
+    p="${1#backupdrive:}"
     rm -rf "${root:?}/$p" ;;
   *) echo "stub rclone: unexpected command: $cmd $*" >&2; exit 1 ;;
 esac
@@ -147,7 +147,8 @@ run_script() { # $1 home, $2 bin, $3 remote root, $4 run date, $5 fail copyto, $
   env HOME="$1" PATH="$2:$PATH" RCLONE_STUB_ROOT="$3" \
     OPENCODE_DB_BACKUP_DATE="${4:-}" \
     RCLONE_STUB_FAIL_COPYTO="${5:-0}" RCLONE_STUB_CORRUPT_CAT="${6:-0}" \
-    RESTIC_STUB_FAIL_CHECK_R2="${7:-0}" \
+    OPENCODE_DB_FULL_COPY="${8:-1}" \
+    RESTIC_STUB_FAIL_CHECK_DRIVE="${7:-0}" \
     bash "$SCRIPT"
 }
 
@@ -160,7 +161,7 @@ make_bin "$B1" "$C1"
 out="$(run_script "$H1" "$B1" "$R1" "2026-11-24" 2>&1)" || note_fail "happy path exited non-zero: $out"
 echo "$out" | grep -q "OK opencode session DB backed up" || note_fail "happy path missing OK line: $out"
 backups="$(grep -c ' backup ' "$C1" 2>/dev/null || true)"
-[ "$backups" = "3" ] || note_fail "expected 3 restic backup invocations, got $backups"
+[ "$backups" = "2" ] || note_fail "expected 2 restic backup invocations, got $backups"
 grep -q -- '--tag opencode-db-daily' "$C1" || note_fail "backup invocations missing --tag opencode-db-daily"
 grep -q -- '--keep-monthly 12' "$C1" || note_fail "forget invocations missing --keep-monthly 12"
 grep -q 'opencode.db' "$C1" || note_fail "backup invocations missing staged opencode.db"
@@ -281,7 +282,7 @@ out="$(run_script "$H8" "$B8" "$R8" "2026-11-24" 0 0 1 2>&1)" &&
   note_fail "restic check failure should exit non-zero"
 echo "$out" | grep -q "stub restic check error: pack deadbeef unreadable (injected, code#19725)" ||
   note_fail "captured restic check output missing from the run output: $out"
-echo "$out" | grep -q "restic check failed for r2 (exit 3; check output above)" ||
+echo "$out" | grep -q "restic check failed for drive (exit 3; check output above)" ||
   note_fail "check failure line does not name the backend and exit status: $out"
 backups8="$(grep -c ' backup ' "$C8" 2>/dev/null || true)"
 [ "$backups8" = "2" ] || note_fail "check failure should stop before the Drive backend (expected 2 backups, got $backups8)"
@@ -289,6 +290,72 @@ backups8="$(grep -c ' backup ' "$C8" 2>/dev/null || true)"
   note_fail "success marker written despite the restic check failure"
 [ ! -f "$H8/backups/restic/.opencode-db-zstd-last-success-epoch" ] ||
   note_fail "zstd marker written despite the restic check failure"
+
+# Normal nightly is delta-only and never initializes or prunes Drive.
+out="$(env -u OPENCODE_DB_FULL_COPY HOME="$H8" PATH="$B8:$PATH" \
+  RCLONE_STUB_ROOT="$R8" OPENCODE_DB_BACKUP_DATE=2026-11-24 \
+  bash "$SCRIPT" 2>&1)" ||
+  note_fail "delta-only default run failed: $out"
+[ ! -e "$H8/backups/opencode-db-zstd" ] || note_fail "delta-only run created a full archive"
+[ ! -e "$R8" ] || note_fail "delta-only run uploaded a full archive"
+grep -q 'rclone:backupdrive:.* backup ' "$C8" || note_fail "dedicated Drive backup missing"
+if grep 'rclone:backupdrive:' "$C8" | grep -Eq ' (init|forget) '; then
+  note_fail "daily run initialized or pruned the dedicated Drive repo"
+fi
+
+# --- stream receipt: opt-in only, captured at each Restic backup --------------
+if grep -q 'opencode-sqlite-receipt.json' "$C8"; then
+  note_fail "default scheduled backup added a stream receipt"
+fi
+H9="$TMP_ROOT/h9" B9="$TMP_ROOT/b9" C9="$TMP_ROOT/calls9" R9="$TMP_ROOT/r9"
+make_home "$H9"
+make_bin "$B9" "$C9"
+# Receipt generation rejects truncated staged databases; pad only these fixtures.
+for name in opencode.db opencode-local.db; do
+  printf '%1024s' "$name" >>"$H9/.local/share/opencode/$name"
+done
+mv "$B9/restic" "$B9/restic-fixture"
+cat >"$B9/restic" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  case "$arg" in
+    */opencode-sqlite-receipt.json)
+      cp -- "$arg" "$OPENCODE_TEST_RECEIPT"
+      ;;
+  esac
+done
+exec "$(dirname "$0")/restic-fixture" "$@"
+EOF
+chmod +x "$B9/restic"
+out="$(env HOME="$H9" PATH="$B9:$PATH" RCLONE_STUB_ROOT="$R9" \
+  OPENCODE_TEST_RECEIPT="$R9-receipt" OPENCODE_DB_BACKUP_DATE=2026-11-24 \
+  OPENCODE_DB_FULL_COPY=0 OPENCODE_DB_STREAM_RECEIPT=1 bash "$SCRIPT" 2>&1)" ||
+  note_fail "stream receipt run failed: $out"
+receipt_legs="$(grep -c ' backup .*opencode-sqlite-receipt.json' "$C9" || true)"
+[ "$receipt_legs" = 2 ] || note_fail "receipt did not land in the two Restic backup commands"
+python3 - "$R9-receipt" "$H9/.local/share/opencode" <<'PYEOF' ||
+import hashlib
+import json
+from pathlib import Path
+import sys
+r = json.loads(Path(sys.argv[1]).read_text())
+assert r["schema"] == "opencode.sqlite-checked-snapshot.v1"
+assert set(r["files"]) == {"opencode.db", "opencode-local.db"}
+for name, item in r["files"].items():
+    raw = (Path(sys.argv[2]) / name).read_bytes()
+    assert item == {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "sqlite_integrity": "ok"}
+PYEOF
+  note_fail "stream receipt did not match both staged fixture files"
+
+H10="$TMP_ROOT/h10" B10="$TMP_ROOT/b10" C10="$TMP_ROOT/calls10" R10="$TMP_ROOT/r10"
+make_home "$H10"
+make_bin "$B10" "$C10"
+out="$(env HOME="$H10" PATH="$B10:$PATH" RCLONE_STUB_ROOT="$R10" \
+  OPENCODE_DB_FULL_COPY=0 OPENCODE_DB_STREAM_RECEIPT=1 SQLITE_TEST_BAD_INTEGRITY=1 \
+  bash "$SCRIPT" 2>&1)" && note_fail "non-ok SQLite status did not stop the receipt run"
+grep -q 'integrity_check failed' <<<"$out" || note_fail "SQLite validation failure was not identified"
+[ ! -e "$C10" ] || note_fail "invalid SQLite staged file reached Restic"
 
 # --- missing DB ---------------------------------------------------------------
 H2="$TMP_ROOT/h2" B2="$TMP_ROOT/b2" C2="$TMP_ROOT/calls2" R2="$TMP_ROOT/r2"

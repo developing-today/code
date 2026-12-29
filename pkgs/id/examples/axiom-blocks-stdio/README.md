@@ -28,7 +28,8 @@ without modifying the board or reply.
 - `preview <n|e|s|w>` / `preview word <from> <to>` — simulate an action
   without changing the board, undo history, or `AX1` checkpoint. Refused
   actions reply `PREVIEW: <error>`; accepted actions reply
-  `PREVIEW: <reply> rules=<N>; <OBJ@cell ...>`.
+  `PREVIEW: <reply> rules=<N>; <OBJ@cell ...>`; malformed `preview` syntax
+  replies `ERROR use preview <n|e|s|w> or preview word <from> <to>.`.
 - `undo` — reverse the last accepted word shift or object move (`UNDONE`,
   or `Nothing to undo.`), restoring rules, objects, and win state together.
   Refused commands are never added to history. Each level retains up to 64
@@ -45,8 +46,8 @@ without modifying the board or reply.
 - `look` / `help` / `quit` — re-render state, print command help, or exit
   (`BYE axiom-blocks`).
 
-Once a puzzle is won, further move and `word` commands reply
-`Already won. Type restart.`, while `next` and `undo` remain available.
+Reaching the active goal replies `WON: a controlled piece reached the active goal.`. Once a puzzle is won, further move and `word` commands reply
+`Already won. Type restart.`, while `next` and `undo` remain available. Unrecognized commands reply `Unknown command. Type help.`.
 
 ## Portable `AX1` checkpoints
 
@@ -69,6 +70,9 @@ open any of the three puzzles directly; they are not public score proofs.
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
   (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
-- Distinct from the Wasm host contracts in
+- Distinct from the 8-callback Wasm host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1):
+  `roc-stdio` omits `layout`, `records`, `wants` (see
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), `snapshot`,
+  and `restore`. `init` ignores the host `U64` seed and starts on level 1.

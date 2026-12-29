@@ -16,6 +16,8 @@ export const MAX_ANSWER = 44 * 1024;
 const MAX_TEXT = 61_000;
 const MAX_OPEN = 16;
 const API = "/try/graph/api";
+// A peer cannot assert a definitive negative by including a field in JSON.
+const authoritativeMiss = Symbol("authoritative name miss");
 
 const refusal = (error, reason) => Object.assign(new Error(reason), { code: error });
 
@@ -29,7 +31,27 @@ export function validGraphRequest(args) {
     (args.version === undefined || (typeof args.version === "string" && /^\d{1,9}(\.\d{1,9}){0,2}$/.test(args.version)));
 }
 
-/** Verified objects kept in this browser, shared by every app. Bytes are keyed by their own hash. */
+// The scalar reader and the batch host keep the same bounded projection.
+// Historical offline entries may lack a sequence or a registry claim.
+export function graphBinding(binding, requestedVersion) {
+  const { target, version = null, via, seq, created, namespaceId, claimId } = binding;
+  const id = x => typeof x === "string" && REF.test(x);
+  if (!id(target) || !["newest", "version", "kept"].includes(via) ||
+      !(version === null || typeof version === "string" && /^\d{1,9}(\.\d{1,9}){0,2}$/.test(version)) ||
+      ![seq, created].every(n => n === undefined || Number.isSafeInteger(n) && n >= 0) ||
+      ![namespaceId, claimId].every(x => x === undefined || id(x))) return null;
+  if (requestedVersion !== undefined) {
+    const rank = s => (s + ".0.0").split(".").slice(0, 3).map(Number).join(".");
+    if (via === "newest" || version === null || rank(version) !== rank(requestedVersion)) return null;
+  } else if (via === "version") return null;
+  const row = { target, version, via };
+  for (const [k, v] of Object.entries({ seq, created, namespaceId, claimId })) {
+    if (v !== undefined) row[k] = v;
+  }
+  return row;
+}
+
+/** Anonymous public objects only. Never use this shared store for account or private reads. */
 export function browserObjects(idb = globalThis.indexedDB) {
   let opening;
   const open = () => opening ??= new Promise((resolve, reject) => {
@@ -47,58 +69,118 @@ export function browserObjects(idb = globalThis.indexedDB) {
       tx.onerror = tx.onabort = () => reject(tx.error);
     });
   };
+  // Resolve only after the database commits. A failed keep, eviction or
+  // inventory write must undo every earlier change in this transaction.
+  async function transaction(job) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("objects", "readwrite"), table = tx.objectStore("objects");
+      let value, failure;
+      tx.oncomplete = () => resolve(value);
+      tx.onabort = () => reject(failure ?? tx.error ?? Error("aborted"));
+      const wait = request => new Promise((ok, fail) => {
+        request.onsuccess = () => ok(request.result);
+        request.onerror = () => fail(request.error);
+      });
+      // Only await this transaction's own requests inside the callback.
+      Promise.resolve().then(() => job({
+        get: key => wait(table.get(key)),
+        put: (key, data) => wait(table.put(data, key)),
+        delete: key => wait(table.delete(key)),
+        keys: prefix => wait(table.getAllKeys(IDBKeyRange.bound(prefix, prefix + "\uffff"))),
+      })).then(result => { value = result; }, error => {
+        failure = error;
+        try { tx.abort(); } catch { reject(error); }
+      });
+    });
+  }
   return {
+    transaction,
     get: ref => run("readonly", store => store.get(ref)),
     set: (ref, bytes) => run("readwrite", store => store.put(bytes, ref)),
     delete: ref => run("readwrite", store => store.delete(ref)),
   };
 }
 
+// Resolver metadata is host input too. Apply a bound before JSON decoding.
+async function readBytes(response, limit) {
+  if (Number(response.headers.get("content-length")) > limit) {
+    await response.body?.cancel();
+    throw refusal("result_too_large", "This object is too large for one answer.");
+  }
+  const parts = [], reader = response.body.getReader();
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > limit) {
+      await reader.cancel();
+      throw refusal("result_too_large", "This object is too large for one answer.");
+    }
+    parts.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const part of parts) { bytes.set(part, offset); offset += part.length; }
+  return bytes;
+}
+
+async function readMetadata(response) {
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await readBytes(response, MAX_TEXT)));
+}
+
 /** Read from an ID graph server. Another host can supply any object with the same three methods. */
 export function httpUpstream(base = API, send = (...args) => fetch(...args)) {
-  const ask = async query => {
+  const ask = async (query, signal) => {
     let response;
+    const url = base + "?" + new URLSearchParams(query);
     try {
-      response = await send(base + "?" + new URLSearchParams(query), {
-        credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+      response = await send(url, {
+        credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
+        ...(query.name ? { cache: "no-store" } : {}),
       });
     } catch { throw refusal("unavailable", "The graph cannot be reached."); }
-    if (response.status === 404) return null;
-    if (!response.ok) throw refusal("unavailable", "The graph could not answer.");
+    if (signal?.aborted) {
+      void response.body?.cancel().catch(() => {});
+      throw refusal("unavailable", "The graph took too long to answer.");
+    }
+    if (response.status === 404) {
+      if (!query.name || base !== API) {
+        void response.body?.cancel().catch(() => {});
+        return null;
+      }
+      // Only the authenticated same-origin graph resolver can retire its
+      // own binding. An HTTP error page or a peer miss cannot do so.
+      if (globalThis.location?.protocol === "https:" &&
+          response.type === "basic" && !response.redirected &&
+          response.url === new URL(url, location.origin).href &&
+          response.headers.get("content-type")?.split(";")[0] === "application/json") {
+        const problem = await readMetadata(response).catch(() => null);
+        if (problem?.error === "Unknown graph name") return authoritativeMiss;
+      }
+      await response.body?.cancel().catch(() => {});
+      throw refusal("unavailable", "The resolver did not confirm absence.");
+    }
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw refusal("unavailable", "The graph could not answer.");
+    }
     return response;
   };
   return {
-    async object(ref, limit) {
-      const response = await ask({ blob: ref });
+    async object(ref, limit, signal) {
+      const response = await ask({ blob: ref }, signal);
       if (!response) return null;
-      if (Number(response.headers.get("content-length")) > limit) {
-        await response.body?.cancel();
-        throw refusal("result_too_large", "This object is too large for one answer.");
-      }
-      const parts = [], reader = response.body.getReader();
-      let size = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.length;
-        if (size > limit) {
-          await reader.cancel();
-          throw refusal("result_too_large", "This object is too large for one answer.");
-        }
-        parts.push(value);
-      }
-      const bytes = new Uint8Array(size);
-      let offset = 0;
-      for (const part of parts) { bytes.set(part, offset); offset += part.length; }
-      return bytes;
+      return readBytes(response, limit);
     },
-    async describe(id) {
-      const response = await ask({ id });
-      return response && (await response.json()).object;
+    async describe(id, signal) {
+      const response = await ask({ id }, signal);
+      return response && (await readMetadata(response)).object;
     },
-    async name(name, version) {
-      const response = await ask({ name, ...(version === undefined ? {} : { version }) });
-      return response && response.json();
+    async name(name, version, signal) {
+      const response = await ask({ name, ...(version === undefined ? {} : { version }) }, signal);
+      return response === authoritativeMiss ? response : response && readMetadata(response);
     },
   };
 }
@@ -119,28 +201,85 @@ function encode(bytes) {
  * @param {(object: object) => string} options.descriptor graph ID of an object's description
  * @param {{get:Function,set:Function,delete:Function}} [options.objects] local store
  * @param {{object:Function,describe:Function,name:Function}[]} options.upstreams asked in order
+ * @param {number} [options.timeoutMs] total upstream allowance per joined lookup
+ * @param {number} [options.hopMs] maximum duration of one upstream attempt
  */
-export function createGraphReader({ digest, descriptor, objects, upstreams }) {
-  const open = new Map();
+export function createGraphReader({ digest, descriptor, objects, upstreams, timeoutMs = 4000, hopMs = 1200 }) {
+  if (!Array.isArray(upstreams) || upstreams.length > 16 ||
+      !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000 ||
+      !Number.isSafeInteger(hopMs) || hopMs < 1 || hopMs > 30000)
+    throw new RangeError("Invalid graph lookup budget.");
+  const peers = upstreams.slice(), open = new Map();
+
+  // Fetch aborts both the request and its response stream. Race even a
+  // custom adapter that ignores cancellation. Only the winner may write
+  // to storage, and a late blob must never trigger another request.
+  async function attempt(lookup, job) {
+    const remaining = lookup.deadline - performance.now();
+    const expired = () => refusal("unavailable", "The graph took too long to answer.");
+    if (remaining <= 0) throw expired();
+    const controller = new AbortController();
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        // A final slice consumes the lookup even if the clock rounds down.
+        if (remaining <= hopMs) lookup.deadline = 0;
+        reject(expired());
+        controller.abort();
+      }, Math.min(hopMs, Math.ceil(remaining)));
+    });
+    try {
+      return await Promise.race([timeout, job(controller.signal)]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   const describes = (file, ref) => {
-    try { return file?.kind === "file" && REF.test(file.hash) && descriptor(file) === ref; }
+    try { return file?.kind === "file" && typeof file.hash === "string" && REF.test(file.hash) && descriptor(file) === ref; }
     catch { return false; }
   };
   // A blocked or full local store must not stop an online app.
-  const kept = async ref => Promise.resolve(objects?.get(ref)).catch(() => undefined);
-  const keep = async (ref, value) => { await Promise.resolve(objects?.set(ref, value)).catch(() => {}); };
+  const kept = async ref => {
+    try { return await objects?.get(ref); } catch { return undefined; }
+  };
+  const keep = async (ref, value) => {
+    try { await objects?.set(ref, value); } catch { /* No offline guarantee. */ }
+  };
+  let staleAllowed = true;
+  async function forget(ref) {
+    try { await objects?.delete(ref); }
+    catch { staleAllowed = false; }
+  }
+
+  function scalarSize(size) {
+    if (size > MAX_ANSWER) throw refusal("result_too_large", "This object is too large for one answer.");
+  }
+
+  function bound(bytes) {
+    if (!(bytes instanceof Uint8Array)) throw refusal("bad_content", "Expected bytes.");
+    scalarSize(bytes.length);
+    return digest(bytes);
+  }
+
+  function checkSize(file, bytes) {
+    if (file.size !== bytes.length) throw refusal("bad_content", "The file length does not match its description.");
+  }
 
   async function local(ref) {
     const found = await kept(ref);
     if (found === undefined) return null;
-    if (found instanceof Uint8Array && digest(found) === ref) return { ref, bytes: found };
+    if (found instanceof Uint8Array && bound(found) === ref) return { ref, bytes: found };
     if (describes(found?.file, ref)) {
+      scalarSize(found.file.size);
       const bytes = await kept(found.file.hash);
-      if (bytes instanceof Uint8Array && digest(bytes) === found.file.hash) return { ref: found.file.hash, bytes };
+      if (bytes instanceof Uint8Array && bound(bytes) === found.file.hash) {
+        checkSize(found.file, bytes);
+        return { ref: found.file.hash, bytes };
+      }
       return null;
     }
-    await Promise.resolve(objects.delete(ref)).catch(() => {});
+    await forget(ref);
     return null;
   }
 
@@ -148,21 +287,25 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
     const here = await local(ref);
     if (here) return here;
     let problem = null;
-    for (const upstream of upstreams) {
+    const lookup = { deadline: peers.length ? performance.now() + timeoutMs : 0 };
+    for (const upstream of peers) {
       try {
-        const bytes = await upstream.object(ref, MAX_ANSWER);
-        if (!bytes) continue;
-        if (bytes.length > MAX_ANSWER) throw refusal("result_too_large", "This object is too large for one answer.");
-        const hash = digest(bytes);
-        if (hash !== ref) {
-          // An object ID covers the file's description, which names the bytes' hash.
-          const file = await upstream.describe(ref);
+        const hit = await attempt(lookup, async signal => {
+          const bytes = await upstream.object(ref, MAX_ANSWER, signal);
+          if (!bytes || signal.aborted) return null;
+          const hash = bound(bytes);
+          if (hash === ref) return { hash, bytes };
+          // The blob and its matching descriptor share one hop allowance.
+          const file = await upstream.describe(ref, signal);
           if (!describes(file, ref) || file.hash !== hash)
             throw refusal("bad_content", "The bytes do not match the requested hash.");
-          await keep(ref, { file });
-        }
-        await keep(hash, bytes);
-        return { ref: hash, bytes };
+          checkSize(file, bytes);
+          return { hash, bytes, file };
+        });
+        if (!hit) continue;
+        if (hit.file) await keep(ref, { file: hit.file });
+        await keep(hit.hash, hit.bytes);
+        return { ref: hit.hash, bytes: hit.bytes };
       } catch (error) {
         problem = error.code ? error : refusal("bad_content", "The graph sent an invalid answer.");
       }
@@ -170,45 +313,75 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
     throw problem ?? refusal("not_found", "No known graph holds this object.");
   }
 
-  function load(ref) {
-    if (!open.has(ref)) {
+  function join(key, operation) {
+    if (!open.has(key)) {
       if (open.size >= MAX_OPEN) throw refusal("failed", "Too many graph reads at once.");
-      open.set(ref, find(ref).finally(() => open.delete(ref)));
+      open.set(key, operation().finally(() => open.delete(key)));
     }
-    return open.get(ref);
+    return open.get(key);
   }
 
   async function resolve(name, version) {
     const key = "name:" + name + "@" + (version ?? "");
-    let problem = null, away = upstreams.length === 0;
-    for (const upstream of upstreams) {
+    let problem = null, away = peers.length === 0;
+    const lookup = { deadline: peers.length ? performance.now() + timeoutMs : 0 };
+    for (const upstream of peers) {
       try {
-        const found = await upstream.name(name, version);
+        const found = await attempt(lookup, signal => upstream.name(name, version, signal));
+        if (found === authoritativeMiss) {
+          await forget(key);
+          return null;
+        }
         if (!found) continue;
-        if (typeof found.target !== "string" || !REF.test(found.target)) throw refusal("bad_content", "Invalid graph name.");
-        const binding = { target: found.target, version: found.version ?? null, via: version === undefined ? "newest" : "version" };
+        const binding = graphBinding({ ...found, via: version === undefined ? "newest" : "version" }, version);
+        if (!binding) throw refusal("bad_content", "Invalid graph name.");
         await keep(key, { binding });
         return binding;
       } catch (error) {
+        // Only the resolver's private marker can confirm a name miss.
+        if (error.code === "not_found") continue;
         if (error.code === "unavailable") away = true;
         problem = error.code ? error : refusal("bad_content", "The graph sent an invalid answer.");
       }
     }
     // Without a connection, keep using what this name last meant here. The
     // answer says so, because the name may have moved since.
-    const last = away ? (await kept(key))?.binding : null;
-    if (last && REF.test(last.target)) return { ...last, via: "kept" };
-    throw problem ?? refusal("not_found", "No known graph has this name.");
+    const last = away && staleAllowed ? (await kept(key))?.binding : null;
+    if (last) {
+      const binding = graphBinding({ ...last, via: "kept" }, version);
+      if (binding) return binding;
+    }
+    throw problem ?? refusal("unavailable", "No upstream could resolve this name.");
   }
 
   /** Answer one validated request. Rejects with a stable `code`. */
-  return async function read(args) {
+  return async function read(args, onBinding) {
     if (!validGraphRequest(args)) throw refusal("bad_args", "Ask for one exact hash, or a name and version.");
-    const label = args.ref ? null : await resolve(args.name, args.version);
-    const { ref, bytes } = await load(args.ref ?? label.target);
-    return {
+    const { name, version, ref: requested } = args;
+    const label = requested ? null : await join(JSON.stringify([name, version]), () => resolve(name, version));
+    if (!requested && !label) throw refusal("not_found", "The authority has no such name.");
+    const target = requested ?? label.target;
+    // Named and exact requests can share the same download. Missing bytes
+    // do not disprove a binding, so translate the outcome per caller.
+    const { ref, bytes } = await join(target, () => find(target)).catch(error => {
+      if (label && error.code === "not_found") throw refusal("unavailable", "The named object is unavailable.");
+      throw error;
+    });
+    const answer = {
       ref, size: bytes.length, ...encode(bytes),
-      ...(label ? { name: args.name, version: label.version, via: label.via } : {}),
+      ...(label ? { name, version: label.version, via: label.via } : {}),
     };
+    // Give each host call its own copy, even for joined downloads. No
+    // resolver metadata extends the guest ABI or the host event byte cap.
+    if (label && typeof onBinding === "function") onBinding({ ...label });
+    return answer;
   };
+}
+
+// The recorder also checks the complete pending request at settlement.
+// Reject stale replies before invoking an update, including a reused id.
+export function canDeliverGraph(permissions, request, pending, canonical) {
+  if (!permissions?.includes("graph.get") || request.cap !== "graph.get") return false;
+  const expected = canonical(request);
+  return pending.some(r => r?.id === request.id && canonical(r) === expected);
 }

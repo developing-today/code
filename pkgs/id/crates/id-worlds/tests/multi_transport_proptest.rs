@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 
 use id_worlds::multi_transport::{
     AsymmetricRoutePolicy, CarrierKind, ExternalChatMessage, ExternalChatNetwork,
-    ExternalChatProxyAdapter, JoinAccess, StoreAndForwardEnvelope, TransportError,
-    WorldJoinPolicy, verify_store_and_forward_receipt,
+    ExternalChatProxyAdapter, JoinAccess, StoreAndForwardEnvelope, TransportError, WorldJoinPolicy,
+    verify_store_and_forward_receipt,
 };
 use proptest::prelude::*;
 

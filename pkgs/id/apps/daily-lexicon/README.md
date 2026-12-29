@@ -41,25 +41,25 @@ Pure, zero-I/O, escape-free line-mode design (`<= 78` columns, zero `0x1B` bytes
 
 ## Controls
 
-| Command                                           | Effect                                                                                  |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `<word>` / `guess <word>`                         | Submit a 5-letter ASCII guess (case-insensitive; use `guess <word>` for reserved verbs) |
-| `clue` / `hint` / `[Hint]`                        | Reveal the curated trivia clue (forfeits the `+100` no-clue bonus)                      |
-| `undo` / `back` / `[Undo]`                        | Take back last guess (`-50` win points each; mercy 2nd after 2 losses)                 |
-| `giveup` / `give up` / `quit` / `[Give Up]`       | Forfeit round: reveal answer, `+0` pts (no quit farm), streak lost                     |
-| `hard [on\|off]` / `[Hard On]` / `[Hard Off]`     | Toggle hard mode (`+150` win bonus; enforces revealed `G`/`Y` constraints)              |
-| `day <n>`                                         | Switch to UTC daily puzzle `#n` (started/clued round = forfeit)                         |
-| `seed <n>`                                        | Deterministically re-initialize session from nonnegative integer seed                   |
-| `sprint [n]` / `next` / `skip` / `[Next]`         | Start a round from the 96-word pool (pool-level narrowed, skips banked; started = forfeit) |
-| `replay` / `overlay` / `ghosts`                   | Toggle the `id-replay-overlay` multi-attempt ghost view                                 |
-| `replay play\|pause\|toggle\|next\|prev`          | Control replay playback state and playhead                                              |
-| `replay seek <t>` / `replay step <d>`             | Jump or step playhead tick (`0..duration`)                                              |
-| `replay speed <25..1600>` / `replay loop on\|off` | Set playback speed (`x100`) and loop mode                                               |
-| `replay filter all\|wins\|fails\|last<n>`         | Filter overlaid attempts                                                                |
-| `stats` / `dist` / `score` / `[Stats]`            | Toggle streak & guess distribution histogram                                            |
-| `legend` / `rules` / `[Legend]`, `help` / `menu` / `[Help]`, `?` | Toggle scoring legend or command help                                    |
-| `records`                                         | Toggle raw JSON export (`stdio_program` and `view`)                                     |
-| `reset` / `restart` / `[Reset]`                   | Reset session for the current seed                                                      |
+| Command                                                          | Effect                                                                                     |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `<word>` / `guess <word>`                                        | Submit a 5-letter ASCII guess (case-insensitive; use `guess <word>` for reserved verbs)    |
+| `clue` / `hint` / `[Hint]`                                       | Reveal the curated trivia clue (forfeits the `+100` no-clue bonus)                         |
+| `undo` / `back` / `[Undo]`                                       | Take back last guess (`-50` win points each; mercy 2nd after 2 losses)                     |
+| `giveup` / `give up` / `quit` / `[Give Up]`                      | Forfeit round: reveal answer, `+0` pts (no quit farm), streak lost                         |
+| `hard [on\|off]` / `[Hard On]` / `[Hard Off]`                    | Toggle hard mode (`+150` win bonus; enforces revealed `G`/`Y` constraints)                 |
+| `day <n>`                                                        | Switch to UTC daily puzzle `#n` (started/clued round = forfeit)                            |
+| `seed <n>`                                                       | Deterministically re-initialize session from nonnegative integer seed                      |
+| `sprint [n]` / `next` / `skip` / `[Next]`                        | Start a round from the 96-word pool (pool-level narrowed, skips banked; started = forfeit) |
+| `replay` / `overlay` / `ghosts`                                  | Toggle the `id-replay-overlay` multi-attempt ghost view                                    |
+| `replay play\|pause\|toggle\|next\|prev`                         | Control replay playback state and playhead                                                 |
+| `replay seek <t>` / `replay step <d>`                            | Jump or step playhead tick (`0..duration`)                                                 |
+| `replay speed <25..1600>` / `replay loop on\|off`                | Set playback speed (`x100`) and loop mode                                                  |
+| `replay filter all\|wins\|fails\|last<n>`                        | Filter overlaid attempts                                                                   |
+| `stats` / `dist` / `score` / `[Stats]`                           | Toggle streak & guess distribution histogram                                               |
+| `legend` / `rules` / `[Legend]`, `help` / `menu` / `[Help]`, `?` | Toggle scoring legend or command help                                                      |
+| `records`                                                        | Toggle raw JSON export (`stdio_program` and `view`)                                        |
+| `reset` / `restart` / `[Reset]`                                  | Reset session for the current seed                                                         |
 
 Plain aliases and `[Button]` labels canonicalise to tape tokens (`hint`→`clue`, `give up`/`quit`/`forfeit`/`surrender`→`giveup`, `back`/`takeback`→`undo`, `skip`/`continue`/`play`→`next`, `restart`→`reset`, `score(s)`→`stats`, `rules`→`legend`, `menu`→`help`, `hardmode`→`hard`) before dispatch/recording, so host button decks, text input, and snapshot tapes all share one vocabulary. Reserved 5-letter verbs can still be guessed via `guess <word>`.
 

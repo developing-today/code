@@ -7,11 +7,7 @@ const ACCOUNT_URL = "https://id.developing.today/v1/internal/tenancy/account";
 const BINDING_URL = "https://id.developing.today/v1/internal/tenancy/binding";
 const TOKEN = "test-tenancy-write-token-2105z";
 
-function makeValidPayload(overrides?: {
-  accountId?: string;
-  bindingAccountId?: string;
-  irohId?: string;
-}) {
+function makeValidPayload(overrides?: { accountId?: string; bindingAccountId?: string; irohId?: string }) {
   return {
     account: {
       account_id: overrides?.accountId ?? "acct-1",

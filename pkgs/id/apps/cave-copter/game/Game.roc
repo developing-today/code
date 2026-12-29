@@ -17,8 +17,9 @@ import kit.Record
 # below the ceiling plus the gap plus one). The ceiling drifts by at most
 # one row every second column, from a Park-Miller stream seeded by the run,
 # so the whole cave is a pure function of the seed, the level, the streak
-# and the distance. The gap starts at 8 rows and closes by one every 50
-# columns, down to 5 on Easy, 4 on Normal and 3 on Hard.
+# and the distance. The gap starts at 8 rows and closes by one every 40
+# columns, down to 5 on Easy, 4 on Normal and 3 on Hard (all reached
+# before the finish; banked caves shift the schedule earlier still).
 #
 # Height is kept in quarter rows. Every beat the copter moves one column and
 # its climb speed changes by one quarter row: up while the engine runs, down
@@ -103,7 +104,7 @@ narrowest = |difficulty| if difficulty == 1 { 5 } else if difficulty == 2 { 4 } 
 ## Open rows between ceiling and floor at a column.
 gap : U64, U64 -> U64
 gap = |difficulty, col| {
-    steps = col / 50
+    steps = col / 40
     shrunk = if steps >= 5 { 3 } else { 8 - steps }
     least = narrowest(difficulty)
     if shrunk < least { least } else { shrunk }
@@ -315,7 +316,7 @@ update = |m, _pid, key| {
     k = lower_key(key)
     if k == "reset" or k == "restart" {
         { ..start_at(m.seed, m.difficulty, m.streak), attempts: m.attempts, msg: 12 }
-    } else if k == "next" or k == "next cave" or k == "next-cave" {
+    } else if k == "next" or k == "n" or k == "next cave" or k == "next-cave" {
         if m.phase == "won" {
             { ..start_at(m.seed + 1, m.difficulty, m.streak + 1), attempts: m.attempts, msg: 13 }
         } else {
@@ -527,7 +528,7 @@ danger_line = |m| {
     eff = col + streak_offset(m.streak)
     closing =
         if g > narrowest(m.difficulty) {
-            "gap ${g.to_str()} closes in ${(((eff / 50) + 1) * 50 - eff).to_str()} cols"
+            "gap ${g.to_str()} closes in ${(((eff / 40) + 1) * 40 - eff).to_str()} cols"
         } else {
             "gap ${g.to_str()} at its minimum"
         }
@@ -541,7 +542,7 @@ view = |m| {
     } else if m.inspect == "graph" {
         graph_records_json(m)
     } else if m.inspect == "help" {
-        "CAVE COPTER  HELP\nGOAL: fly 240 columns out, then Next cave banks +300 streak bonus and escalates (seed +1, same level, gap closes sooner, beat quickens).\nDANGER: touching ceiling/floor rock or spending 600 inputs loses. Gap starts at 8, closes every 50 cols to 5/4/3 on Easy/Normal/Hard.\nScore: 10/col + 500 win, scaled Easy 3/4, Normal 1, Hard 5/4, +300 per banked cave, -75 per Hint (max 3/flight, visible columns only). Grade S/A/B/C on a win (clean Hard or streak 2+ is S), C-F by distance otherwise.\nThrust (X/W/Up/Space, hold in browser) toggles engine. Level (V) before launch only. Pause (P) freezes; Tick steps one beat in the terminal. Retry archives the flight ghost; Reset does not. Both keep cave, level and streak.\nEvery Buttons label works typed verbatim, any case. Refused commands answer with a NOTICE and cost nothing.\n${notice(m)}\n${buttons(m)}"
+        "CAVE COPTER  HELP\nGOAL: fly 240 columns out, then Next cave banks +300 streak bonus and escalates (seed +1, same level, gap closes sooner, beat quickens).\nDANGER: touching ceiling/floor rock or spending 600 inputs loses. Gap starts at 8, closes every 40 cols to 5/4/3 on Easy/Normal/Hard.\nScore: 10/col + 500 win, scaled Easy 3/4, Normal 1, Hard 5/4, +300 per banked cave, -75 per Hint (max 3/flight, visible columns only). Grade S/A/B/C on a win (clean Hard or streak 2+ is S), C-F by distance otherwise.\nThrust (X/W/Up/Space, hold in browser) toggles engine. Level (V) before launch only. Pause (P) freezes; Tick steps one beat in the terminal. Retry archives the flight ghost; Reset does not. Both keep cave, level and streak.\nEvery Buttons label works typed verbatim, any case. Refused commands answer with a NOTICE and cost nothing.\n${notice(m)}\n${buttons(m)}"
     } else {
         engine = if m.engine { "on" } else { "off" }
         paused_tag = if m.paused { "  PAUSED" } else { "" }
@@ -649,7 +650,7 @@ restore = |text| {
 
 ## Seed 0 on Normal: a full flight.
 route_zero : Str
-route_zero = "xx....x.............x................x.............x.............x............x..........x..........x......x.........x............x.......x.......x.......x..........x.........x.........x.........x.........x................x.........x......x.......x.......x.........."
+route_zero = "x....x...........x...........x............x..........x............x............x.........x........x.......x...........x...........x......x.......x.......x.........x.......x........x........x........x........x.....x..........x.........x......x.......x.......x.........."
 
 dots : U64 -> Str
 dots = |n| Str.join_with(List.repeat(".", n), "")
@@ -658,9 +659,9 @@ expect {
     out = play(init(0), route_zero)
     out.phase == "won" and out.dist == 240 and points(out) == 2900 and restore(snapshot(out)) == out
 }
-expect List.len(init(0).tops) == 264 and total(init(0).tops) == 652 and total(init(5).tops) == 744
+expect List.len(init(0).tops) == 264 and total(init(0).tops) == 778 and total(init(5).tops) == 792
 expect List.take_first(init(0).tops, 20) == [1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 2, 2, 1, 1, 0, 0, 0, 0]
-expect gap(2, 0) == 8 and gap(2, 120) == 6 and gap(1, 230) == 5 and gap(2, 230) == 4 and gap(3, 263) == 3
+expect gap(2, 0) == 8 and gap(2, 120) == 5 and gap(1, 230) == 5 and gap(2, 230) == 4 and gap(3, 200) == 3 and gap(3, 239) == 3
 expect Str.contains(view(init(0)), "########################\n########..######........\n............##..........\n........................\n........................\n...H....................")
 expect play(init(0), "....").dist == 0 and play(init(0), "....").path == ""
 expect {
@@ -776,6 +777,9 @@ expect {
         and !Str.contains(view(init(0)), "X starts the engine")
 }
 
+## Merge oracle: uppercase thrust and N-for-next-cave after a win.
+expect update(init(0), 1, "X") == update(init(0), 1, "x")
+expect update(play(init(0), route_zero), 1, "N").seed == 1 and update(init(0), 1, "n").msg == 2
 
 # Second pass: Buttons labels work verbatim (any case) in every state.
 expect {

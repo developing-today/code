@@ -2023,6 +2023,11 @@ struct SaveRequest {
     name: String,
     /// `ProseMirror` document JSON.
     doc: serde_json::Value,
+    /// Optional collab step version from an active editing session.
+    /// When present and `<=` the live session's version, the save is a
+    /// checkpoint from a live participant and must not reset the session.
+    #[serde(default)]
+    collab_version: Option<u64>,
 }
 
 /// Response from saving a file.
@@ -2720,6 +2725,7 @@ mod save_publication_tests {
                 doc_id: base.to_owned(),
                 name: name.to_owned(),
                 doc: json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":text}]}]}),
+                collab_version: None,
             }),
         )
         .await
@@ -4434,6 +4440,7 @@ mod upload_router_tests {
                 doc_id: iroh_blobs::Hash::from_bytes([42; 32]).to_string(),
                 name: name.to_owned(),
                 doc: serde_json::json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":text}]}]}),
+                collab_version: None,
             }),
         )
         .await;

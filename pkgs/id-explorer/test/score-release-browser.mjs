@@ -17,6 +17,9 @@ import { origin } from "./launchpad-fixture.mjs";
 
 const game = readFileSync("built/try/player/apps/bricks-web.wasm");
 const digest = sha256HexSync(game);
+const classic = process.env.ID_BRICKS_CLASSIC === "1";
+const points = classic ? 50 : 65;
+const policy = classic ? "bricks-classic-v1" : "bricks-combo-v2";
 const web = resolve("../id/examples/roc-web-wasm/web");
 
 async function launch(t) {
@@ -146,11 +149,18 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       await tap("Public standings");
       const rows = page.locator(".verified-scores li");
       await rows.getByText(/Replay checked/).waitFor();
+      // Narrowing directly from a receipt starts in the default "All
+      // ranked" mode. Only live and replay proofs carry a build digest.
+      await page.locator(".verified-scores summary").filter({hasText:/Build /}).first().tap();
+      await tap("Show only this build");
+      await rows.getByText(/Replay checked/).waitFor();
+      assert.equal(await page.getByLabel("Build SHA-256").inputValue(),digest);
       const [offline] = receipts;
       assert.equal(offline.evidenceSha256, sha256HexSync(canonicalRunJson(preview)));
       assert.equal(offline.issuer, origin);
       assert.equal(offline.mode, "replay");
-      assert.equal(offline.score, 50);
+      assert.equal(offline.score, points);
+      assert.equal(offline.scoringPolicy, policy);
       assert.match(offline.objectId, /^[a-f0-9]{64}$/);
       const liveText = await page.evaluate(async actor => {
         const session = await window.freshSession(false);
@@ -165,7 +175,8 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       assert.equal(live.issuer, origin);
       assert.equal(live.mode, "live");
       assert.equal(live.playerId, account.actor);
-      assert.equal(live.score, 50);
+      assert.equal(live.score, points);
+      assert.equal(live.scoringPolicy, policy);
       assert.ok(live.observation.batches >= 3);
       await tap("Refresh");
       await rows.getByText(/Live witnessed/).waitFor();
@@ -193,7 +204,7 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       local.on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
       await local.goto(pathToFileURL(saved).href);
       await local.waitForFunction(() => !document.querySelector("#result")?.textContent.startsWith("Checking"),null,{timeout:20000});
-      assert.equal(await local.locator("#result").textContent(), "Locally reproduced score 50");
+      assert.equal(await local.locator("#result").textContent(), "Locally reproduced score " + points);
       assert.ok(await local.locator("#frame").isVisible());
       await local.locator("#frame").press("End");
       const last = Number(await local.locator("#frame").getAttribute("max")) + 1;
@@ -210,7 +221,7 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       }
       assert.deepEqual(requests, []);
       await local.close();
-      console.log("Offline replay reproduced 50, rejected three altered components with zero network requests");
+      console.log("Offline replay reproduced " + points + ", rejected three altered components with zero network requests");
       // Independently signed copies from a different issuer. This peer is
       // unreachable to the client and has no key in the hosted registry.
       const files = [];
@@ -247,7 +258,7 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       await page.locator("#replay-verify").tap();
       await page.locator("#replay-verify-status").filter({ hasText: /^Verified/ }).waitFor();
       assert.match(await page.locator("#check").textContent(), /Peer signature checked · claimed host https:\/\/other.invalid/);
-      assert.match(await page.locator("#check").textContent(), /Computed score 50/);
+      assert.match(await page.locator("#check").textContent(), new RegExp("Computed score " + points));
       assert.ok(calls.slice(before).every(c => c.method === "GET" && c.path.startsWith("/try/validators/")));
       const peerText = await page.locator("#check").textContent();
       assert.match(peerText, /Locally checked · client-simulated/);
@@ -259,7 +270,7 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       const remoteCopy = await page.context().browser().newPage({offline:true});
       remoteCopy.on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
       await remoteCopy.goto(pathToFileURL(peerSaved).href);
-      await remoteCopy.getByText("Locally reproduced score 50", {exact:true}).waitFor({timeout:20000});
+      await remoteCopy.getByText("Locally reproduced score " + points, {exact:true}).waitFor({timeout:20000});
       assert.match(await remoteCopy.locator("body").innerText(), /claimed host is unconfirmed/);
       await remoteCopy.getByText("Run details", {exact:true}).click();
       assert.ok((await remoteCopy.locator("#identity").innerText()).includes("Pinned peer key " + pin));
@@ -267,7 +278,7 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       await remoteCopy.close();
       console.log("Peer replay checked locally and offline with foreign pin and historical validator");
       assert.deepEqual(errors, []);
-      console.log("Release Bricks", digest, "accepted offline and live, 50 points,", live.observation.batches,
+      console.log("Release Bricks", digest, "accepted offline and live, " + points + " points,", live.observation.batches,
         "witness batches, filtered by build and revision, anonymous replay verified");
     } catch (error) {
       console.error("Browser diagnostics", errors, calls.slice(-8),

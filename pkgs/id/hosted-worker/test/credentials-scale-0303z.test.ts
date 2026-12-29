@@ -9,7 +9,10 @@ import {
   type TenantTokenIssuer,
 } from "../src/credentials.ts";
 
-function makePrereqSql(row: Record<string, unknown> | null, opts?: { failInsert?: boolean }): {
+function makePrereqSql(
+  row: Record<string, unknown> | null,
+  opts?: { failInsert?: boolean },
+): {
   sql: CredentialSql;
   inserts: (string | null)[][];
 } {
@@ -104,20 +107,17 @@ test("issueCredential enforces exact §7 refusal order without calling signer on
 
   // 6. binding_is_credential (D1 tenants never mint bearer tokens, #15538)
   assert.deepEqual(
-    await issueCredential(
-      makePrereqSql({ ...ACTIVE_TURSO_ROW, tenant_backend: "d1" }).sql,
-      LIVE_SESSION,
-      "read",
-      { issuer },
-    ),
+    await issueCredential(makePrereqSql({ ...ACTIVE_TURSO_ROW, tenant_backend: "d1" }).sql, LIVE_SESSION, "read", {
+      issuer,
+    }),
     { ok: false, reason: "binding_is_credential" },
   );
 
   // 7. invalid_scope
-  assert.deepEqual(
-    await issueCredential(makePrereqSql(ACTIVE_TURSO_ROW).sql, LIVE_SESSION, "admin", { issuer }),
-    { ok: false, reason: "invalid_scope" },
-  );
+  assert.deepEqual(await issueCredential(makePrereqSql(ACTIVE_TURSO_ROW).sql, LIVE_SESSION, "admin", { issuer }), {
+    ok: false,
+    reason: "invalid_scope",
+  });
 
   assert.equal(signCalls, 0);
 });

@@ -121,4 +121,4 @@ async function launch(rows, authority, actions, replay) {
 
 const firstFrame = [{ op: "view" }, { op: "records" }, { op: "snapshot" }];
 
-export { budget, decode, encode, firstFrame, launch, owned, payload };
+export { budget, createWorker, decode, encode, firstFrame, launch, owned, payload };

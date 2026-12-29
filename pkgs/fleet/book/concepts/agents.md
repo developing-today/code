@@ -216,3 +216,7 @@ expired handed records and expired markers.
 The agent domain's vocabulary: **0** ok; **2** usage; **3** a needed leg is
 down (doctor/enrol with no intake rung live); **5** — `next` only — no work
 on any rung.
+
+## See also
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled agent intake loops, host timers, and GitHub Actions workflows across all fleet surfaces.

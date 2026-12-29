@@ -50,9 +50,9 @@ fn seg(seq: u64) -> CheckpointEvent {
 }
 
 #[test]
-fn shuffled_chain_with_exact_duplicates_replays_deterministically() {
+fn shuffled_chain_with_exact_duplicates_replays_deterministically() -> Result<(), ReplayError> {
     let events = vec![seg(3), seg(1), seg(0), seg(2), seg(1), seg(3)];
-    let replay = replay_session(events).expect("valid shuffled chain replays");
+    let replay = replay_session(events)?;
     assert_eq!(replay.header, sample_header());
     assert_eq!(replay.owner, vk(1));
     assert_eq!(replay.segments, 4);
@@ -64,6 +64,7 @@ fn shuffled_chain_with_exact_duplicates_replays_deterministically() {
         replay.audit_blobs,
         vec![Hash::digest(b"blob-1"), Hash::digest(b"blob-3")]
     );
+    Ok(())
 }
 
 #[test]

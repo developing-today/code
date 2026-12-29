@@ -116,7 +116,7 @@ promotion` after the promotion. Each run appends one `worker` row to
    id, digest the SHA-256 of
    `worker<TAB>atlas-search<TAB><version-id><TAB><commit>`, and the
    commit, tag, event and rollback-of detail as JSON in `source` — via
-   `wrangler d1 execute`; the row is the one
+   `cf d1 query`; the row is the one
    `VersionRegistry.recordWorkerDeploy` builds in
    `src/version_registry.ts`.
 

@@ -9,8 +9,32 @@ use crate::error::Result;
 use crate::filters::Filters;
 use crate::filters::Sensitivity;
 use crate::occurrences::ChunkOccurrence;
-use crate::shards::TierCeiling;
-use crate::types::{BranchPools, BranchQuery, ChunkDetail, MessageRow, NeighborRow};
+use crate::shards::{MergeProof, Tier, TierCeiling};
+use crate::types::{BranchHit, BranchPools, BranchQuery, ChunkDetail, MessageRow, NeighborRow};
+
+/// One streaming fan-out event (#34352), delivered to the sink of
+/// [`SearchBackend::branch_pools_streaming`] as the branches run.
+pub enum BranchStreamEvent {
+    /// One shard's pulled prefix landed in the vector fan-out.
+    /// `hits` is the shard's full pulled prefix after `round`
+    /// (ascending distance), replacing any earlier page for the
+    /// same shard.
+    ShardPage {
+        shard: String,
+        tier: Tier,
+        round: usize,
+        hits: Vec<BranchHit>,
+        /// Distance of the deepest hit in `hits`.
+        deepest_dist: Option<f64>,
+        /// The shard holds no more candidates for this query.
+        exhausted: bool,
+    },
+    /// A branch finished; `hits` is its final pool size. The
+    /// caller still ends the stream with the fused page, which is
+    /// computed from the returned pools exactly as a one-shot
+    /// search computes it.
+    BranchDone { branch: &'static str, hits: usize },
+}
 
 /// The window (in chunk_idx units) the default
 /// [`SearchBackend::message_chunks`] composes from
@@ -70,6 +94,27 @@ pub trait SearchBackend {
     /// ranked, scored, or snippeted for a caller whose ceiling
     /// excludes it.
     fn branch_pools(&self, q: &BranchQuery, filters: &Filters) -> Result<BranchPools>;
+
+    /// Streaming variant of [`Self::branch_pools`] (#34352): the
+    /// same pools, plus the vector fan-out's [`MergeProof`]s, with
+    /// progress delivered to `sink` as it happens and cooperative
+    /// cancellation through `cancel` — once the flag is set, no
+    /// new shard statement is dispatched and the call returns the
+    /// fan-out's cancellation error promptly. The default runs the
+    /// plain branch call and reports no events and no proofs,
+    /// which is the honest answer for backends with no shard
+    /// fan-out (the monolith paths): the caller still gets its
+    /// final page, just no per-shard progress.
+    fn branch_pools_streaming(
+        &self,
+        q: &BranchQuery,
+        filters: &Filters,
+        cancel: &std::sync::atomic::AtomicBool,
+        sink: &(dyn Fn(BranchStreamEvent) + Sync),
+    ) -> Result<(BranchPools, Vec<MergeProof>)> {
+        let _ = (cancel, sink);
+        Ok((self.branch_pools(q, filters)?, Vec::new()))
+    }
 
     /// Detail rows for explicit chunk ids (the Python's
     /// `fetch_details`). Like the Python, this is a by-id lookup
@@ -156,6 +201,15 @@ impl<T: SearchBackend + ?Sized> SearchBackend for Box<T> {
     }
     fn branch_pools(&self, q: &BranchQuery, filters: &Filters) -> Result<BranchPools> {
         (**self).branch_pools(q, filters)
+    }
+    fn branch_pools_streaming(
+        &self,
+        q: &BranchQuery,
+        filters: &Filters,
+        cancel: &std::sync::atomic::AtomicBool,
+        sink: &(dyn Fn(BranchStreamEvent) + Sync),
+    ) -> Result<(BranchPools, Vec<MergeProof>)> {
+        (**self).branch_pools_streaming(q, filters, cancel, sink)
     }
     fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
         (**self).chunk_details(ids)

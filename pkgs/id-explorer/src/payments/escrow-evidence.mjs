@@ -2,6 +2,7 @@
 // Only a verified delivery with an authority timestamp starts the
 // confirmation timer. Different orders can share the same terms.
 import { graphRecord } from "../namespace-registry.mjs";
+import { activeAppEscrow } from "./app-escrow.mjs";
 import { isEscrowTerms } from "./escrow-terms.mjs";
 import { commitment, verifies } from "./signing.mjs";
 import { amountOf, identifier, publicKey, requireLedger } from "./stage.mjs";
@@ -208,6 +209,7 @@ export class EscrowEvidence {
   #inspect(terms, record) {
     const at = this.#now();
     check(epoch(at) && record.at <= at && terms.id === record.agreement);
+    check(activeAppEscrow(this, record.nonce, record));
     const held = [];
     for (const { name } of terms.milestones) {
       const active = this.#open(terms, name, record.action);

@@ -7,8 +7,8 @@
 use std::collections::BTreeSet;
 
 use id_caps::world_caps::{
-    CLIENT_FILE_READ_NAME, CapError, CapLedger, CapUsage, Decision, MAX_ARGS_BYTES,
-    MAX_NAME_BYTES, UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION, parse_wants, validate_ceiling_names,
+    CLIENT_FILE_READ_NAME, CapError, CapLedger, CapUsage, Decision, MAX_ARGS_BYTES, MAX_NAME_BYTES,
+    UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION, parse_wants, validate_ceiling_names,
     validate_grant_names,
 };
 
@@ -44,7 +44,8 @@ fn parse_wants_enforces_exact_max_args_bytes_on_compact_json_and_rejects_non_obj
     );
 
     // Absent args and explicit null normalize to Value::Null.
-    let null_doc = r#"{"requests":[{"id":"a","cap":"time.now"},{"id":"b","cap":"time.now","args":null}]}"#;
+    let null_doc =
+        r#"{"requests":[{"id":"a","cap":"time.now"},{"id":"b","cap":"time.now","args":null}]}"#;
     let parsed_null = parse_wants(null_doc).map_err(|err| err.to_string())?;
     assert_eq!(parsed_null.requests.len(), 2);
     assert!(parsed_null.requests[0].args.is_null());
@@ -57,15 +58,16 @@ fn parse_wants_enforces_exact_max_args_bytes_on_compact_json_and_rejects_non_obj
         ("[1,2]", "an array"),
         ("true", "a boolean"),
     ] {
-        let doc = format!(
-            r#"{{"requests":[{{"id":"r1","cap":"records.read","args":{bad_args}}}]}}"#
-        );
+        let doc =
+            format!(r#"{{"requests":[{{"id":"r1","cap":"records.read","args":{bad_args}}}]}}"#);
         let err = match parse_wants(&doc) {
             Ok(_) => return Err(format!("expected {expected_label} args to fail")),
             Err(err) => err.to_string(),
         };
         assert!(
-            err.contains(&format!("request args must be a JSON object or null, not {expected_label}")),
+            err.contains(&format!(
+                "request args must be a JSON object or null, not {expected_label}"
+            )),
             "unexpected error for {bad_args}: {err}"
         );
     }
@@ -97,10 +99,7 @@ fn parse_wants_enforces_wants_version_and_rejects_duplicate_keys() -> Result<(),
     }
 
     // Duplicate keys must be rejected rather than silently taking last-wins.
-    for dup_doc in [
-        r#"{"v":2,"v":1}"#,
-        r#"{"requests":[],"requests":[]}"#,
-    ] {
+    for dup_doc in [r#"{"v":2,"v":1}"#, r#"{"requests":[],"requests":[]}"#] {
         let err = match parse_wants(dup_doc) {
             Ok(_) => return Err(format!("expected duplicate-key doc {dup_doc} to fail")),
             Err(err) => err.to_string(),
@@ -122,18 +121,14 @@ fn parse_wants_enforces_utf8_byte_length_max_name_bytes_and_id_control_char_guar
     // 16 four-byte UTF-8 characters = 64 bytes (exact MAX_NAME_BYTES).
     let exact_utf8_id = "\u{1F600}".repeat(MAX_NAME_BYTES / 4);
     assert_eq!(exact_utf8_id.len(), MAX_NAME_BYTES);
-    let ok_doc = format!(
-        r#"{{"requests":[{{"id":"{exact_utf8_id}","cap":"time.now"}}]}}"#
-    );
+    let ok_doc = format!(r#"{{"requests":[{{"id":"{exact_utf8_id}","cap":"time.now"}}]}}"#);
     let parsed = parse_wants(&ok_doc).map_err(|err| err.to_string())?;
     assert_eq!(parsed.requests[0].id, exact_utf8_id);
 
     // 65 bytes (16 emoji + 1 ASCII byte) exceeds MAX_NAME_BYTES.
     let over_utf8_id = format!("{exact_utf8_id}a");
     assert_eq!(over_utf8_id.len(), MAX_NAME_BYTES + 1);
-    let over_doc = format!(
-        r#"{{"requests":[{{"id":"{over_utf8_id}","cap":"time.now"}}]}}"#
-    );
+    let over_doc = format!(r#"{{"requests":[{{"id":"{over_utf8_id}","cap":"time.now"}}]}}"#);
     let over_err = match parse_wants(&over_doc) {
         Ok(_) => return Err("expected 65-byte UTF-8 id to fail".to_owned()),
         Err(err) => err.to_string(),
@@ -145,9 +140,7 @@ fn parse_wants_enforces_utf8_byte_length_max_name_bytes_and_id_control_char_guar
 
     // Control characters inside request id are rejected even when well under 64 bytes.
     for escaped_id in [r"a\tb", r"a\nb", r"a\u0000b", r"a\u007fb"] {
-        let doc = format!(
-            r#"{{"requests":[{{"id":"{escaped_id}","cap":"time.now"}}]}}"#
-        );
+        let doc = format!(r#"{{"requests":[{{"id":"{escaped_id}","cap":"time.now"}}]}}"#);
         let err = match parse_wants(&doc) {
             Ok(_) => return Err(format!("expected control-char id {escaped_id} to fail")),
             Err(err) => err.to_string(),

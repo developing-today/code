@@ -90,6 +90,8 @@ import {
 import { ID_NAV_SCHEMA, ID_NAV_SCOPE, ID_NAV_TOOL, callIdNav, type IdNavEnv } from "./id-mcp";
 
 import { handleManagedMcp, managedBearer } from "./managed-mcp";
+import { deviceAuthorizationEndpoint, deviceAuthorizeGet, deviceAuthorizePost } from "./device-auth";
+import { adminEnrollEndpoint } from "./admin-enroll";
 
 export interface Env extends OAuthEnv, FleetHostedEnv, IdNavEnv {
   BRIDGE_BASE: string;
@@ -100,6 +102,8 @@ export interface Env extends OAuthEnv, FleetHostedEnv, IdNavEnv {
   // secret of the same name; canonical value in fleet secrets as
   // mcpx.machine-bearer.
   MACHINE_BEARER: string;
+  // Optional Secrets Door token for programmatic enrollment delivery (#35123).
+  FLEET_SECRETS_DOOR_TOKEN?: string;
   // The commit this deployment was built from, stamped per deploy as
   // a plain-text var (#15793 criterion 1); absent/blank when the deploy
   // was unstamped, in which case /version answers "unknown".
@@ -312,7 +316,7 @@ export default {
     if (path === "/.well-known/oauth-protected-resource" || path === "/.well-known/oauth-protected-resource/mcp") {
       return protectedResourceMetadata();
     }
-    if (path === "/.well-known/oauth-authorization-server") {
+    if (path === "/.well-known/oauth-authorization-server" || path === "/.well-known/openid-configuration") {
       return authorizationServerMetadata(env.PM_MANAGED_AUTHORITY !== undefined);
     }
     if (path === "/register") {
@@ -322,6 +326,15 @@ export default {
     if (path === "/authorize") {
       if (request.method === "GET") return authorizeGet(request, env);
       if (request.method === "POST") return authorizePost(request, env);
+      return json({ error: "method not allowed" }, 405);
+    }
+    if (path === "/oauth/device_authorization") {
+      if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return deviceAuthorizationEndpoint(request, env);
+    }
+    if (path === "/authorize/device") {
+      if (request.method === "GET") return deviceAuthorizeGet(request, env);
+      if (request.method === "POST") return deviceAuthorizePost(request, env);
       return json({ error: "method not allowed" }, 405);
     }
     if (path === "/token") {
@@ -343,6 +356,10 @@ export default {
     if (path === "/oauth/bootstrap/exchange") {
       if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
       return bootstrapExchangeEndpoint(request, env);
+    }
+    if (path === "/admin/enroll") {
+      if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return adminEnrollEndpoint(request, env);
     }
 
     // Bare-path equivalence: / is the same door as /mcp.

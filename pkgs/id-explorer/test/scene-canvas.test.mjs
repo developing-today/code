@@ -901,64 +901,109 @@ test("Oracle (R2-1): unbranded valid:true objects cannot bypass normalizeScene o
   assert.equal(minimalMock.saveDepth, 0);
 });
 
-test("Oracle (R2-2): sparse 10M arrays, 1M null arrays, and 10MB strings complete well under 50ms", () => {
-  const sparse10M = [];
-  sparse10M.length = 10_000_000;
+// Observe the original input, including hole checks that never invoke get.
+// Record violations outside the renderer because it catches input errors.
+function withReadBudget(input, limit, allowed, run) {
+  let reads = 0;
+  let violation;
+  function check(key) {
+    if (++reads > limit || !allowed(key)) {
+      violation = "unexpected input access " + String(key) + " at read " + reads;
+      throw Error(violation);
+    }
+  }
+  const result = run(new Proxy(input, {
+    get(target, key) {
+      check(key);
+      return Reflect.get(target, key);
+    },
+    has(target, key) {
+      check(key);
+      return Reflect.has(target, key);
+    },
+    getOwnPropertyDescriptor(target, key) {
+      check(key);
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    ownKeys() {
+      violation = "enumerated the entire input";
+      throw Error(violation);
+    },
+  }));
+  assert.equal(violation, undefined);
+  return result;
+}
 
-  let t0 = performance.now();
-  const sSparse = normalizeScene({ w: 48, h: 24, entities: sparse10M });
-  let dt = performance.now() - t0;
+test("Oracle (R2-2): sparse 10M and 1M null arrays scan at most four slots per entity or sprite", () => {
+  const sparse10M = new Array(10_000_000);
+  const entityCap = 4 * MAX_ENTITIES;
+  const spriteCap = 4 * MAX_ATLAS_SPRITES;
+  const prefix = cap => key => key === "length" || (typeof key === "string" && /^\d+$/.test(key) && Number(key) < cap);
+
+  // One presence check per slot, one read per present value, plus length
+  // for the loop bound and (for scenes) accounting for the skipped tail.
+  const sSparse = withReadBudget(sparse10M, entityCap + 3, prefix(entityCap),
+    entities => normalizeScene({ w: 48, h: 24, entities }));
   assert.ok(sSparse);
   assert.equal(sSparse.entities.length, 0);
-  assert.ok(sSparse.meta.droppedCount > 0);
-  assert.ok(dt < 50, `sparse 10M normalizeScene took ${dt.toFixed(2)}ms (expected < 50ms)`);
+  assert.equal(sSparse.meta.droppedCount, sparse10M.length - entityCap);
 
   const atlas = createSpriteAtlas({ canvasFactory: null });
-  t0 = performance.now();
-  const reg = atlas.registerManifest(sparse10M);
-  dt = performance.now() - t0;
+  const reg = withReadBudget(sparse10M, spriteCap + 1, prefix(spriteCap),
+    manifest => atlas.registerManifest(manifest));
   assert.equal(reg, 0);
-  assert.ok(dt < 50, `sparse 10M registerManifest took ${dt.toFixed(2)}ms (expected < 50ms)`);
+  assert.equal(atlas.size, 0);
+
+  // A scanner that skips the whole sparse manifest must not pass either.
+  sparse10M[spriteCap - 1] = { name: "inside", w: 1, h: 1, pixels: [1] };
+  sparse10M[spriteCap] = { name: "outside", w: 1, h: 1, pixels: [1] };
+  assert.equal(withReadBudget(sparse10M, spriteCap + 2, prefix(spriteCap),
+    manifest => atlas.registerManifest(manifest)), 1);
+  assert.deepEqual(atlas.names(), ["inside"]);
 
   const millionNulls = new Array(1_000_000).fill(null);
-  t0 = performance.now();
-  const sNulls = normalizeScene({ w: 48, h: 22, px: 24, dual: false, entities: millionNulls });
-  dt = performance.now() - t0;
+  const sNulls = withReadBudget(millionNulls, 2 * entityCap + 3, prefix(entityCap),
+    entities => normalizeScene({ w: 48, h: 22, px: 24, dual: false, entities }));
   assert.ok(sNulls);
   assert.equal(sNulls.entities.length, 1); // player only
-  assert.ok(sNulls.meta.droppedCount > 0);
-  assert.ok(dt < 50, `1M null star-swarm normalizeScene took ${dt.toFixed(2)}ms (expected < 50ms)`);
+  assert.equal(sNulls.meta.droppedCount, millionNulls.length - entityCap);
+});
 
+test("Oracle (R2-2): stage, kind and sprite slice 10MB strings before cleaning", t => {
   const hugeStr = "a".repeat(10_000_000);
-  hugeStr.charCodeAt(0); // Pre-flatten V8 ConsString/RepeatedString before timing
-  t0 = performance.now();
-  const sHugeStr = normalizeScene({
-    w: 16,
-    h: 16,
-    stage: hugeStr,
-    entities: [{ kind: hugeStr, sprite: hugeStr, x: 1, y: 1 }],
-  });
-  dt = performance.now() - t0;
-  assert.ok(sHugeStr);
-  assert.equal(sHugeStr.stage.length, 32);
-  assert.equal(sHugeStr.entities[0].kind.length, 32);
-  assert.ok(dt < 50, `10MB string normalizeScene took ${dt.toFixed(2)}ms (expected < 50ms)`);
-
-  // Deterministic semantic proof that safeString slices before regex/trim
   const hugeSpaces = " ".repeat(10_000_000) + "x";
-  hugeSpaces.charCodeAt(0); // Pre-flatten before timing
-  t0 = performance.now();
-  const sHugeSpaces = normalizeScene({
-    w: 16,
-    h: 16,
-    stage: hugeSpaces,
-    entities: [{ kind: hugeSpaces, x: 1, y: 1 }],
-  });
-  dt = performance.now() - t0;
+  // Scope primitive-string probes to these two synchronous calls.
+  const slice = t.mock.method(String.prototype, "slice");
+  const cleaners = ["replace", "trim", "toLowerCase"].map(name => t.mock.method(String.prototype, name));
+  let sHugeStr, sHugeSpaces;
+  try {
+    sHugeStr = normalizeScene({
+      w: 16,
+      h: 16,
+      stage: hugeStr,
+      entities: [{ kind: hugeStr, sprite: hugeStr, x: 1, y: 1 }],
+    });
+    sHugeSpaces = normalizeScene({
+      w: 16,
+      h: 16,
+      stage: hugeSpaces,
+      entities: [{ kind: hugeSpaces, x: 1, y: 1 }],
+    });
+  } finally {
+    t.mock.restoreAll();
+  }
+  const prefixes = slice.mock.calls.filter(call => call.this.length >= hugeStr.length);
+  assert.deepEqual(prefixes.map(call => call.arguments), [[0, 128], [0, 128], [0, 256], [0, 128], [0, 128]]);
+  for (const cleaner of cleaners) {
+    assert.ok(cleaner.mock.calls.every(call => call.this.length <= 256), "cleaned an unbounded string");
+  }
+  assert.ok(sHugeStr);
+  assert.equal(sHugeStr.stage, "a".repeat(32));
+  assert.equal(sHugeStr.entities[0].kind, "a".repeat(32));
+  assert.equal(sHugeStr.entities[0].sprite, sHugeStr.entities[0].kind);
   assert.ok(sHugeSpaces);
   assert.equal(sHugeSpaces.stage, "");
   assert.equal(sHugeSpaces.entities[0].kind, "enemy");
-  assert.ok(dt < 50, `10MB spaces string normalizeScene took ${dt.toFixed(2)}ms (expected < 50ms)`);
 });
 
 test("Oracle (R2-3): shared opts.atlas survives dispose(), while owned atlas clears and zeros backing canvases", () => {
@@ -1169,13 +1214,14 @@ test("Oracle (R3-1): tileColors cell-driven lookup avoids 500k-key EnumCache DoS
     ".=.#",
   ];
 
-  const t0 = performance.now();
-  const scene = normalizeScene({
+  // Three forbidden-key checks, then one existence check and one read
+  // per distinct cell character, irrespective of the other 500k keys.
+  const keys = new Set(["__proto__", "constructor", "prototype", "#", "=", "."]);
+  const scene = withReadBudget(bigColors, 3 + 2 * 3, key => keys.has(key), tileColors => normalizeScene({
     w: 4,
     h: 2,
-    layers: [{ w: 4, h: 2, rows, tileColors: bigColors }],
-  });
-  const dt = performance.now() - t0;
+    layers: [{ w: 4, h: 2, rows, tileColors }],
+  }));
 
   assert.ok(scene);
   assert.equal(scene.layers.length, 1);
@@ -1183,18 +1229,22 @@ test("Oracle (R3-1): tileColors cell-driven lookup avoids 500k-key EnumCache DoS
   assert.equal(scene.layers[0].tileColors["="], "#00ff00");
   assert.equal(scene.layers[0].tileColors["."], "#0000ff");
   assert.equal(Object.keys(scene.layers[0].tileColors).length, 3);
-  assert.ok(dt < 10, `500k-key tileColors normalizeScene took ${dt.toFixed(2)}ms (expected < 10ms)`);
 });
 
-test("Oracle (R3-2): validateColor rejects 10MB non-hex strings in O(1) via length guard", () => {
+test("Oracle (R3-2): validateColor rejects 10MB non-hex strings before running the regex", t => {
   const hugeHex = "#" + "a".repeat(10_000_000);
-  const t0 = performance.now();
-  const result = validateColor(hugeHex, null);
-  const dt = performance.now() - t0;
-
+  const regex = t.mock.method(RegExp.prototype, "test");
+  let result, short;
+  try {
+    result = validateColor(hugeHex, null);
+    short = validateColor("#abc");
+  } finally {
+    t.mock.restoreAll();
+  }
   assert.equal(result, null);
-  assert.ok(dt < 5, `validateColor(10MB) took ${dt.toFixed(2)}ms (expected < 5ms)`);
-  assert.equal(validateColor("#abc"), "#aabbcc");
+  assert.equal(short, "#aabbcc");
+  assert.ok(regex.mock.calls.some(call => call.arguments[0] === "#abc"));
+  assert.ok(!regex.mock.calls.some(call => call.arguments[0] === hugeHex));
   assert.equal(validateColor("#A1B2C3"), "#a1b2c3");
   assert.equal(validateColor("#abcd"), null);
   assert.equal(validateColor("#12345678"), null);

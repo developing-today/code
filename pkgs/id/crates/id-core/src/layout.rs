@@ -1888,9 +1888,10 @@ pub fn filter_sessions_for_tier(
         }
         IntrospectionTier::Pages => {
             let mut pages: BTreeMap<String, Vec<RedactedSessionInfo>> = BTreeMap::new();
-            for s in sessions.iter().filter(|s| {
-                matches!(s.status, SessionStatus::Foreground | SessionStatus::Faulted)
-            }) {
+            for s in sessions
+                .iter()
+                .filter(|s| matches!(s.status, SessionStatus::Foreground | SessionStatus::Faulted))
+            {
                 pages
                     .entry(s.page_id.clone())
                     .or_default()

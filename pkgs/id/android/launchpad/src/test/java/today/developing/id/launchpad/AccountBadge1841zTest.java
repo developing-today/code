@@ -42,16 +42,16 @@ public final class AccountBadge1841zTest {
         assertTrue(AccountBadge.isSettled(AppSession.GUEST));
         assertTrue(AccountBadge.isSettled(AppSession.UNVERIFIED));
 
-        assertSame(AppSession.GUEST, AccountBadge.effectiveSession(null));
+        assertSame(AppSession.UNVERIFIED, AccountBadge.effectiveSession(null));
         assertSame(AppSession.UNVERIFIED, AccountBadge.effectiveSession(AppSession.UNVERIFIED));
     }
 
     @Test
-    public void shouldApplyResultRequiresMatchingSequenceLiveAndAttachedState() {
-        assertTrue(AccountBadge.shouldApplyResult(7, 7, false, true));
-        assertFalse(AccountBadge.shouldApplyResult(6, 7, false, true));
-        assertFalse(AccountBadge.shouldApplyResult(7, 7, true, true));
-        assertFalse(AccountBadge.shouldApplyResult(7, 7, false, false));
+    public void shouldApplyResultRequiresMatchingSequenceAndLiveActivity() {
+        assertTrue(AccountBadge.shouldApplyResult(7, 7, false, false));
+        assertFalse(AccountBadge.shouldApplyResult(6, 7, false, false));
+        assertFalse(AccountBadge.shouldApplyResult(7, 7, true, false));
+        assertFalse(AccountBadge.shouldApplyResult(7, 7, false, true));
     }
 
     @Test

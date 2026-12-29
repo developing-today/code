@@ -48,9 +48,9 @@ per-day/per-model query and evaluates a threshold rule on every tick
   **exceed** the threshold fires an alert.
 - **Threshold:** env `CLOUDFLARE_AI_NEURONS_DAY_ALERT_THRESHOLD`,
   default **50000** (5× the 10k free daily allowance). Unset, empty,
-  non-numeric, or negative values fall back to the default, so a typo
-  never silently disables the alert. Retune via the env — no code
-  change.
+  non-numeric, zero, or negative (non-positive) values fall back to
+  the default (`Number.isFinite(n) && n > 0`), so a typo never
+  silently disables the alert. Retune via the env — no code change.
 - **Surfacing:** the success document gains an `alerts` array,
   present **only** when at least one day is firing:
 
@@ -83,8 +83,10 @@ additive. The prevention side (config guard) is code#2288, separate.
 
 Probed live 2026-10-29: `GET /accounts/{id}/billing/profile` and
 `GET /accounts/{id}/subscriptions` both return **403** with the
-day-to-day token. Per the issue's sanctioned fallback, the export
-document records `billing: { status: "invoice-only", probes: [...] }`
+day-to-day token. Per the issue's sanctioned fallback, `classifyBilling`
+records `billing: { status: "invoice-only", probes: [...] }` when both
+probes return 403 (`"readable"` when both return 200, or `"unknown"`
+when the probes disagree or error)
 — billed state comes from the monthly invoice only, and the metrics
 are explicitly **not-yet-billed** current-cycle consumption
 (billed vs not-yet-billed both represented). quota-view Part (b)
@@ -131,6 +133,12 @@ A failed tick writes a failure document with `status`,
 | `token-scope`  | API answered 401/403; `missingScopes` names the scopes needed | 3    |
 | `unparseable`  | an endpoint answered an unrecognised shape                    | 6    |
 | `fetch-failed` | network/other error                                           | 7    |
+
+Invalid CLI arguments (`--out-dir` / `--account-id` missing, empty,
+flag-like, or duplicate values; unknown flags; bare positionals;
+#3469) or an unset/empty `HOME` when `--out-dir` is omitted (#5762,
+#8220) raise `ExportError("usage", 2)`, print the error to stderr,
+and exit `2` **without** writing `latest.json` or `history.jsonl`.
 
 ## Install / schedule (laptop)
 

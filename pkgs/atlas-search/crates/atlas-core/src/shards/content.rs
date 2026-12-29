@@ -25,6 +25,14 @@
 //! ruling 2026-11-06): `neighbors` here is the same by-message
 //! window query the monolith serves, answered from the content
 //! store instead when the switch is on.
+//!
+//! Since #34290 the stores also carry `chunks` and
+//! `session_labels`, so hydration answers everything the monolith
+//! answered (details join chunks and labels in-store). The
+//! keyword branch has its own store family — the
+//! [`keyword`](super::keyword) stores — because these stores run
+//! in Turso MVCC mode, which rejects the virtual tables an FTS
+//! index needs.
 
 use std::sync::Arc;
 

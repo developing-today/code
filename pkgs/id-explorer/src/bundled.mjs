@@ -1,7 +1,44 @@
 import { everyday } from "./everyday.mjs";
 import apps from "./packaged.json" with {type:"json"};
 import { platforms } from "../platforms/listings.mjs";
+import { profiles } from "../platforms/profiles.mjs";
 import { classics, gardenListing } from "../player/club/classics.mjs";
+
+const REPO_BASE_URL = "https://github.com/developing-today/code";
+const SHA40_RE = /^[0-9a-f]{40}$/;
+const FALLBACK_SOURCE_COMMIT = "cf1e57b238dff7da2bb4ef33a8fcd92c9882cfd2";
+
+export const REPO_SOURCE_COMMIT = SHA40_RE.test(apps[0]?.sourceCommit || "")
+  ? apps[0].sourceCommit
+  : FALLBACK_SOURCE_COMMIT;
+export const REPO_DEFAULT_LICENSE = "MIT OR Apache-2.0";
+export const REPO_DEFAULT_AUTHOR = "developing.today LLC & contributors";
+export const REPO_DEFAULT_COPYRIGHT = "Copyright developing.today LLC & contributors to the project.";
+
+export function buildRepoSourceUrl(sourcePath, commit = REPO_SOURCE_COMMIT) {
+  if (typeof commit !== "string" || !SHA40_RE.test(commit)) {
+    throw new TypeError(`buildRepoSourceUrl requires a 40-char lowercase hex commit SHA, got ${String(commit)}`);
+  }
+  const cleanPath = String(sourcePath || "").replace(/^\/+|\/+$/g, "");
+  if (!cleanPath) {
+    throw new TypeError("buildRepoSourceUrl requires a non-empty sourcePath");
+  }
+  return `${REPO_BASE_URL}/tree/${commit}/${cleanPath}`;
+}
+
+function repoProvenance(sourcePath) {
+  return {
+    license: REPO_DEFAULT_LICENSE,
+    licenseSource: "repo-default",
+    author: REPO_DEFAULT_AUTHOR,
+    copyright: REPO_DEFAULT_COPYRIGHT,
+    sourcePath,
+    sourceCommit: REPO_SOURCE_COMMIT,
+    sourceUrl: buildRepoSourceUrl(sourcePath, REPO_SOURCE_COMMIT),
+  };
+}
+
+const profilePathById = new Map(profiles.map(p => [p.id, p.path]));
 
 // The Everyday calculators retain their specialized forms and joint offline package.
 export const bundled = [
@@ -45,6 +82,7 @@ export const bundled = [
     topology:"global", shards:1, capacity:null, audience:"One shared garden",
     degraded:"Connect to the public garden to plant flowers and see other players’ changes.",
     asset:null, filename:null,
+    ...repoProvenance("pkgs/id-explorer/player/club"),
   },
   {
     id:"driftline", namespace:"id", name:"driftline", title:"Driftline",
@@ -58,6 +96,7 @@ export const bundled = [
     topology:"local", shards:1, capacity:2, audience:"One or two pilots",
     degraded:"Solo runs offline. Choose a Cloudflare room on Launchpad, a browser Iroh invite or a second tab for co-op.",
     asset:"/try/driftline.download", filename:"ID-Driftline.html",
+    ...repoProvenance("pkgs/id-explorer/live"),
   },
   {
     id:"super", namespace:"id", name:"super", title:"Super",
@@ -71,6 +110,16 @@ export const bundled = [
     topology:"global", shards:1, capacity:96, audience:"Shared hotel",
     degraded:"Offline play is local. Reconnect to chat and share the room.",
     asset:null, filename:null,
+    ...repoProvenance("pkgs/id-explorer/super"),
   },
-  ...platforms,
+  ...platforms.map(p => {
+    const rawPath = profilePathById.get(p.id);
+    const sourcePath = rawPath
+      ? `pkgs/id/${String(rawPath).replace(/^\/+|\/+$/g, "")}`
+      : "pkgs/id-explorer/platforms";
+    return {
+      ...p,
+      ...repoProvenance(sourcePath),
+    };
+  }),
 ];

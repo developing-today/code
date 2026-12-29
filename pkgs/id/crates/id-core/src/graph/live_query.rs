@@ -445,7 +445,8 @@ impl SubQuerySpec {
     /// # Errors
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
+    #[allow(clippy::map_err_ignore)]
+    // intentional discard - see #30150
     // The wire quad is destructured as [g, s, p, o] (graph, subject,
     // predicate, object): the single letters are the quad notation the
     // wire format and the rest of the graph code use, and each binding

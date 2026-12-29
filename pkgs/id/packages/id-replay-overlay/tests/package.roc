@@ -4,4 +4,4 @@
 # `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
 # and `pkgs/id/examples/roc-stdio/platform.roc`.
 
-package [Consumer] { replay: "../package.roc" }
+package [Consumer, OverlayControl0225z] { replay: "../package.roc" }

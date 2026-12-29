@@ -6,6 +6,7 @@ import { escrowTermsObject } from "../src/payments/escrow-terms.mjs";
 import { marketEscrow } from "../src/payments/market-escrow.mjs";
 import { marketHost } from "../src/payments/market-host.mjs";
 import { MarketListings } from "../src/payments/market-listings.mjs";
+import { verifyPublicReturn } from "../src/payments/public-return.mjs";
 import { sign, verifies } from "../src/payments/signing.mjs";
 import { purchaseFixture } from "./payments/purchase-fixture.mjs";
 
@@ -123,7 +124,7 @@ async function unchanged(currency, buyer, owner) {
 
 test("chargeback closes a mixed partial hold and compensates only the affected purchase", async t => {
   const { buyer, owner, authority, original, target, ledger, currency, host, escrow, market, id, termsProof,
-    state, object, steamId, deliver, chargeback, reopen } = await checkout(t, true);
+    state, object, resolve, policy, steamId, deliver, chargeback, reopen } = await checkout(t, true);
   const purchase = target.purchase_id;
   await deliver("first");
   const partial = await escrow.settle(id);
@@ -187,6 +188,18 @@ test("chargeback closes a mixed partial hold and compensates only the affected p
   assert.ok(revoked.ops.every(op => op.kind === "revocation" && op.purchase_id === purchase &&
     op.issuance === issuance && op.to === "revoked"));
   assert.deepEqual(Object.fromEntries(revoked.ops.map(op => [op.from, op.amount])), expected);
+  const inputs = { policy, purchase_id: purchase, buyer: buyer.id, issuance: target.tx_id,
+    revocations: [receipt.reversal_tx_id], lookup: (_, tx) => ledger.verify(tx),
+    resolveName: async name => (await resolve(name)).binding, readBlob: async ref => (await object(ref)).bytes };
+  const report = await verifyPublicReturn(inputs);
+  assert.equal(report.verified, true);
+  assert.equal(report.amount, "30");
+  // A second real issuance to the same buyer is not interchangeable.
+  const mismatch = await verifyPublicReturn({ ...inputs, purchase_id: original.purchase_id, issuance: original.tx_id });
+  assert.equal(mismatch.verified, false);
+  assert.equal(mismatch.linkage, "broken");
+  assert.equal(mismatch.issuance.verified, true);
+  assert.equal(mismatch.revocations[0].verified, true);
   for (const [account, amount] of Object.entries({ ...expected, revoked: "30", issuance: "-60" }))
     assert.equal((await ledger.account(account)).available, amount);
   const settled = await host.history();

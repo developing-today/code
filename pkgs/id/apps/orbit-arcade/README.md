@@ -15,7 +15,16 @@ The last row is a state-aware `Buttons:` row showing only live commands as their
 - **Manifest:** `pkgs/id/apps/orbit-arcade/app.toml` (`id = "orbit-arcade"`, `name = "Gravity Gunner"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "shooter"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/orbit-arcade"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/orbit-arcade-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` calls `RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !m.paused, 500)` for a 500 ms beat after the first burn/shot while `in_progress` and unpaused)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (`Game.program` exports `init`, `update`, `view`, `layout`, `records` via `Record.completion` with `kills`/`wrecks`/`hull`/`fuel`/`beats`/`debt`/`streak`, `wants`, `snapshot`, and `restore`; 36 `expect` checks via `roc test pkgs/id/apps/orbit-arcade/game/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (`Game.program` exports `init`, `update`, `view`, `layout`, `records` via `Record.completion` with `kills`/`wrecks`/`hull`/`fuel`/`beats`/`debt`/`streak`, `wants`, `snapshot`, and `restore`; 36 `expect` checks via `nix develop ./pkgs/id --command roc test pkgs/id/apps/orbit-arcade/game/main.roc`)
+
+Run tests and platform builds from the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/orbit-arcade/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/orbit-arcade/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/orbit-arcade/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/orbit-arcade/stdio/build.sh
+```
 
 ## Host ABI & Platform Contracts
 

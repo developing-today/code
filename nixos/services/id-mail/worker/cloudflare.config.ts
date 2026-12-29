@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 import * as entrypoint from "./src/index.js" with { type: "cf-worker" };
 
-const config = JSON.parse(readFileSync(new URL("./config.json", import.meta.url), "utf8"));
+const config = JSON.parse(readFileSync(new URL("./worker-config.json", import.meta.url), "utf8"));
 const mailConfig = {
   defaultTransport: config.defaultTransport,
   transports: config.transports,
@@ -15,6 +15,7 @@ export default defineConfig({
   worker: {
     name: config.worker,
     compatibilityDate: config.compatibilityDate,
+    workersDev: config.workersDev,
     entrypoint,
     exports: {
       Limiter: cfExports.durableObject({ state: "created", storage: "sqlite" }),

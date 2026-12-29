@@ -1491,11 +1491,19 @@ test("Oracle: R5-M1 POST /try/runs/{id}/verify returns numeric rank, totalPlayer
       seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
       offline, next_tick_assisted, settings_changed, restarted, trust, replayed, score, metric,
       final_state_hash, graph_action_id, header_json, updated_at
-    ) VALUES(?,?,?,?,?,?,NULL,NULL,NULL,'0',?,1000,2000,'ended',2,100,1,1,0,0,0,0,'verified',1,?,'points',NULL,NULL,'{}',?)
+    ) VALUES(?,?,?,?,?,?,NULL,NULL,NULL,'0',?,1000,2000,'ended',2,100,1,1,0,0,0,0,'verified',1,?,'points',NULL,NULL,?,?)
   `);
-  for (let i = 1; i <= 149; i++) {
-    ins.run(`seed-hi-${i}`, `u-${String(i).padStart(64, "0")}`, "bricks", "1", buildSha256, "player", seedSettingsHash, 100 + i, 2000 + i);
-  }
+  const board = { issuer:origin, revision:release.revision, abi:release.abi, validatorSha256:buildSha256,
+    gameMode:"solo", scoringPolicy:"bricks-classic-v1" };
+  const seedRank = (i, build, receipt) => ins.run(`seed-hi-${i}`, `u-${String(i).padStart(64, "0")}`,
+    "bricks", "1", build, "player", seedSettingsHash, 40 + 10*(i % 37),
+    JSON.stringify({ scoreProof:{receipt} }), 2000+i);
+  for (let i = 1; i <= 149; i++) seedRank(i, buildSha256, board);
+  // Incompatible higher scores must not change the rank or denominator.
+  seedRank(150, buildSha256, undefined);
+  seedRank(151, buildSha256, {...board, scoringPolicy:"bricks-combo-v2"});
+  seedRank(152, buildSha256, {...board, validatorSha256:"a".repeat(64)});
+  seedRank(153, "b".repeat(64), board);
 
   const sql = {
     exec(query, ...params) {

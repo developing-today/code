@@ -306,6 +306,15 @@ export async function reviewPhase({ unit, authority, account, tx_id, verificatio
   return review;
 }
 
+// A matching output can still be disputed by the wallet holder. This
+// explicit transition cannot authorize a receipt, a phase or a payment.
+export function contestPhase(review) {
+  check(isPhaseReview(review) && review.action === "after" && review.matches);
+  const choice = Object.freeze({ ...review, action: "contest" });
+  reviews.set(choice, reviews.get(review));
+  return choice;
+}
+
 // The host supplies an independently approved next intent. Neither a
 // server hint nor an app-controlled flag can change the signing domain.
 export function phaseMessage(review, options) {

@@ -890,6 +890,12 @@ pub struct AppInfo {
     /// Optional ordered list of unique genre slugs (max 8; first matches `primary_genre` when both are set).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub genres: Vec<String>,
+    /// Optional ordered list of taxonomy topic slugs (PR #32230).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<String>,
+    /// Optional ordered list of taxonomy tag slugs (PR #32230).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

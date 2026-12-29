@@ -1,5 +1,6 @@
 // Internal, per-account binding for publisher packages that are themselves
 // the exact admitted artifact. No user-upload or public serving entry point.
+import { recordDemonstration } from "./release-session.mjs";
 import { verifyDemo } from "../player/isolation/release-demo.mjs";
 import { isLaunchPolicy } from "../player/isolation/launch.mjs";
 import { Refusal } from "../player/isolation/instrument.mjs";
@@ -20,18 +21,24 @@ export function connectedRelease(catalog, { app, publisher, buildSha256 }, host)
       typeof buildSha256 !== "string" || !/^[a-f0-9]{64}$/.test(buildSha256)) {
     throw new TypeError("Expected an exact connected release and status channel");
   }
+  // Optional binding from the private account host. Never sourced from a
+  // guest command, release manifest or uploaded package.
+  const execution = host.executionPolicy?.bind(app, host.budget);
+  if (execution) host = { ...host, budget: execution.budget };
   const lease = new AbortController();
   // The local catalog pins a committed publication revision. Remote hosts
   // also supply a one-shot live signal for this particular connection.
   const revision = catalog.publicationRevision?.(app);
   let cached;
   const unwatch = catalog.watchPublication(app, refresh);
+  const stopWatching = execution?.watch(refresh);
   function withdraw(reason) {
     if (lease.signal.aborted) return;
     // Only this connection's ephemeral copy. No save, replay or offline
     // pin is deleted, and another server's decision is independent.
     cached = undefined;
     unwatch();
+    stopWatching?.();
     releaseSignal.removeEventListener("abort", notice);
     lease.abort(reason);
   }
@@ -41,7 +48,7 @@ export function connectedRelease(catalog, { app, publisher, buildSha256 }, host)
   function refresh() {
     if (lease.signal.aborted) return false;
     try {
-      if (catalog.published(app, publisher, buildSha256, revision)) return true;
+      if (catalog.published(app, publisher, buildSha256, revision) && (!execution || execution.current())) return true;
       withdraw("revoked");
     } catch {
       withdraw("disconnected");
@@ -50,6 +57,7 @@ export function connectedRelease(catalog, { app, publisher, buildSha256 }, host)
   }
   if (releaseSignal.aborted) notice();
   else releaseSignal.addEventListener("abort", notice, { once: true });
+  if (execution) refresh();
 
   // runIsolated has already verified the signature before calling status.
   // The catalog check only narrows the existing admission decision.
@@ -69,8 +77,9 @@ export function connectedRelease(catalog, { app, publisher, buildSha256 }, host)
     const controls = {
       ...host, status: active, releaseSignal: lease.signal, openPermissions: undefined,
       // Only retain the sandbox's private, verified copy, never a caller's view.
-      acceptRelease(verified) {
-        if (!refresh()) return false;
+      acceptRelease(verified, commit) {
+        // Commit the wallet evidence before this artifact becomes a cache hit.
+        if (!refresh() || (commit && !commit())) return false;
         cached = verified;
         return true;
       },
@@ -104,13 +113,14 @@ export function connectedRelease(catalog, { app, publisher, buildSha256 }, host)
   async function checkDemo({ bytes = cached, record, signature }, id, raw) {
     const permitted = () => !lease.signal.aborted && host.demoIds?.has(id) === true && refresh();
     if (!permitted()) throw Error("demo-unavailable");
-    const { summary } = await verifyDemo({ bytes, record, signature }, {
+    const { summary, metering } = await verifyDemo({ bytes, record, signature }, {
       ...host, status: active, releaseSignal: lease.signal, openPermissions: undefined, escalation: undefined,
     }, id, raw);
     const { expires } = JSON.parse(record);
     if (!permitted() || host.signal?.aborted || summary.buildSha256 !== buildSha256 ||
         Date.now() >= expires) throw Error("demo-unavailable");
-    return { summary, expires, signal: host.signal ? AbortSignal.any([host.signal, lease.signal]) : lease.signal };
+    const signal = host.signal ? AbortSignal.any([host.signal, lease.signal]) : lease.signal;
+    return recordDemonstration({ summary, expires, signal }, metering);
   }
   return Object.freeze({
     run, checkDemo,

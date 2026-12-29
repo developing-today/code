@@ -21,18 +21,20 @@ fn decision_strategy() -> impl Strategy<Value = ClosureDecision> {
 
 fn valid_note_strategy() -> impl Strategy<Value = String> {
     prop::collection::vec(
-        prop_oneof![
-            Just('\n'),
-            Just('\t'),
-            proptest::char::range(' ', '~'),
-        ],
+        prop_oneof![Just('\n'), Just('\t'), proptest::char::range(' ', '~'),],
         0..=256,
     )
     .prop_map(|chars| chars.into_iter().collect())
 }
 
 fn disallowed_control_char() -> impl Strategy<Value = char> {
-    prop_oneof![Just('\0'), Just('\x07'), Just('\x0b'), Just('\x1b'), Just('\x7f')]
+    prop_oneof![
+        Just('\0'),
+        Just('\x07'),
+        Just('\x0b'),
+        Just('\x1b'),
+        Just('\x7f')
+    ]
 }
 
 proptest! {

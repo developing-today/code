@@ -80,10 +80,7 @@ fn location_reading_validate_and_precision_ceiling_boundaries() {
             lat: f64::NAN,
             ..base
         },
-        LocationReading {
-            lon: 180.1,
-            ..base
-        },
+        LocationReading { lon: 180.1, ..base },
         LocationReading {
             lon: f64::INFINITY,
             ..base

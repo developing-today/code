@@ -2526,3 +2526,18 @@ expect {
     and Str.contains(stdio_view(init(0)), "SCORE 0")
     and Str.contains(stdio_view(run(["play", "guess 16", "guess 212", "guess 152", "guess 92", "guess 97", "guess 7200"])), "SCORE 2550")
 }
+
+## Exact two-place FX display without changing the underlying Dec.
+expect money_text(1.004999999999999999) == "1.00"
+expect money_text(1.005) == "1.01"
+expect money_text(1.005000000000000001) == "1.01"
+expect money_text(-1.004999999999999999) == "-1.00"
+expect money_text(-1.005) == "-1.01"
+expect money_text(-1.005000000000000001) == "-1.01"
+expect money_text(9.995) == "10.00"
+expect money_text(-9.995) == "-10.00"
+expect money_text(-0.004999999999999999) == "0.00"
+expect money_text(-0.005) == "-0.01"
+expect run(["rate USD 2", "0.0098 USD to EUR"]).last_msg == "RESULT 0.00 EUR"
+expect run(["rate USD 2", "0.01 USD to EUR"]).last_msg == "RESULT 0.01 EUR"
+expect run(["rate USD 2", "0.0102 USD to EUR"]).last_msg == "RESULT 0.01 EUR"

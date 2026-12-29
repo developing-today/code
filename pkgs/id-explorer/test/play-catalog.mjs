@@ -49,8 +49,23 @@ export function functionWeight(bytes) {
         else if (op === 0x3f || op === 0x40) at++;
         else if (op === 0x43) at += 4;
         else if (op === 0x44) at += 8;
-        else if (op === 0x1c) at += int();
-        else if (op === 0xfc) {
+        else if (op === 0x1c) {
+          // Read the length first. The cursor also advances over the LEB.
+          const count = int();
+          at += count;
+        } else if (op === 0xd0 || op === 0xd2 || op === 0xd5 || op === 0xd6) int();
+        else if (op === 0xfd) {
+          // SIMD literals and lane indices may look like control opcodes.
+          // Skip the operands of the original module, independently of
+          // the restricted instruction set supported by the player.
+          const sub = int();
+          if (sub === 12 || sub === 13) at += 16;
+          else if (sub >= 21 && sub <= 34) at++;
+          else if (sub <= 11 || (sub >= 84 && sub <= 93)) {
+            int(); int(); // alignment and offset
+            if (sub >= 84 && sub <= 91) at++;
+          }
+        } else if (op === 0xfc) {
           const sub = int();
           if (sub === 8) { int(); at++; } else if (sub === 10) at += 2; else if (sub === 11) at++;
           else if (sub === 12 || sub === 14) { int(); int(); } else if (sub === 9 || sub === 13 || sub >= 15) int();

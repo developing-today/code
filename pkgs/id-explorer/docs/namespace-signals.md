@@ -40,6 +40,14 @@ Its permanent era starts at an unknown time. Verification resets at
 an ownership change. Explicit claim revocation and lapse are distinct.
 Detection alone cannot lapse a namespace.
 
+`reverts` counts returns to an earlier visible target in the current
+ownership era. Each path and version rank has its own history in catalog
+order. Versions `1` and `1.0` share a rank. Publishing A, B, A, A counts
+once. A withheld target breaks that sequence for its path and rank.
+Only the total leaves the projection. Mirrors lack local publication
+history and report null. A scoped host observation of `reverts` takes
+precedence, including an explicit null to withhold the metric.
+
 An activity source ID without a verifiable timestamp cannot establish
 an era. Optional `activity(source, namespace)` supplies a trusted record
 with `source`, `namespace`, `classification`, `era` and `timestamp`.

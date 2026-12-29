@@ -21,7 +21,10 @@ fn auth(identity: &str, key: &SigningKey, scopes: &[&str]) -> SignerAuthorizatio
     SignerAuthorization {
         identity: identity.to_owned(),
         verifying_key: key.verifying_key().to_bytes(),
-        scopes: scopes.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>(),
+        scopes: scopes
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<BTreeSet<_>>(),
     }
 }
 
@@ -40,12 +43,18 @@ fn default_window() -> FreshnessWindow {
 fn universal_no_exemption_across_all_ingress_paths() {
     let alice_key = signer_key(1);
     let rogue_key = signer_key(2);
-    let mut gate = IngestGate::new(vec![auth("alice", &alice_key, &["world/a"])], default_window());
+    let mut gate = IngestGate::new(
+        vec![auth("alice", &alice_key, &["world/a"])],
+        default_window(),
+    );
 
     for path in IngressPath::ALL {
         let mut unsigned = sign_envelope(&alice_key, "alice", "world/a", b"ok", event_id(1), 100);
         unsigned.signature = None;
-        assert_eq!(gate.admit(path, &unsigned, 100), Err(RejectReason::Unsigned));
+        assert_eq!(
+            gate.admit(path, &unsigned, 100),
+            Err(RejectReason::Unsigned)
+        );
 
         let unknown = sign_envelope(&rogue_key, "rogue", "world/a", b"ok", event_id(2), 100);
         assert_eq!(
@@ -73,7 +82,14 @@ fn preimage_binding_and_semantic_validation_reject_post_sign_tampering() {
         default_window(),
     );
 
-    let base = sign_envelope(&alice_key, "alice", "world/a", b"payload", event_id(10), 100);
+    let base = sign_envelope(
+        &alice_key,
+        "alice",
+        "world/a",
+        b"payload",
+        event_id(10),
+        100,
+    );
 
     // Mutating scope, event_id, issued_at, or payload_digest invalidates signature.
     let mut bad_scope = base.clone();
@@ -130,7 +146,10 @@ fn preimage_binding_and_semantic_validation_reject_post_sign_tampering() {
 #[test]
 fn stage_precedence_and_scope_authorization_fail_closed() {
     let alice_key = signer_key(20);
-    let mut gate = IngestGate::new(vec![auth("alice", &alice_key, &["world/a"])], default_window());
+    let mut gate = IngestGate::new(
+        vec![auth("alice", &alice_key, &["world/a"])],
+        default_window(),
+    );
 
     // Valid signature + semantic payload, but unauthorized scope (even if also stale):
     // Stage 5 (NotAuthorized) must fire before Stage 6 (Stale).
@@ -160,11 +179,17 @@ fn stage_precedence_and_scope_authorization_fail_closed() {
 #[test]
 fn freshness_window_boundaries_and_saturating_overflow_safety() {
     let alice_key = signer_key(30);
-    let mut gate = IngestGate::new(vec![auth("alice", &alice_key, &["world/a"])], default_window());
+    let mut gate = IngestGate::new(
+        vec![auth("alice", &alice_key, &["world/a"])],
+        default_window(),
+    );
 
     // Exact future-skew boundary accepted; +1 rejected as FutureSkew.
     let at_future_edge = sign_envelope(&alice_key, "alice", "world/a", b"f1", event_id(30), 105);
-    assert!(gate.admit(IngressPath::Remote, &at_future_edge, 100).is_ok());
+    assert!(
+        gate.admit(IngressPath::Remote, &at_future_edge, 100)
+            .is_ok()
+    );
 
     let past_future_edge = sign_envelope(&alice_key, "alice", "world/a", b"f2", event_id(31), 106);
     assert_eq!(
@@ -197,7 +222,10 @@ fn freshness_window_boundaries_and_saturating_overflow_safety() {
 #[test]
 fn cross_path_replay_and_equivocating_payload_re_sign_are_refused() {
     let alice_key = signer_key(40);
-    let mut gate = IngestGate::new(vec![auth("alice", &alice_key, &["world/a"])], default_window());
+    let mut gate = IngestGate::new(
+        vec![auth("alice", &alice_key, &["world/a"])],
+        default_window(),
+    );
 
     let id = event_id(40);
     let first = sign_envelope(&alice_key, "alice", "world/a", b"original", id, 100);
@@ -231,14 +259,20 @@ fn cross_path_replay_and_equivocating_payload_re_sign_are_refused() {
         gate.admit(IngressPath::Remote, &equivocation, 105),
         Err(RejectReason::Replay)
     );
-    assert_eq!(gate.admitted_digest(&id), Some(&payload_digest(b"original")));
+    assert_eq!(
+        gate.admitted_digest(&id),
+        Some(&payload_digest(b"original"))
+    );
     assert_eq!(gate.admitted_count(), 1);
 }
 
 #[test]
 fn all_or_nothing_refusal_preserves_event_id_for_subsequent_valid_admission() {
     let alice_key = signer_key(50);
-    let mut gate = IngestGate::new(vec![auth("alice", &alice_key, &["world/a"])], default_window());
+    let mut gate = IngestGate::new(
+        vec![auth("alice", &alice_key, &["world/a"])],
+        default_window(),
+    );
     let id = event_id(50);
 
     // Try unsigned, stale, and tampered envelopes carrying the same event_id.

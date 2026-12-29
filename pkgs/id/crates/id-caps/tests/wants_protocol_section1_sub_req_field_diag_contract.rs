@@ -36,7 +36,10 @@ fn tick_and_loc_watch_budgets_are_independent_and_tick_limit_is_checked_first()
         "subscribe": subs,
     }))?;
     let wants = parse_wants(&full_doc)?;
-    assert_eq!(wants.subscribe.len(), 2 + MAX_TICK_INTERVALS + MAX_LOC_WATCHES);
+    assert_eq!(
+        wants.subscribe.len(),
+        2 + MAX_TICK_INTERVALS + MAX_LOC_WATCHES
+    );
 
     // 5th tick fails with exact tick-limit diagnostic.
     let mut over_ticks = subs.clone();
@@ -90,8 +93,8 @@ fn tick_and_loc_watch_budgets_are_independent_and_tick_limit_is_checked_first()
 }
 
 #[test]
-fn subscribe_and_requests_field_diagnostics_and_name_byte_boundaries()
--> Result<(), Box<dyn Error>> {
+fn subscribe_and_requests_field_diagnostics_and_name_byte_boundaries() -> Result<(), Box<dyn Error>>
+{
     assert_eq!(MAX_NAME_BYTES, 64);
 
     let cases = [

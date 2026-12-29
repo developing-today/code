@@ -5,6 +5,11 @@
 - **Tracking**: Refs #27633 (parent epic #27623), Refs #20785, Refs #20792
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
+> **Status update (2026-12-27 at `3a143261a7`)**: Workspace crate and top-level `pub mod` counts in `pkgs/id/crates/*/src/lib.rs` have grown further since the `5f5ee18475` snapshot:
+>
+> - **Workspace crate count**: `pkgs/id/crates/` now contains **32** crate directories (including `pkgs/id/crates/id-currency-registry/src/lib.rs` with `6` top-level `pub mod`).
+> - **Live `lib.rs` top-level `pub mod` counts at `3a143261a7`**: `id-store` = **100** (up from 91), `id-sync` = **55** (up from 41), `id-worlds` = **84** (up from 74), `id-web` = **14** (up from 11), `id-core` = **122**, `id-caps` = **81**, `id-events` = **15**, `id-directory` = **17**.
+
 ## Coverage Statement
 
 - **Audited docs**: `pkgs/id/book/library/crates.md` (all 30 crate/package `pub mod` count lines), `pkgs/id/book/library/worlds-and-caps.md:13`, `pkgs/id/book/research/surface-coverage.md:12`, `pkgs/id/book/reference/app-witnesses.md:293`

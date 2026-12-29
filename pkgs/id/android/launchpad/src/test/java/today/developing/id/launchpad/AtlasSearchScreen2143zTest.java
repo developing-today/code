@@ -25,7 +25,7 @@ public final class AtlasSearchScreen2143zTest {
         assertEquals(AtlasSearchScreen.State.CHECKING, AtlasSearchScreen.initial(true, null));
         assertEquals(AtlasSearchScreen.State.CHECKING, AtlasSearchScreen.initial(true, AppSession.CHECKING));
         assertEquals(AtlasSearchScreen.State.SIGNED_OUT, AtlasSearchScreen.initial(true, AppSession.GUEST));
-        assertEquals(AtlasSearchScreen.State.SIGNED_OUT, AtlasSearchScreen.initial(true, AppSession.UNVERIFIED));
+        assertEquals(AtlasSearchScreen.State.UNVERIFIED, AtlasSearchScreen.initial(true, AppSession.UNVERIFIED));
         assertEquals(AtlasSearchScreen.State.SIGNED_OUT, AtlasSearchScreen.initial(true, AppSession.REVOKED));
         assertEquals(AtlasSearchScreen.State.READY, AtlasSearchScreen.initial(true, signedIn));
     }

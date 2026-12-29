@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildStatement, prepareRocBuild } from "../src/roc-build.mjs";
+import { admitRocBuild, buildStatement, lookupRocBuild, prepareRocBuild } from "../src/roc-build.mjs";
 
 const supervisor = fileURLToPath(new URL("./roc-supervisor.py", import.meta.url));
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -38,8 +38,24 @@ function launch(program, compiler, recipe, files) {
   });
 }
 
-export async function compileAuthorized(source, service, { compiler, signingKey }) {
+// Normal private builder entry point. Only a genuine, authorized miss can
+// touch the isolated runner. An archive or policy failure is terminal.
+// Publish only packet: a concurrent first writer may have an earlier signed
+// record for the same artifact. The candidate stays on the builder.
+export async function buildOrReuseAuthorized(source, service, runner) {
+  const { packet, miss } = await lookupRocBuild(source, service);
+  if (packet) return { cacheHit: true, packet };
+  const candidate = await compileAuthorized(source, service, runner, miss);
+  const admitted = await admitRocBuild(source, service, candidate);
+  return { cacheHit: false, packet: admitted, candidate };
+}
+
+export async function compileAuthorized(source, service, runner, miss) {
   const plan = await prepareRocBuild(source, service);
+  if (miss && (plan.key !== miss.key || Date.now() >= miss.expires)) throw Error("dependency-denied");
+  const expires = Math.min(plan.expires, miss?.expires ?? plan.expires);
+  if (!runner) throw Error("builder-configuration");
+  const { compiler, signingKey } = runner;
   const script = await readFile(supervisor);
   if (sha(script) !== plan.recipe.isolation.isolate) throw Error("isolate-pin");
   const files = Object.create(null);
@@ -48,7 +64,7 @@ export async function compileAuthorized(source, service, { compiler, signingKey 
     if (sha(bytes) !== sha256) throw Error("builder-input");
     files[path] = Buffer.from(bytes).toString("base64");
   }
-  if (Date.now() >= plan.expires) throw Error("dependency-denied");
+  if (Date.now() >= expires) throw Error("dependency-denied");
   // Execute only the pinned bytes, even if an operator rotates the installed
   // supervisor between verification and invocation.
   const dir = await mkdtemp("/tmp/id-build-run-");
@@ -62,7 +78,7 @@ export async function compileAuthorized(source, service, { compiler, signingKey 
   }
   const { bytes, used } = output;
   const latest = await prepareRocBuild(source, service);
-  if (latest.key !== plan.key || Date.now() >= Math.min(latest.expires, plan.expires))
+  if (latest.key !== plan.key || Date.now() >= Math.min(latest.expires, expires))
     throw Error("dependency-denied");
   const record = await buildStatement(plan.recipe, bytes, Date.now(), used);
   // The signing key never enters the input tree, environment or child request.

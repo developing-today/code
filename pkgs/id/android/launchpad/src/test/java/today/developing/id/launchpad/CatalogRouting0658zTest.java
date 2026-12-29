@@ -192,10 +192,9 @@ public final class CatalogRouting0658zTest {
         assertFalse(CatalogRouting.isSafeLaunchPath("/other/"));
         assertFalse(CatalogRouting.isSafeLaunchPath("/try/../secret"));
         assertFalse(CatalogRouting.isSafeLaunchPath("/try//double"));
-        assertFalse(CatalogRouting.isSafeLaunchPath("/try/back\slash"));
+        assertFalse(CatalogRouting.isSafeLaunchPath("/try/back\\slash"));
         assertFalse(CatalogRouting.isSafeLaunchPath("/try/has space"));
-        assertFalse(CatalogRouting.isSafeLaunchPath("/try/ctrl
-char"));
-        assertFalse(CatalogRouting.isSafeLaunchPath("/try/delchar"));
+        assertFalse(CatalogRouting.isSafeLaunchPath("/try/ctrl\nchar"));
+        assertFalse(CatalogRouting.isSafeLaunchPath("/try/del\177char"));
     }
 }

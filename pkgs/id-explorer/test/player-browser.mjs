@@ -15,6 +15,7 @@ import {checkChecker} from "./checker-browser.mjs";
 import {checkParlor} from "./parlor-browser.mjs";
 import {checkRetro} from "./retro-browser.mjs";
 import {checkPair} from "./pair-browser.mjs";
+import {checkDockyard} from "./dockyard-browser.mjs";
 import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
 
 // Optional --midway runs the same tests against the focused staging tree.
@@ -65,6 +66,8 @@ async function exercise() {
     await page.fill("#command",text);
     await page.press("#command","Enter");
   };
+  await checkDockyard(page, base);
+  await page.setViewportSize({width:360,height:820});
   // Each scenario below starts with a fresh position, retaining the
   // independent manual checkpoints. checkpoint-browser covers auto-resume.
   await page.addInitScript(()=>{
@@ -286,7 +289,7 @@ async function exercise() {
     "paper-comet":"d",
     "crank-castle":"a",
     "glimmer-otter":"d",
-    "night-ferryman":"x","dockyard-dash":"w","glass-orchard":"x",
+    "night-ferryman":"x","dockyard-dash":"launch","glass-orchard":"x",
     "tidal-abbey":"d","delta-works":"d","cistern-keep":"d",
     "cairn":"z","tide-lines":"x","prism-quay":"x","faultline":"d",
     "emberhold":"d","bellhop-peak":"a","switchback":"w",
@@ -313,7 +316,7 @@ async function exercise() {
     await page.waitForFunction(text=>document.querySelector("#surface").textContent !== text,before);
     assert.equal((await records()).app_result.app_id,id);
     assert.ok(await surface.evaluate(el=>el.scrollWidth <= el.clientWidth+1), id+" horizontal scrolling");
-    assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
+    assert.ok(await page.locator(id==="dockyard-dash" ? "#keys button:visible" : "#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
     if (id==="window-tax") {
       const level=page.locator('#keys button[data-key="v"]');
       assert.equal(await level.count(),1);

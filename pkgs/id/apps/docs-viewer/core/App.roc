@@ -257,6 +257,10 @@ update = |model, _pid, raw_ev| {
             last_msg: "LOAD ok title=${doc.doc_title} pages=${U64.to_str(total)}",
             game: model.game,
         }
+    } else if cmd == "download_pdf_artifact" and model.exported_pdf {
+        # The browser requests this on a disposable copy only. Normal
+        # rendering, snapshots and telemetry do not contain the PDF string.
+        { ..model, last_msg: "PDF_ARTIFACT_REQUEST" }
     } else if cmd == "export_pdf" or cmd == "pdf" {
         pdf_str = render_document_pdf(model.markdown)
         pdf_len = Str.count_utf8_bytes(pdf_str)
@@ -771,12 +775,37 @@ stdio_view = |model| {
         st = ch_parse(model.game)
         [ch_hud(st), ch_goal, ch_prompt(st), ch_buttons]
     }
-    footer = [model.last_msg]
+    status = if model.exported_pdf and (Str.starts_with(model.last_msg, "PDF_EXPORT ok ") or model.last_msg == "PDF_ARTIFACT_REQUEST") {
+        "PDF prepared but no file was written by this terminal. Use Download PDF in Launchpad."
+    } else {
+        model.last_msg
+    }
+    footer = [status]
     Line.format_lines(List.concat(header, List.concat(body, List.concat(ch_lines, footer))))
 }
 
 records : Model -> Str
 records = |model| {
+    if model.exported_pdf and model.last_msg == "PDF_ARTIFACT_REQUEST" {
+        pdf = render_document_pdf(model.markdown)
+        count = Str.count_utf8_bytes(pdf)
+        if count > 524288 {
+            "{}"
+        } else {
+            RocJson.encode_or(RocJson.Object([
+                { key: "app_id", value: RocJson.String("docs-viewer") },
+                { key: "format", value: RocJson.String("id.local-pdf/v1") },
+                { key: "pdf_bytes", value: RocJson.Number(U64.to_str(count)) },
+                { key: "pdf", value: RocJson.String(pdf) },
+            ]), "{}")
+        }
+    } else {
+        normal_records(model)
+    }
+}
+
+normal_records : Model -> Str
+normal_records = |model| {
     doc = parse_markdown(model.markdown)
     total = section_count(doc)
     cur_p = clamp_page(model.page, total)
@@ -881,6 +910,7 @@ restore = |raw| {
                 doc = parse_markdown(md)
                 total = section_count(doc)
                 p = clamp_page(RocJson.get_digits_u64_or(obj, "page", 19, 1), total)
+                last = RocJson.get_string_or(obj, "last_msg", "RESTORED")
                 {
                     markdown: md,
                     page: p,
@@ -891,7 +921,7 @@ restore = |raw| {
                     parse_kind: RocJson.get_string_or(obj, "parse_kind", ""),
                     parse_error: RocJson.get_string_or(obj, "parse_error", ""),
                     steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
-                    last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
+                    last_msg: if last == "PDF_ARTIFACT_REQUEST" { "RESTORED" } else { last },
                     game: RocJson.get_string_or(obj, "game", ""),
                 }
             }
@@ -1435,6 +1465,17 @@ expect {
     and Str.contains(p1, "/Type /Pages")
     and m1.exported_pdf
     and Str.contains(records(m1), "\"pdf_exported\":true")
+}
+
+# The stdio host can prepare the guest's PDF but cannot hand off a file.
+expect {
+    export = update(init(0), 1, "export_pdf")
+    terminal = stdio_view(export)
+    Str.contains(terminal, "no file was written by this terminal")
+    and Str.contains(terminal, "Download PDF in Launchpad")
+    and !Str.contains(terminal, "PDF_EXPORT ok")
+    and !Str.contains(terminal, "%PDF-1.4")
+    and Str.contains(records(export), "\"pdf_exported\":true")
 }
 
 # Container validation: parse_pdf accepts valid PDF 1.4 and rejects truncated/corrupt input with corrupt_pdf

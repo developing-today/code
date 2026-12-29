@@ -24,11 +24,12 @@ struct MapMcpResolver {
 
 impl McpPublicationResolver for MapMcpResolver {
     fn resolve(&self, target: &str) -> McpResolution {
-        self.map.get(target).cloned().unwrap_or_else(|| {
-            McpResolution::Unresolved {
+        self.map
+            .get(target)
+            .cloned()
+            .unwrap_or_else(|| McpResolution::Unresolved {
                 reason: format!("missing:{target}"),
-            }
-        })
+            })
     }
 }
 

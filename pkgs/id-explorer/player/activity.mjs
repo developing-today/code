@@ -34,8 +34,13 @@ export function deviceSlot(id, storage=()=>localStorage, body=bodies) {
     if (head===undefined) throw offline();
     if (storage().getItem(key)!==head) throw conflict();
   }
+  // An unscoped slot is also a prefix of other players’ scoped slots.
+  // Only accept the single UUID issued by this slot's large-body writer.
+  const prefixForBody=large+id+"/";
+  const owned=value=>value?.startsWith(prefixForBody) &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.slice(prefixForBody.length));
   function prune(value) {
-    if (external(value)) body(value,null).catch(()=>{});
+    if (owned(value)) body(value,null).catch(()=>{});
   }
   function commit(value) {
     check();
@@ -51,7 +56,7 @@ export function deviceSlot(id, storage=()=>localStorage, body=bodies) {
     async read() {
       head=storage().getItem(key);
       if (!external(head)) return head;
-      if (!head.startsWith(large+id+"/")) throw invalid();
+      if (!owned(head)) throw invalid();
       const value=await body(head);
       check();
       if (typeof value!=="string") throw invalid();
@@ -119,7 +124,7 @@ export function downloadActivity(id, data) {
   setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }
 
-export async function connectActivity({id,key,capture,install,committed,active,forgetDrafts}) {
+export async function connectActivity({id,key,capture,install,committed,active,forgetDrafts,openSeparate,isolated=false}) {
   const slot=deviceSlot(key);
   const el=document.getElementById("activity");
   const retry=document.getElementById("activity-retry");
@@ -206,7 +211,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
       try { slot.current(); } catch { status(conflict().message,true); }
     }
   });
-  status("Caching locally · syncs when signed in");
+  status(isolated ? "Separate session · this browser only" : "Caching locally · syncs when signed in");
   try {
     const data=await slot.read();
     if (data!==null) {
@@ -224,6 +229,11 @@ export async function connectActivity({id,key,capture,install,committed,active,f
       const get=document.getElementById("activity-original");
       get.hidden=false;
       get.onclick=()=>downloadActivity(id,damaged);
+      const separate=document.getElementById("activity-separate");
+      if (separate && openSeparate) {
+        separate.hidden=false;
+        separate.onclick=()=>{if (active()) openSeparate();};
+      }
     }
   }
   async function forget() {

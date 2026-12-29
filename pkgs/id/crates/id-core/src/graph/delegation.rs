@@ -867,6 +867,33 @@ pub fn sign_revocation(
     sign_record(REVOCATION_DOMAIN, payload, signer_id, key)
 }
 
+/// Authenticate a canonical revocation against a verified v1 or v2 grant.
+/// The lookup must return the grant admitted under the requested envelope ID.
+/// The caller records the returned target in its own revocation state.
+///
+/// # Errors
+///
+/// [`DelegationError`] for an invalid record, an unknown target, or a signer
+/// other than the grantor or the controlling space key.
+pub fn verify_revocation<'g>(
+    envelope: &Envelope,
+    dispatch: &ProfileDispatch,
+    lookup: impl FnOnce(&EnvelopeId) -> Option<&'g Grant>,
+) -> Result<EnvelopeId, DelegationError> {
+    check_record(envelope, REVOCATION_DOMAIN, dispatch)?;
+    let items = payload_items(&envelope.payload, 2)?;
+    let target = envelope_ref_from(&items[1])?;
+    require_canonical(
+        &envelope.payload,
+        &Value::Array(vec![Value::UInt(PAYLOAD_VERSION), envelope_ref(target)?]),
+    )?;
+    let grant = lookup(&target).ok_or(DelegationError::UnknownGrant)?;
+    if envelope.body.key != grant.grantor_key && envelope.body.key != *grant.space.key() {
+        return Err(DelegationError::WrongSigner);
+    }
+    Ok(target)
+}
+
 /// What [`DelegationSet::authorize`] established.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Authority {
@@ -958,20 +985,7 @@ impl DelegationSet {
         envelope: &Envelope,
         dispatch: &ProfileDispatch,
     ) -> Result<EnvelopeId, DelegationError> {
-        check_record(envelope, REVOCATION_DOMAIN, dispatch)?;
-        let items = payload_items(&envelope.payload, 2)?;
-        let target = envelope_ref_from(&items[1])?;
-        require_canonical(
-            &envelope.payload,
-            &Value::Array(vec![Value::UInt(PAYLOAD_VERSION), envelope_ref(target)?]),
-        )?;
-        let grant = self
-            .grants
-            .get(&target)
-            .ok_or(DelegationError::UnknownGrant)?;
-        if envelope.body.key != grant.grantor_key && envelope.body.key != *grant.space.key() {
-            return Err(DelegationError::WrongSigner);
-        }
+        let target = verify_revocation(envelope, dispatch, |id| self.grants.get(id))?;
         self.revoked.insert(target);
         Ok(target)
     }

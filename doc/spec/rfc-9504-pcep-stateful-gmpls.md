@@ -16,11 +16,11 @@ RFC 9504 specifies Path Computation Element Communication Protocol (PCEP) extens
 
 RFC 9504 extends the `GMPLS-CAPABILITY` TLV (Type 45, carried in the `OPEN` object) with three new stateful GMPLS capability flags. Both the PCC and the PCE MUST advertise matching flags for a given stateful GMPLS operation to be active on a PCEP session:
 
-| Bit | Flag | Name | Meaning |
-| --- | --- | --- | --- |
-| 31 | `R` | `LSP-REPORT-CAPABILITY` | Peer supports stateful GMPLS LSP state reporting (`PCRpt`) |
-| 30 | `U` | `LSP-UPDATE-CAPABILITY` | Peer supports stateful GMPLS LSP updates (`PCUpd`) |
-| 29 | `I` | `LSP-INSTANTIATION-CAPABILITY` | Peer supports PCE-initiated GMPLS LSP instantiation (`PCInitiate`) |
+| Bit | Flag | Name                           | Meaning                                                            |
+| --- | ---- | ------------------------------ | ------------------------------------------------------------------ |
+| 31  | `R`  | `LSP-REPORT-CAPABILITY`        | Peer supports stateful GMPLS LSP state reporting (`PCRpt`)         |
+| 30  | `U`  | `LSP-UPDATE-CAPABILITY`        | Peer supports stateful GMPLS LSP updates (`PCUpd`)                 |
+| 29  | `I`  | `LSP-INSTANTIATION-CAPABILITY` | Peer supports PCE-initiated GMPLS LSP instantiation (`PCInitiate`) |
 
 If a peer receives a stateful GMPLS message (`PCRpt`, `PCUpd`, or `PCInitiate`) without the corresponding capability bit negotiated in `OPEN`, it MUST reject the message with the corresponding `PCEP-ERROR` code (Error-Type 19, Error-values 25, 26, or 27).
 
@@ -30,11 +30,11 @@ If a peer receives a stateful GMPLS message (`PCRpt`, `PCUpd`, or `PCInitiate`) 
 
 RFC 9504 defines GMPLS-specific flags inside the `LSP-EXTENDED-FLAG` TLV (RFC 9357) carried within the `LSP` object:
 
-| Bits | Flag | Semantics |
-| --- | --- | --- |
-| 0 | `G` | GMPLS LSP flag: set to `1` to indicate a GMPLS-controlled LSP |
-| 1 | `B` | Directionality: `0` = unidirectional LSP, `1` = bidirectional co-routed LSP |
-| 2-3 | `RG` | Routing Granularity: `00` = reserved, `01` = node, `10` = link, `11` = label |
+| Bits | Flag | Semantics                                                                    |
+| ---- | ---- | ---------------------------------------------------------------------------- |
+| 0    | `G`  | GMPLS LSP flag: set to `1` to indicate a GMPLS-controlled LSP                |
+| 1    | `B`  | Directionality: `0` = unidirectional LSP, `1` = bidirectional co-routed LSP  |
+| 2-3  | `RG` | Routing Granularity: `00` = reserved, `01` = node, `10` = link, `11` = label |
 
 ### 3.2 Generalized `END-POINTS` Object in Stateful Messages
 
@@ -76,15 +76,15 @@ To allow path computation and reoptimization to exclude routes already traversed
 
 ## 5. Error Handling (`PCEP-ERROR` Assignments)
 
-| Error-Type | Error-value | Meaning |
-| --- | --- | --- |
-| 6 | 20 | `LABEL-REQUEST` TLV missing |
-| 19 | 23 | LSP state info unavailable for reoptimization |
-| 19 | 24 | LSP state info for route exclusion not found |
-| 19 | 25 | `PCUpd` received for GMPLS LSP without `U` capability advertised |
-| 19 | 26 | `PCRpt` received for GMPLS LSP without `R` capability advertised |
-| 19 | 27 | `PCInitiate` received for GMPLS LSP without `I` capability advertised |
-| 19 | 28 | Use of the Generalized Endpoint object type for non-GMPLS LSPs |
+| Error-Type | Error-value | Meaning                                                               |
+| ---------- | ----------- | --------------------------------------------------------------------- |
+| 6          | 20          | `LABEL-REQUEST` TLV missing                                           |
+| 19         | 23          | LSP state info unavailable for reoptimization                         |
+| 19         | 24          | LSP state info for route exclusion not found                          |
+| 19         | 25          | `PCUpd` received for GMPLS LSP without `U` capability advertised      |
+| 19         | 26          | `PCRpt` received for GMPLS LSP without `R` capability advertised      |
+| 19         | 27          | `PCInitiate` received for GMPLS LSP without `I` capability advertised |
+| 19         | 28          | Use of the Generalized Endpoint object type for non-GMPLS LSPs        |
 
 ## 6. IANA Considerations
 

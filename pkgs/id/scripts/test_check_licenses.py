@@ -372,6 +372,176 @@ class CheckLicensesTests(unittest.TestCase):
             with self.assertRaises(MOD.PolicyError, msg=f"should reject newline in {field}"):
                 MOD.validate_notice(valid_notice(**{field: "safe\n## Injected"}), "inject.json")
 
+    def test_classify_license_state_all_four_states_and_forbidden(self):
+        # Oracle (#22366/#22367): classify_license_state distinguishes declared,
+        # detected, disagreement, and unknown while hard-rejecting forbidden tokens.
+        self.assertEqual(MOD.classify_license_state(None, None), "unknown")
+        self.assertEqual(MOD.classify_license_state("", "NOASSERTION"), "unknown")
+        self.assertEqual(MOD.classify_license_state("MIT", None), "declared")
+        self.assertEqual(MOD.classify_license_state("MIT", "NOASSERTION"), "declared")
+        self.assertEqual(MOD.classify_license_state(None, "BSD-2-Clause"), "detected")
+        self.assertEqual(MOD.classify_license_state("", "Apache-2.0"), "detected")
+        self.assertEqual(MOD.classify_license_state("MIT", "MIT"), "declared")
+        self.assertEqual(
+            MOD.classify_license_state("MIT OR Apache-2.0", "Apache-2.0 OR MIT"),
+            "declared",
+        )
+        self.assertEqual(MOD.classify_license_state("MIT", "Apache-2.0"), "disagreement")
+        for pair in (
+            ("GPL-3.0-only", None),
+            (None, "CC-BY-NC-4.0"),
+            ("MIT", "LGPL-2.1"),
+            ("LicenseRef-Unknown", "MIT"),
+        ):
+            with self.assertRaises(MOD.PolicyError, msg=f"should reject {pair}"):
+                MOD.classify_license_state(*pair)
+
+    def test_validate_notice_license_state_shipping_gate(self):
+        # Oracle (#22366/#22367): declared/detected pass (omitted defaults to declared);
+        # disagreement, unknown, and invalid values fail closed.
+        default_rec = MOD.validate_notice(valid_notice(), "default.json")
+        self.assertEqual(default_rec["licenseState"], "declared")
+        for ok_state in ("declared", "detected"):
+            rec = MOD.validate_notice(valid_notice(licenseState=ok_state), f"{ok_state}.json")
+            self.assertEqual(rec["licenseState"], ok_state)
+        for bad_state in ("disagreement", "unknown", "pending", 123):
+            with self.assertRaises(MOD.PolicyError, msg=f"should reject {bad_state!r}"):
+                MOD.validate_notice(valid_notice(licenseState=bad_state), "badstate.json")
+
+        # Optional provenance fields validated when present.
+        prov_rec = MOD.validate_notice(
+            valid_notice(
+                licenseState="declared",
+                declaredSpdx="MIT",
+                detectedSpdx="NOASSERTION",
+                supersededDetections=[{"detectedSpdx": "NOASSERTION", "reason": "verified LICENSE"}],
+            ),
+            "prov.json",
+        )
+        self.assertEqual(prov_rec["licenseState"], "declared")
+        with self.assertRaises(MOD.PolicyError):
+            MOD.validate_notice(valid_notice(detectedSpdx="GPL-3.0"), "bad-det.json")
+        with self.assertRaises(MOD.PolicyError):
+            MOD.validate_notice(valid_notice(supersededDetections="not-a-list"), "bad-sup.json")
+
+    def test_validate_notice_vendor_url_and_revision_commit_sha_enforced(self):
+        # Oracle: vendorUrl requires 40-char lowercase hex commit SHA matching vendorRevision;
+        # branch/tag refs, mismatches, and missing vendorRevision fail closed.
+        sha = "761e3ffc63f43e6a849e80714122feff2afca208"
+        other_sha = "0123456789abcdef0123456789abcdef01234567"
+        ok_url = f"https://github.com/developing-today-vendored/chip8Archive/tree/{sha}"
+        rec = MOD.validate_notice(
+            valid_notice(vendorUrl=ok_url, vendorRevision=sha),
+            "vendor-ok.json",
+        )
+        self.assertEqual(rec["vendorUrl"], ok_url)
+        self.assertEqual(rec["vendorRevision"], sha)
+
+        # Render places Vendor mirror directly below Upstream/Revision.
+        rendered = MOD.render_third_party_notices([rec])
+        self.assertIn(
+            f"- **Upstream:** {rec['upstreamUrl']}\n"
+            f"- **Revision:** `{rec['revision']}`\n"
+            f"- **Vendor mirror:** {ok_url}\n"
+            f"- **Vendor revision:** `{sha}`\n",
+            rendered,
+        )
+
+        # Missing vendorRevision with vendorUrl fails.
+        with self.assertRaises(MOD.PolicyError):
+            MOD.validate_notice(valid_notice(vendorUrl=ok_url), "missing-vrev.json")
+        # Mismatched SHA fails.
+        with self.assertRaises(MOD.PolicyError):
+            MOD.validate_notice(
+                valid_notice(vendorUrl=ok_url, vendorRevision=other_sha),
+                "mismatch-sha.json",
+            )
+        # Branch/tag URLs fail.
+        for bad_vendor_url in (
+            "https://github.com/developing-today-vendored/chip8Archive/tree/main",
+            "https://github.com/developing-today-vendored/chip8Archive/tree/master",
+            "https://github.com/developing-today-vendored/chip8Archive/blob/HEAD/README.md",
+            f"https://github.com/developing-today-vendored/chip8Archive/refs/heads/{sha}",
+            f"https://github.com/developing-today-vendored/chip8Archive/refs/tags/{sha}",
+            "https://github.com/developing-today-vendored/chip8Archive/tree/v1.0.0",
+        ):
+            with self.assertRaises(MOD.PolicyError, msg=f"should reject {bad_vendor_url}"):
+                MOD.validate_notice(
+                    valid_notice(vendorUrl=bad_vendor_url, vendorRevision=sha),
+                    "bad-vurl.json",
+                )
+        # Short/non-hex vendorRevision fails.
+        for bad_rev in ("main", "761e3ffc", "761E3FFC63F43E6A849E80714122FEFF2AFCA208"):
+            with self.assertRaises(MOD.PolicyError, msg=f"should reject {bad_rev}"):
+                MOD.validate_notice(valid_notice(vendorRevision=bad_rev), "bad-vrev.json")
+
+    def test_tier5_classify_license_state_preserves_and_vs_or_semantics(self):
+        # Oracle (Tier 5 #2): AND vs OR compounds have different legal obligations;
+        # commutative reorderings agree, while OR vs AND must classify as disagreement.
+        self.assertEqual(
+            MOD.classify_license_state("MIT OR MPL-2.0", "MIT AND MPL-2.0"),
+            "disagreement",
+        )
+        self.assertEqual(
+            MOD.classify_license_state("MIT AND Apache-2.0", "MIT OR Apache-2.0"),
+            "disagreement",
+        )
+        self.assertEqual(
+            MOD.classify_license_state("MIT OR Apache-2.0", "Apache-2.0 OR MIT"),
+            "declared",
+        )
+        self.assertEqual(
+            MOD.classify_license_state("(MIT AND Zlib) OR Apache-2.0", "Apache-2.0 OR (Zlib AND MIT)"),
+            "declared",
+        )
+
+    def test_tier5_validate_notice_enforces_declared_detected_consistency_and_url_hardening(self):
+        # Oracle (Tier 5 #2 & #3): validate_notice rejects conflicting declaredSpdx/detectedSpdx
+        # even if licenseState='declared', rejects anchored-ref bypasses and userinfo in URLs,
+        # and rejects newlines/control chars in upstreamUrl and revision.
+        with self.assertRaises(MOD.PolicyError):
+            MOD.validate_notice(
+                valid_notice(declaredSpdx="MIT", detectedSpdx="Apache-2.0", licenseState="declared"),
+                "conflict.json",
+            )
+        with self.assertRaises(MOD.PolicyError):
+            MOD.validate_notice(
+                valid_notice(declaredSpdx="MIT OR MPL-2.0", detectedSpdx="MIT AND MPL-2.0", licenseState="declared"),
+                "and-or-conflict.json",
+            )
+        with self.assertRaises(MOD.PolicyError):
+            MOD.validate_notice(
+                valid_notice(declaredSpdx="NOASSERTION", detectedSpdx="MIT", licenseState="declared"),
+                "state-mismatch.json",
+            )
+
+        sha = "a" * 40
+        for bad_url in (
+            f"https://github.com/org/repo/tree/v1.0.0/{sha}",
+            f"https://github.com/org/repo/tree/develop/{sha}",
+            f"https://user:pass@github.com/org/repo/tree/{sha}",
+            f"https://raw.githubusercontent.com/org/repo/main/{sha}/file.ch8",
+            f"https://github.com/org/repo/tree/{sha}/../../tree/develop",
+            f"https://github.com/org/repo/tree/{sha}/%2e%2e/%2e%2e/tree/develop",
+            f"https://github.com/org/repo/tree/{sha}/%252e%252e/tree/develop",
+            f"https://raw.githubusercontent.com/org/repo/{sha}/../../develop/rom.ch8",
+            f"https://github.com./org/repo/tree/develop/{sha}",
+            f"https://raw.githubusercontent.com./org/repo/develop/{sha}/rom.ch8",
+        ):
+            with self.assertRaises(MOD.PolicyError, msg=f"should reject {bad_url}"):
+                MOD.validate_commit_pinned_url(bad_url, sha, "vendorUrl", "tier5")
+
+        with self.assertRaises(MOD.PolicyError):
+            MOD.validate_notice(
+                valid_notice(upstreamUrl="https://github.com/org/repo\nInjected: yes"),
+                "nl-url.json",
+            )
+        with self.assertRaises(MOD.PolicyError):
+            MOD.validate_notice(
+                valid_notice(revision="abc123\nInjected"),
+                "nl-rev.json",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

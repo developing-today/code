@@ -38,6 +38,7 @@ Sub : {
 }
 
 Model : {
+    local_only : Bool,
     seed : U64,
     mode : U64,
     difficulty : U64,
@@ -402,8 +403,8 @@ can_see_seat = |m, seat| {
 
 # --- initialization --------------------------------------------------------
 
-start : U64, U64, U64 -> Model
-start = |seed, mode, difficulty| {
+start : U64, U64, U64, Bool -> Model
+start = |seed, mode, difficulty, local_only| {
     diff = if difficulty < 1 or difficulty > 3 { 2 } else { difficulty }
     md = if mode == 1 { 1 } else { 0 }
     ridges = generate_ridges(seed)
@@ -417,6 +418,7 @@ start = |seed, mode, difficulty| {
     }
     {
         seed,
+        local_only,
         mode: md,
         difficulty: diff,
         ticks: 0,
@@ -449,7 +451,9 @@ start = |seed, mode, difficulty| {
 }
 
 init : U64 -> Model
-init = |seed| start(seed, 0, 2)
+init = |seed|
+    if seed == 18446744073709551615 { start(0, 0, 2, Bool.True) }
+    else { start(seed, 0, 2, Bool.False) }
 
 # --- scoring & state hash --------------------------------------------------
 
@@ -521,7 +525,10 @@ state_hash = |m| {
     ]
     with_hints = if m.hints == 0 { vals } else { List.append(vals, m.hints) }
     hashed = if m.undos == 0 { with_hints } else { List.append(with_hints, m.undos) }
-    SimSnapshot.hex_u64(SimSnapshot.checksum_u64s(hashed))
+    # Four is outside the hint/undo range. Bind the local preset to
+    # the checksum without changing any SH2 or SH1 save.
+    values = if m.local_only { List.append(hashed, 4) } else { hashed }
+    SimSnapshot.hex_u64(SimSnapshot.checksum_u64s(values))
 }
 
 ## Legacy SH1 hash (positions included, hints appended when used), kept only
@@ -983,7 +990,7 @@ handle_player_join = |m, pid, tok|
     } else if m.p2_pid == 0 {
         base = if m.mode == 0 and m.ticks == 0 {
             {
-                ..start(m.seed, 1, m.difficulty),
+                ..start(m.seed, 1, m.difficulty, m.local_only),
                 p1_pid: m.p1_pid,
                 seq: 1,
                 tape: List.concat([74], three_digit_bytes(m.p1_pid)),
@@ -1226,7 +1233,7 @@ apply_reset = |m, pid|
         with_notice(m, "Reset refused: only a seated player (or the host) can restart this match.")
     } else {
         nseed = if m.ticks > 0 or m.hints > 0 { next_seed(m.seed) } else { m.seed }
-        kept = preserve_setup(start(nseed, m.mode, m.difficulty), m)
+        kept = preserve_setup(start(nseed, m.mode, m.difficulty, m.local_only), m)
         lead = if nseed == m.seed {
             "Reset: same ocean, setup preserved. "
         } else {
@@ -1254,7 +1261,7 @@ apply_next = |m, pid|
         } else {
             m.difficulty
         }
-        kept = preserve_setup(start(next_seed(m.seed), m.mode, ndiff), m)
+        kept = preserve_setup(start(next_seed(m.seed), m.mode, ndiff, m.local_only), m)
         { ..kept, notice: "Next hunt: seed ${kept.seed.to_str()}, difficulty ${ndiff.to_str()}. ${kept.notice}" }
     }
 
@@ -1304,7 +1311,13 @@ apply_hint = |m|
     }
 
 update : Model, U64, Str -> Model
-update = |m, pid, raw| {
+update = |m, pid, raw|
+    if m.local_only and pid == 0 { m } else { apply_command(m, pid, raw) }
+
+# Internal tape replay uses zero for an unclaimed seat. It may replay
+# commands but cannot import a players event into a local game.
+apply_command : Model, U64, Str -> Model
+apply_command = |m, pid, raw| {
     # Canonicalise: trim, collapse inner whitespace, lowercase, so WASD /
     # word / arrow / [button] aliases all tape the same canonical token and
     # snapshot replay of any alias spelling stays valid. Every rejected or
@@ -1351,7 +1364,8 @@ update = |m, pid, raw| {
         apply_reveal(m)
     } else if List.first(cmd_bytes) == Ok(123) and List.last(cmd_bytes) == Ok(125) {
         cap = json_extract_str(cmd_bytes, [34, 99, 97, 112, 34])
-        if cap == "players" {
+        if m.local_only { m }
+        else if cap == "players" {
             ev = json_extract_str(cmd_bytes, [34, 101, 118, 101, 110, 116, 34])
             part_id = json_extract_u64(cmd_bytes, [34, 105, 100, 34])
             if ev == "joined" and part_id > 0 and part_id <= 999 {
@@ -1372,13 +1386,13 @@ update = |m, pid, raw| {
         with_notice(m, "Setup refused: only a seated player (or the host) can change mode/difficulty.")
     } else if (cmd == "u" or cmd == "[u]" or cmd == "mode duel") and setup_open {
         next_mode = if cmd == "mode duel" { 1 } else if m.mode == 0 { 1 } else { 0 }
-        start(m.seed, next_mode, m.difficulty)
+        start(m.seed, next_mode, m.difficulty, m.local_only)
     } else if cmd == "mode solo" and setup_open {
-        start(m.seed, 0, m.difficulty)
+        start(m.seed, 0, m.difficulty, m.local_only)
     } else if (cmd == "v" or cmd == "[v]") and setup_open {
-        start(m.seed, m.mode, 1 + m.difficulty % 3)
+        start(m.seed, m.mode, 1 + m.difficulty % 3, m.local_only)
     } else if (cmd == "difficulty 1" or cmd == "difficulty 2" or cmd == "difficulty 3") and setup_open {
-        start(m.seed, m.mode, U8.to_u64((List.last(cmd_bytes) ?? 50) - 48))
+        start(m.seed, m.mode, U8.to_u64((List.last(cmd_bytes) ?? 50) - 48), m.local_only)
     } else if !seat_can_act(m, pid) {
         with_notice(m, "Not your turn — waiting for P${m.turn.to_str()}. No turn spent.")
     } else if cmd == "h" or cmd == "hint" or cmd == "[hint]" or cmd == "?" {
@@ -1438,7 +1452,12 @@ update = |m, pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+wants = |m|
+    if m.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+    }
 
 # --- view rendering (zero hidden-info leak!) -------------------------------
 
@@ -1748,7 +1767,8 @@ records = |m| {
 snapshot : Model -> Str
 snapshot = |m| {
     hash = state_hash(m)
-    "SH2|${m.seed.to_str()}|${m.mode.to_str()}|${m.difficulty.to_str()}|${hash}|${RocText.text_of(m.tape)}"
+    magic = if m.local_only { "SHL" } else { "SH2" }
+    "${magic}|${m.seed.to_str()}|${m.mode.to_str()}|${m.difficulty.to_str()}|${hash}|${RocText.text_of(m.tape)}"
 }
 
 split_byte : List(U8), U8 -> List(List(U8))
@@ -1896,7 +1916,7 @@ apply_undo = |m, pid|
             kept = List.concat(List.take_first(m.tape, cut), List.drop_first(m.tape, cut + tok_len))
             new_tape = List.append(kept, 89)
             match decode_tape_cmds(new_tape, 0, List.len(new_tape), []) {
-                Ok(cmds) => List.fold(cmds, start(m.seed, m.mode, m.difficulty), |st, c| {
+                Ok(cmds) => List.fold(cmds, start(m.seed, m.mode, m.difficulty, m.local_only), |st, c| {
                     replay_pid = if Str.starts_with(c, "{") or Str.starts_with(c, "as ") or c == "reveal" or c == "r" or c == "undopenalty" {
                         0
                     } else if st.turn == 1 {
@@ -1904,7 +1924,7 @@ apply_undo = |m, pid|
                     } else {
                         st.p2_pid
                     }
-                    update(st, replay_pid, c)
+                    apply_command(st, replay_pid, c)
                 })
                 Err(_) => with_notice(m, "Undo failed: tape is unreadable.")
             }
@@ -1920,7 +1940,8 @@ restore = |raw| {
         parts = split_byte(bytes, 124)
         match parts {
             [magic_b, seed_b, mode_b, diff_b, hash_b, tape_b] => {
-                is_sh2 = magic_b == [83, 72, 50]
+                local_only = magic_b == [83, 72, 76]
+                is_sh2 = local_only or magic_b == [83, 72, 50]
                 if !(is_sh2 or magic_b == [83, 72, 49])
                     or List.len(hash_b) != 16
                     or !is_lower_hex(hash_b)
@@ -1932,7 +1953,7 @@ restore = |raw| {
                         (Ok(seed), Ok(mode), Ok(diff)) if mode <= 1 and diff >= 1 and diff <= 3 => {
                             match decode_tape_cmds(tape_b, 0, List.len(tape_b), []) {
                                 Ok(cmds) => {
-                                    replayed = List.fold(cmds, start(seed, mode, diff), |st, c| {
+                                    replayed = List.fold(cmds, start(seed, mode, diff, local_only), |st, c| {
                                         replay_pid = if Str.starts_with(c, "{") or Str.starts_with(c, "as ") or c == "reveal" or c == "r" or c == "undopenalty" {
                                             0
                                         } else if st.turn == 1 {
@@ -1940,7 +1961,7 @@ restore = |raw| {
                                         } else {
                                             st.p2_pid
                                         }
-                                        update(st, replay_pid, c)
+                                        apply_command(st, replay_pid, c)
                                     })
                                     expected_hash = RocText.text_of(hash_b)
                                     actual_hash = if is_sh2 { state_hash(replayed) } else { legacy_state_hash(replayed) }
@@ -2628,4 +2649,31 @@ expect {
     and grade_for(sunk) != "-"
     and retry.mode == 1 and retry.seed == 6 and retry.difficulty == 1
     and snapshot(restore(snapshot(retry))) == snapshot(retry)
+}
+
+# Oracle: the reserved launch starts at seed zero with no live inputs.
+# Ordinary saves stay compatible and participant commands survive restore.
+expect {
+    live_start = init(0)
+    local_start = init(18446744073709551615)
+    join_event = "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":7,\"name\":\"Ann\"}}"
+    played = play_keys(local_start, "xddddssf")
+    undo_local = update(update(local_start, 1, "x"), 1, "undo")
+    local_start == { ..live_start, local_only: Bool.True }
+    and wants(live_start) == "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+    and wants(restore(snapshot(live_start))) == wants(live_start)
+    and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(local_start, 0, join_event) == local_start
+    and restore(snapshot(played)) == played
+    and wants(played) == wants(local_start)
+    and wants(update(played, 1, "reset")) == wants(local_start)
+    and Str.starts_with(snapshot(live_start), "SH2|")
+    and Str.starts_with(snapshot(played), "SHL|")
+    and played.phase == "won" and played.ticks == 2
+    and update(local_start, 1, join_event) == local_start
+    and update(live_start, 0, join_event).p1_pid == 7
+    and update(played, 1, "next").local_only
+    and update(update(local_start, 1, "u"), 1, "v").local_only
+    and undo_local.local_only and undo_local.undos == 1
+    and restore(snapshot(undo_local)) == undo_local
 }

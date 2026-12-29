@@ -242,14 +242,22 @@ fn self_parent_foreign_parent_and_redundant_parents_rejected() {
     let auth = make_auth(&sk, "peer-a", "sync:write");
     let mut store = ConflictStore::new(
         vec![auth],
-        FreshnessWindow { max_age: 1_000, max_future_skew: 100 },
+        FreshnessWindow {
+            max_age: 1_000,
+            max_future_skew: 100,
+        },
         RetentionPolicy { retain_for: 500 },
     );
     let obj_a = [1u8; 32];
     let obj_b = [2u8; 32];
 
     let self_id = [20u8; 32];
-    let h_self = VersionHeader { object_id: obj_a, resolves: None, parents: vec![self_id], body: b"self".to_vec() };
+    let h_self = VersionHeader {
+        object_id: obj_a,
+        resolves: None,
+        parents: vec![self_id],
+        body: b"self".to_vec(),
+    };
     let e_self = sign_envelope(&sk, "peer-a", "sync:write", &h_self.encode(), self_id, 100);
     assert_eq!(
         store.ingest(IngressPath::Local, &e_self, "src", 100),
@@ -257,26 +265,59 @@ fn self_parent_foreign_parent_and_redundant_parents_rejected() {
     );
 
     let v0_id = [21u8; 32];
-    let h0 = VersionHeader { object_id: obj_a, resolves: None, parents: vec![], body: b"v0".to_vec() };
+    let h0 = VersionHeader {
+        object_id: obj_a,
+        resolves: None,
+        parents: vec![],
+        body: b"v0".to_vec(),
+    };
     let e0 = sign_envelope(&sk, "peer-a", "sync:write", &h0.encode(), v0_id, 100);
-    assert_eq!(store.ingest(IngressPath::Local, &e0, "src", 100), Ok(IngestOutcome::Applied));
+    assert_eq!(
+        store.ingest(IngressPath::Local, &e0, "src", 100),
+        Ok(IngestOutcome::Applied)
+    );
 
     let v_foreign_id = [22u8; 32];
-    let h_foreign = VersionHeader { object_id: obj_b, resolves: None, parents: vec![v0_id], body: b"f".to_vec() };
-    let e_foreign = sign_envelope(&sk, "peer-a", "sync:write", &h_foreign.encode(), v_foreign_id, 101);
+    let h_foreign = VersionHeader {
+        object_id: obj_b,
+        resolves: None,
+        parents: vec![v0_id],
+        body: b"f".to_vec(),
+    };
+    let e_foreign = sign_envelope(
+        &sk,
+        "peer-a",
+        "sync:write",
+        &h_foreign.encode(),
+        v_foreign_id,
+        101,
+    );
     assert_eq!(
         store.ingest(IngressPath::Local, &e_foreign, "src", 101),
         Err(IngestError::ForeignParent(v0_id))
     );
 
     let v1_id = [23u8; 32];
-    let h1 = VersionHeader { object_id: obj_a, resolves: None, parents: vec![v0_id], body: b"v1".to_vec() };
+    let h1 = VersionHeader {
+        object_id: obj_a,
+        resolves: None,
+        parents: vec![v0_id],
+        body: b"v1".to_vec(),
+    };
     let e1 = sign_envelope(&sk, "peer-a", "sync:write", &h1.encode(), v1_id, 102);
-    assert_eq!(store.ingest(IngressPath::Local, &e1, "src", 102), Ok(IngestOutcome::Applied));
+    assert_eq!(
+        store.ingest(IngressPath::Local, &e1, "src", 102),
+        Ok(IngestOutcome::Applied)
+    );
 
     let v_red_id = [24u8; 32];
     let red_key = conflict_key(&[v0_id, v1_id]);
-    let h_red = VersionHeader { object_id: obj_a, resolves: Some(red_key), parents: vec![v0_id, v1_id], body: b"red".to_vec() };
+    let h_red = VersionHeader {
+        object_id: obj_a,
+        resolves: Some(red_key),
+        parents: vec![v0_id, v1_id],
+        body: b"red".to_vec(),
+    };
     let e_red = sign_envelope(&sk, "peer-a", "sync:write", &h_red.encode(), v_red_id, 103);
     assert_eq!(
         store.ingest(IngressPath::Local, &e_red, "src", 103),

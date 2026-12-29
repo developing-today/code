@@ -1543,3 +1543,16 @@ expect {
     and Str.contains(view(init(0)), "\"id\":\"clear\"")
     and Str.contains(view(init(0)), "\"id\":\"help\"")
 }
+
+## Six-place plot labels: half away from zero, with symmetric carry and
+## no negative zero. Use literals on each side of the exact midpoint.
+expect round6(1.234567499999999999) == "1.234567"
+expect round6(1.2345675) == "1.234568"
+expect round6(1.234567500000000001) == "1.234568"
+expect round6(-1.234567499999999999) == "-1.234567"
+expect round6(-1.2345675) == "-1.234568"
+expect round6(-1.234567500000000001) == "-1.234568"
+expect round6(9.9999995) == "10"
+expect round6(-9.9999995) == "-10"
+expect round6(-0.000000499999999999) == "0"
+expect round6(-0.0000005) == "-0.000001"

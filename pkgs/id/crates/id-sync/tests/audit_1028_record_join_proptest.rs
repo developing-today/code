@@ -40,7 +40,9 @@ fn arb_signed_record() -> impl Strategy<Value = ([u8; 32], [u8; 32], [u8; 32], V
                         Term::typed(3, obj),
                     )],
                 );
-                let signed = record.sign(&format!("namespace/{ns}"), &author, &key).ok()?;
+                let signed = record
+                    .sign(&format!("namespace/{ns}"), &author, &key)
+                    .ok()?;
                 let bytes = signed.envelope.canonical_bytes().ok()?;
                 let event_id = *blake3::hash(&bytes).as_bytes();
                 Some((event_id, verifying_key, graph, bytes))

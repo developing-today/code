@@ -1533,7 +1533,7 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
                     steps: RocJson.get_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY cal-shared")),
                     challenge: decode_challenge(obj),
-                    seed: RocJson.get_u64_or(obj, "seed", 0),
+                    seed: RocJson.get_number_u64_or(obj, "seed", 0),
                 }
             }
         }
@@ -2155,3 +2155,6 @@ expect {
     and ceiling.challenge.level == 2
     and ceiling.challenge.score == 3000
 }
+
+# The browser supplies epoch milliseconds, beyond the twelve-digit reader.
+expect restore(snapshot(init(1766560007919))).seed == 1766560007919

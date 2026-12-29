@@ -35,7 +35,9 @@ fn metadata_escapes_html_and_rejects_disallowed_url_schemes() {
     let rendered = safe.render_head();
     assert!(rendered.is_ok());
     if let Ok(head) = rendered {
-        assert!(head.contains("<title>Docs &amp; &lt;Notes&gt; &quot;v1&quot; &#39;edge&#39;</title>"));
+        assert!(
+            head.contains("<title>Docs &amp; &lt;Notes&gt; &quot;v1&quot; &#39;edge&#39;</title>")
+        );
         assert!(head.contains("content=\"1 &lt; 2 &amp; &quot;quoted&quot;\""));
         assert!(head.contains("href=\"https://example.org/docs?a=1&amp;b=2\""));
         assert!(head.contains("content=\"article&quot;&lt;script&gt;\""));
@@ -99,8 +101,14 @@ fn anonymous_access_is_fail_closed_and_enforces_read_only_spectator_ceiling() {
     assert!(spectator.allows_read_route("/public/home"));
     assert!(!spectator.allows_read_route("/admin"));
 
-    assert_eq!(spectator.authorize("/public/home", GuestAction::Read), Ok(()));
-    assert_eq!(spectator.authorize("/public/status", GuestAction::Read), Ok(()));
+    assert_eq!(
+        spectator.authorize("/public/home", GuestAction::Read),
+        Ok(())
+    );
+    assert_eq!(
+        spectator.authorize("/public/status", GuestAction::Read),
+        Ok(())
+    );
     assert_eq!(
         spectator.authorize("/public/home", GuestAction::Write),
         Err(AnonymousError::ExceedsCeiling)

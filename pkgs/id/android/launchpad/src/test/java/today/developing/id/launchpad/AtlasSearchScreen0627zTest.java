@@ -33,7 +33,7 @@ public class AtlasSearchScreen0627zTest {
                 AtlasSearchScreen.initial(true, AppSession.CHECKING));
         assertEquals(AtlasSearchScreen.State.SIGNED_OUT,
                 AtlasSearchScreen.initial(true, AppSession.GUEST));
-        assertEquals(AtlasSearchScreen.State.SIGNED_OUT,
+        assertEquals(AtlasSearchScreen.State.UNVERIFIED,
                 AtlasSearchScreen.initial(true, AppSession.UNVERIFIED));
         assertEquals(AtlasSearchScreen.State.SIGNED_OUT,
                 AtlasSearchScreen.initial(true, AppSession.REVOKED));
@@ -55,7 +55,8 @@ public class AtlasSearchScreen0627zTest {
 
     @Test
     public void allStatesHaveNonEmptyMessagesAndScopeNoteDescribesVisibility() {
-        assertEquals(8, AtlasSearchScreen.State.values().length);
+        assertEquals(9, AtlasSearchScreen.State.values().length);
+        assertTrue(AtlasSearchScreen.message(AtlasSearchScreen.State.UNVERIFIED).contains("retry"));
         for (AtlasSearchScreen.State state : AtlasSearchScreen.State.values()) {
             String msg = AtlasSearchScreen.message(state);
             assertNotNull("message should not be null for " + state, msg);

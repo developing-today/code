@@ -15,12 +15,20 @@ evolution only, never on execution-budget behaviour.
 
 ## Layout
 
-- `src/guest.ts` — `PlazaGuest`: drives only the `plaza_*` exports, with the
-  native host's alloc/free and output discipline (see the ABI table in the
-  file header). Bytes path (Node) and module path (workerd) both supported.
+- `src/guest.ts` — `PlazaGuest`: drives a 9-export subset of the
+  [Plaza ABI v1](../examples/roc-world/ABI.md) (`memory` plus 6 required
+  exports: `plaza_alloc`, `plaza_free`, `plaza_init`, `plaza_update`,
+  `plaza_view`, `plaza_out_len`, and 3 optional exports: `plaza_records`
+  plus paired `plaza_snapshot`/`plaza_restore`; `DEFAULT_LIMITS.messageBytes`
+  = 1 MiB), with the native host's alloc/free and output discipline (see the
+  ABI table in the file header). Leaves the three v1 startup getters
+  (`plaza_abi_version`, `plaza_compiler_dialect_version`,
+  `plaza_state_codec_version`), `plaza_layout`, `plaza_wants`,
+  `plaza_error_ptr`, and `plaza_error_len` unbound. Bytes path (Node) and
+  module path (workerd) both supported.
 - `src/manifest.ts` — hosted loader: refuses `portability=native` and
   declared memory over the 64MB hosted ceiling (#2057), naming the reason.
-- `src/worker.ts` — one Durable Object per world; its SQLite `journal` table
+- `src/worker.ts` — one `WorldObject` Durable Object per world (bound as `WORLD` in `wrangler.toml`, migration `v1-sqlite`); its SQLite `journal` table
   is the source of truth. `POST /step` applies + journals (snapshot, view,
   records, hash); `GET /state` returns `{step, view, records, snapshotHash}`;
   `POST /cold-start` drops the in-memory guest so the next request restores
@@ -114,7 +122,7 @@ follow-up that does not gate this PoC.
 ## Scheduling and deployment posture
 
 - **Worker Cron Triggers**: neither [`wrangler.toml`](wrangler.toml) (`id-worker-poc`, SQLite
-  `WorldObject` Durable Object) nor [`d1-journal-poc/wrangler.toml`](d1-journal-poc/wrangler.toml)
+  `WorldObject` Durable Object bound as `WORLD`) nor [`d1-journal-poc/wrangler.toml`](d1-journal-poc/wrangler.toml)
   (`id-d1-journal-poc`, local-only placeholder D1 bindings) declares any
   Cloudflare `[triggers]` cron schedules.
 - **Platform inventory**: [`pm-stack/platform/workers.json`](../../../pm-stack/platform/workers.json) lists both

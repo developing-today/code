@@ -352,6 +352,8 @@ feature, phase, fix and research records — run `ls doc/` for those.
 - [Rust practices & opinions: Frugal Async Rust considerations (alpha seed for #13779)](../../doc/2026-11-23T22-21-27Z_design_rust-practices/2026-11-23T22-21-27Z_design_rust-practices.md)
 - [Discovery, registry & federation — v2 design: the public registry endpoint (#10712)](../../doc/2026-11-27_design_id10712_public_registry_endpoint_v2.md)
 - [Discovery, registry & federation — v3 design: the federation protocol (#16051)](../../doc/2026-11-27_design_id16051_federation_protocol_v3.md)
+- [Platform mail alongside MXroute (#32560)](../../doc/2026-12-27T09-04-00Z_design_platform_mail_coexistence/2026-12-27T09-04-00Z_design_platform_mail_coexistence.md)
+- [Reviewing platform mail coexistence and retention (#32560)](../../doc/2026-12-28T03-09-49Z_design_platform_mail_review/2026-12-28T03-09-49Z_design_platform_mail_review.md)
 
 ## Package architecture docs (living, with the code)
 

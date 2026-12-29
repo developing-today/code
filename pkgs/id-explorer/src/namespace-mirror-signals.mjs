@@ -37,7 +37,7 @@ export class MirrorSignals {
       mirror: true, readOnly: true, registration: head.id, issued, expires,
       verified: claimClass === "verified", normalized: primary ? null : normalized,
       skeleton: primary ? null : name.skeleton, length: [...normalized].length,
-      firstPublished: null, ageMs: null, edits: null, latestEdit: null,
+      firstPublished: null, ageMs: null, edits: null, reverts: null, latestEdit: null,
       activity: null, editTimes: null, eras: null, dormant: null, lapsed: null,
       annotations: null, similarity: null, asOf: Date.now(),
     });

@@ -2,9 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::{Signer, SigningKey};
-use id_sync::federation::slices::b01_key_lifecycle::{
-    KeyLineage, LifecycleError, LogicalTime,
-};
+use id_sync::federation::slices::b01_key_lifecycle::{KeyLineage, LifecycleError, LogicalTime};
 use proptest::prelude::*;
 
 fn distinct_keys(count: usize, base_seed: u8) -> Vec<SigningKey> {

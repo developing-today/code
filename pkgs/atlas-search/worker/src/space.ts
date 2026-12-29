@@ -21,6 +21,18 @@ export const EMBED_DIMS = 768;
 export const MODEL_REV = "95c2741480856aa9666782eb4afe11959938017f";
 export const VEC_TABLE = "vec_snowflake_m_v2_768_f32";
 
+/**
+ * The vector strategy this surface asks the service for (#32979):
+ * `index-fill` — a shard whose discovery verified a DiskANN index
+ * is served through it (approximate candidates, exact re-rank,
+ * depth escalation until the pool fills); every other shard scans
+ * exactly, so the strategy costs nothing until an index exists.
+ * Pinned here like the model revision: it is part of what a
+ * correct answer is, so it is sent on the wire (service.ts) and
+ * bound into the cache key material (key.ts).
+ */
+export const VECTOR_BACKEND = "index-fill";
+
 /** The one ceiling this surface may ever search under. */
 export const CEILING = "personal";
 

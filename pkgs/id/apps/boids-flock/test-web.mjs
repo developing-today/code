@@ -154,12 +154,37 @@ for (const seed of [0, 1, 7, 42]) {
 // Illegal input changes nothing but the notice, and a goal can be set with a tap.
 const settled = snap => { const { notice, ...rest } = JSON.parse(snap); return JSON.stringify(rest); };
 const app = await WebWasmApp.instantiate(bytes, 5n);
-for (const bad of ["", "step 0", "step 10001", "sep 11", "boids 1", "boids 41", "obstacle 48 0 2", "obstacle 1 1 7", "goal 0 24", "tick", "pause", "predator off", "fly"]) {
+// The control contract distinguishes malformed input from commands
+// forbidden in the current state. The exact notice must survive a save.
+const resumedNotice = await WebWasmApp.instantiate(bytes, 0n);
+for (const [bad, reason] of [
+  ["", "ERROR: empty command - try help"],
+  ["step 0", "ERROR: step needs a count from 1 to 10000"],
+  ["step 10001", "ERROR: step needs a count from 1 to 10000"],
+  ["sep 11", "ERROR: sep needs a weight from 0 to 10"],
+  ["boids 1", "ERROR: boids needs a flock size from 2 to 40"],
+  ["boids 41", "ERROR: boids needs a flock size from 2 to 40"],
+  ["obstacle 48 0 2", "ERROR: obstacle X Y R needs X 0-47, Y 0-23, R 1-6"],
+  ["obstacle 1 1 7", "ERROR: obstacle X Y R needs X 0-47, Y 0-23, R 1-6"],
+  ["goal 0 24", "ERROR: goal X Y needs X 0-47 and Y 0-23, or goal off"],
+  ["tick", "Rejected: the flock is paused - run first, or step"],
+  ["pause", "Rejected: already paused"],
+  ["predator off", "Rejected: the predator is already called back"],
+  ["fly", "ERROR: unknown command - try help"],
+]) {
   const before = settled(app.snapshot());
   app.update(1, bad);
-  assert.equal(settled(app.snapshot()), before, `illegal command changed state: ${bad}`);
-  assert.match(app.records().notice, /^Rejected: /, `illegal command ${bad} should say why`);
+  const saved = app.snapshot();
+  assert.equal(settled(saved), before, "illegal command changed state: " + bad);
+  assert.equal(app.records().notice, reason, "wrong reason for " + JSON.stringify(bad));
+  assert.ok(app.view().includes("Notice: " + reason), "missing notice for " + JSON.stringify(bad));
+  resumedNotice.restore(saved);
+  assert.equal(resumedNotice.snapshot(), saved, "lost notice for " + JSON.stringify(bad));
 }
+// A paused host tick is silent, unlike a typed tick.
+const paused = app.snapshot();
+app.update(1, JSON.stringify({ cap: "time.tick", now: 100, interval: 100 }));
+assert.equal(app.snapshot(), paused);
 app.update(1, "fly");
 assert.ok(app.view().includes("Notice: ERROR: unknown command"), "junk input is not a loud ERROR");
 for (const line of ["GOAL:", "DANGER:", "SCORE:", "Buttons: [run] [step] [step 10]"]) {

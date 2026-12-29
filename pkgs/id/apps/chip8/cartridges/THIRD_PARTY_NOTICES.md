@@ -4,6 +4,8 @@
 
 - **Archive**: `https://github.com/JohnEarnest/chip8Archive`
 - **Pinned Commit**: `761e3ffc63f43e6a849e80714122feff2afca208`
+- **Vendor Mirror**: `https://github.com/developing-today-vendored/chip8Archive/tree/761e3ffc63f43e6a849e80714122feff2afca208`
+- **Vendor Revision**: `761e3ffc63f43e6a849e80714122feff2afca208`
 - **`programs.json` Blob SHA-1**: `ca0fd615fb7f8616e1b7fe1299dd3c97a0c2ba08`
 - **`Readme.md` Blob SHA-1**: `ed1ce971edce36812ea8f347471067df310d32be`
 - **License**: `CC0-1.0` (Creative Commons Zero v1.0 Universal)
@@ -16,7 +18,7 @@
 >
 > Submitting a pull request indicates that you're willing to adhere to the licensing agreement as indicated above. _Please do not submit programs which are not yours to license!_
 
-## Shipped Base CHIP-8 ROMs (40 Verified Entries)
+## Shipped CHIP-8 / Super-CHIP / XO-CHIP ROMs (76 Verified Entries)
 
 | Cartridge ID | Title | Creator | Release | License | Bytes | SHA-256 | Upstream URL |
 |---|---|---|---|---|---:|---|---|
@@ -60,6 +62,42 @@
 | `chip8/tick` | Tick | StanislavDidus | 2026-08-11 | `CC0-1.0` | 826 | `4b6eef53b6261fc57d76766bdd4daa84cba7d715ccf8717b618e747c62a8e132` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/tick.ch8 |
 | `chip8/tombstontipp` | TOMB STON TIPP | TomRintjema | 2018-10-12 | `CC0-1.0` | 492 | `f3d2e3590aa69c0d98804087c400f5847f956e1aca880effdbdec06b4eac5c41` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/tombstontipp.ch8 |
 | `chip8/wdl` | WDL | JohnEarnest | 2022-10-10 | `CC0-1.0` | 2905 | `63f9c2180ec780e7106d316492a655f52e9a5bfe5bee87338af3ec7ff5148123` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/wdl.ch8 |
+| `superchip/applejak` | Applejak | JohnEarnest | 2020-10-07 | `CC0-1.0` | 3580 | `fa492cec447457db5aceca24e19cf95bcfa1d9ae14b6917ebbb4c598d9f70541` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/applejak.ch8 |
+| `superchip/blackrainbow` | Black Rainbow | JohnEarnest | 2016-11-01 | `CC0-1.0` | 3302 | `e8ce4ecff1a7da44a431f4f33e8e71a9cb7fe21c60a1f9993d8d581165ed396e` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/blackrainbow.ch8 |
+| `superchip/bulb` | Bulb | JohnEarnest | 2020-10-15 | `CC0-1.0` | 3264 | `35201913e99bd22fac58ad3c368fcf6a2189c2a80efcf77c9f118638f9072210` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/bulb.ch8 |
+| `superchip/chipcross` | Chipcross | buffi | 2018-10-15 | `CC0-1.0` | 800 | `3912bc5273d53a19bf95064dd57452ba422d3ad8f5453f4cad4786eda0a623cd` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/chipcross.ch8 |
+| `superchip/dodge` | Dodge | JohnEarnest | 2021-10-01 | `CC0-1.0` | 56 | `3609d0a0827009799b4d5a02e1013523406559a16129229f634d66b099943933` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/dodge.ch8 |
+| `superchip/dvn8` | DVN8 | SystemLogoff | 2017-10-30 | `CC0-1.0` | 3340 | `9948c67c0d6b883112da9d1321ceddcd1f650f557728e87044005272986bde55` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/DVN8.ch8 |
+| `superchip/eaty` | Eaty The Alien | JohnEarnest | 2015-10-31 | `CC0-1.0` | 3431 | `de0f7bdd3c0e500d92770dde97bdfd335c7c15b360e329bae7998d7fe9c00d74` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/eaty.ch8 |
+| `superchip/gradsim` | Grad School Simulator 2014 | JohnEarnest | 2014-09-15 | `CC0-1.0` | 1326 | `44ced9c3a14b3b60ab6223e50a6752a8b1a581e128fde745cae7a44ecc3d4b95` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/gradsim.ch8 |
+| `superchip/horseyjump` | Horsey Jump | LarissaR | 2015-10-30 | `CC0-1.0` | 326 | `7e99f4560d8a00001b82dad994b47da4534d183802aba7d7da59044af112f9d5` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/horseyJump.ch8 |
+| `superchip/knight` | Knight | simonpacis | 2016-10-07 | `CC0-1.0` | 2684 | `47f9dfd486a82818d7bd5182674da514a2f669cd124ad912935f496ebde8286a` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/knight.ch8 |
+| `superchip/mondrian` | Mondri8 | JohnEarnest | 2014-09-25 | `CC0-1.0` | 117 | `af8be5d5e5cd5603447dcf71ee3d4e9ef3a9e98e3bfe13f629d0400ad84e29b7` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/mondrian.ch8 |
+| `superchip/mrworm` | Mr Worm | rmmh | 2014-08-10 | `CC0-1.0` | 507 | `70fabd963e66c7a43d3119da72928f256d4d6629d0cbc2fc40b3618af1378300` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/mrworm.ch8 |
+| `superchip/octogon` | Super Octogon | JohnEarnest | 2021-10-30 | `CC0-1.0` | 3581 | `2ec71c4b0cdb476748f8f8f3cbf18944a8b353a38f90033aab256e58f140a45f` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octogon.ch8 |
+| `superchip/octovore` | Octovore | JackieKircher | 2015-11-02 | `CC0-1.0` | 3549 | `e7f920caa5b993acc8edfb563ba6bd37034fedff47cac8e4e85c390ad164c119` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octovore.ch8 |
+| `superchip/snake` | Snake | TimoTriisa | 2014-10-11 | `CC0-1.0` | 1438 | `8931d9a3b3da181eeadd720d940ee339f36c1a759738aed2a4b6770047017472` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/snake.ch8 |
+| `superchip/squad` | Squad | JohnEarnest | 2020-10-25 | `CC0-1.0` | 2577 | `87ae40f16b256f7ca7dc2d493d46ed59513eba3e1bc9e455ab3a4b71ea8bbb9d` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/squad.ch8 |
+| `superchip/supersquare` | Super Square | tann | 2014-11-04 | `CC0-1.0` | 1569 | `5a5eb761cde4e2350a1b82fe3a100db355472e819b186a9300adb894bf39eafe` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/supersquare.ch8 |
+| `xochip/aneveningtodiefor` | An Evening to Die For | JohnEarnest | 2019-10-22 | `CC0-1.0` | 23207 | `e6799a6fba5e1c462bddd6d3803646af096d2815f41629e6a20fdfd3c15c3acf` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/anEveningToDieFor.ch8 |
+| `xochip/businessiscontagious` | Business Is Contagious | JohnEarnest | 2020-02-05 | `CC0-1.0` | 16707 | `943cacf9e7af3e999102cfe253c7b9617ec5668ec4ae4dac2a899231f1a4afca` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/businessiscontagious.ch8 |
+| `xochip/chickenscratch` | Chicken Scratch | JohnEarnest | 2020-10-28 | `CC0-1.0` | 17024 | `ee3edc3897f5a0fc260dba77ec9672687f7690b8b0534c4cce01e91587945550` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/chickenScratch.ch8 |
+| `xochip/civiliz8n` | Civiliz8n | tann | 2016-09-26 | `CC0-1.0` | 5114 | `129fa941164b2ff71640b19a97a663c5f2229dc6b3e590be233c7e415856843d` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/civiliz8n.ch8 |
+| `xochip/expedition` | Expedition. | JohnEarnest | 2021-01-06 | `CC0-1.0` | 31543 | `10bb4b3e190005e14e24acb21dbda44b010e6a9e6dc06226ee71a3a8ba0ae54f` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/expedition.ch8 |
+| `xochip/flutterby` | Flutter By | TomRintjema | 2019-10-08 | `CC0-1.0` | 760 | `dee18e875172c52b4dbbc8119a5f171c73784296e58bb35b365ba2c08268c726` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/flutterby.ch8 |
+| `xochip/garlicscape` | Into The GarlicScape | JohnEarnest | 2020-08-01 | `CC0-1.0` | 8947 | `697ab21a6c03a3ceb011f0be984fbfd5c1f9efff656ebfe70125cfca417fddf2` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/garlicscape.ch8 |
+| `xochip/keshawasbiird` | Kesha Was Biird | Kesha | 2016-10-31 | `CC0-1.0` | 65000 | `698dc5ed0c370faa422be262cafe239bdeca44715cb5e7ea73fec1c003198ee3` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/keshaWasBiird.ch8 |
+| `xochip/keshawasbird` | Kesha Was Bird | Kesha | 2016-01-21 | `CC0-1.0` | 60000 | `ffb8cdb09d8fbc1bfeada5ea47accf5a8dcadeb35b3f372bdd29f870137d4ca0` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/keshaWasBird.ch8 |
+| `xochip/keshawasniiinja` | Kesha Was Niiinja | Kesha | 2017-10-31 | `CC0-1.0` | 39000 | `299db4893a413d186599cf7dfa63ab981703ddae466900592ffc5f7fe98965e0` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/keshaWasNiiinja.ch8 |
+| `xochip/octoma` | Octoma | Cratmang | 2021-10-25 | `CC0-1.0` | 9201 | `fc74f38127c285711536f1df3c6874655a43c43ce733db7a15957a94aa3af45b` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/octoma.ch8 |
+| `xochip/octopartymix` | Octo Party Mix! | Cratmang | 2020-10-29 | `CC0-1.0` | 3790 | `b5edd1928e4b12d7e67cbc1b5b78e7fcebbd549c5d79ac4046b88f7e717fc88f` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/OctoPartyMix.ch8 |
+| `xochip/ordinaryidlegarden` | Ordinary Idle Garden | Cratmang | 2021-02-05 | `CC0-1.0` | 4713 | `694e53a93610a293bb3a28dccc409e32a0f0654b41d02af229902c1837b52689` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/ordinaryidlegarden.ch8 |
+| `xochip/redoctober` | Red October V | Kesha | 2018-10-31 | `CC0-1.0` | 65000 | `093ba86058da957440a3e2f0749b86852272ab88bdb969616a23778f9898f14d` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/redOctober.ch8 |
+| `xochip/sk8` | SK8 H8 1988 | Willfor | 2015-10-28 | `CC0-1.0` | 3413 | `421f4f252765278a3044cb57b6a194015c378823645d2e03b7345c777255036a` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/sk8.ch8 |
+| `xochip/skyward` | Skyward | tann, JackieKircher | 2016-11-01 | `CC0-1.0` | 55226 | `669693fd366ab7772838cc0d1238aa9216aafa1be0cc6fd5584cfaac1fab8aa8` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/skyward.ch8 |
+| `xochip/superneatboy` | Super NeatBoy | JohnEarnest | 2020-08-01 | `CC0-1.0` | 10084 | `fde2a2c9e4c20a90409b704c0896a93935f6aab256be6867d31f431e2ef87892` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/superneatboy.ch8 |
+| `xochip/superoctotrackxo` | Super Octo Track XO | TomRintjema | 2015-10-15 | `CC0-1.0` | 2535 | `749147f605135aecceecf1d42771dbdf689021daef7822feb2f6a978fabbb69c` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/superOctoTrackXO.ch8 |
+| `xochip/trucksimul8or` | Truck Simul8or | buffi | 2015-07-28 | `CC0-1.0` | 2404 | `18f76f594637b3ce651129627267bc4c0e94a2488bc5916e60a9798f50b2fef2` | https://raw.githubusercontent.com/JohnEarnest/chip8Archive/761e3ffc63f43e6a849e80714122feff2afca208/roms/trucksimul8or.ch8 |
 
 ## CC0 1.0 Universal Legal Code
 

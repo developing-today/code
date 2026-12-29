@@ -52,3 +52,10 @@ Two more init behaviours to know:
 - A broker that is down is restarted by its supervisor: systemd on the laptop (per the profile's restart policy), the heal stack on a sandbox seat (see [Health checks and the heal stack](health-and-healing.md)).
 - Do not restart-loop a broker that is _up but not serving_. The canonical case is the secrets-broker before its first successful refresh: the process is alive, `/health` answers 503 with `serving=false`, and restarting it only restarts the refresh clock. Diagnose the refresh instead — see [Troubleshooting](troubleshooting.md).
 - After any restart, verify with the health surfaces, not with process existence: `/healthz` for the queue-broker, `/health` for the secrets-broker, `fleet queue health` for the queue as a client sees it, and `fleet agent doctor` for the seat as a whole.
+
+## Schedule registry
+
+Long-running services are declared in `pkgs/deploy/services.nix`; companion
+laptop `systemd` timers (Surface 2) and PM-stack process intervals (Surface 6)
+are tracked in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md).
+Update that registry in the same pass when a timer or recurring interval changes.

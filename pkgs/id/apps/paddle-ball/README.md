@@ -60,7 +60,7 @@ Declared in `app.toml`:
 - **Identity:** `id = "paddle-ball"`, `name = "Paddle Ball"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/paddle-ball"`
 - **Supported platforms (3):** `roc-world`, `roc-web-wasm`, and `roc-stdio` (`default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/paddle-ball-web.wasm"`)
-- **Purity & wants:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:448` `wants` subscribes to `time.tick:<pace_ms(model)>` while active and unpaused, returning `{}` when paused or over; 49 inline `expect` checks in `game/Game.roc`)
+- **Purity & wants:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:447-452` `wants` emits `{"v":1,"subscribe":["time.tick:<pace_ms(model)>"],"requests":[]}` while active and unpaused, returning `{}` when `model.paused or over(model)`, conforming to [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol); 49 inline `expect` checks in `game/Game.roc`)
 - **Build & test:** `stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`, while `program/build.sh` and `web/build.sh` build `program/paddle-ball.wasm` and `web/paddle-ball-web.wasm`. From the repository root:
 
 ```sh
@@ -86,6 +86,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/paddle-ball/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`wants`, `game/Game.roc:447-452`)**: emits
+  `{"v":1,"subscribe":["time.tick:<pace_ms(model)>"],"requests":[]}` while
+  active and unpaused (or `{}` when `model.paused or over(model)`), per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+  matching `purity = "impure"` and `permissions = ["time.tick"]` in `app.toml`.
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
 workflow's board-games job.

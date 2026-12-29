@@ -186,7 +186,10 @@ fn two_phase_archive_roundtrip_graph_object_and_tamper_detection() -> Result<(),
     let genesis = genesis_anchor_cid(&run_id);
 
     let phase0 = build_phase(&run_id, &pipeline_cid, 0, "ingest", &genesis, &mut blobs)?;
-    let phase0_cid = phase0.record.phase_record_cid().map_err(|e| e.to_string())?;
+    let phase0_cid = phase0
+        .record
+        .phase_record_cid()
+        .map_err(|e| e.to_string())?;
     let phase1 = build_phase(&run_id, &pipeline_cid, 1, "reduce", &phase0_cid, &mut blobs)?;
 
     let graph_obj = GraphPhaseObject::from_record(&phase0.record);

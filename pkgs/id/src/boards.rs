@@ -4781,7 +4781,11 @@ mod tests {
     }
 
     #[cfg(feature = "sandbox-exec")]
-    const TIC_TAC_TOE_WASM: &[u8] = include_bytes!("../apps/tic-tac-toe/program/tic-tac-toe.wasm");
+    // Pin the v1 tic-tac-toe fixture retained by commit 0b974aff40: the v1
+    // replay tests assert the 9-byte board snapshot format and restore
+    // mid-game genesis strings ("X--------", "XX-------") that the v2/T2
+    // module resets to init(0).
+    const TIC_TAC_TOE_WASM: &[u8] = include_bytes!("../tests/fixtures/tic-tac-toe-v1.wasm");
 
     fn game_acceptance_object(
         key: &SigningKey,

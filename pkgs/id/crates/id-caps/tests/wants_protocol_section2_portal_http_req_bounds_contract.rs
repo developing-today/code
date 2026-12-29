@@ -148,7 +148,13 @@ fn portal_message_grant_precedence_and_16kib_size_ceiling() {
     // Mutually granted: exact 16 KiB passes; 16 KiB + 1 refuses with MessageTooLarge.
     receiver.grant("world-a");
     assert_eq!(
-        check_portal_message(&sender, &receiver, "world-a", "world-b", MAX_PORTAL_MESSAGE_BYTES),
+        check_portal_message(
+            &sender,
+            &receiver,
+            "world-a",
+            "world-b",
+            MAX_PORTAL_MESSAGE_BYTES
+        ),
         Ok(())
     );
     let too_large = check_portal_message(
@@ -212,7 +218,10 @@ fn http_request_and_host_header_binding_bounds_and_response_filter() -> Result<(
     // Header-count ceiling (16) precedes header allowlist checks.
     let mut too_many = Map::new();
     for idx in 0..=MAX_HTTP_REQUEST_HEADERS {
-        too_many.insert(format!("x-disallowed-{idx}"), Value::String(String::from("1")));
+        too_many.insert(
+            format!("x-disallowed-{idx}"),
+            Value::String(String::from("1")),
+        );
     }
     assert_eq!(
         validate_http_request(&json!({
@@ -337,7 +346,10 @@ fn http_request_and_host_header_binding_bounds_and_response_filter() -> Result<(
         ("Vary", half_plus.as_bytes()),
     ]);
     assert!(!filtered.contains_key("set-cookie"));
-    assert_eq!(filtered.get("etag").map(String::as_str), Some(exact_val.as_str()));
+    assert_eq!(
+        filtered.get("etag").map(String::as_str),
+        Some(exact_val.as_str())
+    );
     assert!(!filtered.contains_key("cache-control"));
     // Two 1024-byte values joined with ", " reach 2050 bytes (> 2048) and must be dropped.
     assert!(!filtered.contains_key("vary"));

@@ -39,8 +39,14 @@ panel = |model| { app_id, title, lines: lines(model), message: model.message, ok
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| {
-    text = Panel.with_help(panel(model), "Try an example")
-    "${text}\n${hs_buttons(model)}"
+    data = panel(model)
+    row = hs_buttons(model)
+    rendered = Panel.with_lines(data, List.keep_if(data.lines, |line| line != row))
+    actions = List.map(hs_button_labels(model), |label| {
+        command = lower(label)
+        { id: command, action: command, label }
+    })
+    Panel.render(rendered, actions)
 }
 
 stdio_view : Model -> Str
@@ -731,17 +737,23 @@ hs_snapshot_ok = |tokens| {
 
 ## State-appropriate buttons; every label dispatches exactly as typed.
 ## Hint is only offered when it can actually be paid for.
-hs_buttons : Model -> Str
-hs_buttons = |model| if model.game_state == 1 {
+hs_button_labels : Model -> List(Str)
+hs_button_labels = |model| if model.game_state == 1 {
     if model.game_score >= 30 and !model.game_hint {
-        "Buttons: [1] [2] [3] [4] [Hint] [Quit]"
+        ["1", "2", "3", "4", "Hint", "Quit"]
     } else {
-        "Buttons: [1] [2] [3] [4] [Quit]"
+        ["1", "2", "3", "4", "Quit"]
     }
 } else if model.game_state > 1 {
-    "Buttons: [Next] [Play] [Quit] [Example]"
+    ["Next", "Play", "Quit", "Example"]
 } else {
-    "Buttons: [Play] [Example] [Help]"
+    ["Play", "Example", "Help"]
+}
+
+hs_buttons : Model -> Str
+hs_buttons = |model| {
+    names = Str.join_with(List.map(hs_button_labels(model), |label| "[${label}]"), " ")
+    "Buttons: ${names}"
 }
 
 HsQuestion : { q : Str, options : List(Str), answer : U64, hint : Str, explain : Str }
@@ -1081,8 +1093,8 @@ expect !hs_run(init(0), ["play", "status 404"]).ok and hs_run(init(0), ["play", 
 expect hs_run(init(0), ["play", "quit", "status 404"]).game_state == 0
 expect List.first(lines(hs_run(init(0), ["play", "quit", "status 404"]))) == Ok("404 Not Found, client error, retrying unchanged is pointless")
 expect List.first(lines(hs_run(init(0), ["play", "3", "2", "2", "2", "3", "2", "status 200"]))) == Ok("200 OK, success, nothing to retry")
-# Button row is in the view and in challenge lines; bare numbers answer.
-expect Str.contains(view(init(0)), "Buttons: [Play] [Example] [Help]")
+# The plaintext button row remains in stdio and challenge records; bare numbers answer.
+expect Str.contains(stdio_view(init(0)), "Buttons: [Play] [Example] [Help]")
 expect List.contains(lines(hs_run(init(0), ["play"])), "Buttons: [1] [2] [3] [4] [Quit]") and List.contains(lines(hs_run(init(0), ["play", "3"])), "Buttons: [1] [2] [3] [4] [Hint] [Quit]")
 expect !hs_run(init(0), ["answer 2"]).ok and !hs_run(init(0), ["play", "answer 9"]).ok
 # Challenge snapshots round-trip mid-game; legacy snapshots restore game-off.

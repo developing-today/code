@@ -42,6 +42,7 @@ DbRow : {
 }
 
 Model : {
+    local_only : Bool,
     pages : List(Page),
     active_page : Str,
     rows : List(DbRow),
@@ -97,7 +98,8 @@ App := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
+    local_only: seed == 18446744073709551615,
     pages: [],
     active_page: "",
     rows: [],
@@ -127,12 +129,21 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+update = |model, pid, ev|
+    if model.local_only and pid == 0 {
+        model
+    } else {
+        Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+    }
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
     kind = RocJson.get_string_or(doc, "kind", "")
-    if kind == "CreatePage" or kind == "page" {
+    # Bare choices parse as JSON numbers in the browser.
+    payload = model.last_payload
+    if model.ch_active and (payload == "1" or payload == "2" or payload == "3" or payload == "4") {
+        apply_line_cmd(model, payload)
+    } else if kind == "CreatePage" or kind == "page" {
         title = RocJson.get_string_or(doc, "title", "")
         ext_id = RocJson.get_string_or(doc, "external_id", "")
         pol = RocJson.get_string_or(doc, "policy", "")
@@ -364,6 +375,26 @@ chal_parse_choice = |s| match s {
     _ => 0
 }
 
+chal_level_question = |model| {
+    if model.ch_level % 2 == 0 and model.ch_round == 1 {
+        {
+            prompt: "In an empty workspace you run: page Architecture Spec. What reply and page id do you get?",
+            options: ["PAGE_CREATED id=p0 title=Architecture Spec", "PAGE_CREATED id=p1 title=Architecture Spec", "PAGE_CREATED id=page-1 title=Architecture Spec", "ERR: missing_title"],
+            answer: 2,
+            hint: "Page ids are p followed by the current page count plus one, and the new page becomes active.",
+            points: 100,
+        }
+    } else if model.ch_level % 2 == 0 and model.ch_round == 2 {
+        {
+            prompt: "Page p1 exists and you run: block p1 widget hello. Widget is not a known block kind, so what kind is stored?",
+            options: ["heading", "bullet", "text", "None: the block is rejected as unknown"],
+            answer: 3,
+            hint: "Only heading, todo, and bullet pass through normalization unchanged; everything else falls back.",
+            points: 150,
+        }
+    } else { chal_question_at(model.ch_round) }
+}
+
 chal_question_at : U64 -> ChalQuestion
 chal_question_at = |round| {
     fallback = { prompt: "", options: ["", "", "", ""], answer: 1, hint: "", points: 0 }
@@ -407,7 +438,7 @@ chal_hud_text = |model| {
         }
         "${msg}${head} ${banner} ${chal_button_row}"
     } else {
-        q = chal_question_at(model.ch_round)
+        q = chal_level_question(model)
         shift = chal_shift_of(model.ch_level)
         o1 = chal_option_at(q, 1, shift)
         o2 = chal_option_at(q, 2, shift)
@@ -478,7 +509,7 @@ chal_answer = |model, n| {
     } else if n < 1 or n > 4 {
         { ..model, outcome: "challenge-bad-answer", stdio_reply: "ERR: answer 1-4 ${chal_button_row}" }
     } else {
-        q = chal_question_at(model.ch_round)
+        q = chal_level_question(model)
         shift = chal_shift_of(model.ch_level)
         right = chal_correct_pos(q, shift)
         if n == right {
@@ -528,7 +559,7 @@ chal_hint = |model| {
         m1 = { ..model, ch_msg: "Hint already used this round (no charge).", outcome: "challenge-hint" }
         { ..m1, stdio_reply: chal_hud_text(m1) }
     } else {
-        q = chal_question_at(model.ch_round)
+        q = chal_level_question(model)
         m1 = {
             ..model,
             ch_score: model.ch_score - 25,
@@ -775,7 +806,12 @@ layout = |model, width, _height| {
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"
+wants = |model|
+    if model.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"
+    }
 
 records : Model -> Str
 records = |model| {
@@ -803,10 +839,11 @@ encode_row = |r| {
 
 snapshot : Model -> Str
 snapshot = |model| {
+    mode_field = if model.local_only { ",\"local_only\":true" } else { "" }
     pages_j = Str.join_with(List.map(model.pages, encode_page), ",")
     rows_j = Str.join_with(List.map(model.rows, encode_row), ",")
     suffix = chal_suffix(model)
-    "{\"v\":\"NOT1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_page)},\"filter\":${Line.json_quote(model.filter_status)},\"outcome\":${Line.json_quote(model.outcome)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]${suffix}}"
+    "{\"v\":\"NOT1\"${mode_field},\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_page)},\"filter\":${Line.json_quote(model.filter_status)},\"outcome\":${Line.json_quote(model.outcome)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]${suffix}}"
 }
 
 restore : Str -> Model
@@ -837,6 +874,7 @@ restore = |text| match RocJson.decode(text) {
                 active_page: RocJson.get_string_or(doc, "active", ""),
                 rows: rows,
                 filter_status: RocJson.get_string_or(doc, "filter", ""),
+                local_only: RocJson.get_bool_or(doc, "local_only", Bool.False),
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
@@ -1019,4 +1057,36 @@ expect {
     and snapshot(restored) == snapshot(c3)
     and records(restored) == records(c3)
     and j2.ch_active and j2.ch_round == 2 and j2.ch_score == 100
+}
+
+expect {
+    level = { ..init(1), ch_level: 2, ch_round: 1 }
+    chal_level_question(level).answer == 2 and chal_level_question({ ..level, ch_round: 2 }).answer == 3
+}
+
+expect {
+    started = update(init(1), 1, "challenge")
+    answered = update(started, 1, "2")
+    answered.ch_correct == 1
+}
+
+# The reserved launch uses the normal seed-zero rules without live inputs.
+expect {
+    live_start = init(0)
+    local_start = init(18446744073709551615)
+    join_event = "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":7,\"name\":\"Ann\"}}"
+    played = update(local_start, 1, "page Spec")
+    saved = snapshot(played)
+    loaded = restore(saved)
+    local_start == { ..live_start, local_only: Bool.True }
+    and wants(live_start) == "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"
+    and wants(restore(snapshot(live_start))) == wants(live_start)
+    and !(Str.contains(snapshot(live_start), "local_only"))
+    and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(local_start, 0, join_event) == local_start
+    and wants(played) == wants(local_start)
+    and wants(loaded) == wants(local_start)
+    and snapshot(loaded) == saved
+    and records(loaded) == records(played)
+    and List.len(loaded.pages) == 1
 }

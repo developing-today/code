@@ -54,11 +54,20 @@ Both shuffles keep the existing apps' streams for replay. Their modulo
 picks are slightly biased; they are not a source of secret or fair
 randomness.
 
-The [external consumer](tests/Consumer.roc) checks that a fresh deck has
+The [package manifest](package.roc) exports [`Cards`](Cards.roc) and depends only on [`id-rng`](../id-rng/README.md). The [external consumer](tests/Consumer.roc) (24 `expect` assertions in [`tests/package.roc`](tests/package.roc); 0 inline `expect` assertions in [`Cards.roc`](Cards.roc), 24 total) checks that a fresh deck has
 52 unique cards, that both shuffles are deterministic permutations
 pinned to Patience's and Bridge's existing deals, and that dealing
 partitions the deck. Patience, Bridge, and the other migrated card
 games deal through this package.
+
+## Testing
+
+Run package and consumer tests from the repository root:
+
+```sh
+roc test pkgs/id/packages/id-cards/package.roc
+roc test pkgs/id/packages/id-cards/tests/package.roc
+```
 
 ## Scheduled CI coverage
 

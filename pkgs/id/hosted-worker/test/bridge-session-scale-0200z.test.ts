@@ -154,7 +154,10 @@ test("parseSessionSnapshot validates version-1 shape, hex rangeFlight, and head 
   // Bad version, non-finite spent, negative spent, non-hex rangeFlight, invalid head.
   assert.throws(() => parseSessionSnapshot({ ...valid, v: 2 }), /not a bridge session snapshot/);
   assert.throws(() => parseSessionSnapshot({ ...valid, spent: -1 }), /not a bridge session snapshot/);
-  assert.throws(() => parseSessionSnapshot({ ...valid, spent: Number.POSITIVE_INFINITY }), /not a bridge session snapshot/);
+  assert.throws(
+    () => parseSessionSnapshot({ ...valid, spent: Number.POSITIVE_INFINITY }),
+    /not a bridge session snapshot/,
+  );
   assert.throws(() => parseSessionSnapshot({ ...valid, rangeFlight: ["xyz"] }), /not lowercase hex/);
   assert.throws(() => parseSessionSnapshot({ ...valid, rangeFlight: ["abc"] }), /not lowercase hex/);
   assert.throws(() => parseSessionSnapshot({ ...valid, learned: [123] }), /not a bridge session snapshot/);

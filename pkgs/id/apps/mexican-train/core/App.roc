@@ -1005,9 +1005,19 @@ standing_line = |model, idx| {
 
 ## Every legal play the viewer has, capped so a wide-open table stays
 ## one line. Only ever built from the viewer's own hand.
+legal_plays : Model, U64 -> List(Str)
+legal_plays = |model, seat| {
+    if model.phase != "play" or seat >= model.players or model.turn != seat {
+        []
+    } else {
+    plays = List.fold(hand_of(model, seat), [], |acc, tile| List.fold(RocList.indices(model.players + 1), acc, |inner, idx| if legal(model, seat, tile, idx) { List.append(inner, "${tile_name(tile)} ${train_name(model, idx)}") } else { inner }))
+        plays
+    }
+}
+
 playable_line : Model, U64 -> Str
 playable_line = |model, seat| {
-    plays = List.fold(hand_of(model, seat), [], |acc, tile| List.fold(RocList.indices(model.players + 1), acc, |inner, idx| if legal(model, seat, tile, idx) { List.append(inner, "${tile_name(tile)} ${train_name(model, idx)}") } else { inner }))
+    plays = legal_plays(model, seat)
     n = List.len(plays)
     if n == 0 {
         "playable: none"
@@ -1146,14 +1156,27 @@ layout = |model, width, height| {
     h = if height == 0 { 24 } else { height }
     n = List.len(model.journal)
     journal = List.map(List.drop_first(model.journal, if n > 12 { n - 12 } else { 0 }), Ui.item_text)
+    seat = acting_seat(model)
+    commands = legal_plays(model, seat)
+    turn_buttons = if model.phase != "play" or seat >= model.players or model.turn != seat {
+        []
+    } else if !(List.is_empty(commands)) {
+        List.map(commands, |move| Ui.button("play ${move}", "Play ${move}"))
+    } else if !(model.drew) and !(List.is_empty(model.boneyard)) {
+        [Ui.button("draw", "Draw a tile")]
+    } else {
+        [Ui.button("pass", "Pass turn")]
+    }
+    turn_panel = if List.is_empty(turn_buttons) { [] } else { [Ui.panel("Your turn", turn_buttons)] }
     root = Ui.document([
-        Ui.page("Mexican Train", [
+        Ui.page("Mexican Train", List.concat([
             Ui.heading(1, "Mexican Train as seen by ${model.viewer}"),
             Ui.alert("info", model.last_msg),
             Ui.panel("Table", [Ui.list("unordered", List.map(projection(model, model.viewer), Ui.item_text))]),
+        ], List.concat(turn_panel, [
             Ui.panel("Journal", [Ui.list("ordered", journal)]),
             Ui.status_bar_text("mexican-train", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
-        ]),
+        ]))),
     ])
     Ui.render_json(Ui.doc("Mexican Train", root, deck_actions(model)))
 }
@@ -1877,4 +1900,25 @@ expect {
     and snapshot(restore(snapshot({ ..finished, streak: bad_streak }))) == snapshot(init(0))
     and snapshot(restore(raw_hint)) == snapshot(init(0))
     and finished.phase == "done" and snapshot(restore(snapshot(finished))) == snapshot(finished)
+}
+
+
+# Only the active seat gets commands drawn from their own legal tile/trains.
+# Waiting players and spectators receive no command exposing those tiles.
+expect {
+    chosen = table(["12-3 4-4", "12-4 5-5"], [12, 12, 12], "9-9")
+    no_play = table(["4-4 5-5", "12-4"], [12, 12, 12], "9-9")
+    first = first_play(init(42))
+    afterward = run(init(42), [first])
+    Str.starts_with(first, "play ")
+    and Str.contains(view(init(42)), first)
+    and afterward.turn == 1
+    and snapshot(restore(snapshot(afterward))) == snapshot(afterward)
+    and legal_plays(chosen, 0) == ["12-3 p1", "12-3 mex"]
+    and Str.contains(view(chosen), "Play 12-3 p1")
+    and !(Str.contains(view(chosen), "Play 4-4"))
+    and !(Str.contains(view({ ..chosen, viewer: "p2" }), "Play 12-3"))
+    and !(Str.contains(view({ ..chosen, viewer: "spectator" }), "Play 12-3"))
+    and Str.contains(view(no_play), "Draw a tile")
+    and Str.contains(view({ ..no_play, drew: Bool.True }), "Pass turn")
 }

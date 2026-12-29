@@ -142,7 +142,7 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         url = f"{imp.EXPECTED_RAW_PREFIX}1dcell.ch8"
         with mock.patch("urllib.request.urlopen", return_value=FakeResp(oversized)):
             with self.assertRaises(OSError) as ctx:
-                imp.fetch_url(url)
+                imp.fetch_url(url, max_bytes=imp.MAX_BASE_CHIP8_ROM_BYTES)
             self.assertIn("exceeded", str(ctx.exception))
 
     def test_inventory_integrity_and_exact_counts(self) -> None:
@@ -164,13 +164,19 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         self.assertTrue(self.inventory["policy"]["noNC"])
         self.assertTrue(self.inventory["policy"]["noGPL"])
 
-    def test_all_40_roms_match_m1_schema_sha256_blob_sha1_and_size(self) -> None:
-        """Oracle (M1 cartridge-manifest/v1 + live chip8Archive tree): all 40 ROMs verify byte-for-byte."""
-        self.assertEqual(self.manifest["totalCartridges"], 40)
+    def test_all_76_roms_match_m1_schema_sha256_blob_sha1_and_size(self) -> None:
+        """Oracle (M1 cartridge-manifest/v1 + live chip8Archive tree): all 76 ROMs (40 chip8 + 17 superchip + 19 xochip) verify byte-for-byte."""
+        self.assertEqual(self.manifest["totalCartridges"], 76)
         inv_by_id = {e["id"]: e for e in self.inventory["entries"]}
+        expected_keys = imp.M1_MANIFEST_REQUIRED_KEYS | {"vendorUrl", "vendorRevision", "licenseState"}
+        by_profile = {"chip8": 0, "superchip": 0, "xochip": 0}
         total = 0
         for entry in self.manifest["cartridges"]:
-            self.assertEqual(set(entry.keys()), imp.M1_MANIFEST_REQUIRED_KEYS)
+            self.assertEqual(set(entry.keys()), expected_keys)
+            self.assertEqual(entry["vendorRevision"], imp.VENDOR_REVISION)
+            self.assertEqual(entry["licenseState"], "declared")
+            self.assertIn(f"/blob/{imp.VENDOR_REVISION}/roms/", entry["vendorUrl"])
+            by_profile[entry["profileId"]] += 1
             eid = imp.extract_upstream_id(entry["upstreamUrl"])
             assert eid is not None
             rom_path = imp.DEFAULT_ROMS_DIR / f"{eid}.ch8"
@@ -180,7 +186,8 @@ class TestChip8ArchiveImporter(unittest.TestCase):
             self.assertEqual(imp.sha256_hex(data), entry["sha256"])
             self.assertEqual(imp.git_blob_sha1(data), inv_by_id[eid]["gitBlobSha1"])
             self.assertEqual(len(data), entry["sizeBytes"])
-            self.assertLessEqual(len(data), imp.MAX_BASE_CHIP8_ROM_BYTES)
+            self.assertLessEqual(len(data), imp.MAX_ROM_BYTES_BY_PROFILE[entry["profileId"]])
+        self.assertEqual(by_profile, {"chip8": 40, "superchip": 17, "xochip": 19})
         self.assertEqual(self.manifest["totalBytes"], total)
 
     def test_verify_cli_passes_offline(self) -> None:
@@ -190,7 +197,7 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         payload = json.loads(proc.stdout)
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["inventoryTotal"], 104)
-        self.assertEqual(payload["approvedCartridges"], 40)
+        self.assertEqual(payload["approvedCartridges"], 76)
 
     def test_negative_license_and_policy_gates(self) -> None:
         """Oracle (licensing policy): missing, NC, GPL, GPLv3, LGPLv2, AGPLv3, GPL3 licenses fail closed."""
@@ -248,7 +255,7 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         empty["deepLink"] = f"/try/system/chip8/cart/{imp.to_kebab_slug(self.sample_id)}/?sha256={empty['sha256'][:12]}"
         cases.append(("empty_rom", empty, b""))
 
-        for prof in ("schip", "xochip"):
+        for prof in ("schip", "megachip"):
             bad_prof = copy.deepcopy(self.sample_entry)
             bad_prof["profileId"] = prof
             cases.append((f"profile_{prof}", bad_prof, self.sample_rom))
@@ -257,12 +264,19 @@ class TestChip8ArchiveImporter(unittest.TestCase):
             "HOLD_MISSING_LICENSE",
             "EXCLUDE_TRADEMARK_CLONE",
             "EXCLUDE_NC_OR_GPL",
-            "ALLOW_AFTER_31680_SCHIP",
             "BOGUS_UNAPPROVED",
         ):
             bad_v = copy.deepcopy(self.sample_entry)
             bad_v["verdict"] = verdict
             cases.append((f"verdict_{verdict}", bad_v, self.sample_rom))
+
+        bad_vendor = copy.deepcopy(self.sample_entry)
+        bad_vendor["vendorUrl"] = "https://github.com/developing-today-vendored/chip8Archive/tree/main"
+        cases.append(("vendor_branch_ref", bad_vendor, self.sample_rom))
+
+        bad_state = copy.deepcopy(self.sample_entry)
+        bad_state["licenseState"] = "bogus"
+        cases.append(("bad_license_state", bad_state, self.sample_rom))
 
         extra_key = copy.deepcopy(self.sample_entry)
         extra_key["unexpectedExtra"] = 123
@@ -347,7 +361,7 @@ class TestChip8ArchiveImporter(unittest.TestCase):
                 ("licenseText", "short"),
                 ("noNC", False),
                 ("noGPL", False),
-                ("totalCartridges", 39),
+                ("totalCartridges", 75),
             ):
                 with self.subTest(notice_field=field):
                     tampered = copy.deepcopy(self.notice_json)
@@ -439,7 +453,9 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         self.assertEqual(self.notice_json["copyleftFamily"], "none")
         self.assertTrue(self.notice_json["noNC"])
         self.assertTrue(self.notice_json["noGPL"])
-        self.assertEqual(len(self.notice_json["cartridges"]), 40)
+        self.assertEqual(self.notice_json["vendorRevision"], imp.VENDOR_REVISION)
+        self.assertEqual(self.notice_json["licenseState"], "declared")
+        self.assertEqual(len(self.notice_json["cartridges"]), 76)
         rows, row_errs = imp.parse_notices_table_rows(self.notices_md)
         self.assertEqual(row_errs, [])
         for c in self.manifest["cartridges"]:
@@ -463,6 +479,50 @@ class TestChip8ArchiveImporter(unittest.TestCase):
             self.assertEqual(mpath.read_text(encoding="utf-8"), imp.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
             self.assertEqual(njson.read_text(encoding="utf-8"), imp.DEFAULT_NOTICE_JSON.read_text(encoding="utf-8"))
             self.assertEqual(nmd.read_text(encoding="utf-8"), imp.DEFAULT_NOTICES_MD.read_text(encoding="utf-8"))
+
+    def test_tier5_rejects_non_shippable_license_state_and_bad_vendor_url(self) -> None:
+        """Oracle (Tier 5 #4): disagreement/unknown licenseState, unpaired vendorUrl, userinfo, and unanchored vendorUrl fail closed."""
+        for bad_state in ("disagreement", "unknown", "invalid"):
+            bad = copy.deepcopy(self.sample_entry)
+            bad["licenseState"] = bad_state
+            errs = imp.validate_manifest_entry(bad, self.sample_rom)
+            self.assertTrue(any("licenseState" in e for e in errs), msg=f"state={bad_state} errs={errs}")
+
+        unpaired = copy.deepcopy(self.sample_entry)
+        unpaired.pop("vendorRevision", None)
+        errs_unpaired = imp.validate_manifest_entry(unpaired, self.sample_rom)
+        self.assertTrue(any("vendorRevision" in e for e in errs_unpaired), msg=errs_unpaired)
+
+        bad_vurl = copy.deepcopy(self.sample_entry)
+        bad_vurl["vendorUrl"] = f"https://github.com/developing-today-vendored/chip8Archive/tree/develop/blob/{imp.VENDOR_REVISION}"
+        errs_branch = imp.validate_manifest_entry(bad_vurl, self.sample_rom)
+        self.assertTrue(any("vendorUrl" in e for e in errs_branch), msg=errs_branch)
+
+        userinfo_vurl = copy.deepcopy(self.sample_entry)
+        userinfo_vurl["vendorUrl"] = f"https://user:pass@github.com/developing-today-vendored/chip8Archive/blob/{imp.VENDOR_REVISION}/roms/{self.sample_id}.ch8"
+        errs_userinfo = imp.validate_manifest_entry(userinfo_vurl, self.sample_rom)
+        self.assertTrue(any("userinfo" in e for e in errs_userinfo), msg=errs_userinfo)
+
+        for label, bad_url in (
+            ("dot-segment", f"https://github.com/developing-today-vendored/chip8Archive/blob/{imp.VENDOR_REVISION}/../../../../evil/repo/blob/develop/roms/{self.sample_id}.ch8"),
+            ("encoded-dot-segment", f"https://github.com/developing-today-vendored/chip8Archive/blob/{imp.VENDOR_REVISION}/%2e%2e/roms/{self.sample_id}.ch8"),
+            ("trailing-dot-host", f"https://github.com./developing-today-vendored/chip8Archive/tree/develop/{imp.VENDOR_REVISION}"),
+            ("raw-github-branch", f"https://raw.githubusercontent.com/developing-today-vendored/chip8Archive/develop/{imp.VENDOR_REVISION}/roms/{self.sample_id}.ch8"),
+            ("embedded-newline", f"https://github.com/developing-today-vendored/chip8Archive/blob/{imp.VENDOR_REVISION}/roms/{self.sample_id}.ch8\nInjected"),
+        ):
+            with self.subTest(vendor_url_case=label):
+                bad_entry = copy.deepcopy(self.sample_entry)
+                bad_entry["vendorUrl"] = bad_url
+                errs = imp.validate_manifest_entry(bad_entry, self.sample_rom)
+                self.assertTrue(errs, msg=f"expected rejection for {label}: {bad_url}")
+
+        nl_rev = copy.deepcopy(self.sample_entry)
+        nl_rev["vendorRevision"] = f"{imp.VENDOR_REVISION}\n"
+        self.assertTrue(imp.validate_manifest_entry(nl_rev, self.sample_rom))
+
+        nl_up_url = copy.deepcopy(self.sample_entry)
+        nl_up_url["upstreamUrl"] = f"{self.sample_entry['upstreamUrl']}\nInjected"
+        self.assertTrue(imp.validate_manifest_entry(nl_up_url, self.sample_rom))
 
 
 if __name__ == "__main__":

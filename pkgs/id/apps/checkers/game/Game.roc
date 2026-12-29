@@ -85,6 +85,7 @@ import lib.RocText
 # Later slices of #14862: the three-machine demonstration.
 
 Model : {
+    local_only : Bool,
     phase : Str,
     board : Str,
     cursor : U64,
@@ -402,6 +403,7 @@ init : U64 -> Model
 init = |seed| {
     rng = if seed == 0 { 2685821657736338717 } else { seed }
     {
+        local_only: seed == 18446744073709551615,
         phase: "playing",
         board: start_board,
         cursor: 40,
@@ -504,6 +506,7 @@ restart = |model|
     if model.phase == "playing" and model.plies == 0 {
         ai_fill({
             ..init(model.rng),
+            local_only: model.local_only,
             red: model.red,
             black: model.black,
             roster: model.roster,
@@ -518,6 +521,7 @@ restart = |model|
         level = if model.level > 1 { model.level - 1 } else { 1 }
         ai_fill({
             ..init(xorshift(xorshift(model.rng))),
+            local_only: model.local_only,
             red: model.red,
             black: model.black,
             roster: model.roster,
@@ -558,6 +562,7 @@ restart = |model|
             }
         ai_fill({
             ..init(xorshift(xorshift(model.rng))),
+            local_only: model.local_only,
             red: model.red,
             black: model.black,
             roster: model.roster,
@@ -575,12 +580,12 @@ update = |model, pid, ev|
             match RocJson.get(event, "cap") {
                 Ok(cap_value) =>
                     match RocJson.as_string(cap_value) {
-                        Ok(name) => if pid == 0 and name == "players" { presence(model, event) } else { model }
+                        Ok(name) => if pid == 0 and !model.local_only and name == "players" { presence(model, event) } else { model }
                         Err(_) => input(model, pid, ev)
                     }
 
                 Err(_) =>
-                    if pid == 0 and string_field(event, "kind") == "SetBoard" {
+                    if pid == 0 and !model.local_only and string_field(event, "kind") == "SetBoard" {
                         apply_set_board(model, event)
                     } else {
                         input(model, pid, ev)
@@ -1652,18 +1657,23 @@ records = |model| encode_or_crash(
     ]),
 )
 
-## Turn-based: no tick and no requests. The game subscribes to
+## Turn-based with no tick or requests. Ordinary sessions subscribe to
 ## `players` so seats show names and a player who leaves opens their
 ## seat to the AI. Moves arrive as participant input events.
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+wants = |model|
+    if model.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+    }
 
 ## The whole model as one JSON object; `restore` reads it back with
 ## per-field defaults, so a checkpoint the game cannot parse restarts
 ## the opening position rather than trapping. Difficulty and capture
 ## counts round-trip; a snapshot written before they existed restores
 ## at easy with no captures credited. Campaign fields are appended
-## only when non-default, so a default-campaign snapshot is
+## only when non-default, so an ordinary default-campaign snapshot is
 ## byte-identical to the legacy form and legacy snapshots restore
 ## exactly as before. `restore` bounds forged fields to reachable
 ## values (campaign consistency, capture counts against the pieces
@@ -1701,7 +1711,13 @@ snapshot = |model| {
                 { key: "forfeits", value: RocJson.Number(model.forfeits.to_str()) },
             ]
         }
-    encode_or_crash(RocJson.Object(List.concat(base, campaign)))
+    fields = List.concat(base, campaign)
+    saved = if model.local_only {
+        List.append(fields, { key: "local_only", value: RocJson.Number("1") })
+    } else {
+        fields
+    }
+    encode_or_crash(RocJson.Object(saved))
 }
 
 ## A board the rules could produce: at most twelve pieces a side
@@ -1756,6 +1772,7 @@ restore = |text|
                 init(0)
             } else {
                 {
+                    local_only: num_field(event, "local_only", 0) == 1,
                     phase: phase,
                     board: board,
                     cursor: clamp(num_field(event, "cursor", fresh.cursor), 0, 63),
@@ -2319,3 +2336,36 @@ expect restore("{\"board\":\"${start_board}\",\"red_captures\":99}") == init(0)
 expect restore("{\"board\":\"${start_board}\",\"phase\":\"won\"}") == init(0)
 expect restore("{\"board\":\"${start_board}\",\"red_pid\":7,\"black_pid\":7}").black == open_seat
 expect Str.contains(records(init(0)), "\"level\":1") and Str.contains(records(init(0)), "\"par\":1200") and Str.contains(records(init(0)), "\"grade\":\"none\"")
+
+# The local preset ignores host traffic and survives both a new game and
+# a save round trip. Legacy saves and ordinary seeds still receive players.
+expect {
+    online = init(18446744073709551614)
+    offline = init(18446744073709551615)
+    join = joined_event(7, "ann")
+    wants(online) == "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+    and !(Str.contains(snapshot(online), "local_only"))
+    and wants(restore(snapshot(online))) == wants(online)
+    and List.len(update(online, 0, join).roster) == 1
+    and wants(offline) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(offline, 0, join) == offline
+    and restore(snapshot(offline)) == offline
+    and wants(restart(offline)) == wants(offline)
+}
+
+# Replay reaches the same forced capture as the ordinary coordinate game.
+expect {
+    offline = init(18446744073709551615)
+    first = update(offline, 1, "a3b4")
+    second = update(first, 2, "d6c5")
+    jumped = update(second, 1, "b4d6")
+    loaded = restore(snapshot(jumped))
+    update(offline, 0, "{\"kind\":\"SetBoard\",\"board\":\"${forced_board}\"}") == offline
+    and loaded.red.pid == 1 and loaded.black.pid == 2
+    and loaded.plies == 3 and loaded.turn == "black" and loaded.board == coord_cap.board
+    and loaded.red_captures == 1 and count_side(loaded.board, "black") == 11
+    and snapshot(loaded) == snapshot(jumped) and wants(loaded) == wants(offline)
+    and update(loaded, 0, left_event(2)) == loaded
+    and wants(update(loaded, 2, "reset")) == wants(offline)
+    and wants(restart({ ..loaded, phase: "won" })) == wants(offline)
+}

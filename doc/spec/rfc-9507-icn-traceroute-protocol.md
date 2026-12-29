@@ -36,12 +36,12 @@ ICN Traceroute enables a client to:
 
 ### 2.3 `PT_TR_REPLY` Return Codes
 
-| Code | Condition Indicated |
-| --- | --- |
-| `1` | Target name matched the administrative name of a forwarder (internal management application) |
-| `2` | Target name matched a prefix served by a local application (other than forwarder management) |
-| `3` | Target name matched the name of a Content Object in a forwarder's Content Store (CS) |
-| `4` | `HopLimit` reached `0` before reaching a terminal match |
+| Code | Condition Indicated                                                                          |
+| ---- | -------------------------------------------------------------------------------------------- |
+| `1`  | Target name matched the administrative name of a forwarder (internal management application) |
+| `2`  | Target name matched a prefix served by a local application (other than forwarder management) |
+| `3`  | Target name matched the name of a Content Object in a forwarder's Content Store (CS)         |
+| `4`  | `HopLimit` reached `0` before reaching a terminal match                                      |
 
 ## 3. NDN Packet Formats
 

@@ -24,15 +24,15 @@ gives one row per region with its sales summed:
 
 ## Commands
 
-| Command                                        | What it does                                                                                                                                       |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `row <cells>`                                  | Add a row. A line with a tab is TSV, one starting with `\|` is a Markdown row, anything else is CSV with `"` quoting. The first row is the header. |
-| `transpose`                                    | Swap rows and columns, header included.                                                                                                            |
-| `pivot <group> <value> [sum\|count\|min\|max]` | One row per distinct group value, in first-seen order. Columns go by header name (any case) or by number from 1.                                   |
-| `sort <column> [asc\|desc]`                    | Sort the data rows. A column of numbers sorts as numbers, anything else as text ignoring case. Empty cells go last and ties keep their order.      |
-| `as markdown\|csv\|tsv`                        | Choose how the table is shown.                                                                                                                     |
-| `undo`, `clear`                                | Undo the last change (again to redo it), or empty the table.                                                                                       |
-| `example`, `help`, `reset`                     | The worked example, the help line, and clearing the table (challenge score is kept; both pause mid-round; `undo` afterwards brings your table back).                                          |
+| Command                                        | What it does                                                                                                                                         |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `row <cells>`                                  | Add a row. A line with a tab is TSV, one starting with `\|` is a Markdown row, anything else is CSV with `"` quoting. The first row is the header.   |
+| `transpose`                                    | Swap rows and columns, header included.                                                                                                              |
+| `pivot <group> <value> [sum\|count\|min\|max]` | One row per distinct group value, in first-seen order. Columns go by header name (any case) or by number from 1.                                     |
+| `sort <column> [asc\|desc]`                    | Sort the data rows. A column of numbers sorts as numbers, anything else as text ignoring case. Empty cells go last and ties keep their order.        |
+| `as markdown\|csv\|tsv`                        | Choose how the table is shown.                                                                                                                       |
+| `undo`, `clear`                                | Undo the last change (again to redo it), or empty the table.                                                                                         |
+| `example`, `help`, `reset`                     | The worked example, the help line, and clearing the table (challenge score is kept; both pause mid-round; `undo` afterwards brings your table back). |
 
 Numbers are exact decimals such as `12`, `-3.5` or `0.25`, with up to 10
 digits before the point and 6 after; sums keep the most decimal places any
@@ -66,7 +66,7 @@ In `app.toml`, `markdown-table-pivot` declares `primary_genre = "productivity"`,
 "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
 `default_surface = "semantic"`, `line_mode = true`,
 `wasm_bundle = "web/markdown-table-pivot-web.wasm"`, `purity = "pure"`, and
-`permissions = []`. `wants` returns `"{}"`.
+`permissions = []`. `core/App.roc:65` returns `wants = |_model| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ## Build and test
 
@@ -121,6 +121,7 @@ live in that state (the hint button disappears once used), and the
 declared panel actions match it, so the default-controls deck, auto
 text box, or Quake terminal all drive the same parser. Challenge
 state persists in snapshots; legacy snapshots restore idle.
+
 ## Related CI Schedules & Registry
 
 Nightly validation for `pkgs/id` (including the authored ID app transcript oracles
@@ -138,4 +139,4 @@ This app targets the three canonical Roc platform bindings documented in [`roc-w
 - **World platform (`program/main.roc`)**: exports `App.program` for the `roc-world` host contract (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `default_surface = "semantic"`, `line_mode = true`).
 - **Web WASM adapter (`web/main.roc`)**: exports `App.program` for `roc-web-wasm` (`route = "/markdown-table-pivot"`, `mode = "adapter"`, `wasm_bundle = "web/markdown-table-pivot-web.wasm"`).
 - **Stdio host (`stdio/main.roc`)**: exports `App.stdio_program` for `roc-stdio` line-mode terminals (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same semantic surface).
-- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc` (`wants = |_model| "{}"`; no host capability requests).
+- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc:65` (`wants = |_model| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); no host capability requests).

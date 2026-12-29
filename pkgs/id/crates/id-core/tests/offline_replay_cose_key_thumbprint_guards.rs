@@ -4,6 +4,8 @@
 //! cross-key mismatch detection, and fail-closed rejection of malformed prefixes,
 //! unknown hash names, padded base64url encodings, and wrong digest lengths.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use id_core::cose_key_thumbprint::{
     CKT_URI_PREFIX, CoseKey, HashName, ThumbprintError, parse_ckt_uri,
 };

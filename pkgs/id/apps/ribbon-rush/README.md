@@ -6,26 +6,26 @@ Every view shows a `GOAL:` line (fruit target, stage, grade on completion), a `D
 
 ## Stages
 
-| Stage | Name | Fruits | Turns | Hazards |
-| --- | --- | --- | --- | --- |
-| 1 | Garden Grid | 6 | 60 | 4 rocks, rail beetle (`!`, mirrored on Hard) |
-| 2 | Rail Crossing | 6 | 68 | Bunker rocks, rail beetle (`!`), vertical sentinel (`S`) |
-| 3 | Neon Gauntlet | 7 | 76 | Fortress pillars, rail beetle (`!`), sentinel (`S`), Stalker pursuit AI (`K`) |
+| Stage | Name          | Fruits | Turns | Hazards                                                                       |
+| ----- | ------------- | ------ | ----- | ----------------------------------------------------------------------------- |
+| 1     | Garden Grid   | 6      | 60    | 4 rocks, rail beetle (`!`, mirrored on Hard)                                  |
+| 2     | Rail Crossing | 6      | 68    | Bunker rocks, rail beetle (`!`), vertical sentinel (`S`)                      |
+| 3     | Neon Gauntlet | 7      | 76    | Fortress pillars, rail beetle (`!`), sentinel (`S`), Stalker pursuit AI (`K`) |
 
 ## Controls and tactics
 
-| Key | Action |
-| --- | --- |
-| `w` `a` `s` `d` / Arrow keys / `up` `down` `left` `right` | Steer one tile (border bumps and reversals into your tail are refused with a notice and cost no time; coasting into a wall on the clock costs a life) |
-| `x` / `shed` | One-shot Shed: drops entire tail to allow a 180° reversal (refilled by Golden Bonus Star `$`; refused with a notice when spent or when the tail is already empty) |
-| `e` / `dash` | Dash Boost: spends 2 tail segments to surge 2 tiles forward and phase past mid-tile hazards (4-turn cooldown; cooldown/short-tail/wall/rock/own-ribbon-blocked dashes are refused with an `ERROR:` status) |
-| `t` / `hint` | Hint: suggests a safe step toward the fruit. Costs 25 points, max 3 per stage, never advances the clock |
-| `p` / `escape` / `pause` / `resume` | Toggle Pause (freezes clock subscription and ticks) |
-| `h` / `?` / `help` | Toggle boxed Help & Legend overlay (`escape`, `enter`, or `space` closes help first) |
-| `v` / `skill` | Cycle skill on Stage 1 before any move or hint: Easy (`600` ms), Normal (`420` ms), Hard (`300` ms); locked once the run starts and on Stages 2–3, so carried score cannot be re-priced. On the loss screen, `v` re-picks skill for the retry (loss easing) |
-| `n` / `next` / `enter` / `space` | Advance to the next stage after clearing Stage 1 or 2; on the final clear, `enter`/`space` starts a new run with skill escalated one tier (Hard stays Hard) |
-| `enter` / `space` (after a loss) | Retry the current stage shielded for 2 turns, keeping seed and the skill picked on the loss screen; score resets |
-| `r` / `reset` | Restart the current stage at any time, keeping seed and skill; score resets so retrying cannot farm carried points (after a loss, `r` is the shielded retry) |
+| Key                                                       | Action                                                                                                                                                                                                                                                      |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `w` `a` `s` `d` / Arrow keys / `up` `down` `left` `right` | Steer one tile (border bumps and reversals into your tail are refused with a notice and cost no time; coasting into a wall on the clock costs a life)                                                                                                       |
+| `x` / `shed`                                              | One-shot Shed: drops entire tail to allow a 180° reversal (refilled by Golden Bonus Star `$`; refused with a notice when spent or when the tail is already empty)                                                                                           |
+| `e` / `dash`                                              | Dash Boost: spends 2 tail segments to surge 2 tiles forward and phase past mid-tile hazards (4-turn cooldown; cooldown/short-tail/wall/rock/own-ribbon-blocked dashes are refused with an `ERROR:` status)                                                  |
+| `t` / `hint`                                              | Hint: suggests a safe step toward the fruit. Costs 25 points, max 3 per stage, never advances the clock                                                                                                                                                     |
+| `p` / `escape` / `pause` / `resume`                       | Toggle Pause (freezes clock subscription and ticks)                                                                                                                                                                                                         |
+| `h` / `?` / `help`                                        | Toggle boxed Help & Legend overlay (`escape`, `enter`, or `space` closes help first)                                                                                                                                                                        |
+| `v` / `skill`                                             | Cycle skill on Stage 1 before any move or hint: Easy (`600` ms), Normal (`420` ms), Hard (`300` ms); locked once the run starts and on Stages 2–3, so carried score cannot be re-priced. On the loss screen, `v` re-picks skill for the retry (loss easing) |
+| `n` / `next` / `enter` / `space`                          | Advance to the next stage after clearing Stage 1 or 2; on the final clear, `enter`/`space` starts a new run with skill escalated one tier (Hard stays Hard)                                                                                                 |
+| `enter` / `space` (after a loss)                          | Retry the current stage shielded for 2 turns, keeping seed and the skill picked on the loss screen; score resets                                                                                                                                            |
+| `r` / `reset`                                             | Restart the current stage at any time, keeping seed and skill; score resets so retrying cannot farm carried points (after a loss, `r` is the shielded retry)                                                                                                |
 
 Each ordinary move frees the oldest tail tip. Eating a fruit (`*`) grows your tail and builds your combo chain (`Combo xN`). After fruit 3 on each stage, a Golden Bonus Star (`$`) spawns briefly for `+150` points and refills your shed. All hazards telegraph their next cell with `+`. Near-miss grazes reward `+10` style points on Stages 2–3 or during a dash, capped at 10 scoring grazes per stage and never paid while invulnerable, so oscillating next to a hazard cannot farm score.
 
@@ -34,6 +34,7 @@ Scoring: `100` per fruit, combo/dash/graze/bonus-star points, and a clear bonus 
 ## Records, audio, and scenes
 
 `records` is JSON-encoded with `RocJson` and emits:
+
 - `seat`, `humans`, `difficulty`, `cpu`, `score`, `p1`, `turns`, `stage`, `lives`, `combo`, `grazes`, `hints`, `grade`, `paused`, `app_result`
 - `cues` and `audio_cues` event arrays (`start`, `move`, `fruit`, `combo`, `bonus`, `shed`, `dash`, `graze`, `hurt`, `win`, `loss`, `pause`, `resume`, `help`, `hint`, `reject`)
 - `mml` and `music` (`theme: "synthwave"`, multi-bar chiptune scaling tempo/intensity across stages and urgency, `boss: true` on Stage 3)

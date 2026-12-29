@@ -59,3 +59,7 @@ The bootstrap's boot hook re-runs the tailnet and fleet phases after a sandbox r
 2. Check the leg's own surface from the table above (for example `fleet gh cache-status` for the `gh` leg, `/health` for the secrets-broker).
 3. Do not restart-loop a broker that is up but not serving; see the secrets-refresh entry in [Troubleshooting](troubleshooting.md).
 4. If the channel itself (tailscaled / relay) is the first down leg and healing does not restore it, the seat cannot reach the laptop at all: queue and broker work will fail with transport errors (exit 3) while purely local work (the shortlist rung) still functions. That state is a channel outage, not a fleet bug — report it as such, with the doctor output attached.
+
+## Schedule registry
+
+Recurring health probes and watchdogs are cataloged in `doc/fleet-schedule-registry.md`: Surface 1 (`fleet-watchdog`, `felix-fleet-machine-watchdog`), Surface 2b (`pm-host-health.timer`, `pm-watchdog-heartbeat-check.timer`), Surface 4 (`dispatch-health-probe.yml`, `*/30 * * * *`), and Surface 7 (`pm-console-edge worker checks`, `*/5 * * * *`).

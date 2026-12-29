@@ -60,7 +60,8 @@ describe("tenant-worker-limits scale & fail-closed parsing (1608z)", () => {
     for (const raw of invalidInputs) {
       assert.throws(
         () => parseTenantWorkerLimits(raw),
-        (err: unknown) => err instanceof FailClosed && err.status === 503 && err.code === "tenant_worker_limits_invalid",
+        (err: unknown) =>
+          err instanceof FailClosed && err.status === 503 && err.code === "tenant_worker_limits_invalid",
       );
     }
   });

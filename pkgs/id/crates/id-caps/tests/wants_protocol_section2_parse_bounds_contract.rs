@@ -47,7 +47,12 @@ fn parse_loc_watch_interval_ms_enforces_floor_and_error_reasons() {
     }
 
     // Non-numeric suffixes return `bad_args` with the non-number advisory reason.
-    for spec in ["loc.watch:", "loc.watch:abc", "loc.watch:-5000", "loc.watch:5000ms"] {
+    for spec in [
+        "loc.watch:",
+        "loc.watch:abc",
+        "loc.watch:-5000",
+        "loc.watch:5000ms",
+    ] {
         assert_eq!(
             parse_loc_watch_interval_ms(spec),
             Err(CapError::bad_args_with(
@@ -57,7 +62,13 @@ fn parse_loc_watch_interval_ms_enforces_floor_and_error_reasons() {
     }
 
     // Foreign specs (or suffix without `:`) return `bad_args` with the foreign-spec reason.
-    for spec in ["", "players", "time.tick:5000", "loc.watch_extra", "loc.watch/5000"] {
+    for spec in [
+        "",
+        "players",
+        "time.tick:5000",
+        "loc.watch_extra",
+        "loc.watch/5000",
+    ] {
         assert_eq!(
             parse_loc_watch_interval_ms(spec),
             Err(CapError::bad_args_with("not a loc.watch spec"))

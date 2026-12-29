@@ -110,10 +110,7 @@ describe("usage-meter validation, diffs, budgets, dominance, and SQL reads", () 
       dominantUsagePlane({ kvCount: 1, kvBytes: 100, blobCount: 1, blobBytes: 100, bridgeBytes: 100 }),
       "blobs",
     );
-    assert.equal(
-      dominantUsagePlane({ kvCount: 1, kvBytes: 100, blobCount: 0, blobBytes: 0, bridgeBytes: 100 }),
-      "kv",
-    );
+    assert.equal(dominantUsagePlane({ kvCount: 1, kvBytes: 100, blobCount: 0, blobBytes: 0, bridgeBytes: 100 }), "kv");
     assert.equal(
       dominantUsagePlane({ kvCount: 0, kvBytes: 0, blobCount: 0, blobBytes: 0, bridgeBytes: 250 }),
       "bridge",

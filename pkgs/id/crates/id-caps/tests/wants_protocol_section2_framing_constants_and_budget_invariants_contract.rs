@@ -191,7 +191,12 @@ fn section2_1_parse_wants_enforces_tick_and_loc_watch_interval_bounds() {
     assert!(parse_wants(&json!({"v": 1, "subscribe": over_ticks}).to_string()).is_err());
 
     let ok_locs: Vec<String> = (0..MAX_LOC_WATCHES)
-        .map(|i| format!("loc.watch:{}", MIN_LOC_WATCH_INTERVAL_MS + (i as u64) * 1000))
+        .map(|i| {
+            format!(
+                "loc.watch:{}",
+                MIN_LOC_WATCH_INTERVAL_MS + (i as u64) * 1000
+            )
+        })
         .collect();
     let parsed = parse_wants(&json!({"v": 1, "subscribe": ok_locs}).to_string());
     assert!(parsed.is_ok());
@@ -248,8 +253,11 @@ fn section2_2_schedule_kv_and_blob_validators_enforce_exact_bounds() {
     assert!(validate_schedule_recurrence(None, None).is_ok());
     assert!(validate_schedule_recurrence(Some(1), Some(2)).is_ok());
     assert!(
-        validate_schedule_recurrence(Some(MAX_SCHEDULE_HORIZON_MS), Some(MAX_SCHEDULE_RECURRENCES))
-            .is_ok()
+        validate_schedule_recurrence(
+            Some(MAX_SCHEDULE_HORIZON_MS),
+            Some(MAX_SCHEDULE_RECURRENCES)
+        )
+        .is_ok()
     );
     assert!(validate_schedule_recurrence(Some(0), Some(2)).is_err());
     assert!(validate_schedule_recurrence(Some(MAX_SCHEDULE_HORIZON_MS + 1), Some(2)).is_err());

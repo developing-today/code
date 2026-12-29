@@ -74,7 +74,9 @@ describe("admission-gate scale & hardening (2207z)", () => {
     assert.deepEqual(await gate.admitCanonicalBatch([], ctx, { concurrency: 4 }), []);
 
     const oversized = new Uint8Array(32).fill(0xff);
-    const batch = await gate.admitCanonicalBatch([oversized, oversized, new Uint8Array([0xff])], ctx, { concurrency: 2 });
+    const batch = await gate.admitCanonicalBatch([oversized, oversized, new Uint8Array([0xff])], ctx, {
+      concurrency: 2,
+    });
     assert.equal(batch.length, 3);
     assert.equal(batch[0].ok, false);
     assert.equal(batch[0].ok ? "" : batch[0].error.rejectionClass, "policy");

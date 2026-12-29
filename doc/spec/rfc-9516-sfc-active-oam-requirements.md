@@ -12,16 +12,16 @@
 
 RFC 9516 defines Fault Management (FM) active OAM requirements, an NSH Active OAM Header, and the **SFC Echo Request/Reply** and **SFP Consistency Verification (CVReq/CVRep)** mechanisms for Service Function Chaining (RFC 7665) using Network Service Header (NSH, RFC 8300) encapsulation within a single administrative domain. Performance Monitoring OAM (RFC 8924) and non-NSH encapsulations (e.g., MPLS, RFC 8595) are out of scope.
 
-| Req | Requirement Summary | RFC 9516 Mechanism |
-| --- | --- | --- |
-| `REQ1` | Fate sharing with monitored SFC data in the forward direction | SFC Echo Request/Reply over NSH (Section 6) |
-| `REQ2` | Continuity monitoring of an SFP between any of its elements | SFP tracing / Echo Request/Reply (Section 6.5.4) |
-| `REQ3` | Remote Defect Indication (RDI) from egress to ingress | SFC Echo Request/Reply (Section 6) |
-| `REQ4` | Connectivity verification of the SFP | SFP tracing (Section 6.5.4) |
-| `REQ5` | Fault localization of loss of continuity within an SFP | SFP consistency verification (Section 6.6) |
-| `REQ6` | SFP tracing to discover the Rendered Service Path (RSP) | Traceroute mode (Section 6.5.4) and CVReq/CVRep (Section 6.6) |
-| `REQ7` | Discover and exercise all available RSPs across SF instances | Traceroute with ECMP/LAG flow elements (Section 6.5.4) |
-| `REQ8` | Remotely triggered on-demand FM with responses to initiator | Extensible via Echo Request proxy (out of scope; cf. RFC 7555) |
+| Req    | Requirement Summary                                           | RFC 9516 Mechanism                                             |
+| ------ | ------------------------------------------------------------- | -------------------------------------------------------------- |
+| `REQ1` | Fate sharing with monitored SFC data in the forward direction | SFC Echo Request/Reply over NSH (Section 6)                    |
+| `REQ2` | Continuity monitoring of an SFP between any of its elements   | SFP tracing / Echo Request/Reply (Section 6.5.4)               |
+| `REQ3` | Remote Defect Indication (RDI) from egress to ingress         | SFC Echo Request/Reply (Section 6)                             |
+| `REQ4` | Connectivity verification of the SFP                          | SFP tracing (Section 6.5.4)                                    |
+| `REQ5` | Fault localization of loss of continuity within an SFP        | SFP consistency verification (Section 6.6)                     |
+| `REQ6` | SFP tracing to discover the Rendered Service Path (RSP)       | Traceroute mode (Section 6.5.4) and CVReq/CVRep (Section 6.6)  |
+| `REQ7` | Discover and exercise all available RSPs across SF instances  | Traceroute with ECMP/LAG flow elements (Section 6.5.4)         |
+| `REQ8` | Remotely triggered on-demand FM with responses to initiator   | Extensible via Echo Request proxy (out of scope; cf. RFC 7555) |
 
 ## 2. NSH Identification and SFC Active OAM Header
 
@@ -67,13 +67,13 @@ RFC 9516 defines Fault Management (FM) active OAM requirements, an NSH Active OA
 
 ### 3.1 Echo Types, Reply Modes, Return Codes, and TLVs
 
-| Registry | Assigned Values |
-| --- | --- |
-| `SFC Echo Types` | `1` Echo Request, `2` Echo Reply, `3` SFP Consistency Verification Request (`CVReq`), `4` SFP Consistency Verification Reply (`CVRep`) |
-| `SFC Echo Reply Modes` | `1` Do Not Reply, `2` Reply via IPv4/IPv6 UDP Packet, `4` Reply via Specified Path, `5` Reply via IPv4/IPv6 UDP with integrity protection (RFC 9145), `7` Reply via Specified Path with integrity protection |
-| `SFC Echo Return Codes` | `0` No Error, `1` Malformed Echo Request, `2` Ununderstood TLV(s), `3` Authentication failed, `4` SFC TTL Exceeded, `5` End of the SFP, `6` Reply SFP TLV missing, `7` Reply SFP not found, `8` Unverifiable Reply SFP |
+| Registry                   | Assigned Values                                                                                                                                                                                                                                                                                                                    |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SFC Echo Types`           | `1` Echo Request, `2` Echo Reply, `3` SFP Consistency Verification Request (`CVReq`), `4` SFP Consistency Verification Reply (`CVRep`)                                                                                                                                                                                             |
+| `SFC Echo Reply Modes`     | `1` Do Not Reply, `2` Reply via IPv4/IPv6 UDP Packet, `4` Reply via Specified Path, `5` Reply via IPv4/IPv6 UDP with integrity protection (RFC 9145), `7` Reply via Specified Path with integrity protection                                                                                                                       |
+| `SFC Echo Return Codes`    | `0` No Error, `1` Malformed Echo Request, `2` Ununderstood TLV(s), `3` Authentication failed, `4` SFC TTL Exceeded, `5` End of the SFP, `6` Reply SFP TLV missing, `7` Reply SFP not found, `8` Unverifiable Reply SFP                                                                                                             |
 | `SFC Active OAM TLV Types` | `1` Source ID TLV (`Length` 8 for IPv4 or 20 for IPv6: UDP Port + IP), `2` Errored TLVs, `3` Reply Service Function Path (`Length = 4`: 3-byte Reply SPI + 1-byte SI), `4` SFF Information Record (SPI + SF Info Sub-TLVs), `5` SF Information Sub-TLV (`SI`, 2-byte `SF Type` per RFC 9015, 1-byte `SF ID Type`, `SF Identifier`) |
-| `SF Identifier Types` | `1` IPv4, `2` IPv6, `3` MAC |
+| `SF Identifier Types`      | `1` IPv4, `2` IPv6, `3` MAC                                                                                                                                                                                                                                                                                                        |
 
 ## 4. Operational Procedures
 

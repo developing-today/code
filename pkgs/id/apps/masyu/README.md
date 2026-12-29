@@ -22,17 +22,33 @@ GOAL and DANGER lines, a live arcade score (100 a pearl met, 25 off a dead end, 
 
 ## Commands
 
-| Command                                    | Effect                                       |
-| ------------------------------------------ | -------------------------------------------- |
-| `as p1\|spectator`                         | Choose the viewer                            |
-| `link <row> <col> <up\|down\|left\|right>` | Draw or erase the line to a neighbour        |
-| `reset`                                    | Erase lines, keep setup; retry after solve/loss |
-| `check`                                    | Count pearls met, dead ends and branches     |
+| Command                                    | Effect                                                |
+| ------------------------------------------ | ----------------------------------------------------- |
+| `as p1\|spectator`                         | Choose the viewer                                     |
+| `link <row> <col> <up\|down\|left\|right>` | Draw or erase the line to a neighbour                 |
+| `reset`                                    | Erase lines, keep setup; retry after solve/loss       |
+| `check`                                    | Count pearls met, dead ends and branches              |
 | `hint`                                     | Erase one wrong line or draw one right line (limited) |
-| `undo`                                     | Take back the last link, reset or hint       |
-| `next`                                     | Deal the next puzzle once solved or lost     |
-| `new <seed>`                               | Start a new match                            |
-| `help`, `quit`                             | Show the commands, or end the session        |
+| `undo`                                     | Take back the last link, reset or hint                |
+| `next`                                     | Deal the next puzzle once solved or lost              |
+| `new <seed>`                               | Start a new match                                     |
+| `help`, `quit`                             | Show the commands, or end the session                 |
+
+## Manifest, Platforms & Build
+
+- **Manifest:** `pkgs/id/apps/masyu/app.toml` (`id = "masyu"`, `name = "Masyu"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/masyu"`).
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/masyu-web.wasm"`).
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:185` declares `wants = |_model| "{}"`; see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (23 inline `expect` checks).
+
+From the repository root using the pinned `pkgs/id` Nix development shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/masyu/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/masyu/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/masyu/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/masyu/stdio/build.sh
+```
 
 ## Host ABI & Platform Contracts
 
@@ -50,3 +66,7 @@ GOAL and DANGER lines, a live arcade score (100 a pearl met, 25 off a dead end, 
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`core/App.roc:185`)**: `wants = |_model| "{}"` declares
+  zero subscriptions or host capability requests under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  matching `purity = "pure"` and `permissions = []` in `app.toml`.

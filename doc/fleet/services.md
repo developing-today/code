@@ -6,7 +6,12 @@ change only when the code does. Point-in-time findings, with their dates, are in
 [`2026-10-19-reliability-review.md`](2026-10-19-reliability-review.md); the MCP
 servers behind mcpx are in [`mcp.md`](mcp.md). The fleet's remote databases are
 Turso; their creation rule, inventory and conversion debt are in
-[`turso-databases.md`](turso-databases.md).
+[`turso-databases.md`](turso-databases.md). Timed Mac launchd jobs (Surface 5,
+`#11805`: `git-maintenance`, `opencode-prune-report`, `opencode-tmp-guard`) and
+Linux systemd timers (Surface 2) are inventoried in
+[`../fleet-schedule-registry.md`](../fleet-schedule-registry.md) (always-on
+daemons such as `openchamber` and `mcpx` are intentionally excluded from that
+schedule registry).
 
 Written 2026-10-19. Upstream file:line references are to the revisions pinned in
 `flake.lock` then: developing-today/openchamber `94b7e56f9`, developing-today/opencode

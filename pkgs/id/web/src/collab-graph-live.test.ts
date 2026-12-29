@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { graphCursor } from "./collab-graph-frame";
 import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error The shared browser graph pack is implemented in plain JS.
 import { descriptor, digest } from "../../../id-explorer/graph/pack.mjs";
@@ -9,7 +11,9 @@ import vectors from "./test-fixtures/collab-graph-v1.json";
 import corpus from "./test-fixtures/prosemirror-step-corpus.json";
 
 const destroy: (() => void)[] = [];
-afterEach(() => { for (const close of destroy.splice(0)) close(); });
+afterEach(() => {
+  for (const close of destroy.splice(0)) close();
+});
 const hex = (digit: string) => digit.repeat(64);
 const id = (digit: string) => "content/raw-blake3-256." + hex(digit);
 const opening = { session: "live", host: hex("1"), initialHead: hex("2"), initialVersion: 0 };
@@ -18,17 +22,37 @@ async function fixture(cursors = false) {
   const root = document.createElement("div");
   const editor = initEditor(root, corpus.cases[0].base, 0, "rich", cursors ? vi.fn() : undefined, undefined, "graph");
   const bytes = savedPM(editor.view.state.doc.toJSON());
-  const d: Descriptor = { schema: "id.collab.descriptor/v1", origin: opening.initialHead,
-    owner: { kind: "namespace", id: id("3") }, mode: "rich",
-    editor: { schema: "richSchema", build: id("4") }, classification: "private" };
+  const d: Descriptor = {
+    schema: "id.collab.descriptor/v1",
+    origin: opening.initialHead,
+    owner: { kind: "namespace", id: id("3") },
+    mode: "rich",
+    editor: { schema: "richSchema", build: id("4") },
+    classification: "private",
+  };
   const payload = new TextEncoder().encode(JSON.stringify(d));
-  const doc = descriptor({ kind: "file", format: "record", label: d.schema, size: payload.length,
-    hash: digest(payload), sources: [] });
+  const doc = descriptor({
+    kind: "file",
+    format: "record",
+    label: d.schema,
+    size: payload.length,
+    hash: digest(payload),
+    sources: [],
+  });
   const saved: SavedDocument = {
-    descriptor: d, newVersion: digest(bytes).slice(-64),
-    snapshot: { schema: "id.collab.snapshot/v1", doc, head: opening.initialHead,
-      classification: d.classification, parents: [], through: null, snapshot: digest(bytes),
-      bytes: bytes.length, manifest: null },
+    descriptor: d,
+    newVersion: digest(bytes).slice(-64),
+    snapshot: {
+      schema: "id.collab.snapshot/v1",
+      doc,
+      head: opening.initialHead,
+      classification: d.classification,
+      parents: [],
+      through: null,
+      snapshot: digest(bytes),
+      bytes: bytes.length,
+      manifest: null,
+    },
   };
   const vector = vectors.cases[0];
   const frame = new Uint8Array(Buffer.from(vector.frameHex, "hex"));
@@ -36,21 +60,47 @@ async function fixture(cursors = false) {
   const update: GraphUpdate = {
     signed: { frame, header },
     batch: {
-      schema: "id.collab.steps/v1", doc, classification: d.classification,
-      session: opening.session, host: opening.host, author: hex("5"), authorSequence: 0,
-      sequence: 0, previousBatch: null, backlink: null, operation: digest(header).slice(-64),
-      authority: id("6"), baseVersion: 0, steps: 2, stepBytes: vector.stepBytes,
-      frameBytes: frame.length, bodyHash: digest(frame).slice(-64), encoding: "msgpack",
+      schema: "id.collab.steps/v1",
+      doc,
+      classification: d.classification,
+      session: opening.session,
+      host: opening.host,
+      author: hex("5"),
+      authorSequence: 0,
+      sequence: 0,
+      previousBatch: null,
+      backlink: null,
+      operation: digest(header).slice(-64),
+      authority: id("6"),
+      baseVersion: 0,
+      steps: 2,
+      stepBytes: vector.stepBytes,
+      frameBytes: frame.length,
+      bodyHash: digest(frame).slice(-64),
+      encoding: "msgpack",
     },
   };
   const verify = vi.fn(async (_proof: GraphUpdate) => true);
   const sign = vi.fn(async () => Uint8Array.of(1, 2, 4));
   const host: LiveHost = {
-    enabled: true, author: hex("8"), build: d.editor.build, digest, descriptor,
-    async verifySnapshot(s, pm) { return s.snapshot.doc === doc && digest(pm) === saved.snapshot.snapshot; },
-    async create() { throw Error("unexpected create"); },
-    async checkpoint() { throw Error("unexpected checkpoint"); },
-    verifyJoin: async () => true, current: () => true, verifySigned: verify, sign,
+    enabled: true,
+    author: hex("8"),
+    build: d.editor.build,
+    digest,
+    descriptor,
+    async verifySnapshot(s, pm) {
+      return s.snapshot.doc === doc && digest(pm) === saved.snapshot.snapshot;
+    },
+    async create() {
+      throw Error("unexpected create");
+    },
+    async checkpoint() {
+      throw Error("unexpected checkpoint");
+    },
+    verifyJoin: async () => true,
+    current: () => true,
+    verifySigned: verify,
+    sign,
   };
   const sent: GraphUpdate["signed"][] = [];
   function link() {
@@ -66,21 +116,75 @@ async function fixture(cursors = false) {
         ready = false;
         return { start: 0, end: 1, batches: [update] };
       },
-      next: () => new Promise(resolve => {
-        closed.signal.addEventListener("abort", () => resolve(null), { once: true });
-      }),
-      async send(packet) { sent.push(structuredClone(packet)); },
+      next: () =>
+        new Promise((resolve) => {
+          closed.signal.addEventListener("abort", () => resolve(null), { once: true });
+        }),
+      async send(packet) {
+        sent.push(structuredClone(packet));
+      },
     };
     return result;
   }
   const first = link();
   const transport = { join: vi.fn(async () => first) };
   const live = await openGraphLive(editor, saved, opening, host, transport, root);
-  destroy.push(() => { live.close(); editor.view.destroy(); });
+  destroy.push(() => {
+    live.close();
+    editor.view.destroy();
+  });
   return { editor, live, update, host, verify, sign, sent, link, first, transport };
 }
 
 describe("private #32507 replica handoff", () => {
+  // Fleet passes the actual output of gossip_only_cursor_remove_and_revocation.
+  // The in-memory link has no sockets. Measure the editor decoration itself.
+  const frames = process.env.ID_GRAPH_GOSSIP_FRAMES;
+  it.runIf(frames)("fades, hides and removes native gossip cursors without a WebSocket", async () => {
+    const wire = JSON.parse(readFileSync(frames!, "utf8")) as number[][];
+    const [position, removal] = wire.map((bytes) => graphCursor(Uint8Array.from(bytes)));
+    if (position?.tag !== 4 || removal?.tag !== 6) throw Error("missing native gossip frames");
+    expect(position.id).toBe(removal.id);
+    expect(position.name).toBeUndefined();
+    expect(position.idle).toBeUndefined();
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    try {
+      const { live, first, editor, sent, sign } = await fixture(true);
+      const listen = vi.fn();
+      first.presence = { listen, send: vi.fn() };
+      await live.connect();
+      const receive = listen.mock.calls[0][0];
+      const widget = () => editor.view.dom.querySelector<HTMLElement>(".collab-cursor");
+      const opacity = () => Number(widget()?.style.getPropertyValue("--base-opacity"));
+      const before = live.read();
+      receive(position);
+      expect(opacity()).toBe(1);
+      vi.advanceTimersByTime(30_000);
+      expect(opacity()).toBe(1);
+      vi.advanceTimersByTime(15_000);
+      expect(opacity()).toBeCloseTo(0.65);
+      vi.advanceTimersByTime(15_000);
+      expect(opacity()).toBeCloseTo(0.3);
+      vi.advanceTimersByTime(239_999);
+      expect(widget()).not.toBeNull();
+      vi.advanceTimersByTime(1);
+      expect(widget()).toBeNull();
+      receive(position);
+      expect(opacity()).toBe(1);
+      receive(removal);
+      vi.advanceTimersByTime(4_999);
+      expect(opacity()).toBeCloseTo(0.3);
+      vi.advanceTimersByTime(2);
+      expect(widget()).toBeNull();
+      expect(cursorPluginKey.getState(editor.view.state)!.cursors.has(position.id)).toBe(false);
+      expect(live.read()).toEqual(before);
+      expect(sent).toEqual([]);
+      expect(sign).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a cursor that beats its edit inside the last text block", async () => {
     const { live, first, editor, sent, sign } = await fixture(true);
     const listen = vi.fn();
@@ -104,7 +208,8 @@ describe("private #32507 replica handoff", () => {
 
   it("keeps presence out of the document, clears on disconnect and ignores an expired lease", async () => {
     const { live, editor, first, host, sign, sent } = await fixture(true);
-    const send = vi.fn(), listen = vi.fn();
+    const send = vi.fn(),
+      listen = vi.fn();
     first.presence = { listen, send };
     live.sendCursor(1, 1);
     expect(send).not.toHaveBeenCalled();
@@ -182,10 +287,18 @@ describe("private #32507 replica handoff", () => {
     const { live, first, link, transport } = await fixture();
     let entered!: () => void;
     let finish!: (channel: GraphLink) => void;
-    const started = new Promise<void>(resolve => { entered = resolve; });
-    const delayed = new Promise<GraphLink>(resolve => { finish = resolve; });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const delayed = new Promise<GraphLink>((resolve) => {
+      finish = resolve;
+    });
     const second = link();
-    transport.join.mockImplementationOnce(() => { entered(); return delayed; })
+    transport.join
+      .mockImplementationOnce(() => {
+        entered();
+        return delayed;
+      })
       .mockResolvedValueOnce(second);
     const lost = expect(live.connect()).rejects.toThrow(/disconnected/);
     await started;
@@ -203,8 +316,13 @@ describe("private #32507 replica handoff", () => {
   it("recovers the serialized editor after host loss during an unanswered page", async () => {
     const { live, first, link, transport } = await fixture();
     let entered!: () => void;
-    const started = new Promise<void>(resolve => { entered = resolve; });
-    first.page = () => new Promise<null>(() => { entered(); });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    first.page = () =>
+      new Promise<null>(() => {
+        entered();
+      });
     transport.join.mockResolvedValueOnce(first).mockResolvedValueOnce(link());
     const lost = expect(live.connect()).rejects.toThrow(/disconnected/);
     await started;

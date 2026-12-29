@@ -32,7 +32,12 @@ fn make_signed(logical: u8, bytes: &[u8], key_seed: u8) -> OpenedBlobObject {
         residency_scope: BlobResidencyScope::Unscoped,
         metadata: None,
     }
-    .sign(LogicalGraphId::new([1_u8; 32]), "test", "alice", &signing_key)
+    .sign(
+        LogicalGraphId::new([1_u8; 32]),
+        "test",
+        "alice",
+        &signing_key,
+    )
     .unwrap()
 }
 
