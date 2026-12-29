@@ -59,14 +59,14 @@ Without a consistency framework, sending a write to D1's primary and immediately
 
 ## 3. Comparative Routing Matrix: Workers VPC + Hyperdrive vs. D1 Sessions
 
-| Dimension | Workers VPC + Hyperdrive (Private Postgres) | D1 Global Read Replication + Sessions API |
-| --- | --- | --- |
-| **Primary Data Store** | Self-hosted or managed PostgreSQL / MySQL in GCP VPC or homelab | Cloudflare-managed serverless SQLite (D1) |
-| **Consistency Model** | Full PostgreSQL ACID (`READ COMMITTED` / `SERIALIZABLE`); optional Hyperdrive read cache | Sequential consistency per session via `x-d1-bookmark`; writes serialize on single primary |
-| **Global Read Latency** | Pooled TLS handshake at edge + cached reads; uncached reads pay WAN RTT to origin DB | Sub-10 ms edge reads served from automatic regional read replicas (no extra replica cost) |
-| **Scale & Storage Limits** | Unbounded (governed by origin Postgres cluster) | Bounded SQLite per-database limits (ideal for metadata, catalogs, per-tenant shards) |
-| **Private Network Access** | Native via `cloudflared` Tunnel / Mesh / WAN + private CA & mTLS | Not applicable (Cloudflare-hosted edge storage) |
-| **Maturity / Cost (Dec 2026)** | Workers VPC is in Beta (free on all Workers plans during beta) | D1 GA; Read Replication + Sessions API production-ready |
+| Dimension                      | Workers VPC + Hyperdrive (Private Postgres)                                              | D1 Global Read Replication + Sessions API                                                  |
+| ------------------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| **Primary Data Store**         | Self-hosted or managed PostgreSQL / MySQL in GCP VPC or homelab                          | Cloudflare-managed serverless SQLite (D1)                                                  |
+| **Consistency Model**          | Full PostgreSQL ACID (`READ COMMITTED` / `SERIALIZABLE`); optional Hyperdrive read cache | Sequential consistency per session via `x-d1-bookmark`; writes serialize on single primary |
+| **Global Read Latency**        | Pooled TLS handshake at edge + cached reads; uncached reads pay WAN RTT to origin DB     | Sub-10 ms edge reads served from automatic regional read replicas (no extra replica cost)  |
+| **Scale & Storage Limits**     | Unbounded (governed by origin Postgres cluster)                                          | Bounded SQLite per-database limits (ideal for metadata, catalogs, per-tenant shards)       |
+| **Private Network Access**     | Native via `cloudflared` Tunnel / Mesh / WAN + private CA & mTLS                         | Not applicable (Cloudflare-hosted edge storage)                                            |
+| **Maturity / Cost (Dec 2026)** | Workers VPC is in Beta (free on all Workers plans during beta)                           | D1 GA; Read Replication + Sessions API production-ready                                    |
 
 ## 4. Routing Policy for `launchpad` & `fleet`
 

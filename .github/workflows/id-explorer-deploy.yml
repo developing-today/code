@@ -230,7 +230,9 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
+      # Bound a stalled checkout separately from long Roc compiles.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - name: Compile browser modules
         working-directory: pkgs/id-explorer
@@ -506,6 +508,33 @@ jobs:
             --var "GOOGLE_CLIENT_ID:${GOOGLE_CLIENT_ID:-disabled}" \
             --var "GOOGLE_ANDROID_CLIENT_ID:${GOOGLE_ANDROID_CLIENT_ID:-disabled}"
 
+      - name: Verify deployed Launchpad revision and app catalog
+        if: steps.launchpad.outcome == 'success'
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          # The public revision and catalog can propagate at different times.
+          # #27812. Retry only the read-only census. At most 127s of sleeps.
+          start=$SECONDS
+          for delay in 0 2 5 10 20 30 30 30; do
+            if (( delay )); then sleep "$delay"; fi
+            echo "Checking public revision and app IDs after $((SECONDS - start))s" >&2
+            if node release-census.mjs \
+              --candidate-sha "$GITHUB_SHA" \
+              --roster src/packaged.json \
+              --bundled-catalog built/try/player/catalog.json \
+              --version-url https://id-launchpad.developing-today.workers.dev/version \
+              --catalog-url https://id-launchpad.developing-today.workers.dev/try/player/catalog.json \
+              --fail-on-drift; then
+              exit 0
+            else
+              status=$?
+            fi
+            # Only read failures (1) and drift (3) can be transient.
+            if (( status != 1 && status != 3 )); then exit "$status"; fi
+          done
+          exit "$status"
+
       - name: Record Launchpad deploy commit provenance
         if: steps.launchpad.outcome == 'success'
         working-directory: pkgs/id-explorer
@@ -549,33 +578,6 @@ jobs:
               echo "- DT Repo: \`${DT_REPO_URL}\`"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
-
-      - name: Verify deployed Launchpad revision and app catalog
-        if: steps.launchpad.outcome == 'success'
-        working-directory: pkgs/id-explorer
-        run: |
-          set -euo pipefail
-          # The public revision and catalog can propagate at different times.
-          # #27812. Retry only the read-only census. At most 127s of sleeps.
-          start=$SECONDS
-          for delay in 0 2 5 10 20 30 30 30; do
-            if (( delay )); then sleep "$delay"; fi
-            echo "Checking public revision and app IDs after $((SECONDS - start))s" >&2
-            if node release-census.mjs \
-              --candidate-sha "$GITHUB_SHA" \
-              --roster src/packaged.json \
-              --bundled-catalog built/try/player/catalog.json \
-              --version-url https://id-launchpad.developing-today.workers.dev/version \
-              --catalog-url https://id-launchpad.developing-today.workers.dev/try/player/catalog.json \
-              --fail-on-drift; then
-              exit 0
-            else
-              status=$?
-            fi
-            # Only read failures (1) and drift (3) can be transient.
-            if (( status != 1 && status != 3 )); then exit "$status"; fi
-          done
-          exit "$status"
 
   deploy:
     name: "deploy: release the id-explorer Worker"

@@ -2433,6 +2433,18 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
       return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
     }
     const rawRows = Array.isArray(atlasGroup.results) ? atlasGroup.results : [];
+    // Internal namespace ranking needs exact discovery hints. The PM door
+    // maps session_id to title. Its display truncation and fallback text
+    // cannot identify a session. No client field selects this projection.
+    if (native && options.sessionHints === true) {
+      if (body.query !== query || groups.filter(g => g?.source === "atlas-live").length !== 1 ||
+          rawRows.length > perSource) {
+        return Response.json({ unavailable: true }, { status: 502, headers: privateHeaders });
+      }
+      const sessions = rawRows.flatMap(row =>
+        typeof row?.title === "string" && /^[a-zA-Z0-9._:/-]{1,200}$/.test(row.title) ? [row.title] : []);
+      return Response.json({ sessions: [...new Set(sessions)] }, { headers: privateHeaders });
+    }
     const results = [];
     for (const row of rawRows) {
       if (!isPlainObject(row)) continue;

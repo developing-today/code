@@ -8,14 +8,7 @@
   "fixture": "beacon.ulx",
   "fixtureSha256": "0595a66550a750282f416ccc4838e3a5abd316c3a546ae4609bde2a2cb69fdc8",
   "golden": {
-    "commands": [
-      "probe",
-      "go",
-      "take",
-      "look",
-      "go",
-      "quit"
-    ],
+    "commands": ["probe", "go", "take", "look", "go", "quit"],
     "textOutput": "Glulx Beacon Observatory\nSignal ready.\n> probe\nRestricted Glk selectors denied.\n> go\nToo dark to descend without the lantern.\n> take\nTaken: lantern.\n> look\nA brass dome overlooking the tide.\nYou carry the lit lantern.\n> go\nYou sweep the beacon across the bay.\n> quit\nGoodbye.\n",
     "textOutputSha256": "3f65e0515f590160aadabdeebb26b07594f1e240b1e60963c0e804032648076f",
     "frameWidth": 320,
@@ -72,16 +65,7 @@
         "halted": true,
         "paused": false
       },
-      "registersKeys": [
-        "FP",
-        "SP",
-        "VA",
-        "activeWin",
-        "callDepth",
-        "iosysMode",
-        "localsPos",
-        "ramStart"
-      ],
+      "registersKeys": ["FP", "SP", "VA", "activeWin", "callDepth", "iosysMode", "localsPos", "ramStart"],
       "registers": {
         "SP": 24,
         "FP": 0,
@@ -94,10 +78,7 @@
       },
       "memorySize": 1280,
       "vramSize": null,
-      "memoryRegions": [
-        "rom",
-        "ram"
-      ]
+      "memoryRegions": ["rom", "ram"]
     },
     "glkDenials": {
       "total": 2,

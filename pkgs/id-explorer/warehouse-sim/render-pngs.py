@@ -55,7 +55,7 @@ QUADRANTS = [
         "name": "1st-Party Roc (Repo)",
         "short": "1P Roc",
         "shape": "circle",
-        "fill": (251, 191, 36),       # Gold
+        "fill": (251, 191, 36),  # Gold
         "stroke": (24, 24, 27),
         "ring": None,
     },
@@ -64,16 +64,16 @@ QUADRANTS = [
         "name": "3rd-Party Roc (Web)",
         "short": "3P Roc",
         "shape": "ring-circle",
-        "fill": (251, 113, 133),      # Coral
+        "fill": (251, 113, 133),  # Coral
         "stroke": (24, 24, 27),
-        "ring": (255, 228, 230),      # Bright rose ring
+        "ring": (255, 228, 230),  # Bright rose ring
     },
     {
         "key": "repoCartridge",
         "name": "1st-Party Cartridge (Repo)",
         "short": "1P Cart",
         "shape": "square",
-        "fill": (34, 211, 238),       # Cyan
+        "fill": (34, 211, 238),  # Cyan
         "stroke": (8, 51, 68),
         "ring": None,
     },
@@ -82,9 +82,9 @@ QUADRANTS = [
         "name": "3rd-Party Cartridge (Web/Vendored)",
         "short": "3P Cart",
         "shape": "framed-diamond",
-        "fill": (168, 85, 247),       # Violet
+        "fill": (168, 85, 247),  # Violet
         "stroke": (46, 16, 101),
-        "ring": (243, 232, 255),      # Bright lavender frame
+        "ring": (243, 232, 255),  # Bright lavender frame
     },
 ]
 
@@ -98,8 +98,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         description="Render 2x-supersampled Warehouse Simulation PNGs.",
         allow_abbrev=False,
     )
-    parser.add_argument("--input", required=True, help="Path to snapshot JSON from render-sim.mjs")
-    parser.add_argument("--out-dir", required=True, help="Output directory for rendered PNGs")
+    parser.add_argument(
+        "--input", required=True, help="Path to snapshot JSON from render-sim.mjs"
+    )
+    parser.add_argument(
+        "--out-dir", required=True, help="Output directory for rendered PNGs"
+    )
     args = parser.parse_args(argv)
     if not args.input.strip() or not args.out_dir.strip():
         parser.error("--input and --out-dir must be non-empty paths")
@@ -109,6 +113,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 # ---------------------------------------------------------------------------
 # Vector Drawing Primitives (2x Supersampled Coordinate Space)
 # ---------------------------------------------------------------------------
+
 
 def draw_dashed_polyline(
     draw: ImageDraw.ImageDraw,
@@ -198,7 +203,12 @@ def draw_quadrant_marker(
             fpts = [(cx, cy - fr), (cx + fr, cy), (cx, cy + fr), (cx - fr, cy)]
             draw.polygon(fpts, outline=ring)
             if fr >= 5.0:
-                fpts2 = [(cx, cy - fr - 1), (cx + fr + 1, cy), (cx, cy + fr + 1), (cx - fr - 1, cy)]
+                fpts2 = [
+                    (cx, cy - fr - 1),
+                    (cx + fr + 1, cy),
+                    (cx, cy + fr + 1),
+                    (cx - fr - 1, cy),
+                ]
                 draw.polygon(fpts2, outline=ring)
 
     if is_host and radius >= 3.0:
@@ -301,11 +311,19 @@ def render_map_into_rect(
         for gx in range(min_gx - (min_gx % step), max_gx + 1, step):
             sx, _ = to_px(gx * warehouse_w - warehouse_w / 2.0, 0)
             if x0 <= sx <= x1:
-                draw.line([(sx, y0 + ss), (sx, y1 - ss)], fill=GRID_LINE, width=max(1, ss // 2))
+                draw.line(
+                    [(sx, y0 + ss), (sx, y1 - ss)],
+                    fill=GRID_LINE,
+                    width=max(1, ss // 2),
+                )
         for gy in range(min_gy - (min_gy % step), max_gy + 1, step):
             _, sy = to_px(0, -(gy * warehouse_h - warehouse_h / 2.0))
             if y0 <= sy <= y1:
-                draw.line([(x0 + ss, sy), (x1 - ss, sy)], fill=GRID_LINE, width=max(1, ss // 2))
+                draw.line(
+                    [(x0 + ss, sy), (x1 - ss, sy)],
+                    fill=GRID_LINE,
+                    width=max(1, ss // 2),
+                )
 
     if show_voids and cell_px_w >= 12 * ss:
         for gx in range(min_gx, max_gx + 1):
@@ -314,12 +332,23 @@ def render_map_into_rect(
             for gy in range(min_gy, max_gy + 1):
                 if gy % 4 != 3:
                     continue
-                lx, by = to_px(gx * warehouse_w - warehouse_w / 2.0, -(gy * warehouse_h - warehouse_h / 2.0))
-                rx, ty = to_px(gx * warehouse_w + warehouse_w / 2.0, -(gy * warehouse_h + warehouse_h / 2.0))
+                lx, by = to_px(
+                    gx * warehouse_w - warehouse_w / 2.0,
+                    -(gy * warehouse_h - warehouse_h / 2.0),
+                )
+                rx, ty = to_px(
+                    gx * warehouse_w + warehouse_w / 2.0,
+                    -(gy * warehouse_h + warehouse_h / 2.0),
+                )
                 clx, crx = max(x0 + ss, lx), min(x1 - ss, rx)
                 cty, cby = max(y0 + ss, ty), min(y1 - ss, by)
                 if crx > clx + 2 and cby > cty + 2:
-                    draw.rectangle([clx, cty, crx, cby], fill=VOID_FILL, outline=VOID_STROKE, width=max(1, ss // 2))
+                    draw.rectangle(
+                        [clx, cty, crx, cby],
+                        fill=VOID_FILL,
+                        outline=VOID_STROKE,
+                        width=max(1, ss // 2),
+                    )
 
     # Origin axes highlight (gx=0, gy=0)
     ox0, oy0 = to_px(0, 0)
@@ -354,16 +383,32 @@ def render_map_into_rect(
             sx, sy = to_px(cab[2], cab[3])
             if sx < x0 + r + 2 or sx > x1 - r - 2 or sy < y0 + r + 2 or sy > y1 - r - 2:
                 continue
-            draw_quadrant_marker(draw, sx, sy, cab[4], r, cab[6], draw_outline=False, draw_ring=False)
+            draw_quadrant_marker(
+                draw, sx, sy, cab[4], r, cab[6], draw_outline=False, draw_ring=False
+            )
     else:
         for target_q in (0, 2, 1, 3):
             for cab in cabs:
                 if cab[4] != target_q:
                     continue
                 sx, sy = to_px(cab[2], cab[3])
-                if sx < x0 + r + 2 or sx > x1 - r - 2 or sy < y0 + r + 2 or sy > y1 - r - 2:
+                if (
+                    sx < x0 + r + 2
+                    or sx > x1 - r - 2
+                    or sy < y0 + r + 2
+                    or sy > y1 - r - 2
+                ):
                     continue
-                draw_quadrant_marker(draw, sx, sy, target_q, r, cab[6], draw_outline=draw_outline, draw_ring=draw_ring)
+                draw_quadrant_marker(
+                    draw,
+                    sx,
+                    sy,
+                    target_q,
+                    r,
+                    cab[6],
+                    draw_outline=draw_outline,
+                    draw_ring=draw_ring,
+                )
 
     # 3. Dynamic Edge Curves
     if show_curves and custom_bounds is None:
@@ -375,7 +420,10 @@ def render_map_into_rect(
         ):
             raw_pts = curves.get(key) or []
             px_pts = [to_px(px, py) for px, py in raw_pts]
-            px_pts = [(max(x0 + 4, min(x1 - 4, px)), max(y0 + 4, min(y1 - 4, py))) for px, py in px_pts]
+            px_pts = [
+                (max(x0 + 4, min(x1 - 4, px)), max(y0 + 4, min(y1 - 4, py)))
+                for px, py in px_pts
+            ]
             draw_dashed_polyline(draw, px_pts, color, lw, dash=dash, gap=gap)
 
     # 4. Global Epicenter & Optional VM Labels
@@ -392,7 +440,10 @@ def render_map_into_rect(
         placed_boxes: list[tuple[float, float, float, float]] = []
         for vm in top_vms:
             vx, vy = to_px(vm["x"], vm["y"])
-            if not (x0 + 24 * ss <= vx <= x1 - 110 * ss and y0 + 24 * ss <= vy <= y1 - 24 * ss):
+            if not (
+                x0 + 24 * ss <= vx <= x1 - 110 * ss
+                and y0 + 24 * ss <= vy <= y1 - 24 * ss
+            ):
                 continue
             text = f"{vm['label']} ({vm['count']})"
             bbox = draw.textbbox((0, 0), text, font=lbl_font)
@@ -413,11 +464,21 @@ def render_map_into_rect(
             for dx, dy in offsets:
                 lx = vx + dx
                 ly = vy + dy
-                if lx < x0 + 10 * ss or lx + tw > x1 - 10 * ss or ly < y0 + 28 * ss or ly + th > y1 - 10 * ss:
+                if (
+                    lx < x0 + 10 * ss
+                    or lx + tw > x1 - 10 * ss
+                    or ly < y0 + 28 * ss
+                    or ly + th > y1 - 10 * ss
+                ):
                     continue
                 cand = (lx - 5 * ss, ly - 3 * ss, lx + tw + 5 * ss, ly + th + 3 * ss)
                 if not any(
-                    not (cand[2] < b[0] - 4 * ss or cand[0] > b[2] + 4 * ss or cand[3] < b[1] - 4 * ss or cand[1] > b[3] + 4 * ss)
+                    not (
+                        cand[2] < b[0] - 4 * ss
+                        or cand[0] > b[2] + 4 * ss
+                        or cand[3] < b[1] - 4 * ss
+                        or cand[1] > b[3] + 4 * ss
+                    )
                     for b in placed_boxes
                 ):
                     chosen_box = cand
@@ -427,16 +488,30 @@ def render_map_into_rect(
                 continue
             placed_boxes.append(chosen_box)
             lx, ly = chosen_pos
-            draw.line([(vx, vy), (lx, ly + th / 2.0)], fill=(120, 185, 160), width=max(1, ss // 2))
-            draw.rectangle(chosen_box, fill=(8, 22, 17), outline=(72, 140, 115), width=max(1, ss // 2))
-            draw.ellipse([vx - 3.5 * ss, vy - 3.5 * ss, vx + 3.5 * ss, vy + 3.5 * ss], fill=(255, 255, 255))
+            draw.line(
+                [(vx, vy), (lx, ly + th / 2.0)],
+                fill=(120, 185, 160),
+                width=max(1, ss // 2),
+            )
+            draw.rectangle(
+                chosen_box,
+                fill=(8, 22, 17),
+                outline=(72, 140, 115),
+                width=max(1, ss // 2),
+            )
+            draw.ellipse(
+                [vx - 3.5 * ss, vy - 3.5 * ss, vx + 3.5 * ss, vy + 3.5 * ss],
+                fill=(255, 255, 255),
+            )
             draw.text((lx, ly), text, font=lbl_font, fill=TEXT_PRIMARY)
 
     # 5. Optional Zoom Highlight Box (for 10x / 100x macro maps)
     if zoom_highlight_bounds is not None:
         zx0, zy1 = to_px(zoom_highlight_bounds["minX"], zoom_highlight_bounds["maxY"])
         zx1, zy0 = to_px(zoom_highlight_bounds["maxX"], zoom_highlight_bounds["minY"])
-        draw.rectangle([zx0, zy0, zx1, zy1], outline=(255, 232, 120), width=max(3, 2 * ss))
+        draw.rectangle(
+            [zx0, zy0, zx1, zy1], outline=(255, 232, 120), width=max(3, 2 * ss)
+        )
         tag_font = _font(FONT_MONO_BOLD, 11 * ss)
         tag = "INSET ZOOM"
         tb = draw.textbbox((0, 0), tag, font=tag_font)
@@ -444,13 +519,25 @@ def render_map_into_rect(
             [zx0, zy0 - (tb[3] - tb[1]) - 8 * ss, zx0 + (tb[2] - tb[0]) + 12 * ss, zy0],
             fill=(255, 232, 120),
         )
-        draw.text((zx0 + 6 * ss, zy0 - (tb[3] - tb[1]) - 5 * ss), tag, font=tag_font, fill=(10, 22, 18))
+        draw.text(
+            (zx0 + 6 * ss, zy0 - (tb[3] - tb[1]) - 5 * ss),
+            tag,
+            font=tag_font,
+            fill=(10, 22, 18),
+        )
 
     # 6. Compass & Origin Label
     compass_font = _font(FONT_MONO_BOLD, 12 * ss)
-    draw.text((x0 + 12 * ss, y0 + 10 * ss), "N ↑  E →", font=compass_font, fill=TEXT_MINT)
+    draw.text(
+        (x0 + 12 * ss, y0 + 10 * ss), "N ↑  E →", font=compass_font, fill=TEXT_MINT
+    )
     if x0 + 8 * ss <= ox0 <= x1 - 45 * ss and y0 + 8 * ss <= oy0 <= y1 - 22 * ss:
-        draw.text((ox0 + 7 * ss, oy0 + 4 * ss), "(0,0)", font=_font(FONT_MONO, 11 * ss), fill=TEXT_MINT)
+        draw.text(
+            (ox0 + 7 * ss, oy0 + 4 * ss),
+            "(0,0)",
+            font=_font(FONT_MONO, 11 * ss),
+            fill=TEXT_MINT,
+        )
 
     return scale, ox, oy
 
@@ -470,7 +557,12 @@ def draw_legend_card(
     mono_f = _font(FONT_MONO_BOLD, 13 * ss)
     small_f = _font(FONT_MONO, 11 * ss)
 
-    draw.text((x0 + 16 * ss, y0 + 12 * ss), "4-Quadrant Key (Kind × Party)", font=title_f, fill=TEXT_PRIMARY)
+    draw.text(
+        (x0 + 16 * ss, y0 + 12 * ss),
+        "4-Quadrant Key (Kind × Party)",
+        font=title_f,
+        fill=TEXT_PRIMARY,
+    )
     y = y0 + 46 * ss
     for idx, q in enumerate(QUADRANTS):
         cnt = counts.get(q["key"], 0)
@@ -479,27 +571,67 @@ def draw_legend_card(
         draw.text((x0 + 48 * ss, y), q["name"], font=label_f, fill=TEXT_PRIMARY)
         cnt_txt = f"{cnt:,} ({pct:.1f}%)"
         tb = draw.textbbox((0, 0), cnt_txt, font=mono_f)
-        draw.text((x1 - 16 * ss - (tb[2] - tb[0]), y), cnt_txt, font=mono_f, fill=q["fill"])
+        draw.text(
+            (x1 - 16 * ss - (tb[2] - tb[0]), y), cnt_txt, font=mono_f, fill=q["fill"]
+        )
         y += 32 * ss
 
     if show_curves_key and y + 60 * ss <= y1:
-        draw.line([(x0 + 16 * ss, y + 4 * ss), (x1 - 16 * ss, y + 4 * ss)], fill=BORDER_SUBTLE, width=ss)
+        draw.line(
+            [(x0 + 16 * ss, y + 4 * ss), (x1 - 16 * ss, y + 4 * ss)],
+            fill=BORDER_SUBTLE,
+            width=ss,
+        )
         y += 16 * ss
-        draw_dashed_polyline(draw, [(x0 + 18 * ss, y + 7 * ss), (x0 + 54 * ss, y + 7 * ss)], EDGE_GLOBAL, max(2, int(2 * ss)), 8 * ss, 5 * ss)
-        draw.text((x0 + 64 * ss, y), "Global Frontier Edge Curve", font=small_f, fill=EDGE_GLOBAL)
+        draw_dashed_polyline(
+            draw,
+            [(x0 + 18 * ss, y + 7 * ss), (x0 + 54 * ss, y + 7 * ss)],
+            EDGE_GLOBAL,
+            max(2, int(2 * ss)),
+            8 * ss,
+            5 * ss,
+        )
+        draw.text(
+            (x0 + 64 * ss, y),
+            "Global Frontier Edge Curve",
+            font=small_f,
+            fill=EDGE_GLOBAL,
+        )
         y += 22 * ss
-        draw_dashed_polyline(draw, [(x0 + 18 * ss, y + 7 * ss), (x0 + 54 * ss, y + 7 * ss)], EDGE_REPO, max(2, int(1.6 * ss)), 6 * ss, 5 * ss)
+        draw_dashed_polyline(
+            draw,
+            [(x0 + 18 * ss, y + 7 * ss), (x0 + 54 * ss, y + 7 * ss)],
+            EDGE_REPO,
+            max(2, int(1.6 * ss)),
+            6 * ss,
+            5 * ss,
+        )
         draw.text((x0 + 64 * ss, y), "Repo Edge  ·  ", font=small_f, fill=EDGE_REPO)
-        draw_dashed_polyline(draw, [(x0 + 170 * ss, y + 7 * ss), (x0 + 204 * ss, y + 7 * ss)], EDGE_WEB, max(2, int(1.6 * ss)), 5 * ss, 4 * ss)
+        draw_dashed_polyline(
+            draw,
+            [(x0 + 170 * ss, y + 7 * ss), (x0 + 204 * ss, y + 7 * ss)],
+            EDGE_WEB,
+            max(2, int(1.6 * ss)),
+            5 * ss,
+            4 * ss,
+        )
         draw.text((x0 + 212 * ss, y), "Web Edge", font=small_f, fill=EDGE_WEB)
         y += 22 * ss
-        draw.ellipse([x0 + 24 * ss, y + 2 * ss, x0 + 34 * ss, y + 12 * ss], fill=(255, 255, 255))
-        draw.text((x0 + 44 * ss, y), "White Pip = VM Host  ·  + = Epicenter", font=small_f, fill=TEXT_SECONDARY)
+        draw.ellipse(
+            [x0 + 24 * ss, y + 2 * ss, x0 + 34 * ss, y + 12 * ss], fill=(255, 255, 255)
+        )
+        draw.text(
+            (x0 + 44 * ss, y),
+            "White Pip = VM Host  ·  + = Epicenter",
+            font=small_f,
+            fill=TEXT_SECONDARY,
+        )
 
 
 # ---------------------------------------------------------------------------
 # Render 1: Progressive Growth 6-Panel Grid (2800 x 1800)
 # ---------------------------------------------------------------------------
+
 
 def render_progressive_growth(data: dict[str, Any], out_path: Path) -> None:
     W, H = 2800, 1800
@@ -520,8 +652,18 @@ def render_progressive_growth(data: dict[str, Any], out_path: Path) -> None:
         f"{cat['webCartridgeCount']} 3P Vendored Carts across {cat['vendorSourceCount']} sources)  |  "
         f"Scaled 4-Quadrant Ecosystem: 10x ({n1x * 10:,}) & 100x ({n1x * 100:,})"
     )
-    draw.text((32 * ss, 20 * ss), title, font=_font(FONT_SANS_BOLD, 30 * ss), fill=TEXT_PRIMARY)
-    draw.text((32 * ss, 62 * ss), subtitle, font=_font(FONT_SANS, 15 * ss), fill=TEXT_SECONDARY)
+    draw.text(
+        (32 * ss, 20 * ss),
+        title,
+        font=_font(FONT_SANS_BOLD, 30 * ss),
+        fill=TEXT_PRIMARY,
+    )
+    draw.text(
+        (32 * ss, 62 * ss),
+        subtitle,
+        font=_font(FONT_SANS, 15 * ss),
+        fill=TEXT_SECONDARY,
+    )
 
     # Horizontal 4-Quadrant Legend Strip in Header
     lx = 36 * ss
@@ -558,17 +700,32 @@ def render_progressive_growth(data: dict[str, Any], out_path: Path) -> None:
         py1 = py0 + cell_h
 
         # Panel outer card
-        draw.rectangle([px0, py0, px1, py1], fill=BG_CARD, outline=BORDER_PANEL, width=ss)
+        draw.rectangle(
+            [px0, py0, px1, py1], fill=BG_CARD, outline=BORDER_PANEL, width=ss
+        )
 
         # Panel header
         ph = 56 * ss
-        draw.text((px0 + 14 * ss, py0 + 8 * ss), st["title"], font=_font(FONT_SANS_BOLD, 17 * ss), fill=TEXT_PRIMARY)
-        draw.text((px0 + 14 * ss, py0 + 32 * ss), st["subtitle"], font=_font(FONT_SANS, 12 * ss), fill=TEXT_SECONDARY)
+        draw.text(
+            (px0 + 14 * ss, py0 + 8 * ss),
+            st["title"],
+            font=_font(FONT_SANS_BOLD, 17 * ss),
+            fill=TEXT_PRIMARY,
+        )
+        draw.text(
+            (px0 + 14 * ss, py0 + 32 * ss),
+            st["subtitle"],
+            font=_font(FONT_SANS, 12 * ss),
+            fill=TEXT_SECONDARY,
+        )
         badge = "EXACT ENGINE" if st["exactEngine"] else "FAST INCREMENTAL"
         badge_col = (26, 92, 66) if st["exactEngine"] else (74, 48, 108)
         bf = _font(FONT_MONO_BOLD, 10 * ss)
         bw = draw.textbbox((0, 0), badge, font=bf)[2] + 14 * ss
-        draw.rectangle([px1 - bw - 12 * ss, py0 + 10 * ss, px1 - 12 * ss, py0 + 30 * ss], fill=badge_col)
+        draw.rectangle(
+            [px1 - bw - 12 * ss, py0 + 10 * ss, px1 - 12 * ss, py0 + 30 * ss],
+            fill=badge_col,
+        )
         draw.text((px1 - bw - 5 * ss, py0 + 14 * ss), badge, font=bf, fill=TEXT_PRIMARY)
 
         # Map rect inside panel
@@ -600,15 +757,28 @@ def render_progressive_growth(data: dict[str, Any], out_path: Path) -> None:
             f"Stations: {s_stats['stationsUsed']:,}  ·  Max R: {s_stats['maxGridRadius']} cells  ·  "
             f"Occ (In/Out): {s_stats['avgOccInner']}/{s_stats['avgOccOuter']}"
         )
-        draw.text((px0 + 14 * ss, py1 - footer_h + 6 * ss), foot_txt, font=_font(FONT_MONO, 11 * ss), fill=TEXT_PRIMARY)
-        draw.text((px0 + 14 * ss, py1 - footer_h + 23 * ss), foot_txt2, font=_font(FONT_MONO, 10 * ss), fill=TEXT_SECONDARY)
+        draw.text(
+            (px0 + 14 * ss, py1 - footer_h + 6 * ss),
+            foot_txt,
+            font=_font(FONT_MONO, 11 * ss),
+            fill=TEXT_PRIMARY,
+        )
+        draw.text(
+            (px0 + 14 * ss, py1 - footer_h + 23 * ss),
+            foot_txt2,
+            font=_font(FONT_MONO, 10 * ss),
+            fill=TEXT_SECONDARY,
+        )
 
-    img.resize((W, H), Image.Resampling.LANCZOS).save(out_path, format="PNG", optimize=True)
+    img.resize((W, H), Image.Resampling.LANCZOS).save(
+        out_path, format="PNG", optimize=True
+    )
 
 
 # ---------------------------------------------------------------------------
 # Render 2: Detailed Now (1x) Map (2200 x 1500)
 # ---------------------------------------------------------------------------
+
 
 def render_now_1x(data: dict[str, Any], out_path: Path) -> None:
     W, H = 2200, 1500
@@ -642,7 +812,12 @@ def render_now_1x(data: dict[str, Any], out_path: Path) -> None:
 
     margin = 22 * ss
     sidebar_w = 560 * ss
-    map_rect = (margin, hdr_h + margin, W * ss - sidebar_w - 2 * margin, H * ss - margin)
+    map_rect = (
+        margin,
+        hdr_h + margin,
+        W * ss - sidebar_w - 2 * margin,
+        H * ss - margin,
+    )
     render_map_into_rect(
         draw,
         st,
@@ -664,26 +839,50 @@ def render_now_1x(data: dict[str, Any], out_path: Path) -> None:
     sy = hdr_h + margin
 
     leg_h = 264 * ss
-    draw_legend_card(draw, (sx0, sy, sx1, sy + leg_h), st["counts"], st["total"], ss=ss, show_curves_key=True)
+    draw_legend_card(
+        draw,
+        (sx0, sy, sx1, sy + leg_h),
+        st["counts"],
+        st["total"],
+        ss=ss,
+        show_curves_key=True,
+    )
     sy += leg_h + 18 * ss
 
     # Spatial Metrics Card
     met_h = 176 * ss
-    draw.rectangle([sx0, sy, sx1, sy + met_h], fill=BG_CARD, outline=BORDER_PANEL, width=ss)
-    draw.text((sx0 + 16 * ss, sy + 12 * ss), "Warehouse Spatial Metrics (Now 1x)", font=_font(FONT_SANS_BOLD, 15 * ss), fill=TEXT_PRIMARY)
+    draw.rectangle(
+        [sx0, sy, sx1, sy + met_h], fill=BG_CARD, outline=BORDER_PANEL, width=ss
+    )
+    draw.text(
+        (sx0 + 16 * ss, sy + 12 * ss),
+        "Warehouse Spatial Metrics (Now 1x)",
+        font=_font(FONT_SANS_BOLD, 15 * ss),
+        fill=TEXT_PRIMARY,
+    )
     s_stats = st["stats"]
     rows = [
         ("Active Stations", f"{s_stats['stationsUsed']:,} (24 slots/station)"),
         ("Max Frontier Radius", f"{s_stats['maxGridRadius']} grid cells"),
-        ("Avg Occupancy (Inner vs Outer)", f"{s_stats['avgOccInner']} vs {s_stats['avgOccOuter']} cabs/station"),
+        (
+            "Avg Occupancy (Inner vs Outer)",
+            f"{s_stats['avgOccInner']} vs {s_stats['avgOccOuter']} cabs/station",
+        ),
         ("Service Voids Enforced", "x % 4 == 3 && y % 4 == 3 (0 violations)"),
         ("2 Currently-Empty Quadrants", "3P Web Roc (0) & 1P Repo Cart (0)"),
     ]
     ry = sy + 44 * ss
     for k, v in rows:
-        draw.text((sx0 + 16 * ss, ry), k, font=_font(FONT_SANS, 12 * ss), fill=TEXT_SECONDARY)
+        draw.text(
+            (sx0 + 16 * ss, ry), k, font=_font(FONT_SANS, 12 * ss), fill=TEXT_SECONDARY
+        )
         tb = draw.textbbox((0, 0), v, font=_font(FONT_MONO_BOLD, 12 * ss))
-        draw.text((sx1 - 16 * ss - (tb[2] - tb[0]), ry), v, font=_font(FONT_MONO_BOLD, 12 * ss), fill=TEXT_MINT)
+        draw.text(
+            (sx1 - 16 * ss - (tb[2] - tb[0]), ry),
+            v,
+            font=_font(FONT_MONO_BOLD, 12 * ss),
+            fill=TEXT_MINT,
+        )
         ry += 25 * ss
     sy += met_h + 18 * ss
 
@@ -708,23 +907,46 @@ def render_now_1x(data: dict[str, Any], out_path: Path) -> None:
     for vm_name, cnt in vm_items:
         if by + row_step > H * ss - margin - 34 * ss:
             break
-        draw.text((sx0 + 16 * ss, by + 2 * ss), vm_name, font=_font(FONT_MONO, 12 * ss), fill=TEXT_PRIMARY)
+        draw.text(
+            (sx0 + 16 * ss, by + 2 * ss),
+            vm_name,
+            font=_font(FONT_MONO, 12 * ss),
+            fill=TEXT_PRIMARY,
+        )
         bw = max(4 * ss, int(bar_max_w * (cnt / max_v)))
-        draw.rectangle([bar_x0, by + 4 * ss, bar_x0 + bw, by + row_step - 8 * ss], fill=(168, 85, 247))
-        draw.text((bar_x0 + bw + 8 * ss, by + 2 * ss), str(cnt), font=_font(FONT_MONO_BOLD, 12 * ss), fill=TEXT_SECONDARY)
+        draw.rectangle(
+            [bar_x0, by + 4 * ss, bar_x0 + bw, by + row_step - 8 * ss],
+            fill=(168, 85, 247),
+        )
+        draw.text(
+            (bar_x0 + bw + 8 * ss, by + 2 * ss),
+            str(cnt),
+            font=_font(FONT_MONO_BOLD, 12 * ss),
+            fill=TEXT_SECONDARY,
+        )
         by += row_step
     if tail_vms:
         tail_str = "+ " + ", ".join(f"{k}:{v}" for k, v in tail_vms)
-        draw.text((sx0 + 16 * ss, H * ss - margin - 26 * ss), tail_str, font=_font(FONT_MONO, 11 * ss), fill=TEXT_SECONDARY)
+        draw.text(
+            (sx0 + 16 * ss, H * ss - margin - 26 * ss),
+            tail_str,
+            font=_font(FONT_MONO, 11 * ss),
+            fill=TEXT_SECONDARY,
+        )
 
-    img.resize((W, H), Image.Resampling.LANCZOS).save(out_path, format="PNG", optimize=True)
+    img.resize((W, H), Image.Resampling.LANCZOS).save(
+        out_path, format="PNG", optimize=True
+    )
 
 
 # ---------------------------------------------------------------------------
 # Render 3 & 4: 10x and 100x Scale Maps with Zoomed Detail Insets (2200 x 1500)
 # ---------------------------------------------------------------------------
 
-def pick_zoom_window(stage: dict[str, Any], warehouse_w: float, warehouse_h: float, window_cells: float) -> dict[str, float]:
+
+def pick_zoom_window(
+    stage: dict[str, Any], warehouse_w: float, warehouse_h: float, window_cells: float
+) -> dict[str, float]:
     """Choose a visually rich frontier/transition zone containing multiple quadrants."""
     cabs = stage["cabinets"]
     max_r = stage["stats"]["maxGridRadius"]
@@ -737,7 +959,11 @@ def pick_zoom_window(stage: dict[str, Any], warehouse_w: float, warehouse_h: flo
         gx, gy, wx, wy, q = cabs[i][0], cabs[i][1], cabs[i][2], cabs[i][3], cabs[i][4]
         r = math.hypot(gx, gy)
         ang = math.atan2(gy, gx)
-        sc = -abs(r - target_r) * 1.4 - abs(ang - math.pi / 4.0) * 6.0 + (2.5 if q in (1, 2) else 0.0)
+        sc = (
+            -abs(r - target_r) * 1.4
+            - abs(ang - math.pi / 4.0) * 6.0
+            + (2.5 if q in (1, 2) else 0.0)
+        )
         if sc > best_score:
             best_score = sc
             best_wx, best_wy = wx, wy
@@ -775,14 +1001,28 @@ def render_scaled_with_inset(
     hdr_h = 104 * ss
     draw.rectangle([0, 0, W * ss, hdr_h], fill=BG_HEADER)
     draw.line([(0, hdr_h), (W * ss, hdr_h)], fill=BORDER_PANEL, width=2 * ss)
-    draw.text((28 * ss, 18 * ss), headline, font=_font(FONT_SANS_BOLD, 28 * ss), fill=TEXT_PRIMARY)
-    draw.text((28 * ss, 60 * ss), subline, font=_font(FONT_SANS, 15 * ss), fill=TEXT_SECONDARY)
+    draw.text(
+        (28 * ss, 18 * ss),
+        headline,
+        font=_font(FONT_SANS_BOLD, 28 * ss),
+        fill=TEXT_PRIMARY,
+    )
+    draw.text(
+        (28 * ss, 60 * ss), subline, font=_font(FONT_SANS, 15 * ss), fill=TEXT_SECONDARY
+    )
 
     margin = 22 * ss
     sidebar_w = 600 * ss
-    map_rect = (margin, hdr_h + margin, W * ss - sidebar_w - 2 * margin, H * ss - margin)
+    map_rect = (
+        margin,
+        hdr_h + margin,
+        W * ss - sidebar_w - 2 * margin,
+        H * ss - margin,
+    )
 
-    zoom_bounds = pick_zoom_window(st, data["warehouseW"], data["warehouseH"], inset_cells)
+    zoom_bounds = pick_zoom_window(
+        st, data["warehouseW"], data["warehouseH"], inset_cells
+    )
     render_map_into_rect(
         draw,
         st,
@@ -804,15 +1044,30 @@ def render_scaled_with_inset(
     sy = hdr_h + margin
 
     inset_card_h = 560 * ss
-    draw.rectangle([sx0, sy, sx1, sy + inset_card_h], fill=BG_CARD, outline=(255, 232, 120), width=max(2, ss))
-    draw.text((sx0 + 14 * ss, sy + 10 * ss), inset_title, font=_font(FONT_SANS_BOLD, 15 * ss), fill=(255, 232, 120))
+    draw.rectangle(
+        [sx0, sy, sx1, sy + inset_card_h],
+        fill=BG_CARD,
+        outline=(255, 232, 120),
+        width=max(2, ss),
+    )
+    draw.text(
+        (sx0 + 14 * ss, sy + 10 * ss),
+        inset_title,
+        font=_font(FONT_SANS_BOLD, 15 * ss),
+        fill=(255, 232, 120),
+    )
     draw.text(
         (sx0 + 14 * ss, sy + 32 * ss),
         f"{inset_cells:.0f}×{inset_cells:.0f} station window · Individual 3-cabinet clumps & 4-quadrant shapes",
         font=_font(FONT_SANS, 12 * ss),
         fill=TEXT_SECONDARY,
     )
-    inset_rect = (sx0 + 10 * ss, sy + 56 * ss, sx1 - 10 * ss, sy + inset_card_h - 10 * ss)
+    inset_rect = (
+        sx0 + 10 * ss,
+        sy + 56 * ss,
+        sx1 - 10 * ss,
+        sy + inset_card_h - 10 * ss,
+    )
     render_map_into_rect(
         draw,
         st,
@@ -830,12 +1085,26 @@ def render_scaled_with_inset(
     sy += inset_card_h + 18 * ss
 
     leg_h = 270 * ss
-    draw_legend_card(draw, (sx0, sy, sx1, sy + leg_h), st["counts"], st["total"], ss=ss, show_curves_key=True)
+    draw_legend_card(
+        draw,
+        (sx0, sy, sx1, sy + leg_h),
+        st["counts"],
+        st["total"],
+        ss=ss,
+        show_curves_key=True,
+    )
     sy += leg_h + 18 * ss
 
     # Scale Metrics Card
-    draw.rectangle([sx0, sy, sx1, H * ss - margin], fill=BG_CARD, outline=BORDER_PANEL, width=ss)
-    draw.text((sx0 + 16 * ss, sy + 12 * ss), "Macro Spatial Sparsity & Scale Metrics", font=_font(FONT_SANS_BOLD, 15 * ss), fill=TEXT_PRIMARY)
+    draw.rectangle(
+        [sx0, sy, sx1, H * ss - margin], fill=BG_CARD, outline=BORDER_PANEL, width=ss
+    )
+    draw.text(
+        (sx0 + 16 * ss, sy + 12 * ss),
+        "Macro Spatial Sparsity & Scale Metrics",
+        font=_font(FONT_SANS_BOLD, 15 * ss),
+        fill=TEXT_PRIMARY,
+    )
     s_stats = st["stats"]
     rows = [
         ("Total Cabinets Placed", f"{st['total']:,}"),
@@ -850,12 +1119,21 @@ def render_scaled_with_inset(
     for k, v in rows:
         if ry + 24 * ss > H * ss - margin:
             break
-        draw.text((sx0 + 16 * ss, ry), k, font=_font(FONT_SANS, 13 * ss), fill=TEXT_SECONDARY)
+        draw.text(
+            (sx0 + 16 * ss, ry), k, font=_font(FONT_SANS, 13 * ss), fill=TEXT_SECONDARY
+        )
         tb = draw.textbbox((0, 0), v, font=_font(FONT_MONO_BOLD, 12 * ss))
-        draw.text((sx1 - 16 * ss - (tb[2] - tb[0]), ry), v, font=_font(FONT_MONO_BOLD, 12 * ss), fill=TEXT_MINT)
+        draw.text(
+            (sx1 - 16 * ss - (tb[2] - tb[0]), ry),
+            v,
+            font=_font(FONT_MONO_BOLD, 12 * ss),
+            fill=TEXT_MINT,
+        )
         ry += 29 * ss
 
-    img.resize((W, H), Image.Resampling.LANCZOS).save(out_path, format="PNG", optimize=True)
+    img.resize((W, H), Image.Resampling.LANCZOS).save(
+        out_path, format="PNG", optimize=True
+    )
 
 
 def main() -> int:

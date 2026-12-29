@@ -7,9 +7,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const internal = createRequire(require.resolve("wrangler"));
-const { Miniflare, convertV4MiniflareOptions, Log, LogLevel } = internal("miniflare");
-const { build } = internal("esbuild");
+const { Miniflare, convertV4MiniflareOptions, Log, LogLevel } = require("miniflare");
+const { build } = require("esbuild");
 const random = (bytes = 32) => randomBytes(bytes).toString("hex");
 
 async function bundle(source) {
@@ -30,23 +29,32 @@ async function provision(db, nodes) {
   }
   const schema = await db.prepare("SELECT value FROM meta WHERE name='schema_version'").first("value");
   assert.equal(Number(schema), files.length);
-  for (const { bindingId, jurisdiction } of nodes) {
+  for (const { bindingId, jurisdiction, irohId } of nodes) {
     const now = new Date().toISOString();
     await db.batch([
       db.prepare("INSERT INTO account(account_id,sub,created_at,state,tier) VALUES(?,?,?,'active','fixture')")
         .bind(bindingId, random(), now),
       db.prepare("INSERT INTO binding(binding_id,account_id,iroh_id,status,bound_at) VALUES(?,?,?,'active',?)")
-        .bind(bindingId, bindingId, random(), now),
+        .bind(bindingId, bindingId, irohId, now),
       db.prepare(`INSERT INTO tenant_db(tenant_id,participant_kind,jurisdiction,backend,state,schema_version,created_at)
         VALUES(?,'user_hosted',?,'redb','active',1,?)`).bind(bindingId, jurisdiction, now),
     ]);
   }
 }
 
-export async function graphBinding(origin = "http://127.0.0.1:3000", callers = [random(), random()]) {
+export async function graphBinding(origin = "http://127.0.0.1:3000", callers = [random(), random()], memberKeys) {
   const addresses = new URL(origin);
   assert.ok(addresses.protocol === "http:" && addresses.hostname === "127.0.0.1" && addresses.origin === origin);
   const nodes = ["us", "eu"].map((jurisdiction, i) => ({ bindingId: random(16), token: callers[i], jurisdiction }));
+  // Only the provisioned registry and the admitted roster know these
+  // member keys. The front door attests the binding and jurisdiction.
+  if (memberKeys !== undefined) {
+    assert.ok(Array.isArray(memberKeys) && memberKeys.length === nodes.length &&
+      new Set(memberKeys).size === nodes.length && memberKeys.every(id => /^[a-f0-9]{64}$/.test(id)));
+  }
+  const members = nodes.map(({ bindingId, jurisdiction }, i) => ({
+    bindingId, jurisdiction, irohId: memberKeys ? memberKeys[i] : random(),
+  }));
   const key = random(), issuer = "https://id.invalid", audience = "graph-fixture";
   const identity = {
     FRONT_DOOR_CALLERS: JSON.stringify(nodes),
@@ -64,8 +72,9 @@ export async function graphBinding(origin = "http://127.0.0.1:3000", callers = [
     name: "graph-receiver", compatibilityDate, modules: await bundle("./graph-service-fixture.mjs"),
     bindings: {
       ISSUER: issuer, AUDIENCE: audience, SERVICE_KEY: key, ORIGIN: origin,
-      MEMBERS: JSON.stringify(nodes.map(({ bindingId, jurisdiction }) => ({ bindingId, jurisdiction }))),
+      MEMBERS: JSON.stringify(members),
     },
+    d1Databases: { TENANCY_DB: "private-tenancy" },
     durableObjects: { AUTHORITY: { className: "PrivateSession", useSQLite: true } },
   };
   const options = {
@@ -80,7 +89,7 @@ export async function graphBinding(origin = "http://127.0.0.1:3000", callers = [
   try {
     await runtime.ready;
     const db = await runtime.getD1Database("TENANCY_DB", "front");
-    await provision(db, nodes);
+    await provision(db, members);
     const namespace = await runtime.getDurableObjectNamespace("AUTHORITY", "graph-receiver");
     const actor = namespace.get(namespace.idFromName("private-session"));
     async function command(action, index, endpoints) {
@@ -115,12 +124,15 @@ export async function graphBinding(origin = "http://127.0.0.1:3000", callers = [
           method: "POST", body: JSON.stringify({ action: "issue", index: 0 }),
         });
       },
+      rebind: index => db.prepare("UPDATE binding SET iroh_id=? WHERE binding_id=?")
+        .bind(random(), nodes[index].bindingId).run(),
       setBinding: (index, status) => db.prepare("UPDATE binding SET status=? WHERE binding_id=?")
         .bind(status, nodes[index].bindingId).run(),
       setTenant: (index, state) => db.prepare("UPDATE tenant_db SET state=? WHERE tenant_id=?")
         .bind(state, nodes[index].bindingId).run(),
       setAccount: (index, state) => db.prepare("UPDATE account SET state=? WHERE account_id=?")
         .bind(state, nodes[index].bindingId).run(),
+      revalidate: index => command("revalidate", index),
       advance: index => command("advance", index),
       withdraw: index => command("withdraw", index),
       counts: () => command("counts"),

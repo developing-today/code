@@ -34,8 +34,11 @@ warns that the next gate is already behind you. Refused commands — invalid,
 wrong-phase or while paused — set a `NOTICE:` line and leave the flight
 untouched instead of failing silently.
 
-Score: 100 per gate plus up to 49 progress points toward the next gate,
-plus 100 and 50 per unused pulse when you clear the last gate. The best
+Each cleared gate earns 100 points, plus up to 49 toward the next gate.
+While a gate remains, progress is 49 times the probe’s current horizontal
+position divided by the next gate’s horizontal position, rounded down and
+clamped to 0–49. A crash or loss keeps that progress. Clearing the last
+gate replaces progress with 100 points plus 50 per unused pulse. The best
 possible score is 650 at level 1 (600 at level 2, 550 from level 3).
 Terminal flights are graded S-F: S is a perfect score inside par
 (60/80/85/100 ticks by course), each 50 below the maximum drops a band
@@ -124,9 +127,10 @@ Declared in `app.toml` (`id = "gravity-slalom"`, `name = "Gravity Slalom"`, `ver
 
 ## Host ABI & Platform Contracts
 
-- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
-- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program` (`game/Game.roc:75`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `Game.stdio_program` (`game/Game.roc:81`).
-- **Capability declarations:** `app.toml` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:769-770` (`wants` emits `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while `m.phase == "flying" and !m.paused` and `"{}"` otherwise).
+- **World host (`program/main.roc`):** binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`Game.program`, defined at `game/Game.roc:65-75`) targeting the Wasm32 8-callback Plaza guest ABI v1 (`plaza_*`, `plaza_abi_version() -> 1`) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web WASM adapter (`web/main.roc`):** binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`Game.program`, route `/gravity-slalom`, `mode = "adapter"`, bundle `web/gravity-slalom-web.wasm`) targeting the 8-callback Web Wasm ABI v1 (`web_*`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio host (`stdio/main.roc`):** binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`Game.stdio_program`, defined at `game/Game.roc:76-81`) targeting the native `x64musl` 3-callback stdio host (`roc_init`, `roc_update`, `roc_view`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md) and [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
+- **Manifest & capability parity ([`app.toml`](app.toml) vs [`game/Game.roc`](game/Game.roc)):** `app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, and `permissions = ["time.tick"]`, matching `game/Game.roc:769-770` (`wants` emits `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while `m.phase == "flying" and !m.paused` and `"{}"` otherwise) under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) with zero runtime ABI drift.
 - **Build scripts & outputs:** `program/build.sh` (`program/gravity-slalom.wasm`), `web/build.sh` (`web/gravity-slalom-web.wasm`, checked via `wasm_size_budget gravity-slalom gravity-slalom-web.wasm`), and `stdio/build.sh` (`stdio/gravity-slalom-stdio`) enforce a zero-argument interface and exit with status `2` on unexpected arguments.
 
 ## Scheduled Checks & Fleet Registry

@@ -11,6 +11,7 @@
 When executing untrusted user-submitted WebAssembly components or Roc-compiled plugins on `fleet` servers, when does **`hyperlight-wasm` `0.20.0`** (OS-free hardware micro-VM + embedded Wasmtime) justify its hypervisor requirement and host-call overhead over **bare Wasmtime** (`36.x` LTS / `48.x`)?
 
 **Decision Verdict**:
+
 - Use **bare Wasmtime** (AOT `.cwasm` + pooling allocator + fuel/epoch interruption + WASI 0.2 Component Model) for **trusted, first-party, or single-tenant in-process plugins**—including local ROC Arcade hosts, developer CLIs, and any environment without nested hardware virtualization (browsers, Android devices, unprivileged containers).
 - Use **`hyperlight-wasm` `0.20.0`** (on Linux KVM/MSHV, Windows WHP, or macOS Hypervisor.framework across `x86_64` and `aarch64`) for **multi-tenant `fleet` edge/cloud workers executing untrusted third-party Wasm components**, where hardware VM isolation turns a Wasmtime compiler/runtime escape or speculative-execution (Spectre) leak into a contained guest crash.
 - Use **`hyperlight-unikraft`** (`0.20.x`) when `fleet` needs millisecond micro-VM isolation for **unmodified native Linux binaries** (Python, Node.js, C/Zig helpers) rather than porting them to WASI.
@@ -26,16 +27,16 @@ When executing untrusted user-submitted WebAssembly components or Roc-compiled p
 
 ## 3. Architecture, Security Boundary & State Models
 
-| Dimension | Bare Wasmtime (`36.x` LTS / `48.x`) | `hyperlight-wasm` `0.20.0` | `hyperlight-unikraft` `0.20.x` |
-| :--- | :--- | :--- | :--- |
-| **Isolation Layers** | Single layer: Software Fault Isolation (SFI) + linear memory bounds + guard pages | Double layer: SFI (Wasmtime inside guest) + Hardware VM (KVM/MSHV/WHP/HVF) | Hardware VM + Unikraft unikernel |
-| **Guest OS / Devices** | None (runs in host OS process) | None (raw linear memory + vCPU only) | Unikraft library OS (Linux ABI) |
-| **Host Requirements** | Any OS/CPU (Linux, macOS, Windows, Android) | Hardware virtualization (`/dev/kvm`, `/dev/mshv`, WHP, HVF) | Hardware virtualization (`/dev/kvm`, etc.) |
-| **Spectre / Side-Channel Posture** | Configurable mitigations + timer degradation; shared host address space | Separate guest physical address space; host secrets outside guest VM memory | Separate guest physical address space |
-| **JIT Escape Impact** | Arbitrary code execution inside host process memory | Confined to OS-free micro-VM with zero syscalls/devices (crash on escape) | Confined to unikernel micro-VM |
-| **State Reset Model** | Pooling allocator `madvise` zeroing + fresh `Store` instantiation | VM memory **snapshot & restore** between invocations | VM memory **snapshot & restore** |
-| **ABI / Interface Contract** | WIT Component Model (`wasmtime::component::bindgen!`) | WIT Component Model (`hyperlight_wasm_macro`) + AOT `.aot` | POSIX / Linux binary ABI |
-| **API Stability** | Mature semver + 24-month LTS trains | **Pre-1.0** (breaking API changes expected across minor releases) | **Pre-1.0** |
+| Dimension                          | Bare Wasmtime (`36.x` LTS / `48.x`)                                               | `hyperlight-wasm` `0.20.0`                                                  | `hyperlight-unikraft` `0.20.x`             |
+| :--------------------------------- | :-------------------------------------------------------------------------------- | :-------------------------------------------------------------------------- | :----------------------------------------- |
+| **Isolation Layers**               | Single layer: Software Fault Isolation (SFI) + linear memory bounds + guard pages | Double layer: SFI (Wasmtime inside guest) + Hardware VM (KVM/MSHV/WHP/HVF)  | Hardware VM + Unikraft unikernel           |
+| **Guest OS / Devices**             | None (runs in host OS process)                                                    | None (raw linear memory + vCPU only)                                        | Unikraft library OS (Linux ABI)            |
+| **Host Requirements**              | Any OS/CPU (Linux, macOS, Windows, Android)                                       | Hardware virtualization (`/dev/kvm`, `/dev/mshv`, WHP, HVF)                 | Hardware virtualization (`/dev/kvm`, etc.) |
+| **Spectre / Side-Channel Posture** | Configurable mitigations + timer degradation; shared host address space           | Separate guest physical address space; host secrets outside guest VM memory | Separate guest physical address space      |
+| **JIT Escape Impact**              | Arbitrary code execution inside host process memory                               | Confined to OS-free micro-VM with zero syscalls/devices (crash on escape)   | Confined to unikernel micro-VM             |
+| **State Reset Model**              | Pooling allocator `madvise` zeroing + fresh `Store` instantiation                 | VM memory **snapshot & restore** between invocations                        | VM memory **snapshot & restore**           |
+| **ABI / Interface Contract**       | WIT Component Model (`wasmtime::component::bindgen!`)                             | WIT Component Model (`hyperlight_wasm_macro`) + AOT `.aot`                  | POSIX / Linux binary ABI                   |
+| **API Stability**                  | Mature semver + 24-month LTS trains                                               | **Pre-1.0** (breaking API changes expected across minor releases)           | **Pre-1.0**                                |
 
 ### Execution & Snapshot Mechanics
 
@@ -51,7 +52,7 @@ When executing untrusted user-submitted WebAssembly components or Roc-compiled p
 1. **Nested Virtualization & Container Deployment Friction**: `hyperlight-wasm` requires `/dev/kvm` (Linux), `/dev/mshv`, WHP (Windows), or Hypervisor.framework (macOS). Standard unprivileged Kubernetes pods, Cloudflare Workers, Android phones, and many budget cloud VMs lack `/dev/kvm`. On Talos Linux homelab nodes, bare-metal KVM works natively, whereas nested-VM cloud instances incur measurable VM-exit penalties.
 2. **Pre-1.0 Toolchain & API Churn**: `hyperlight-wasm` is explicitly pre-1.0 and currently pins specific multi-toolchain requirements (host Rust, LTS guest Rust, and a pinned nightly for latest Wasmtime guest builds, plus `just >= 1.5.0` and `wasi-sdk` for examples). Wrapping it behind an internal `fleet` trait (`PluginSandbox`) isolates downstream callers from upstream breaking changes.
 3. **Host-Function Marshaling & Boundary Crossing Cost**: While Wasmtime in-process host calls cost nanoseconds, every Hyperlight host call triggers a **VM exit** across the hypervisor boundary. Chatty plugins (e.g., per-frame 60 Hz ROC Arcade entity callbacks or fine-grained DOM/canvas draws) will suffer severe latency amplification under `hyperlight-wasm`; coarse-grained request/response RPCs (one call per HTTP request, hook, or batch job) amortize VM exits cleanly.
-4. **Wasmtime SFI CVE Surface**: Academic and industry audits (e.g., UCSD's *Segue & ColorGuard*, 2025) note that mismatches between Wasmtime's compiler and runtime address-space layout contracts are historically the most common source of Wasmtime isolation CVEs—precisely the class of bug that `hyperlight-wasm`'s second hardware wall neutralizes.
+4. **Wasmtime SFI CVE Surface**: Academic and industry audits (e.g., UCSD's _Segue & ColorGuard_, 2025) note that mismatches between Wasmtime's compiler and runtime address-space layout contracts are historically the most common source of Wasmtime isolation CVEs—precisely the class of bug that `hyperlight-wasm`'s second hardware wall neutralizes.
 5. **Artifact Recompilation Discipline**: Both bare Wasmtime (`.cwasm`) and `hyperlight-wasm` (`.aot`) tie precompiled binaries to exact runtime versions. CI/CD pipelines in `fleet` must key cached AOT artifacts by `(wasm_sha256, runtime_version, target_arch)` and recompile automatically on security patch bumps.
 
 ## 5. Benchmarks, Performance & Cross-Platform / Wasm / Android Implications
@@ -90,16 +91,18 @@ When executing untrusted user-submitted WebAssembly components or Roc-compiled p
 ## 8. Related Research & Primary Citations
 
 ### Related Catalog Articles
+
 - Primary deep dive: [Microsoft Hyperlight (`0.16`–`0.20.0`, 2025–2026)](./microsoft-hyperlight-016-to-020-2025-2026-os-free-micro-vm-hyperlight-wasm-unikraft-and-aarch64-2026.md)
 - Companion Wasm runtime: [`wasm-tools` & Wasmtime Component Model Pipeline](./wasm-tools-wasm-smith-and-wasmtime-component-model-linker-pipeline-2026.md)
 - Companion Wasm optimizer: [Binaryen `wasm-opt` (`version_125`–`134.a`)](./binaryen-wasm-opt-version-125-to-134a-wasm-30-stack-switching-wide-arithmetic-fp16-simd-and-wasm-split-2026.md)
 
 ### Primary External Citations
+
 1. [`hyperlight-dev/hyperlight-wasm` — Official GitHub Repository & Architecture Docs](https://github.com/hyperlight-dev/hyperlight-wasm)
 2. [Microsoft Open Source Blog — Hyperlight Wasm: Fast, Secure, and OS-Free (Mar 26, 2025)](https://opensource.microsoft.com/blog/2025/03/26/hyperlight-wasm-fast-secure-and-os-free/)
 3. [CNCF Blog — Run Linux Applications in Hypervisor-Isolated Micro-VMs with Hyperlight (`hyperlight-unikraft`, Nov 9, 2026)](https://www.cncf.io/blog/2026/11/09/run-linux-applications-in-hypervisor-isolated-micro-vms-with-hyperlight/)
 4. [Wasmtime Official Docs — Release Process, Monthly Cadence & 24-Month LTS Policy](https://docs.wasmtime.dev/stability-release.html)
 5. [Wasmtime Official Docs — Maintainer Release Process & `.cwasm` Version Compatibility](https://docs.wasmtime.dev/contributing-release-process.html)
-6. [UCSD (*Segue & ColorGuard*, Mar 2025) — SFI Performance, Wasmtime Pooling Allocator & Isolation CVE Analysis](https://cseweb.ucsd.edu/~dstefan/pubs/narayan:2025:segue.pdf)
+6. [UCSD (_Segue & ColorGuard_, Mar 2025) — SFI Performance, Wasmtime Pooling Allocator & Isolation CVE Analysis](https://cseweb.ucsd.edu/~dstefan/pubs/narayan:2025:segue.pdf)
 7. [Zylos Research — WebAssembly Sandboxing for AI Agent Runtime Isolation (Mar 12, 2026)](https://zylos.ai/research/2026-03-12-wasm-sandboxing-ai-agent-runtime-isolation/)
 8. [Cosmonic — Isolation for AI Agents: Container, Wasm & Micro-VM Defense-in-Depth](https://cosmonic.com/ai-sandbox/principles/isolation/)

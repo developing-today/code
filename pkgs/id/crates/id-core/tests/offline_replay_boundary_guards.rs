@@ -4,6 +4,8 @@
 //! and scope/capability checks in `ensure_supersedes`, content-addressed ID
 //! tamper detection on serde deserialization, and `EvidenceRequirement::accepts`.
 
+#![allow(clippy::expect_used)]
+
 use std::collections::BTreeSet;
 
 use id_core::boundary::{

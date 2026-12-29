@@ -5,9 +5,10 @@ import { stageLabel, viewLabel } from "./run-trace.mjs";
 import { checkedReleaseSizes } from "./release-sizes.mjs";
 
 const mounted = new WeakMap();
-const caches = { cold: "Cold", warm: "Warm", unknown: "Unknown" };
+const caches = { cold: "Cold", warm: "Warm", partial: "Partial", unknown: "Unknown" };
 const passes = { all: "All runs", run: "Demo", reload: "Restore", replay: "Replay" };
 const stages = {
+  bootMs: "Signed boot", packVerificationMs: "Pack checks",
   fetchMs: "Fetch", verificationMs: "Verification", instantiateMs: "Wasm instantiation",
   initMs: "Initialization", firstViewMs: "First guest view", firstInteractiveMs: "First interactive",
   actionsMs: "Actions", elapsedMs: "Elapsed", frameMs: "Frame interval",
@@ -72,8 +73,8 @@ function snapshot({ appId, buildSha256, source, variants, windowMs, signal }) {
   if (!token(appId) || !hash(buildSha256) || !token(source) || !Number.isSafeInteger(windowMs) ||
       windowMs <= 0 || windowMs > 86_400_000 || !Array.isArray(variants) || !variants.length ||
       new Set(variants.map(v => v.variantHash)).size !== variants.length) throw Error("invalid scope");
-  const states = variants.some(v => v.unknown || v.views?.unknown || v.tuning?.unknown)
-    ? Object.keys(caches) : ["cold", "warm"];
+  const states = Object.keys(caches).filter(key => key === "cold" || key === "warm" ||
+    variants.some(v => v[key] || v.views?.[key] || v.tuning?.[key]));
   const rows = variants.map(({ variantHash, ...reports }, index) => {
     if (!hash(variantHash)) throw Error("invalid variant");
     const row = { variantHash, views: {}, tuning: {}, label: "V" + (index + 1) };
@@ -333,8 +334,8 @@ export function showRunDashboard(region, options) {
         // Pin the approved list on first render. A changed authorization
         // context requires a new mount, never a refresh of the old view.
         scope ??= { signal, appId, buildSha256, source, windowMs,
-          variants: options.variants.map(({ variantHash, cold, warm, unknown, views, tuning }) =>
-            ({ variantHash, cold, warm, unknown, views: { ...views }, tuning: { ...tuning } })) };
+          variants: options.variants.map(({ variantHash, cold, warm, partial, unknown, views, tuning }) =>
+            ({ variantHash, cold, warm, partial, unknown, views: { ...views }, tuning: { ...tuning } })) };
         const next = snapshot(scope);
         if (signal.aborted || mounted.get(region) !== clear) return;
         state = next;

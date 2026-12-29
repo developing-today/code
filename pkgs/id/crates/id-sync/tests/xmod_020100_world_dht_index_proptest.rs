@@ -133,7 +133,10 @@ proptest! {
                     ..
                 }))) if r_tx == tx && addr == client_v4
             );
-            prop_assert!(prepared_ok, "unexpected Prepared reply: {decoded:?}");
+            prop_assert!(
+                prepared_ok,
+                "expected Prepared response for tx from client, got unexpected Prepared reply: {decoded:?}"
+            );
             Ok::<(), TestCaseError>(())
         })?;
     }
@@ -237,7 +240,10 @@ proptest! {
                 Some(Proto::Response(Response::V1(ResponseV1::Stored { tx, addr })))
                     if tx == tx_put && addr == client_v4
             );
-            prop_assert!(stored_ok, "unexpected Stored reply: {decoded_stored:?}");
+            prop_assert!(
+                stored_ok,
+                "expected Stored response for tx_put from client, got unexpected Stored reply: {decoded_stored:?}"
+            );
 
             // 4. Replaying the exact same Put after challenge consumption must be dropped.
             let _ = client_sock.send_to(&good_put, server_addr).await;
@@ -299,7 +305,10 @@ proptest! {
                     Some(Proto::Response(Response::V1(ResponseV1::Prepared { tx: r_tx, .. })))
                         if r_tx == tx
                 );
-                prop_assert!(prepared_ok, "unexpected Prepared probe reply: {decoded:?}");
+                prop_assert!(
+                    prepared_ok,
+                    "expected Prepared response for tx, got unexpected Prepared probe reply: {decoded:?}"
+                );
             }
             Ok::<(), TestCaseError>(())
         })?;

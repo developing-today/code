@@ -1024,9 +1024,7 @@ export function mountWarehouseSim(doc = document) {
   const controller = createSimController();
 
   let viewport = { width: 900, height: 600 };
-  let isDragging = false;
-  let dragMoved = false;
-  let lastPointer = { x: 0, y: 0 };
+  let drag = null;
   let rafId = null;
   let lastFrameMs = 0;
   let accumulator = 0;
@@ -1243,13 +1241,26 @@ export function mountWarehouseSim(doc = document) {
 
   // Pointer pan/zoom/select on canvas
   canvas.addEventListener("pointerdown", (e) => {
-    isDragging = true;
-    dragMoved = false;
-    lastPointer = { x: e.clientX, y: e.clientY };
-    if (typeof canvas.setPointerCapture === "function") canvas.setPointerCapture(e.pointerId);
+    if (drag || e.button !== 0) return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    try {
+      canvas.setPointerCapture?.(e.pointerId);
+    } catch {
+      // The pointer may have expired. Without capture, only track it inside the canvas.
+    }
+  });
+
+  const cancelDrag = (e) => {
+    if (drag?.id === e.pointerId) drag = null;
+  };
+  canvas.addEventListener("pointercancel", cancelDrag);
+  canvas.addEventListener("lostpointercapture", cancelDrag);
+  canvas.addEventListener("pointerleave", (e) => {
+    if (!canvas.hasPointerCapture?.(e.pointerId)) cancelDrag(e);
   });
 
   canvas.addEventListener("pointermove", (e) => {
+    if (drag && drag.id !== e.pointerId) return;
     const rect = canvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
@@ -1260,17 +1271,23 @@ export function mountWarehouseSim(doc = document) {
     if (coordsEl) {
       coordsEl.textContent = `Grid (${grid.gx.toFixed(1)}, ${grid.gy.toFixed(1)}) · World (${Math.round(world.x)}, ${Math.round(world.y)})`;
     }
-    if (isDragging) {
-      const dx = e.clientX - lastPointer.x;
-      const dy = e.clientY - lastPointer.y;
-      if (Math.hypot(dx, dy) > 2) dragMoved = true;
-      lastPointer = { x: e.clientX, y: e.clientY };
+    if (drag) {
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      // Keep the press origin until the gesture crosses the tap tolerance.
+      if (!drag.moved && Math.hypot(dx, dy) <= 2) return;
+      drag.moved = true;
+      drag.x = e.clientX;
+      drag.y = e.clientY;
       controller.panBy(dx, dy);
     }
   });
 
   canvas.addEventListener("pointerup", (e) => {
-    if (!dragMoved) {
+    if (!drag || drag.id !== e.pointerId) return;
+    const tap = !drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) <= 2;
+    drag = null;
+    if (tap) {
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
@@ -1280,7 +1297,6 @@ export function mountWarehouseSim(doc = document) {
       const hit = controller.hitTest(world.x, world.y, hitRadius);
       controller.selectCabinet(hit ? hit.id : null);
     }
-    isDragging = false;
   });
 
   canvas.addEventListener(

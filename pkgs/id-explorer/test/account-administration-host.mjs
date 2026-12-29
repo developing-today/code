@@ -42,7 +42,7 @@ function comparison(host, actor) {
 }
 
 export class AdministrationFixture {
-  constructor(storage, accounts, operator) {
+  constructor(storage, accounts, operator, cases) {
     this.operator = operator;
     this.authority = accounts.namespaces;
     const { sql } = this.authority;
@@ -51,6 +51,7 @@ export class AdministrationFixture {
     sql("CREATE TABLE IF NOT EXISTS fixture_recordings(payload TEXT NOT NULL)");
     this.catalog = new Catalog(storage.sql, [], { localPackageDecision: () => this.decision });
     this.admin = new AccountAdministration(accounts, this.catalog, {
+      prepareAccountDisposition: cases?.prepareAccountDisposition.bind(cases),
       policies: [{ context: "play", pin: operator.slice(2), classification: "internal" }],
       key: actor => {
         if (this.interrupt) {

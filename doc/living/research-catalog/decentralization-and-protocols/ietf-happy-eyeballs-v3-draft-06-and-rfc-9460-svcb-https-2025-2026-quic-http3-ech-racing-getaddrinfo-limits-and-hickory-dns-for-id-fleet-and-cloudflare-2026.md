@@ -14,6 +14,7 @@ Legacy dual-stack connection racing (`RFC 6555` Happy Eyeballs v1, 2012; `RFC 83
 Across 2025–2026, the IETF **HAPPY Working Group** has advanced **Happy Eyeballs Version 3** (`draft-ietf-happy-happyeyeballs-v3-00` in Apr 2025 through **`-06` on Nov 26, 2026**, updated Dec 4, 2026; authors Tommy Pauly, David Schinazi, Kenichi Ishibashi, and Nidhi Jaju) to standardize concurrent multi-protocol, multi-address connection establishment ([IETF Datatracker](https://datatracker.ietf.org/doc/draft-ietf-happy-happyeyeballs-v3/); [Draft History](https://datatracker.ietf.org/doc/draft-ietf-happy-happyeyeballs-v3/history/)).
 
 Key 2025–2026 developments verified from primary sources:
+
 - **`HTTPS` (Type 65) DNS volume hit 7% of `1.1.1.1` traffic:** Cloudflare Radar measured `HTTPS` as the **third most requested DNS record type** (7.0%) in the week ending Sep 6, 2026, trailing only `A` (65.5%) and `AAAA` (20.4%) ([DNS Check, Sep 2026](https://www.dnscheck.co/blog/dns-monitoring/2026/09/06/https-and-svcb-record-monitoring.html)).
 - **Tighter Resolution Delay (`25 ms`) & strict ECH pending rules in `-06`:** While `-03` (Mar 2026) recommended a `50 ms` Resolution Delay waiting for `AAAA`/`SVCB` after `A` arrives, **`-06` (Nov 2026) tightens the recommended Resolution Delay to `25 ms`** and defines a 3-part rule specifying exactly when clients **MUST pend** handshakes waiting for security-critical `SVCB` parameters like `ech` ([IETF Datatracker `-06`](https://datatracker.ietf.org/doc/draft-ietf-happy-happyeyeballs-v3/); [Draft `-03`](https://www.ietf.org/archive/id/draft-ietf-happy-happyeyeballs-v3-03.html)).
 - **POSIX `getaddrinfo()` blocks full HEv2/HEv3 adoption in portable libraries:** Because `getaddrinfo()` neither streams asynchronous per-RR results nor returns `SVCB`/`HTTPS` records, `curl` still uses an RFC 6555-derived parallel racer (`QUIC-IPv6` → `QUIC-IPv4` → `TCP-IPv6` → `TCP-IPv4`, adding a new parallel attempt every `200 ms` since `curl 8.16.0`, Aug 2025) ([Daniel Stenberg](https://daniel.haxx.se/blog/2025/08/04/even-happier-eyeballs/); [curl/curl#19904](https://github.com/curl/curl/issues/19904)). In Rust, full HEv3 requires an async DNS stack such as [`hickory-dns`](./hickory-dns-0260-to-0264-dec-2026-doq-doh3-rfc9539-android-dns-cloudflare-h3-grease-and-dnssec-cve-hardening-for-iroh-id-and-fleet-2026.md) over DoH/DoQ/DoT rather than `std::net::ToSocketAddrs`.
@@ -23,7 +24,9 @@ Key 2025–2026 developments verified from primary sources:
 ## 2. Protocol Architecture: `RFC 9460` + Happy Eyeballs v3 (`-06`)
 
 ### 2.1 `SVCB` and `HTTPS` (`RFC 9460`) Record Semantics
+
 Standardized in Nov 2023, `RFC 9460` introduces two DNS resource records—generic `SVCB` (using underscored scheme prefixes like `_dns.resolver.example.com`) and web-specialized `HTTPS` (Type 65, queried directly at the origin name)—with two operating modes ([DNS Override](https://www.dnsoverride.com/https-svcb-records-rfc-9460/); [Simon Painter Guide, Mar 2026](https://www.simonpainter.com/svcb-https-records)):
+
 - **`AliasMode` (`priority = 0`):** Points a zone apex or hostname to another target name without breaking `NS`/`SOA` rules that forbid apex `CNAME`s; requires following an additional `SVCB`/`HTTPS` query.
 - **`ServiceMode` (`priority = 1..65535`, lower preferred):** Publishes connection metadata directly in DNS:
   - `alpn="h3,h2"` — advertises HTTP/3 over QUIC on cold first-visit connections without waiting for an `Alt-Svc` header.
@@ -33,11 +36,12 @@ Standardized in Nov 2023, `RFC 9460` introduces two DNS resource records—gener
   - Implicit HTTPS upgrade: presence of a usable `HTTPS` record instructs clients to treat cleartext `http://` as an opportunistic 307 upgrade to `https://` (bounded by DNS trust).
 
 ### 2.2 The 4-Phase Happy Eyeballs v3 Algorithm (`draft-ietf-happy-happyeyeballs-v3-06`)
+
 1. **Asynchronous Multi-RR DNS Resolution (Section 4):** Clients fire queries immediately in priority order: **(1) `SVCB`/`HTTPS`, (2) `AAAA`, (3) `A`**. If `A` arrives first, the client waits up to the **Resolution Delay (recommended `25 ms` in `-06`, down from `50 ms` in `-03`)** for `AAAA` and `SVCB`/`HTTPS` before starting connections. Dynamic updates during setup (e.g., DNS Push Notifications `RFC 8765` or TTL expirations) can add or invalidate endpoints mid-race (Section 7).
 2. **Mandatory Pending Rule for Security Parameters (Section 4 / Page 22):** Clients **MUST pend** starting handshakes for `SVCB`/`HTTPS` if and only if **all three** conditions hold:
    - DNS responses are cryptographically protected (**DNSSEC or encrypted DNS**—over unencrypted/unsigned DNS, `SVCB` is opportunistic and waiting is optional);
    - The client implements the security-related `SvcParamKey` (e.g., `ech`);
-   - The client relies on `SVCB` to enable that security property (pure latency optimizations like `tls-supported-groups` key-share prediction do *not* require blocking).
+   - The client relies on `SVCB` to enable that security property (pure latency optimizations like `tls-supported-groups` key-share prediction do _not_ require blocking).
 3. **Three-Level Endpoint Grouping & Sorting (Section 5):**
    - **Level 1:** Application protocol and security requirements (default policy favors **QUIC / HTTP/3** over TCP because QUIC establishes a secure connection in one flight, plus ECH-capable endpoints). Clients supporting both `Alt-Svc` and `HTTPS` records SHOULD keep attempts consistent per `RFC 9460` Section 9.3.
    - **Level 2:** `SVCB` `SvcPriority` ordering.
@@ -48,14 +52,14 @@ Standardized in Nov 2023, `RFC 9460` introduces two DNS resource records—gener
 
 ## 3. Evolution & Implementation Matrix (2025–2026)
 
-| Standard / Implementation | DNS Resolution Model | Protocol & Security Racing | Default Stagger / Delay | Primary Limitation / Caveat |
-|---|---|---|---|---|
-| **Happy Eyeballs v1 (`RFC 6555`, 2012)** | Blocking `A`/`AAAA` | IPv6 vs. IPv4 TCP only | ~150–300 ms | No async DNS, no QUIC, no `SVCB`/ECH |
-| **Happy Eyeballs v2 (`RFC 8305`, 2017)** | Async `AAAA`/`A` | IPv6 vs. IPv4 TCP only | `50 ms` resolution / `250 ms` connect | Ignored by `getaddrinfo()`-bound libraries; no QUIC or `SVCB` |
-| **Happy Eyeballs v3 (`draft-06`, Nov 2026)** | Async `SVCB`/`HTTPS` → `AAAA` → `A` | QUIC (`h3`) vs. TCP (`h2`), ECH pending rule, NAT64, DNS push updates | **`25 ms`** recommended Resolution Delay | Active Internet-Draft (expires May 31, 2027); requires non-POSIX async DNS |
-| **`curl 8.16.0+` (Aug 2025)** | Portable resolver (`getaddrinfo` / c-ares) | `QUIC-IPv6` → `QUIC-IPv4` → `TCP-IPv6` → `TCP-IPv4` | **`200 ms`** parallel escalation per address | Explicitly does not implement full RFC 8305 or HEv3 (`curl#19904`) |
-| **Browsers (Chrome / Firefox / Safari)** | Built-in DoH/DoQ + Type 65 (`HTTPS`) | Full `HTTPS` RR + `h3` + ECH (Chrome/Firefox; Safari `HTTPS` RR since iOS 14/macOS 11) | Engine-tuned (10–250 ms) | Corporate middleboxes / captive portals dropping UDP 443 or Type 65 |
-| **Rust (`hickory-dns` + `rustls` + `noq`/`quiche`)** | Native async `SVCB`/`HTTPS` + `AAAA` + `A` over DoH/DoQ | Composable: `hickory-dns 0.26.x` → `rustls` ECH → QUIC/TCP racer | App-configurable (`25 ms` resolution) | No single turnkey HEv3 crate yet in `hyper-util`/`reqwest` |
+| Standard / Implementation                            | DNS Resolution Model                                    | Protocol & Security Racing                                                             | Default Stagger / Delay                      | Primary Limitation / Caveat                                                |
+| ---------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------- |
+| **Happy Eyeballs v1 (`RFC 6555`, 2012)**             | Blocking `A`/`AAAA`                                     | IPv6 vs. IPv4 TCP only                                                                 | ~150–300 ms                                  | No async DNS, no QUIC, no `SVCB`/ECH                                       |
+| **Happy Eyeballs v2 (`RFC 8305`, 2017)**             | Async `AAAA`/`A`                                        | IPv6 vs. IPv4 TCP only                                                                 | `50 ms` resolution / `250 ms` connect        | Ignored by `getaddrinfo()`-bound libraries; no QUIC or `SVCB`              |
+| **Happy Eyeballs v3 (`draft-06`, Nov 2026)**         | Async `SVCB`/`HTTPS` → `AAAA` → `A`                     | QUIC (`h3`) vs. TCP (`h2`), ECH pending rule, NAT64, DNS push updates                  | **`25 ms`** recommended Resolution Delay     | Active Internet-Draft (expires May 31, 2027); requires non-POSIX async DNS |
+| **`curl 8.16.0+` (Aug 2025)**                        | Portable resolver (`getaddrinfo` / c-ares)              | `QUIC-IPv6` → `QUIC-IPv4` → `TCP-IPv6` → `TCP-IPv4`                                    | **`200 ms`** parallel escalation per address | Explicitly does not implement full RFC 8305 or HEv3 (`curl#19904`)         |
+| **Browsers (Chrome / Firefox / Safari)**             | Built-in DoH/DoQ + Type 65 (`HTTPS`)                    | Full `HTTPS` RR + `h3` + ECH (Chrome/Firefox; Safari `HTTPS` RR since iOS 14/macOS 11) | Engine-tuned (10–250 ms)                     | Corporate middleboxes / captive portals dropping UDP 443 or Type 65        |
+| **Rust (`hickory-dns` + `rustls` + `noq`/`quiche`)** | Native async `SVCB`/`HTTPS` + `AAAA` + `A` over DoH/DoQ | Composable: `hickory-dns 0.26.x` → `rustls` ECH → QUIC/TCP racer                       | App-configurable (`25 ms` resolution)        | No single turnkey HEv3 crate yet in `hyper-util`/`reqwest`                 |
 
 ---
 
@@ -66,7 +70,7 @@ Standardized in Nov 2023, `RFC 9460` introduces two DNS resource records—gener
    - Stale `ipv4hint`/`ipv6hint` addresses cause multi-hundred-millisecond timeout stalls before falling back to `A`/`AAAA`.
    - Truncated or rotated `ech` configs trigger TLS handshake retries or hard ECH failures.
 2. **ECH config loss & socket leaks across concurrent racers:** Real-world HEv3-style async racers have hit subtle state bugs—for example, `urllib3.future` `2.19.910` (Apr 2026) had to fix `ech_config_list` failing to propagate to concurrent Happy Eyeballs contestants (`jawah/niquests#381`), and `2.24` fixed unclosed sockets leaking from losing async contestants ([urllib3.future CHANGES.rst](https://github.com/jawah/urllib3.future/blob/main/CHANGES.rst)).
-3. **Unencrypted DNS undermines ECH:** Fetching `HTTPS` `ech` keys over plaintext UDP port 53 leaks the target hostname in DNS anyway and allows on-path stripping; HEv3 `-06` therefore makes waiting for `SVCB` mandatory *only* when DNS is cryptographically protected (DoH/DoQ/DoT or DNSSEC).
+3. **Unencrypted DNS undermines ECH:** Fetching `HTTPS` `ech` keys over plaintext UDP port 53 leaks the target hostname in DNS anyway and allows on-path stripping; HEv3 `-06` therefore makes waiting for `SVCB` mandatory _only_ when DNS is cryptographically protected (DoH/DoQ/DoT or DNSSEC).
 4. **POSIX `getaddrinfo()` trap in Android/Linux/Nix tools:** Any Rust binary relying on `std::net::ToSocketAddrs` cannot query `HTTPS`/`SVCB` records or apply the `25 ms` Resolution Delay, forcing cold HTTP/3 misses and blocking ECH.
 
 ---

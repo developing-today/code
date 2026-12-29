@@ -206,6 +206,19 @@ export class Catalog {
       started INTEGER NOT NULL, revision INTEGER, PRIMARY KEY(id, actor))`);
     this.rows("CREATE INDEX IF NOT EXISTS closed_visits ON visit_order(started) WHERE revision IS NULL");
     this.#counted = countedTables(this.rows);
+    this.#ensureStoreTables();
+  }
+
+  #ensureStoreTables() {
+    // A reopened SQL handle already has these tables and indexes. Check
+    // their presence once instead of attempting eleven individual CREATEs.
+    // A fresh or partially migrated catalog still runs every idempotent DDL.
+    const existing = this.one(`SELECT count(*) AS n FROM sqlite_master
+      WHERE (type = 'table' AND name IN ('release_history', 'publisher_tokens',
+        'app_usage', 'replay_counts', 'cabinet_placements', 'cabinet_location_history', 'arcade_layout'))
+      OR (type = 'index' AND name IN ('release_history_lookup', 'publisher_tokens_actor',
+        'cabinet_placements_station', 'cabinet_history_lookup'))`);
+    if (existing?.n === 11) return;
     this.rows(`CREATE TABLE IF NOT EXISTS release_history (
       seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, namespace TEXT NOT NULL,
       name TEXT NOT NULL, version TEXT NOT NULL, manifest TEXT NOT NULL,

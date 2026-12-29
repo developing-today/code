@@ -178,6 +178,60 @@ test("local retraction stays private, quarantine blocks execution and revocation
   assert.equal(allowed, false);
 });
 
+test("late local retraction labels the returned bytes and rechecks their exact digest", async () => {
+  const { host, text, bundle } = await recorded();
+  for (const trigger of ["export", "source"]) {
+    const inspected = new Set();
+    const player = historicalPlayer({ ...host, local({ source }) {
+      if (source.runId === "old")
+        return trigger === "source" && inspected.size ? "local-retracted" : "active";
+      inspected.add(source.sha256);
+      return trigger === "export" && inspected.size === 1 ? "local-retracted" : "active";
+    } });
+    const run = await player.play(text);
+    assert.equal(run.initial.retracted, false);
+    const result = await run.end();
+    assert.equal(result.retracted, true);
+    assert.equal(result.publishable, false);
+    const { bundle: fresh, sha256 } = reimportRunBundle(result.transcript);
+    assert.equal(inspected.size, 2);
+    assert.ok(inspected.has(sha256));
+    assert.equal(fresh.frames[0].payload.historical.retracted, true);
+    assert.equal(fresh.header.consent.publicGraph, false);
+    assert.equal(fresh.header.consent.replicate, false);
+    const proof = await historicalPlayer(host).exact(result.transcript);
+    assert.equal(proof.status, "exact");
+    assert.equal(proof.retracted, true);
+    assert.equal(exportRunJson(bundle), text);
+  }
+});
+
+test("a corrected export still needs approval and cannot keep a live fallback", async () => {
+  const { host, text } = await recorded();
+  const inspected = new Set();
+  const player = historicalPlayer({ ...host, local({ source }) {
+    if (source.runId === "old") return "active";
+    inspected.add(source.sha256);
+    return inspected.size === 1 ? "local-retracted" : "quarantined";
+  } });
+  const run = await player.play(text);
+  await assert.rejects(run.end(), /quarantined/);
+  assert.equal(inspected.size, 2);
+
+  const missing = await recorded({ missing: "not_found" });
+  let reads = 0;
+  const live = historicalPlayer({ ...missing.host,
+    local: ({ source }) => source.runId === "old" ? "active" : "local-retracted",
+    current: { id: "live/v1", read() {
+      reads++;
+      return { answer: reply("red"), binding: digest(encode("binding")) };
+    } },
+  });
+  const fresh = await live.play(missing.text);
+  await assert.rejects(fresh.end(), /read-denied/);
+  assert.equal(reads, 1);
+});
+
 test("release and dependency authorization survive neither a changed grant nor a changed digest", async () => {
   const { text, host } = await recorded();
   let allowed = true;
