@@ -12,13 +12,13 @@
 //! Covers fail-closed identifier parsing, resolved roster membership across
 //! add/remove operations, and shared-store cache invalidation on live ingest.
 
+use id_core::hex::hex_encode;
 use id_core::membership::AuthId;
 use id_core::waiting::{AuthorKey, WaitingLimits};
 use id_events::event_store::EventStore;
 use id_store::chain::{ChainExt, Event, sign};
 use id_store::store_traits::SharedEventStore;
 use id_sync::graph_frontier::GraphFrontier;
-use id_core::hex::hex_encode;
 use id_sync::relay_gate::MembershipFrontier;
 use p2panda_auth::Access;
 use p2panda_auth::group::{GroupAction, GroupMember};

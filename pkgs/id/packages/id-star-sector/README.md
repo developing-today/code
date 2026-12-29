@@ -71,3 +71,31 @@ Travel fuel costs (`Sector.distance`): `0` to the same port, `3` between
   the same verified replay as `Sector.replay` and returns full move, jump,
   purchase, sale, fuel, and credit accounting with no partial ledger on
   rejection. This is local replay arithmetic, not proof of live play.
+
+## Testing
+
+```sh
+cd pkgs/id/packages/id-star-sector
+roc test tests/package.roc
+```
+
+Or from the repository root:
+
+```sh
+roc test pkgs/id/packages/id-star-sector/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Sector]` with zero package dependencies.
+- [tests/package.roc](tests/package.roc) imports this package via the `sector` alias (`package [Consumer, OpportunityConsumer, LedgerConsumer] { sector: "../package.roc" }`).
+- Consumer test modules (49 `expect` assertions total):
+  - [tests/Consumer.roc](tests/Consumer.roc) — 40 `expect` assertions.
+  - [tests/OpportunityConsumer.roc](tests/OpportunityConsumer.roc) — 5 `expect` assertions.
+  - [tests/LedgerConsumer.roc](tests/LedgerConsumer.roc) — 4 `expect` assertions.
+- Companion consumer example: [star-sector-stdio](../../examples/star-sector-stdio/README.md).
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

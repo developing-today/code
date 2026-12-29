@@ -1411,8 +1411,8 @@ restore = |raw| match RocJson.decode(raw) {
                 cols: if cols == 0 { 80 } else if cols > 1000 { 1000 } else { cols },
                 rows: if rows == 0 { 24 } else if rows > 1000 { 1000 } else { rows },
                 term_type: if term_raw == "" { "xterm-256color" } else { term_raw },
-                iac_log: cap_log(List.map(json_str_list_or(obj, "iac_log"), |entry| Line.sanitize(entry))),
-                echo_log: cap_log(List.map(json_str_list_or(obj, "echo_log"), |entry| Line.sanitize(entry))),
+                iac_log: cap_log(List.map(RocJson.get_strings(obj, "iac_log"), |entry| Line.sanitize(entry))),
+                echo_log: cap_log(List.map(RocJson.get_strings(obj, "echo_log"), |entry| Line.sanitize(entry))),
                 steps: json_u64_or(obj, "steps", 0),
                 last_msg: Line.sanitize(RocJson.get_string_or(obj, "last_msg", "READY telnet-viewer NAWS=80x24 TTYPE=xterm-256color")),
                 seed: json_u64_or(obj, "seed", 0),
@@ -1472,18 +1472,6 @@ json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
         Err(_) => fallback
     }
     Err(_) => fallback
-}
-
-json_str_list_or : RocJson, Str -> List(Str)
-json_str_list_or = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => List.fold(items, [], |acc, it| match RocJson.as_string(it) {
-            Ok(s) => List.append(acc, s)
-            Err(_) => acc
-        })
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 parse_u64_or : Str, U64 -> U64

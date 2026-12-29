@@ -6,9 +6,8 @@ use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use id_worlds::instance_pool::{
-    DrainCheckpointHook, GameInstanceDescriptor, GraduationError, GraduationSnapshot,
-    HostingShape, InstancePersistenceClass, InstancePoolConfig, ShapeObligations,
-    verify_graduation_invariants,
+    DrainCheckpointHook, GameInstanceDescriptor, GraduationError, GraduationSnapshot, HostingShape,
+    InstancePersistenceClass, InstancePoolConfig, ShapeObligations, verify_graduation_invariants,
 };
 use proptest::prelude::*;
 
@@ -24,9 +23,11 @@ fn arb_shape() -> impl Strategy<Value = HostingShape> {
 fn arb_persistence() -> impl Strategy<Value = InstancePersistenceClass> {
     prop_oneof![
         Just(InstancePersistenceClass::Ephemeral),
-        any::<u64>().prop_map(|checkpoint_interval_secs| InstancePersistenceClass::AutoSaved {
-            checkpoint_interval_secs,
-        }),
+        any::<u64>().prop_map(
+            |checkpoint_interval_secs| InstancePersistenceClass::AutoSaved {
+                checkpoint_interval_secs,
+            }
+        ),
         ("[a-z0-9_-]{1,16}", prop::option::of("[a-z0-9_-]{1,16}")).prop_map(
             |(gc_pin_id, lease_id)| InstancePersistenceClass::PinnedPermanent {
                 gc_pin_id,

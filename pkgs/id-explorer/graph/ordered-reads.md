@@ -90,6 +90,15 @@ usable copy, exhausted peer misses or missing target bytes yields
 `unavailable`. An exact hash request keeps its own `not_found` result for
 missing bytes. Replay delivers the original recorded answer in either case.
 
+The browser scalar reader snapshots up to 16 host-configured peers.
+Each joined lookup gets four seconds across peers by default. Resolving
+a name and fetching its target are separate lookups so a direct hash
+caller can join the same download. One peer has 1.2 seconds for the
+blob plus its descriptor, including streamed bodies. Hosts can set
+`timeoutMs` and `hopMs` on `createGraphReader` from 1 to 30,000 ms.
+A timeout aborts the fetch, allows the next peer within the remaining
+budget and cannot confirm absence or replace a binding after the fact.
+
 The public cache shares the native key and value limits, FIFO eviction,
 explicit keep and exact remove. The byte allowance counts UTF-8 keys and
 tagged payloads. It excludes the index and database overhead. Browser

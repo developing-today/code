@@ -31,6 +31,26 @@ export function validGraphRequest(args) {
     (args.version === undefined || (typeof args.version === "string" && /^\d{1,9}(\.\d{1,9}){0,2}$/.test(args.version)));
 }
 
+// The scalar reader and the batch host keep the same bounded projection.
+// Historical offline entries may lack a sequence or a registry claim.
+export function graphBinding(binding, requestedVersion) {
+  const { target, version = null, via, seq, created, namespaceId, claimId } = binding;
+  const id = x => typeof x === "string" && REF.test(x);
+  if (!id(target) || !["newest", "version", "kept"].includes(via) ||
+      !(version === null || typeof version === "string" && /^\d{1,9}(\.\d{1,9}){0,2}$/.test(version)) ||
+      ![seq, created].every(n => n === undefined || Number.isSafeInteger(n) && n >= 0) ||
+      ![namespaceId, claimId].every(x => x === undefined || id(x))) return null;
+  if (requestedVersion !== undefined) {
+    const rank = s => (s + ".0.0").split(".").slice(0, 3).map(Number).join(".");
+    if (via === "newest" || version === null || rank(version) !== rank(requestedVersion)) return null;
+  } else if (via === "version") return null;
+  const row = { target, version, via };
+  for (const [k, v] of Object.entries({ seq, created, namespaceId, claimId })) {
+    if (v !== undefined) row[k] = v;
+  }
+  return row;
+}
+
 /** Anonymous public objects only. Never use this shared store for account or private reads. */
 export function browserObjects(idb = globalThis.indexedDB) {
   let opening;
@@ -112,17 +132,24 @@ async function readMetadata(response) {
 
 /** Read from an ID graph server. Another host can supply any object with the same three methods. */
 export function httpUpstream(base = API, send = (...args) => fetch(...args)) {
-  const ask = async query => {
+  const ask = async (query, signal) => {
     let response;
     const url = base + "?" + new URLSearchParams(query);
     try {
       response = await send(url, {
-        credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+        credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
         ...(query.name ? { cache: "no-store" } : {}),
       });
     } catch { throw refusal("unavailable", "The graph cannot be reached."); }
+    if (signal?.aborted) {
+      void response.body?.cancel().catch(() => {});
+      throw refusal("unavailable", "The graph took too long to answer.");
+    }
     if (response.status === 404) {
-      if (!query.name || base !== API) return null;
+      if (!query.name || base !== API) {
+        void response.body?.cancel().catch(() => {});
+        return null;
+      }
       // Only the authenticated same-origin graph resolver can retire its
       // own binding. An HTTP error page or a peer miss cannot do so.
       if (globalThis.location?.protocol === "https:" &&
@@ -135,21 +162,24 @@ export function httpUpstream(base = API, send = (...args) => fetch(...args)) {
       await response.body?.cancel().catch(() => {});
       throw refusal("unavailable", "The resolver did not confirm absence.");
     }
-    if (!response.ok) throw refusal("unavailable", "The graph could not answer.");
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw refusal("unavailable", "The graph could not answer.");
+    }
     return response;
   };
   return {
-    async object(ref, limit) {
-      const response = await ask({ blob: ref });
+    async object(ref, limit, signal) {
+      const response = await ask({ blob: ref }, signal);
       if (!response) return null;
       return readBytes(response, limit);
     },
-    async describe(id) {
-      const response = await ask({ id });
+    async describe(id, signal) {
+      const response = await ask({ id }, signal);
       return response && (await readMetadata(response)).object;
     },
-    async name(name, version) {
-      const response = await ask({ name, ...(version === undefined ? {} : { version }) });
+    async name(name, version, signal) {
+      const response = await ask({ name, ...(version === undefined ? {} : { version }) }, signal);
       return response === authoritativeMiss ? response : response && readMetadata(response);
     },
   };
@@ -171,9 +201,39 @@ function encode(bytes) {
  * @param {(object: object) => string} options.descriptor graph ID of an object's description
  * @param {{get:Function,set:Function,delete:Function}} [options.objects] local store
  * @param {{object:Function,describe:Function,name:Function}[]} options.upstreams asked in order
+ * @param {number} [options.timeoutMs] total upstream allowance per joined lookup
+ * @param {number} [options.hopMs] maximum duration of one upstream attempt
  */
-export function createGraphReader({ digest, descriptor, objects, upstreams }) {
-  const open = new Map();
+export function createGraphReader({ digest, descriptor, objects, upstreams, timeoutMs = 4000, hopMs = 1200 }) {
+  if (!Array.isArray(upstreams) || upstreams.length > 16 ||
+      !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000 ||
+      !Number.isSafeInteger(hopMs) || hopMs < 1 || hopMs > 30000)
+    throw new RangeError("Invalid graph lookup budget.");
+  const peers = upstreams.slice(), open = new Map();
+
+  // Fetch aborts both the request and its response stream. Race even a
+  // custom adapter that ignores cancellation. Only the winner may write
+  // to storage, and a late blob must never trigger another request.
+  async function attempt(lookup, job) {
+    const remaining = lookup.deadline - performance.now();
+    const expired = () => refusal("unavailable", "The graph took too long to answer.");
+    if (remaining <= 0) throw expired();
+    const controller = new AbortController();
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        // A final slice consumes the lookup even if the clock rounds down.
+        if (remaining <= hopMs) lookup.deadline = 0;
+        reject(expired());
+        controller.abort();
+      }, Math.min(hopMs, Math.ceil(remaining)));
+    });
+    try {
+      return await Promise.race([timeout, job(controller.signal)]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   const describes = (file, ref) => {
     try { return file?.kind === "file" && typeof file.hash === "string" && REF.test(file.hash) && descriptor(file) === ref; }
@@ -227,21 +287,25 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
     const here = await local(ref);
     if (here) return here;
     let problem = null;
-    for (const upstream of upstreams) {
+    const lookup = { deadline: peers.length ? performance.now() + timeoutMs : 0 };
+    for (const upstream of peers) {
       try {
-        const bytes = await upstream.object(ref, MAX_ANSWER);
-        if (!bytes) continue;
-        const hash = bound(bytes);
-        if (hash !== ref) {
-          // An object ID covers the file's description, which names the bytes' hash.
-          const file = await upstream.describe(ref);
+        const hit = await attempt(lookup, async signal => {
+          const bytes = await upstream.object(ref, MAX_ANSWER, signal);
+          if (!bytes || signal.aborted) return null;
+          const hash = bound(bytes);
+          if (hash === ref) return { hash, bytes };
+          // The blob and its matching descriptor share one hop allowance.
+          const file = await upstream.describe(ref, signal);
           if (!describes(file, ref) || file.hash !== hash)
             throw refusal("bad_content", "The bytes do not match the requested hash.");
           checkSize(file, bytes);
-          await keep(ref, { file });
-        }
-        await keep(hash, bytes);
-        return { ref: hash, bytes };
+          return { hash, bytes, file };
+        });
+        if (!hit) continue;
+        if (hit.file) await keep(ref, { file: hit.file });
+        await keep(hit.hash, hit.bytes);
+        return { ref: hit.hash, bytes: hit.bytes };
       } catch (error) {
         problem = error.code ? error : refusal("bad_content", "The graph sent an invalid answer.");
       }
@@ -259,17 +323,18 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
 
   async function resolve(name, version) {
     const key = "name:" + name + "@" + (version ?? "");
-    let problem = null, away = upstreams.length === 0;
-    for (const upstream of upstreams) {
+    let problem = null, away = peers.length === 0;
+    const lookup = { deadline: peers.length ? performance.now() + timeoutMs : 0 };
+    for (const upstream of peers) {
       try {
-        const found = await upstream.name(name, version);
+        const found = await attempt(lookup, signal => upstream.name(name, version, signal));
         if (found === authoritativeMiss) {
           await forget(key);
           return null;
         }
         if (!found) continue;
-        if (typeof found.target !== "string" || !REF.test(found.target)) throw refusal("bad_content", "Invalid graph name.");
-        const binding = { target: found.target, version: found.version ?? null, via: version === undefined ? "newest" : "version" };
+        const binding = graphBinding({ ...found, via: version === undefined ? "newest" : "version" }, version);
+        if (!binding) throw refusal("bad_content", "Invalid graph name.");
         await keep(key, { binding });
         return binding;
       } catch (error) {
@@ -282,12 +347,15 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
     // Without a connection, keep using what this name last meant here. The
     // answer says so, because the name may have moved since.
     const last = away && staleAllowed ? (await kept(key))?.binding : null;
-    if (last && REF.test(last.target)) return { ...last, via: "kept" };
+    if (last) {
+      const binding = graphBinding({ ...last, via: "kept" }, version);
+      if (binding) return binding;
+    }
     throw problem ?? refusal("unavailable", "No upstream could resolve this name.");
   }
 
   /** Answer one validated request. Rejects with a stable `code`. */
-  return async function read(args) {
+  return async function read(args, onBinding) {
     if (!validGraphRequest(args)) throw refusal("bad_args", "Ask for one exact hash, or a name and version.");
     const { name, version, ref: requested } = args;
     const label = requested ? null : await join(JSON.stringify([name, version]), () => resolve(name, version));
@@ -299,10 +367,14 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
       if (label && error.code === "not_found") throw refusal("unavailable", "The named object is unavailable.");
       throw error;
     });
-    return {
+    const answer = {
       ref, size: bytes.length, ...encode(bytes),
       ...(label ? { name, version: label.version, via: label.via } : {}),
     };
+    // Give each host call its own copy, even for joined downloads. No
+    // resolver metadata extends the guest ABI or the host event byte cap.
+    if (label && typeof onBinding === "function") onBinding({ ...label });
+    return answer;
   };
 }
 

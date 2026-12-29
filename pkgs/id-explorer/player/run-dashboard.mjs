@@ -5,9 +5,10 @@ import { stageLabel, viewLabel } from "./run-trace.mjs";
 import { checkedReleaseSizes } from "./release-sizes.mjs";
 
 const mounted = new WeakMap();
-const caches = { cold: "Cold", warm: "Warm", unknown: "Unknown" };
+const caches = { cold: "Cold", warm: "Warm", partial: "Partial", unknown: "Unknown" };
 const passes = { all: "All runs", run: "Demo", reload: "Restore", replay: "Replay" };
 const stages = {
+  bootMs: "Signed boot", packVerificationMs: "Pack checks",
   fetchMs: "Fetch", verificationMs: "Verification", instantiateMs: "Wasm instantiation",
   initMs: "Initialization", firstViewMs: "First guest view", firstInteractiveMs: "First interactive",
   actionsMs: "Actions", elapsedMs: "Elapsed", frameMs: "Frame interval",
@@ -43,14 +44,37 @@ function total(report, key) {
   return report.totals[key] === null ? "Overflow" : number(report.totals[key]);
 }
 
+// Single-principal and administrative reports have distinct access
+// policies. Only their finished, redacted rows share a table format.
+export function stageCosts(rows, table, counters = stageCounters) {
+  const insert = table("Stage costs", ["Component · stage", "Samples", "Failed",
+    "p50 (ms)", "p90 (ms)", "p99 (ms)", "Requests", "Bytes transferred", "Cache hits", "Bytes from cache"]);
+  for (const series of rows) {
+    const { elapsedMs } = series.metrics;
+    insert(stageLabel(series), [number(elapsedMs.n), number(series.failed), ...ranks(elapsedMs),
+      ...stageCounters.map(name => total(series, name))]);
+  }
+  for (const key of counters) {
+    if (!stageCounters.includes(key)) throw Error("unknown transfer measure");
+    const counter = table("Stage transfers · " + transfers[key],
+      ["Component · stage", "Total", "Samples", "p50", "p90", "p99"], key);
+    for (const series of rows) {
+      // A span can finish without reporting any transfer counters.
+      // Each counter has its own sample count and rank thresholds.
+      const metric = series.metrics[key];
+      counter(stageLabel(series), [total(series, key), number(metric.n), ...ranks(metric)]);
+    }
+  }
+}
+
 // Scope and lifetime are supplied by the authorized harness. A mismatched
 // report invalidates the entire comparison. Do not retain the prior view.
 function snapshot({ appId, buildSha256, source, variants, windowMs, signal }) {
   if (!token(appId) || !hash(buildSha256) || !token(source) || !Number.isSafeInteger(windowMs) ||
       windowMs <= 0 || windowMs > 86_400_000 || !Array.isArray(variants) || !variants.length ||
       new Set(variants.map(v => v.variantHash)).size !== variants.length) throw Error("invalid scope");
-  const states = variants.some(v => v.unknown || v.views?.unknown || v.tuning?.unknown)
-    ? Object.keys(caches) : ["cold", "warm"];
+  const states = Object.keys(caches).filter(key => key === "cold" || key === "warm" ||
+    variants.some(v => v[key] || v.views?.[key] || v.tuning?.[key]));
   const rows = variants.map(({ variantHash, ...reports }, index) => {
     if (!hash(variantHash)) throw Error("invalid variant");
     const row = { variantHash, views: {}, tuning: {}, label: "V" + (index + 1) };
@@ -210,21 +234,8 @@ export function showRunDashboard(region, options) {
       const view = views[select.selectedIndex];
       filters.hidden = !view.n;
       if (!view.n) return add(content, "p", "No stages observed");
-      const insert = table(content, "Stage costs", ["Component · stage", "Samples", "Failed",
-        "p50 (ms)", "p90 (ms)", "p99 (ms)", "Requests", "Bytes transferred", "Cache hits", "Bytes from cache"]);
-      const key = measure.value;
-      if (!stageCounters.includes(key)) throw Error("unknown transfer measure");
-      const counter = table(breakdown, "Stage transfers · " + transfers[key],
-        ["Component · stage", "Total", "Samples", "p50", "p90", "p99"]);
-      for (const series of view.series) {
-        const { elapsedMs, [key]: metric } = series.metrics;
-        const label = stageLabel(series);
-        insert(label, [number(elapsedMs.n), number(series.failed), ...ranks(elapsedMs),
-          ...stageCounters.map(name => total(series, name))]);
-        // A span can finish without reporting any transfer counters.
-        // Each counter has its own sample count and rank thresholds.
-        counter(label, [total(series, key), number(metric.n), ...ranks(metric)]);
-      }
+      stageCosts(view.series, (title, headers, key) =>
+        table(key ? breakdown : content, title, headers), [measure.value]);
     }
     draw();
   }
@@ -323,8 +334,8 @@ export function showRunDashboard(region, options) {
         // Pin the approved list on first render. A changed authorization
         // context requires a new mount, never a refresh of the old view.
         scope ??= { signal, appId, buildSha256, source, windowMs,
-          variants: options.variants.map(({ variantHash, cold, warm, unknown, views, tuning }) =>
-            ({ variantHash, cold, warm, unknown, views: { ...views }, tuning: { ...tuning } })) };
+          variants: options.variants.map(({ variantHash, cold, warm, partial, unknown, views, tuning }) =>
+            ({ variantHash, cold, warm, partial, unknown, views: { ...views }, tuning: { ...tuning } })) };
         const next = snapshot(scope);
         if (signal.aborted || mounted.get(region) !== clear) return;
         state = next;

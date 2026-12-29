@@ -6,7 +6,21 @@ import { webEscalationPrompt } from "./escalation-dialog.mjs";
 const installed = "https://appassets.androidplatform.net";
 const protocol = "id.permissions/v1/";
 
-export function readerPrompt({ kind, surface, attach }, identity, name, lifetime, current) {
+// One previously paired, private control port. Nothing from this port
+// can supply a decision. The native dialog still needs a separate,
+// nonce-bound handoff from WebView on the exact admitted page.
+function bindAdmission(port, signal, close) {
+  signal.addEventListener("abort", () => {
+    try { port.postMessage("cancel"); } catch {}
+    port.close();
+  }, { once: true });
+  for (const type of ["message", "messageerror", "close"])
+    port.addEventListener(type, close, { signal });
+  port.start();
+  return ticket => port.postMessage(JSON.stringify(ticket));
+}
+
+export function readerPrompt({ kind, surface, attach, admissionPort }, identity, name, lifetime, current) {
   const { app, publisher, buildSha256 } = identity;
   const doc = surface.ownerDocument;
   const win = doc.defaultView;
@@ -16,12 +30,15 @@ export function readerPrompt({ kind, surface, attach }, identity, name, lifetime
     surface.isConnected && surface.ownerDocument === doc && doc.body.contains(surface) &&
     (android ? slug && win.location.href === installed + "/try/player/?app=" + slug + "&offline=1" :
       kind === "web" && win.location.origin !== installed) && current() === true;
-  if (!valid() || (android && typeof attach !== "function")) throw Error("permission-host-unavailable");
+  const paired = admissionPort !== undefined;
+  if (!valid() || (paired ? !android || attach !== undefined || !admissionPort :
+    android && typeof attach !== "function")) throw Error("permission-host-unavailable");
 
   const retired = new AbortController();
   const session = AbortSignal.any([lifetime, retired.signal]);
   const close = () => retired.abort();
   win.addEventListener("pagehide", close, { once: true, signal: session });
+  if (paired) attach = bindAdmission(admissionPort, session, close);
   const web = android ? null : webEscalationPrompt(surface);
   let native, connecting;
 

@@ -40,7 +40,9 @@ import {
 } from "./private-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { androidPresenters, validClientId } from "./google.mjs";
+import { accountSignInAllowed } from "./account-login-policy.mjs";
 import { PublisherAccounts } from "./identity.mjs";
+import { catalogMail, mailReceiptPath } from "./mail/catalog.mjs";
 import { primaryMaintenance, primaryMaintenancePath, scheduledPrimary } from "./namespace-maintenance.mjs";
 import { internalPrimary, operatorClaim } from "./namespace-registry.mjs";
 import { checkWeightRequest, readPublishedWeights, weightsPath, weightVersion } from "./namespace-weights.mjs";
@@ -50,7 +52,147 @@ import { sweepPackages } from "./r2.mjs";
 
 import { superRequest } from "../super/world.mjs";
 import { consumeQueueBatch, createDefaultQueueHandlers } from "./queues.mjs";
-import { runsPublicSchemaSql, verifyServerRun } from "./runs.mjs";
+import { ensureRunsPublicD1, verifyServerRun } from "./runs.mjs";
+import {
+  findWatchDescriptor,
+  listWatchDescriptors,
+  listWatchPatterns,
+  resolveWatchDescriptor,
+} from "../platforms/vm-watch.mjs";
+
+const ramWatchPath = "/try/ram-watch";
+
+const RAM_WATCH_HEADERS = {
+  "cache-control": "public, max-age=300",
+  "x-content-type-options": "nosniff",
+  "access-control-allow-origin": "*",
+};
+const RAM_WATCH_SYSTEM_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const RAM_WATCH_SHA256_RE = /^[0-9a-f]{64}$/i;
+const RAM_WATCH_ALLOWED_PARAMS = new Set(["systemId", "cartridgeSha256", "cartridgeId"]);
+
+function ramWatchJson(data: unknown, status = 200, method = "GET", extraHeaders?: Record<string, string>): Response {
+  const headers = extraHeaders ? { ...RAM_WATCH_HEADERS, ...extraHeaders } : RAM_WATCH_HEADERS;
+  if (method === "HEAD") {
+    return new Response(null, { status, headers: { ...headers, "content-type": "application/json; charset=utf-8" } });
+  }
+  return Response.json(data, { status, headers });
+}
+
+function isSafeWatchParamId(value: string): boolean {
+  if (!value || value.length > 160) return false;
+  if (value.includes("..") || value.includes("\\") || value.includes("\0")) return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  return true;
+}
+
+export function ramWatchResponse(request: Request): Response {
+  const method = request.method.toUpperCase();
+  if (method !== "GET" && method !== "HEAD") {
+    return ramWatchJson({ error: "Use GET or HEAD." }, 405, method, { allow: "GET, HEAD" });
+  }
+  const url = new URL(request.url);
+  const pathname = url.pathname;
+
+  if (pathname === ramWatchPath || pathname === ramWatchPath + "/") {
+    const seen = new Set<string>();
+    for (const key of url.searchParams.keys()) {
+      if (!RAM_WATCH_ALLOWED_PARAMS.has(key)) {
+        return ramWatchJson({ error: `Unknown query parameter "${key}".` }, 400, method);
+      }
+      if (seen.has(key)) {
+        return ramWatchJson({ error: `Duplicate query parameter "${key}".` }, 400, method);
+      }
+      seen.add(key);
+    }
+
+    const rawSystemId = url.searchParams.get("systemId");
+    const rawSha = url.searchParams.get("cartridgeSha256");
+    const rawCartId = url.searchParams.get("cartridgeId");
+
+    let systemId: string | undefined;
+    if (rawSystemId !== null) {
+      if (!RAM_WATCH_SYSTEM_RE.test(rawSystemId)) {
+        return ramWatchJson({ error: "Invalid systemId." }, 400, method);
+      }
+      systemId = rawSystemId;
+    }
+
+    let cartridgeSha256: string | undefined;
+    if (rawSha !== null) {
+      if (!RAM_WATCH_SHA256_RE.test(rawSha)) {
+        return ramWatchJson({ error: "Invalid cartridgeSha256." }, 400, method);
+      }
+      cartridgeSha256 = rawSha.toLowerCase();
+    }
+
+    let cartridgeId: string | undefined;
+    if (rawCartId !== null) {
+      if (!isSafeWatchParamId(rawCartId)) {
+        return ramWatchJson({ error: "Invalid cartridgeId." }, 400, method);
+      }
+      cartridgeId = rawCartId;
+    }
+
+    let patterns = listWatchPatterns();
+    let descriptors = listWatchDescriptors();
+    if (systemId) {
+      patterns = patterns.filter(
+        (p) => p.systemId === systemId || (Array.isArray(p.systemIds) && p.systemIds.includes(systemId)),
+      );
+      descriptors = descriptors.filter((d) => d.systemId === systemId);
+    }
+    if (cartridgeSha256) {
+      descriptors = descriptors.filter((d) => d.cartridgeSha256 === cartridgeSha256);
+    }
+    if (cartridgeId) {
+      descriptors = descriptors.filter((d) => d.cartridgeId === cartridgeId);
+    }
+
+    const hasLookup = Boolean(systemId || cartridgeSha256 || cartridgeId);
+    const match = hasLookup ? findWatchDescriptor({ systemId, cartridgeSha256, cartridgeId }) : null;
+
+    return ramWatchJson(
+      {
+        schema: "id.vm-watch/v1",
+        patternCount: patterns.length,
+        descriptorCount: descriptors.length,
+        patterns,
+        descriptors,
+        ...(hasLookup ? { found: Boolean(match), match, descriptor: match } : {}),
+      },
+      200,
+      method,
+    );
+  }
+
+  if (pathname.startsWith(ramWatchPath + "/")) {
+    if (url.search && url.search.length > 0) {
+      return ramWatchJson({ error: "Query parameters are not allowed on descriptor lookups." }, 400, method);
+    }
+    const rawId = pathname.slice(ramWatchPath.length + 1);
+    let decodedId: string;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch {
+      return ramWatchJson({ error: "Malformed descriptor ID." }, 400, method);
+    }
+    if (!isSafeWatchParamId(decodedId) || decodedId.startsWith("/") || decodedId.endsWith("/")) {
+      return ramWatchJson({ error: "Invalid descriptor ID." }, 400, method);
+    }
+    try {
+      const descriptor = resolveWatchDescriptor(decodedId);
+      return ramWatchJson({ schema: "id.vm-watch/v1", descriptor }, 200, method);
+    } catch {
+      return ramWatchJson({ error: "Watch descriptor not found." }, 404, method);
+    }
+  }
+
+  return ramWatchJson({ error: "Not found." }, 404, method);
+}
 
 function appendManifestSrcCsp(policy: string): string {
   if (!policy) return policy;
@@ -71,6 +213,7 @@ interface QueueLike<T = unknown> {
 }
 
 interface Env {
+  MAIL_RECEIPT_TOKEN?: string;
   PRIMARY_NAMESPACE_MIGRATION?: string;
   SUPER_WORLD?: DurableObjectNamespace;
   STORE: DurableObjectNamespace;
@@ -83,6 +226,7 @@ interface Env {
   RUN_ISSUER_ORIGIN?: string;
   ROOM_DIRECTORY_ORIGINS?: string;
   RUN_SERVICES?: ReturnType<typeof runServices>;
+  VM_CORE_MODULES?: Record<string, WebAssembly.Module>;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_ANDROID_CLIENT_ID?: string;
   SUPER_JOBS?: QueueLike;
@@ -115,7 +259,6 @@ const R2_KEY_PATTERNS: Record<string, RegExp[]> = {
   run: [/^runs\/v1\/[a-zA-Z0-9_-]{8,128}\/[a-zA-Z0-9_-]{8,128}\/b-\d{1,12}-[a-f0-9]{16}\.json$/],
 };
 const r2Utf8 = new TextEncoder();
-const runsPublicReady = new WeakSet<D1Database>();
 
 function hasLoneSurrogate(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
@@ -139,12 +282,6 @@ function isConfiguredSecret(secret: unknown): secret is string {
     !hasLoneSurrogate(secret) &&
     /[^\s\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}\u2800]/u.test(secret)
   );
-}
-
-async function ensureRunsPublicSchema(db: D1Database): Promise<void> {
-  if (!db || runsPublicReady.has(db)) return;
-  await db.batch(runsPublicSchemaSql.map((sql) => db.prepare(sql)));
-  runsPublicReady.add(db);
 }
 
 function isR2DevHost(hostname: string): boolean {
@@ -474,11 +611,13 @@ function ifNoneMatchHit(header: string | null, etag: string): boolean {
 
 export class PublicLaunchpad {
   accounts: PublisherAccounts;
+  private receiveMailReceipt: (request: Request) => Promise<Response>;
   private maintainPrimaries: (request: Request) => Promise<Response>;
   private roomSeats = new Map<string, { game: string; version: string; code: string; expires: number }>();
   liveModule?: WebAssembly.Module;
   realmModule?: WebAssembly.Module;
   gardenModule?: WebAssembly.Module;
+  vmCoreModules?: Record<string, WebAssembly.Module>;
   constructor(
     private state: DurableObjectState,
     private env: Env,
@@ -490,6 +629,7 @@ export class PublicLaunchpad {
       (actorId: string, sessionHashes: string[]) =>
         revokePrivateSessions(this.env.STORE, actorId, sessionHashes, (p: Promise<unknown>) => this.state.waitUntil(p)),
     );
+    this.receiveMailReceipt = catalogMail(state, env, this.accounts);
     this.maintainPrimaries = primaryMaintenance(state, env, this.accounts);
   }
   // Bound write attempts before hashing, storage or remote I/O. An expired
@@ -560,6 +700,7 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     const { pathname: path, origin } = new URL(request.url);
+    if (path === mailReceiptPath) return this.receiveMailReceipt(request);
     if (path === primaryMaintenancePath) return this.maintainPrimaries(request);
     if (path === internalPrimary) return operatorClaim(request, this.env, this.accounts.namespaces);
     if (path.startsWith(weightsPath)) return readPublishedWeights(request, this.accounts.namespaces);
@@ -636,8 +777,14 @@ export class PublicLaunchpad {
         runEnvironment(this.env, origin),
         await this.accounts.actor(request),
         (id: string, max?: number) => this.admitGraph(id, max),
-        { liveModule: this.liveModule, realmModule: this.realmModule, gardenModule: this.gardenModule },
+        {
+          liveModule: this.liveModule,
+          realmModule: this.realmModule,
+          gardenModule: this.gardenModule,
+          vmCoreModules: this.vmCoreModules ?? this.env.VM_CORE_MODULES,
+        },
       );
+    if (path === ramWatchPath || path.startsWith(ramWatchPath + "/")) return ramWatchResponse(request);
     if (path === "/try/player/profile") {
       const reqUrl = new URL(request.url);
       if (reqUrl.origin === "https://catalog.internal" && request.headers.get("x-private-session-lookup") === "1") {
@@ -685,7 +832,14 @@ export class PublicLaunchpad {
     }
     if (path === "/try/store/auth") {
       const bucket = request.headers.get("x-auth-admission") || "other";
-      return this.accounts.handle(request, (max?: number) => this.admitGraph("auth:" + bucket, max), bucket);
+      // The rotating rate bucket is never a stable network identity.
+      // Only a verified account can match a committed user decision.
+      return this.accounts.handle(
+        request,
+        (max?: number) => this.admitGraph("auth:" + bucket, max),
+        bucket,
+        (actor: string | null) => accountSignInAllowed(this.accounts.sql, actor),
+      );
     }
     if (new URL(request.url).pathname === "/try/graph/api") {
       if (new URL(request.url).searchParams.has("reference")) {
@@ -721,10 +875,14 @@ export class PublicLaunchpad {
         );
       }
     } else {
-      actor = await this.accounts.actor(request);
+      const sessionActor = await this.accounts.actor(request);
+      const isRootAdmin =
+        !sessionActor.guest && this.accounts.isSuperRootAdmin(sessionActor.id, this.env?.SUPER_ADMIN_EMAILS);
+      actor = isRootAdmin ? { ...sessionActor, admin: true } : sessionActor;
     }
     const response = await storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES, {
       graph: this.env.GRAPH,
+      graphBlobs: this.env.GRAPH_BLOBS,
       waitUntil: (p: Promise<unknown>) => this.state.waitUntil(p),
       admitOpen: (key: string) => this.admitGraph("store-open:" + key, 30),
     });
@@ -876,7 +1034,7 @@ export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
     const reqStart = performance.now();
     const url = new URL(request.url);
-    if (url.pathname === internalPrimary || url.pathname === primaryMaintenancePath)
+    if (url.pathname === mailReceiptPath || url.pathname === internalPrimary || url.pathname === primaryMaintenancePath)
       return new Response(null, { status: 404 });
     let catalogMs: number | undefined;
     const finish = (response: Response, edgeCacheStatus?: "HIT" | "MISS" | "BYPASS") =>
@@ -1162,6 +1320,9 @@ export default {
         return routeRuns(request, env, null);
       if (url.pathname === "/try/haven/api" && !signedIn) return routeHaven(request, env.STORE, null);
       if (url.pathname === "/try/realms/api" && !signedIn) return routeRealm(request, env.STORE, null);
+      if (url.pathname === ramWatchPath || url.pathname.startsWith(ramWatchPath + "/")) {
+        return ramWatchResponse(request);
+      }
       if (url.pathname === "/try/store/api/semantic") {
         return semanticSearchResponse(request, env, { ctx });
       }
@@ -1411,10 +1572,18 @@ export default {
               headers.set("Content-Type", "image/svg+xml");
               headers.set("Cache-Control", "public, max-age=86400");
             } else if (
-              /^\/try\/(?:store|community|player|reach|live|system|platforms)\/.+\.(?:mjs|js|css)$/i.test(url.pathname)
+              /^\/try\/(?:store|community|player|reach|live|system|platforms|warehouse-sim)\/.+\.(?:mjs|js|css)$/i.test(
+                url.pathname,
+              )
             ) {
               // Unversioned entrypoints change with the HTML and Worker APIs.
               // Revalidate before use instead of serving stale UI across a release.
+              headers.set("Cache-Control", "no-cache");
+            } else if (
+              url.pathname === "/try/player/catalog.json" ||
+              /^\/try\/player\/apps\/[a-z0-9_-]+-web\.wasm$/.test(url.pathname)
+            ) {
+              // These mutable URLs change together during a release.
               headers.set("Cache-Control", "no-cache");
             } else if (/\.(?:mjs|js|css|wasm|json|png|svg|woff2)$/i.test(url.pathname)) {
               headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
@@ -1441,7 +1610,7 @@ export default {
         const cabinet =
           noOverride &&
           url.searchParams.get("cabinet") === "1" &&
-          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal|system(?:\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?)?)\/(?:index\.html)?$/.test(
+          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal|warehouse-sim|system(?:\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?)?)\/(?:index\.html)?$/.test(
             url.pathname,
           );
         const isStorePath = (p: string) => /^\/try\/store(?:\/(?:index\.html)?)?$/.test(p);
@@ -1818,7 +1987,7 @@ export default {
     const handlers = createDefaultQueueHandlers(env, {
       notifyActors: notifyPrivateActors,
       verifyRun: verifyServerRun,
-      ensureRunsPublic: ensureRunsPublicSchema,
+      ensureRunsPublic: ensureRunsPublicD1,
       sweepSaves,
       sweepRuns,
       sweepPackages,

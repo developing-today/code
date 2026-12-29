@@ -96,7 +96,10 @@ fn constants_mutations_zero_caps_and_introspection_table() {
         fragments: Vec::new(),
     };
     let intro_err = guard(&intro, &AllowAll, &GraphqlCaps::INITIAL).unwrap_err();
-    assert_eq!(intro_err, GuardError::IntrospectionRefused("__schema".to_owned()));
+    assert_eq!(
+        intro_err,
+        GuardError::IntrospectionRefused("__schema".to_owned())
+    );
     assert_eq!(intro_err.class(), "introspection_refused");
 
     let allow_intro = GraphqlCaps {

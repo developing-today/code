@@ -31,12 +31,12 @@ In late 2026, the preservation and homebrew ecosystem is actively advancing: **`
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension       | Commodore 64 (`VIC-II` + `SID`)                         | NES (`PPU` + `APU`) / PC Engine (`VDC` + `PSG`)           | ROC Arcade Design Lesson                                      |
-| :-------------- | :------------------------------------------------------ | :-------------------------------------------------------- | :------------------------------------------------------------ |
-| Palette / Bus   | Fixed 16 colors; private 4-bit color bus (`D8`–`D11`)   | Programmable sub-palettes (NES 54 / PCE 512 RGB333)       | Fixed palettes unify visual identity; selectable `.vpl` LUTs aid accessibility |
-| Mid-frame hooks | Hardware **raster-line IRQs** + sprite multiplexing     | NES sprite-0 hit (fragile); PCE scanline IRQ              | Declarative per-scanline / band scroll + palette hooks beat manual IRQ races |
-| Audio synth     | 3-voice subtractive synth + **ADSR + resonant filter**  | Fixed-duty pulse/triangle (NES) or 32-step wavetable (PCE) | Adding a shared multimode filter + ring mod/hard sync massively multiplies timbre |
-| Revision drift  | `6581` vs. `8580` filter & digi-click incompatibility   | Minimal audio-revision drift                              | Pin exact synth DSP math in the ABI so carts never break across host versions |
+| Dimension       | Commodore 64 (`VIC-II` + `SID`)                        | NES (`PPU` + `APU`) / PC Engine (`VDC` + `PSG`)            | ROC Arcade Design Lesson                                                          |
+| :-------------- | :----------------------------------------------------- | :--------------------------------------------------------- | :-------------------------------------------------------------------------------- |
+| Palette / Bus   | Fixed 16 colors; private 4-bit color bus (`D8`–`D11`)  | Programmable sub-palettes (NES 54 / PCE 512 RGB333)        | Fixed palettes unify visual identity; selectable `.vpl` LUTs aid accessibility    |
+| Mid-frame hooks | Hardware **raster-line IRQs** + sprite multiplexing    | NES sprite-0 hit (fragile); PCE scanline IRQ               | Declarative per-scanline / band scroll + palette hooks beat manual IRQ races      |
+| Audio synth     | 3-voice subtractive synth + **ADSR + resonant filter** | Fixed-duty pulse/triangle (NES) or 32-step wavetable (PCE) | Adding a shared multimode filter + ring mod/hard sync massively multiplies timbre |
+| Revision drift  | `6581` vs. `8580` filter & digi-click incompatibility  | Minimal audio-revision drift                               | Pin exact synth DSP math in the ABI so carts never break across host versions     |
 
 ### Key Failure Modes
 

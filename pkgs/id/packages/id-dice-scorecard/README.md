@@ -120,3 +120,22 @@ expects state produced by the rules, not an arbitrary serialized world from a
 remote player. To check a claimed score from an untrusted host, start from a
 trusted seed and replay the allowed command history; this package does not
 establish identity, host trust, or a leaderboard publication policy.
+
+## Testing
+
+Run both the package and consumer test suites from the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-dice-scorecard/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-dice-scorecard/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Scorecard, Turns, TurnsText]` with 45 inline `expect` assertions (`25` in [Scorecard.roc](Scorecard.roc), `11` in [Turns.roc](Turns.roc), and `9` in [TurnsText.roc](TurnsText.roc)).
+- [tests/package.roc](tests/package.roc) imports this package via the `dice` alias and runs [tests/Consumer.roc](tests/Consumer.roc) (`15` `expect` assertions; `60` total across package and consumer tests).
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — `id`, daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (`5`–`60` minute per-job timeouts).
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — `id roc game`, daily at `07:17 UTC` (`17 7 * * *`), plus `workflow_dispatch` (`5`–`180` minute per-job timeouts).

@@ -84,18 +84,18 @@ Declared in [`app.toml`](./app.toml) (`id = "unit-price"`, `name = "Unit Price"`
 - **Shared Roc core ([`core/App.roc`](./core/App.roc))**: Defines `State : Model` (line 9), exports `program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })` (lines 11–21) and `stdio_program = { init, update, view: stdio_view }` (lines 23–32), implements `wants = |_model| "{}"` (lines 35–36), and includes 53 inline `expect` checks (lines 859–1194).
 - **World host adapter ([`program/main.roc`](./program/main.roc))**: Binds `program = App.program` against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) under [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md). [`program/build.sh`](./program/build.sh) is a zero-argument standalone `wasm32` build (`--wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip` and `validate`) emitting `program/unit-price.wasm`.
 - **Web WASM adapter ([`web/main.roc`](./web/main.roc))**: Binds `program = App.program` against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) under [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md). [`web/build.sh`](./web/build.sh) is a zero-argument standalone `wasm32` pipeline (`wasm-opt`, `wasm-tools`, plus `wasm_size_budget unit-price unit-price-web.wasm` via [`../../examples/wasm-size-budget.sh`](../../examples/wasm-size-budget.sh)) emitting `web/unit-price-web.wasm`.
-- **Stdio adapter ([`stdio/main.roc`](./stdio/main.roc))**: Binds `program = App.stdio_program` against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc); [`stdio/build.sh`](./stdio/build.sh) is a zero-argument standalone `x64musl` native build emitting `stdio/unit-price-stdio`.
+- **Stdio adapter ([`stdio/main.roc`](./stdio/main.roc))**: Binds `program = App.stdio_program` against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) under [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md); [`stdio/build.sh`](./stdio/build.sh) is a zero-argument standalone `x64musl` native build emitting `stdio/unit-price-stdio`.
 - **Capabilities & wants ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**: `wants` returns `"{}"` with no capability requests, matching `purity = "pure"` and `permissions = []` in [`app.toml`](./app.toml).
 
 ## Tests and builds
 
-Run in the pinned ID build environment from `pkgs/id/apps/unit-price/`:
+Run from the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test core/main.roc        # 53 expect checks in core/App.roc
-bash program/build.sh         # builds program/unit-price.wasm
-bash web/build.sh             # builds web/unit-price-web.wasm
-bash stdio/build.sh           # builds stdio/unit-price-stdio
+nix develop ./pkgs/id --command roc test pkgs/id/apps/unit-price/core/main.roc  # 53 expect checks in core/App.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/unit-price/program/build.sh   # builds program/unit-price.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/unit-price/web/build.sh       # builds web/unit-price-web.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/unit-price/stdio/build.sh     # builds stdio/unit-price-stdio
 ```
 
 ## Scheduled CI & Fleet Registry

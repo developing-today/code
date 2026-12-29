@@ -59,9 +59,7 @@ export interface CapabilitiesEnv extends BlobsEnv, WorldBlobsEnv, GraphSessionEn
   MIGRATION_OPERATOR_TOKEN?: string;
   TENANCY_REGISTRY_WRITE_TOKEN?: string;
   REBIND_SERVICE_PUBLIC_KEY?: string;
-  WORLD_CALLER_CONTEXT_SECRET?: string;
   WORLD_CALLER_CONTEXT_ISSUER?: string;
-  WORLD_CALLER_CONTEXT_AUDIENCE?: string;
   ASSET_CDN_BASE_URL?: string;
   R2_SIGNED_URL_SECRET?: string;
   PUBLICATION_CAPABILITY_KEY?: string;
@@ -474,12 +472,24 @@ function checkFrontDoorCallers(raw: string | undefined): CapabilityEntry {
   }
 }
 
-function checkCallerContext(kind: "world" | "graph", settings: SessionContextSettings): CapabilityEntry {
+function checkCallerContext(kind: "world" | "graph", env: CapabilitiesEnv): CapabilityEntry {
+  const settings: SessionContextSettings =
+    kind === "graph"
+      ? {
+          secret: env.GRAPH_CALLER_CONTEXT_SECRET,
+          issuer: env.GRAPH_CALLER_CONTEXT_ISSUER,
+          audience: env.GRAPH_CALLER_CONTEXT_AUDIENCE,
+        }
+      : {
+          secret: env.WORLD_CALLER_CONTEXT_SECRET,
+          issuer: env.WORLD_CALLER_CONTEXT_ISSUER,
+          audience: env.WORLD_CALLER_CONTEXT_AUDIENCE,
+        };
   const allBlank = Object.values(settings).every(
     (value) => value === undefined || (typeof value === "string" && value.trim() === ""),
   );
   if (allBlank) return unavailable("unconfigured", kind + "_session_unavailable");
-  return sessionContextConfigured(settings)
+  return sessionContextConfigured(settings, kind === "graph" ? env : undefined)
     ? available()
     : unavailable("misconfigured", kind + "_caller_context_misconfigured");
 }
@@ -591,16 +601,8 @@ export function buildCapabilitiesReport(env: CapabilitiesEnv, options: Capabilit
       "rebind_service_unconfigured",
       "rebind_service_misconfigured",
     ),
-    world_caller_context: checkCallerContext("world", {
-      secret: env.WORLD_CALLER_CONTEXT_SECRET,
-      issuer: env.WORLD_CALLER_CONTEXT_ISSUER,
-      audience: env.WORLD_CALLER_CONTEXT_AUDIENCE,
-    }),
-    graph_caller_context: checkCallerContext("graph", {
-      secret: env.GRAPH_CALLER_CONTEXT_SECRET,
-      issuer: env.GRAPH_CALLER_CONTEXT_ISSUER,
-      audience: env.GRAPH_CALLER_CONTEXT_AUDIENCE,
-    }),
+    world_caller_context: checkCallerContext("world", env),
+    graph_caller_context: checkCallerContext("graph", env),
   };
 
   const secretsAndUrls = {

@@ -29,12 +29,12 @@ Following ElectricSQL's **August 11, 2026** announcement that it is joining **Da
 
 ### Verified 2026 Milestones
 
-| Milestone | Date | Verified Details |
-| :--- | :--- | :--- |
-| **`0.4`** | Mar 2026 | Refactored `initdb` architecture for faster startup; added official **PostGIS** support and connection multiplexing ([ZenrioTech](https://zenriotech.com/blog/pglite-embedded-postgres-vs-client-server-round-trip-latency)). |
-| **`0.5.0`** | Jun 2026 | Upgraded embedded engine to **PostgreSQL 18.3** ([Naver D2](https://d2.naver.com/helloworld/7770448)). |
-| **Databricks Acquisition** | Aug 11, 2026 | ElectricSQL joined Databricks (folding into Neon/Lakebase); hosted Electric Cloud winding down while PGlite, Postgres Sync, TanStack DB, and Durable Streams stay open source ([Frenchy Digital](https://frenchydigital.com/blog/offline-first-mobile-architecture-2026)). |
-| **`0.5.15`** | Nov 3, 2026 | Upgraded embedded engine to **PostgreSQL 18.6**; dual-licensed Apache-2.0 / PostgreSQL License; `@electric-sql/pglite-pgvector` split into its own package ([Startup Stash](https://startupstash.com/alternatives/sqlite/), [Chat2DB](https://chat2db.ai/resources/blog/pglite-vs-sqlite)). |
+| Milestone                  | Date         | Verified Details                                                                                                                                                                                                                                                                            |
+| :------------------------- | :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`0.4`**                  | Mar 2026     | Refactored `initdb` architecture for faster startup; added official **PostGIS** support and connection multiplexing ([ZenrioTech](https://zenriotech.com/blog/pglite-embedded-postgres-vs-client-server-round-trip-latency)).                                                               |
+| **`0.5.0`**                | Jun 2026     | Upgraded embedded engine to **PostgreSQL 18.3** ([Naver D2](https://d2.naver.com/helloworld/7770448)).                                                                                                                                                                                      |
+| **Databricks Acquisition** | Aug 11, 2026 | ElectricSQL joined Databricks (folding into Neon/Lakebase); hosted Electric Cloud winding down while PGlite, Postgres Sync, TanStack DB, and Durable Streams stay open source ([Frenchy Digital](https://frenchydigital.com/blog/offline-first-mobile-architecture-2026)).                  |
+| **`0.5.15`**               | Nov 3, 2026  | Upgraded embedded engine to **PostgreSQL 18.6**; dual-licensed Apache-2.0 / PostgreSQL License; `@electric-sql/pglite-pgvector` split into its own package ([Startup Stash](https://startupstash.com/alternatives/sqlite/), [Chat2DB](https://chat2db.ai/resources/blog/pglite-vs-sqlite)). |
 
 ## 3. Design Trade-Offs, Benchmarks & Failure Modes
 
@@ -47,14 +47,14 @@ Following ElectricSQL's **August 11, 2026** announcement that it is joining **Da
 
 ## 4. Comparison: PGlite `0.5.15` vs. SQLite/Turso vs. PowerSync vs. Rocicorp Zero
 
-| Dimension | PGlite `0.5.15` (Wasm PG 18.6) | SQLite `3.53` / Turso (`0.8.x`) | PowerSync (SQLite Sync) | Rocicorp Zero `v1.0` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Client Engine** | Real PostgreSQL `18.6` (Wasm32) | Native C / Rust SQLite (or ~400 KB Wasm) | Embedded SQLite (native/OPFS) | Client-side ZQL query cache |
-| **SQL Parity with Server PG** | 100% (same dialect, `jsonb`, strict types, `pgvector`) | SQLite dialect (diverges from PG) | SQLite dialect on client | ZQL (not arbitrary SQL) |
-| **Concurrency** | Single connection, serialized | Multi-reader WAL / Turso MVCC | SQLite WAL | In-memory reactive cache |
-| **Startup & Bundle** | ~445 ms startup; <3 MB gz core | Sub-ms native; ~400 KB Wasm | Native/Wasm SQLite | JS client + `zero-cache` |
-| **Built-In Sync** | None (pairs with Electric read-only shapes) | Turso Sync (CDC push/pull) | Incremental sync streams + write-back | Query-driven sync + mutators |
-| **License / Governance** | Apache-2.0 / PG License (Databricks/Electric) | Public Domain / MIT (Turso) | FSL server / Apache-2.0-MIT clients | Open source (Rocicorp) |
+| Dimension                     | PGlite `0.5.15` (Wasm PG 18.6)                         | SQLite `3.53` / Turso (`0.8.x`)          | PowerSync (SQLite Sync)               | Rocicorp Zero `v1.0`         |
+| :---------------------------- | :----------------------------------------------------- | :--------------------------------------- | :------------------------------------ | :--------------------------- |
+| **Client Engine**             | Real PostgreSQL `18.6` (Wasm32)                        | Native C / Rust SQLite (or ~400 KB Wasm) | Embedded SQLite (native/OPFS)         | Client-side ZQL query cache  |
+| **SQL Parity with Server PG** | 100% (same dialect, `jsonb`, strict types, `pgvector`) | SQLite dialect (diverges from PG)        | SQLite dialect on client              | ZQL (not arbitrary SQL)      |
+| **Concurrency**               | Single connection, serialized                          | Multi-reader WAL / Turso MVCC            | SQLite WAL                            | In-memory reactive cache     |
+| **Startup & Bundle**          | ~445 ms startup; <3 MB gz core                         | Sub-ms native; ~400 KB Wasm              | Native/Wasm SQLite                    | JS client + `zero-cache`     |
+| **Built-In Sync**             | None (pairs with Electric read-only shapes)            | Turso Sync (CDC push/pull)               | Incremental sync streams + write-back | Query-driven sync + mutators |
+| **License / Governance**      | Apache-2.0 / PG License (Databricks/Electric)          | Public Domain / MIT (Turso)              | FSL server / Apache-2.0-MIT clients   | Open source (Rocicorp)       |
 
 ## 5. Cross-Platform, Wasm & Android Implications
 

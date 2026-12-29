@@ -154,8 +154,10 @@ fn offline_replay_commitment_verify_rejects_shape_binding_tamper_and_time_bounds
     ));
 
     // Valid commitment verifies at exact inclusive bounds, fails outside them.
-    let valid_body =
-        base_commitment_body(RecipientSet::Exact(vec![verifying_key(21), verifying_key(22)]));
+    let valid_body = base_commitment_body(RecipientSet::Exact(vec![
+        verifying_key(21),
+        verifying_key(22),
+    ]));
     let valid_signed = sign_commitment(&valid_body, &committer);
     assert!(verify_commitment(&registry, &valid_signed, 5_000).is_ok());
     assert!(verify_commitment(&registry, &valid_signed, 20_000).is_ok());
@@ -425,16 +427,24 @@ fn offline_replay_evaluate_commitments_equivocation_and_canonical_order_invarian
     let registry = bound_registry();
     let committer = signing_key(11);
 
-    let body_a =
-        base_commitment_body(RecipientSet::Exact(vec![verifying_key(21), verifying_key(22)]));
-    let verified_a = verify_commitment(&registry, &sign_commitment(&body_a, &committer), NOW)
-        .unwrap();
+    let body_a = base_commitment_body(RecipientSet::Exact(vec![
+        verifying_key(21),
+        verifying_key(22),
+    ]));
+    let verified_a =
+        verify_commitment(&registry, &sign_commitment(&body_a, &committer), NOW).unwrap();
 
     // Reversed recipient order produces identical canonical root -> Consistent.
-    let body_reordered =
-        base_commitment_body(RecipientSet::Exact(vec![verifying_key(22), verifying_key(21)]));
-    let verified_reordered =
-        verify_commitment(&registry, &sign_commitment(&body_reordered, &committer), NOW).unwrap();
+    let body_reordered = base_commitment_body(RecipientSet::Exact(vec![
+        verifying_key(22),
+        verifying_key(21),
+    ]));
+    let verified_reordered = verify_commitment(
+        &registry,
+        &sign_commitment(&body_reordered, &committer),
+        NOW,
+    )
+    .unwrap();
     assert_eq!(
         evaluate_commitments(&verified_a, &verified_reordered),
         (
@@ -471,10 +481,16 @@ fn offline_replay_evaluate_commitments_equivocation_and_canonical_order_invarian
     assert!(finding_digest.is_some());
 
     // Same payload_digest but different recipient set -> DivergentCommitments.
-    let diff_recipients =
-        base_commitment_body(RecipientSet::Exact(vec![verifying_key(21), verifying_key(23)]));
-    let verified_diff_recipients =
-        verify_commitment(&registry, &sign_commitment(&diff_recipients, &committer), NOW).unwrap();
+    let diff_recipients = base_commitment_body(RecipientSet::Exact(vec![
+        verifying_key(21),
+        verifying_key(23),
+    ]));
+    let verified_diff_recipients = verify_commitment(
+        &registry,
+        &sign_commitment(&diff_recipients, &committer),
+        NOW,
+    )
+    .unwrap();
     let (verdict_set, finding_set) = evaluate_commitments(&verified_a, &verified_diff_recipients);
     assert_eq!(
         verdict_set,

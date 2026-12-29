@@ -47,10 +47,63 @@ Takedown intake records content, namespace, regular copyright and official
 DMCA form notifications in the filing transaction. Held reports enter
 screening. The same notification opens the case once approved. Existing
 account reviews use the user category. Retained DMCA receipts use the
-priority destination. The isolated fixture uses synthetic delivery receipts.
-The #32560 coexistence proposal remains under review. This integration
-does not consume mail, send notifications outside the catalog or mount a
-public route. The shared admin interface is tracked in #32553.
+priority destination. The [private mail importer](../mail-private/README.md)
+delivers a receipt for each retained email, including malformed mail.
+The importer requires its own private deployment. The public HTTP handler
+refuses receipt writes. Neither the importer nor the inbox initiates a
+takedown or sends a message to the sender.
+
+## Authenticated account host
+
+The [account handler](account-takedown-host.md) connects the existing
+signed forms and account reports to the same inbox as the review panel.
+Use `takedownTransport` for the account commands. The active session
+and current grants determine whose inbox, priority list and read state
+the caller can see.
+
+For existing private delivery receipts, supply
+`trust.notificationSource(ref)` and `trust.canReadReview(actor, ref)`.
+Only the owning server calls `host.recordSource(ref)` after retention.
+The resolver must return the exact opaque reference, source, class, kind
+and timestamp. A retry of the identical receipt yields the same card.
+The browser has no command for inserting receipts or posts.
+
+For the private importer, bind `mailSource(accounts)` from
+`src/mail/account.mjs` as the retained-delivery resolver on that same
+catalog. Preserve any existing resolvers for other notification kinds.
+Pass the private `Mailbox` namespace as `mailboxes` on the account host
+and provide `trust.canReadMail(actor, ref)` in addition to the normal
+review checks. The mailbox independently checks its roster and records
+each access. Keep that binding off the public front end.
+
+On either authorized top-level panel, supply `mailEvidence: true` and
+`downloadMail` from the current session's `takedownTransport`. Opening
+a priority email shows only extraction status, sizes and review warnings.
+An explicit action downloads the original or a selected part as an opaque
+binary file. Hosts without the option retain their own `open` handler.
+
+Private ID and PM panels can use `readCircle` from
+`takedownTransport(principal)` alongside its `call` method. Both requests
+must reach the same authenticated catalog. The panel checks the current
+notice route before and after loading the selected post. The reader
+sends only a same-origin object read. The panel shows the post as plain
+text in a dismissible dialog and discards it on sign-out. Hosts without
+the reader retain their own authorized `open` handler.
+
+Set `circleFollows: true` on the catalog host and in the panel to use
+Circles for community activity. Supply `trust.canFollow` and
+`trust.canReadActivity` alongside the current ceiling. Pass
+`host.indexCirclePost` as the sixth argument to the existing
+`circleResponse` on the same SQLite catalog. This makes post creation
+and inbox indexing atomic. The account handler provides `circle-choices`,
+`circle-topics` and `circle-open`. For an activity link, call
+`circle-open` with the current `owner` and notification `id` and pass the
+returned object command to the authorized Circles reader. The reader
+rechecks membership before returning content.
+
+Run `test/account-host-notifications.test.mjs` in Fleet for the combined
+account path. It exercises actual posts, signed filings and a synthetic
+retained receipt, without accepting or delivering mail.
 
 ## Private web harness
 

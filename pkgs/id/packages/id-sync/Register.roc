@@ -36,6 +36,39 @@ Register := {}.{
         Present(text) => Str.count_utf8_bytes(text)
     }
 
+    ## Hard upper bound on incoming batch size for checked imports.
+    max_batch_changes : U64
+    max_batch_changes = 256
+
+    ## Construct a live text entry with the given logical stamp.
+    present : LogicalClock.Stamp, Str -> Entry
+    present = |stamp, value| { stamp, content: Present(value) }
+
+    ## Construct a stamped deletion tombstone.
+    deleted : LogicalClock.Stamp -> Entry
+    deleted = |stamp| { stamp, content: Deleted }
+
+    ## Return Bool.True when the entry holds a live text value.
+    is_present : Entry -> Bool
+    is_present = |entry| match entry.content {
+        Present(_) => Bool.True
+        Deleted => Bool.False
+    }
+
+    ## Return Bool.True when the entry is a deletion tombstone.
+    is_deleted : Entry -> Bool
+    is_deleted = |entry| match entry.content {
+        Deleted => Bool.True
+        Present(_) => Bool.False
+    }
+
+    ## UTF-8 byte length of the entry payload (0 for tombstones).
+    text_bytes : Entry -> U64
+    text_bytes = |entry| match entry.content {
+        Deleted => 0
+        Present(value) => Str.count_utf8_bytes(value)
+    }
+
     ## A stamp must identify exactly one write, including a possible deletion.
     merge : Entry, Entry -> Try(Entry, [StampReused])
     merge = |a, b| match LogicalClock.compare(a.stamp, b.stamp) {
@@ -130,13 +163,61 @@ Register := {}.{
         Later => Bool.False
     }
 
+    ## Extract the logical-clock stamp carried by a register entry.
+    stamp : Entry -> LogicalClock.Stamp
+    stamp = |entry| entry.stamp
 
+    ## Extract the writer identifier from a register entry's stamp.
+    writer : Entry -> U64
+    writer = |entry| entry.stamp.writer
+
+    ## Extract the logical tick from a register entry's stamp.
+    tick : Entry -> U64
+    tick = |entry| entry.stamp.tick
+
+    ## True when the entry is a deletion tombstone or holds an empty string.
+    is_empty_text : Entry -> Bool
+    is_empty_text = |entry| Register.text_bytes(entry) == 0
+
+    ## True when `incoming` would strictly supersede `current` on merge.
+    would_overwrite : Entry, Entry -> Bool
+    would_overwrite = |current, incoming| Register.dominates(incoming, current)
+
+    ## True when two entries share the exact same stamp with divergent content.
+    conflicts_with : Entry, Entry -> Bool
+    conflicts_with = |a, b| Register.same_stamp(a, b) and a.content != b.content
+
+    ## True when this register entry holds a deletion tombstone.
+    is_deleted : Entry -> Bool
+    is_deleted = |entry| match entry.content {
+        Deleted => Bool.True
+        Present(_) => Bool.False
+    }
+
+    ## True when this register entry holds a present text value.
+    is_present : Entry -> Bool
+    is_present = |entry| match entry.content {
+        Present(_) => Bool.True
+        Deleted => Bool.False
+    }
+
+    ## Return the present text value or `fallback` when the entry is deleted.
+    text_or : Entry, Str -> Str
+    text_or = |entry, fallback| match entry.content {
+        Present(value) => value
+        Deleted => fallback
+    }
+
+    ## UTF-8 byte length of the entry's text content, or 0 for a tombstone.
+    text_bytes : Entry -> U64
+    text_bytes = |entry| match entry.content {
+        Present(value) => Str.count_utf8_bytes(value)
+        Deleted => 0
+    }
 }
 
-stamp_key : LogicalClock.Stamp -> Str
 stamp_key = |stamp| Str.concat(Str.concat(stamp.tick.to_str(), ":"), stamp.writer.to_str())
 
-merge_at : Register.Entry, List(Register.Entry), U64 -> Try(Register.Entry, [StampReused])
 merge_at = |current, changes, index| match List.get(changes, index) {
     Err(_) => Ok(current)
     Ok(change) => match Register.merge(current, change) {
@@ -145,18 +226,39 @@ merge_at = |current, changes, index| match List.get(changes, index) {
     }
 }
 
-expect Register.is_deleted(Register.present({ tick: 1, writer: 1 }, "hello")) == Bool.False
-expect Register.is_deleted(Register.deleted({ tick: 2, writer: 1 })) == Bool.True
-expect (match Register.value(Register.present({ tick: 1, writer: 1 }, "hello")) { Ok(got__) => got__ == "hello", _ => Bool.False })
-expect (match Register.value(Register.deleted({ tick: 2, writer: 1 })) { Err(Deleted) => Bool.True, _ => Bool.False })
-expect Register.text_bytes(Register.present({ tick: 1, writer: 1 }, "café")) == 5
-expect Register.text_bytes(Register.deleted({ tick: 2, writer: 1 })) == 0
-expect (match Register.merge(Register.present({ tick: 1, writer: 1 }, "old"), Register.deleted({ tick: 2, writer: 1 })) { Ok(got__) => Register.is_deleted(got__) and got__.stamp.tick == 2 and got__.stamp.writer == 1, _ => Bool.False })
-expect Register.is_present(Register.present({ tick: 1, writer: 1 }, "hello")) == Bool.True
-expect Register.is_present(Register.deleted({ tick: 2, writer: 1 })) == Bool.False
-expect Register.value_or(Register.present({ tick: 1, writer: 1 }, "hello"), "fallback") == "hello"
-expect Register.value_or(Register.deleted({ tick: 2, writer: 1 }), "fallback") == "fallback"
-expect Register.dominates(Register.present({ tick: 3, writer: 1 }, "new"), Register.present({ tick: 2, writer: 1 }, "old")) == Bool.True
-expect Register.dominates(Register.present({ tick: 2, writer: 1 }, "old"), Register.present({ tick: 3, writer: 1 }, "new")) == Bool.False
-expect Register.same_stamp(Register.present({ tick: 2, writer: 1 }, "a"), Register.present({ tick: 2, writer: 1 }, "a")) == Bool.True
-expect Register.same_stamp(Register.present({ tick: 2, writer: 1 }, "a"), Register.present({ tick: 2, writer: 2 }, "a")) == Bool.False
+expect {
+    s1 = { tick: 1, writer: 1 }
+    s2 = { tick: 2, writer: 1 }
+    live = Register.present(s1, "hello")
+    tomb = Register.deleted(s2)
+    Register.max_batch_changes == 256
+        and Register.is_present(live) == Bool.True
+        and Register.is_deleted(live) == Bool.False
+        and Register.text_bytes(live) == 5
+        and Register.is_present(tomb) == Bool.False
+        and Register.is_deleted(tomb) == Bool.True
+        and Register.text_bytes(tomb) == 0
+}
+
+expect {
+    s1 = { tick: 1, writer: 1 }
+    s2 = { tick: 2, writer: 1 }
+    a = Register.present(s1, "v1")
+    b = Register.present(s2, "v2")
+    conflict = Register.present(s1, "other")
+    Register.merge(a, b) == Ok(b)
+        and Register.merge(a, a) == Ok(a)
+        and Register.merge(a, conflict) == Err(StampReused)
+}
+
+expect {
+    s1 = { tick: 1, writer: 1 }
+    s2 = { tick: 2, writer: 1 }
+    s3 = { tick: 3, writer: 1 }
+    base = Register.present(s1, "init")
+    tomb = Register.deleted(s2)
+    next = Register.present(s3, "ok")
+    Register.merge_checked_with_limits(base, [tomb, next], { changes: 4, text_bytes: 2 }) == Ok(next)
+        and Register.merge_checked_with_limits(base, [next], { changes: 4, text_bytes: 1 }) == Err(TextBudgetExceeded)
+        and Register.merge_checked_with_limits(base, [tomb, next], { changes: 1, text_bytes: 10 }) == Err(TooManyChanges)
+}

@@ -14,7 +14,11 @@ fn nonzero_event_id() -> impl Strategy<Value = EventId> {
     any::<EventId>().prop_filter("event_id must be non-zero", |id| *id != [0u8; 32])
 }
 
-fn presented(event_id: EventId, payload_digest: PayloadId, issued_at: LogicalTime) -> PresentedEvent {
+fn presented(
+    event_id: EventId,
+    payload_digest: PayloadId,
+    issued_at: LogicalTime,
+) -> PresentedEvent {
     PresentedEvent {
         event_id,
         payload_digest,

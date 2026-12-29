@@ -131,10 +131,17 @@ proptest! {
 fn arbitrate_empty_and_non_announcement_offers_fail_with_reasons() {
     let world_id = [9_u8; 32];
     let empty_err = arbitrate(&world_id, Vec::new(), 1_000).unwrap_err();
-    assert!(empty_err.to_string().contains("no discovery layer was asked"));
+    assert!(
+        empty_err
+            .to_string()
+            .contains("no discovery layer was asked")
+    );
 
     let non_valid = vec![
-        (Layer::Registry([1_u8; 32]), Offer::Delisted("policy".to_owned())),
+        (
+            Layer::Registry([1_u8; 32]),
+            Offer::Delisted("policy".to_owned()),
+        ),
         (Layer::Pkarr, Offer::Failed("timeout".to_owned())),
         (Layer::Invite, Offer::Absent),
     ];

@@ -38,7 +38,10 @@ export const SNES_PAGE_BYTES = 65_536;
 export const SNES_CYCLES_PER_FRAME = 59_659;
 export const SNES_DEFAULT_MAX_FUEL = 200_000;
 export const SNES_MAX_FUEL_PER_FRAME = 2_000_000;
-export const SNES_CORE_WASM_URL = new URL("../fixtures/snes/core/snes_core.wasm", import.meta.url);
+export const SNES_CORE_WASM_URL =
+  typeof import.meta.url === "string"
+    ? new URL("../fixtures/snes/core/snes_core.wasm", import.meta.url)
+    : null;
 
 export const SNES_SYSTEM_DESCRIPTOR = deepFreeze({
   systemId: "snes",
@@ -690,13 +693,18 @@ const REQUIRED_WASM_EXPORTS = [
   "snes_get_frame_dirty",
 ];
 
-function instantiateSnesCore(coreBytes, maxMemoryBytes) {
-  const check = validateSnesCoreWasm(coreBytes, { maxMemoryBytes });
-  if (!check.ok) return check;
+function instantiateSnesCore(coreSource, maxMemoryBytes) {
+  const isPrecomp = coreSource instanceof WebAssembly.Module;
+  let coreDigest = null;
+  if (!isPrecomp) {
+    const check = validateSnesCoreWasm(coreSource, { maxMemoryBytes });
+    if (!check.ok) return check;
+    coreDigest = check.digest;
+  }
 
   let mod;
   try {
-    mod = new WebAssembly.Module(coreBytes);
+    mod = isPrecomp ? coreSource : new WebAssembly.Module(coreSource);
   } catch (err) {
     return {
       ok: false,
@@ -738,7 +746,7 @@ function instantiateSnesCore(coreBytes, maxMemoryBytes) {
     return { ok: false, code: "abi_mismatch", reason: "SNES core WASM plaza_abi_version() !== 1" };
   }
 
-  const coreObj = { memory: exports.memory, exports, digest: check.digest };
+  const coreObj = { memory: exports.memory, exports, digest: coreDigest };
   const fbPtr = exports.snes_get_fb_ptr() >>> 0;
   const fbLen = exports.snes_get_fb_len() >>> 0;
   const wramPtr = exports.snes_get_wram_ptr() >>> 0;
@@ -778,7 +786,7 @@ function instantiateSnesCore(coreBytes, maxMemoryBytes) {
   return { ok: true, core: coreObj };
 }
 
-const ALLOWED_SNES_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes"]);
+const ALLOWED_SNES_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes", "coreWasmModule"]);
 
 /**
  * Create a SNES homebrew adapter instance conforming to Contract #3 & #4.
@@ -786,25 +794,26 @@ const ALLOWED_SNES_OPTION_KEYS = new Set(["systemDescriptor", "coreWasmBytes"]);
 export function createSnesAdapter(arg = SNES_SYSTEM_DESCRIPTOR) {
   if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
     throw new Error(
-      "Invalid createSnesAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes }"
+      "Invalid createSnesAdapter argument: expected descriptor object or { systemDescriptor, coreWasmBytes, coreWasmModule }"
     );
   }
   let rawDescriptor = SNES_SYSTEM_DESCRIPTOR;
   let hasProvidedCoreBytes = false;
   let providedCoreBytes = undefined;
 
-  if ("coreWasmBytes" in arg || "systemDescriptor" in arg) {
+  if ("coreWasmModule" in arg || "coreWasmBytes" in arg || "systemDescriptor" in arg) {
     for (const key of Object.keys(arg)) {
       if (!ALLOWED_SNES_OPTION_KEYS.has(key)) {
         throw new Error(
-          `Unknown createSnesAdapter option '${key}' (allowed: systemDescriptor, coreWasmBytes)`
+          `Unknown createSnesAdapter option '${key}' (allowed: systemDescriptor, coreWasmBytes, coreWasmModule)`
         );
       }
     }
     if (arg.systemDescriptor !== undefined) rawDescriptor = arg.systemDescriptor;
-    if (arg.coreWasmBytes !== undefined) {
+    const rawCore = arg.coreWasmModule !== undefined ? arg.coreWasmModule : arg.coreWasmBytes;
+    if (rawCore !== undefined) {
       hasProvidedCoreBytes = true;
-      providedCoreBytes = arg.coreWasmBytes;
+      providedCoreBytes = rawCore;
     }
   } else if ("systemId" in arg) {
     rawDescriptor = arg;
@@ -825,20 +834,27 @@ export function createSnesAdapter(arg = SNES_SYSTEM_DESCRIPTOR) {
 
   let defaultCoreBytes = null;
   if (hasProvidedCoreBytes) {
-    const rawCore = toBytes(providedCoreBytes);
-    if (!rawCore) {
-      throw new Error(
-        "Invalid SNES core WASM (invalid_input): coreWasmBytes must be Uint8Array or ArrayBuffer"
-      );
+    if (providedCoreBytes instanceof WebAssembly.Module) {
+      if (WebAssembly.Module.imports(providedCoreBytes).length !== 0) {
+        throw new Error("Invalid SNES core WASM (imports_forbidden): module must have 0 imports");
+      }
+      defaultCoreBytes = providedCoreBytes;
+    } else {
+      const rawCore = toBytes(providedCoreBytes);
+      if (!rawCore) {
+        throw new Error(
+          "Invalid SNES core WASM (invalid_input): coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module"
+        );
+      }
+      const cloned = new Uint8Array(rawCore);
+      const check = validateSnesCoreWasm(cloned, {
+        maxMemoryBytes: descriptor.limits.maxMemoryBytes,
+      });
+      if (!check.ok) {
+        throw new Error(`Invalid SNES core WASM (${check.code}): ${check.reason}`);
+      }
+      defaultCoreBytes = cloned;
     }
-    const cloned = new Uint8Array(rawCore);
-    const check = validateSnesCoreWasm(cloned, {
-      maxMemoryBytes: descriptor.limits.maxMemoryBytes,
-    });
-    if (!check.ok) {
-      throw new Error(`Invalid SNES core WASM (${check.code}): ${check.reason}`);
-    }
-    defaultCoreBytes = cloned;
   }
 
   const rgbaOut = new Uint8Array(SNES_FB_BYTES);
@@ -925,24 +941,35 @@ export function createSnesAdapter(arg = SNES_SYSTEM_DESCRIPTOR) {
       }
 
       let coreBytesSource = defaultCoreBytes;
-      if (meta && typeof meta === "object" && meta.coreWasmBytes !== undefined) {
-        const metaCore = toBytes(meta.coreWasmBytes);
-        if (!metaCore) {
-          lastErrorCode = "invalid_input";
-          return { ok: false, code: "invalid_input", reason: "meta.coreWasmBytes must be Uint8Array or ArrayBuffer" };
+      if (meta && typeof meta === "object") {
+        const rawMetaCore =
+          meta.coreWasmModule !== undefined ? meta.coreWasmModule : meta.coreWasmBytes;
+        if (rawMetaCore !== undefined) {
+          if (rawMetaCore instanceof WebAssembly.Module) {
+            coreBytesSource = rawMetaCore;
+          } else {
+            const metaCore = toBytes(rawMetaCore);
+            if (!metaCore) {
+              lastErrorCode = "invalid_input";
+              return { ok: false, code: "invalid_input", reason: "meta.coreWasmBytes must be Uint8Array, ArrayBuffer, or WebAssembly.Module" };
+            }
+            coreBytesSource = new Uint8Array(metaCore);
+          }
         }
-        coreBytesSource = new Uint8Array(metaCore);
       }
       if (!coreBytesSource) {
         lastErrorCode = "missing_core_wasm";
         return {
           ok: false,
           code: "missing_core_wasm",
-          reason: "SNES adapter requires explicit coreWasmBytes (via createAdapter or load meta)",
+          reason: "SNES adapter requires explicit coreWasmBytes or coreWasmModule (via createAdapter or load meta)",
         };
       }
 
-      const clonedCore = new Uint8Array(coreBytesSource);
+      const clonedCore =
+        coreBytesSource instanceof WebAssembly.Module
+          ? coreBytesSource
+          : new Uint8Array(coreBytesSource);
       const boot = loadIntoFreshCore(romClone, clonedCore);
       if (!boot.ok) {
         lastErrorCode = boot.code;
@@ -1408,6 +1435,7 @@ export function createAdapter(options) {
   }
   for (const key of Object.keys(options)) {
     if (
+      key !== "coreWasmModule" &&
       key !== "coreWasmBytes" &&
       key !== "systemDescriptor" &&
       key !== "descriptor" &&
@@ -1418,7 +1446,9 @@ export function createAdapter(options) {
     }
   }
   const snesOpts = { systemDescriptor: resolved.descriptor };
-  if (options.coreWasmBytes !== undefined) {
+  if (options.coreWasmModule !== undefined) {
+    snesOpts.coreWasmModule = options.coreWasmModule;
+  } else if (options.coreWasmBytes !== undefined) {
     snesOpts.coreWasmBytes = options.coreWasmBytes;
   }
   return createSnesAdapter(snesOpts);
