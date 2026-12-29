@@ -231,3 +231,50 @@ test("Checklist restores an unfinished edit in a fresh Chromium process at zoom-
     await restartedBrowser.close();
   }
 });
+
+test("Checklist continues an in-flight text composition across viewport changes", async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${baseUrl}/apps/checklist/tests/web-resume.html`);
+  await expectWasmReady(page);
+  await expectChecklistReady(page);
+  await page.getByRole("textbox", { name: "New task" }).fill("Draft");
+  await page.getByRole("textbox", { name: "Task id" }).fill("ime-1");
+  await page.getByRole("button", { name: "Add task" }).click();
+  await page.getByRole("button", { name: "Select Draft" }).click();
+  await page.getByRole("button", { name: "Edit selected task" }).click();
+
+  const edit = page.getByRole("textbox", { name: "Edit task" });
+  await edit.fill("Draft ");
+  await edit.evaluate((field: HTMLInputElement) => field.setSelectionRange(6, 6));
+  const ime = await context.newCDPSession(page);
+  try {
+    // Drive the browser's actual composing input, not a synthetic DOM
+    // composition event (which would not create a live composition range).
+    await ime.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    await expect(edit).toHaveValue("Draft に");
+
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await expect(page.getByRole("status", { name: "checklist" })).toContainText("vp=120x");
+    await expect(edit).toBeFocused();
+    await expect(edit).toHaveValue("Draft に");
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("status", { name: "checklist" })).toContainText("vp=44x");
+    await expect(edit).toBeFocused();
+    await ime.send("Input.imeSetComposition", { text: "にほん", selectionStart: 3, selectionEnd: 3 });
+    await expect(edit).toHaveValue("Draft にほん");
+    await ime.send("Input.insertText", { text: "日本" });
+    await expect(edit).toHaveValue("Draft 日本");
+  } finally {
+    await ime.detach();
+  }
+
+  await expect.poll(async () => records(page, "checklist-primary")).toMatchObject({ ops: 1, items: 1 });
+  await page.getByRole("button", { name: "Save edit" }).click();
+  await expect(page.getByRole("table")).toContainText("Draft 日本");
+  await expect.poll(async () => records(page, "checklist-primary")).toMatchObject({
+    ops: 2,
+    items: 1,
+    last_msg: "EDITED ime-1 superseded=1",
+  });
+});
