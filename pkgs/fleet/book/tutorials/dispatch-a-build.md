@@ -58,7 +58,9 @@ cascade that produced them, in order:
    surface that is eligible and has free slots, sorted least-loaded
    owner first, then least-recently-used owner, then the registry's
    `selection_priority`, then per-surface recency, then surface id.
-3. **Tier 2 — Blacksmith**, in registry order, within its minute budget.
+3. **Tier 2 — Blacksmith**: removed 2026-12-28 (Blacksmith backed out;
+   the tier is commented out and never selects — the decision's
+   reasoning records `tier2 disabled`).
 4. **Tier 3 — Codespaces**, only when the laptop is marked busy or the
    surface was explicitly selected.
 
@@ -312,3 +314,10 @@ What can go wrong, and the fix:
 - `fleet queue session result <handle>` reports `terminal=true` with
   the state you expected — `succeeded` for a good build — and you know
   the run's own log lives on its run page, not in the session record.
+
+## Schedule registry
+
+This tutorial covers manual on-demand dispatches via `fleet queue dispatch`.
+For recurring scheduled CI workflows (Surface 4) and companion host systemd
+timers (Surface 2), see the canonical
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md).

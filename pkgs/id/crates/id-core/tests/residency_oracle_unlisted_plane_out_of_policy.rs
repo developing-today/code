@@ -1,4 +1,4 @@
-//! Residency oracle: unlisted plane fails closed with OutOfPolicy.
+//! Residency oracle: unlisted plane fails closed with `OutOfPolicy`.
 //!
 //! Refs #10192
 

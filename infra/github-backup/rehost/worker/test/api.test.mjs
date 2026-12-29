@@ -685,3 +685,407 @@ test("M3 remediation: tombstones_count deduplicates, limit=01 rejected, oversize
   const tripleRes = await callApi(`/api/v1/${REPO}/refs%25252fmain`, r2);
   assert.equal(tripleRes.status, 400);
 });
+
+function samplePullMetaDoc(overrides = {}) {
+  return {
+    version: 1,
+    repo: REPO,
+    number: 101,
+    visibility: "public",
+    head_sha: OID_FEAT,
+    completeness: "complete",
+    source_provenance: "github-hosted-sync",
+    stale_after_seconds: 3600,
+    generated_at: "2026-12-26T03:57:00.000Z",
+    comments: [
+      {
+        id: 1001,
+        kind: "issue",
+        body: "First comment (edited)",
+        author: "alice",
+        html_url: "https://github.com/developing-today/code/pull/101#issuecomment-1001",
+        created_at: "2026-12-26T03:00:00Z",
+        updated_at: "2026-12-26T03:10:00Z",
+        deleted: false,
+      },
+      {
+        id: 1002,
+        kind: "issue",
+        body: "Deleted secret comment",
+        author: "bob",
+        html_url: "https://github.com/developing-today/code/pull/101#issuecomment-1002",
+        created_at: "2026-12-26T03:05:00Z",
+        updated_at: "2026-12-26T03:06:00Z",
+        deleted: true,
+        deleted_at: "2026-12-26T03:06:00Z",
+      },
+      {
+        id: 2001,
+        kind: "review",
+        body: "Inline nit here",
+        author: "carol",
+        html_url: "https://github.com/developing-today/code/pull/101#discussion_r2001",
+        path: "src/api.js",
+        line: 42,
+        side: "RIGHT",
+        commit_id: OID_FEAT,
+        in_reply_to_id: null,
+        thread_id: "thread-2001",
+        thread_resolved: true,
+        created_at: "2026-12-26T03:15:00Z",
+        updated_at: "2026-12-26T03:15:00Z",
+        deleted: false,
+      },
+      {
+        id: 2002,
+        kind: "review",
+        body: "Fixed, thanks!",
+        author: "alice",
+        html_url: "https://github.com/developing-today/code/pull/101#discussion_r2002",
+        path: "src/api.js",
+        line: 42,
+        side: "RIGHT",
+        commit_id: OID_FEAT,
+        in_reply_to_id: 2001,
+        thread_id: "thread-2001",
+        thread_resolved: true,
+        created_at: "2026-12-26T03:20:00Z",
+        updated_at: "2026-12-26T03:20:00Z",
+        deleted: false,
+      },
+    ],
+    reviews: [
+      {
+        id: 3001,
+        state: "changes_requested",
+        body: "Please add tests",
+        author: "carol",
+        commit_id: OID_MAIN,
+        html_url: "https://github.com/developing-today/code/pull/101#pullrequestreview-3001",
+        submitted_at: "2026-12-26T03:14:00Z",
+        dismissed_at: "2026-12-26T03:30:00Z",
+      },
+      {
+        id: 3002,
+        state: "APPROVED",
+        body: "LGTM",
+        author: "dave",
+        commit_id: OID_FEAT,
+        html_url: "https://github.com/developing-today/code/pull/101#pullrequestreview-3002",
+        submitted_at: "2026-12-26T03:40:00Z",
+        dismissed_at: null,
+      },
+      {
+        id: 3003,
+        state: "COMMENTED",
+        body: "deleted review",
+        author: "eve",
+        commit_id: OID_FEAT,
+        submitted_at: "2026-12-26T03:45:00Z",
+        deleted: true,
+      },
+    ],
+    checks: [
+      {
+        id: "4001",
+        source: "check_run",
+        name: "unit-tests",
+        app_slug: "github-actions",
+        status: "completed",
+        conclusion: "success",
+        summary: "All 29 tests passed",
+        details_url: "https://github.com/developing-today/code/actions/runs/1",
+        started_at: "2026-12-26T03:50:00Z",
+        completed_at: "2026-12-26T03:52:00Z",
+        head_sha: OID_FEAT,
+      },
+      {
+        id: "ci/lint",
+        source: "status",
+        name: "ci/lint",
+        app_slug: null,
+        status: "completed",
+        conclusion: "success",
+        summary: "Lint clean",
+        details_url: "https://ci.example/lint/1",
+        started_at: "2026-12-26T03:50:00Z",
+        completed_at: "2026-12-26T03:51:00Z",
+        head_sha: OID_FEAT,
+      },
+      {
+        id: "4999",
+        source: "check_run",
+        name: "old-sha-check",
+        app_slug: "github-actions",
+        status: "completed",
+        conclusion: "failure",
+        summary: "Failed on older SHA",
+        head_sha: OID_MAIN,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+test("M2a (#32402): PR body/visibility normalization and non-public/private-fork 404 no-store exclusion", async () => {
+  // Oracle: PR body_available distinguishes empty string from null; non-public PRs never leak.
+  const r2 = makeR2({
+    [`${REPO}/pulls.json`]: samplePullsDoc({
+      pulls: [
+        {
+          number: 101,
+          title: "Public PR with body",
+          body: "Detailed PR description",
+          visibility: "public",
+          state: "open",
+          head_sha: OID_FEAT,
+        },
+        {
+          number: 102,
+          title: "Public PR with empty body",
+          body: "",
+          visibility: "public",
+          state: "open",
+          head_sha: OID_MAIN,
+        },
+        {
+          number: 103,
+          title: "Private repo PR",
+          body: "SECRET",
+          visibility: "private",
+          state: "open",
+        },
+        {
+          number: 104,
+          title: "Private fork PR",
+          body: "SECRET FORK",
+          visibility: "public",
+          is_private_fork: true,
+          state: "open",
+        },
+      ],
+    }),
+    [`${REPO}/pulls-meta/103.json`]: samplePullMetaDoc({ number: 103, visibility: "private" }),
+    [`${REPO}/pulls-meta/104.json`]: samplePullMetaDoc({
+      number: 104,
+      visibility: "public",
+      is_private_fork: true,
+    }),
+  });
+
+  const list = await (await callApi(`/api/v1/${REPO}/pulls?state=all`, r2)).json();
+  assert.deepEqual(
+    list.pulls.map((p) => p.number),
+    [102, 101],
+  );
+  const p101 = list.pulls.find((p) => p.number === 101);
+  assert.equal(p101.body, "Detailed PR description");
+  assert.equal(p101.body_available, true);
+  assert.equal(p101.visibility, "public");
+  const p102 = list.pulls.find((p) => p.number === 102);
+  assert.equal(p102.body, "");
+  assert.equal(p102.body_available, true);
+
+  for (const num of [103, 104]) {
+    const res = await callApi(`/api/v1/${REPO}/pulls/${num}`, r2);
+    assert.equal(res.status, 404);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    for (const sub of ["comments", "reviews", "checks"]) {
+      const subRes = await callApi(`/api/v1/${REPO}/pulls/${num}/${sub}`, r2);
+      assert.equal(subRes.status, 404);
+      assert.equal(subRes.headers.get("cache-control"), "no-store");
+    }
+  }
+});
+
+test("M2a (#32402): comments route filters kind/deleted, preserves edit/thread fields, and paginates", async () => {
+  // Oracle: issue + review comments combined, deleted filtered out, thread/reply preserved, deterministic cursor pagination.
+  const r2 = makeR2({
+    [`${REPO}/pulls-meta/101.json`]: samplePullMetaDoc(),
+  });
+
+  const all = await (await callApi(`/api/v1/${REPO}/pulls/101/comments`, r2)).json();
+  assert.equal(all.ok, true);
+  assert.equal(all.completeness, "complete");
+  assert.equal(all.stale, false);
+  assert.equal(all.source, "pulls_meta_manifest");
+  assert.deepEqual(
+    all.comments.map((c) => c.id),
+    [1001, 2001, 2002],
+  );
+  assert.equal(all.comments[0].edited, true);
+  assert.equal(all.comments[1].edited, false);
+  assert.equal(all.comments[1].thread_id, "thread-2001");
+  assert.equal(all.comments[1].thread_resolved, true);
+  assert.equal(all.comments[2].in_reply_to_id, 2001);
+
+  const issueOnly = await (
+    await callApi(`/api/v1/${REPO}/pulls/101/comments?kind=issue`, r2)
+  ).json();
+  assert.deepEqual(
+    issueOnly.comments.map((c) => c.id),
+    [1001],
+  );
+
+  const reviewOnly = await (
+    await callApi(`/api/v1/${REPO}/pulls/101/comments?kind=review&limit=1`, r2)
+  ).json();
+  assert.deepEqual(
+    reviewOnly.comments.map((c) => c.id),
+    [2001],
+  );
+  assert.ok(reviewOnly.next_cursor);
+  const reviewPage2 = await (
+    await callApi(
+      `/api/v1/${REPO}/pulls/101/comments?kind=review&limit=1&cursor=${encodeURIComponent(reviewOnly.next_cursor)}`,
+      r2,
+    )
+  ).json();
+  assert.deepEqual(
+    reviewPage2.comments.map((c) => c.id),
+    [2002],
+  );
+  assert.equal(reviewPage2.next_cursor, null);
+});
+
+test("M2a (#32402): reviews route and head-SHA-bound checks route with mismatch guard", async () => {
+  // Oracle: reviews filter deleted and uppercase state; checks never present SHA A results as SHA B.
+  const r2 = makeR2({
+    [`${REPO}/pulls-meta/101.json`]: samplePullMetaDoc(),
+  });
+
+  const reviews = await (await callApi(`/api/v1/${REPO}/pulls/101/reviews`, r2)).json();
+  assert.equal(reviews.ok, true);
+  assert.equal(reviews.completeness, "complete");
+  assert.deepEqual(
+    reviews.reviews.map((r) => [r.id, r.state]),
+    [
+      [3001, "CHANGES_REQUESTED"],
+      [3002, "APPROVED"],
+    ],
+  );
+  assert.equal(reviews.reviews[0].dismissed_at, "2026-12-26T03:30:00Z");
+
+  // Matching head SHA (full and short prefix) returns only checks bound to OID_FEAT.
+  const checks = await (
+    await callApi(`/api/v1/${REPO}/pulls/101/checks?head_sha=${OID_FEAT}`, r2)
+  ).json();
+  assert.equal(checks.head_sha_mismatch, false);
+  assert.equal(checks.head_sha, OID_FEAT);
+  assert.deepEqual(
+    checks.checks.map((c) => c.id),
+    ["4001", "ci/lint"],
+  );
+
+  const shortChecks = await (
+    await callApi(`/api/v1/${REPO}/pulls/101/checks?head_sha=${OID_FEAT.slice(0, 7)}`, r2)
+  ).json();
+  assert.equal(shortChecks.head_sha_mismatch, false);
+  assert.equal(shortChecks.checks.length, 2);
+
+  // Mismatched head SHA sets head_sha_mismatch: true and returns empty checks.
+  const mismatch = await (
+    await callApi(`/api/v1/${REPO}/pulls/101/checks?head_sha=${OID_MAIN}`, r2)
+  ).json();
+  assert.equal(mismatch.ok, true);
+  assert.equal(mismatch.head_sha_mismatch, true);
+  assert.equal(mismatch.head_sha, OID_FEAT);
+  assert.equal(mismatch.requested_head_sha, OID_MAIN);
+  assert.deepEqual(mismatch.checks, []);
+  assert.equal(mismatch.next_cursor, null);
+});
+
+test("M2a (#32402): unavailable/partial completeness states and fail-closed param validation", async () => {
+  // Oracle: missing/corrupt pulls-meta returns completeness:unavailable, stale:true; invalid params return 400.
+  const emptyR2 = makeR2({});
+  for (const [sub, key] of [
+    ["comments", "comments"],
+    ["reviews", "reviews"],
+    ["checks", "checks"],
+  ]) {
+    const body = await (await callApi(`/api/v1/${REPO}/pulls/101/${sub}`, emptyR2)).json();
+    assert.equal(body.ok, true);
+    assert.equal(body.completeness, "unavailable");
+    assert.equal(body.stale, true);
+    assert.equal(body.source, "unavailable");
+    assert.deepEqual(body[key], []);
+    assert.equal(body.next_cursor, null);
+  }
+
+  const partialR2 = makeR2({
+    [`${REPO}/pulls-meta/101.json`]: samplePullMetaDoc({ completeness: "partial" }),
+  });
+  const partialBody = await (await callApi(`/api/v1/${REPO}/pulls/101/comments`, partialR2)).json();
+  assert.equal(partialBody.completeness, "partial");
+
+  const badPaths = [
+    `/api/v1/${REPO}/pulls/101/comments?kind=bogus`,
+    `/api/v1/${REPO}/pulls/101/comments?limit=0`,
+    `/api/v1/${REPO}/pulls/101/comments?limit=101`,
+    `/api/v1/${REPO}/pulls/101/comments?cursor=bad!!!`,
+    `/api/v1/${REPO}/pulls/101/checks?head_sha=not-hex`,
+    `/api/v1/${REPO}/pulls/101/checks?head_sha=abc12`,
+    `/api/v1/${REPO}/pulls/0/comments`,
+    `/api/v1/${REPO}/pulls/abc/reviews`,
+  ];
+  for (const p of badPaths) {
+    const res = await callApi(p, emptyR2);
+    assert.equal(res.status, 400, p);
+  }
+  assert.equal(emptyR2.calls.length, 3, "invalid requests must not touch R2");
+});
+
+test("M2a (#32402) property: randomized PR comment pagination is complete and duplicate-free (150 cases)", async () => {
+  // Oracle: ascending (created_at, id) order, deleted filtered out, exact kind filter.
+  const rng = makeSeededRng(0x32402a01);
+  const kinds = ["all", "issue", "review"];
+
+  for (let trial = 0; trial < 150; trial += 1) {
+    const n = Math.floor(rng() * 25);
+    const comments = [];
+    for (let i = 0; i < n; i += 1) {
+      const minute = String(Math.floor(rng() * 60)).padStart(2, "0");
+      comments.push({
+        id: 5000 + i,
+        kind: rng() < 0.5 ? "issue" : "review",
+        body: `c-${i}`,
+        created_at: `2026-12-26T03:${minute}:00Z`,
+        updated_at: `2026-12-26T03:${minute}:00Z`,
+        deleted: rng() < 0.2,
+      });
+    }
+    const r2 = makeR2({
+      [`${REPO}/pulls-meta/101.json`]: samplePullMetaDoc({ comments }),
+    });
+    const kind = kinds[Math.floor(rng() * kinds.length)];
+    const limit = 1 + Math.floor(rng() * 5);
+    const expected = comments
+      .filter((c) => !c.deleted && (kind === "all" || c.kind === kind))
+      .sort((a, b) => {
+        if (a.created_at < b.created_at) return -1;
+        if (a.created_at > b.created_at) return 1;
+        const sa = String(a.id);
+        const sb = String(b.id);
+        return sa < sb ? -1 : sa > sb ? 1 : 0;
+      })
+      .map((c) => c.id);
+
+    const actual = [];
+    let cursor = null;
+    let guard = 0;
+    do {
+      guard += 1;
+      assert.ok(guard <= n + 2, "comment pagination failed to terminate");
+      const qs = new URLSearchParams({ kind, limit: String(limit) });
+      if (cursor) qs.set("cursor", cursor);
+      const body = await (await callApi(`/api/v1/${REPO}/pulls/101/comments?${qs}`, r2)).json();
+      assert.equal(body.ok, true);
+      assert.ok(body.comments.length <= limit);
+      actual.push(...body.comments.map((c) => c.id));
+      cursor = body.next_cursor;
+    } while (cursor !== null);
+
+    assert.deepEqual(actual, expected, `trial ${trial}: kind=${kind} limit=${limit}`);
+  }
+});
+

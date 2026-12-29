@@ -7,7 +7,7 @@ standalone page was retired, #14378). It lives at
 `https://bridge.security.cab` (a Workers custom domain; the
 `workers.dev` address answers too). Every message is stored, with its
 channel, direction, source, sender and time, in one SQLite-backed
-Durable Object.
+Durable Object (`MessageStore`, bound as `MESSAGES`, migration `v1`).
 
 - **Channels:** `claude` or `chatgpt`. Both connectors run the same
   tools over the same store, each on its own channel with its own token,
@@ -68,7 +68,7 @@ instead: see "Adding it to Claude".
 | `GET /api/<token>/backup-latest`       | Owner read of the latest backup export's summary (`latest.json` in the backup Drive)                                                                                                                                                                                                               |
 | `POST /api/<token>/backup-import`      | Owner restore of a backup export from the backup Drive into the bound `MessageStore` namespace (used for scratch-namespace restore drills, `#14951`)                                                                                                                                               |
 | `GET /version`                         | Unauthenticated `{ok, service, version}` deployed commit stamp (`#15793`, verified by `message-bridge-deploy.yml` and `pm-console-edge` worker checks)                                                                                                                                             |
-| `GET /healthz`                         | `ok`, `configured`, `chatgpt_configured`, `version`, `token_fingerprint`; no data                                                                                                                                                                                                                  |
+| `GET /healthz`                         | `ok`, `configured`, `chatgpt_configured`, `version` (`CF_VERSION_METADATA.id` or `null`), `token_fingerprint`; no data                                                                                                                                                                             |
 | `POST /`, `POST /mcp`                  | The MCP server with an OAuth bearer token (channel from the approval); 401 with `resource_metadata` without one                                                                                                                                                                                    |
 | `/.well-known/oauth-*`                 | Protected-resource and authorization-server metadata (also under `/mcp` and as `openid-configuration`)                                                                                                                                                                                             |
 | `POST /register`                       | Dynamic client registration: https (or localhost) redirect URIs, public or secret clients                                                                                                                                                                                                          |
@@ -280,7 +280,7 @@ ChatGPT's channel only.
 A Cloudflare Worker Cron Trigger (`17 8 * * *`, daily at 08:17 UTC) is
 declared in both `cloudflare.config.ts` (deployment source of truth) and
 `wrangler.jsonc` (local `wrangler dev` mirror) and tracked in
-`doc/fleet-schedule-registry.md` Surface 7 (`#14951`). On each tick,
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 7 (`#14951`); update that registry in the same pass whenever the cron expression, schedule, or backup target changes. On each tick,
 `src/index.js` (`scheduled`) calls `runBackup` in `src/backup.js`,
 exporting every SQLite table and `sqlite_sequence` high-water mark from
 `MessageStore` to the dedicated backup Drive (the 0x111dev grant, held
@@ -343,7 +343,7 @@ Claude's connector.
 
 ### From the repo
 
-`.github/workflows/message-bridge-deploy.yml` deploys on every push to
+[`.github/workflows/message-bridge-deploy.yml`](../../../.github/workflows/message-bridge-deploy.yml) deploys on every push to
 `main` that touches `pkgs/message-bridge/`, and by hand from the Actions
 tab. It runs the release-contract check, builds and tests the flake package, then runs
 `nix run .#message-bridge-deploy -- --code-only` with the
@@ -379,7 +379,8 @@ Setting or rotating the access token is a full checkout deploy; that path
 also stages and verifies before promotion.
 
 Tests: `node --test test/*.test.mjs` (also run by the flake package's
-checkPhase).
+checkPhase; no scheduled CI workflow runs this suite independently of
+deploy pushes).
 
 ## Any to any
 

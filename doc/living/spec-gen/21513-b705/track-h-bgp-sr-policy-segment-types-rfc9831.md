@@ -2,7 +2,7 @@
 
 - Batch: `21513-b705`
 - Cells: `H931`, `H932`, `H933`
-- Primary Source: RFC 9831, *Segment Type Extensions for BGP Segment Routing (SR) Policy* (Experimental, September 2025, IETF IDR WG; K. Talaulikar, Ed., C. Filsfils, S. Previdi, P. Mattes, D. Jain; https://www.rfc-editor.org/info/rfc9831/)
+- Primary Source: RFC 9831, _Segment Type Extensions for BGP Segment Routing (SR) Policy_ (Experimental, September 2025, IETF IDR WG; K. Talaulikar, Ed., C. Filsfils, S. Previdi, P. Mattes, D. Jain; https://www.rfc-editor.org/info/rfc9831/)
 - Related Standards: RFC 9830 (BGP SR Policy SAFI 73), RFC 9256 (SR Policy Architecture), RFC 8402, RFC 8660, RFC 8754, RFC 8986, RFC 9552
 
 ## Scope & Core Contract

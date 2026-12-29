@@ -1,3 +1,10 @@
+# ABI.md drift audit (Run 116, 2026-12-27T01:11:27Z, base_sha a3412fa9720c): verified
+# `program` 8-callback record (`init`, `update`, `view`, `layout`, `records`,
+# `wants`, `snapshot`, `restore`) against `pkgs/id/examples/roc-world/platform.roc`,
+# `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+# and `pkgs/id/examples/roc-web-wasm/ABI.md`, and `stdio_program` 3-callback record
+# (`init`, `update`, `view`) against `pkgs/id/examples/roc-stdio/platform.roc`; zero drift.
+# Refs #20792, Refs #20785
 import kit.Commands
 import kit.Panel
 import graph.Graph

@@ -10,8 +10,8 @@ RFC 9839 defines three increasingly restrictive Unicode code point subsets for p
 
 - **Surrogates (2,048 code points)**: `U+D800..U+DFFF` (high and low surrogates). Valid only in UTF-16 pairs; forbidden in UTF-8 (Unicode Section 3.9.3).
 - **Control Codes (65 code points)**: C0 (`U+0000..U+001F`), `DEL` (`U+007F`), and C1 (`U+0080..U+009F`).
-  - *Useful Controls*: `U+0009` (TAB), `U+000A` (LF), `U+000D` (CR).
-  - *Legacy Controls*: All other C0, C1, and `DEL` code points.
+  - _Useful Controls_: `U+0009` (TAB), `U+000A` (LF), `U+000D` (CR).
+  - _Legacy Controls_: All other C0, C1, and `DEL` code points.
 - **Noncharacters (66 code points)**: `U+FDD0..U+FDEF` (32 code points) plus the final two code points of all 17 planes (`U+nFFFE`, `U+nFFFF` for `n = 0..10` hex).
 - **Private-Use Code Points**: Excluded from the "problematic" classification (Unicode D49) because cooperating parties may assign them by private agreement.
 

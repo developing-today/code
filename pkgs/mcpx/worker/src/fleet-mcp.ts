@@ -30,13 +30,7 @@ export interface FleetHostedEnv {
   FLEET_HOSTED?: Fetcher;
 }
 
-export const FLEET_SCOPES = [
-  "fleet:read",
-  "fleet:queue",
-  "fleet:test",
-  "fleet:pr:write",
-  "fleet:pr:merge",
-] as const;
+export const FLEET_SCOPES = ["fleet:read", "fleet:queue", "fleet:test", "fleet:pr:write", "fleet:pr:merge"] as const;
 
 export type FleetScope = (typeof FLEET_SCOPES)[number];
 
@@ -48,6 +42,7 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.repo.pulls.list": "fleet:read",
   "fleet.repo.pulls.get": "fleet:read",
   "fleet.repo.pulls.diff": "fleet:read",
+  "fleet.repo.issues.get": "fleet:read",
   "fleet.repo.issues.list": "fleet:read",
   "fleet.queue.enqueue": "fleet:queue",
   "fleet.queue.readback": "fleet:queue",
@@ -84,7 +79,18 @@ export const MCP_SERVER_INFO = {
   version: "0.2.0",
 } as const;
 
-export const DEFAULT_PROTOCOL_VERSION = "2025-03-26";
+export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11-25"] as const;
+export type McpProtocolVersion = (typeof SUPPORTED_PROTOCOL_VERSIONS)[number];
+export const DEFAULT_PROTOCOL_VERSION: McpProtocolVersion = "2025-11-25";
+export const MCP_TOOLS_CAPABILITY = { listChanged: false } as const;
+
+export function negotiateProtocolVersion(params: unknown): McpProtocolVersion {
+  if (!isRecord(params)) return DEFAULT_PROTOCOL_VERSION;
+  const supplied = typeof params["protocolVersion"] === "string" ? params["protocolVersion"].trim() : "";
+  return (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(supplied)
+    ? (supplied as McpProtocolVersion)
+    : DEFAULT_PROTOCOL_VERSION;
+}
 
 export interface McpToolSchema {
   name: string;
@@ -117,7 +123,12 @@ export interface BoundFleetCaller {
 
 export type FleetAuthzResult =
   | { ok: true; requiredScope: FleetScope; repo?: string }
-  | { ok: false; status: 400 | 403; error: "forbidden_capability" | "insufficient_scope" | "invalid_args"; message: string };
+  | {
+      ok: false;
+      status: 400 | 403;
+      error: "forbidden_capability" | "insufficient_scope" | "invalid_args";
+      message: string;
+    };
 
 export interface FleetRouteOutcome {
   status: number;
@@ -772,19 +783,14 @@ export async function handleFleetToolCall(
 }
 
 export function handleFleetInitialize(message: JsonRpcMessage): FleetRouteOutcome {
-  const params = isRecord(message.params) ? message.params : {};
-  const protocolVersion =
-    typeof params["protocolVersion"] === "string" && params["protocolVersion"].trim()
-      ? params["protocolVersion"].trim()
-      : DEFAULT_PROTOCOL_VERSION;
   return {
     status: 200,
     message: {
       jsonrpc: "2.0",
       id: message.id ?? null,
       result: {
-        protocolVersion,
-        capabilities: { tools: { listChanged: false } },
+        protocolVersion: negotiateProtocolVersion(message.params),
+        capabilities: { tools: MCP_TOOLS_CAPABILITY },
         serverInfo: MCP_SERVER_INFO,
       },
     },
@@ -806,9 +812,7 @@ export function isNotification(message: JsonRpcMessage): boolean {
   return typeof message.method === "string" && message.method.startsWith("notifications/") && !("id" in message);
 }
 
-export function parseJsonRpcPayload(
-  raw: string,
-): { batch: boolean; messages: JsonRpcMessage[] } | null {
+export function parseJsonRpcPayload(raw: string): { batch: boolean; messages: JsonRpcMessage[] } | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   let parsed: unknown;
@@ -824,7 +828,10 @@ export function parseJsonRpcPayload(
   return { batch: Array.isArray(parsed), messages: elements as JsonRpcMessage[] };
 }
 
-export function extractToolsFromMcpResponse(bodyText: string, contentType: string): {
+export function extractToolsFromMcpResponse(
+  bodyText: string,
+  contentType: string,
+): {
   tools: McpToolSchema[];
   id: unknown;
   rawResult: Record<string, unknown>;

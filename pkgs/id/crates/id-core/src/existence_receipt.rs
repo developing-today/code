@@ -1,3 +1,5 @@
+//! Existence acknowledgements bound to the shared B19 receipt schema.
+//!
 //! Existence acknowledgements bound to the shared B19 receipt schema
 //! (slice A9115-existence-receipt, issue #10256; parent #9115; settled
 //! design: `doc/2026-11-13T03-40-00Z_design_id-atlas-summit/
@@ -444,6 +446,7 @@ pub struct VerifiedAck {
 impl VerifiedAck {
     /// The assertion this ack makes: always `verified_present`.
     #[must_use]
+    #[allow(clippy::unused_self)] // per-instance accessor by design - see #30153
     pub const fn assertion(&self) -> &'static str {
         ASSERTION_VERIFIED_PRESENT
     }
@@ -546,6 +549,12 @@ impl ExistenceEvidence {
 /// The internal outcome of an existence query. `NotPresent` and
 /// `Indeterminate` are distinct results: a responder that answered
 /// "not here" is not the same as one that could not answer.
+// The verified ack is carried by value on purpose: this is a
+// value-semantics result handed to the caller, not a type stored in
+// bulk, and boxing the payload would change the public shape of the
+// enum (construction and matching at every call site) for no
+// behavioral gain.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExistenceResult {
     /// A verified ack proves the subject present.
@@ -559,6 +568,10 @@ pub enum ExistenceResult {
 /// The external, policy-facing outcome: policy may coalesce
 /// `NotPresent` and `Indeterminate`, which must never be told apart
 /// outside the internal result.
+// Same by-value rationale as `ExistenceResult` above: a result handed
+// to policy code, not a bulk-stored type; boxing would change the
+// public enum shape without a behavioral gain.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoalescedExistence {
     /// A verified ack proves the subject present.

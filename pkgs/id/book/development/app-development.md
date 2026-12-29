@@ -187,7 +187,7 @@ provider, omit `[capabilities]` or write `request = []` in it. The parser
 accepts both forms without adding requests. An interface declaration describes
 how the app can be opened; it is not authority to read files, make network
 requests, or use hardware. If a later feature needs a provider, declare the
-request and handle refusal separately. A manifest request is not a grant.
+request and handle refusal separately. A manifest request is not a grant. After changing any packaged app manifest, regenerate and commit the generated roster with `python3 -I pkgs/id/scripts/app_roster.py --write`; check it with `python3 -I pkgs/id/scripts/app_roster.py --check`. Main CI catches a missing roster update after merge, while PR checks are advisory.
 For the implemented guest-to-host `wants` JSON schema, duplicate-key rejection, `MAX_LOC_WATCHES`, and refusal event shape, see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (web layout capability routes emit `"error": "cap_denied"` alongside `"cap_denied": true` on denials).
 
 ### Top-level `app.toml` sections accepted by `AppManifest`

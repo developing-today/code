@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { applySkinState, bindDialogClose, fetchBootStore, formatRoomDeniedMessage, hydrateSkinMarks, makeChatEntry, nextShowPad, painterOrderY } from './main.mjs'
+import { applySkinState, bindDialogClose, createSuperBackHandler, fetchBootStore, formatRoomDeniedMessage, hydrateSkinMarks, makeChatEntry, nextShowPad, painterOrderY } from './main.mjs'
 import { ROOM_REFUSAL_LABELS } from './places.mjs'
 import { floor } from './floor.mjs'
 import { near } from './play.mjs'
@@ -506,5 +506,26 @@ test('F20 Super HUD #pad-toggle oracle • nextShowPad cycles auto -> on -> off 
   assert.match(html, /rel="modulepreload"\s+href="\.\.\/player\/virtual-stick\.mjs"/)
 })
 
-
-
+test('Back oracle • dismiss the top cabinet layer only, then close the game', () => {
+  for (const withTools of [false, true]) {
+    const stack = ['game', ...(withTools ? ['tools'] : []), 'scores', 'replay']
+    const remove = layer => () => assert.equal(stack.pop(), layer)
+    const dialog = {
+      open: true,
+      querySelector(selector) {
+        if (selector === '.cabinet-replay-sheet' && stack.includes('replay'))
+          return { querySelector: () => ({ click: remove('replay') }) }
+        if (selector === '.cabinet-scores' && stack.includes('scores')) return {}
+        if (selector.includes('.cabinet-scores-toggle')) return { click: remove('scores') }
+        if (selector.includes('.cabinet-tools') && stack.includes('tools'))
+          return { click: remove('tools'), focus() {} }
+        return null
+      },
+    }
+    const back = createSuperBackHandler({ dialog, closeDialog: remove('game') })
+    for (let remaining = stack.length; remaining > 0; remaining--) {
+      assert.equal(back(), true)
+      assert.equal(stack.length, remaining - 1)
+    }
+  }
+})

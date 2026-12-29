@@ -71,7 +71,10 @@ fn unscoped_allows_while_default_scoped_and_empty_required_fail_closed() {
     let verifier = StubVerifier::allowing(&[]);
 
     // Unscoped content is always allowed even with no hops.
-    assert_eq!(evaluate(&Scope::Unscoped, &[], 1_000, &verifier), Decision::Allow);
+    assert_eq!(
+        evaluate(&Scope::Unscoped, &[], 1_000, &verifier),
+        Decision::Allow
+    );
 
     // Default scoped policy requires all four planes and fails closed.
     let default_scoped = Scope::Scoped(Policy::default());
@@ -162,7 +165,12 @@ fn trust_root_signature_and_revocation_precedence() {
         evidence: Some(&untrusted),
     }];
     assert_eq!(
-        evaluate(&Scope::Scoped(policy.clone()), &hop_untrusted, 1_000, &verifier),
+        evaluate(
+            &Scope::Scoped(policy.clone()),
+            &hop_untrusted,
+            1_000,
+            &verifier
+        ),
         Decision::Deny(vec![DenyReason::UntrustedIssuer(Plane::Storage)])
     );
 
@@ -174,7 +182,12 @@ fn trust_root_signature_and_revocation_precedence() {
         evidence: Some(&bad_sig),
     }];
     assert_eq!(
-        evaluate(&Scope::Scoped(policy.clone()), &hop_bad_sig, 1_000, &verifier),
+        evaluate(
+            &Scope::Scoped(policy.clone()),
+            &hop_bad_sig,
+            1_000,
+            &verifier
+        ),
         Decision::Deny(vec![DenyReason::BadSignature(Plane::Storage)])
     );
 
@@ -232,7 +245,12 @@ fn cross_plane_and_cross_resource_evidence_replay_denied() {
         evidence: Some(&store_ev),
     }];
     assert_eq!(
-        evaluate(&Scope::Scoped(policy.clone()), &cross_plane_hop, 1_000, &verifier),
+        evaluate(
+            &Scope::Scoped(policy.clone()),
+            &cross_plane_hop,
+            1_000,
+            &verifier
+        ),
         Decision::Deny(vec![DenyReason::BindingMismatch(Plane::Processing)])
     );
 
@@ -244,7 +262,12 @@ fn cross_plane_and_cross_resource_evidence_replay_denied() {
         evidence: Some(&proc_ev),
     }];
     assert_eq!(
-        evaluate(&Scope::Scoped(policy), &cross_resource_hop, 1_000, &verifier),
+        evaluate(
+            &Scope::Scoped(policy),
+            &cross_resource_hop,
+            1_000,
+            &verifier
+        ),
         Decision::Deny(vec![DenyReason::BindingMismatch(Plane::Processing)])
     );
 }
@@ -264,7 +287,12 @@ fn out_of_policy_jurisdiction_empty_label_source_and_unlisted_resource_denied() 
         evidence: Some(&empty_jur),
     }];
     assert_eq!(
-        evaluate(&Scope::Scoped(policy.clone()), &hop_empty_jur, 1_000, &verifier),
+        evaluate(
+            &Scope::Scoped(policy.clone()),
+            &hop_empty_jur,
+            1_000,
+            &verifier
+        ),
         Decision::Deny(vec![DenyReason::OutOfPolicy(Plane::Storage)])
     );
 
@@ -290,7 +318,12 @@ fn out_of_policy_jurisdiction_empty_label_source_and_unlisted_resource_denied() 
         evidence: Some(&bad_source),
     }];
     assert_eq!(
-        evaluate(&Scope::Scoped(policy.clone()), &hop_source, 1_000, &verifier),
+        evaluate(
+            &Scope::Scoped(policy.clone()),
+            &hop_source,
+            1_000,
+            &verifier
+        ),
         Decision::Deny(vec![DenyReason::OutOfPolicy(Plane::Storage)])
     );
 

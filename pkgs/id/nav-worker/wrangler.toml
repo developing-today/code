@@ -1,0 +1,26 @@
+# id-nav — the hosted executor for the id.nav grant surface (#32882).
+#
+# A TypeScript Worker that answers the graph-navigation wire protocol
+# (POST /v1/nav) from a synced snapshot of the node's event store.
+# The snapshot is produced on the node by `id nav-export` (#34994) and
+# published to the SNAPSHOTS bucket by pkgs/id/nav-worker/scripts/
+# publish-snapshot.sh; this Worker reads `current.json` from that
+# bucket and rebuilds its graph whenever the object changes.
+#
+# Auth: requests carry the mcpx id-nav service token as a bearer
+# (env.ID_NAV_SERVICE_TOKEN, set per deployed version by the release
+# workflow from the Secrets Door). The id.nav grant validation for
+# end-user tokens is the id Worker's side of the surface (#32882);
+# this Worker serves the trusted mcpx caller only and fails closed
+# when the token is unset or mismatched.
+name = "id-nav"
+main = "src/index.ts"
+compatibility_date = "2026-08-01"
+workers_dev = true
+
+[vars]
+VERSION = "0.1.0"
+
+[[r2_buckets]]
+binding = "SNAPSHOTS"
+bucket_name = "id-nav-snapshots"

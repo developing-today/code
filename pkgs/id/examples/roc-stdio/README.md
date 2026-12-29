@@ -29,7 +29,10 @@ program : {
 
 This 3-callback native `x64musl` stdio ABI is distinct from the Wasm host
 contracts in [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-[`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).
+[`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1), and
+omits capability `wants` negotiation (`plaza_wants` / `web_wants`; see
+[`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+[`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
 
 ## Runtime Guarantees ([`host/src/stdio_host.zig`](host/src/stdio_host.zig))
 
@@ -69,3 +72,17 @@ contracts in [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
 bash pkgs/id/examples/roc-stdio/build-host.sh
 bash pkgs/id/examples/roc-stdio/test/smoke.sh
 ```
+
+## Schedule Registry
+
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml)
+  (**Surface 4**, `17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`,
+  `#14939`) runs `build-stdio-apps.sh` and `test/stdio-contract.py` across 4
+  shards.
+- [`.github/workflows/scripts-test.yml`](../../../../.github/workflows/scripts-test.yml)
+  (**Surface 4**, `17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`,
+  `5–15 min` per-job timeout, `#17379`) runs `test/test_stdio_contract.py`.
+
+Both workflows are tracked in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md);
+update the registry whenever their schedule or coverage changes.

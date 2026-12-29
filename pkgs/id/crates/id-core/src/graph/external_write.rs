@@ -3,7 +3,7 @@
 //! This issue asks for one capability-scoped write API by which CLI
 //! tools, external apps and agents submit signed records validated
 //! against a versioned schema registry and routed through
-//! AppendAdmission (idempotent, epoch-fenced). This module is the pure
+//! `AppendAdmission` (idempotent, epoch-fenced). This module is the pure
 //! core of that pipeline — the three checks every submission passes
 //! before any store, projection or notification work happens:
 //!
@@ -16,7 +16,7 @@
 //!    [`Submission`] against the registered version: unknown type,
 //!    unknown version, a missing required field, an undeclared field and
 //!    a field of the wrong type are distinct refusals.
-//! 3. **Admission ledger.** [`AdmissionLedger`] is the AppendAdmission
+//! 3. **Admission ledger.** [`AdmissionLedger`] is the `AppendAdmission`
 //!    contract in miniature: a submission carries an idempotency key, a
 //!    payload digest and the writer epoch it was stamped in. The same
 //!    key with the same digest is a duplicate and is admitted only
@@ -26,7 +26,7 @@
 //!    only moves forward.
 //!
 //! Pure and I/O-free: no signing (the envelope layer's job), no HTTP or
-//! CLI surface, no WriterSet projection and no GraphSub wiring — those
+//! CLI surface, no `WriterSet` projection and no `GraphSub` wiring — those
 //! consume this core, they are not re-implemented here.
 
 use std::collections::BTreeMap;

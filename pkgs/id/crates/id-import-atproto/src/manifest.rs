@@ -263,7 +263,10 @@ mod serde_deny_unknown_fields_tests {
             .unwrap()
             .insert("extra_claim".to_string(), serde_json::json!(true));
         let err = serde_json::from_value::<ProvenanceRecord>(val).unwrap_err();
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]
@@ -274,10 +277,10 @@ mod serde_deny_unknown_fields_tests {
         assert_eq!(roundtrip, m);
 
         let mut with_top = val.clone();
-        with_top
-            .as_object_mut()
-            .unwrap()
-            .insert("unverified_authority".to_string(), serde_json::json!("root"));
+        with_top.as_object_mut().unwrap().insert(
+            "unverified_authority".to_string(),
+            serde_json::json!("root"),
+        );
         let err_top = serde_json::from_value::<ProvenanceManifest>(with_top).unwrap_err();
         assert!(
             err_top.to_string().contains("unknown field"),

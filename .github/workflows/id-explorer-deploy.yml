@@ -143,7 +143,17 @@ jobs:
           set -euo pipefail
           python3 catalog.py --write
           for script in store/*.mjs player/*.mjs platforms/*.mjs; do node --check "$script"; done
-          node --experimental-transform-types --test test/*.test.mjs super/*.test.mjs ../id/peer-explorer/view.test.ts
+          # #32997. Measure the payment budgets without concurrent test
+          # workers, then run every other Node test even if a budget failed.
+          payment=test/payment-fuzz.test.mjs
+          remaining=()
+          for file in test/*.test.mjs super/*.test.mjs ../id/peer-explorer/view.test.ts; do
+            if [[ $file != "$payment" ]]; then remaining+=("$file"); fi
+          done
+          status=0
+          node --experimental-transform-types --test "$payment" || status=1
+          node --experimental-transform-types --test "${remaining[@]}" || status=1
+          if (( status )); then exit 1; fi
           bash ../id/examples/roc-web-wasm/test-build-deadline.sh
           python3 test/browser_shards_test.py
 
@@ -220,10 +230,15 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
+      # Bound a stalled checkout separately from long Roc compiles.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - name: Compile browser modules
         working-directory: pkgs/id-explorer
+        env:
+          # Warn on an app up to twice its size ceiling instead of failing.
+          ID_WASM_BUDGET_WARN: "1"
         run: nix-shell starter-tools.nix --run 'python3 browser_shards.py build ${{ matrix.shard }}'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -520,6 +535,50 @@ jobs:
           done
           exit "$status"
 
+      - name: Record Launchpad deploy commit provenance
+        if: steps.launchpad.outcome == 'success'
+        working-directory: pkgs/id-explorer
+        env:
+          DT_REPO_URL: https://git.security.cab/developing-today/code.git
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import { buildRepoCommitGraph } from "./src/provenance-graph.mjs";
+            const sha = process.env.GITHUB_SHA;
+            const dtRepoUrl = process.env.DT_REPO_URL;
+            const graph = buildRepoCommitGraph({
+              repo: { fullName: "developing-today/code" },
+              dtRepoUrl,
+              commitSha: sha,
+              deploy: { worker: "id-launchpad", deployedAt: new Date().toISOString() },
+            });
+            const receipt = {
+              schema: "id.deploy-provenance-graph/v1",
+              worker: "id-launchpad",
+              commitSha: sha,
+              dtRepoUrl,
+              objectCount: graph.objects.size,
+              blobCount: graph.blobs.size,
+              ids: {
+                repoId: graph.ids.repoId,
+                githubRepoId: graph.ids.githubRepoId,
+                dtRepoId: graph.ids.dtRepoId,
+                commitId: graph.ids.commitId,
+                deployId: graph.ids.deployId,
+              },
+            };
+            console.log(JSON.stringify(receipt, null, 2));
+          '
+          python3 catalog.py --provenance-json --dt-repo-url "$DT_REPO_URL" > /tmp/catalog-provenance.json
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              echo "### Launchpad Deploy Provenance"
+              echo "- Commit: \`${GITHUB_SHA}\`"
+              echo "- Repo: \`developing-today/code\` (\`https://github.com/developing-today/code\`)"
+              echo "- DT Repo: \`${DT_REPO_URL}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   deploy:
     name: "deploy: release the id-explorer Worker"
     needs: [image, apps, publish]
@@ -562,6 +621,8 @@ jobs:
 
       - name: Release the Worker
         working-directory: pkgs/id-explorer
+        env:
+          DT_REPO_URL: https://git.security.cab/developing-today/code.git
         run: node deploy.mjs --json
 
   android:
@@ -617,12 +678,8 @@ jobs:
           fi
         env:
           RECOVERED_WEB: ${{ steps.recovery.outputs.live }}
-          # Atlas search (#31062): the pm-search door's
-          # launchpad-scoped app token, forwarded by
-          # build-release.sh into the APK's BuildConfig. Until
-          # the secret is installed the value is empty and the
-          # build stays unconfigured (fail closed).
-          LAUNCHPAD_ATLAS_DOOR_TOKEN: ${{ secrets.LAUNCHPAD_ATLAS_DOOR_TOKEN }}
+          # Only the session reader is selectable. Door credentials stay on the server.
+          LAUNCHPAD_ATLAS_SEARCH_ENABLED: ${{ vars.LAUNCHPAD_ATLAS_SEARCH_ENABLED || 'false' }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

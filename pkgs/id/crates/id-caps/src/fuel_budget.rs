@@ -164,6 +164,7 @@ pub struct BudgetGrant {
 
 /// Balances of one grant.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GrantBalance {
     /// Units that may still be reserved or split.
     pub available: u64,
@@ -248,12 +249,14 @@ impl std::fmt::Display for BudgetRefusal {
 impl std::error::Error for BudgetRefusal {}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Reservation {
     grant_id: String,
     quote: FuelQuote,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Settled {
     measurement: Measurement,
     receipt: SettlementReceipt,
@@ -261,6 +264,7 @@ struct Settled {
 
 /// The ledger of grants, open reservations and settlement receipts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FuelLedger {
     grants: BTreeMap<String, (BudgetGrant, GrantBalance)>,
     open: BTreeMap<String, Reservation>,
@@ -963,5 +967,36 @@ mod tests {
         assert!(!ledger.has_open_reservation("i1"));
         assert_eq!(ledger.receipt("i1"), Some(&receipt));
         assert_eq!(ledger.balance("g").unwrap().total(), 50);
+    }
+
+    #[test]
+    fn fuel_budget_ledger_and_balance_reject_unknown_fields() {
+        let balance = GrantBalance {
+            available: 10,
+            reserved: 5,
+            consumed: 2,
+        };
+        let mut bal_val = serde_json::to_value(balance).unwrap();
+        assert_eq!(
+            serde_json::from_value::<GrantBalance>(bal_val.clone()).unwrap(),
+            balance
+        );
+        bal_val
+            .as_object_mut()
+            .unwrap()
+            .insert("unlimited".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<GrantBalance>(bal_val).is_err());
+
+        let ledger = FuelLedger::new();
+        let mut ledger_val = serde_json::to_value(&ledger).unwrap();
+        assert_eq!(
+            serde_json::from_value::<FuelLedger>(ledger_val.clone()).unwrap(),
+            ledger
+        );
+        ledger_val
+            .as_object_mut()
+            .unwrap()
+            .insert("bypass_quota".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<FuelLedger>(ledger_val).is_err());
     }
 }

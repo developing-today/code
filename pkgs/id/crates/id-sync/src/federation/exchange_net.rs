@@ -992,6 +992,9 @@ mod serde_tests {
             signature: None,
             scope: "scope-a".to_owned(),
             payload: vec![1, 2, 3],
+            payload_digest: [8u8; 32],
+            event_id: [9u8; 32],
+            issued_at: 42,
         };
         let mut env_val = serde_json::to_value(&env).unwrap();
         let env_rt: WireEnvelope = serde_json::from_value(env_val.clone()).unwrap();

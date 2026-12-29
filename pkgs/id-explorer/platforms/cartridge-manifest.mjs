@@ -7,6 +7,13 @@ export const CARTRIDGE_MANIFEST_SCHEMA = "id.cartridge-manifest/v1";
 const KEBAB_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CARTRIDGE_ID_RE = /^([a-z0-9]+(?:-[a-z0-9]+)*)\/([a-z0-9]+(?:-[a-z0-9]+)*)$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
+const COMMIT_SHA40_RE = /^[0-9a-f]{40}$/;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+const GITHUB_COMMIT_PATH_RE = /^\/[^/]+\/[^/]+\/(?:tree|blob|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
+const RAW_GITHUB_SHA_RE = /^\/[^/]+\/[^/]+\/([0-9a-f]{40})\/.+$/;
+const URL_SHA_SEGMENT_RE = /\/([0-9a-f]{40})(?:\/|$)/;
+const FORBIDDEN_VENDOR_REF_RE =
+  /\/refs\/(?:heads|tags)\/|(?:^|\/)(?:tree|blob|raw|commits)\/(?:main|master|HEAD|v?\d+\.\d+(?:\.\d+)?)(?:\/|$)/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DEEP_LINK_RE =
   /^\/try\/system\/([a-z0-9]+(?:-[a-z0-9]+)*)\/cart\/([a-z0-9]+(?:-[a-z0-9]+)*)\/\?sha256=([0-9a-f]{8,64})$/;
@@ -35,15 +42,62 @@ export const OPTIONAL_KEYS = Object.freeze([
   "runtimeKind",
   "rocAppPlatform",
   "compatibilityScope",
+  "vendorUrl",
+  "vendorRevision",
+  "licenseState",
 ]);
 
 const ALLOWED_MANIFEST_RUNTIME_KINDS = new Set(["cartridge-machine", "fixture-subset"]);
+const ALLOWED_LICENSE_STATES = new Set(["declared", "detected", "disagreement", "unknown"]);
+const SHIPPABLE_LICENSE_STATES = new Set(["declared", "detected"]);
 const ALLOWED_KEY_SET = new Set([...REQUIRED_KEYS, ...OPTIONAL_KEYS]);
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const isNonEmptyString = (v) => typeof v === "string" && v.trim().length > 0;
 
 const MAX_MANIFEST_NODES = 1024;
 const MAX_MANIFEST_SLOTS = 4096;
+
+function hasUnsafeUrlPathSegments(rawUrl, pathname) {
+  const pathsToCheck = [pathname];
+  if (typeof rawUrl === "string") {
+    const schemeIdx = rawUrl.indexOf("://");
+    if (schemeIdx >= 0) {
+      const rest = rawUrl.slice(schemeIdx + 3);
+      const pathStart = rest.search(/[/?#\\]/);
+      if (pathStart >= 0 && rest[pathStart] !== "?" && rest[pathStart] !== "#") {
+        const afterHost = rest.slice(pathStart);
+        const endIdx = afterHost.search(/[?#]/);
+        const rawPath = endIdx >= 0 ? afterHost.slice(0, endIdx) : afterHost;
+        if (rawPath.includes("\\")) return true;
+        pathsToCheck.push(rawPath);
+      }
+    }
+  }
+  for (const p of pathsToCheck) {
+    for (const seg of p.split("/")) {
+      let decoded = seg;
+      try {
+        decoded = decodeURIComponent(seg);
+      } catch {}
+      let decodedTwice = decoded;
+      try {
+        decodedTwice = decodeURIComponent(decoded);
+      } catch {}
+      for (const candidate of [seg, decoded, decodedTwice]) {
+        if (
+          candidate === "." ||
+          candidate === ".." ||
+          candidate.includes("/") ||
+          candidate.includes("\\") ||
+          CONTROL_CHAR_RE.test(candidate)
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
 
 function isPlainRecord(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value) || ArrayBuffer.isView(value)) {
@@ -255,26 +309,20 @@ function snapshotSystemDescriptorRef(systemDescriptor) {
   }
 }
 
-/**
- * Validate a single cartridge manifest entry against Contract #2.
- * Snapshots all input properties in a single read (TOCTOU safe) before validating
- * and freezing. Optionally checks bounds, runtime kind, and profile alignment
- * against a system descriptor.
- * @param {unknown} entry
- * @param {object | null} [systemDescriptor]
- * @returns {{ ok: true, value: Readonly<object> } | { ok: false, errors: string[] }}
- */
-export function validateCartridgeManifest(entry, systemDescriptor = null) {
-  const snapRes = snapshotManifestInput(entry);
-  if (!snapRes.ok) {
-    return { ok: false, errors: [snapRes.error] };
-  }
+function formatSafeLabel(value) {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (value === null) return "null";
+  if (value === undefined) return "undefined";
+  return typeof value;
+}
+
+function validateSnapshottedManifest(m, systemDescriptor = null) {
   const sysRes = snapshotSystemDescriptorRef(systemDescriptor);
   if (!sysRes.ok) {
     return { ok: false, errors: [sysRes.error] };
   }
 
-  const m = snapRes.value;
   const sys = sysRes.value;
   const errors = [];
 
@@ -325,15 +373,60 @@ export function validateCartridgeManifest(entry, systemDescriptor = null) {
     }
   }
 
+  const isOriginalInRepo =
+    m.upstreamRevision === "original" &&
+    m.upstreamUrl === "https://github.com/developing-today/code";
+  const upstreamRevValid =
+    typeof m.upstreamRevision === "string" && COMMIT_SHA40_RE.test(m.upstreamRevision);
+
+  if (isNonEmptyString(m.upstreamRevision) && !isOriginalInRepo && !upstreamRevValid) {
+    errors.push(
+      "upstreamRevision must be a 40-character lowercase hex commit SHA (or 'original' for in-repo developing-today/code fixtures)"
+    );
+  }
+
   if (isNonEmptyString(m.upstreamUrl)) {
-    let parsedUrl = null;
-    try {
-      parsedUrl = new URL(m.upstreamUrl);
-    } catch {
-      parsedUrl = null;
-    }
-    if (!parsedUrl || (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:")) {
-      errors.push("upstreamUrl must be a valid http:// or https:// URL");
+    if (CONTROL_CHAR_RE.test(m.upstreamUrl)) {
+      errors.push("upstreamUrl must not contain control characters");
+    } else {
+      let parsedUrl = null;
+      try {
+        parsedUrl = new URL(m.upstreamUrl);
+      } catch {
+        parsedUrl = null;
+      }
+      if (!parsedUrl || (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:")) {
+        errors.push("upstreamUrl must be a valid http:// or https:// URL");
+      } else if (parsedUrl.username || parsedUrl.password) {
+        errors.push("upstreamUrl must not contain userinfo");
+      } else if (parsedUrl.hostname.endsWith(".")) {
+        errors.push("upstreamUrl hostname must not end with a trailing dot");
+      } else if (hasUnsafeUrlPathSegments(m.upstreamUrl, parsedUrl.pathname)) {
+        errors.push("upstreamUrl must not contain dot or encoded separator path segments");
+      } else if (!isOriginalInRepo) {
+        if (FORBIDDEN_VENDOR_REF_RE.test(parsedUrl.pathname)) {
+          errors.push(
+            "upstreamUrl must not use branch or tag refs (/refs/heads/, /refs/tags/, or branch/tag path segments)"
+          );
+        } else {
+          const host = parsedUrl.hostname.toLowerCase();
+          let shaMatch = null;
+          if (host === "github.com" || host === "www.github.com") {
+            shaMatch = GITHUB_COMMIT_PATH_RE.exec(parsedUrl.pathname);
+          } else if (host === "raw.githubusercontent.com") {
+            shaMatch = RAW_GITHUB_SHA_RE.exec(parsedUrl.pathname);
+          } else {
+            shaMatch = URL_SHA_SEGMENT_RE.exec(parsedUrl.pathname);
+          }
+          if (!shaMatch) {
+            errors.push("upstreamUrl must be pinned to a 40-character lowercase hex commit SHA");
+          } else if (upstreamRevValid && shaMatch[1] !== m.upstreamRevision) {
+            errors.push(
+              `upstreamUrl commit SHA '${shaMatch[1]}' does not match upstreamRevision '${m.upstreamRevision}'`
+            );
+          }
+        }
+      }
     }
   }
 
@@ -401,7 +494,7 @@ export function validateCartridgeManifest(entry, systemDescriptor = null) {
       m.runtimeKind !== sys.runtimeKind
     ) {
       errors.push(
-        `manifest runtimeKind '${m.runtimeKind}' does not match system runtimeKind '${sys.runtimeKind}'`
+        `manifest runtimeKind '${formatSafeLabel(m.runtimeKind)}' does not match system runtimeKind '${formatSafeLabel(sys.runtimeKind)}'`
       );
     }
   }
@@ -415,6 +508,78 @@ export function validateCartridgeManifest(entry, systemDescriptor = null) {
     errors.push("compatibilityScope must be a non-empty string (<= 512 chars)");
   }
 
+  // Optional vendor mirror & license ingest state fields (Interface Contract #2).
+  const hasVendorUrl = Object.prototype.hasOwnProperty.call(m, "vendorUrl");
+  const hasVendorRevision = Object.prototype.hasOwnProperty.call(m, "vendorRevision");
+  const hasLicenseState = Object.prototype.hasOwnProperty.call(m, "licenseState");
+
+  const vendorRevValid =
+    hasVendorRevision && typeof m.vendorRevision === "string" && COMMIT_SHA40_RE.test(m.vendorRevision);
+  if (hasVendorRevision && !vendorRevValid) {
+    errors.push("vendorRevision must be a 40-character lowercase hex commit SHA");
+  }
+
+  if (hasVendorUrl) {
+    if (!hasVendorRevision) {
+      errors.push("vendorUrl requires a matching 40-character lowercase hex vendorRevision");
+    }
+    if (typeof m.vendorUrl === "string" && CONTROL_CHAR_RE.test(m.vendorUrl)) {
+      errors.push("vendorUrl must not contain control characters");
+    } else {
+      let parsedVendorUrl = null;
+      if (isNonEmptyString(m.vendorUrl)) {
+        try {
+          parsedVendorUrl = new URL(m.vendorUrl);
+        } catch {
+          parsedVendorUrl = null;
+        }
+      }
+      if (
+        !parsedVendorUrl ||
+        (parsedVendorUrl.protocol !== "https:" && parsedVendorUrl.protocol !== "http:")
+      ) {
+        errors.push("vendorUrl must be a valid http:// or https:// URL");
+      } else if (parsedVendorUrl.username || parsedVendorUrl.password) {
+        errors.push("vendorUrl must not contain userinfo");
+      } else if (parsedVendorUrl.hostname.endsWith(".")) {
+        errors.push("vendorUrl hostname must not end with a trailing dot");
+      } else if (hasUnsafeUrlPathSegments(m.vendorUrl, parsedVendorUrl.pathname)) {
+        errors.push("vendorUrl must not contain dot or encoded separator path segments");
+      } else if (FORBIDDEN_VENDOR_REF_RE.test(parsedVendorUrl.pathname)) {
+        errors.push(
+          "vendorUrl must not use branch or tag refs (/refs/heads/, /refs/tags/, or branch/tag path segments)"
+        );
+      } else {
+        const host = parsedVendorUrl.hostname.toLowerCase();
+        let shaMatch = null;
+        if (host === "github.com" || host === "www.github.com") {
+          shaMatch = GITHUB_COMMIT_PATH_RE.exec(parsedVendorUrl.pathname);
+        } else if (host === "raw.githubusercontent.com") {
+          shaMatch = RAW_GITHUB_SHA_RE.exec(parsedVendorUrl.pathname);
+        } else {
+          shaMatch = URL_SHA_SEGMENT_RE.exec(parsedVendorUrl.pathname);
+        }
+        if (!shaMatch) {
+          errors.push("vendorUrl must be pinned to a 40-character lowercase hex commit SHA");
+        } else if (vendorRevValid && shaMatch[1] !== m.vendorRevision) {
+          errors.push(
+            `vendorUrl commit SHA '${shaMatch[1]}' does not match vendorRevision '${m.vendorRevision}'`
+          );
+        }
+      }
+    }
+  }
+
+  if (hasLicenseState) {
+    if (typeof m.licenseState !== "string" || !ALLOWED_LICENSE_STATES.has(m.licenseState)) {
+      errors.push("licenseState must be one of 'declared', 'detected', 'disagreement', 'unknown'");
+    } else if (!SHIPPABLE_LICENSE_STATES.has(m.licenseState)) {
+      errors.push(
+        `licenseState '${m.licenseState}' is not shippable; resolve disagreement/unknown before admitting to cartridge manifests`
+      );
+    }
+  }
+
   if (sys) {
     if (sys.runtimeKind === "id-roc-platform" || sys.rocAppPlatform === true) {
       errors.push(
@@ -423,12 +588,12 @@ export function validateCartridgeManifest(entry, systemDescriptor = null) {
     }
     if (m.systemId !== sys.systemId) {
       errors.push(
-        `manifest systemId '${m.systemId}' does not match system '${sys.systemId}'`
+        `manifest systemId '${formatSafeLabel(m.systemId)}' does not match system '${formatSafeLabel(sys.systemId)}'`
       );
     }
     if (m.profileId !== sys.profileId) {
       errors.push(
-        `manifest profileId '${m.profileId}' does not match system profile '${sys.profileId}'`
+        `manifest profileId '${formatSafeLabel(m.profileId)}' does not match system profile '${formatSafeLabel(sys.profileId)}'`
       );
     }
     if (
@@ -450,24 +615,98 @@ export function validateCartridgeManifest(entry, systemDescriptor = null) {
 }
 
 /**
+ * Validate a single cartridge manifest entry against Contract #2.
+ * Snapshots all input properties in a single read (TOCTOU safe) before validating
+ * and freezing. Optionally checks bounds, runtime kind, and profile alignment
+ * against a system descriptor.
+ * @param {unknown} entry
+ * @param {object | null} [systemDescriptor]
+ * @returns {{ ok: true, value: Readonly<object> } | { ok: false, errors: string[] }}
+ */
+export function validateCartridgeManifest(entry, systemDescriptor = null) {
+  const snapRes = snapshotManifestInput(entry);
+  if (!snapRes.ok) {
+    return { ok: false, errors: [snapRes.error] };
+  }
+  return validateSnapshottedManifest(snapRes.value, systemDescriptor);
+}
+
+/**
  * Create an immutable, searchable cartridge catalog validated against a registry.
+ * Snapshots each entry strictly once before registry lookup and validation (TOCTOU safe)
+ * and formats error labels without invoking object/Symbol coercions.
  * @param {object[]} entries
- * @param {object} registry
+ * @param {object | null} [registry]
  */
 export function createCartridgeCatalog(entries = [], registry = null) {
-  if (!Array.isArray(entries)) {
+  let len;
+  try {
+    if (!Array.isArray(entries)) {
+      throw new TypeError("createCartridgeCatalog expects an array of manifest entries");
+    }
+    len = entries.length;
+    if (!Number.isSafeInteger(len) || len < 0) {
+      throw new TypeError("createCartridgeCatalog expects an array of manifest entries");
+    }
+  } catch (err) {
+    if (err instanceof TypeError) throw err;
     throw new TypeError("createCartridgeCatalog expects an array of manifest entries");
   }
+
+  let registryGet = null;
+  if (registry !== null && registry !== undefined) {
+    let fn;
+    try {
+      if (typeof registry !== "object" || Array.isArray(registry) || ArrayBuffer.isView(registry)) {
+        throw new TypeError("createCartridgeCatalog expects a registry object with a get() method");
+      }
+      fn = registry.get;
+    } catch (err) {
+      if (err instanceof TypeError) throw err;
+      throw new TypeError("createCartridgeCatalog expects a registry object with a get() method");
+    }
+    if (typeof fn !== "function") {
+      throw new TypeError("createCartridgeCatalog expects a registry object with a get() method");
+    }
+    registryGet = fn;
+  }
+
   const byId = new Map();
   const list = [];
-  for (const raw of entries) {
-    const sys = registry ? registry.get(raw?.systemId) : null;
-    if (registry && !sys) {
-      throw new Error(`Unknown systemId in cartridge manifest: ${raw?.systemId}`);
+  for (let i = 0; i < len; i += 1) {
+    let raw;
+    try {
+      raw = entries[i];
+    } catch {
+      throw new Error(
+        `Invalid cartridge manifest '<unreadable>': failed reading catalog entry at index ${i}`
+      );
     }
-    const res = validateCartridgeManifest(raw, sys);
+    const snapRes = snapshotManifestInput(raw);
+    if (!snapRes.ok) {
+      throw new Error(`Invalid cartridge manifest '<unreadable>': ${snapRes.error}`);
+    }
+    const snap = snapRes.value;
+    let sys = null;
+    if (registryGet) {
+      try {
+        sys = registryGet.call(registry, snap.systemId);
+      } catch {
+        throw new Error(
+          `Failed looking up systemId in registry: ${formatSafeLabel(snap.systemId)}`
+        );
+      }
+      if (!sys) {
+        throw new Error(
+          `Unknown systemId in cartridge manifest: ${formatSafeLabel(snap.systemId)}`
+        );
+      }
+    }
+    const res = validateSnapshottedManifest(snap, sys);
     if (!res.ok) {
-      throw new Error(`Invalid cartridge manifest '${raw?.cartridgeId}': ${res.errors.join("; ")}`);
+      throw new Error(
+        `Invalid cartridge manifest '${formatSafeLabel(snap.cartridgeId)}': ${res.errors.join("; ")}`
+      );
     }
     if (byId.has(res.value.cartridgeId)) {
       throw new Error(`Duplicate cartridgeId in catalog: ${res.value.cartridgeId}`);
@@ -484,7 +723,9 @@ export function createCartridgeCatalog(entries = [], registry = null) {
       frozenList.filter(
         (e) => e.systemId === systemId && (profileId === null || e.profileId === profileId)
       ),
-    search: ({ systemId = null, profileId = null, query = "" } = {}) => {
+    search: (rawFilter) => {
+      const { systemId = null, profileId = null, query = "" } =
+        rawFilter !== null && typeof rawFilter === "object" ? rawFilter : {};
       const q = typeof query === "string" ? query.trim().toLowerCase() : "";
       return frozenList.filter((e) => {
         if (systemId && e.systemId !== systemId) return false;

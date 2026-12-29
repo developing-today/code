@@ -66,11 +66,11 @@ const proofEnv = {
   RUN_VALIDATORS: new Proxy({}, { get: () => release }),
   verifyRunReceipt: async (_, signature) => signature === "fixture",
 };
-function receiptFor(row) {
+function receiptFor(row, extra = {}) {
   const claims = {
     format: "id.run.receipt/v1", issuer: proofEnv.RUN_ISSUER, mode: "replay",
     appId: row.app_id, playerId: row.owner, runId: row.run_id, score: row.score,
-    settingsHash: row.settings_hash, finalStateHash: row.final_state_hash, ...release,
+    settingsHash: row.settings_hash, finalStateHash: row.final_state_hash, ...release, ...extra,
   };
   return { receipt: { ...claims, resultId: sha256HexSync(canonicalRunJson(claims)), signature: "fixture" } };
 }
@@ -2214,4 +2214,65 @@ test("R5-M7 oracle: wake_verified is indexed in generalizedStandings for wake-ru
   const afterModAll = await ask(arcadeVerified, undefined, "scope=wake-rush&trust=verified&cohort=all&aroundViewer=1");
   assert.equal(afterModAll.totalPlayers, 4);
   assert.equal(afterModAll.viewerRank, null);
+});
+
+test("Bricks rank oracle: policy and settings separate signed scores before shard ranking", () => {
+  const entry = (i,score,scoringPolicy,settingsHash="a".repeat(64)) => ({
+    scope:"bricks", playerId:actor(i).id, score, trust:"verified", runId:"bricks-"+i+"-"+score, updatedAt:10,
+    receipt:{ appId:"bricks", buildSha256:"b".repeat(64), settingsHash, scoringPolicy },
+  });
+  const rows=[
+    entry(1,80,"bricks-combo-v2"),entry(2,80,"bricks-combo-v2"),entry(3,70,"bricks-classic-v1"),
+    entry(1,60,undefined),entry(4,55,"bricks-combo-v2","c".repeat(64)),entry(5,45,"bricks-combo-v2"),
+  ];
+  for (const shards of [[rows],[rows.slice(3),rows.slice(0,3)]]) {
+    const ranked=mergeShardStandings(shards);
+    assert.deepEqual(ranked.map(r=>[r.score,r.rank]),[[80,1],[80,1],[70,1],[60,1],[55,1],[45,3]]);
+    const live={...entry(6,50,"bricks-combo-v2"),trust:"audited"};
+    const byScore=mergeShardStandings([...shards,[live]]).sort((a,b)=>b.score-a.score);
+    assert.deepEqual(byScore.map(r=>r.rank),[1,1,1,1,1,3,4]);
+  }
+});
+
+test("Pacifism ruleset membership is scoped before verified rank, pagination and legacy tiers", async t => {
+  const { ask, d1 } = harness(t);
+  function finished(n, run_id, score, walls, mode = "pacifism") {
+    const row = d1.insertRun({ owner:actor(n).id, run_id, score, app_id:"pacifism",
+      settings_hash:(walls === "safe" ? "d" : "b").repeat(64) });
+    d1.insertRun({ ...row, header_json:JSON.stringify({ scoreProof:receiptFor(row,{
+      gameMode:mode, settings:{ walls, curve:"ramp-v1" },
+    }) }) });
+  }
+  finished(1,"run_pac_classic_1",400,"classic");
+  finished(1,"run_pac_safe_1",900,"safe");
+  finished(2,"run_pac_classic_2",500,"classic");
+  finished(3,"run_pac_safe_3",1000,"safe");
+  finished(4,"run_pac_shepard_4",1500,"classic","shepard");
+  // An unclassified D1 history row must not be guessed into a ruleset.
+  d1.insertRun({ owner:actor(5).id, run_id:"run_pac_missing_5", score:2000, app_id:"pacifism", trust:"self_reported" });
+  await ask(actor(6), profile("Mode pilot"), "game=pacifism&difficulty=21");
+  await ask(actor(6), {action:"score",score:300}, "game=pacifism&difficulty=21");
+  await ask(actor(6), {action:"score",score:850}, "game=pacifism&difficulty=22");
+  const strict = mode => "scope=pacifism&trust=verified&aroundViewer=1&ruleset="+mode+"&limit=1";
+  const classic = await ask(actor(1), undefined, strict(21));
+  assert.equal(classic.ruleset,21);
+  assert.equal(classic.totalPlayers,2);
+  assert.equal(classic.viewerRank.rank,2);
+  assert.deepEqual(classic.rows.map(r=>r.score),[500]);
+  assert.deepEqual(classic.viewerWindow.map(r=>r.score),[500,400]);
+  assert.deepEqual((await ask(actor(1),undefined,strict(21)+"&offset="+classic.nextCursor)).rows.map(r=>r.score),[400]);
+  const safe = await ask(actor(1), undefined, strict(22));
+  assert.equal(safe.totalPlayers,2);
+  assert.equal(safe.viewerRank.rank,2);
+  assert.deepEqual(safe.viewerWindow.map(r=>r.score),[1000,900]);
+  assert.deepEqual((await ask(null,undefined,"scope=pacifism&ruleset=21&trust=all")).selfReportedRows.map(r=>r.score),[300]);
+  assert.deepEqual((await ask(null,undefined,"scope=pacifism&ruleset=22&trust=all")).selfReportedRows.map(r=>r.score),[850]);
+  assert.deepEqual((await ask(null,undefined,"scope=pacifism&ruleset=25&trust=verified")).rows.map(r=>r.score),[1500]);
+  const all = await ask(null,undefined,"scope=pacifism&cohort=all&trust=all");
+  assert.ok(all.rows.some(r=>r.score===1500));
+  assert.ok(all.selfReportedRows.some(r=>r.score===2000));
+  await ask(null,undefined,"scope=bricks&ruleset=21",400);
+  await ask(null,undefined,"scope=pacifism&ruleset=29",400);
+  await ask(null,undefined,"scope=pacifism&cohort=22&ruleset=21",400);
+  await ask(actor(1),{action:"score",score:9000},"scope=pacifism&ruleset=21",400);
 });

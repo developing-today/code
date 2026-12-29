@@ -1,0 +1,15 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "genesis",
+  "component": "clean-room-genesis-m68k-wasm-core-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/pixel-clover/sandopolis/tree/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
+  "revision": "79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
+  "vendorUrl": "https://github.com/developing-today-vendored/sandopolis/tree/79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
+  "vendorRevision": "79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room MIT Zig 0.16.0 wasm32-freestanding Motorola 68000 + VDP (320x224) + Joypad 1 implementation matching repo NOTICE with TMSS-free boot and zero proprietary Sega BIOS/TMSS bytes; documents audit of pixel-clover/sandopolis @ 79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf (MIT license, commercial-safe). Because this adapter is clean-room MIT with zero third-party code linked or vendored, spdx is \"MIT\" and copyleftFamily is \"none\".",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

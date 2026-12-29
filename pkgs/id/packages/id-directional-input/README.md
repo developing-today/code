@@ -37,3 +37,14 @@ on focus loss. Unknown releases are harmless; overflow leaves state intact.
   on `DirectionInput.State`). Exported nominal types: `Contact`
   (`{ id, direction }`), `State` (`{ contacts }`), and `Failure`
   (`AtCapacity`).
+
+## Testing
+
+Run with the repository-pinned Roc compiler on Fleet:
+
+```sh
+roc test pkgs/id/packages/id-directional-input/tests/package.roc
+```
+
+The test manifest runs `Consumer`, `ContactsConsumer` and `DirectionInput0014z`.
+The direction checks cover independent sources, axis cancellation and reset.

@@ -353,6 +353,7 @@ impl SubQuerySpec {
         })
     }
 
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn from_wire(w: WireSubQuerySpec) -> Result<Self, FeedError> {
         let dec_p = |pos: Option<WireTermPattern>| -> Result<Option<TermPattern>, FeedError> {
             Ok(match pos {
@@ -402,6 +403,7 @@ impl SubQuerySpec {
     /// # Errors
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn encode_cbor(&self) -> Result<Vec<u8>, FeedError> {
         let w = self.to_wire()?;
         let ep = |p: Option<&WireTermPattern>| match p {
@@ -443,6 +445,13 @@ impl SubQuerySpec {
     /// # Errors
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
+    #[allow(clippy::map_err_ignore)]
+    // intentional discard - see #30150
+    // The wire quad is destructured as [g, s, p, o] (graph, subject,
+    // predicate, object): the single letters are the quad notation the
+    // wire format and the rest of the graph code use, and each binding
+    // is consumed within a few lines.
+    #[allow(clippy::many_single_char_names)]
     pub fn decode_cbor(bytes: &[u8]) -> Result<Self, FeedError> {
         let Value::Array(items) = decode_canonical(bytes).map_err(|_| FeedError::Encoding)? else {
             return Err(FeedError::Encoding);
@@ -523,6 +532,7 @@ impl SubQuerySpec {
     /// # Errors
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn encode_postcard(&self) -> Result<Vec<u8>, FeedError> {
         let mut out = vec![POSTCARD_SPEC_WIRE_VERSION];
         out.extend_from_slice(
@@ -536,6 +546,7 @@ impl SubQuerySpec {
     /// # Errors
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn decode_postcard(bytes: &[u8]) -> Result<Self, FeedError> {
         let (&tag, body) = bytes.split_first().ok_or(FeedError::Encoding)?;
         if tag != POSTCARD_SPEC_WIRE_VERSION {
@@ -925,7 +936,7 @@ impl FeedDriver {
         &mut self,
         host: &mut LiveSubHost,
         added: Vec<query::StoredAssertion>,
-        removed: Vec<query::StoredAssertion>,
+        removed: &[query::StoredAssertion],
     ) -> Vec<Result<FeedOutcome, FeedError>> {
         if !removed.is_empty() {
             let removed: BTreeSet<_> = removed.iter().map(assertion_identity).collect();
@@ -960,7 +971,7 @@ impl FeedDriver {
     /// changed (an authority generation moved, a graph became readable
     /// or unreadable) and the views must catch up.
     pub fn refresh_all(&mut self, host: &mut LiveSubHost) -> Vec<Result<FeedOutcome, FeedError>> {
-        self.commit(host, Vec::new(), Vec::new())
+        self.commit(host, Vec::new(), &[])
     }
 }
 
@@ -1952,8 +1963,8 @@ mod tests {
         }
     }
 
-    /// Regression test (Wave 1 Challenger 2 FAIL-1): OverlaySource pagination with
-    /// row_ceiling=1 must retract [e_rem, n_rem] without leaking dead join row ("a", "a").
+    /// Regression test (Wave 1 Challenger 2 FAIL-1): `OverlaySource` pagination with
+    /// `row_ceiling=1` must retract `e_rem` and `n_rem` without leaking dead join row ("a", "a").
     #[test]
     fn refresh_delta_batch_overlay_pagination_retracts_cleanly() {
         let g1 = LogicalGraphId::new([1u8; 32]);

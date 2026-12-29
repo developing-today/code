@@ -1370,4 +1370,38 @@ in **Surface 2b** of [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule
 - [`systemd/drop-service-drill.timer`](systemd/drop-service-drill.timer) (`OnCalendar=Fri 04:07`, `RandomizedDelaySec=15min`, `Persistent=false`, `#1283`)
 - [`systemd/standing-refresh.timer`](systemd/standing-refresh.timer) (`OnCalendar=hourly`, `RandomizedDelaySec=120`, `Persistent=true`, `#13983`)
 
+Scheduled GitHub Actions CI exercising the aggregator is tracked in **Surface 4**
+of [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
+
+- [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml) —
+  scheduled daily at `17 7 * * *` (07:17 UTC) plus manual `workflow_dispatch`
+  (`#17379`); job `provenance` (5 min timeout) runs `bun run provenance:check`,
+  and job `test` (20 min timeout) runs `bun test` and `bash test/install-rehearsal.sh`
+  (`#18121`) in `working-directory: pm-stack/aggregator`.
+- [`.github/workflows/pm-aggregator-tests.yml`](../../.github/workflows/pm-aggregator-tests.yml) —
+  manual `workflow_dispatch`-only (unscheduled, `#1579`, `#2936`, `#6126`);
+  runs the aggregator and projector `bun test` suites, contract pre-publish
+  check, and typecheck.
+
 Update the registry whenever any interval, timer cadence, or gating condition changes.
+
+### AInventory workbook lookup maintenance
+
+Fleet-platform D1 uses a raw workbook table behind the existing batch-scoped
+collector queries. In a six-hour D1 Insights sample on 2026-12-27, numeric
+validation alone scanned 16.85 million rows across 99 queries. The live
+table had no secondary indexes, and the selected-batch predicate did not
+prevent a full-table scan.
+
+[`scripts/ainventory-sheet-rows-d1-index.sql`](scripts/ainventory-sheet-rows-d1-index.sql)
+restores a single lookup by import batch, sheet and row. This is an explicit
+operator migration, not application startup logic. It does not change
+writes to workbook values, readiness, validation or retention. Before
+applying to fleet-platform D1, check for an equivalent index, confirm
+the current raw staging write rate and approximate backfill size, and
+schedule an appropriate low-traffic window. Each indexed row adds one
+index entry to maintain, so compare the measured write cost with the
+expected query savings. Verify with `EXPLAIN QUERY PLAN` and same-window D1
+read/write metrics; if needed, roll back with
+`DROP INDEX IF EXISTS ainventory_sheet_rows_batch_sheet_row_idx`.
+The raw workbook data remains unchanged throughout.

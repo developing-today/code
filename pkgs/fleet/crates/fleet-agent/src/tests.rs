@@ -1898,15 +1898,15 @@ fn non_binary_seats_mcp_bootstrap_stores_only_non_secret_metadata() {
         assert_eq!(out["mcp_enrollment"]["seat"], expected_seat);
         assert_eq!(out["mcp_enrollment"]["token_store_ref"], "FLEET_MCP_TOKEN");
         assert_eq!(out["mcp_enrollment"]["expires_at"], 1_800_003_600);
-        assert_eq!(out["mcp_enrollment"]["repos"], json!(["developing-today/code"]));
+        assert_eq!(
+            out["mcp_enrollment"]["repos"],
+            json!(["developing-today/code"])
+        );
 
         // Verify IC-2 JSON body was sent, never in URL query or subprocess argv.
         let calls = fake.mcp_exchange_calls();
         assert_eq!(calls.len(), 1);
-        assert_eq!(
-            calls[0].0,
-            crate::enroll::DEFAULT_MCP_EXCHANGE_URL
-        );
+        assert_eq!(calls[0].0, crate::enroll::DEFAULT_MCP_EXCHANGE_URL);
         assert_eq!(calls[0].1["bootstrap_token"], BOOTSTRAP_FIXTURE);
         assert_eq!(calls[0].1["client_id"], "cli-client-1");
         assert_eq!(calls[0].1["resource"], crate::enroll::DEFAULT_MCP_RESOURCE);
@@ -1975,10 +1975,7 @@ fn mcp_bootstrap_env_reads_token_without_putting_it_in_argv() {
 fn failed_mcp_bootstrap_redacts_secrets_and_writes_no_profile() {
     // Oracle: F29 fail-closed invariant — refused exchange writes nothing and leaks no token.
     let fake = Fake::new();
-    fake.on_mcp_exchange(fail(
-        3,
-        &format!("invalid_grant for {BOOTSTRAP_FIXTURE}"),
-    ));
+    fake.on_mcp_exchange(fail(3, &format!("invalid_grant for {BOOTSTRAP_FIXTURE}")));
     let err = execute(
         &fake,
         &argv(&[

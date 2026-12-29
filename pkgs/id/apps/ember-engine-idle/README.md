@@ -7,12 +7,12 @@ An unfolding, pure-Roc text incremental game inspired by _A Dark Room_, _Candy B
 
 ## Manifest Contract (`app.toml`)
 
-- **App ID / Version**: `ember-engine-idle` (`0.1.0`), genres `incremental`, `bbs-door`, `strategy` (`primary_genre = "incremental"`)
+- **App ID / Name / Version**: `ember-engine-idle` (`name = "Ember Engine"`, `0.1.0`), genres `incremental`, `bbs-door`, `strategy` (`primary_genre = "incremental"`)
 - **Program Entry**: `[program] kind = "roc-world"`, `source = "program/"`
-- **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/ember-engine-idle"`, `wasm_bundle = "web/ember-engine-idle-web.wasm"` (built via `bash web/build.sh`)
+- **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/ember-engine-idle"`, `wasm_bundle = "web/ember-engine-idle-web.wasm"` (built via `nix develop ./pkgs/id --command bash pkgs/id/apps/ember-engine-idle/web/build.sh`)
 - **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input**: `default_surface = "text"`, `line_mode = true`
-- **Purity & Permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (note: `game/Game.roc` emits `wants = |_m| "{}"` with pure `graph_records` exported in `records`)
+- **Purity & Permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (note: `game/Game.roc:1461` emits `wants = |_m| "{}"` with pure `graph_records` exported in `records`; no host capability requests are emitted at runtime)
 
 ## Multi-Host Fit
 
@@ -20,9 +20,9 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 cols) line-mode design supportin
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
-- `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
-- `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
-- `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
+- `program/main.roc` + `program/build.sh` — `roc-world` platform entrypoint (`Game.program`; `build.sh` delegates to `pkgs/id/scripts/build-midway.sh` -> `program/ember-engine-idle.wasm`).
+- `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`; `build.sh` delegates to `pkgs/id/scripts/build-midway.sh` -> `web/ember-engine-idle-web.wasm`).
+- `stdio/main.roc` + `stdio/build.sh` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export; `build.sh` delegates to `pkgs/id/scripts/build-midway.sh` -> `stdio/ember-engine-idle-stdio`).
 
 ## Unfolding Phases
 
@@ -35,26 +35,26 @@ The main view always shows a live `Score … | Grade … | Goal: …` line (grad
 
 ## Controls
 
-| Command                                                   | Effect                                                       |
-| --------------------------------------------------------- | ------------------------------------------------------------ |
+| Command                                                   | Effect                                                                                                                           |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `stoke` / `s`                                             | Burn 1 wood/fuel to warm the hearth and bank embers; cold ash relights to 10 warmth for `5+prestige` embers (too few = run lost) |
-| `gather` / `g`                                            | `Engine.gather`: +3 ore, +2 wood, +SCR (chills warmth)       |
-| `fuel` / `f`                                              | `Engine.fuel`: 1 wood -> +4 fuel & +1 warmth (refused when cold) |
-| `advance [1..60]` / `wait` / `w` / `tick` / `t`           | Step kiln smelting, traps, workers, smelters, and cooling (stopped when cold; buffers slow cooling, never heat) |
-| `build kiln\|bellows\|trap\|hut\|smelter\|forge`          | Construct workshop upgrades                                  |
-| `assign <gather\|fuel\|smith\|scout\|idle> [n]`           | Assign or reset workshop workers                             |
-| `craft iron\|glass\|coil`                                 | Refine `IRN`, blow `GLS`, wind `COL`                         |
-| `salvage [n]`                                             | Convert 1..20 available ingots into +3 `SCR` each            |
-| `scout [short\|deep]`                                     | Seeded expedition for `REL`, `GLS`, `COL`, and `SCR`         |
-| `trade relic\|iron`                                       | `1 REL -> 4 SCR + 1 GLS` or `4 SCR -> 1 IRN`                 |
-| `beacon frame\|lens\|core`                                | Escrow Signal Beacon assemblies into `beacon` account        |
-| `ignite`                                                  | Ignite the assembled Signal Beacon (warmth >= 40+5*prestige, fuel >= 2) |
-| `next` / `n` / `prestige`                                 | After victory: harder prestige run (warmth & gather bonuses, colder ash); before victory, names the remaining goal |
-| `hint` / `h`                                              | Name the exact next objective command with have/need counts  |
-| `seed <n>`                                                | Fresh deterministic seed `n mod 1_000_000` (prestige cleared) |
-| `ledger` / `inv` / `beacon` / `graph` / `legend` / `help` | Toggle inspection panels                                     |
-| `records`                                                 | Toggle raw JSON export (same toggling/taped path on stdio, text, terminal) |
-| `reset`                                                   | Restart the current seed's run, preserving prestige & victories |
+| `gather` / `g`                                            | `Engine.gather`: +3 ore, +2 wood, +SCR (chills warmth)                                                                           |
+| `fuel` / `f`                                              | `Engine.fuel`: 1 wood -> +4 fuel & +1 warmth (refused when cold)                                                                 |
+| `advance [1..60]` / `wait` / `w` / `tick` / `t`           | Step kiln smelting, traps, workers, smelters, and cooling (stopped when cold; buffers slow cooling, never heat)                  |
+| `build kiln\|bellows\|trap\|hut\|smelter\|forge`          | Construct workshop upgrades                                                                                                      |
+| `assign <gather\|fuel\|smith\|scout\|idle> [n]`           | Assign or reset workshop workers                                                                                                 |
+| `craft iron\|glass\|coil`                                 | Refine `IRN`, blow `GLS`, wind `COL`                                                                                             |
+| `salvage [n]`                                             | Convert 1..20 available ingots into +3 `SCR` each                                                                                |
+| `scout [short\|deep]`                                     | Seeded expedition for `REL`, `GLS`, `COL`, and `SCR`                                                                             |
+| `trade relic\|iron`                                       | `1 REL -> 4 SCR + 1 GLS` or `4 SCR -> 1 IRN`                                                                                     |
+| `beacon frame\|lens\|core`                                | Escrow Signal Beacon assemblies into `beacon` account                                                                            |
+| `ignite`                                                  | Ignite the assembled Signal Beacon (warmth >= 40+5*prestige, fuel >= 2)                                                          |
+| `next` / `n` / `prestige`                                 | After victory: harder prestige run (warmth & gather bonuses, colder ash); before victory, names the remaining goal               |
+| `hint` / `h`                                              | Name the exact next objective command with have/need counts                                                                      |
+| `seed <n>`                                                | Fresh deterministic seed `n mod 1_000_000` (prestige cleared)                                                                    |
+| `ledger` / `inv` / `beacon` / `graph` / `legend` / `help` | Toggle inspection panels                                                                                                         |
+| `records`                                                 | Toggle raw JSON export (same toggling/taped path on stdio, text, terminal)                                                       |
+| `reset`                                                   | Restart the current seed's run, preserving prestige & victories                                                                  |
 
 ## Export & Save Schemas
 
@@ -79,14 +79,48 @@ Single valid JSON line containing:
 
 ## Verification
 
+From the repository root inside the pinned `pkgs/id` Nix development shell:
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/ember-engine-idle/game/main.roc
-roc check pkgs/id/apps/ember-engine-idle/program/main.roc
-roc check pkgs/id/apps/ember-engine-idle/web/main.roc
-roc check pkgs/id/apps/ember-engine-idle/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/ember-engine-idle/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ember-engine-idle/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ember-engine-idle/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ember-engine-idle/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/ember-engine-idle/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ember-engine-idle/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ember-engine-idle/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app ember-engine-idle
 ```
 
 - **Tests**: 53 authored `expect` blocks in `game/Game.roc`, including a full win (grade/score feedback) and a full lose (cold hearth, ember reserve drained, grade F, reset recovery), declared `Buttons:` row verbatim/bracketed labels, cold-hearth idle stop, no-free-heating regressions, EE2 full-tape-reset restore, prestige escalation (hotter ignite, pricier relight, offset scout RNG), hint objectives, alias canonicalisation, and legacy alias-tape restore.
 - **Status**: Ready to be cataloged as a `featured` unfolding incremental game.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program` at `game/Game.roc:55-65`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program` at `game/Game.roc:55-65`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program` at `game/Game.roc:67-72`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`wants`)**: [`game/Game.roc`](game/Game.roc) lines 1460–1461
+  unconditionally return `wants = |_m| "{}"` (see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md));
+  note the manifest-vs-code discrepancy that [`app.toml`](app.toml) lines 22–23 declare
+  `purity = "pure"` alongside non-empty `permissions = ["graph", "graph.read"]`
+  even though all `id.ember-engine-idle/v1:` triples are emitted passively inside
+  `records` JSON (`game/Game.roc:1780`, checked at `game/Game.roc:2223`) without
+  runtime host requests (53 inline `expect` checks in `game/Game.roc`).
+
+## Fleet Schedule & CI Governance
+
+- **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
+- **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

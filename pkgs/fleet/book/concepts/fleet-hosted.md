@@ -7,16 +7,17 @@ TypeScript, package name `fleet-hosted`, version `0.1.0`) that is the
 hosted peer of the native fleet binary. It is component C of the
 hosted-editions epic #9078, designed in #9081 (design record
 `doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition`, §3.1). One
-Worker puts twelve front doors over one shared auth/tenancy plumbing
+Worker puts thirteen front doors over one shared auth/tenancy plumbing
 layer, plus a session registry: the five doors of the original design
-set — **stamping, query, queue, ingestion, sync** — and seven added
+set — **stamping, query, queue, ingestion, sync** — and eight added
 since: **bridge** (#14373) and **kv-upload** (#13318, both covered by
 their own section in this chapter below), **kv** (#13316, covered by
 the kv reference chapter), **secrets** (#17180, covered by its own
 section in this chapter below), **decisions** (#18224, covered by
 its own section in this chapter below), **feed** (#18229, covered by
-its own section in this chapter below), and
-**actions-exec** (#18230, covered by its own section in this chapter
+its own section in this chapter below), **actions-exec** (#18230,
+covered by its own section in this chapter below), and
+**mcp-tools** (#32235, covered by its own section in this chapter
 below). The door inventory of record is `HOSTED_DOORS` in
 `src/capabilities.ts`, mirrored by the `/health` door list. Work enqueued at the hosted queue door is claimed at the native
 door and vice versa, because both editions speak the same broker
@@ -41,7 +42,7 @@ D1 queue store of #14868, over the fleet-queue D1 database), while
 the other doors' production wiring (RP issuer, tenancy DB, GitHub
 App material) is still owned elsewhere — absent that config they
 fail closed. The package documentation's phrase "every door is live"
-is true of the code — `/capabilities` reports all twelve `HOSTED_DOORS` entries
+is true of the code — `/capabilities` reports all thirteen `HOSTED_DOORS` entries
 `state: "live"` (including `actions-exec` for the five public runner
 `/actions-exec-*` routes, while its seat-side routes ride on the `queue` door)
 and an in-process smoke run answers the acceptance
@@ -76,8 +77,11 @@ is refused with its own code, `data_plane_credential_refused` — design
 §3.3 rule 3: a data-plane credential is never a service credential.
 
 Configuration is by name only. The environment names are verified in
-`src/config.ts` (`HostedEnv`): `RP_ISSUER`, `RP_AUDIENCE` (declared in
-`[vars]` in `wrangler.toml` alongside `DECISION_EVENTS_WEBHOOK_URL`, value `fleet-hosted`), `RP_JWKS_URI`,
+`src/config.ts` (`HostedEnv`): `VERSION` (stamped per deploy by
+`cf-worker-versions-release.yml` and reported by `/version`, #15793),
+`RP_ISSUER`, `RP_AUDIENCE` (declared in `[vars]` in `wrangler.toml`
+alongside `DECISION_EVENTS_WEBHOOK_URL`, value `fleet-hosted`),
+`RP_JWKS_URI`, `DECISION_EVENTS_WEBHOOK_SECRET` (#18231),
 `TENANCY_FIXTURE_JSON`, `TENANCY_EXTRA_JSON` (the additive tenancy
 source: records issued after the primary fixture — per-caller service
 tokens above all — consulted after it, the primary winning on a key
@@ -86,25 +90,34 @@ collision, so issuance and revocation never rewrite the primary),
 issued from the secrets-door deployment on — a new
 issuance generation opens a new source rather than rewriting an
 older one whose full contents cannot be read back),
-`TENANCY_EXTRA_3_JSON` through `TENANCY_EXTRA_6_JSON` (later additive
+`TENANCY_EXTRA_3_JSON` through `TENANCY_EXTRA_7_JSON` (later additive
 tenancy sources in `src/config.ts`, consulted in order after `TENANCY_EXTRA_2_JSON`),
 `TENANCY_D1` (authoritative D1 binding for KV tenancy/membership checks),
+`FLEET_CONFIG_D1` (authoritative fleet-config D1 binding containing `ainventory_sources`),
 `STAMP_SIGNING_KEY_PKCS8`,
 `STAMP_SIGNING_KEY_ID`, `STAMP_VERIFY_KEYS_JSON`, `GITHUB_APP_ID`,
 `GITHUB_APP_PRIVATE_KEY_PKCS8`, `GITHUB_APP_INSTALLATION_IDS`,
+the secondary/tertiary/personal GitHub pool legs (`GITHUB_APP_DEVTODAY_ID`,
+`GITHUB_APP_DEVTODAY_PRIVATE_KEY_PKCS8`, `GITHUB_APP_DEVTODAY_INSTALLATION_IDS`,
+`GITHUB_APP_BACKUP_ID`, `GITHUB_APP_BACKUP_PRIVATE_KEY_PKCS8`,
+`GITHUB_APP_BACKUP_INSTALLATION_IDS`, `GITHUB_PERSONAL_TOKEN`,
+`GITHUB_PERSONAL_HOSTS_YML`, `GITHUB_POOL_ORDER`; #32361, #13310),
 `GITHUB_WEBHOOK_SECRET`, `INGESTION_REPOS`, `METADATA_DB_ID`,
 `QUEUE_DB_ID`, `DIRECT_READ_SIGNING_KEY_PKCS8`,
-`DIRECT_READ_SIGNING_KEY_ID`, `DIRECT_READ_VERIFY_KEYS_JSON` and
-`DIRECT_READ_MAX_TTL_SECONDS` (default 3600). Malformed key material
+`DIRECT_READ_SIGNING_KEY_ID`, `DIRECT_READ_VERIFY_KEYS_JSON`,
+`DIRECT_READ_MAX_TTL_SECONDS` (default 3600), `REHOST_BASE_URL`
+(#32234 replica freshness API base URL, default `https://git.security.cab`),
+and the `mcp-tools` ceilings `MCP_ALLOWED_REPOS` and
+`MCP_SERVICE_POLICIES_JSON` (#32235). Malformed key material
 parses to null and the dependent path fails closed; it never falls
 open.
 
 ## The original five doors
 
 The five doors of the original design set, in the order the design
-record names them. The seven later doors are covered below the five:
-secrets, decisions, feed, actions-exec, and bridge/kv-upload in their
-own sections in this chapter, and kv by the kv reference chapter.
+record names them. The eight later doors are covered below the five:
+secrets, decisions, feed, actions-exec, bridge/kv-upload, and mcp-tools
+in their own sections in this chapter, and kv by the kv reference chapter.
 
 ### Stamping — the hosted world's only stamping authority
 
@@ -398,6 +411,15 @@ closed, 401, on a capability that does not verify or has expired);
 deleted centrally, kv-admin only. Unconfigured (no KV_BLOBS bucket or
 no kv primary) the door answers 503.
 
+## The mcp-tools door
+
+The `mcp-tools` door (`src/routes/mcp-tools.ts`, `src/mcp-tools.ts`, #32235) exposes typed `fleet.*` MCP tools over HTTP behind the standard authenticated caller gate (`401 missing_token` when unauthenticated):
+
+- `GET /v1/mcp/tools` — resolves the caller's effective scope (with optional comma-separated `scopes`, `repos`, and `capabilities` query filters) and returns `{ok: true, caller: {agent_id, seat, scopes, repos, capabilities}, tools}`.
+- `POST /v1/mcp/tools/call` — accepts a JSON object body (`400 invalid_body` otherwise) with an optional `caller` scope object, executes the requested tool, and records audit entries in `D1McpAuditStore` backed by `QUEUE_D1` when bound (`src/worker.ts`).
+
+The MCP GitHub surface (`githubMcp`) is wired only when real `GITHUB_APP_*` configuration is present (#32398): absent that configuration, MCP repository tools fail closed with `503 github_not_configured` rather than serving empty fixture lists.
+
 ## Sessions and the CLI
 
 The session registry (#12584) answers
@@ -462,7 +484,7 @@ same `QUEUE_D1` binding:
 | `FixtureMetadataStore`                                                                                                                                         | The fleet-queue D1 database, behind `D1MetadataStore` / `D1BackfillRunStore` (`src/d1-metadata-stores.ts`, #15456) — resolved whenever `QUEUE_D1` is bound; the fixture remains the unbound local/test wiring    |
 | `FixtureQueueStore`                                                                                                                                            | The fleet-queue D1 database, behind the D1 queue store (#14868) — replaced in production by the `QUEUE_D1` binding (#14870); the fixture remains the local and test wiring                                       |
 | `FixtureDecisionsStore`                                                                                                                                        | The same fleet-queue D1 database, behind the D1 decisions store in namespaced `decisions_*` tables (#18224) — resolved whenever the `QUEUE_D1` binding is present; the fixture remains the local and test wiring |
-| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_6_JSON` sources for later-issued records) | Component E's tenancy database (with `TENANCY_D1` providing authoritative KV tenancy/membership storage)                                                                                                         |
+| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_7_JSON` sources for later-issued records) | Component E's tenancy database (with `TENANCY_D1` providing authoritative KV tenancy/membership storage)                                                                                                         |
 
 `wrangler.toml` declares the `QUEUE_D1` and `FLEET_CONFIG_D1` D1 bindings,
 the `BRIDGE` and `DECISION_EVENTS` service bindings, the `SECRETS_KV`
@@ -547,3 +569,10 @@ Package `pkgs/fleet/hosted-worker/` (`wrangler.toml`, `src/config.ts`,
 #9081; issues #9078, #12583–#12593; platform registry
 `pm-stack/platform/workers.json`. Survey: programme #13900, lane
 FLEET-GAPS-SURVEY, 2026-11-23 (disagreements D31 and D35).
+
+## Schedule-registry cross-reference
+
+Authoritative cron trigger states and scheduled test workflows for `fleet-hosted` and `fleet-conductor-hosted` are maintained in `doc/fleet-schedule-registry.md` (update that registry in the same pass whenever a `wrangler.toml` `[triggers]` cron or workflow schedule changes):
+
+- **Surface 7 (Cloudflare Worker cron triggers):** `fleet-hosted ingestion sweeper` (`*/15 * * * *`, RETIRED), `fleet-hosted feed builder` (`*/5 * * * *`, declared, `#20764`), and `fleet-conductor-hosted driver cycle` (`*/15 * * * *`, declared, `#16851`).
+- **Surface 4 (GitHub Actions schedules):** `fleet-hosted-worker-tests.yml` (`29 7 * * *` daily UTC + `workflow_dispatch`).

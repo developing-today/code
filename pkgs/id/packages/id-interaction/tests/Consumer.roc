@@ -18,6 +18,9 @@ import interaction.PinchZoom
 import interaction.HoverDelay
 import interaction.KeyRepeat
 import interaction.CaretClamp
+import interaction.KineticScroll
+import interaction.SnapGrid
+import interaction.ViewportScroll
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -355,3 +358,7 @@ expect HoverDelay.init(60001, 100) == Err(InvalidDelay)
 expect KeyRepeat.init(0, 50) == Err(InvalidConfig)
 
 ## CaretClamp: one public behaviour each, through the package.
+
+## KineticScroll, SnapGrid, ViewportScroll: one public behaviour each, through the package.
+expect KineticScroll.init(110, 100, 5) == Err(InvalidScroll)
+expect SnapGrid.init(0, 2) == Err(InvalidGrid)

@@ -112,11 +112,11 @@ fn make_checkpoint(
         .collect();
     sigs.sort_by_key(|a| a.key);
     cp.witness_sigs = sigs;
-    try_make_checkpoint_signed(cp, signer).expect("sign checkpoint")
+    try_make_checkpoint_signed(&cp, signer).expect("sign checkpoint")
 }
 
 fn try_make_checkpoint_signed(
-    cp: JournalCheckpoint,
+    cp: &JournalCheckpoint,
     signer: &SigningKey,
 ) -> Result<OpenedJournalCheckpoint, JournalError> {
     cp.sign(graph_id(3), "test/checkpoint", "writer", signer)
@@ -329,7 +329,7 @@ fn checkpoint_attestations_reject_short_quorum_and_duplicate_witness() {
     sigs.sort_by_key(|a| a.key);
     dup_cp.witness_sigs = sigs;
     assert!(matches!(
-        try_make_checkpoint_signed(dup_cp, &writer),
+        try_make_checkpoint_signed(&dup_cp, &writer),
         Err(JournalError::DuplicateWitness)
     ));
 }

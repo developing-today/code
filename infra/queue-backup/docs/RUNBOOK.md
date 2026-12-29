@@ -1,10 +1,15 @@
 # queue-backup runbook
 
-The fleet-queue store is one Turso database (`fleet-queue`, org
-dezren39, group great-star-lord) behind the queue broker. Its backup
-copy lives in Cloudflare D1 — same SQLite family — where it also serves
-as the analytics copy. This runbook covers the export, the restore
-drill, and what production wiring remains.
+The live `fleet-queue` store is Cloudflare D1 `fleet-queue`
+(`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`), reached by native clients over
+Hrana/libSQL via `d1-gateway`; the former live Turso `fleet-queue`
+database was deleted on 2026-12-24. Following the 2026-12-27 cutover
+(#32787), active production backups are verified SQL archives on private
+Google Drive (`infra/fleet-queue-backup/docs/DRIVE-SNAPSHOT.md`), and
+the historic Cloudflare D1 `fleet-queue-backup` copy is frozen (no
+backup database is written). This runbook covers the local SQLite-file
+export and restore drill; active production backup wiring now lives in
+`infra/fleet-queue-backup/` (see below).
 
 ## The path
 
@@ -17,9 +22,12 @@ drill, and what production wiring remains.
 3. **D1 copy.** The dump is loaded into the D1 database. D1 is SQLite;
    a dump that loads into vanilla SQLite with matching counts is the
    fidelity bar, and the manifest is the record of what was loaded.
-4. **Restore.** The D1 copy is dumped and loaded into a scratch Turso
-   database; the drill verifies counts and schema against the manifest
-   and proves a live claim against the restored store.
+4. **Restore (local drill).** The dump is loaded into a scratch SQLite
+   file; the drill verifies counts and schema against the manifest and
+   proves a claim against the restored store. Active production recovery
+   uses the Drive snapshot restore procedure in
+   `infra/fleet-queue-backup/docs/RUNBOOK.md` and `DRIVE-SNAPSHOT.md`
+   (or live D1 Time Travel for precise in-place recovery).
 
 ## The local drill (landed, runs anywhere with python3)
 
@@ -48,21 +56,25 @@ drill below.
 
 ## Production wiring (superseded by `infra/fleet-queue-backup/`)
 
-Production D1 backup wiring landed under `infra/fleet-queue-backup/`
-(see `infra/fleet-queue-backup/README.md` and
-`infra/fleet-queue-backup/docs/RUNBOOK.md`) and is registered in
+Production backup wiring lives under `infra/fleet-queue-backup/`
+(see `infra/fleet-queue-backup/README.md`,
+`infra/fleet-queue-backup/docs/RUNBOOK.md`, and
+`infra/fleet-queue-backup/docs/DRIVE-SNAPSHOT.md`) and is registered in
 `doc/fleet-schedule-registry.md`:
 
-1. The backup D1 database (`fleet-queue-backup`) is provisioned.
-2. The former Turso-source timer (`fleet-queue-backup-export.timer`)
-   was disabled on 2026-11-27 and superseded by
-   `fleet-queue-backup-export-d1.timer` (#14943, D1 `fleet-queue` ->
-   backup D1 `fleet-queue-backup`), the weekly class-D reverse leg
-   `fleet-queue-backup-d1-home.timer` (#13458), and the scheduled cloud
-   workflow `.github/workflows/fleet-queue-backup-d1.yml` (`15 2 * * *` and `45 10,16,22 * * *` UTC).
+1. Following the 2026-12-27 cutover (#32787), active scheduled backups
+   are verified SQL archives on private Google Drive created by
+   `.github/workflows/fleet-queue-backup-d1.yml` at `15 2 * * *` UTC;
+   the `45 10,16,22 * * *` UTC slots check Drive freshness only (plus
+   `workflow_dispatch`).
+2. The historic backup D1 database (`fleet-queue-backup`) copy is frozen
+   (no backup database is written), and all three laptop systemd timers
+   (`fleet-queue-backup-export.timer`,
+   `fleet-queue-backup-export-d1.timer`, and
+   `fleet-queue-backup-d1-home.timer`) are retired — do not enable them.
 3. Refer to `infra/fleet-queue-backup/docs/RUNBOOK.md` and
-   `doc/fleet-schedule-registry.md` for active restore-drill commands
-   and CF-2 (#14942) live-source authority status.
+   `doc/fleet-schedule-registry.md` for active Drive restore steps,
+   freshness checks, and schedule status.
 
 No step here reads or prints a credential value; tokens move through
 the fleet's existing named-secret paths only.

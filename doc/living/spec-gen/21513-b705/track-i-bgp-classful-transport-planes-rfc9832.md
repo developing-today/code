@@ -2,7 +2,7 @@
 
 - Batch: `21513-b705`
 - Cells: `I931`, `I932`, `I933`
-- Primary Source: RFC 9832, *BGP Classful Transport Planes* (Experimental, September 2025, IETF IDR WG; K. Vairavakkalai, Ed., N. Venkataraman, Ed.; https://www.rfc-editor.org/info/rfc9832/)
+- Primary Source: RFC 9832, _BGP Classful Transport Planes_ (Experimental, September 2025, IETF IDR WG; K. Vairavakkalai, Ed., N. Venkataraman, Ed.; https://www.rfc-editor.org/info/rfc9832/)
 - Related Standards: RFC 4364, RFC 4684 (RTC), RFC 4760, RFC 7606, RFC 7911 (ADD-PATH), RFC 8029 (MPLS OAM), RFC 8212, RFC 8277, RFC 9012, RFC 9252, RFC 9543, RFC 9830
 
 ## Scope & Core Architecture

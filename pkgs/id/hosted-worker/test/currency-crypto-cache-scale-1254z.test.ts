@@ -26,11 +26,7 @@ test("Ed25519Key.verifyHex handles >256 distinct keys (LRU cache eviction) and u
 
   // Re-verify evicted early keys using uppercase hex to confirm case normalization + re-import.
   for (let i = 0; i < 20; i++) {
-    const ok = await Ed25519Key.verifyHex(
-      keys[i].publicKeyHex.toUpperCase(),
-      messages[i],
-      sigs[i].toUpperCase(),
-    );
+    const ok = await Ed25519Key.verifyHex(keys[i].publicKeyHex.toUpperCase(), messages[i], sigs[i].toUpperCase());
     assert.equal(ok, true, `evicted key ${i} should re-verify cleanly`);
   }
 

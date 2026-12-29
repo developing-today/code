@@ -19,17 +19,18 @@ A single verification tool cannot cover both **exhaustive input-space safety** a
 
 ## 2. Two-Layer Verification Matrix
 
-| Dimension | Layer 1: Kani (`contracts` + `stubs`) | Layer 2: Miri (`-Zmiri-tree-borrows`) | Combined Gate Coverage |
-| :--- | :--- | :--- | :--- |
-| **Input Space** | Exhaustive symbolic (`kani::any::<T>()`) | Concrete unit & proptest inputs | Symbolic edge cases (`i64::MIN`, boundary lengths) + realistic execution traces |
-| **Loop Handling** | `#[kani::loop_invariant]` + `#[kani::loop_modifies]` + `#[kani::loop_decreases]` (2-step inductive BMC) or `#[kani::unwind(N)]` | Executes concrete loop iterations directly | Unbounded loop invariants without state explosion |
-| **FFI & System Calls** | `#[kani::stub]` / `#[kani::stub_verified]` replaces C/Zig FFI or clocks with sound contracts | Cannot execute foreign C/Zig code directly (isolation boundary) | Isolate pure-Rust ABI marshaling helpers for both Kani & Miri; pair with C-side sanitizers/BorrowSanitizer |
-| **Aliasing & Provenance** | Not tracked (`kani#2629`); assumes aliasing closure of `modifies` for `unsafe` | Full runtime Tree Borrows & strict provenance checks | Zero blind spot between arithmetic/bounds safety and Rust aliasing UB |
-| **Toolchain Coupling** | Bundled pinned nightly `rustc` (can lag workspace MSRV, e.g., `sqlx 0.9` vs. `0.67.0` `#4603`) | Standard `rustup` nightly component | Keep Kani harnesses in minimal `no_std`/leaf crates decoupled from heavy workspace deps |
+| Dimension                 | Layer 1: Kani (`contracts` + `stubs`)                                                                                           | Layer 2: Miri (`-Zmiri-tree-borrows`)                           | Combined Gate Coverage                                                                                     |
+| :------------------------ | :------------------------------------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------- |
+| **Input Space**           | Exhaustive symbolic (`kani::any::<T>()`)                                                                                        | Concrete unit & proptest inputs                                 | Symbolic edge cases (`i64::MIN`, boundary lengths) + realistic execution traces                            |
+| **Loop Handling**         | `#[kani::loop_invariant]` + `#[kani::loop_modifies]` + `#[kani::loop_decreases]` (2-step inductive BMC) or `#[kani::unwind(N)]` | Executes concrete loop iterations directly                      | Unbounded loop invariants without state explosion                                                          |
+| **FFI & System Calls**    | `#[kani::stub]` / `#[kani::stub_verified]` replaces C/Zig FFI or clocks with sound contracts                                    | Cannot execute foreign C/Zig code directly (isolation boundary) | Isolate pure-Rust ABI marshaling helpers for both Kani & Miri; pair with C-side sanitizers/BorrowSanitizer |
+| **Aliasing & Provenance** | Not tracked (`kani#2629`); assumes aliasing closure of `modifies` for `unsafe`                                                  | Full runtime Tree Borrows & strict provenance checks            | Zero blind spot between arithmetic/bounds safety and Rust aliasing UB                                      |
+| **Toolchain Coupling**    | Bundled pinned nightly `rustc` (can lag workspace MSRV, e.g., `sqlx 0.9` vs. `0.67.0` `#4603`)                                  | Standard `rustup` nightly component                             | Keep Kani harnesses in minimal `no_std`/leaf crates decoupled from heavy workspace deps                    |
 
 ## 3. Mechanics: Compositional Contracts, Quantifiers & Solver Selection
 
 Per the [Kani ASE '26 specification](https://arxiv.org/html/2607.01504v1) and [Kani Attributes Reference](https://model-checking.github.io/kani/reference/attributes.html):
+
 1. **Side-Effect-Free Contracts**: `#[kani::requires]`, `#[kani::ensures]`, and `#[kani::modifies]` must be deterministic and side-effect-free (no I/O, mutation, or heap allocation; enforced via MIR traversal at compile time). Mutual recursion is rejected at compile time.
 2. **Termination Proof Obligation**: Omitting `#[kani::loop_decreases(d)]` proves only partial correctness (and emits a Kani warning); supplying a well-founded decreasing measure `d` proves termination alongside invariant preservation in two loop-body executions.
 3. **Solver Selection (`#[kani::solver(...)]`)**: Default SAT (`cadical`, bundled with `kissat`) eagerly expands `kani::forall!` / `kani::exists!` quantifiers (warning above `1,000` values). For 64-bit quantified invariants (such as Firecracker's `gcd` + `TokenBucket::new` verified in seconds via `#[kani::stub_verified(gcd)]`), switch the harness to `#[kani::solver(z3)]` (requires `z3` on `PATH`—not bundled in Kani's default release archive) ([Kani Attributes Reference](https://model-checking.github.io/kani/reference/attributes.html)).
@@ -37,6 +38,7 @@ Per the [Kani ASE '26 specification](https://arxiv.org/html/2607.01504v1) and [K
 ## 4. Workspace Isolation, Toolchain Pinning & Nix Caching Strategy
 
 To prevent workspace MSRV drift (like `kani#4603`) from breaking `cargo kani` in `developing-today/code`:
+
 1. **Leaf-Crate Boundary**: Place verifiable `id` wire-codec parsers, Negentropy range encoders, `Roc` fixed-point math kernels, and `unsafe` slice-marshaling shims in **zero-IO, `no_std`-compatible leaf crates** with minimal dependencies—decoupled from async runtimes (`tokio`), `sqlx`, or network stacks.
 2. **Nix Derivation Caching (`Fleet` / Cloudflare Nix Cache)**: Package `kani-verifier` (`kani-driver` + `kani-compiler` + bundled CBMC/CaDiCaL/Kissat + optional `z3`) as a pinned Nix derivation cached in the Cloudflare Nix binary cache so Linux CI runners skip multi-minute Kani setup downloads on every PR.
 3. **CI Runtime Budget**: Run 5–10 targeted harnesses (`id` frame headers, `Roc` ABI slice bounds/alignment) per PR with `#[kani::unwind(N)]` or `#[kani::stub_verified]` so total PR verification stays under ~60–120 seconds; run heavier Z3/contract suites nightly.

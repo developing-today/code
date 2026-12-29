@@ -1,6 +1,6 @@
 // Usage: node pkgs/id/apps/nurikabe/test-web.mjs after building the web target.
 // Oracle: an independent JavaScript port of the seeded island growth, pool
-// breaking, clue placement, marking, strike, hint and level rules must match
+// breaking, clue placement, marking, debt, retries and level rules must match
 // the browser WASM clues, marks, counters, messages and hash after every
 // command; painting the hidden sea after a reset must win; and the public
 // records must never reveal the layout.
@@ -73,11 +73,17 @@ const SEA = 255, NO_CELL = 49;
 // Budgets tighten as the level rises.
 const strikeBudget = l => (l >= 3 ? 3 : 6 - l);
 const hintCap = l => (l >= 3 ? 1 : 4 - l);
-const moveBudget = l => (l >= 7 ? 50 : 85 - 5 * l);
-const HINT_COST = 30, STRIKE_COST = 15;
-function puzzleModel(seed, puzzle, level, bank) {
-  const g = generate(puzzle);
-  return { seed: BigInt(seed), puzzle: BigInt.asUintN(64, BigInt(puzzle)), level, bank, owner: g.owner, clues: g.clues, marks: Array(CELLS).fill(0), undo: [], moves: 0, hints: 0, strikes: 0, won: false, lost: false, message: INTRO, history: [] };
+const moveBudget = l => Math.max(38, 85 - 5 * l);
+const HINT_COST = 30, STRIKE_COST = 15, UNDO_COST = 5, RESET_COST = 25, FORFEIT_COST = 50, LOSS_COST = 50;
+const charge = (m, cost) => Math.min(999999, m.debt + cost);
+const recordLoss = m => Math.min(999999, m.losses + 1);
+function puzzleModel(seed, puzzle, level, bank, debt = 0, attempt = 0, losses = 0) {
+  puzzle = BigInt.asUintN(64, BigInt(puzzle));
+  // A retry keeps the puzzle ID but deals a different board.
+  const salt = attempt ? xs(BigInt(attempt) * 2654435761n + 97n) : 0n;
+  const g = generate(puzzle ^ salt);
+  return { seed: BigInt(seed), puzzle, level, bank, debt, attempt, losses, owner: g.owner, clues: g.clues,
+    marks: Array(CELLS).fill(0), undo: [], moves: 0, hints: 0, strikes: 0, won: false, lost: false, message: INTRO, history: [] };
 }
 const init = seed => puzzleModel(seed, seed, 1, 0);
 function component(ok, start) { const seen = new Set([start]); let f = [start]; while (f.length) { const nx = []; for (const c of f) for (const n of nbrs(c)) if (ok(n) && !seen.has(n)) { seen.add(n); nx.push(n); } f = nx; } return [...seen].sort((a, b) => a - b); }
@@ -100,18 +106,19 @@ function solved(m) {
   }
   return true;
 }
-function score(m) {
+function grossScore(m) {
   const correct = m.marks.filter((v, c) => v === 1 && m.owner[c] === SEA).length;
   const wrong = seaCount(m) - correct, parts = seaParts(m);
   const earned = correct * 10 + islandsComplete(m) * 50 + (m.won ? 200 : 0);
-  const owed = wrong * 15 + pools(m) * 20 + (parts > 1 ? (parts - 1) * 10 : 0) + m.hints * HINT_COST + m.strikes * STRIKE_COST;
+  const owed = wrong * 15 + pools(m) * 20 + (parts > 1 ? (parts - 1) * 10 : 0);
   return earned > owed ? earned - owed : 0;
 }
+const score = m => Math.max(0, grossScore(m) - m.debt);
 function grade(m) {
   const points = m.moves + m.hints * 5 + m.strikes * 5;
   if (m.lost) return "F";
   if (!m.won) return "-";
-  return points <= 32 ? "S" : points <= 42 ? "A" : points <= 55 ? "B" : "C";
+  return points <= 32 ? "S" : points <= 42 ? "A" : points <= 55 ? "B" : points <= 70 ? "C" : "D";
 }
 const MARK_WORDS = [["clear", "erase", "blank", "remove"], ["sea", "water", "flood"], ["dot", "island", "land"]];
 const markCode = w => { const i = MARK_WORDS.findIndex(ws => ws.includes(w)); return i < 0 ? 3 : i; };
@@ -139,13 +146,21 @@ function parse(m, raw) {
   if (args.length === 2 && markCode(first) <= 2 && parseCell(second) !== NO_CELL) return { k: "mark", cell: parseCell(second), mark: markCode(first) };
   return { k: "invalid" };
 }
-// Taps on the Buttons row (view line 15, or the legacy row y=8), by column.
+const hintTarget = m => m.owner.findIndex((o, c) => o === SEA && m.marks[c] !== 1);
+function buttons(m) {
+  if (m.won) return ["next", "reset", "help"];
+  if (m.lost) return ["reset", "next", "help"];
+  return [m.hints < hintCap(m.level) && hintTarget(m) >= 0 && "hint", "check",
+    m.undo.length && "undo", "next", m.moves && "reset", "help"].filter(Boolean);
+}
+// The space between two active labels is never a hit.
 function buttonCommand(m, x) {
-  const rows = m.won ? [[9, 15, "new"], [16, 23, "reset"], [24, 30, "help"]]
-    : m.lost ? [[9, 16, "reset"], [17, 23, "new"], [24, 30, "help"]]
-    : [[9, 15, "hint"], [16, 23, "check"], [24, 30, "undo"], [31, 37, "new"], [38, 45, "reset"], [46, 52, "help"]];
-  const hit = rows.find(([a, b]) => x >= a && x < b);
-  return { k: hit ? hit[2] : "invalid" };
+  let start = "Buttons: ".length;
+  for (const label of buttons(m)) {
+    if (x >= start && x < start + label.length) return { k: label === "next" ? "new" : label };
+    start += label.length + 1;
+  }
+  return { k: "invalid" };
 }
 function event(m, raw) {
   let d; try { d = JSON.parse(raw); } catch { return { k: "invalid" }; }
@@ -154,26 +169,29 @@ function event(m, raw) {
   const valid = d.type === "pointer" && d.event === "release" && d.button === "primary" && d.is_click === true && num(d.x) && num(d.y);
   if (!valid) return { k: "invalid" };
   const { x, y } = d;
-  if (y === 8 || y === 15) return buttonCommand(m, x);
+  if (y === 15) return buttonCommand(m, x);
   if (x >= 4 && y >= 1 && Math.floor((x - 4) / 2) < N && y - 1 < N) return { k: "cycle", cell: (y - 1) * N + Math.floor((x - 4) / 2) };
   return { k: "invalid" };
 }
-const SOLVED_DONE = "Already solved. Next banks the score, Reset retries this puzzle.";
-const LOST_DONE = "Puzzle lost. Reset retries this puzzle, Next abandons it.";
+const SOLVED_DONE = "ERROR: Already solved. Next banks the score, Reset deals a variant board.";
+const LOST_DONE = "ERROR: Puzzle lost. Reset deals a variant board, Next moves on eased.";
 // A wrong sea or island mark is a strike; undo never refunds it.
 function setMark(m, cell, mark) {
   const old = m.marks[cell], name = cellName(cell);
   if (m.won) return { ...m, message: SOLVED_DONE };
   if (m.lost) return { ...m, message: LOST_DONE };
-  if (m.clues[cell] > 0) return { ...m, message: `${name} is numbered and cannot be marked.` };
-  if (old === mark) return { ...m, message: `${name} is already ${mark === 1 ? "sea" : mark === 2 ? "marked as island" : "clear"}.` };
+  if (m.clues[cell] > 0) return { ...m, message: `ERROR: ${name} is numbered and cannot be marked.` };
+  if (old === mark) return { ...m, message: `ERROR: ${name} is already ${mark === 1 ? "sea" : mark === 2 ? "marked as island" : "clear"}.` };
   const wrong = (mark === 1 && m.owner[cell] !== SEA) || (mark === 2 && m.owner[cell] === SEA);
   const strikes = m.strikes + (wrong ? 1 : 0), sb = strikeBudget(m.level), mb = moveBudget(m.level);
   const marks = m.marks.slice(); marks[cell] = mark;
-  const p = { ...m, marks, undo: [...m.undo, { cell, mark: old }], moves: m.moves + 1, strikes };
+  const p = { ...m, marks, undo: [...m.undo, { cell, mark: old }], moves: m.moves + 1, strikes, debt: charge(m, wrong ? STRIKE_COST : 0) };
   if (solved(p)) { const done = { ...p, won: true }; return { ...done, message: `Solved in ${done.moves} moves. Grade ${grade(done)} - Next banks ${score(done)}.` }; }
-  if (strikes >= sb) return { ...p, lost: true, message: `Strike ${strikes}/${sb}: puzzle lost, grade F. Reset retries this puzzle, Next abandons it.` };
-  if (p.moves > mb) return { ...p, lost: true, message: `Out of moves (${mb}): puzzle lost, grade F. Reset retries this puzzle, Next abandons it.` };
+  if (strikes >= sb || p.moves > mb) {
+    const reason = strikes >= sb ? `Strike ${strikes}/${sb}` : `Out of moves (${mb})`;
+    return { ...p, lost: true, losses: recordLoss(p), debt: charge(p, LOSS_COST),
+      message: `${reason}: puzzle lost, grade F, loss recorded (debt +${LOSS_COST}). Reset deals a variant board, Next moves on eased.` };
+  }
   if (wrong) return { ...p, message: `Strike ${strikes}/${sb}: ${name} is ${mark === 1 ? "not sea" : "sea, not island"}.` };
   if (pools(p) > 0) return { ...p, message: `Pool! A 2x2 block of sea at ${name}.` };
   if (overfilled(p)) return { ...p, message: `An island is overfull after ${name}.` };
@@ -185,21 +203,35 @@ const notice = (m, text) => ({ model: { ...m, message: text }, tape: "" });
 function checkText(m) {
   const overfull = clueCells(m).filter(c => islandSize(m, c) > m.clues[c]).length;
   if (m.won) return `Check: solved, grade ${grade(m)}. Next banks ${score(m)}.`;
-  if (m.lost) return "Check: lost, grade F. Reset retries this puzzle, Next abandons it.";
+  if (m.lost) return "Check: lost, grade F. Reset deals a variant board, Next moves on eased.";
   return `Check: sea parts ${seaParts(m)}, pools ${pools(m)}, overfull islands ${overfull}, islands complete ${islandsComplete(m)}/${clueCells(m).length}, sea cells ${seaCount(m)}.`;
 }
-const levelText = l => `Level ${l}: strikes ${strikeBudget(l)}, hints ${hintCap(l)}, moves ${moveBudget(l)}.`;
+const levelText = (l, eased) => `Level ${l}${eased ? " (eased)" : ""}: strikes ${strikeBudget(l)}, hints ${hintCap(l)}, moves ${moveBudget(l)}.`;
 // Returns the next model and its tape line ("" when nothing is recorded).
 function applyCmd(m, c) {
   switch (c.k) {
     case "reset": {
-      const next = { ...puzzleModel(m.seed, m.puzzle, m.level, m.bank), history: m.history, message: `Reset: same puzzle at level ${m.level}, bank ${m.bank} kept${m.won ? " (unbanked score given up)" : ""}.` };
-      return same(next, m) ? { model: m, tape: "" } : { model: next, tape: "reset" };
+      if (!m.won && !m.lost && !m.moves) return notice(m, "ERROR: nothing to reset yet - this attempt is untouched. Play a mark, or next to forfeit.");
+      if (m.attempt >= 999) return notice(m, "ERROR: attempt cap reached for this puzzle. Next moves on.");
+      const abandoned = !m.won && !m.lost;
+      const next = puzzleModel(m.seed, m.puzzle, m.level, m.bank, charge(m, RESET_COST), m.attempt + 1,
+        abandoned ? recordLoss(m) : m.losses);
+      const suffix = m.won ? " - unbanked score given up" : abandoned ? " - abandoned attempt recorded as a loss" : "";
+      const message = `Reset: attempt ${next.attempt + 1} on a variant board at level ${m.level}, bank ${m.bank} kept, debt ${next.debt} (+${RESET_COST})${suffix}.`;
+      return { model: { ...next, message }, tape: "reset" };
     }
     case "new": {
+      const level = m.won ? Math.min(12, m.level + 1) : Math.max(1, m.level - 1);
+      const paid = m.won ? Math.min(m.debt, grossScore(m)) : 0;
       const banked = m.won ? score(m) : 0;
-      const text = m.won ? `Banked ${banked}. ${levelText(m.level + 1)}` : `Abandoned that puzzle, no score banked. ${levelText(m.level + 1)}`;
-      return { model: { ...puzzleModel(m.seed, xs(m.puzzle), m.level + 1, m.bank + banked), history: m.history, message: text }, tape: "new" };
+      const abandoned = !m.won && !m.lost;
+      const debt = abandoned ? charge(m, FORFEIT_COST) : m.debt - paid;
+      const next = puzzleModel(m.seed, xs(m.puzzle), level, Math.min(9999999, m.bank + banked), debt, 0,
+        abandoned ? recordLoss(m) : m.losses);
+      const result = m.won ? `Banked ${banked}${paid ? ` after paying ${paid} debt` : ""}.`
+        : m.lost ? `Lost puzzle left behind, no score banked, debt ${debt} stands.`
+        : `Forfeit recorded as a loss, no score banked, debt ${debt} (+${FORFEIT_COST}).`;
+      return { model: { ...next, message: result + " " + levelText(level, !m.won) }, tape: "new" };
     }
     case "mark": case "cycle": {
       const mark = c.k === "mark" ? c.mark : (m.marks[c.cell] + 1) % 3;
@@ -210,30 +242,30 @@ function applyCmd(m, c) {
       if (m.won) return notice(m, SOLVED_DONE);
       if (m.lost) return notice(m, LOST_DONE);
       const cap = hintCap(m.level);
-      if (m.hints >= cap) return notice(m, `No hints left at level ${m.level} (cap ${cap}). Check, Undo or Reset.`);
-      const target = m.owner.findIndex((o, c) => o === SEA && m.marks[c] !== 1);
-      if (target < 0) return notice(m, "Every true sea cell is already painted; Check for pools or wrong sea.");
-      const marked = { ...setMark(m, target, 1), hints: m.hints + 1 };
-      const text = marked.won ? `Solved in ${marked.moves} moves. Grade ${grade(marked)} - Next banks ${score(marked)}.` : marked.lost ? marked.message : `Hint ${m.hints + 1}/${cap} (-${HINT_COST}): ${cellName(target)} is sea.`;
+      if (m.hints >= cap) return notice(m, `ERROR: No hints left at level ${m.level} (cap ${cap}). Check, Undo or Reset.`);
+      const target = hintTarget(m);
+      if (target < 0) return notice(m, "ERROR: every true sea cell is already painted; Check for pools or wrong sea.");
+      const painted = setMark(m, target, 1);
+      const marked = { ...painted, hints: m.hints + 1, debt: charge(painted, HINT_COST) };
+      const text = marked.won ? `Solved in ${marked.moves} moves. Grade ${grade(marked)} - Next banks ${score(marked)}.` : marked.lost ? marked.message : `Hint ${m.hints + 1}/${cap} (debt +${HINT_COST}): ${cellName(target)} is sea.`;
       return { model: { ...marked, message: text }, tape: "hint" };
     }
     case "undo": {
       if (m.won) return notice(m, SOLVED_DONE);
       if (m.lost) return notice(m, LOST_DONE);
-      if (!m.undo.length) return notice(m, "Nothing to undo.");
+      if (!m.undo.length) return notice(m, "ERROR: Nothing to undo.");
       const e = m.undo[m.undo.length - 1]; const marks = m.marks.slice(); marks[e.cell] = e.mark;
-      return { model: { ...m, marks, undo: m.undo.slice(0, -1), message: `Undid the change to ${cellName(e.cell)}.` }, tape: "undo" };
+      return { model: { ...m, marks, undo: m.undo.slice(0, -1), debt: charge(m, UNDO_COST), message: `Undid the change to ${cellName(e.cell)} (debt +${UNDO_COST}).` }, tape: "undo" };
     }
     case "check": return notice(m, checkText(m));
     case "help": return notice(m, HELP);
-    default: return notice(m, "Not understood. Try Help, or sea B3, dot B3, clear B3, B3 alone.");
+    default: return notice(m, "ERROR: Not understood. Try help, or sea B3, dot B3, clear B3, B3 alone.");
   }
 }
 function apply(m, raw) {
   const r = applyCmd(m, parse(m, raw));
   return r.tape === "" ? { model: r.model, taped: false } : { model: { ...r.model, history: [...m.history, r.tape] }, taped: true };
 }
-const same = (a, b) => JSON.stringify(a, (k, v) => typeof v === "bigint" ? v.toString() : v) === JSON.stringify(b, (k, v) => typeof v === "bigint" ? v.toString() : v);
 const cellChar = (m, c) => m.clues[c] > 0 ? String(m.clues[c]) : [".", "#", "*"][m.marks[c]];
 function gridLines(m) {
   const head = "   " + Array.from({ length: N }, (_, i) => " " + (i + 1)).join("");
@@ -245,7 +277,8 @@ const islandText = m => clueCells(m).map(c => `${cellName(c)} ${islandSize(m, c)
 function hash(m) {
   const words = [...m.marks, m.won ? 1 : 0];
   const legacy = words.reduce((h, w) => xs(h ^ BigInt(w)), xs(m.puzzle ^ 6364136223846793005n));
-  const campaign = BigInt(m.level > 0 ? m.level - 1 : 0) * 1000003n + BigInt(m.bank) * 1000033n + BigInt(m.hints) * 1000037n + (m.lost ? 1000081n : 0n);
+  const campaign = BigInt(m.level > 0 ? m.level - 1 : 0) * 1000003n + BigInt(m.bank) * 1000033n + BigInt(m.hints) * 1000037n + (m.lost ? 1000081n : 0n) +
+    BigInt(m.debt) * 1000039n + BigInt(m.attempt) * 1000061n + BigInt(m.losses) * 1000063n;
   return legacy ^ campaign;
 }
 function rec(m) {
@@ -255,7 +288,8 @@ function rec(m) {
     clues: clueCells(m).map(c => `${cellName(c)} ${m.clues[c]}`),
     cells: Array.from({ length: CELLS }, (_, c) => cellChar(m, c)).join(""),
     islands: islandText(m), sea: seaCount(m), sea_parts: seaParts(m), pools: pools(m),
-    moves: m.moves, level: m.level, bank: m.bank, hints: m.hints, strikes: m.strikes, won: m.won, lost: m.lost,
+    moves: m.moves, level: m.level, bank: m.bank, hints: m.hints, strikes: m.strikes,
+    debt: m.debt, attempt: m.attempt + 1, losses: m.losses, won: m.won, lost: m.lost,
     grade: grade(m), score: sc, total_score: m.bank + sc,
     message: m.message, board: gridLines(m).join("\n"), hash: hash(m).toString(), history_length: m.history.length,
   };
@@ -269,6 +303,10 @@ function agree(app, ref, label) {
   const got = app.records(), want = rec(ref);
   for (const key of Object.keys(want)) assert.deepEqual(got[key], want[key], `${label}: ${key}`);
   assert.equal(got.app_result.outcome, ref.won ? "won" : ref.lost ? "lost" : "in_progress", `${label}: outcome`);
+  assert.equal(got.app_result.score, want.total_score, `${label}: campaign score`);
+  assert.equal(app.view().split("\n").at(-1), "Buttons: " + buttons(ref).join(" "), `${label}: available buttons`);
+  assert.deepEqual(JSON.parse(app.snapshot()), { version: 1, seed: want.seed, history: ref.history,
+    hash: want.hash, message: ref.message }, `${label}: canonical save`);
   // The hidden layout never appears in the public records.
   assert.ok(!JSON.stringify(got).includes(layoutText(ref)), `${label}: layout leaked`);
   checked++;
@@ -316,8 +354,11 @@ for (const seed of [0, 1, 7, 42, 2026]) {
   assert.equal(resumed.view(), app.view(), `seed ${seed}: restored view`);
 
   // After a reset, painting the hidden sea wins; then edits stop.
-  const solve = ["reset", ...ref.owner.map((o, c) => `${o === SEA ? "sea" : "clear"} ${cellName(c).toLowerCase()}`)];
-  let cont = ref;
+  let cont = step(app, ref, "reset", `seed ${seed} solve`);
+  resumed.update(1, "reset");
+  // The pre-reset solution is invalid on a variant. Derive this one
+  // independently from the new attempt, even when reset was refused.
+  const solve = cont.owner.map((o, c) => `${o === SEA ? "sea" : "clear"} ${cellName(c).toLowerCase()}`);
   for (const cmd of solve) { cont = step(app, cont, cmd, `seed ${seed} solve`); resumed.update(1, cmd); }
   assert.equal(app.records().won, true, `seed ${seed}: painting the sea should win`);
   assert.equal(resumed.records().hash, app.records().hash, `seed ${seed}: restored game diverged`);
@@ -326,6 +367,25 @@ for (const seed of [0, 1, 7, 42, 2026]) {
   cont = step(app, cont, "next", `seed ${seed} next`);
   assert.equal(app.records().level, cont.level, `seed ${seed}: next level`);
 }
+
+// Fixed campaign examples keep the port accountable beyond random sessions.
+const undo = await drive(0, ["sea a1", "sea a2", click(21, 15)], "undo debt");
+assert.equal(undo.app.records().score, 5);
+const retry = await drive(0, ["hint", "undo", "reset", "reset"], "retry debt");
+assert.equal(retry.ref.attempt, 1);
+assert.equal(retry.ref.debt, 60);
+assert.equal(retry.ref.losses, 1);
+assert.deepEqual(retry.app.records().clues, ["B1 6", "B6 5", "D4 4", "F1 4", "G5 1"]);
+const loss = await drive(0, ["sea a5", "sea a6", "sea a7", "sea b3", "sea b7", "check", "next"], "strike loss");
+assert.equal(loss.ref.losses, 1);
+assert.equal(loss.ref.debt, 125);
+const solution = init(0).owner.flatMap((o, c) => o === SEA ? ["sea " + cellName(c)] : []);
+const bank = await drive(0, ["hint", ...solution, "next", "skip"], "debt paid before banking");
+assert.equal(bank.ref.bank, 690);
+assert.equal(bank.ref.level, 1);
+assert.equal(bank.ref.debt, 50);
+await drive(0, [click(13, 15), click(14, 15), click(9, 15), "h", "[hint]", "hint", click(9, 15),
+  click(9, 8), click(31, 15)], "active labels and gaps");
 
 // New puzzles, reset and every kind of refused input.
 await drive(3, ["new", "sea a1", "new", "b2", "reset", "dot c3", "skip", "3c", "[Undo]"], "new and reset");

@@ -70,13 +70,15 @@ hammer active (the `DANGER:` line warns when it is close).
 
 ## Manifest & Wants Contract (`app.toml`)
 
-- **App:** `id = "girder-climb"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "platformer"]`
+- **App:** `id = "girder-climb"`, `name = "Girder Climb"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "platformer"]`
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/girder-climb"`
 - **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/girder-climb-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`. While `phase == "playing"` and neither paused nor showing help, `Game.program.wants` subscribes to `time.tick:<ms>` starting at `260` ms and stepping down by `(loop - 1) * 30 + (stage - 1) * 10` to a `120` ms floor; otherwise it emits `{}`.
 
 ## Verification
+
+`game/Game.roc` carries 52 inline `expect` tests (exercised via `roc test pkgs/id/apps/girder-climb/game/main.roc`). Checked-in build scripts live at `program/build.sh`, `web/build.sh`, and `stdio/build.sh`.
 
 ```bash
 roc check pkgs/id/apps/girder-climb/game/Game.roc
@@ -85,5 +87,19 @@ roc check pkgs/id/apps/girder-climb/program/main.roc
 roc check pkgs/id/apps/girder-climb/stdio/main.roc
 roc check pkgs/id/apps/girder-climb/web/main.roc
 roc test pkgs/id/apps/girder-climb/game/main.roc
+bash pkgs/id/apps/girder-climb/program/build.sh
+bash pkgs/id/apps/girder-climb/web/build.sh
+bash pkgs/id/apps/girder-climb/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_ux_conformance.py --check
 ```
+
+## Host ABI & Platform Contracts
+
+- **Canonical ABI & capability specs**: [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) (native `roc-world` host ABI), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (`wants` capability protocol).
+- **Platform bindings**:
+  - `program/main.roc` — binds `Game.program` to [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc).
+  - `web/main.roc` — binds `Game.program` to [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/girder-climb-web.wasm"`).
+  - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` (via `id-midway-kit`) to [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc).
+- **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
+  - `purity = "impure"`, `permissions = ["time.tick"]`.
+  - `wants` (`game/Game.roc:1894-1903`) returns `{"v":1,"subscribe":["time.tick:<ms>"],"requests":[]}` (`260` ms down to `120` ms floor) while `m.phase == "playing"` and unpaused without help open, and `"{}"` otherwise — matching `app.toml` with zero runtime ABI drift.

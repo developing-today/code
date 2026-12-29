@@ -21,6 +21,37 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { getRepoRoot, runCli } from "./env.mjs";
 
+const activeTempDirs = new Set();
+let exitCleanupRegistered = false;
+
+function cleanupActiveTempDirs() {
+  for (const dir of activeTempDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup on process exit.
+    }
+    activeTempDirs.delete(dir);
+  }
+}
+
+function trackTempDir(dir) {
+  if (!exitCleanupRegistered) {
+    exitCleanupRegistered = true;
+    process.on("exit", cleanupActiveTempDirs);
+  }
+  activeTempDirs.add(dir);
+  return dir;
+}
+
+function untrackAndRemoveTempDir(dir) {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } finally {
+    if (!existsSync(dir)) activeTempDirs.delete(dir);
+  }
+}
+
 /**
  * Locate a staged `chip8-web.wasm` in `repoRoot`, or compile `repoRoot`'s
  * unmodified `pkgs/id/apps/chip8/web/main.roc` into an isolated `/tmp` directory
@@ -43,7 +74,7 @@ export function resolveOrBuildChip8WebWasm(repoRoot = getRepoRoot()) {
   }
 
   const idRoot = path.join(root, "pkgs/id");
-  const tmpBuildDir = mkdtempSync(path.join(os.tmpdir(), "e2e-t4-chip8-wasm-"));
+  const tmpBuildDir = trackTempDir(mkdtempSync(path.join(os.tmpdir(), "e2e-t4-chip8-wasm-")));
   try {
     mkdirSync(path.join(tmpBuildDir, "examples/roc-web-wasm/targets/wasm32"), { recursive: true });
     mkdirSync(path.join(tmpBuildDir, "apps/chip8/web"), { recursive: true });
@@ -103,7 +134,7 @@ export function resolveOrBuildChip8WebWasm(repoRoot = getRepoRoot()) {
     assert.equal(existsSync(outWasm), true, "roc build succeeded without emitting chip8-web.wasm");
     return readFileSync(outWasm);
   } finally {
-    rmSync(tmpBuildDir, { recursive: true, force: true });
+    untrackAndRemoveTempDir(tmpBuildDir);
   }
 }
 

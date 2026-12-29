@@ -4,12 +4,45 @@ Place 8 queens on an 8×8 board so that no queen attacks another — no two shar
 
 ## Play
 
-- Move the `[ ]` cursor (starting at square `27`) with `w`/`a`/`s`/`d` or `up`/`left`/`down`/`right`, and toggle a queen at the cursor with `x`/`space`/`enter`/`flip`. You can also send two digits `rc` (row and column, each `0`–`7`) to toggle that square directly.
-- Send `h`/`hint` to jump the cursor to the first unattacked empty square (increments the hint counter).
-- The board renders queens as `Q`, attacked empty squares as `x`, and safe empty squares as `.`, along with placed queen count, attacking pairs (conflicts), moves, and hints.
-- `undo` removes the last queen placed (and increments `moves`); `reset` clears the board (`queens`, `moves`, `hints`, cursor back to `27`) while preserving all `found` solutions.
-- Solving scores `1000 - (moves * 10 + hints * 50)` points with a floor of `100` (`0` while unsolved) and records each distinct solution across sessions (`found`/92).
+- Move the `[]` cursor with WASD or the arrow keys; `x` (or Space/Enter) places or removes a queen there. `h`/`hint` jumps the cursor to a safe square for a points cost. Sending two digits `rc` (row and column, each 0–7) still toggles that square directly.
+- Attacked squares are shaded `x`, and a DANGER line calls out attacking pairs — or warns when the cursor square itself is attacked — before you commit. The goal line tracks queens placed (`[QQQ-----] 3/8`), solutions found, and the score at stake.
+- `undo` removes the last queen placed; `restart` (or `reset`) clears the board for the current round.
+- Solving shows a win banner with a grade (S for a flawless eight-move, no-hint solve; then A/B/C) and the round score: 1000 − 10/move − 50/hint in round 1, floor 100. Send `next` to bank that score and start the next round on a fresh board — each round adds 200 to the base score but charges 5 more per move and 25 more per hint, so later rounds reward cleaner solves. `next` before a solve does nothing.
+- The save keeps every distinct solution you have found, so the counter tracks how many of the 92 you have found across sessions. The view's last line declares the button row (`[w] [a] [s] [d] [x] [h] [undo] [restart] [next]`) the host deck builds; every label is a command the game accepts verbatim.
 
 ## Portability
 
-Declared in `app.toml` (`id = "eight-queens"`, `name = "Eight Queens"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/eight-queens"`), this pure solo puzzle (`purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, 17 inline `expect` tests in `game/Game.roc`) has no timer or network seats and targets all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/eight-queens-web.wasm"`. `game/Game.roc` exports `Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and `Game.stdio_program` (`init`, `update`, `view`); `records` emits JSON with `queens`, `conflicts`, `found`, `moves`, `hints`, `score`, and `app_result` (`result_kind = "completion"`, `outcome = "solved"` or `"in_progress"`). `snapshot` encodes `Q1<placed>:<found>` (two-digit decimal square indices `00`–`63` in move order plus `.`-prefixed 8-digit found-solution keys); `restore` replays the placements (setting `moves` to the restored queen count), verifies exact round-trip equality (`snapshot(rebuilt) == text`), and falls back to `init(0)` on malformed input.
+This pure solo puzzle (`id = "eight-queens"`, `name = "Eight Queens"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"` at `game/Game.roc:68`, 27 inline `expect` tests in `game/Game.roc`) has no timer or network seats and targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at web route `/eight-queens` (`[interfaces.web] mode = "adapter"`) with `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/eight-queens-web.wasm"`. The save stores the placed queens in move order plus the found-solution keys (each key is the queen's column for rows 0–7) in the legacy `Q1<placed>:<found>` format; once `next` has banked a score, an optional `;<round>.<banked>` suffix is appended, and legacy saves without it restore as round 1 with nothing banked. Loading replays the placements and checks the exact encoding; bad data restarts with an empty board.
+
+## Build and test
+
+From the repository root inside the `pkgs/id` Nix development shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/eight-queens/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/eight-queens/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/eight-queens/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/eight-queens/stdio/build.sh
+```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`, `game/Game.roc:29-39`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`, `game/Game.roc:29-39`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)
+  (`wasm_bundle = "web/eight-queens-web.wasm"`).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`, `game/Game.roc:41-50`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:67-68` returns `wants = |_m| "{}"`
+  (zero runtime host subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `app.toml:22-23` (`purity = "pure"`, `permissions = []`; 27 inline `expect` checks in `game/Game.roc`).

@@ -23,11 +23,16 @@ A multi-writer shared calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `ro
 
 ## Build & Verification
 
-- Pure tests (`20` inline `expect` assertions in `core/App.roc`, including challenge win/lose to completion, level escalation, seed rotation, undo-no-refund, junk-input freeze, forged-snapshot rejection, hint/quit, privacy, and snapshot round-trips): `roc test core/main.roc`
-- Build targets:
-  - `bash program/build.sh` → `program/cal-shared.wasm`
-  - `bash web/build.sh` → `web/cal-shared-web.wasm`
-  - `bash stdio/build.sh` → `stdio/cal-shared-stdio`
+- Pure tests (`21` inline `expect` assertions in `core/App.roc`, including challenge win/lose to completion, level escalation, seed rotation, undo-no-refund, junk-input freeze, forged-snapshot rejection, hint/quit, privacy, and snapshot round-trips): `nix develop ./pkgs/id --command roc test pkgs/id/apps/cal-shared/core/main.roc`
+- Type-check entrypoints and verify manifest census (from the repository root):
+  - `nix develop ./pkgs/id --command roc check pkgs/id/apps/cal-shared/program/main.roc`
+  - `nix develop ./pkgs/id --command roc check pkgs/id/apps/cal-shared/web/main.roc`
+  - `nix develop ./pkgs/id --command roc check pkgs/id/apps/cal-shared/stdio/main.roc`
+  - `python3 -I pkgs/id/scripts/roc_app_census.py --check --app cal-shared`
+- Build targets (from the repository root):
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/cal-shared/program/build.sh` → `program/cal-shared.wasm`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/cal-shared/web/build.sh` → `web/cal-shared-web.wasm`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/cal-shared/stdio/build.sh` → `stdio/cal-shared-stdio`
 
 ## Limits of this slice
 
@@ -60,3 +65,22 @@ Type `play` (or `challenge`) to start six deterministic rounds. Each round asks 
 - Grades (on `score / level`): `S` ≥1400, `A` ≥1100, `B` ≥800, `C` ≥500, `D` ≥200, otherwise `F` (a perfect no-hint level-1 run scores 1500).
 - Junk input (unknown command, wrong arity, out-of-range answer, dead hint/undo/score) is a loud `ERROR:` that changes nothing but `last_msg` — not `steps`, not the free/busy flag, not the campaign, not the log.
 - The semantic view and stdio output always end with a state-aware `Buttons:` row whose labels are exactly the typed commands (e.g. `Buttons: 1 | 2 | 3 | 4 | hint | score | quit | help` mid-round, `Buttons: next | restart | score | quit | help` after a win/loss, `Buttons: play | syncall | freebusy | conflicts | help | quit` while inactive; dead buttons are omitted), mirrored as view actions for default controls / text box / terminal. During/after a campaign they also show the HUD (goal/level/score/round/lives/tries/streak) and the question and options or win/lose banner; `records` gains a `challenge` object (plus an always-present `buttons` field) and snapshots gain a `challenge` key that round-trips the full campaign including undo state and level, validated against the reachable envelope on restore.
+
+## Host ABI & Platform Contracts
+
+This app implements the canonical host ABI and capability contracts documented in
+[`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+[`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol),
+[`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and
+[`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
+
+- **Entrypoint bindings:** `program/main.roc` wires `App.program` (`core/App.roc:144-154`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc), `web/main.roc` wires `App.program` (`core/App.roc:144-154`) against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`web/cal-shared-web.wasm`), and `stdio/main.roc` wires `App.stdio_program` (`core/App.roc:156-165`) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
+- **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`app.toml:22-23`).
+- **Capability subscription (`wants`):** `core/App.roc:196-197` defines `wants = |_model| "{}"`, requesting no host capabilities under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and matching the pure manifest declaration in `app.toml:22-23`.
+
+## Scheduled CI & Fleet Registry
+
+Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`60` min).

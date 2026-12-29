@@ -1,6 +1,7 @@
 # E2E Test Suite — Epics #32234 & #32235
 
 Requirement-driven, opaque-box Tiers 1–4 end-to-end test suite covering:
+
 - **Epic #32234**: Cloudflare git and PR replication (`github-ci`, `rehost_publish.py`, `hosted_seed_fleet.py`, `verify_rehost_clones.py`, `fleet-git-rehost`)
 - **Epic #32235**: Fleet MCP OAuth enrollment (`mcpx` OAuth 2.1 + RFC 8707/7009 + bootstrap, `fleet-hosted` typed `fleet.*` MCP tools, rehost freshness fallback)
 

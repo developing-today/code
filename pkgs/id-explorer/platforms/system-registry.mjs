@@ -58,17 +58,20 @@ const ALLOWED_RUNTIME_KIND_SET = new Set(ALLOWED_RUNTIME_KINDS);
 const ALLOWED_COMPATIBILITY_TIER_SET = new Set(ALLOWED_COMPATIBILITY_TIERS);
 const CONFORMANCE_GATE_NAME = "id-platform-conformance";
 const CONFORMANCE_GATE_ISSUE = 21467;
+const CONTROL_OR_FORMAT_CHAR_RE = /[\p{Cc}\p{Cf}]/u;
 const PLACEHOLDER_EVIDENCE_TOKEN_RE =
-  /(?:^|[^a-z0-9])(?:none|todo|tbd|n\/a|pending|unknown|placeholder)(?:$|[^a-z0-9])/i;
+  /(?:^|[^a-z])(?:none|todo|tbd|n\/a|pending|unknown|placeholder)(?:$|[^a-z])/i;
 const CONFORMANCE_EVIDENCE_REF_RE =
   /(?:^|[^0-9])21467(?:$|[^0-9])|id-platform-conformance|platform_conformance/i;
 
 function isValidConformanceEvidenceRef(value) {
   if (typeof value !== "string") return false;
+  if (CONTROL_OR_FORMAT_CHAR_RE.test(value)) return false;
   const trimmed = value.trim();
   if (!trimmed || value.length > 256) return false;
-  if (PLACEHOLDER_EVIDENCE_TOKEN_RE.test(trimmed)) return false;
-  return CONFORMANCE_EVIDENCE_REF_RE.test(trimmed);
+  const lowered = trimmed.toLowerCase();
+  if (PLACEHOLDER_EVIDENCE_TOKEN_RE.test(lowered)) return false;
+  return CONFORMANCE_EVIDENCE_REF_RE.test(lowered);
 }
 
 export const ALLOWED_SPDX_TOKENS = Object.freeze([
@@ -477,7 +480,7 @@ export function validateSystemDescriptor(descriptor) {
       const expectsRoc = d.runtimeKind === "id-roc-platform";
       if (d.rocAppPlatform !== expectsRoc) {
         errors.push(
-          `runtimeKind '${d.runtimeKind}' requires rocAppPlatform === ${expectsRoc} (#32083)`
+          `runtimeKind '${formatSafeSystemIdLabel(d.runtimeKind)}' requires rocAppPlatform === ${expectsRoc} (#32083)`
         );
       }
     }
@@ -565,7 +568,7 @@ export function validateSystemDescriptor(descriptor) {
     }
   } else if (d.rocPlatformConformance !== undefined) {
     errors.push(
-      `runtimeKind '${d.runtimeKind}' must not include rocPlatformConformance (#32083)`
+      `runtimeKind '${formatSafeSystemIdLabel(d.runtimeKind)}' must not include rocPlatformConformance (#32083)`
     );
   }
 
@@ -583,7 +586,7 @@ export function validateSystemDescriptor(descriptor) {
         );
       } else if (!claimsRocPlatform && compat.tier === "id-roc-catalog") {
         errors.push(
-          `runtimeKind '${d.runtimeKind}' must not use compatibility.tier 'id-roc-catalog' (#32083)`
+          `runtimeKind '${formatSafeSystemIdLabel(d.runtimeKind)}' must not use compatibility.tier 'id-roc-catalog' (#32083)`
         );
       } else if (claimsRocPlatform && compat.tier !== "id-roc-catalog") {
         errors.push(
@@ -597,6 +600,10 @@ export function validateSystemDescriptor(descriptor) {
         errors.push("compatibility.scope must be a non-empty string (<= 512 chars)");
       }
     }
+  } else if (claimsRocPlatform) {
+    errors.push(
+      "runtimeKind 'id-roc-platform' requires compatibility metadata with tier 'id-roc-catalog' (#32083)"
+    );
   }
 
   if (errors.length > 0) {
@@ -697,12 +704,30 @@ export function resolveSingleSystemAdapterDescriptor(
  * @param {object[]} descriptors
  */
 export function createSystemRegistry(descriptors = []) {
-  if (!Array.isArray(descriptors)) {
+  let len;
+  try {
+    if (!Array.isArray(descriptors)) {
+      throw new TypeError("createSystemRegistry expects an array of descriptors");
+    }
+    len = descriptors.length;
+    if (!Number.isSafeInteger(len) || len < 0) {
+      throw new TypeError("createSystemRegistry expects an array of descriptors");
+    }
+  } catch (err) {
+    if (err instanceof TypeError) throw err;
     throw new TypeError("createSystemRegistry expects an array of descriptors");
   }
   const byId = new Map();
   const list = [];
-  for (const raw of descriptors) {
+  for (let i = 0; i < len; i += 1) {
+    let raw;
+    try {
+      raw = descriptors[i];
+    } catch {
+      throw new Error(
+        `Invalid system descriptor: failed reading descriptor entry at index ${i}`
+      );
+    }
     const res = validateSystemDescriptor(raw);
     if (!res.ok) {
       throw new Error(`Invalid system descriptor: ${res.errors.join("; ")}`);
@@ -737,6 +762,11 @@ const CHIP8_ARCHIVE_LICENSE = deepFreeze({
 
 // Index 0 MUST remain wasm4 (pinned by adapters/wasm4.mjs and system-registry.test.mjs).
 export const BUILTIN_SYSTEMS = Object.freeze([
+  // Native guest-WASM execution (browser-wasm-sync): WASM-4 cartridges are already
+  // WebAssembly modules executed directly by the host WASM engine with allowlisted
+  // env imports and bounded 64 KiB linear memory. Wrapping guest WASM inside a Zig
+  // WASM interpreter would cause a 10-50x performance regression with zero
+  // architectural or security benefit.
   deepFreeze({
     systemId: "wasm4",
     profileId: "wasm4-v1",
@@ -955,7 +985,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Uxn bytecode ROM (.rom)",
       scope:
-        "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
+        "Clean-room Uxn CPU (all 32 opcodes + short/return/keep modes) compiled to import-free wasm32-freestanding with default-deny Varvara device subset (System without expansion, Screen, Controller, Mouse, muted Audio0..3 metadata; Console, File0/1, Datetime, Expansion, and Net denied). Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/uxn.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/uxn.mjs",
@@ -1115,6 +1145,11 @@ export const BUILTIN_SYSTEMS = Object.freeze([
     },
     cabinetRoute: "/try/system/pico8/",
   }),
+  // Native guest-WASM execution (browser-wasm-sync): MicroW8 cartridges (.wasm / .uw8)
+  // are already WebAssembly modules executed directly by the host WASM engine with
+  // allowlisted env imports and bounded 256 KiB linear memory. Wrapping guest WASM
+  // inside a Zig WASM interpreter would cause a 10-50x performance regression with
+  // zero architectural or security benefit.
   deepFreeze({
     systemId: "microw8",
     profileId: "microw8-v1",
@@ -1213,7 +1248,7 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       tier: "clean-room-subset",
       guestFormat: "Clean-room V32-CART subset binary (.v32)",
       scope:
-        "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, muted SPU metadata). Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID/Roc app platform.",
+        "Clean-room 32-bit word-addressed CPU/GPU subset (640x360 RGBA, muted SPU metadata) compiled to import-free wasm32-freestanding. Explicitly NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets. Not an ID/Roc app platform.",
     },
     declarationPath: "pkgs/id/platforms/fantasy-console/vircon32.toml",
     adapterModule: "pkgs/id-explorer/platforms/adapters/vircon32.mjs",
@@ -1587,6 +1622,221 @@ export const BUILTIN_SYSTEMS = Object.freeze([
       noticesPath: "pkgs/id-explorer/platforms/notices/gba.json",
     },
     cabinetRoute: "/try/system/gba/",
+  }),
+  deepFreeze({
+    systemId: "dos",
+    profileId: "dos-homebrew",
+    displayName: "DOS 8086 (Homebrew .COM)",
+    runtimeId: "dos-8086-wasm",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "DOS (8086 Real-Mode)",
+      tier: "homebrew-subset",
+      guestFormat: "DOS 8086 flat .COM executable (.com)",
+      scope:
+        "Clean-room Zig WASM Intel 8086 Real-Mode .COM homebrew subset (320x200 VGA Mode 13h 256-color DAC, INT 10h/16h/21h HLE, zero SeaBIOS/FreeDOS, audio omitted). Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/dos.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/dos.mjs",
+    status: "experimental",
+    extensions: [".com"],
+    limits: {
+      maxRomBytes: 65280,
+      maxMemoryBytes: 16777216,
+      maxFuelPerFrame: 200000,
+      targetHz: 60,
+      width: 320,
+      height: 200,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "rgba8888",
+      input: ["gamepad-8", "keyboard"],
+      stepMode: "instruction",
+      audio: "none",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/copy/v86",
+      revision: "02983caf881d0f6b45552d112bf71487185ec33f",
+      noticesPath: "pkgs/id-explorer/platforms/notices/dos.json",
+    },
+    cabinetRoute: "/try/system/dos/",
+  }),
+  deepFreeze({
+    systemId: "snes",
+    profileId: "snes-homebrew",
+    displayName: "Super Nintendo / SNES (Homebrew)",
+    runtimeId: "snes-65816-wasm",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Super Nintendo Entertainment System (SNES)",
+      tier: "homebrew-subset",
+      guestFormat: "SNES LoROM homebrew cartridge (.sfc, .smc)",
+      scope:
+        "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1 PPU + Joypad1 homebrew subset (128 KiB WRAM, 64 KiB VRAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping, audio omitted). Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/snes.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/snes.mjs",
+    status: "experimental",
+    extensions: [".sfc", ".smc"],
+    limits: {
+      maxRomBytes: 1048576,
+      maxMemoryBytes: 16777216,
+      maxFuelPerFrame: 200000,
+      targetHz: 60,
+      width: 256,
+      height: 224,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "rgba8888",
+      input: ["gamepad-12"],
+      stepMode: "instruction",
+      audio: "none",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/angelo-wf/LakeSnes",
+      revision: "9db90b86e46a377609305e298dd92d71cd1d4c8a",
+      noticesPath: "pkgs/id-explorer/platforms/notices/snes.json",
+    },
+    cabinetRoute: "/try/system/snes/",
+  }),
+  deepFreeze({
+    systemId: "genesis",
+    profileId: "genesis-homebrew",
+    displayName: "Sega Genesis / Mega Drive (Homebrew)",
+    runtimeId: "genesis-m68k-wasm",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Sega Genesis / Mega Drive",
+      tier: "homebrew-subset",
+      guestFormat: "Sega Genesis / Mega Drive homebrew ROM (.md, .bin, .gen)",
+      scope:
+        "Clean-room Zig WASM Motorola 68000 + VDP homebrew subset (320x224 9-bit CRAM, 64 KiB 68K RAM, 64 KiB VRAM, Plane A/B 4bpp tiles, Level 6 VBlank IRQ, Joypad 1 TH-muxed input, zero proprietary Sega TMSS/BIOS bytes, audio omitted). Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/genesis.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/genesis.mjs",
+    status: "experimental",
+    extensions: [".md", ".bin", ".gen"],
+    limits: {
+      maxRomBytes: 1048576,
+      maxMemoryBytes: 16777216,
+      maxFuelPerFrame: 200000,
+      targetHz: 60,
+      width: 320,
+      height: 224,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "rgba8888",
+      input: ["gamepad-8"],
+      stepMode: "instruction",
+      audio: "none",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/pixel-clover/sandopolis",
+      revision: "79fc2da2a1f4f149c39d8a23c5f0ae5a1e58d8cf",
+      noticesPath: "pkgs/id-explorer/platforms/notices/genesis.json",
+    },
+    cabinetRoute: "/try/system/genesis/",
+  }),
+  deepFreeze({
+    systemId: "psx",
+    profileId: "psx-homebrew",
+    displayName: "PlayStation (PS-X EXE Homebrew)",
+    runtimeId: "psx-r3000a-wasm",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Sony PlayStation (PSX)",
+      tier: "homebrew-subset",
+      guestFormat: "PlayStation PS-X EXE homebrew executable (.exe, .psx)",
+      scope:
+        "Clean-room Zig WASM MIPS R3000A + GPU GP0/GP1 + OpenBIOS HLE homebrew subset (320x240 BGR555 VRAM, 2 MiB main RAM, Joypad MMIO, zero Sony BIOS bytes, audio omitted). Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/psx.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/psx.mjs",
+    status: "experimental",
+    extensions: [".exe", ".psx"],
+    limits: {
+      maxRomBytes: 1048576,
+      maxMemoryBytes: 16777216,
+      maxFuelPerFrame: 250000,
+      targetHz: 60,
+      width: 320,
+      height: 240,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "rgba8888",
+      input: ["gamepad-14"],
+      stepMode: "instruction",
+      audio: "none",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/allkern/psxe",
+      revision: "8459c63ed78c703f46e3c51daa65a2fdf96d02e6",
+      noticesPath: "pkgs/id-explorer/platforms/notices/psx.json",
+    },
+    cabinetRoute: "/try/system/psx/",
+  }),
+  deepFreeze({
+    systemId: "n64",
+    profileId: "n64-homebrew",
+    displayName: "Nintendo 64 (Homebrew)",
+    runtimeId: "n64-r4300i-wasm",
+    runtimeKind: "cartridge-machine",
+    rocAppPlatform: false,
+    compatibility: {
+      upstreamName: "Nintendo 64",
+      tier: "homebrew-subset",
+      guestFormat: "Nintendo 64 big-endian homebrew ROM (.z64)",
+      scope:
+        "Clean-room Zig WASM MIPS R4300i big-endian firmware-free HLE homebrew subset (4 MiB RDRAM, 320x240 VI RGBA5551/RGBA8888 framebuffer, SI/PIF Controller 1 MMIO, zero Nintendo IPL3/CIC bytes, RSP/RDP/audio omitted). Not an ID/Roc app platform.",
+    },
+    declarationPath: "pkgs/id/platforms/fantasy-console/n64.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/n64.mjs",
+    status: "experimental",
+    extensions: [".z64"],
+    limits: {
+      maxRomBytes: 1048576,
+      maxMemoryBytes: 16777216,
+      maxFuelPerFrame: 300000,
+      targetHz: 60,
+      width: 320,
+      height: 240,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: "rgba8888",
+      input: ["gamepad-14"],
+      stepMode: "instruction",
+      audio: "none",
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "MIT",
+      upstreamUrl: "https://github.com/ares-emulator/ares",
+      revision: "620acad1fa87ad7e04abc1994621e21932693064",
+      noticesPath: "pkgs/id-explorer/platforms/notices/n64.json",
+    },
+    cabinetRoute: "/try/system/n64/",
   }),
 ]);
 

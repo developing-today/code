@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b704` (`offset-producer-seat`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: [RFC 9829](https://www.rfc-editor.org/info/rfc9829/) -- *Handling of Resource Public Key Infrastructure (RPKI) Certificate Revocation List (CRL) Number Extensions* (Proposed Standard, July 2025, IETF SIDROPS WG; J. Snijders, B. Maddison, T. Buehler; DOI `10.17487/RFC9829`; updates RFC 6487 and integrates Errata 3205)
+- **Primary Source**: [RFC 9829](https://www.rfc-editor.org/info/rfc9829/) -- _Handling of Resource Public Key Infrastructure (RPKI) Certificate Revocation List (CRL) Number Extensions_ (Proposed Standard, July 2025, IETF SIDROPS WG; J. Snijders, B. Maddison, T. Buehler; DOI `10.17487/RFC9829`; updates RFC 6487 and integrates Errata 3205)
 
 ## 1. Core Architectural Clarification (F931)
 
@@ -17,11 +17,11 @@ A resource certificate **cannot** be validated without consulting the current ma
 
 ## 2. Normative Updates to RFC 6487 (F932)
 
-| RFC 6487 Section | Legacy Rule (Superseded) | Updated Rule (RFC 9829) |
-| --- | --- | --- |
-| Section 5 (CA issuance) | Highest `CRL Number` supersedes all other CRLs from the same CA | CAs issue monotonically increasing `CRL Number` per RFC 5280; **RECOMMENDED** to match the `manifestNumber` of the enclosing manifest |
-| Section 5 (CRL extensions) | CA MUST include AKI and CRL Number; RPs MUST process both | CA **MUST** include **exactly two** extensions (AKI and CRL Number; no others allowed). RPs **MUST** process AKI and **MUST ignore** CRL Number except checking it is non-critical and holds a non-negative integer `<= 2^159 - 1` |
-| Section 7.2 (Step 5 validation) | Revocation checked against current CRL identified by CRLDP alone | Revocation checked against current CRL identified by **both** the issuer's current manifest and the certificate's CRLDP; CRL must be valid and verifiable with the same public key that verifies the certificate |
+| RFC 6487 Section                | Legacy Rule (Superseded)                                         | Updated Rule (RFC 9829)                                                                                                                                                                                                            |
+| ------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Section 5 (CA issuance)         | Highest `CRL Number` supersedes all other CRLs from the same CA  | CAs issue monotonically increasing `CRL Number` per RFC 5280; **RECOMMENDED** to match the `manifestNumber` of the enclosing manifest                                                                                              |
+| Section 5 (CRL extensions)      | CA MUST include AKI and CRL Number; RPs MUST process both        | CA **MUST** include **exactly two** extensions (AKI and CRL Number; no others allowed). RPs **MUST** process AKI and **MUST ignore** CRL Number except checking it is non-critical and holds a non-negative integer `<= 2^159 - 1` |
+| Section 7.2 (Step 5 validation) | Revocation checked against current CRL identified by CRLDP alone | Revocation checked against current CRL identified by **both** the issuer's current manifest and the certificate's CRLDP; CRL must be valid and verifiable with the same public key that verifies the certificate                   |
 
 ## 3. Security and Operational Implications (F933)
 

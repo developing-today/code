@@ -990,7 +990,10 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<RegistryEntry>(entry_val)
             .expect_err("RegistryEntry must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
 
         let tomb = &published.list.tombstones[0];
         let mut tomb_val = serde_json::to_value(tomb).expect("serialize Tombstone");
@@ -1004,7 +1007,10 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<Tombstone>(tomb_val)
             .expect_err("Tombstone must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
 
         let mut list_val = serde_json::to_value(&published.list).expect("serialize RegistryList");
         assert_eq!(
@@ -1018,9 +1024,13 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<RegistryList>(list_val)
             .expect_err("RegistryList must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
 
-        let mut signed_val = serde_json::to_value(&published).expect("serialize SignedRegistryList");
+        let mut signed_val =
+            serde_json::to_value(&published).expect("serialize SignedRegistryList");
         assert_eq!(
             serde_json::from_value::<SignedRegistryList>(signed_val.clone())
                 .expect("roundtrip SignedRegistryList"),
@@ -1032,6 +1042,9 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<SignedRegistryList>(signed_val)
             .expect_err("SignedRegistryList must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 }

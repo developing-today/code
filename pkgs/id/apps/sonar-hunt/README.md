@@ -28,20 +28,26 @@ Commands are case-insensitive, surrounding/inner whitespace is collapsed, and ev
 - `next` / `[next]` / `continue`: After game over, start the next seed — harder after a win, easier after a loss — preserving mode/seats/viewer (explains itself mid-game).
 - `reset` / `restart` / `[reset]`: Restart preserving mode/difficulty/seats/viewer; fresh seed once play has happened.
 
-## Platforms and build
+## Local replay
 
-Declared in `app.toml` (`id = "sonar-hunt"`, `name = "Sonar Hunt"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "strategy"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/sonar-hunt`):
+Start the game with the unsigned seed `18446744073709551615` (`18446744073709551615n` in JavaScript) for the seed-zero opening driven by participant commands. This preset requests no subscriptions and ignores host events. The game keeps this preset across resets, rematches and save restores. Seed zero itself retains the ordinary subscriptions.
 
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
-- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sonar-hunt-web.wasm"`
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["players"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` returns `{"v":1,"subscribe":["players"],"requests":[]}` unconditionally, matching the `players` permission.
+Try `x` then `d` to ping and move. Changing difficulty, choosing duel mode and undoing a command keep the preset. Local saves use `SHL|` and include the preset in the checksum. Ordinary saves keep `SH2|`.
 
-`game/Game.roc` includes 49 inline `expect` tests, and `test-web.mjs` provides the browser adapter smoke test. Note: if `test-web.mjs` contains a JS port of game logic (rather than only driving the wasm adapter), it will diverge from the behavior above and needs a follow-up sync — it was not edited in this pass. From this app's directory inside the `pkgs/id` Nix development shell:
+## Host ABI & Platform Contracts
+
+Declared in `pkgs/id/apps/sonar-hunt/app.toml` and verified against `game/Game.roc` and the host adapters (conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md)):
+
+- **Manifest & Routing:** `id = "sonar-hunt"`, `name = "Sonar Hunt"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/sonar-hunt"`), `wasm_bundle = "web/sonar-hunt-web.wasm"`.
+- **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
+- **Purity and permissions** — `purity = "impure"` and `permissions = ["players"]` match the default subscription in `game/Game.roc`.
+- **Adapter Bindings & Build Scripts:** `program/main.roc` and `web/main.roc` export `program = Game.program`; `stdio/main.roc` wraps `Game.program` with `Inspect.stdio_full(Game.program, "sonar-hunt")`, and `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh`.
+
+`game/Game.roc` includes inline `expect` tests, and `test-web.mjs` provides the browser adapter smoke test. Note: if `test-web.mjs` contains a JS port of game logic (rather than only driving the wasm adapter), it will diverge from the behavior above and needs a follow-up sync — it was not edited in this pass. Build and test commands (from repository root):
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/sonar-hunt/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/sonar-hunt/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/sonar-hunt/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/sonar-hunt/stdio/build.sh
 ```

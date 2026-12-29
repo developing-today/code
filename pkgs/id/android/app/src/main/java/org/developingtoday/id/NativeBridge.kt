@@ -73,10 +73,10 @@ class NativeBridge {
         const val SHARE_PLAY_AND_CHAT = 2
 
         /** [nativeTouch] action codes, mirrored in android_jni.rs. */
-        const val TOUCH_DOWN = 0
-        const val TOUCH_MOVE = 1
-        const val TOUCH_UP = 2
-        const val TOUCH_CANCEL = 3
+        const val TOUCH_DOWN = NativeBridgeInput.TOUCH_DOWN
+        const val TOUCH_MOVE = NativeBridgeInput.TOUCH_MOVE
+        const val TOUCH_UP = NativeBridgeInput.TOUCH_UP
+        const val TOUCH_CANCEL = NativeBridgeInput.TOUCH_CANCEL
 
         /** Returns true when [action] is one of the defined `TOUCH_*` action codes. */
         fun isValidTouchAction(action: Int): Boolean =

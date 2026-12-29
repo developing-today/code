@@ -1,3 +1,11 @@
+//! Admission pipeline replay-after-outbox-retry integration tests.
+//!
+//! ABI drift audit boundary (Refs #20792, Refs #20785): pure-Rust integration
+//! test suite with zero FFI exports, host shims, or Roc platform bindings;
+//! audited against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc` with no ABI drift.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::sync::Arc;

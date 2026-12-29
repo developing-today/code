@@ -448,8 +448,8 @@ export function createSaveEnvelope({
   if (typeof cartId !== "string" || !cartId.trim()) {
     throw new Error("cartId must be a non-empty string");
   }
-  if (!Number.isInteger(stateVersion) || stateVersion < 0) {
-    throw new Error("stateVersion must be a non-negative integer");
+  if (!Number.isSafeInteger(stateVersion) || stateVersion < 0) {
+    throw new Error("stateVersion must be a non-negative safe integer");
   }
   const snap = snapshotSaveValue(payload);
   if (!snap.ok) {
@@ -525,11 +525,11 @@ export function validateSaveEnvelope(blob, expected = {}) {
   if (typeof snap.cartId !== "string" || !snap.cartId.trim()) {
     return { ok: false, code: "invalid_cart_id", reason: "envelope cartId must be a non-empty string" };
   }
-  if (!Number.isInteger(snap.stateVersion) || snap.stateVersion < 0) {
+  if (!Number.isSafeInteger(snap.stateVersion) || snap.stateVersion < 0) {
     return {
       ok: false,
       code: "invalid_state_version",
-      reason: "stateVersion must be a non-negative integer",
+      reason: "stateVersion must be a non-negative safe integer",
     };
   }
   if (!Object.hasOwn(snap, "payload")) {
@@ -608,8 +608,12 @@ export function migrateSaveEnvelope(blob, opts = {}) {
     };
   }
 
-  if (!Number.isInteger(currentVersion) || currentVersion < 0) {
-    return { ok: false, code: "invalid_target_version", reason: "currentVersion must be a non-negative integer" };
+  if (!Number.isSafeInteger(currentVersion) || currentVersion < 0) {
+    return {
+      ok: false,
+      code: "invalid_target_version",
+      reason: "currentVersion must be a non-negative safe integer",
+    };
   }
 
   if (snap.stateVersion > currentVersion) {
@@ -700,8 +704,8 @@ export function migrateSaveEnvelope(blob, opts = {}) {
  * Refuses mismatched/invalid envelopes without overwriting prior valid saves.
  */
 export function createMemorySaveStore({ maxEntries = 128 } = {}) {
-  if (!Number.isInteger(maxEntries) || maxEntries < 1) {
-    throw new RangeError("maxEntries must be a positive integer");
+  if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
+    throw new RangeError("maxEntries must be a positive safe integer");
   }
   const map = new Map();
   return Object.freeze({

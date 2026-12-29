@@ -25,11 +25,22 @@ Debt is subtracted from the score (never below zero), caps the grade, and surviv
 
 `app.toml` registers `id = "particle-playground"` (`version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`) and declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/particle-playground` (`mode = "adapter"`) with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/particle-playground-web.wasm"`. `game/Game.roc` delegates `wants` to `RocCap.beat_subscription(m.running and m.phase == "in_progress", 150)` (subscribing to `time.tick:150` while active and empty otherwise) and carries 42 inline `expect` checks.
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc        # 42 expect checks in game/Game.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/particle-playground/game/main.roc  # 42 expect checks in game/Game.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/particle-playground && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/particle-playground && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/particle-playground && bash stdio/build.sh'
 ```
+
+## Host ABI & Platform Contracts
+
+- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza guest ABI v1: `plaza_*`, `plaza_abi_version() -> 1`, compiled to `program/particle-playground.wasm`), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser Web Wasm ABI v1: `web_*`), and [roc-stdio/README.md](../../examples/roc-stdio/README.md) (stdio host adapter).
+- **Capabilities (`wants`) protocol**: [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) — `wants` in [game/Game.roc](game/Game.roc) (`game/Game.roc:509-510`) calls `RocCap.beat_subscription(m.running and m.phase == "in_progress", 150)`, emitting `time.tick:150` when active and `"{}"` otherwise, matching `purity = "impure"` and `permissions = ["time.tick"]` in [app.toml](app.toml).
+- **Platform bindings**:
+  - [program/main.roc](program/main.roc) — binds `Game.program` to [roc-world/platform.roc](../../examples/roc-world/platform.roc).
+  - [web/main.roc](web/main.roc) — binds `Game.program` to [roc-web-wasm/platform.roc](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/particle-playground-web.wasm"`).
+  - [stdio/main.roc](stdio/main.roc) — binds `Inspect.stdio(Game.program)` to [roc-stdio/platform.roc](../../examples/roc-stdio/platform.roc).
+- **Manifest parity ([app.toml](app.toml))**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`.

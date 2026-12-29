@@ -2,7 +2,7 @@
 
 - Batch: `21513-b705`
 - Cells: `B934`, `B935`, `B936`
-- Primary Source: RFC 9835, *A Network YANG Data Model for Attachment Circuits* (Proposed Standard, September 2025, IETF OPSAWG; M. Boucadair, Ed., R. Roberts, O. Gonzalez de Dios, S. Barguil, B. Wu; https://www.rfc-editor.org/info/rfc9835/)
+- Primary Source: RFC 9835, _A Network YANG Data Model for Attachment Circuits_ (Proposed Standard, September 2025, IETF OPSAWG; M. Boucadair, Ed., R. Roberts, O. Gonzalez de Dios, S. Barguil, B. Wu; https://www.rfc-editor.org/info/rfc9835/)
 - Related Standards: RFC 7950 (YANG 1.1), RFC 8341 (NACM), RFC 8342 (NMDA), RFC 8345 (`ietf-network`), RFC 9067 (`ietf-routing-policy`), RFC 9181, RFC 9182 (L3NM), RFC 9291 (L2NM), RFC 9408 (`ietf-sap-ntw`), RFC 9568 (VRRPv3), RFC 9833 (`ietf-ac-common`), RFC 9834 (`ietf-ac-svc`), RFC 9836 (`ietf-ac-glue`)
 
 ## Module Registration & Augmentations

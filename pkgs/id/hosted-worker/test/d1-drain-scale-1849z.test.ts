@@ -96,13 +96,7 @@ test("verifyDrainTargetCoverage scales across 10,000 events and caps sampleMissi
   assert.equal(partial.sourceCount, count);
   assert.equal(partial.targetCount, count - 25);
   assert.equal(partial.missingCount, 25);
-  assert.deepEqual(partial.sampleMissingIds, [
-    "evt-9975",
-    "evt-9976",
-    "evt-9977",
-    "evt-9978",
-    "evt-9979",
-  ]);
+  assert.deepEqual(partial.sampleMissingIds, ["evt-9975", "evt-9976", "evt-9977", "evt-9978", "evt-9979"]);
 
   const zeroSamples = verifyDrainTargetCoverage(source, target, 0);
   assert.equal(zeroSamples.missingCount, 25);

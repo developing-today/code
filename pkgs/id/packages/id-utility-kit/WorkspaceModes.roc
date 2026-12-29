@@ -119,6 +119,28 @@ WorkspaceModes := {}.{
         }
     }
 
+    ## `pin a [seq]` or `pin b [seq]`, preserving the tool's sequence parser.
+    pin_sequenced = |model, words, first, parse_seq, invalid| {
+        slot = word(words, 1)
+        count = List.len(words)
+        if (count != 2 and count != 3) or (slot != "a" and slot != "b") {
+            { ..model, ok: Bool.False, message: "Usage: pin a [seq] | pin b [seq]" }
+        } else if count == 3 {
+            seq = parse_seq(word(words, 2))
+            if seq == invalid or seq == 0 {
+                { ..model, ok: Bool.False, message: "Enter a positive history sequence number." }
+            } else {
+                side = if slot == "a" { SlotA } else { SlotB }
+                match Workspace.pin_recent(model.workspace, side, seq) {
+                    Err(_) => { ..model, ok: Bool.False, message: "History entry #${seq.to_str()} not found." }
+                    Ok(ws) => { ..model, workspace: ws, ok: Bool.True, message: "Pinned #${seq.to_str()} to slot ${if slot == "a" { "A" } else { "B" }}." }
+                }
+            }
+        } else {
+            pin(model, words, first)
+        }
+    }
+
     ## `history` and `history clear`.
     history = |model, words| {
         if List.len(words) == 1 {

@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b702`
 - **Track / Cells**: Track F (`F928-F930`)
-- **Primary Source**: [RFC 9817](https://www.rfc-editor.org/info/rfc9817/) -- *Use Cases for In-Network Computing* (Informational, August 2025, IRTF Computing in the Network Research Group (COINRG); I. Kunze, K. Wehrle, D. Trossen, M-J. Montpetit, X. de Foy, D. Griffin, M. Rio; DOI `10.17487/RFC9817`)
+- **Primary Source**: [RFC 9817](https://www.rfc-editor.org/info/rfc9817/) -- _Use Cases for In-Network Computing_ (Informational, August 2025, IRTF Computing in the Network Research Group (COINRG); I. Kunze, K. Wehrle, D. Trossen, M-J. Montpetit, X. de Foy, D. Griffin, M. Rio; DOI `10.17487/RFC9817`)
 - **Status Note**: IRTF Research Group consensus document; not an IETF Internet Standard.
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -19,12 +19,12 @@ Core terms defined in RFC 9817 Section 2:
 
 ## 2. Four-Dimension Use-Case Taxonomy
 
-| Dimension | RFC 9817 Section | Representative Use Cases | Core Latency / Throughput Driver |
-| --- | --- | --- | --- |
-| New COIN Experiences | Section 3 | Mobile app offloading (DPR), XR/immersive media, interactive performing arts | Sub-frame redirection (ms), <= 20 ms XR RTT, ~100s ms live audience feedback |
-| New COIN Systems | Section 4 | Industrial feedback control, multi-Gbit/s sensor filtering, human-robot safety | Single-digit ms deterministic jitter; on-path bandwidth reduction and safety interlocks |
-| Improving Existing Capabilities | Section 5 | CDNs (L2 multicast/ASIC LB), Compute-Fabric-as-a-Service (CFaaS), virtual network programming (P4 over 5GLAN) | Dynamic constraint-based service routing, tenant isolation, unified P4 control |
-| Enabling New Capabilities | Section 6 | Distributed and federated AI training | Network-assisted collective primitives (all-to-all, scatter-gather, Reduce) |
+| Dimension                       | RFC 9817 Section | Representative Use Cases                                                                                      | Core Latency / Throughput Driver                                                        |
+| ------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| New COIN Experiences            | Section 3        | Mobile app offloading (DPR), XR/immersive media, interactive performing arts                                  | Sub-frame redirection (ms), <= 20 ms XR RTT, ~100s ms live audience feedback            |
+| New COIN Systems                | Section 4        | Industrial feedback control, multi-Gbit/s sensor filtering, human-robot safety                                | Single-digit ms deterministic jitter; on-path bandwidth reduction and safety interlocks |
+| Improving Existing Capabilities | Section 5        | CDNs (L2 multicast/ASIC LB), Compute-Fabric-as-a-Service (CFaaS), virtual network programming (P4 over 5GLAN) | Dynamic constraint-based service routing, tenant isolation, unified P4 control          |
+| Enabling New Capabilities       | Section 6        | Distributed and federated AI training                                                                         | Network-assisted collective primitives (all-to-all, scatter-gather, Reduce)             |
 
 ### 2.1 Experience and Media Workloads (Section 3)
 

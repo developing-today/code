@@ -11,9 +11,17 @@ app="$root/apps/sample/web"
 mkdir -p "$web/targets/wasm32" "$app"
 touch "$web/targets/wasm32/host.wasm"
 cp "$(dirname "$0")/build-apps.sh" "$web/"
+# The caller's cache is populated. Each child, including a retry, must
+# start with a different empty directory and leave the caller untouched.
+export ROC_CACHE_DIR="$root/parent-cache"
+mkdir "$ROC_CACHE_DIR"
+echo parent >"$ROC_CACHE_DIR/marker"
 export ID_WEB_BUILD_SECONDS=1
 run() { bash "$web/build-apps.sh" sample; }
 cat >"$app/build.sh" <<'EOF'
+[[ -d $ROC_CACHE_DIR && ! -e $ROC_CACHE_DIR/marker ]] || exit 7
+echo "$ROC_CACHE_DIR" >> cache-paths
+touch "$ROC_CACHE_DIR/marker"
 if [[ ! -f tried ]]; then
   touch tried
   echo partial > sample-web.wasm
@@ -24,6 +32,9 @@ echo clean > sample-web.wasm
 EOF
 run
 grep -qx clean "$web/web/apps/sample-web.wasm"
+[[ $(sort -u "$app/cache-paths" | wc -l) -eq 2 ]]
+while IFS= read -r cache; do [[ ! -e $cache ]]; done <"$app/cache-paths"
+grep -qx parent "$ROC_CACHE_DIR/marker"
 rm "$web/web/apps/sample-web.wasm"
 echo 'echo attempt >> attempts; exit 3' >"$app/build.sh"
 if run; then exit 1; fi
@@ -51,6 +62,8 @@ grep -qx ok "$web/web/apps/sample-web.wasm"
 if bash "$web/build-apps.sh" --shard 2/2 2>/dev/null; then exit 1; fi
 # An unexplained compiler FileNotFound is retried once; other failures are not.
 cat >"$app/build.sh" <<'EOS'
+[[ -d $ROC_CACHE_DIR && ! -e $ROC_CACHE_DIR/marker ]] || exit 7
+touch "$ROC_CACHE_DIR/marker"
 if [[ ! -f flaked ]]; then
   touch flaked
   echo "The compiler stopped with the error FileNotFound but did not say why."
@@ -61,4 +74,25 @@ EOS
 rm -f "$web/web/apps/sample-web.wasm" "$app/flaked"
 bash "$web/build-apps.sh" sample >/dev/null 2>&1
 grep -qx ok "$web/web/apps/sample-web.wasm"
+# Siblings can reuse cache data within their own attempt only.
+for folder in "$app" "$other"; do
+  cat >"$folder/build.sh" <<'EOS'
+[[ -d $ROC_CACHE_DIR && ! -e $ROC_CACHE_DIR/marker ]] || exit 7
+echo "$ROC_CACHE_DIR" > cache-path
+touch "$ROC_CACHE_DIR/marker"
+id=$(basename "$(dirname "$PWD")")
+echo ok > "$id-web.wasm"
+EOS
+done
+ID_WEB_BUILD_JOBS=2 bash "$web/build-apps.sh" sample other >"$root/cache.log"
+[[ $(cat "$app/cache-path") != "$(cat "$other/cache-path")" ]]
+[[ ! -e $(cat "$app/cache-path") && ! -e $(cat "$other/cache-path") ]]
+grep -qx parent "$ROC_CACHE_DIR/marker"
+# A successful build still shows its size warning.
+cat >"$app/build.sh" <<'EOS'
+echo "WASM size budget warning: sample is 5 bytes, over its 4-byte ceiling (default)" >&2
+echo ok > sample-web.wasm
+EOS
+GITHUB_ACTIONS=true bash "$web/build-apps.sh" sample >"$root/warn.log" 2>&1
+grep -q '^::warning::WASM size budget warning: sample is 5 bytes' "$root/warn.log"
 echo "Catalog deadline checks passed"

@@ -4,7 +4,7 @@
 
 ---
 
-# One-queue lane model — gap analysis, designation, deploy record
+## One-queue lane model — gap analysis, designation, deploy record
 
 Drew's spec: 2026-11-10 20:01–20:06 CST (three statements, quoted verbatim on code issue #8097).
 Implementation: PR #8438 (merged 2026-11-11T02:28:30Z, merge commit 2efbeb292fb3658af10bc5db3df2f7e74567d017).

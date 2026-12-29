@@ -6,6 +6,281 @@
     <title>Cartridge Machine Console — ID Explorer</title>
     <link rel="icon" type="image/svg+xml" href="/try/store/icon.svg" />
     <link rel="stylesheet" href="/try/system/system.css" />
+    <style>
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      .first-load-notice-mount {
+        max-width: 1400px;
+        margin: 0.5rem auto 0;
+        padding: 0 1rem;
+      }
+      .active-app-banner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        margin: 0 0 0.5rem;
+        padding: 0.5rem 0.75rem;
+        border-radius: 8px;
+        background: #132538;
+        border: 1px solid var(--accent-strong);
+        font-size: 0.9rem;
+      }
+      .cartridge-dropzone {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.65rem;
+        margin: 0.5rem 0 0.75rem;
+        padding: 0.75rem 0.9rem;
+        border: 2px dashed var(--border);
+        border-radius: 10px;
+        background: #131b26;
+        transition:
+          border-color 0.15s ease,
+          background-color 0.15s ease;
+      }
+      .cartridge-dropzone[data-drag-active="true"],
+      .viewport-wrap[data-drag-active="true"] {
+        border-color: var(--accent);
+        background: #10263a;
+        outline: 2px solid var(--accent);
+      }
+      .dropzone-label {
+        margin: 0;
+        color: var(--muted);
+        font-size: 0.92rem;
+      }
+      .file-upload-label {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 0.45rem 0.85rem;
+        border-radius: 8px;
+        background: var(--accent-strong);
+        color: #ffffff;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #cartridge-file-input {
+        max-width: 100%;
+      }
+      .cartridge-search-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+        margin: 0 0 0.65rem;
+      }
+      #cartridge-search {
+        flex: 1 1 220px;
+        min-width: 0;
+      }
+      .cartridge-count {
+        color: var(--muted);
+        font-size: 0.88rem;
+      }
+      .cartridge-list {
+        max-height: 360px;
+        overflow-y: auto;
+        padding-right: 0.25rem;
+      }
+      .cart-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.4rem;
+        min-width: 0;
+      }
+      .cart-badge {
+        display: inline-block;
+        padding: 0.12rem 0.45rem;
+        border-radius: 999px;
+        font-size: 0.76rem;
+        font-weight: 600;
+        border: 1px solid var(--border);
+        background: var(--surface-alt);
+        color: var(--muted);
+      }
+      .cart-badge[data-kind="published"] {
+        border-color: var(--accent);
+        background: #102a42;
+        color: #bae6fd;
+      }
+      .cart-app-link {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 0.4rem 0.7rem;
+        border-radius: 8px;
+        border: 1px solid var(--accent);
+        background: #102a42;
+        color: #e0f2fe;
+        text-decoration: none;
+        font-weight: 600;
+        font-size: 0.9rem;
+      }
+      .debugger-drawer {
+        width: 100%;
+      }
+      .dbg-summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        cursor: pointer;
+        font-weight: 700;
+        list-style: none;
+      }
+      .dbg-state-badge {
+        padding: 0.15rem 0.55rem;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        background: var(--surface-alt);
+        border: 1px solid var(--border);
+      }
+      .dbg-state-badge[data-dbg-state="running"] {
+        border-color: #22c55e;
+        color: #bbf7d0;
+      }
+      .dbg-state-badge[data-dbg-state="breakpoint"] {
+        border-color: var(--warn-border);
+        background: var(--warn-bg);
+        color: #fde68a;
+      }
+      .dbg-body {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+        margin-top: 0.75rem;
+      }
+      .dbg-exec-bar,
+      .dbg-input-row,
+      .dbg-regions,
+      .dbg-search-matches {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.4rem;
+      }
+      .dbg-section h3 {
+        margin: 0 0 0.4rem;
+        font-size: 0.92rem;
+        color: var(--accent);
+      }
+      .dbg-registers {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+        gap: 0.35rem;
+        margin: 0;
+      }
+      .dbg-reg-item {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.35rem;
+        padding: 0.25rem 0.45rem;
+        border-radius: 6px;
+        background: #121822;
+        border: 1px solid var(--border);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.82rem;
+      }
+      .dbg-reg-item dt {
+        color: var(--muted);
+      }
+      .dbg-reg-item dd {
+        margin: 0;
+        font-weight: 600;
+      }
+      .dbg-input {
+        flex: 1 1 130px;
+        min-width: 0;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.88rem;
+      }
+      .dbg-btn,
+      .dbg-region-btn,
+      .dbg-match-pill,
+      .dbg-bp-toggle,
+      .dbg-bp-remove {
+        min-height: 36px;
+        min-width: 36px;
+        padding: 0.25rem 0.6rem;
+        font-size: 0.85rem;
+      }
+      .dbg-bp-list {
+        list-style: none;
+        padding: 0;
+        margin: 0.4rem 0 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+      }
+      .dbg-bp-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.2rem;
+      }
+      .dbg-bp-item[data-hit="true"] .dbg-bp-toggle {
+        border-color: var(--warn-border);
+        background: var(--warn-bg);
+        color: #fde68a;
+      }
+      .dbg-hex-view {
+        margin: 0.45rem 0 0;
+        padding: 0.6rem;
+        max-height: 240px;
+        overflow: auto;
+        border-radius: 8px;
+        background: #0b1118;
+        border: 1px solid var(--border);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.78rem;
+        line-height: 1.4;
+        white-space: pre;
+      }
+      .dbg-error {
+        margin: 0.25rem 0 0;
+        color: #fca5a5;
+        font-size: 0.85rem;
+      }
+      .dbg-muted,
+      .dbg-note,
+      .dbg-vram-status {
+        margin: 0;
+        color: var(--muted);
+        font-size: 0.86rem;
+      }
+      .notice-pref-row {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        cursor: pointer;
+        font-size: 0.9rem;
+        color: var(--muted);
+      }
+      .notice-pref-row input[type="checkbox"] {
+        min-width: 20px;
+        min-height: 20px;
+        width: 20px;
+        height: 20px;
+        padding: 0;
+      }
+    </style>
     <script type="module" src="/try/system/system.mjs"></script>
   </head>
   <body data-state="loading">
@@ -32,10 +307,22 @@
       data-system-switcher
     ></nav>
 
+    <div
+      id="first-load-notice-mount"
+      class="first-load-notice-mount"
+      aria-live="polite"
+    ></div>
+
     <main id="main-content" class="console-main" tabindex="-1">
       <section class="stage-card" aria-label="Console display and controls">
         <div class="stage-meta">
           <p id="system-subtitle" class="subtitle"></p>
+          <div id="active-app-banner" class="active-app-banner" hidden>
+            <span id="active-app-label"></span>
+            <a id="active-app-link" class="cart-app-link" href="/try/store/"
+              >Go to App →</a
+            >
+          </div>
           <div
             id="runtime-classification"
             class="classification-card"
@@ -84,6 +371,9 @@
           <button type="button" id="btn-save">Save State</button>
           <button type="button" id="btn-restore">Restore State</button>
           <button type="button" id="btn-eject">Eject</button>
+          <button type="button" id="btn-toggle-debugger" aria-expanded="false">
+            Debugger
+          </button>
         </div>
 
         <form
@@ -103,14 +393,52 @@
           <button type="submit">Send</button>
         </form>
 
-        <section class="cartridge-panel" aria-label="Verified cartridges">
-          <h2>Verified Cartridges</h2>
+        <section
+          class="cartridge-panel"
+          aria-label="Cartridges and local upload"
+        >
+          <h2>Cartridges</h2>
+          <div
+            id="cartridge-dropzone"
+            class="cartridge-dropzone"
+            role="region"
+            aria-label="Upload local cartridge"
+            tabindex="0"
+          >
+            <p class="dropzone-label">
+              Drop a local cartridge file here or choose from disk (runs
+              locally; saves isolated by SHA-256)
+            </p>
+            <label class="file-upload-label" for="cartridge-file-input"
+              >Upload Cartridge</label
+            >
+            <input id="cartridge-file-input" type="file" />
+          </div>
+          <div class="cartridge-search-bar">
+            <label for="cartridge-search" class="sr-only"
+              >Search cartridges</label
+            >
+            <input
+              id="cartridge-search"
+              type="search"
+              placeholder="Search built-in &amp; published cartridges…"
+              autocomplete="off"
+            />
+            <span id="cartridge-count" class="cartridge-count"></span>
+          </div>
           <ul id="cartridge-list" class="cartridge-list"></ul>
         </section>
       </section>
 
       <aside class="inspector-column">
+        <div id="debugger-mount" class="panel-card"></div>
         <div id="diagnostics-mount" class="panel-card"></div>
+        <div class="panel-card">
+          <label class="notice-pref-row">
+            <input id="toggle-first-load-notice" type="checkbox" checked />
+            <span>Show first-load notice banner</span>
+          </label>
+        </div>
         <div id="notices-mount" class="panel-card"></div>
       </aside>
     </main>

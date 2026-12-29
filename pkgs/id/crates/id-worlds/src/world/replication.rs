@@ -2811,7 +2811,8 @@ mod tests {
         let key = signing_key(7);
         let source = source_of(&key);
         let base = chain_base_cursor(WORLD, &source, JOURNAL_VERSION);
-        let signed = signed_tail(&key, base, [0; 32], entry_payload());
+        let frame = signed_tail(&key, base, [0; 32], entry_payload());
+        let signed = SignedReplicationEnvelope::decode_frame(&frame).unwrap();
 
         let mut cursor_val = serde_json::to_value(base).unwrap();
         assert_eq!(

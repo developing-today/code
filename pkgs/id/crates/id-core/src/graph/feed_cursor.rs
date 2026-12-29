@@ -492,6 +492,7 @@ impl FeedLedger {
 
     /// Decodes a presented cursor, checks its MAC, scope binding and
     /// freshness against this ledger.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn validate(
         &self,
         server_key: &[u8; 32],

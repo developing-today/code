@@ -13,6 +13,17 @@ use iroh::{
     endpoint::{Builder, Connection, Endpoint, RelayMode, presets},
 };
 
+/// The owned ID relay, shared by graph transfers and live document sessions.
+pub const OPERATOR_RELAY: &str = "https://relay.security.cab";
+
+/// Explicit graph relay mode. No direct transports or public discovery.
+pub fn operator_relay_builder() -> Result<Builder, RelayConfigError> {
+    let map = build_custom_relay_map(&[OPERATOR_RELAY.to_owned()])?;
+    Ok(Endpoint::builder(presets::Minimal)
+        .clear_ip_transports()
+        .relay_mode(RelayMode::Custom(map)))
+}
+
 /// Which relay servers an endpoint may use.
 ///
 /// `N0` is the default: n0's public relays, which also carry traffic when two

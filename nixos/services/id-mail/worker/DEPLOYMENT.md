@@ -38,7 +38,7 @@ operations, changes script settings, writes secrets, or retires/deletes
 Workers. `MAIL_CONFIG`, `EMAIL`, `LIMITER`, the SQLite `Limiter` export, and
 `CALLERS` remain as declared in `cloudflare.config.ts`. Routes and the existing
 `workers.dev` setting are not part of version promotion. The existing retire
-list in `config.json` is not acted on.
+list in `worker-config.json` is not acted on.
 
 ## Required GitHub and Cloudflare setup
 

@@ -95,7 +95,7 @@ a notice for rejected input is transient and is not saved.
 
 ## Platforms & Manifest
 
-Declared in `app.toml` (`id = "vector-tank"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, web route `/vector-tank`):
+Declared in `app.toml` (`id = "vector-tank"`, `name = "Vector Tank"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/vector-tank"`):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/vector-tank-web.wasm"`
@@ -111,6 +111,16 @@ expiry loss, escalation past round 4, mercy easing, restart falls, forged
 and legacy snapshots, and win→`next` / lose→`rematch` played to completion
 (including a bot loss rematching through snapshot replay).
 `test-web.mjs` runs the web build against an independent model, renderer and bot.
+
+Run from the repository root inside the pinned `pkgs/id` Nix shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/vector-tank/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/vector-tank/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/vector-tank/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/vector-tank/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/vector-tank/test-web.mjs
+```
 
 ## Host ABI & Platform Contracts
 
@@ -128,3 +138,8 @@ and legacy snapshots, and win→`next` / lose→`rematch` played to completion
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: conforms to the
+  [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `game/Game.roc:950`
+  subscribes to `time.tick:200` while `m.phase == "play" and !m.paused` and
+  emits `{}` otherwise, matching `purity = "impure"` and
+  `permissions = ["time.tick"]` in `app.toml`.

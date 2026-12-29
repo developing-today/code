@@ -4,16 +4,16 @@ Feed four districts for twelve nights. The aqueduct runs dry after night eight. 
 
 ## Play
 
-| Key     | Action                                    |
-| ------- | ----------------------------------------- |
-| w a s d | Select a gate on the two-by-two map       |
-| x       | Toggle the selected gate                  |
-| z       | Commit the settings and advance one night |
-| hint    | Contextual advice for 5 debt (resting gate, danger, drought math; mid-season only, cap 20 hints) |
-| quit    | Forfeit the season, recorded as a loss (grade F) |
-| ? / help | Toggle the help line (never hides warnings or the verdict) |
-| reset   | Retry this level on a rotated schedule (send twice mid-season; once at night 0 or after the end; a pristine night-0 reset is the identity) |
-| next    | After the season ends: a win raises the level, a loss/forfeit eases it, always on a rotated schedule |
+| Key      | Action                                                                                                                                     |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| w a s d  | Select a gate on the two-by-two map                                                                                                        |
+| x        | Toggle the selected gate                                                                                                                   |
+| z        | Commit the settings and advance one night                                                                                                  |
+| hint     | Contextual advice for 5 debt (resting gate, danger, drought math; mid-season only, cap 20 hints)                                           |
+| quit     | Forfeit the season, recorded as a loss (grade F)                                                                                           |
+| ? / help | Toggle the help line (never hides warnings or the verdict)                                                                                 |
+| reset    | Retry this level on a rotated schedule (send twice mid-season; once at night 0 or after the end; a pristine night-0 reset is the identity) |
+| next     | After the season ends: a win raises the level, a loss/forfeit eases it, always on a rotated schedule                                       |
 
 The view ends with a verbatim, state-aware button row for the host default-controls deck, text box and Quake terminal — for example `Buttons: [s] [d] [x] [z] [hint] [quit] [help] [reset]` at the top-left district (edge-blocked directions are omitted, as is `[hint]` at the hint cap), and `Buttons: [next] [reset] [help]` once the season ends. Each bracketed token is the exact command that fires right now; typing a bracketed token itself (`[x]`, `[Gate]`) is junk. Typed word commands (`up left down right gate night commit hint quit help reset restart retry next`), standard key names (`arrowup arrowdown arrowleft arrowright space return enter`), phrases (`toggle gate`, `end turn`, `commit night`, `new game`, `play again`), the legacy labels `x gate` / `z next night`, and keys in either case alias the same actions. Junk, empty, bracketed, blocked or inapplicable input (including `undo`, mistimed `next`/`hint`/`quit`, and gate/night presses after the end) is a loud `ERROR:` with zero puzzle-state change — the snapshot is byte-identical and help/an armed reset survive it; only host JSON payloads stay silent. Feedback notes never echo typed input, so a typed bracket label cannot forge a second button row. One stray `reset` cannot wipe a run in progress — the first mid-season reset only arms it and names the night, score and hint debt at stake, any other valid command disarms it, and a second consecutive `reset` restarts this level on a rotated schedule (festival offset, rotation pattern and short/up districts all move, so a restart never replays the identical board once anything is at stake).
 
@@ -40,7 +40,7 @@ A legacy C1 save contains the festival offset, cursor, two decimal digits per ni
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "cistern-keep"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/cistern-keep"`):
+Declared in `app.toml` (`id = "cistern-keep"`, `version = "0.1.0"`, `primary_genre = "strategy"`, `genres = ["strategy", "puzzle"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/cistern-keep"`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, `wasm_bundle = "web/cistern-keep-web.wasm"`), `roc-stdio` (`stdio/main.roc`), plus gateway targets `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface, execution & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`; in `game/Game.roc`, `wants` returns `{}` and 46 inline `expect` checks verify rules and replay
@@ -55,3 +55,22 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/cistern-keep/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/cistern-keep/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/cistern-keep/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+This app implements the canonical host ABI contracts documented in
+[`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+[`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md),
+[`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and
+[`roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig):
+
+- **Entrypoint bindings:** `program/main.roc` wires `Game.program` (`game/Game.roc:49-59`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) for `roc-world`, `web/main.roc` wires `Game.program` (`game/Game.roc:49-59`) against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) for `roc-web-wasm` (`web/cistern-keep-web.wasm`), and `stdio/main.roc` wires `Inspect.stdio(Game.program)` against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) for `roc-stdio`, driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig).
+- **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, and `app.toml:22-23` (`purity = "pure"`, `permissions = []`).
+- **Capability subscription (`wants`):** `game/Game.roc:510-511` defines `wants = |_m| "{}"`, requesting no host capabilities under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and matching `app.toml:22-23` (46 inline `expect` checks in `game/Game.roc`).
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `cistern-keep` Roc Plaza strategy app (`pkgs/id/apps/cistern-keep`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

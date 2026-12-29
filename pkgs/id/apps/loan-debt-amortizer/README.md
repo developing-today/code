@@ -33,16 +33,16 @@ budget goes to one debt at a time:
 For the debts above both finish in 14 months, and avalanche saves $152.21 in
 interest.
 
-| Command                                  | What it does                                  |
-| ---------------------------------------- | --------------------------------------------- |
-| `loan <amount> <APR%> <months>`          | Sets the loan, up to 600 months.              |
-| `debt <name> <balance> <APR%> <minimum>` | Adds a debt, or replaces one of the same name |
-| `drop <name>`                            | Removes a debt.                               |
-| `budget <amount>`                        | Sets the monthly amount for all debts.        |
-| `start <YYYY-MM>` / `start none`         | Dates the first payment.                      |
-| `schedule` / `debts`                     | Switches between the loan and the debts.      |
-| `challenge`                              | Starts or resumes a level; retries a lost one. |
-| `pay <amount>` / `pay max`               | Pays one month of the challenge debt.         |
+| Command                                  | What it does                                                          |
+| ---------------------------------------- | --------------------------------------------------------------------- |
+| `loan <amount> <APR%> <months>`          | Sets the loan, up to 600 months.                                      |
+| `debt <name> <balance> <APR%> <minimum>` | Adds a debt, or replaces one of the same name                         |
+| `drop <name>`                            | Removes a debt.                                                       |
+| `budget <amount>`                        | Sets the monthly amount for all debts.                                |
+| `start <YYYY-MM>` / `start none`         | Dates the first payment.                                              |
+| `schedule` / `debts`                     | Switches between the loan and the debts.                              |
+| `challenge`                              | Starts or resumes a level; retries a lost one.                        |
+| `pay <amount>` / `pay max`               | Pays one month of the challenge debt.                                 |
 | `hint` / `undo` / `next` / `restart`     | Hint (-50, then -100; 2 max), take back a month, next level, do-over. |
 
 Amounts go up to $5,000,000, APRs up to 99.999% with three decimals.

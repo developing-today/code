@@ -39,10 +39,10 @@ default transport security protocol.
 RFC 9852 formally updates the version selection guidance in RFC 9325
 Section 3.1.1 for new protocols using TLS:
 
-| TLS Version | RFC 9325 Requirement | RFC 9852 Updated Requirement |
-| --- | --- | --- |
-| TLS 1.3 | SHOULD | MUST (default for new protocols) |
-| TLS 1.2 | MUST | MAY (non-default optional fallback) |
+| TLS Version | RFC 9325 Requirement | RFC 9852 Updated Requirement        |
+| ----------- | -------------------- | ----------------------------------- |
+| TLS 1.3     | SHOULD               | MUST (default for new protocols)    |
+| TLS 1.2     | MUST                 | MAY (non-default optional fallback) |
 
 ## 4. Post-Quantum Cryptography (PQC) Rationale (Section 3)
 

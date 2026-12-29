@@ -20,7 +20,7 @@ The 2026-12-19 request asks for one automatic delivery path for `main`: batched,
 
 - Request: Original request of 2026-12-19, paragraphs 1–4 (quoted per decision). Epic [#25896](https://github.com/developing-today/code/issues/25896); version spec [#25899](https://github.com/developing-today/code/issues/25899) (closed); oracle implementation [#25900](https://github.com/developing-today/code/issues/25900).
 - Design of record: [`design.md`](../2026-12-15T08-58-05Z_design_unified-deploy-pmid/design.md) §4, §5 (C1–C12), §6; [`spec.md`](../2026-12-15T12-07-22Z_design_version-algebra/spec.md) §5–§6, §9–§11.
-- Policy touched: [`.github/ci-policy.md`](../../.github/ci-policy.md) (nightly-CI ruling 2026-11-16, trigger contract, release gate #1782).
+- Policy touched: [`.github/ci-policy.md`](../../.github/ci-policy.md) (nightly-CI ruling 2026-11-16, trigger contract, release gate #1782) and [`../fleet-schedule-registry.md`](../fleet-schedule-registry.md) (any optional D3 scheduled fallback workflow added under `.github/workflows/` must be registered on Surface 4 in the same pass).
 - Evidence: the program's survey of the repo, workflows and deploy inventory (team state, not committed), open questions Q1–Q10.
 - PR: the PR that lands this record.
 

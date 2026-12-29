@@ -221,6 +221,9 @@ mod serde_deny_unknown_fields_tests {
             .unwrap()
             .insert("detail".to_string(), serde_json::json!("leaked_relation"));
         let err = serde_json::from_value::<Refusal>(val).unwrap_err();
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 }

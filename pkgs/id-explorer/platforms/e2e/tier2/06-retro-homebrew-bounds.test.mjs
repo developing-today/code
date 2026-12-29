@@ -19,11 +19,11 @@ import {
 test(
   oracleName(
     "ORA-RETRO-HOMEBREW",
-    "#31719 nes rejects invalid iNES magic, truncated header, oversized ROM, and negative fixtures fail-closed",
+    "#31719 nes rejects invalid iNES magic, truncated header, oversized ROM, malicious WASM cores, and negative fixtures fail-closed",
   ),
   async () => {
     const root = getRepoRoot();
-    const { adapter, descriptor } = await loadSystemAdapter(root, "nes");
+    const { adapter, descriptor, mod } = await loadSystemAdapter(root, "nes");
 
     // Invalid iNES magic
     const badMagic = new Uint8Array(64);
@@ -39,6 +39,7 @@ test(
     assert.equal(adapter.validate(oversized).ok, false);
 
     const fixtures = loadSystemFixtures(root, "nes");
+    assert.ok(fixtures.negative.length >= 1, "nes must have >= 1 negative fixture");
     for (const neg of fixtures.negative) {
       if (!(neg.bytes instanceof Uint8Array)) continue;
       const val = adapter.validate(neg.bytes);
@@ -46,29 +47,26 @@ test(
         assert.equal(adapter.load(neg.bytes, { cartId: "nes/neg" }).ok, false);
       }
     }
-  },
-);
 
-test(
-  oracleName(
-    "ORA-RETRO-HOMEBREW",
-    "#31717 gb rejects malformed header, truncated/oversized ROM, and negative fixtures fail-closed",
-  ),
-  async () => {
-    const root = getRepoRoot();
-    const { adapter, descriptor } = await loadSystemAdapter(root, "gb");
-
-    assert.equal(adapter.validate(new Uint8Array(0)).ok, false);
-    assert.equal(adapter.validate(new Uint8Array(128)).ok, false);
-    assert.equal(adapter.validate(new Uint8Array(descriptor.limits.maxRomBytes + 16)).ok, false);
-
-    const fixtures = loadSystemFixtures(root, "gb");
-    for (const neg of fixtures.negative) {
-      if (!(neg.bytes instanceof Uint8Array)) continue;
-      const val = adapter.validate(neg.bytes);
-      if (val.ok) {
-        assert.equal(adapter.load(neg.bytes, { cartId: "gb/neg" }).ok, false);
-      }
+    // Exercise malicious WASM core fixtures through the actual NES core WASM loader channel.
+    const primary = fixtures.positive.find((f) => f.bytes instanceof Uint8Array);
+    assert.ok(primary, "nes positive fixture required");
+    const expectedCoreCodes = {
+      "bad-import.wasm": "disallowed_import",
+      "oversized-mem.wasm": "memory_too_large",
+      "start-section.wasm": "disallowed_start_section",
+    };
+    const wasmNegs = fixtures.negative.filter((f) => f.file.endsWith(".wasm"));
+    assert.equal(wasmNegs.length, 3, "nes must include all 3 negative WASM core fixtures");
+    for (const negCore of wasmNegs) {
+      const coreAdapter = mod.createAdapter({ wasmBytes: negCore.bytes });
+      const loadRes = coreAdapter.load(primary.bytes, { cartId: "nes/core-neg" });
+      assert.equal(loadRes.ok, false, `nes core fixture ${negCore.file} must fail closed`);
+      assert.equal(
+        loadRes.code,
+        expectedCoreCodes[negCore.file],
+        `nes core fixture ${negCore.file} unexpected code: ${JSON.stringify(loadRes)}`,
+      );
     }
   },
 );
@@ -76,14 +74,63 @@ test(
 test(
   oracleName(
     "ORA-RETRO-HOMEBREW",
-    "#31717 gbc rejects malformed ROM and enforces strict GB vs GBC cross-profile save isolation",
+    "#31717 gb rejects malformed header, truncated/oversized ROM, malicious WASM cores, and negative fixtures fail-closed",
+  ),
+  async () => {
+    const root = getRepoRoot();
+    const { adapter, descriptor, mod } = await loadSystemAdapter(root, "gb");
+
+    assert.equal(adapter.validate(new Uint8Array(0)).ok, false);
+    assert.equal(adapter.validate(new Uint8Array(128)).ok, false);
+    assert.equal(adapter.validate(new Uint8Array(descriptor.limits.maxRomBytes + 16)).ok, false);
+
+    const fixtures = loadSystemFixtures(root, "gb");
+    assert.ok(fixtures.negative.length >= 1, "gb must have >= 1 negative fixture");
+    for (const neg of fixtures.negative) {
+      if (!(neg.bytes instanceof Uint8Array)) continue;
+      const val = adapter.validate(neg.bytes);
+      if (val.ok) {
+        assert.equal(adapter.load(neg.bytes, { cartId: "gb/neg" }).ok, false);
+      }
+    }
+
+    // Exercise malicious WASM core fixtures through the actual GB coreWasm loader channel.
+    const primary = fixtures.positive.find((f) => f.bytes instanceof Uint8Array);
+    assert.ok(primary, "gb positive fixture required");
+    const expectedCoreCodes = {
+      "bad-import.wasm": "forbidden_wasm_import",
+      "oversized-mem.wasm": "wasm_memory_exceeds_cap",
+      "start-section.wasm": "forbidden_wasm_start",
+    };
+    const wasmNegs = fixtures.negative.filter((f) => f.file.endsWith(".wasm"));
+    assert.equal(wasmNegs.length, 3, "gb must include all 3 negative WASM core fixtures");
+    for (const negCore of wasmNegs) {
+      const coreAdapter = mod.createAdapter({ systemId: "gb", coreWasm: negCore.bytes });
+      const loadRes = coreAdapter.load(primary.bytes, { cartId: "gb/core-neg" });
+      assert.equal(loadRes.ok, false, `gb core fixture ${negCore.file} must fail closed`);
+      assert.equal(
+        loadRes.code,
+        expectedCoreCodes[negCore.file],
+        `gb core fixture ${negCore.file} unexpected code: ${JSON.stringify(loadRes)}`,
+      );
+    }
+  },
+);
+
+test(
+  oracleName(
+    "ORA-RETRO-HOMEBREW",
+    "#31717 gbc rejects malformed ROM and enforces strict GB vs GBC cross-system and cross-profile save isolation",
   ),
   async () => {
     const root = getRepoRoot();
     const { createSaveEnvelope } = await importRepoModule(
       "pkgs/id-explorer/platforms/save-envelope.mjs",
     );
+    const { descriptor: gbDesc } = await loadSystemAdapter(root, "gb");
     const { adapter: gbcAdapter, descriptor: gbcDesc } = await loadSystemAdapter(root, "gbc");
+    assert.equal(gbDesc.profileId, "dmg-homebrew");
+    assert.equal(gbcDesc.profileId, "cgb-homebrew");
     assert.equal(gbcAdapter.validate(new Uint8Array(16)).ok, false);
 
     const fixtures = loadSystemFixtures(root, "gbc");
@@ -91,19 +138,38 @@ test(
     assert.ok(primary);
     assert.equal(gbcAdapter.load(primary.bytes, { cartId: "gbc/pos" }).ok, true);
     gbcAdapter.runFrame();
+    const frameBefore = gbcAdapter.getDiagnostics().frameCount;
+    const sha = sha256HexBytes(primary.bytes);
 
-    // A save envelope tagged with GB profile MUST be rejected by GBC adapter.
+    // 1. Cross-system GB envelope MUST be rejected with system_mismatch without corrupting state.
     const gbEnvelope = createSaveEnvelope({
       systemId: "gb",
-      profileId: gbcDesc.profileId === "gb-dmg-v1" ? "gbc-cgb-v1" : "gb-dmg-v1",
+      profileId: gbDesc.profileId,
       cartId: "gb/other",
-      sha256: sha256HexBytes(primary.bytes),
+      sha256: sha,
       stateVersion: 1,
       payload: { regs: [0] },
     });
-    const res = gbcAdapter.restore(gbEnvelope);
-    assert.equal(res.ok, false, "GB save envelope must be rejected by GBC adapter");
+    const sysRes = gbcAdapter.restore(gbEnvelope);
+    assert.equal(sysRes.ok, false, "GB save envelope must be rejected by GBC adapter");
+    assert.equal(sysRes.code, "system_mismatch");
     assert.equal(gbcAdapter.getDiagnostics().loaded, true);
+    assert.equal(gbcAdapter.getDiagnostics().frameCount, frameBefore);
+
+    // 2. Same systemId ("gbc") with GB profileId ("dmg-homebrew") MUST fail with profile_mismatch.
+    const crossProfileEnvelope = createSaveEnvelope({
+      systemId: "gbc",
+      profileId: gbDesc.profileId,
+      cartId: "gbc/pos",
+      sha256: sha,
+      stateVersion: 1,
+      payload: { regs: [1] },
+    });
+    const profRes = gbcAdapter.restore(crossProfileEnvelope);
+    assert.equal(profRes.ok, false, "GB profileId save envelope must be rejected by GBC adapter");
+    assert.equal(profRes.code, "profile_mismatch");
+    assert.equal(gbcAdapter.getDiagnostics().loaded, true);
+    assert.equal(gbcAdapter.getDiagnostics().frameCount, frameBefore);
     gbcAdapter.eject();
   },
 );
@@ -111,23 +177,40 @@ test(
 test(
   oracleName(
     "ORA-RETRO-HOMEBREW",
-    "#31718 gba rejects truncated, oversized, and corrupt ROMs and operates firmware-free",
+    "#31718 gba rejects truncated, oversized, corrupt ROMs, and malicious WASM cores and operates firmware-free",
   ),
   async () => {
     const root = getRepoRoot();
-    const { adapter, descriptor } = await loadSystemAdapter(root, "gba");
+    const { adapter, descriptor, mod } = await loadSystemAdapter(root, "gba");
 
     assert.equal(adapter.validate(new Uint8Array(0)).ok, false);
     assert.equal(adapter.validate(new Uint8Array(64)).ok, false);
     assert.equal(adapter.validate(new Uint8Array(descriptor.limits.maxRomBytes + 16)).ok, false);
 
     const fixtures = loadSystemFixtures(root, "gba");
+    assert.ok(fixtures.negative.length >= 1, "gba must have >= 1 negative fixture");
     for (const neg of fixtures.negative) {
       if (!(neg.bytes instanceof Uint8Array)) continue;
       const val = adapter.validate(neg.bytes);
       if (val.ok) {
         assert.equal(adapter.load(neg.bytes, { cartId: "gba/neg" }).ok, false);
       }
+    }
+
+    // Exercise malicious WASM core fixtures through the actual GBA coreWasmBytes loader channel.
+    const expectedCorePatterns = {
+      "bad-import.wasm": /imports_forbidden/,
+      "oversized-mem.wasm": /memory_too_large/,
+      "start-section.wasm": /start_section_forbidden/,
+    };
+    const wasmNegs = fixtures.negative.filter((f) => f.file.endsWith(".wasm"));
+    assert.equal(wasmNegs.length, 3, "gba must include all 3 negative WASM core fixtures");
+    for (const negCore of wasmNegs) {
+      assert.throws(
+        () => mod.createAdapter({ coreWasmBytes: negCore.bytes }),
+        expectedCorePatterns[negCore.file],
+        `gba core fixture ${negCore.file} must fail closed at adapter construction`,
+      );
     }
   },
 );

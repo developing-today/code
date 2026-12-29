@@ -36,11 +36,13 @@ fn arb_bundle_record() -> impl Strategy<Value = BundleRecord> {
         arb_hex_64(),
         prop::option::of(arb_hex_64()),
     )
-        .prop_map(|(manifest, bundle_signature, release_proof_signature)| BundleRecord {
-            manifest,
-            bundle_signature,
-            release_proof_signature,
-        })
+        .prop_map(
+            |(manifest, bundle_signature, release_proof_signature)| BundleRecord {
+                manifest,
+                bundle_signature,
+                release_proof_signature,
+            },
+        )
 }
 
 fn arb_tombstone() -> impl Strategy<Value = SignedProgramTombstone> {
@@ -83,7 +85,18 @@ fn arb_transparency_entry() -> impl Strategy<Value = TransparencyEntry> {
         prop::option::of("[a-zA-Z0-9 .,-]{0,32}"),
     )
         .prop_map(
-            |(sequence, at, action, author, name, version, content_hash, reason, reverses, note)| {
+            |(
+                sequence,
+                at,
+                action,
+                author,
+                name,
+                version,
+                content_hash,
+                reason,
+                reverses,
+                note,
+            )| {
                 TransparencyEntry {
                     sequence,
                     at,
@@ -133,8 +146,7 @@ fn arb_registry_response() -> impl Strategy<Value = RegistryResponse> {
         (arb_bundle_record(), any::<bool>())
             .prop_map(|(record, listed)| RegistryResponse::Published { record, listed }),
         arb_bundle_record().prop_map(|record| RegistryResponse::Unpublished { record }),
-        arb_transparency_entry()
-            .prop_map(|unlisted_by| RegistryResponse::Unlisted { unlisted_by }),
+        arb_transparency_entry().prop_map(|unlisted_by| RegistryResponse::Unlisted { unlisted_by }),
         (any::<u64>(), prop::option::of(any::<u64>()))
             .prop_map(|(count, total)| RegistryResponse::Tombstones { count, total }),
         (arb_tombstone(), any::<bool>()).prop_map(|(tombstone, updated)| {

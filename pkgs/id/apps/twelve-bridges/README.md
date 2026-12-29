@@ -25,9 +25,18 @@ Declared in `app.toml` (`id = "twelve-bridges"`, `name = "Twelve Bridges"`, `ver
 
 ## Build and test
 
+From the repository root inside the pinned `pkgs/id` Nix development shell:
+
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/twelve-bridges/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/twelve-bridges/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/twelve-bridges/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/twelve-bridges/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **`roc-world` ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`platform.roc`](../../examples/roc-world/platform.roc)):** `program/main.roc` (`line 10`) exposes `Game.program` (`game/Game.roc:30-40`; `[program] kind = "roc-world"`, `source = "program/"`).
+- **`roc-web-wasm` ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`platform.roc`](../../examples/roc-web-wasm/platform.roc)):** `web/main.roc` (`line 17`) exposes `Game.program` (`wasm_bundle = "web/twelve-bridges-web.wasm"`, web adapter route `/twelve-bridges`).
+- **`roc-stdio` target ([`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), [`platform.roc`](../../examples/roc-stdio/platform.roc), [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)):** `stdio/main.roc` (`line 12`) exposes `Inspect.stdio(Game.program)` via [`id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc) (`default_surface = "text"`, `line_mode = true`).
+- **Capability & purity contract:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `wants = |_m| "{}"` at `game/Game.roc:270-271` under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (zero runtime ABI drift).

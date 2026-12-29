@@ -11,7 +11,7 @@
 
 RFC 9847 updates the TLS and DTLS IANA registry rules established in RFC 8447 by:
 
-1. Adding a third value **`D`** (*discouraged*) to the `Recommended` column across selected TLS/DTLS registries.
+1. Adding a third value **`D`** (_discouraged_) to the `Recommended` column across selected TLS/DTLS registries.
 2. Adding a `Recommended` column to three TLS 1.2-era registries (`TLS HashAlgorithm`, `TLS SignatureAlgorithm`, and `TLS ClientCertificateType Identifiers`).
 3. Adding a `Comment` column to all 20 active TLS registries that lacked a `Comment` or `Note` column (and renaming `Note` to `Comment` in `TLS Exporter Labels`).
 4. Changing `TLS Exporter Labels` from `Specification Required` to `Expert Review`.

@@ -26,14 +26,38 @@ function makeValidNotice(overrides = {}) {
   };
 }
 
+const activeTempDirs = new Set();
+process.on("exit", () => {
+  for (const dir of activeTempDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // best-effort cleanup
+    }
+  }
+  activeTempDirs.clear();
+});
+
+function makeTrackedTempDir(prefix) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+  activeTempDirs.add(dir);
+  return dir;
+}
+
+function removeTrackedTempDir(dir) {
+  activeTempDirs.delete(dir);
+  rmSync(dir, { recursive: true, force: true });
+}
+
 function runLicenseCheckInTemp(noticesMap, extraArgs = []) {
-  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-lic-bounds-"));
+  const tmpDir = makeTrackedTempDir("e2e-lic-bounds-");
   try {
     for (const [name, obj] of Object.entries(noticesMap)) {
       writeFileSync(path.join(tmpDir, name), JSON.stringify(obj, null, 2), "utf8");
     }
     return runCli("python3", [
       "-I",
+      "-B",
       repoPath("pkgs/id/scripts/check_licenses.py"),
       "--check",
       "--notices-dir",
@@ -41,7 +65,7 @@ function runLicenseCheckInTemp(noticesMap, extraArgs = []) {
       ...extraArgs,
     ]);
   } finally {
-    rmSync(tmpDir, { recursive: true, force: true });
+    removeTrackedTempDir(tmpDir);
   }
 }
 
@@ -184,13 +208,14 @@ test(
     });
     assert.equal(escapeRes.status, 1);
 
-    const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-lic-stale-"));
+    const tmpDir = makeTrackedTempDir("e2e-lic-stale-");
     try {
       writeFileSync(path.join(tmpDir, "ok.json"), JSON.stringify(makeValidNotice()), "utf8");
       const staleOut = path.join(tmpDir, "THIRD_PARTY_NOTICES.md");
       writeFileSync(staleOut, "# Third-Party Notices\nstale content\n", "utf8");
       const res = runCli("python3", [
         "-I",
+        "-B",
         repoPath("pkgs/id/scripts/check_licenses.py"),
         "--check",
         "--notices-dir",
@@ -200,7 +225,7 @@ test(
       ]);
       assert.equal(res.status, 1, "stale THIRD_PARTY_NOTICES.md must exit 1");
     } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
+      removeTrackedTempDir(tmpDir);
     }
   },
 );
@@ -243,7 +268,7 @@ test(
       ["--unknown-flag"],
       ["--check", "stray-positional"],
     ]) {
-      const res = runCli("python3", ["-I", script, ...args]);
+      const res = runCli("python3", ["-I", "-B", script, ...args]);
       assert.equal(res.status, 2, `check_licenses.py ${args.join(" ")} must exit 2 (got ${res.status})`);
     }
   },
@@ -257,7 +282,7 @@ test(
   () => {
     const script = repoPath("pkgs/id/platforms/fantasy-console/check_declarations.py");
     for (const args of [["--bogus"], ["--check"], ["extra"]]) {
-      const res = runCli("python3", ["-I", script, ...args]);
+      const res = runCli("python3", ["-I", "-B", script, ...args]);
       assert.equal(res.status, 2, `check_declarations.py ${args.join(" ")} must exit 2 (got ${res.status})`);
     }
   },
@@ -266,19 +291,29 @@ test(
 test(
   oracleName(
     "ORA-CLI-3352",
-    "sync_cabinet_registry.py and app_roster.py enforce #3352 exit 2 on unknown/abbreviated/missing flags",
+    "sync_cabinet_registry.py, app_roster.py, and check_capability_catalogue.py enforce #3352 exit 2 on unknown/abbreviated/missing flags",
   ),
   () => {
     const syncScript = repoPath("pkgs/id/scripts/sync_cabinet_registry.py");
     for (const args of [[], ["--check", "--write"], ["--che"], ["--bogus"]]) {
-      const res = runCli("python3", ["-I", syncScript, ...args]);
+      const res = runCli("python3", ["-I", "-B", syncScript, ...args]);
       assert.equal(res.status, 2, `sync_cabinet_registry.py ${args.join(" ")} must exit 2`);
     }
 
     const rosterScript = repoPath("pkgs/id/scripts/app_roster.py");
     for (const args of [["--bogus"], ["--che"]]) {
-      const res = runCli("python3", ["-I", rosterScript, ...args]);
+      const res = runCli("python3", ["-I", "-B", rosterScript, ...args]);
       assert.equal(res.status, 2, `app_roster.py ${args.join(" ")} must exit 2`);
+    }
+
+    const capScript = repoPath("pkgs/id/scripts/check_capability_catalogue.py");
+    for (const args of [["--bogus"], ["--registry"], ["a.csv", "extra-positional"]]) {
+      const res = runCli("python3", ["-I", "-B", capScript, ...args]);
+      assert.equal(
+        res.status,
+        2,
+        `check_capability_catalogue.py ${args.join(" ")} must exit 2 (got ${res.status})`,
+      );
     }
   },
 );

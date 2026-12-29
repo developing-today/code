@@ -2,20 +2,20 @@
 
 - **Batch**: `21513-b703` (`offset-producer-seat`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: [RFC 9820](https://www.rfc-editor.org/info/rfc9820/) -- *Authentication Service Based on the Extensible Authentication Protocol (EAP) for Use with the Constrained Application Protocol (CoAP)* (Proposed Standard, September 2025, IETF ACE WG; R. Marin-Lopez, D. Garcia-Carrillo; DOI `10.17487/RFC9820`)
+- **Primary Source**: [RFC 9820](https://www.rfc-editor.org/info/rfc9820/) -- _Authentication Service Based on the Extensible Authentication Protocol (EAP) for Use with the Constrained Application Protocol (CoAP)_ (Proposed Standard, September 2025, IETF ACE WG; R. Marin-Lopez, D. Garcia-Carrillo; DOI `10.17487/RFC9820`)
 
 ## 1. Scope and IANA Registrations (I928)
 
 RFC 9820 defines CoAP-EAP, an EAP lower layer that transports EAP messages over CoAP to authenticate a constrained IoT device (EAP peer) to a controller (EAP authenticator) and bootstrap an OSCORE (or DTLS) security association.
 
-| Registry / Parameter | Value | Normative Role |
-| --- | --- | --- |
-| IANA EAP Lower Layer ID | `10` | Identifies CoAP-EAP in EAP lower-layer telemetry |
-| Well-Known Discovery URI | `/.well-known/coap-eap` | Trigger endpoint for Step 0 initiation |
-| Media Type | `application/coap-eap` | CBOR-encoded `CoAP-EAP_Info` payload |
-| CoAP Content-Format | `269` | Wire Content-Format option for `application/coap-eap` |
-| Resource Type (`rt`) | `core.coap-eap` | CoRE Link Format discovery attribute |
-| AAA `Framed-MTU` | `1024` octets | Maximum EAP packet size across RADIUS/Diameter |
+| Registry / Parameter     | Value                   | Normative Role                                        |
+| ------------------------ | ----------------------- | ----------------------------------------------------- |
+| IANA EAP Lower Layer ID  | `10`                    | Identifies CoAP-EAP in EAP lower-layer telemetry      |
+| Well-Known Discovery URI | `/.well-known/coap-eap` | Trigger endpoint for Step 0 initiation                |
+| Media Type               | `application/coap-eap`  | CBOR-encoded `CoAP-EAP_Info` payload                  |
+| CoAP Content-Format      | `269`                   | Wire Content-Format option for `application/coap-eap` |
+| Resource Type (`rt`)     | `core.coap-eap`         | CoRE Link Format discovery attribute                  |
+| AAA `Framed-MTU`         | `1024` octets           | Maximum EAP packet size across RADIUS/Diameter        |
 
 ### Key-Exporting EAP Requirement
 
@@ -39,23 +39,23 @@ To support constrained peers that cannot sustain unsolicited CoAP server discove
 
 ### CBOR `CoAP-EAP_Info` Map
 
-| CBOR Key | Field Name | Semantics |
-| --- | --- | --- |
-| `1` | `Cipher Suite` | List of offered suites (authenticator) or selected suite (peer) |
-| `2` | `RID-C` | Recipient ID chosen by the controller/authenticator |
-| `3` | `RID-I` | Recipient ID chosen by the IoT device/peer |
-| `4` | `Session-Lifetime` | Session lifetime in seconds (default 8 hours per RFC 5247) |
-| `65001-65535` | Experimental | Reserved for private/experimental extensions |
+| CBOR Key      | Field Name         | Semantics                                                       |
+| ------------- | ------------------ | --------------------------------------------------------------- |
+| `1`           | `Cipher Suite`     | List of offered suites (authenticator) or selected suite (peer) |
+| `2`           | `RID-C`            | Recipient ID chosen by the controller/authenticator             |
+| `3`           | `RID-I`            | Recipient ID chosen by the IoT device/peer                      |
+| `4`           | `Session-Lifetime` | Session lifetime in seconds (default 8 hours per RFC 5247)      |
+| `65001-65535` | Experimental       | Reserved for private/experimental extensions                    |
 
 ### Registered Cipher Suites
 
-| ID | AEAD / Hash Algorithm | Notes |
-| --- | --- | --- |
-| `0` | `AES-CCM-16-64-128` / `SHA-256` | Default, Mandatory-to-Implement (MTI) |
-| `1` | `A128GCM` / `SHA-256` | OSCORE AEAD suite |
-| `2` | `A256GCM` / `SHA-384` | OSCORE AEAD suite |
-| `3` | `ChaCha20/Poly1305` / `SHA-256` | OSCORE AEAD suite |
-| `4` | `ChaCha20/Poly1305` / `SHAKE256` | OSCORE AEAD suite |
+| ID    | AEAD / Hash Algorithm                      | Notes                                    |
+| ----- | ------------------------------------------ | ---------------------------------------- |
+| `0`   | `AES-CCM-16-64-128` / `SHA-256`            | Default, Mandatory-to-Implement (MTI)    |
+| `1`   | `A128GCM` / `SHA-256`                      | OSCORE AEAD suite                        |
+| `2`   | `A256GCM` / `SHA-384`                      | OSCORE AEAD suite                        |
+| `3`   | `ChaCha20/Poly1305` / `SHA-256`            | OSCORE AEAD suite                        |
+| `4`   | `ChaCha20/Poly1305` / `SHAKE256`           | OSCORE AEAD suite                        |
 | `5-7` | `TLS_SHA256` / `TLS_SHA384` / `TLS_SHA512` | Appendix A `DTLS_PSK` integration suites |
 
 ### OSCORE Key Derivation and Security Controls
