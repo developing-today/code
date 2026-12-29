@@ -25,7 +25,7 @@ class FieldFormTest(unittest.TestCase):
         self.assertEqual(len(self.r.responses), 1)
 
     def test_acknowledgments_and_working_draft_cannot_change_accepted_answers(self):
-        answers = {**self.answers, "photo": {"note": "café", "tags": ["inside"]}}
+        answers = {**self.answers, "photo": {"opt_in": True, "note": "café", "tags": ["inside"]}}
         first = self.r.submit("d1", 2, answers, "k1")
         self.assertTrue(first["ok"])
         answers["site"] = "edited draft"
@@ -35,13 +35,13 @@ class FieldFormTest(unittest.TestCase):
         again = self.r.submit("d1", 2, answers, "k1")
         self.assertTrue(again["duplicate"])
         self.assertEqual(again["response_id"], first["response_id"])
-        self.assertEqual(again["answers"]["photo"], {"note": "café", "tags": ["inside"]})
+        self.assertEqual(again["answers"]["photo"], {"opt_in": True, "note": "café", "tags": ["inside"]})
         again["answers"]["photo"]["tags"].append("edited retry acknowledgment")
 
         exported = json.loads(self.r.export_json())
         self.assertEqual(len(exported), 1)
         self.assertEqual(exported[0]["site"], "café")
-        self.assertEqual(exported[0]["photo"], {"note": "café", "tags": ["inside"]})
+        self.assertEqual(exported[0]["photo"], {"opt_in": True, "note": "café", "tags": ["inside"]})
         self.assertIn("café", self.r.export_csv())
         self.assertNotIn("edited draft", self.r.export_csv())
 
@@ -66,6 +66,27 @@ class FieldFormTest(unittest.TestCase):
         )
         good = {**self.answers, "photo": {"note": "typed instead"}}
         self.assertTrue(self.r.submit("d1", 2, good, "k2")["ok"])
+
+    def test_note_does_not_authorize_camera_or_location_payload(self):
+        form = ff.Form("inspection", 2, [{"name": kind, "kind": kind} for kind in ("camera", "location")])
+        for kind, payload in (("camera", {"blob": "fixture"}), ("location", {"point": [1, 2]})):
+            with self.subTest(kind=kind):
+                r = ff.Reconciler(form)
+                for bad in (
+                    {**payload, "note": "typed instead"},
+                    {**payload, "opt_in": False, "note": "typed instead"},
+                    {**payload, "opt_in": "false"},
+                    {"note": "   "},
+                    {"note": 123},
+                ):
+                    result = r.submit("d", 2, {kind: bad}, "k")
+                    self.assertEqual(result["errors"], [f"opt-in-or-note:{kind}"])
+                    self.assertEqual(r.responses, {})
+                note = {"opt_in": False, "note": "café"}
+                self.assertTrue(r.submit("d", 2, {kind: note}, "k")["ok"])
+                allowed = {**payload, "opt_in": True}
+                self.assertTrue(r.submit("d2", 2, {kind: allowed}, "k2")["ok"])
+                self.assertEqual(json.loads(r.export_json()), [{kind: note}, {kind: allowed}])
 
     def test_bounded_storage(self):
         small = ff.Reconciler(ff._demo_form(), max_bytes=10)

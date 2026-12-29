@@ -12,12 +12,28 @@ Host wiring stays on #22589.
 from __future__ import annotations
 
 import csv
-from copy import deepcopy
 import io
 import json
+from copy import deepcopy
 
 SKIP = {"__skip__": True}
 MAX_DRAFT_BYTES = 256 * 1024
+
+
+def _attachment_answer_allowed(answer):
+    """A note replaces the attachment; it does not consent to its data."""
+    if not isinstance(answer, dict):
+        return False
+    opt_in = answer.get("opt_in", False)
+    if opt_in is True:
+        return True
+    note = answer.get("note")
+    return (
+        opt_in is False
+        and answer.keys() <= {"note", "opt_in"}
+        and isinstance(note, str)
+        and bool(note.strip())
+    )
 
 
 class Form:
@@ -42,9 +58,7 @@ class Form:
                 if f.get("required") and (val is None or val == "" or val == SKIP):
                     errors.append(f"required:{name}")
                 if f.get("kind") in ("camera", "location") and val not in (None, SKIP):
-                    if not (
-                        isinstance(val, dict) and (val.get("opt_in") or val.get("note"))
-                    ):
+                    if not _attachment_answer_allowed(val):
                         errors.append(f"opt-in-or-note:{name}")
             elif val not in (None, SKIP):
                 errors.append(f"hidden-answered:{name}")
