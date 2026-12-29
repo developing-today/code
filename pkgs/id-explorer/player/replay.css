@@ -245,7 +245,7 @@ main[data-run-viewer] {
 }
 
 .overlay-controls :is(button, select) {
-  min-height: 36px;
+  min-height: 44px;
   padding: 4px 10px;
   border-radius: 6px;
   border: 1px solid var(--border, #314054);
@@ -254,12 +254,75 @@ main[data-run-viewer] {
   font-size: 0.82rem;
 }
 
-.overlay-controls :is(button, select):hover,
 .overlay-controls :is(button, select):focus-visible {
   border-color: var(--accent, #80f1c6);
+}
+@media (hover: hover) {
+  .overlay-controls :is(button, select):hover {
+    border-color: var(--accent, #80f1c6);
+  }
 }
 
 .overlay-status {
   font-variant-numeric: tabular-nums;
 }
 
+.replay-history {
+  display: grid;
+  min-width: 0;
+  gap: 0.65rem;
+  border: 1px solid var(--border, #314054);
+  border-radius: 8px;
+  padding: 0.8rem;
+  margin: 0;
+}
+
+.replay-history legend {
+  color: var(--accent, #80f1c6);
+}
+.replay-history [hidden],
+.replay-history > :empty {
+  display: none;
+}
+.replay-history input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.replay-history :is(input, button) {
+  min-height: 44px;
+  max-width: 100%;
+}
+.replay-history .history-surface {
+  min-width: 0;
+  max-height: 48vh;
+  overflow: auto;
+  background: var(--surface-2, #1b293c);
+  border-radius: 6px;
+}
+.history-sources {
+  margin: 0;
+  padding-inline-start: 1.4rem;
+  overflow-wrap: anywhere;
+}
+.replay-vm-canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  border-radius: 6px;
+  border: 1px solid var(--border, #314054);
+  background: #0a101d;
+}
+.replay-vm-text {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}
+.replay-vm-hud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 0.85rem;
+}

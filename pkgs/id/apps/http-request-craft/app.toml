@@ -1,0 +1,23 @@
+[app]
+id = "http-request-craft"
+name = "HTTP Request Craft"
+version = "0.1.0"
+description = "Compose offline HTTP requests, validate RFC 9110 syntax and security conflicts, generate cURL/HTTPie/Fetch snippets, and manage saved collections."
+primary_genre = "dev-tool"
+genres = ["dev-tool", "productivity"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/http-request-craft"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/http-request-craft-web.wasm"
+purity = "pure"
+permissions = []

@@ -8,7 +8,7 @@ import { mf } from "./save-browser-worker.mjs";
 if (process.argv.length!==2) throw Error("usage: node test/android-device-id-browser.mjs");
 const home=origin+"/try/store/";
 const userAgent="Mozilla/5.0 Android IDLaunchpadAndroid/1.0";
-let browser;
+let browser, secondBrowser, independent;
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE=process.env.ID_BROWSER_FONTS;
 
 try {
@@ -65,7 +65,7 @@ try {
   const first=await actor();
   // The public catalog marks guests only. Check the actual issued identity below.
   assert.match(first.id,/^u-[0-9a-f]{64}$/);
-  assert.ok(button.endsWith(first.id.slice(-8)));
+  assert.ok(!button.includes(first.id.slice(-8)));
   assert.deepEqual(commands.map(c=>c.op),["key","key","finish"]);
   assert.deepEqual(Object.keys(commands[2].response).sort(),["id","signature"]);
   assert.deepEqual(first,{id:"u-"+commands[2].response.id,admin:false});
@@ -136,6 +136,18 @@ try {
     if (/accounts\.google\.com|google\.mjs/.test(r.url())) external.push(r.url());
   });
   await native.goto(home+"?account=1");
+  // With no registered presenter even a picker-capable APK uses pairing.
+  await native.locator("#android-begin.primary").waitFor();
+  assert.equal(await native.locator("#android-google").count(),0);
+  await native.addInitScript(()=>{
+    new MutationObserver((_,observer)=>{
+      if (!document.documentElement) return;
+      document.documentElement.dataset.androidGoogle="ready";
+      observer.disconnect();
+    }).observe(document,{childList:true});
+  });
+  // The home UI replaces the route when it selects a listing. Reopen Account explicitly.
+  await native.goto(home+"?account=1");
   const google=native.locator("#android-google");
   await google.waitFor();
   assert.equal(await google.getAttribute("href"),"/try/store/?native-google=1");
@@ -155,11 +167,20 @@ try {
   console.log("Verified native account entry, recovery, and WebView provider isolation");
 
   // A different app storage partition cannot silently reuse this identity.
-  const other=await browser.newPage({userAgent,ignoreHTTPSErrors:true});
+  // This unrelated profile should not consume the same eight login
+  // challenges per minute as the app + browser link and recovery scenario.
+  ({mf:independent}=await import("./save-browser-worker.mjs?independent"));
+  const {port:otherPort}=await independent.ready;
+  secondBrowser=await chromium.launch({
+    executablePath:process.env.CHROME_BIN,
+    args:["--no-proxy-server","--ignore-certificate-errors",
+      "--host-resolver-rules=MAP id.test 127.0.0.1:"+otherPort+", MAP * ~NOTFOUND"],
+  });
+  const other=await secondBrowser.newPage({userAgent,ignoreHTTPSErrors:true});
   other.setDefaultTimeout(15000);
   await other.goto(home+"?account=1");
   const secondButton=await other.locator("#device-id:enabled").innerText();
-  assert.notEqual(secondButton,button);
+  assert.equal(secondButton,button);
   await other.click("#android-begin");
   await other.waitForSelector("#android-open");
   assert.match(await other.getAttribute("#android-open","href"),/^\/try\/store\/\?android=[a-f0-9]{64}$/);
@@ -214,7 +235,10 @@ try {
   // A signed-in app can choose a different browser login. A dropped
   // profile read must retry the confirmation, never the consumed grant.
   await reopened.click("#other-signin");
-  await reopened.click("#android-begin");
+  await reopened.locator("#android-code").waitFor().catch(async err=>{
+    console.error("Could not start account switch",await reopened.locator("#form-error").textContent());
+    throw err;
+  });
   const request=await reopened.getAttribute("#android-open","href");
   const pin=await reopened.textContent("#android-code");
   assert.equal((await linked(reopened)).id,first.id);
@@ -250,6 +274,8 @@ try {
   assert.deepEqual(errors,[]);
   console.log("Verified reviewed Android link, browser access, switching and identity preservation");
 } finally {
+  await secondBrowser?.close();
+  await independent?.dispose();
   await browser?.close();
   await mf.dispose();
 }

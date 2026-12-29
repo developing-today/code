@@ -358,7 +358,7 @@ fn signer_binding_and_revocation_window_are_enforced() {
 
     let mut foreign = introduce(1, 12, 2);
     foreign.event.signer_id = "signer-2".to_owned();
-    let foreign = SignedKeyHistoryEvent::sign(foreign.event.clone(), &signing(1))
+    let foreign = SignedKeyHistoryEvent::sign(foreign.event, &signing(1))
         .expect("foreign event is well-formed");
     let error = history
         .apply(&foreign)

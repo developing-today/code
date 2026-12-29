@@ -1,3 +1,5 @@
+// Pure browser WebGL 2 / 2D Canvas renderer for `engine.mjs` and `landscape.mjs`;
+// invokes no Wasm guest ABI exports (see `../../roc-web-wasm/ABI.md` for ABI v1).
 import {WIDTH, HEIGHT, bodyDiameter} from "./engine.mjs";
 import {paintLandscape} from "./landscape.mjs";
 

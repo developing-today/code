@@ -45,6 +45,43 @@ pub enum HostedCommand {
         /// The hosted store.
         #[command(flatten)]
         target: HostedTarget,
+        /// Resume from this consumer group's log offset (#29679). Defaults
+        /// to `peer:` and the first 16 hex characters of the ID key, so
+        /// each node keeps its own place in the log.
+        #[arg(long, value_name = "NAME", conflicts_with = "per_author")]
+        log_group: Option<String>,
+        /// Skip the log and pull by per-author positions only.
+        #[arg(long)]
+        per_author: bool,
+    },
+    /// Synchronize local-first graph events and offline outbox with the
+    /// central hosted store, advancing verbatim custody states.
+    Sync {
+        /// The hosted store.
+        #[command(flatten)]
+        target: HostedTarget,
+        /// Sync direction (`push`, `pull`, or `both`).
+        #[arg(long, default_value = "both")]
+        direction: String,
+    },
+    /// Inspect local-first and hosted verbatim custody states
+    /// (`saved`, `pending`, `accepted`, `retained-until`).
+    Custody {
+        /// The hosted store.
+        #[command(flatten)]
+        target: HostedTarget,
+    },
+    /// Export everything the hosted store holds, a page at a time
+    /// (#29830): its signed objects and the blobs they cite, written
+    /// as `objects.json` and `blobs/<sha256>` under a directory.
+    Export {
+        /// The hosted store.
+        #[command(flatten)]
+        target: HostedTarget,
+        /// The directory to write the export into. It is created if
+        /// missing, and must not already hold an export.
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
     },
 }
 
@@ -53,7 +90,12 @@ impl HostedCommand {
     #[must_use]
     pub const fn target(&self) -> &HostedTarget {
         match self {
-            Self::Heads { target } | Self::Push { target } | Self::Pull { target } => target,
+            Self::Heads { target }
+            | Self::Push { target }
+            | Self::Pull { target, .. }
+            | Self::Sync { target, .. }
+            | Self::Custody { target }
+            | Self::Export { target, .. } => target,
         }
     }
 }

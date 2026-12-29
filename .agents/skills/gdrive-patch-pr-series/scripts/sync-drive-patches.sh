@@ -59,67 +59,67 @@ POSITIONAL=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -n|--dry-run)
-      DRY_RUN=1
-      shift
-      ;;
-    --no-prune)
-      NO_PRUNE=1
-      shift
-      ;;
-    --cleanup-legacy)
-      CLEANUP_LEGACY=1
-      shift
-      ;;
-    --manifest-dir)
-      [[ $# -ge 2 ]] || die "--manifest-dir requires a directory argument"
-      MANIFEST_DIR_OPT="$2"
-      shift 2
-      ;;
-    --manifest-dir=*)
-      MANIFEST_DIR_OPT="${1#*=}"
-      shift
-      ;;
-    --repo-key)
-      [[ $# -ge 2 ]] || die "--repo-key requires an argument"
-      REPO_KEY_OPT="$2"
-      REPO_KEY_EXPLICIT=1
-      shift 2
-      ;;
-    --repo-key=*)
-      REPO_KEY_OPT="${1#*=}"
-      REPO_KEY_EXPLICIT=1
-      shift
-      ;;
-    --base)
-      [[ $# -ge 2 ]] || die "--base requires a git ref argument"
-      BASE_REF_OPT="$2"
-      shift 2
-      ;;
-    --base=*)
-      BASE_REF_OPT="${1#*=}"
-      shift
-      ;;
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    --)
-      shift
-      while [[ $# -gt 0 ]]; do
-        POSITIONAL+=("$1")
-        shift
-      done
-      ;;
-    -*)
-      echo "ERROR: Unknown option: $1" >&2
-      usage >&2
-      exit 2
-      ;;
-    *)
+  -n | --dry-run)
+    DRY_RUN=1
+    shift
+    ;;
+  --no-prune)
+    NO_PRUNE=1
+    shift
+    ;;
+  --cleanup-legacy)
+    CLEANUP_LEGACY=1
+    shift
+    ;;
+  --manifest-dir)
+    [[ $# -ge 2 ]] || die "--manifest-dir requires a directory argument"
+    MANIFEST_DIR_OPT="$2"
+    shift 2
+    ;;
+  --manifest-dir=*)
+    MANIFEST_DIR_OPT="${1#*=}"
+    shift
+    ;;
+  --repo-key)
+    [[ $# -ge 2 ]] || die "--repo-key requires an argument"
+    REPO_KEY_OPT="$2"
+    REPO_KEY_EXPLICIT=1
+    shift 2
+    ;;
+  --repo-key=*)
+    REPO_KEY_OPT="${1#*=}"
+    REPO_KEY_EXPLICIT=1
+    shift
+    ;;
+  --base)
+    [[ $# -ge 2 ]] || die "--base requires a git ref argument"
+    BASE_REF_OPT="$2"
+    shift 2
+    ;;
+  --base=*)
+    BASE_REF_OPT="${1#*=}"
+    shift
+    ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  --)
+    shift
+    while [[ $# -gt 0 ]]; do
       POSITIONAL+=("$1")
       shift
-      ;;
+    done
+    ;;
+  -*)
+    echo "ERROR: Unknown option: $1" >&2
+    usage >&2
+    exit 2
+    ;;
+  *)
+    POSITIONAL+=("$1")
+    shift
+    ;;
   esac
 done
 
@@ -131,7 +131,7 @@ fi
 REPO_PATH="${POSITIONAL[0]}"
 DRIVE_REPO_NAME="${POSITIONAL[1]}"
 BRANCH="${POSITIONAL[2]}"
-if [[ -n "$BASE_REF_OPT" ]]; then
+if [[ -n $BASE_REF_OPT ]]; then
   BASE_REF="$BASE_REF_OPT"
 elif [[ ${#POSITIONAL[@]} -ge 4 ]]; then
   BASE_REF="${POSITIONAL[3]}"
@@ -147,8 +147,8 @@ DEFAULT_ROOT_ID="1ZNKbOdDAIMMA8cX3-NmCjXIwvJKca3Za"
 command -v python3 >/dev/null 2>&1 || die "python3 is required"
 PYTHON_BIN="$(python3 -c 'import sys; print(sys.executable)')" || die "failed to resolve python3 executable"
 command -v git >/dev/null 2>&1 || die "git is required"
-if [[ "$GDRIVE_BIN" == */* ]]; then
-  [[ -x "$GDRIVE_BIN" ]] || die "GDRIVE_BIN is not executable: $GDRIVE_BIN"
+if [[ $GDRIVE_BIN == */* ]]; then
+  [[ -x $GDRIVE_BIN ]] || die "GDRIVE_BIN is not executable: $GDRIVE_BIN"
 else
   command -v "$GDRIVE_BIN" >/dev/null 2>&1 || die "gdrive CLI not found in PATH (GDRIVE_BIN=$GDRIVE_BIN)"
 fi
@@ -159,39 +159,39 @@ BRANCH_SAFE="${BRANCH//\//-}"
 validate_safe_segment() {
   local label="$1"
   local val="$2"
-  [[ -n "$val" ]] || die "${label} cannot be empty"
-  [[ "$val" != [[:space:]]* && "$val" != *[[:space:]] ]] || die "${label} cannot have leading or trailing whitespace"
-  [[ "$val" != "." && "$val" != ".." ]] || die "${label} cannot be '.' or '..'"
-  [[ "$val" != */* ]] || die "${label} cannot contain '/'"
-  [[ "$val" != -* ]] || die "${label} cannot start with '-'"
-  if [[ "$val" =~ [[:cntrl:]] ]]; then
+  [[ -n $val ]] || die "${label} cannot be empty"
+  [[ $val != [[:space:]]* && $val != *[[:space:]] ]] || die "${label} cannot have leading or trailing whitespace"
+  [[ $val != "." && $val != ".." ]] || die "${label} cannot be '.' or '..'"
+  [[ $val != */* ]] || die "${label} cannot contain '/'"
+  [[ $val != -* ]] || die "${label} cannot start with '-'"
+  if [[ $val =~ [[:cntrl:]] ]]; then
     die "${label} cannot contain control characters"
   fi
 }
 
 validate_repo_key() {
   local val="$1"
-  [[ -n "$val" ]] || die "repo_key cannot be empty"
-  [[ "$val" != [[:space:]]* && "$val" != *[[:space:]] ]] || die "repo_key cannot have leading or trailing whitespace"
-  [[ "$val" != "root" ]] || die "repo_key cannot be reserved top-level key 'root'"
-  [[ "$val" != "." && "$val" != ".." ]] || die "repo_key cannot be '.' or '..'"
-  [[ "$val" != /* && "$val" != */ ]] || die "repo_key cannot start or end with '/'"
-  [[ "$val" != -* ]] || die "repo_key cannot start with '-'"
-  [[ "$val" != *//* ]] || die "repo_key cannot contain empty path segments ('//')"
-  if [[ "$val" =~ [[:cntrl:]] ]]; then
+  [[ -n $val ]] || die "repo_key cannot be empty"
+  [[ $val != [[:space:]]* && $val != *[[:space:]] ]] || die "repo_key cannot have leading or trailing whitespace"
+  [[ $val != "root" ]] || die "repo_key cannot be reserved top-level key 'root'"
+  [[ $val != "." && $val != ".." ]] || die "repo_key cannot be '.' or '..'"
+  [[ $val != /* && $val != */ ]] || die "repo_key cannot start or end with '/'"
+  [[ $val != -* ]] || die "repo_key cannot start with '-'"
+  [[ $val != *//* ]] || die "repo_key cannot contain empty path segments ('//')"
+  if [[ $val =~ [[:cntrl:]] ]]; then
     die "repo_key cannot contain control characters"
   fi
   local seg
   local IFS='/'
   local -a parts
-  read -r -a parts <<< "$val"
+  read -r -a parts <<<"$val"
   for seg in "${parts[@]}"; do
-    [[ -n "$seg" && "$seg" != "." && "$seg" != ".." ]] || die "repo_key contains unsafe segment: '${val}'"
-    [[ "$seg" != -* ]] || die "repo_key segment cannot start with '-': '${val}'"
+    [[ -n $seg && $seg != "." && $seg != ".." ]] || die "repo_key contains unsafe segment: '${val}'"
+    [[ $seg != -* ]] || die "repo_key segment cannot start with '-': '${val}'"
   done
   local flattened="${val//\//__}"
-  [[ -n "$flattened" && "$flattened" != "." && "$flattened" != ".." && "$flattened" != */* && "$flattened" != -* ]] \
-    || die "repo_key resolves to unsafe directory name: '${val}'"
+  [[ -n $flattened && $flattened != "." && $flattened != ".." && $flattened != */* && $flattened != -* ]] ||
+    die "repo_key resolves to unsafe directory name: '${val}'"
 }
 
 verify_strict_containment() {
@@ -213,10 +213,10 @@ is_safe_distinct_legacy_branch() {
   local out_dir="$1"
   local legacy_repo_dir="$2"
   local legacy_branch_dir="$3"
-  [[ -d "$legacy_branch_dir" ]] || return 1
-  [[ ! -L "$legacy_repo_dir" && ! -L "$legacy_branch_dir" ]] || return 1
-  [[ "$legacy_branch_dir" != "$out_dir" ]] || return 1
-  [[ ! "$legacy_branch_dir" -ef "$out_dir" ]] || return 1
+  [[ -d $legacy_branch_dir ]] || return 1
+  [[ ! -L $legacy_repo_dir && ! -L $legacy_branch_dir ]] || return 1
+  [[ $legacy_branch_dir != "$out_dir" ]] || return 1
+  [[ ! $legacy_branch_dir -ef $out_dir ]] || return 1
   "$PYTHON_BIN" - "$out_dir" "$legacy_branch_dir" <<'PY'
 import pathlib, sys
 out_res = pathlib.Path(sys.argv[1]).resolve()
@@ -228,15 +228,15 @@ PY
 
 validate_safe_segment "drive_repo_folder_name" "$DRIVE_REPO_SAFE"
 validate_safe_segment "branch_name" "$BRANCH_SAFE"
-if [[ "$REPO_KEY_EXPLICIT" -eq 1 ]]; then
+if [[ $REPO_KEY_EXPLICIT -eq 1 ]]; then
   validate_repo_key "$REPO_KEY_OPT"
 fi
 
-if [[ -n "$MANIFEST_DIR_OPT" && ! -d "$MANIFEST_DIR_OPT" ]]; then
+if [[ -n $MANIFEST_DIR_OPT && ! -d $MANIFEST_DIR_OPT ]]; then
   die "manifest directory does not exist: $MANIFEST_DIR_OPT"
 fi
 
-if [[ ! -d "$REPO_PATH" ]]; then
+if [[ ! -d $REPO_PATH ]]; then
   die "repository path does not exist: $REPO_PATH"
 fi
 
@@ -249,15 +249,16 @@ IS_BARE_REPO="$(git -C "$REPO_PATH" rev-parse --is-bare-repository 2>/dev/null |
 CURRENT_HEAD_SHA="$(git -C "$REPO_PATH" rev-parse --verify HEAD 2>/dev/null || true)"
 CURRENT_BRANCH_NAME="$(git -C "$REPO_PATH" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
 BRANCH_IS_CHECKED_OUT=0
-if [[ "$IS_BARE_REPO" != "true" && -n "$CURRENT_HEAD_SHA" && "$CURRENT_HEAD_SHA" == "$HEAD_SHA" ]]; then
-  if [[ "$BRANCH" == "HEAD" ]] \
-     || [[ -n "$CURRENT_BRANCH_NAME" && ( "$BRANCH" == "$CURRENT_BRANCH_NAME" || "$BRANCH" == "refs/heads/${CURRENT_BRANCH_NAME}" ) ]]; then
+if [[ $IS_BARE_REPO != "true" && -n $CURRENT_HEAD_SHA && $CURRENT_HEAD_SHA == "$HEAD_SHA" ]]; then
+  if [[ $BRANCH == "HEAD" ]] ||
+    [[ -n $CURRENT_BRANCH_NAME && ($BRANCH == "$CURRENT_BRANCH_NAME" || $BRANCH == "refs/heads/${CURRENT_BRANCH_NAME}") ]]; then
     BRANCH_IS_CHECKED_OUT=1
   fi
 fi
 
 # Validate existing drive-ids.json up front, reject unmapped reserved 'root' folder key before any Drive calls, and derive DRIVE_ROOT_ID
-RESOLVED_ROOT_ID="$("$PYTHON_BIN" - "$DRIVE_IDS_FILE" "${DRIVE_ROOT_ID:-}" "$DEFAULT_ROOT_ID" "$REPO_KEY_EXPLICIT" "$DRIVE_REPO_SAFE" <<'PY'
+RESOLVED_ROOT_ID="$(
+  "$PYTHON_BIN" - "$DRIVE_IDS_FILE" "${DRIVE_ROOT_ID:-}" "$DEFAULT_ROOT_ID" "$REPO_KEY_EXPLICIT" "$DRIVE_REPO_SAFE" <<'PY'
 import json, pathlib, sys
 ids_path = pathlib.Path(sys.argv[1])
 env_root = sys.argv[2].strip()
@@ -303,9 +304,9 @@ OUT_DIR="${OUT_REPO_DIR}/${BRANCH_SAFE}"
 # Verify OUT_REPO_DIR & OUT_DIR are strictly nested under PATCHES_ROOT and are not symlinks
 verify_strict_containment "OUT_REPO_DIR" "$PATCHES_ROOT" "$OUT_REPO_DIR"
 verify_strict_containment "OUT_DIR" "$PATCHES_ROOT" "$OUT_DIR"
-[[ ! -L "$OUT_REPO_DIR" ]] || die "OUT_REPO_DIR cannot be a symlink: $OUT_REPO_DIR"
-[[ ! -L "$OUT_DIR" ]] || die "OUT_DIR cannot be a symlink: $OUT_DIR"
-if [[ "$REPO_KEY_EXPLICIT" -eq 1 ]]; then
+[[ ! -L $OUT_REPO_DIR ]] || die "OUT_REPO_DIR cannot be a symlink: $OUT_REPO_DIR"
+[[ ! -L $OUT_DIR ]] || die "OUT_DIR cannot be a symlink: $OUT_DIR"
+if [[ $REPO_KEY_EXPLICIT -eq 1 ]]; then
   verify_strict_containment "LEGACY_REPO_DIR" "$PATCHES_ROOT" "${PATCHES_ROOT}/${REPO_KEY_OPT//\//__}"
   verify_strict_containment "LEGACY_BRANCH_DIR" "$PATCHES_ROOT" "${PATCHES_ROOT}/${REPO_KEY_OPT//\//__}/${BRANCH//\//__}"
 fi
@@ -324,7 +325,8 @@ git -C "$REPO_PATH" format-patch \
   "${BASE_SHA}..${HEAD_SHA}" >/dev/null
 
 # Enumerate staged *.patch files via file-based JSON metadata (avoids argv/ARG_MAX limits)
-PATCH_COUNT="$("$PYTHON_BIN" - "$STAGE_DIR" "$META_DIR/patches.json" <<'PY'
+PATCH_COUNT="$(
+  "$PYTHON_BIN" - "$STAGE_DIR" "$META_DIR/patches.json" <<'PY'
 import json, pathlib, sys
 stage_dir = pathlib.Path(sys.argv[1])
 out_path = pathlib.Path(sys.argv[2])
@@ -337,7 +339,7 @@ print(len(patches))
 PY
 )" || exit 1
 
-if [[ "$PATCH_COUNT" -eq 0 ]]; then
+if [[ $PATCH_COUNT -eq 0 ]]; then
   echo "INFO: 0 commits in ${BASE_REF}..${BRANCH}; will sync README/manifests and prune any stale remote *.patch files."
 fi
 
@@ -346,28 +348,28 @@ STAGED_MANIFESTS=()
 MANIFEST_SOURCES=()
 for manifest_name in "PR_SERIES_MANIFEST.md" "PR_SERIES_MANIFEST.json"; do
   src_label=""
-  if [[ -n "$MANIFEST_DIR_OPT" && -f "${MANIFEST_DIR_OPT}/${manifest_name}" ]]; then
+  if [[ -n $MANIFEST_DIR_OPT && -f "${MANIFEST_DIR_OPT}/${manifest_name}" ]]; then
     cp -- "${MANIFEST_DIR_OPT}/${manifest_name}" "${STAGE_DIR}/${manifest_name}"
     src_label="manifest-dir:${MANIFEST_DIR_OPT}/${manifest_name}"
-  elif [[ "$BRANCH_IS_CHECKED_OUT" -eq 1 && -f "${REPO_PATH}/${manifest_name}" ]]; then
+  elif [[ $BRANCH_IS_CHECKED_OUT -eq 1 && -f "${REPO_PATH}/${manifest_name}" ]]; then
     cp -- "${REPO_PATH}/${manifest_name}" "${STAGE_DIR}/${manifest_name}"
     src_label="repo-root:${REPO_PATH}/${manifest_name}"
   elif [[ "$(git -C "$REPO_PATH" cat-file -t "${HEAD_SHA}:${manifest_name}" 2>/dev/null || true)" == "blob" ]]; then
-    git -C "$REPO_PATH" cat-file blob "${HEAD_SHA}:${manifest_name}" > "${STAGE_DIR}/${manifest_name}"
+    git -C "$REPO_PATH" cat-file blob "${HEAD_SHA}:${manifest_name}" >"${STAGE_DIR}/${manifest_name}"
     src_label="branch-tree:${BRANCH}:${manifest_name}"
   elif [[ -f "${OUT_DIR}/${manifest_name}" ]]; then
     cp -- "${OUT_DIR}/${manifest_name}" "${STAGE_DIR}/${manifest_name}"
     src_label="existing-out-dir:${OUT_DIR}/${manifest_name}"
   fi
-  if [[ -n "$src_label" ]]; then
+  if [[ -n $src_label ]]; then
     STAGED_MANIFESTS+=("$manifest_name")
     MANIFEST_SOURCES+=("${manifest_name}=${src_label}")
   fi
 done
 
 if [[ -f "${STAGE_DIR}/PR_SERIES_MANIFEST.json" ]]; then
-  "$PYTHON_BIN" -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' "${STAGE_DIR}/PR_SERIES_MANIFEST.json" \
-    || die "PR_SERIES_MANIFEST.json is not valid JSON"
+  "$PYTHON_BIN" -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' "${STAGE_DIR}/PR_SERIES_MANIFEST.json" ||
+    die "PR_SERIES_MANIFEST.json is not valid JSON"
 fi
 
 # Persist manifest metadata inside META_DIR (at most 2 items)
@@ -391,7 +393,7 @@ gdrive_ls_json_to_file() {
   local folder_id="$1"
   local out_file="$2"
   local raw_file="${out_file}.raw"
-  "$GDRIVE_BIN" readonly ls "$folder_id" --max 0 --json > "$raw_file" || return 1
+  "$GDRIVE_BIN" readonly ls "$folder_id" --max 0 --json >"$raw_file" || return 1
   "$PYTHON_BIN" - "$raw_file" "$out_file" <<'PY' || return 1
 import json, pathlib, sys
 raw_path = pathlib.Path(sys.argv[1])
@@ -456,29 +458,29 @@ ensure_folder() {
   gdrive_ls_json_to_file "$parent_id" "$ls_file" || return 1
   local existing
   existing="$(find_folder_in_ls_file "$ls_file" "$name")" || return 1
-  if [[ -n "$existing" ]]; then
+  if [[ -n $existing ]]; then
     echo "$existing"
     return 0
   fi
-  if [[ "$DRY_RUN" -eq 1 ]]; then
+  if [[ $DRY_RUN -eq 1 ]]; then
     echo "[DRY-RUN] Would create Drive folder '${name}' under parent '${parent_id}'" >&2
     echo ""
     return 0
   fi
   local mkdir_file="${ls_file}.mkdir"
-  "$GDRIVE_BIN" mutate mkdir "$name" --parent "$parent_id" --json > "$mkdir_file" || return 1
+  "$GDRIVE_BIN" mutate mkdir "$name" --parent "$parent_id" --json >"$mkdir_file" || return 1
   local created_id
   created_id="$(extract_id_from_mutate_file "$mkdir_file")" || return 1
-  if [[ -z "$created_id" ]]; then
+  if [[ -z $created_id ]]; then
     gdrive_ls_json_to_file "$parent_id" "$ls_file" || return 1
     created_id="$(find_folder_in_ls_file "$ls_file" "$name")" || return 1
   fi
-  if [[ -z "$created_id" ]]; then
+  if [[ -z $created_id ]]; then
     local search_file="${ls_file}.search"
-    "$GDRIVE_BIN" readonly search --parent-id "$parent_id" --name-exact "$name" --type folder --json > "$search_file" || return 1
+    "$GDRIVE_BIN" readonly search --parent-id "$parent_id" --name-exact "$name" --type folder --json >"$search_file" || return 1
     created_id="$(find_folder_in_ls_file "$search_file" "$name")" || return 1
   fi
-  if [[ -z "$created_id" ]]; then
+  if [[ -z $created_id ]]; then
     die "failed to resolve Drive folder ID after creating '${name}' under '${parent_id}'"
   fi
   echo "$created_id"
@@ -579,7 +581,7 @@ verify_strict_containment "LEGACY_REPO_DIR" "$PATCHES_ROOT" "$LEGACY_REPO_DIR"
 verify_strict_containment "LEGACY_BRANCH_DIR" "$PATCHES_ROOT" "$LEGACY_BRANCH_DIR"
 
 BRANCH_FOLDER_ID=""
-if [[ -n "$REPO_FOLDER_ID" ]]; then
+if [[ -n $REPO_FOLDER_ID ]]; then
   BRANCH_FOLDER_ID="$(ensure_folder "$BRANCH_SAFE" "$REPO_FOLDER_ID" "$META_DIR/ls_repo.json")" || exit 1
 fi
 
@@ -633,10 +635,10 @@ PY
 
 # Fetch existing remote items inside branch folder into file (never argv!)
 REMOTE_LS_FILE="$META_DIR/remote_ls.json"
-if [[ -n "$BRANCH_FOLDER_ID" ]]; then
+if [[ -n $BRANCH_FOLDER_ID ]]; then
   gdrive_ls_json_to_file "$BRANCH_FOLDER_ID" "$REMOTE_LS_FILE" || exit 1
 else
-  printf '[]\n' > "$REMOTE_LS_FILE"
+  printf '[]\n' >"$REMOTE_LS_FILE"
 fi
 
 # Build deterministic sync plan + NUL-delimited actions.bin synchronously via Python
@@ -736,7 +738,7 @@ with actions_bin_path.open("wb") as out:
             out.write(field.encode("utf-8") + b"\0")
 PY
 
-if [[ "$DRY_RUN" -eq 1 ]]; then
+if [[ $DRY_RUN -eq 1 ]]; then
   "$PYTHON_BIN" - "$PLAN_FILE" "$OUT_DIR" "$DRIVE_IDS_FILE" "$REPO_KEY" "$BRANCH" \
     "$DRIVE_REPO_SAFE" "$REPO_FOLDER_ID" "$BRANCH_SAFE" "$BRANCH_FOLDER_ID" \
     "$PATCH_COUNT" "$META_DIR/manifest_sources.json" <<'PY'
@@ -789,27 +791,27 @@ cp -a -- "$STAGE_DIR/." "$OUT_DIR/"
 
 # 2. Execute Drive plan safely from pre-generated file (zero process substitution, zero MAX_ARG_STRLEN)
 TRASHED_COUNT=0
-while IFS= read -r -d '' act_type && \
-      IFS= read -r -d '' act_id && \
-      IFS= read -r -d '' act_rel && \
-      IFS= read -r -d '' act_mime && \
-      IFS= read -r -d '' act_name; do
+while IFS= read -r -d '' act_type &&
+  IFS= read -r -d '' act_id &&
+  IFS= read -r -d '' act_rel &&
+  IFS= read -r -d '' act_mime &&
+  IFS= read -r -d '' act_name; do
   case "$act_type" in
-    UPLOAD)
-      "$GDRIVE_BIN" mutate upload "${OUT_DIR}/${act_rel}" --parent "$BRANCH_FOLDER_ID" --mime-type "$act_mime" >/dev/null
-      ;;
-    UPDATE)
-      "$GDRIVE_BIN" mutate update "$act_id" "${OUT_DIR}/${act_rel}" --mime-type "$act_mime" >/dev/null
-      ;;
-    TRASH)
-      "$GDRIVE_BIN" mutate trash "$act_id" >/dev/null
-      TRASHED_COUNT=$((TRASHED_COUNT + 1))
-      ;;
-    *)
-      die "unknown planned action: $act_type"
-      ;;
+  UPLOAD)
+    "$GDRIVE_BIN" mutate upload "${OUT_DIR}/${act_rel}" --parent "$BRANCH_FOLDER_ID" --mime-type "$act_mime" >/dev/null
+    ;;
+  UPDATE)
+    "$GDRIVE_BIN" mutate update "$act_id" "${OUT_DIR}/${act_rel}" --mime-type "$act_mime" >/dev/null
+    ;;
+  TRASH)
+    "$GDRIVE_BIN" mutate trash "$act_id" >/dev/null
+    TRASHED_COUNT=$((TRASHED_COUNT + 1))
+    ;;
+  *)
+    die "unknown planned action: $act_type"
+    ;;
   esac
-done < "$ACTIONS_BIN"
+done <"$ACTIONS_BIN"
 
 # 3. Post-sync verification & final remote ID extraction (file-backed)
 FINAL_LS_FILE="$META_DIR/final_ls.json"
@@ -960,19 +962,19 @@ PY
 
 # 5. Handle legacy `__` staging directories safely (strict containment + symlink/alias guards)
 if is_safe_distinct_legacy_branch "$OUT_DIR" "$LEGACY_REPO_DIR" "$LEGACY_BRANCH_DIR"; then
-  if [[ "$CLEANUP_LEGACY" -eq 1 ]]; then
+  if [[ $CLEANUP_LEGACY -eq 1 ]]; then
     verify_strict_containment "LEGACY_BRANCH_DIR" "$PATCHES_ROOT" "$LEGACY_BRANCH_DIR"
     verify_strict_containment "LEGACY_REPO_DIR" "$PATCHES_ROOT" "$LEGACY_REPO_DIR"
     rm -rf -- "$LEGACY_BRANCH_DIR"
-    if [[ ! -L "$LEGACY_REPO_DIR" && "$LEGACY_REPO_DIR" != "$OUT_REPO_DIR" && ! "$LEGACY_REPO_DIR" -ef "$OUT_REPO_DIR" ]]; then
+    if [[ ! -L $LEGACY_REPO_DIR && $LEGACY_REPO_DIR != "$OUT_REPO_DIR" && ! $LEGACY_REPO_DIR -ef $OUT_REPO_DIR ]]; then
       rmdir -- "$LEGACY_REPO_DIR" 2>/dev/null || true
     fi
     echo "Cleaned up legacy staging dir: ${LEGACY_BRANCH_DIR}"
   else
     echo "Note: legacy staging dir exists at ${LEGACY_BRANCH_DIR}; canonical dir is ${OUT_DIR} (pass --cleanup-legacy to remove)."
   fi
-elif [[ "$CLEANUP_LEGACY" -eq 1 && "$LEGACY_BRANCH_DIR" != "$OUT_DIR" ]] \
-     && [[ -L "$LEGACY_REPO_DIR" || -L "$LEGACY_BRANCH_DIR" || "$LEGACY_BRANCH_DIR" -ef "$OUT_DIR" ]]; then
+elif [[ $CLEANUP_LEGACY -eq 1 && $LEGACY_BRANCH_DIR != "$OUT_DIR" ]] &&
+  [[ -L $LEGACY_REPO_DIR || -L $LEGACY_BRANCH_DIR || $LEGACY_BRANCH_DIR -ef $OUT_DIR ]]; then
   echo "Skipping legacy cleanup: ${LEGACY_BRANCH_DIR} traverses a symlink or aliases canonical ${OUT_DIR}"
 fi
 
@@ -980,6 +982,9 @@ fi
 BRANCH_URL="$("$GDRIVE_BIN" readonly url "$BRANCH_FOLDER_ID")" || exit 1
 MANIFEST_SUMMARY="none"
 if [[ ${#STAGED_MANIFESTS[@]} -gt 0 ]]; then
-  MANIFEST_SUMMARY="$(IFS=', '; echo "${STAGED_MANIFESTS[*]}")"
+  MANIFEST_SUMMARY="$(
+    IFS=', '
+    echo "${STAGED_MANIFESTS[*]}"
+  )"
 fi
 echo "Synced ${BRANCH} (${PATCH_COUNT} patches, ${TRASHED_COUNT} stale trashed, manifests: ${MANIFEST_SUMMARY}) to ${BRANCH_URL}"

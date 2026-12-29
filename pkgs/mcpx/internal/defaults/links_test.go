@@ -158,6 +158,13 @@ func TestEveryDocumentationLinkResolves(t *testing.T) {
 				}
 			}
 			if _, err := os.Stat(abs); err != nil {
+				// The Nix package source is pkgs/mcpx, not the whole
+				// monorepo. A relative link may intentionally point to a
+				// repository document outside that source; it is checked in a
+				// full checkout when present, but cannot be a packaged file.
+				if ref.relative && !pathWithinRoot(repoRoot, abs) {
+					continue
+				}
 				rel, _ := filepath.Rel(repoRoot, doc)
 				dangling = append(dangling,
 					filepath.ToSlash(rel)+":"+strconv.Itoa(ref.line)+": "+ref.raw)
@@ -168,6 +175,40 @@ func TestEveryDocumentationLinkResolves(t *testing.T) {
 	if len(dangling) > 0 {
 		t.Errorf("documentation names %d file(s) that do not exist:\n  %s",
 			len(dangling), strings.Join(dangling, "\n  "))
+	}
+}
+
+// pathWithinRoot reports whether path stays under root after cleaning. The
+// docs test uses it to distinguish missing package files from valid links into
+// files that a package-only source archive does not contain.
+func pathWithinRoot(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func TestPathWithinRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "module")
+	tests := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{name: "root", path: root, want: true},
+		{name: "nested file", path: filepath.Join(root, "internal", "defaults", "README.md"), want: true},
+		{name: "sibling repository doc", path: filepath.Join(root, "..", "doc", "README.md"), want: false},
+		{name: "parent directory", path: filepath.Join(root, ".."), want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			// Oracle: a cleaned relative path is within root exactly when it
+			// is neither `..` nor starts with a parent-directory component.
+			if got := pathWithinRoot(root, test.path); got != test.want {
+				t.Fatalf("pathWithinRoot(%q, %q) = %t, want %t", root, test.path, got, test.want)
+			}
+		})
 	}
 }
 

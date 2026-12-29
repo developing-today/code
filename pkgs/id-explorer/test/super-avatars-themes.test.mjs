@@ -17,6 +17,8 @@ import {
   getSharedAudio,
   resetSharedAudioForTests,
 } from "../community/audio.mjs";
+import { isPoolAppId as queueIsPoolAppId } from "../src/queues.mjs";
+import { isPoolExcluded as leagueIsPoolExcluded } from "../src/league.mjs";
 import {
   SCALE_FACTORS,
   FACINGS,
@@ -2278,3 +2280,249 @@ test("Round 4 regression oracle • addProof blocks JSON __proto__ prototype swa
   assert.equal(n1MatchRes.valid, true);
   assert.equal(n1MatchRes.badge.id, "arcade_champion");
 });
+
+test("oracle (#28182): pool decoder parity across queues, league, and sprites-25d; single-read TOCTOU guards; addProof inherited status", () => {
+  // 1. Cross-module isPoolAppId parity across obfuscated and benign vectors.
+  const parityVectors = [
+    "pool",
+    "POOL",
+    "super-backroom-pool",
+    "backroom-pool",
+    "super-pool",
+    "pool-table",
+    "backroom-pool-table",
+    "super-pool-table",
+    "super-backroom-pool-table",
+    "backroomPool",
+    "poolTable",
+    "superBackroomPool",
+    "pool_table",
+    "super.pool.table",
+    "super:backroom:pool",
+    "super.backroom/pool",
+    "super_backroom\\pool",
+    "super\u200bbackroom\u00adpool",
+    "super\u200cbackroom\u200dpool\u200btable",
+    "super%252Dbackroom%252Dpool",
+    "%252525252525252570%25252525252525256f%25252525252525256f%25252525252525256c",
+    "bad%ZZ",
+    "pool\ud800",
+    "safe\ud800",
+    "100% Bricks",
+    "p\u200bool",
+    "p\u17b4ool",
+    "p\u17b5ool",
+    "ｐｏｏｌ",
+    "ｓｕｐｅｒ－ｐｏｏｌ",
+    "p\u2212o\u2212o\u2212l",
+    "pool\u3002table",
+    "pool\uff61table",
+    "pool:table",
+    "pool\u2013table",
+    "pool\u2043table",
+    "pool-chemistry",
+    "carpool",
+    "whirlpool",
+    "threadpool",
+    "pool-physics",
+    "poolside-sim",
+    "bricks",
+    "rally",
+    "pool-tournament-not-backroom",
+    "",
+    "   ",
+    "super-pool-party",
+    "arcade-pool-sim",
+    "p\u0000ool",
+    "p\u034fool",
+    "p\u061cool",
+    "p\u115fool",
+    "p\u1160ol",
+    "p\u2800ool",
+    "p\u3164ool",
+    "p\ufeffool",
+    "p\uffa0ool",
+    "po\u0301ol",
+    "p%6f%6fl",
+    "p%256f%256fl",
+    "pool%20table",
+    "super%2Fbackroom%2Fpool",
+    "super%5Cpool",
+    "super%3Apool",
+    "super%2Dpool",
+    "super%5Fpool",
+    "super%2Epool",
+    "POOL\tTABLE",
+    "POOL\nTABLE",
+    "backroom--pool",
+    "---pool---",
+    "super..backroom..pool",
+    "pool\u2014table",
+    "pool\u2010table",
+    "pool\u2011table",
+    "pool\u2012table",
+    "pool\u2015table",
+    "p%25256f%25256fl",
+    "pool\u00a0table",
+    "super\u200epool",
+  ];
+  assert.ok(parityVectors.length >= 79, `expected >=79 vectors, got ${parityVectors.length}`);
+  for (const v of parityVectors) {
+    const q = queueIsPoolAppId(v);
+    const l = leagueIsPoolExcluded(v);
+    const s = isPoolAppId(v);
+    assert.equal(q, l, `queues vs league diverged on ${JSON.stringify(v)}`);
+    assert.equal(s, l, `sprites-25d vs league diverged on ${JSON.stringify(v)}`);
+  }
+  assert.equal(isPoolReference("100% Clear"), false, "free-form titles with literal % must stay allowed");
+  assert.equal(isPoolReference("p\u2212o\u2212o\u2212l"), true, "unicode minus separator must be caught in isPoolReference");
+
+  // 2. verifyAchievementClaim reads proof.expiresAt strictly once.
+  const expStore = createProofStore({ secretKey: "exp-secret" });
+  const { proof: baseExpProof, claim: expClaim } = expStore.issueSignedProof({
+    achievementId: "arcade_champion",
+    playerId: VALID_ID_A,
+    proofId: "prf-exp",
+    runId: "run-exp",
+    issuedAt: 1000,
+    expiresAt: 10000,
+  });
+  let expiresReads = 0;
+  const flippingExpProof = { ...baseExpProof };
+  Object.defineProperty(flippingExpProof, "expiresAt", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      expiresReads++;
+      return expiresReads === 1 ? 10000 : 500;
+    },
+  });
+  const expRes = verifyAchievementClaim(expClaim, new Map([["prf-exp", flippingExpProof]]), {
+    secretKey: "exp-secret",
+    nowMs: 2000,
+  });
+  assert.equal(expiresReads, 1, "verifyAchievementClaim must read proof.expiresAt strictly once");
+  assert.equal(expRes.valid, true);
+
+  // 3. postChat and sendSticker read msg.senderId strictly once.
+  const mgr = createBubbleManager({ clock: timeline(1000) });
+  let chatSenderReads = 0;
+  const chatMsg = { text: "hello" };
+  Object.defineProperty(chatMsg, "senderId", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      chatSenderReads++;
+      return chatSenderReads === 1 ? VALID_ID_A : VALID_ID_B;
+    },
+  });
+  const chatRes = mgr.postChat(chatMsg);
+  assert.equal(chatSenderReads, 1, "postChat must read msg.senderId strictly once");
+  assert.equal(chatRes.ok, true);
+  assert.equal(chatRes.bubble.senderId, VALID_ID_A);
+
+  let stickerSenderReads = 0;
+  const stickerMsg = { stickerId: "heart", targetId: VALID_ID_B, targetName: "Dawn" };
+  Object.defineProperty(stickerMsg, "senderId", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      stickerSenderReads++;
+      return stickerSenderReads === 1 ? VALID_ID_A : VALID_ID_B;
+    },
+  });
+  const stickerRes = mgr.sendSticker(stickerMsg);
+  assert.equal(stickerSenderReads, 1, "sendSticker must read msg.senderId strictly once");
+  assert.equal(stickerRes.ok, true);
+  assert.equal(stickerRes.bubble.senderId, VALID_ID_A);
+
+  // 4. addProof fails closed on proto-inherited revoked/verified and never promotes inherited verified: true.
+  const revStore = createProofStore({ secretKey: "rev-secret" });
+  const { proof: cleanRevProof, claim: revClaim } = signAchievementProof(
+    {
+      achievementId: "arcade_champion",
+      playerId: VALID_ID_A,
+      proofId: "prf-proto-rev",
+      runId: "run-proto-rev",
+      issuedAt: 1000,
+      expiresAt: 10000,
+    },
+    "rev-secret",
+  );
+  const { revoked: _omitRev, ...revProofBase } = cleanRevProof;
+  const protoRevoked = Object.assign(Object.create({ revoked: true }), revProofBase);
+  const storedRevoked = revStore.addProof(protoRevoked);
+  assert.equal(storedRevoked.revoked, true);
+  assert.equal(Object.hasOwn(storedRevoked, "revoked"), true);
+  assert.equal(verifyAchievementClaim(revClaim, revStore, { nowMs: 2000 }).reason, "proof_revoked");
+
+  const { proof: cleanUnvProof, claim: unvClaim } = signAchievementProof(
+    {
+      achievementId: "arcade_champion",
+      playerId: VALID_ID_A,
+      proofId: "prf-proto-unv",
+      runId: "run-proto-unv",
+      issuedAt: 1000,
+      expiresAt: 10000,
+    },
+    "rev-secret",
+  );
+  const { verified: _omitVer, ...unvProofBase } = cleanUnvProof;
+  const protoUnverified = Object.assign(Object.create({ verified: false }), unvProofBase);
+  const storedUnverified = revStore.addProof(protoUnverified);
+  assert.equal(storedUnverified.verified, false);
+  assert.equal(Object.hasOwn(storedUnverified, "verified"), true);
+  assert.equal(verifyAchievementClaim(unvClaim, revStore, { nowMs: 2000 }).reason, "unverified_proof");
+
+  const protoVerified = Object.assign(Object.create({ verified: true }), {
+    ...unvProofBase,
+    proofId: "prf-proto-trust",
+  });
+  const storedNoPromo = revStore.addProof(protoVerified);
+  assert.equal(Object.hasOwn(storedNoPromo, "verified"), false, "proto-inherited verified: true must not be promoted");
+
+  let ownRevReads = 0;
+  let ownVerReads = 0;
+  const getterRec = { proofId: "prf-own-status", achievementId: "arcade_debut", playerId: VALID_ID_A };
+  Object.defineProperty(getterRec, "revoked", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      ownRevReads++;
+      return ownRevReads > 1;
+    },
+  });
+  Object.defineProperty(getterRec, "verified", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      ownVerReads++;
+      return ownVerReads === 1;
+    },
+  });
+  const storedGetter = revStore.addProof(getterRec);
+  assert.equal(ownRevReads, 1, "addProof must read record.revoked strictly once");
+  assert.equal(ownVerReads, 1, "addProof must read record.verified strictly once");
+  assert.equal(storedGetter.revoked, false);
+  assert.equal(storedGetter.verified, true);
+
+  // 5. drawAchievementBadge reads avatarState.id strictly once.
+  const out = recorder();
+  let actorIdReads = 0;
+  const avatarState = { activeAchievement: expRes.badge };
+  Object.defineProperty(avatarState, "id", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      actorIdReads++;
+      return actorIdReads === 1 ? VALID_ID_A : VALID_ID_B;
+    },
+  });
+  const drawn = drawAchievementBadge(out.c, avatarState, 100, 120, {
+    mutedIds: new Set([VALID_ID_C]),
+    blockedIds: new Set([VALID_ID_B]),
+  });
+  assert.equal(actorIdReads, 1, "drawAchievementBadge must read avatarState.id strictly once");
+  assert.ok(drawn, "badge should render for unmuted/unblocked single-read actorId");
+});
+

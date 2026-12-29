@@ -82,14 +82,14 @@ Scale arithmetic. 10^7/day is about 116 events/s on average, with peaks some mul
 
 ### 2.1 Mergeability by statistic
 
-| Statistic | Mergeable from partial summaries? | How |
-|---|---|---|
-| count, sum | yes, exact | add |
-| min, max | yes, exact | min/max |
-| mean | yes, exact | sum/count |
-| variance / stddev | yes, exact up to float rounding | Welford per cell, combined with Chan et al. |
-| median, p90, p99, p99.9, Q1, Q3, IQR | **no** from summaries | need a sketch or the raw values |
-| mode | **no** from summaries | needs a value-count map (exact, grows with distinct values) or raw values |
+| Statistic                            | Mergeable from partial summaries? | How                                                                       |
+| ------------------------------------ | --------------------------------- | ------------------------------------------------------------------------- |
+| count, sum                           | yes, exact                        | add                                                                       |
+| min, max                             | yes, exact                        | min/max                                                                   |
+| mean                                 | yes, exact                        | sum/count                                                                 |
+| variance / stddev                    | yes, exact up to float rounding   | Welford per cell, combined with Chan et al.                               |
+| median, p90, p99, p99.9, Q1, Q3, IQR | **no** from summaries             | need a sketch or the raw values                                           |
+| mode                                 | **no** from summaries             | needs a value-count map (exact, grows with distinct values) or raw values |
 
 Welford's online update and Chan's parallel merge are given in https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance. The merged M2 is `M2_a + M2_b + delta² · n_a · n_b / n`, with `delta = mean_b − mean_a`.
 
@@ -109,6 +109,7 @@ Recommendation: use **DDSketch-style log buckets** for latency and cost-like pos
 ### 2.3 Prototype results on mergeability
 
 From `prototypes/stats_rollup_oracle.py` **[prototype]**:
+
 - 200 seeds × 8,000 synthetic events × 48 hours × 36 groups, two-level rollup (hour cells merged to day cells in shuffled order).
 - 14,400 day-group cells checked.
 - Exact equality for count, sum, min, max and mode. Mean and stddev matched the direct oracle within relative 1e-9.
@@ -227,6 +228,7 @@ Map the brief §5 outcome list to a closed enum with a definition each, and stor
 ### 6.1 Measured (prototype, synthetic)
 
 From `prototypes/stats_rollup_oracle.py` seed 0 **[prototype]**:
+
 - 8,000 events: raw JSON ≈ 99.3 bytes/event (794,377 B total).
 - Hour-level mergeable states: 1,714 cells, 280,263 B (≈ 35% of raw). The exact value map (`vals`) dominates; the histogram is small.
 - Day-level states: 72 cells, 105,548 B (≈ 13% of raw).
@@ -237,10 +239,10 @@ From `prototypes/stats_rollup_oracle.py` seed 0 **[prototype]**:
 Assume 100 B/event (prototype-like, uncompressed) or 500 B/event (wide, uncompressed). Do not compress.
 
 | events/day | 100 B/event: per day | per year | 500 B/event: per day | per year |
-|---|---|---|---|---|
-| 10^5 | 10 MB | 3.7 GB | 50 MB | 18 GB |
-| 10^6 | 100 MB | 37 GB | 500 MB | 180 GB |
-| 10^7 | 1 GB | 365 GB | 5 GB | 1.8 TB |
+| ---------- | -------------------- | -------- | -------------------- | -------- |
+| 10^5       | 10 MB                | 3.7 GB   | 50 MB                | 18 GB    |
+| 10^6       | 100 MB               | 37 GB    | 500 MB               | 180 GB   |
+| 10^7       | 1 GB                 | 365 GB   | 5 GB                 | 1.8 TB   |
 
 **[estimate]**. Against the D1 10 GB cap, 10^6 events/day fills one database in about 100 days (100 B) or 20 days (500 B). This is why D1 needs monthly sharding. Compression of Parquet typically reduces such data a lot; the factor is **[unverified]** for our data and must be measured in the first month (brief §6 asks us to measure growth).
 
@@ -266,20 +268,20 @@ Assume 100 B/event (prototype-like, uncompressed) or 500 B/event (wide, uncompre
 
 Cost is order-of-magnitude for 10^5–10^7 events/day. "V2/V3/V4" placement follows the brief's version split; if the brief has no formal V-list, read it as V2 = next slice, V3 = after the first analytics, V4 = optional.
 
-| # | Option | Pros | Cons | Cost (order) | Scale | Reliability | Placement |
-|---|---|---|---|---|---|---|---|
-| 1 | **Parquet on R2 (raw) + daily mergeable state Parquet + DuckDB queries** (DuckDB via HF Space or Worker-side batch) | cheap, immutable, full granularity, easy to recompute states, fits daily pipeline | DuckDB concurrency limits; DuckLake catalog or manual manifest needed; not interactive for many users | very low | 10^7/day fine with partitioning | good (files are durable; pipeline re-runnable) | **V2** |
-| 2 | Same as 1 with **DuckLake** catalog (SQL catalog + Parquet) | snapshots, time travel, schema evolution, ACID | catalog to host; writes must go through DuckLake; ecosystem young | low | good | good | V2 or V3 (if snapshots needed early) |
-| 3 | **ClickHouse** (self-hosted or cloud), AggregatingMergeTree + materialized views + TTL rollup | best interactive group-by, native rollup via TTL, quantile states | ops load; cascading-view pitfalls; TTL rollup bugs reported | medium–high | excellent | good if run well | **V3/V4** — when interactive multi-user slicing is needed |
-| 4 | **Turso / libSQL** embedded replica of an operational DB | simple, SQLite everywhere, embedded reads | hosted-replica availability in question **[unverified]**; not for 10^7 history | low | low–medium | good | V2 for decision records, not for raw history |
-| 5 | **Cloudflare D1** (sharded per month) for operational tables | in-Workers, free-tier friendly, 10 GB per DB | 10 GB cap per DB; sharding is app work | low | medium | good | V2 for decision/review tables |
-| 6 | **Cloudflare Analytics Engine** for live counters | unlimited cardinality, Workers-native, cheap | sampling (weighted, adaptive), 3-month retention, one index, 16 KB blobs | low | very high ingest | not authoritative | V2 for live telemetry only, never as system of record |
-| 7 | **Postgres (Supabase) partitioned tables + hand-written rollups** | fleet already has Postgres, relational joins for outcomes, familiar | rollups are our code; quantiles need our sketches; no native continuous aggregates | low–medium | medium | good | **V2 for outcome and review tables** |
-| 8 | **TimescaleDB continuous aggregates** on Postgres | policy-driven rollups and retention | Supabase availability **[unverified]**; retention gotcha | medium | medium–high | good with care | V3 if Postgres path is chosen |
-| 9 | **Druid / Pinot** | real-time OLAP, streaming ingest | heavy ops; over-spec | high | very high | good | V4 only |
-| 10 | **Prometheus / Influx histograms** | ops-grade, mature dashboards | bucket-bounded quantile error; not for decision stats | low | high | good | infra health only, not decisions |
-| 11 | **OTel GenAI + collector → any backend** (ingest format, not the store) | standard `gen_ai.*` names, portable | attribute set incomplete for fleet tags; backend is still needed | low (format) | depends | good | **V2 for naming**; store per option 1 |
-| 12 | **Extend the existing roadmap-stats daily pipeline** (outputs into option 1) | reuses working code, no new service | batch only; not live | very low | fine at this scale | good | **V2 — yes** (brief §9 says extend, not replace) |
+| #   | Option                                                                                                              | Pros                                                                              | Cons                                                                                                  | Cost (order) | Scale                           | Reliability                                    | Placement                                                 |
+| --- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------ | ------------------------------- | ---------------------------------------------- | --------------------------------------------------------- |
+| 1   | **Parquet on R2 (raw) + daily mergeable state Parquet + DuckDB queries** (DuckDB via HF Space or Worker-side batch) | cheap, immutable, full granularity, easy to recompute states, fits daily pipeline | DuckDB concurrency limits; DuckLake catalog or manual manifest needed; not interactive for many users | very low     | 10^7/day fine with partitioning | good (files are durable; pipeline re-runnable) | **V2**                                                    |
+| 2   | Same as 1 with **DuckLake** catalog (SQL catalog + Parquet)                                                         | snapshots, time travel, schema evolution, ACID                                    | catalog to host; writes must go through DuckLake; ecosystem young                                     | low          | good                            | good                                           | V2 or V3 (if snapshots needed early)                      |
+| 3   | **ClickHouse** (self-hosted or cloud), AggregatingMergeTree + materialized views + TTL rollup                       | best interactive group-by, native rollup via TTL, quantile states                 | ops load; cascading-view pitfalls; TTL rollup bugs reported                                           | medium–high  | excellent                       | good if run well                               | **V3/V4** — when interactive multi-user slicing is needed |
+| 4   | **Turso / libSQL** embedded replica of an operational DB                                                            | simple, SQLite everywhere, embedded reads                                         | hosted-replica availability in question **[unverified]**; not for 10^7 history                        | low          | low–medium                      | good                                           | V2 for decision records, not for raw history              |
+| 5   | **Cloudflare D1** (sharded per month) for operational tables                                                        | in-Workers, free-tier friendly, 10 GB per DB                                      | 10 GB cap per DB; sharding is app work                                                                | low          | medium                          | good                                           | V2 for decision/review tables                             |
+| 6   | **Cloudflare Analytics Engine** for live counters                                                                   | unlimited cardinality, Workers-native, cheap                                      | sampling (weighted, adaptive), 3-month retention, one index, 16 KB blobs                              | low          | very high ingest                | not authoritative                              | V2 for live telemetry only, never as system of record     |
+| 7   | **Postgres (Supabase) partitioned tables + hand-written rollups**                                                   | fleet already has Postgres, relational joins for outcomes, familiar               | rollups are our code; quantiles need our sketches; no native continuous aggregates                    | low–medium   | medium                          | good                                           | **V2 for outcome and review tables**                      |
+| 8   | **TimescaleDB continuous aggregates** on Postgres                                                                   | policy-driven rollups and retention                                               | Supabase availability **[unverified]**; retention gotcha                                              | medium       | medium–high                     | good with care                                 | V3 if Postgres path is chosen                             |
+| 9   | **Druid / Pinot**                                                                                                   | real-time OLAP, streaming ingest                                                  | heavy ops; over-spec                                                                                  | high         | very high                       | good                                           | V4 only                                                   |
+| 10  | **Prometheus / Influx histograms**                                                                                  | ops-grade, mature dashboards                                                      | bucket-bounded quantile error; not for decision stats                                                 | low          | high                            | good                                           | infra health only, not decisions                          |
+| 11  | **OTel GenAI + collector → any backend** (ingest format, not the store)                                             | standard `gen_ai.*` names, portable                                               | attribute set incomplete for fleet tags; backend is still needed                                      | low (format) | depends                         | good                                           | **V2 for naming**; store per option 1                     |
+| 12  | **Extend the existing roadmap-stats daily pipeline** (outputs into option 1)                                        | reuses working code, no new service                                               | batch only; not live                                                                                  | very low     | fine at this scale              | good                                           | **V2 — yes** (brief §9 says extend, not replace)          |
 
 ### 7.1 Recommended V2 shape
 

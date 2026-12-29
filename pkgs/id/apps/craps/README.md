@@ -27,13 +27,31 @@ round ended, then the generator state and the seed. One that play could not
 leave (a point with no bet, a bank off the 10-chip steps or past 200, or a bet
 after the game ended) restores a new game.
 
+## Platforms and manifest
+
+Declared in `app.toml` (`id = "craps"`, `name = "Craps"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`, `[program]` `kind = "roc-world"` from `program/`, `[interfaces.web]` `mode = "adapter"` at route `/craps`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/craps-web.wasm"`, `purity = "pure"`, `permissions = []`):
+
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/craps-web.wasm`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (the five line-mode gateway targets share the `roc-world` program via `line_mode = true`).
+- **Host capability subscription (`wants`):** `game/Game.roc:191` returns `{}` (no host subscriptions or requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+
+## Host ABI & Platform Contracts
+
+- **Plaza ABI v1 (`program/main.roc`, `roc-world`):** Targets [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`plaza_*`, v1: `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) via [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) with `program = Game.program`.
+- **Web Wasm ABI v1 (`web/main.roc`, `roc-web-wasm`):** Targets [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`web_*`, v1) via [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) with `program = Game.program`, producing `web/craps-web.wasm` matching `app.toml` `wasm_bundle`.
+- **Native stdio (`stdio/main.roc`, `roc-stdio`):** Targets the native `x64musl` 3-callback stdio platform in [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`roc_init`, `roc_update`, `roc_view`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)) with `program = Inspect.stdio_resettable(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc).
+- **Capability & checkpoint contract:** Pure guest (`purity = "pure"`, `permissions = []` in `app.toml`); `wants = |_model| "{}"` at `game/Game.roc:191` under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), and `snapshot`/`restore` (`game/Game.roc:235`–`255`) encode fixed-width `utf8-text-v1` checkpoints.
+- **Text-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "text"` and `line_mode = true`.
+
 ## Build and test
 
 ```sh
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+(source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
 ```
 
-CI builds and tests it with the pinned Roc toolchain in the `id roc game`
+`stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`.
+
+CI builds and tests it (39 inline `expect` tests in `game/Game.roc`) with the pinned Roc toolchain in the `id roc game`
 workflow's board-games job.

@@ -1,8 +1,10 @@
-//! Portable screen mirroring `Screen.roc`: a cell grid with per-cell
-//! styles that renders to plain text or to the versioned JSON document
-//! (`{"kind":"screen","version":1,...}`) the host validates. A column is
-//! one Unicode scalar value. The default style (fg 0, bg 0, not bold)
-//! writes no style span, exactly like the Roc renderer.
+//! Portable screen mirroring `Screen.roc` for Plaza ABI v1 Rust guests
+//! (`../roc-world/ABI.md`, `plaza_view` / `plaza_layout` `screen/1` wire
+//! contract): a cell grid with per-cell styles that renders to plain text
+//! or to the versioned JSON document (`{"kind":"screen","version":1,...}`)
+//! the host validates. A column is one Unicode scalar value. The default
+//! style (fg 0, bg 0, not bold) writes no style span, exactly like the
+//! Roc renderer.
 
 use crate::grid::Grid;
 use crate::json::quote;

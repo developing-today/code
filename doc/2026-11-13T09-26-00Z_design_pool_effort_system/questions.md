@@ -39,8 +39,8 @@ issue and flags the sync for the orchestrator instead of reopening in a loop.
 brief §1 phrase is no longer undecoded. Residual reading question: brief §1
 says "wire up clef jev opencodego free then paid then cloudflare etc."
 
-**Default chosen:** read it as *"wire up the decision models (clef, jev, the
-OpenCode Go free ones), free first, then paid, then Cloudflare, etc."* — i.e.
+**Default chosen:** read it as _"wire up the decision models (clef, jev, the
+OpenCode Go free ones), free first, then paid, then Cloudflare, etc."_ — i.e.
 the provider order is the **decision pool's** order (supplement §2: free →
 plan → PAYG, Cloudflare included-usage burned first among metered options),
 and it also informs the category-pool order in brief §1 only where a category

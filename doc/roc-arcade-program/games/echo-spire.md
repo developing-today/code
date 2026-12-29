@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `echo-spire` |
-| **Title** | Echo Spire |
-| **Status** | `branch-ci-gated` |
-| **Type** | `game` |
-| **Genre / Tags / Era** | Precision platformer / hazard climber; multi-ghost-replay, deterministic, pure; modern-indie |
-| **Catalog Issue(s)** | #28437, #28450 (Set 5), #28438 (multi-replay overlay showcase) |
-| **Program Issue(s)** | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`) |
-| **Code Location** | `Branch `55089d57d0`: `pkgs/id/apps/echo-spire/` (CI-gated awaiting Roc CI)` |
-| **Drive Provenance** | ROC Arcade Program Wave 4 (`doc/roc-arcade-program/STATUS.md`, `4d1264a9`) & `doc/roc-arcade-program/research/02-steam-itch-aptoide-genre-taxonomy.md`. |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| Field                  | Value                                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Slug**               | `echo-spire`                                                                                                                                            |
+| **Title**              | Echo Spire                                                                                                                                              |
+| **Status**             | `branch-ci-gated`                                                                                                                                       |
+| **Type**               | `game`                                                                                                                                                  |
+| **Genre / Tags / Era** | Precision platformer / hazard climber; multi-ghost-replay, deterministic, pure; modern-indie                                                            |
+| **Catalog Issue(s)**   | #28437, #28450 (Set 5), #28438 (multi-replay overlay showcase)                                                                                          |
+| **Program Issue(s)**   | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`)                                                                         |
+| **Code Location**      | `Branch `55089d57d0`: `pkgs/id/apps/echo-spire/` (CI-gated awaiting Roc CI)`                                                                            |
+| **Drive Provenance**   | ROC Arcade Program Wave 4 (`doc/roc-arcade-program/STATUS.md`, `4d1264a9`) & `doc/roc-arcade-program/research/02-steam-itch-aptoide-genre-taxonomy.md`. |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                                                                            |
 
 ## Core Concept
 
@@ -47,12 +47,12 @@ Climb twelve deterministic precision hazard rooms and replay every prior attempt
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Rooms | `12` deterministic hazard rooms |
-| Purity / perms | `pure` (`graph`, `graph.read`) |
-| Targets | `roc-world`, `roc-web-wasm`, `roc-stdio` |
-| Route | `/echo-spire` |
+| Field          | Value / Target                           |
+| -------------- | ---------------------------------------- |
+| Rooms          | `12` deterministic hazard rooms          |
+| Purity / perms | `pure` (`graph`, `graph.read`)           |
+| Targets        | `roc-world`, `roc-web-wasm`, `roc-stdio` |
+| Route          | `/echo-spire`                            |
 
 ## UX & Accessibility Rules
 

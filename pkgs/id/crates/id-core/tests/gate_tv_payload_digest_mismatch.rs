@@ -57,7 +57,7 @@ fn dir_alice() -> StaticSignerDirectory {
 }
 
 #[test]
-fn payload_digest_mismatch_refused_as_malformed() {
+fn payload_digest_mismatch_refused_as_payload() {
     let gate = AdmissionGate::new(
         GatePolicy::admitting([DOMAIN.to_owned()]),
         StaticSignerDirectory::new(),
@@ -69,6 +69,6 @@ fn payload_digest_mismatch_refused_as_malformed() {
     let err = gate
         .admit_transport_verified(&env, &ctx("peer-1", TENANT_A))
         .unwrap_err();
-    assert!(matches!(err, AdmissionRejection::Malformed(_)));
-    assert_eq!(err.class(), "malformed");
+    assert!(matches!(err, AdmissionRejection::Payload(_)));
+    assert_eq!(err.class(), "payload");
 }

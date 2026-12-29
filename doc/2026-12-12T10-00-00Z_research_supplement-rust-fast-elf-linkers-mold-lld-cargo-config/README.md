@@ -61,3 +61,9 @@ Primary references:
 3. **Measure Incremental Test-Loop Latency Before & After**: Track link time
    via `cargo build --timings` to verify that link duration actually dominates
    the target crate's rebuild cycle.
+   | Linker / Method | Characteristics | Typical Invocation |
+   | --- | --- | --- |
+   | **GNU `ld` (default)** | Ubiquitous, single-threaded bottleneck on large debug ELF binaries | Implicit system default |
+   | **LLVM `lld`** | Mature, widely packaged across Linux distros and Rust toolchains | `rustflags = ["-C", "link-arg=-fuse-ld=lld"]` |
+   | **`mold`** | High-concurrency drop-in Unix ELF linker by the original author of LLVM `lld`; in August 2026 benchmarks, links 4.9x faster than `lld` and 1.9x faster than `wild` at the median across large C/C++/Rust binaries; supports x86-64, ARM 32/64, RISC-V 32/64 | `rustflags = ["-C", "link-arg=-fuse-ld=mold"]` |
+   | **`mold -run`** | Intercepts linker invocation when gcc's `-fuse-ld=` does not accept a custom path or older gcc lacks `mold` support | `mold -run cargo build` / `mold -run cargo test` |

@@ -10,7 +10,11 @@ import {
   parseChatChannel,
   canHearMessage,
   makeChatEntry,
+  parseGotoTarget,visibleWaypoint,
+  locateCabinetByGameId,
+  createChatTimestamps,
 } from './main.mjs'
+import { isReplayCapable, replayOverlayURL } from './cabinet.mjs'
 import { alcoholStage } from './atmosphere.mjs'
 import { encodePage, decodeReplay, owner, pageName, sample } from './history.mjs'
 import { tableStart, chessStart } from './backroom.mjs'
@@ -196,4 +200,91 @@ test('history allowlist & same-origin parent oracle • dragWalk/gamepad prefs s
   // Mismatched origin iframe -> falls back to guest
   globalThis.window = { parent: { location: { origin: 'https://evil.example' } } }
   assert.equal(await owner(), 'guest')
+})
+
+test('goto deep-link oracle • parseGotoTarget validates safe IDs and locateCabinetByGameId prefers Arcade, falls back to Warehouse, and excludes secrets', () => {
+  assert.equal(parseGotoTarget('?goto=asteroids'), 'asteroids')
+  assert.equal(parseGotoTarget('?foo=1&goto=%20Sky-Courier%20'), 'sky-courier')
+  assert.equal(parseGotoTarget(new URLSearchParams('goto=bricks')), 'bricks')
+  assert.equal(parseGotoTarget('?goto='), null)
+  assert.equal(parseGotoTarget(''), null)
+  assert.equal(parseGotoTarget(null), null)
+  for (const bad of ['../secret', 'a/b', 'has space', '__proto__', 'constructor', 'prototype', 'super', 'bad?query']) {
+    assert.equal(parseGotoTarget(`?goto=${encodeURIComponent(bad)}`), null, `expected null for ${bad}`)
+  }
+
+  const hotelObjects = [
+    { kind: 'cabinet', x: -1110, y: 1450, w: 62, h: 48, slot: 0, label: 'Bricks', game: { id: 'bricks', title: 'Bricks' } },
+    { kind: 'cabinet', x: 550, y: 1200, w: 62, h: 48, slot: 99, label: 'Secret Backroom', game: { id: 'backroom-cab', title: 'Backroom Cab' } },
+    { kind: 'cabinet', x: 2700, y: 400, w: 62, h: 48, slot: 98, label: 'Locked Office', game: { id: 'office-cab', title: 'Office Cab' } },
+    { kind: 'cabinet', x: -900, y: 1000, w: 62, h: 48, secret: true, label: 'Hidden', game: { id: 'hidden-cab', title: 'Hidden Cab' } },
+    { kind: 'locked', x: 2800, y: 585, w: 72, h: 14, label: 'Locked', game: { id: 'locked-door', title: 'Locked Door' } },
+  ]
+  const warehouseCatalog = [
+    { id: 'bricks', title: 'Bricks' },
+    ...Array.from({ length: 24 }, (_, i) => ({ id: `pad-${i}`, title: `Pad ${i}` })),
+    { id: 'sokoban', title: 'Sokoban' },
+    { id: 'hidden-wh', title: 'Hidden Warehouse', hidden: true },
+  ]
+
+  // Arcade match is preferred over Warehouse when present in both.
+  const arc = locateCabinetByGameId('bricks', hotelObjects, warehouseCatalog)
+  assert.ok(arc)
+  assert.equal(arc.zone, 'arcade')
+  assert.equal(arc.x, -1110)
+  assert.equal(arc.y, 1450)
+  assert.equal(arc.hint, 'Cabinet: Bricks · Arcade')
+
+  // Warehouse fallback computes station and world coordinates.
+  const wh = locateCabinetByGameId('sokoban', hotelObjects, warehouseCatalog)
+  assert.ok(wh)
+  assert.equal(wh.zone, 'warehouse')
+  assert.equal(visibleWaypoint(wh,{y:2500}),false)
+  assert.equal(visibleWaypoint(wh,{y:220}),false)
+  assert.equal(visibleWaypoint(wh,{y:219}),true)
+  assert.equal(visibleWaypoint(arc,{y:2500}),true)
+  assert.ok(wh.station && Number.isFinite(wh.station.x) && Number.isFinite(wh.station.y))
+  assert.ok(Number.isFinite(wh.x) && Number.isFinite(wh.y))
+  assert.equal(wh.hint, `Warehouse ${wh.station.x}.${wh.station.y}`)
+
+  // Pre-materialized warehouse object is also supported.
+  const whObj = locateCabinetByGameId('custom-wh', [], [
+    { kind: 'cabinet', station: { x: 1, y: 0 }, x: 1800, y: -300, game: { id: 'custom-wh', title: 'Custom WH' } },
+  ])
+  assert.ok(whObj)
+  assert.equal(whObj.zone, 'warehouse')
+  assert.equal(whObj.hint, 'Warehouse 1.0')
+  assert.equal(whObj.x, 1800)
+  assert.equal(whObj.y, -300)
+
+  // Secret rooms, locked doors, hidden games, and invalid IDs never expose waypoints.
+  for (const forbidden of ['backroom-cab', 'office-cab', 'hidden-cab', 'locked-door', 'hidden-wh', 'missing', '__proto__', 'super']) {
+    assert.equal(locateCabinetByGameId(forbidden, hotelObjects, warehouseCatalog), null, `must exclude ${forbidden}`)
+  }
+})
+
+test('cabinet replay oracle • Watch all runs URL only emitted for replay-capable non-pool games', () => {
+  assert.equal(isReplayCapable({ id: 'rally' }), true)
+  assert.equal(replayOverlayURL({ id: 'rally' }), '/try/player/replays/?app=rally&overlay=1')
+  assert.equal(isReplayCapable({ id: 'driftline', hasReplayOverlay: true }), true)
+  assert.equal(replayOverlayURL({ id: 'driftline', hasReplayOverlay: true }), '/try/player/replays/?app=driftline&overlay=1')
+  assert.equal(isReplayCapable({ id: 'bricks', verified: true }), true)
+  assert.equal(isReplayCapable({ id: 'pool', hasReplayOverlay: true }), false)
+  assert.equal(replayOverlayURL({ id: 'super-backroom-pool', verified: true }), null)
+  assert.equal(isReplayCapable({ id: 'notes' }), false)
+  assert.equal(replayOverlayURL({ id: 'notes' }), null)
+})
+
+test('chatTiming oracle • discard() removes failed submits without corrupting prior entries (#28182)', () => {
+  const timing = createChatTimestamps(() => 100)
+  timing.markSubmit('ok-1', 10)
+  timing.markEcho('ok-1', 35)
+  timing.markSubmit('failed-2', 50)
+  assert.equal(timing.latest()?.key, 'failed-2')
+  timing.discard('failed-2')
+  assert.equal(timing.get('failed-2'), null)
+  assert.equal(timing.latest()?.key, 'ok-1')
+  assert.equal(timing.summary()?.submitToEchoMs, 25)
+  timing.discard('missing')
+  assert.equal(timing.latest()?.key, 'ok-1')
 })

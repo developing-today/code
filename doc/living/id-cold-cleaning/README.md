@@ -2,10 +2,21 @@
 
 Decision for [#27644](https://github.com/developing-today/code/issues/27644),
 using the [Sprite LFS supplement](../../20261218090402_research_supplement-sprite-lfs-log-structured-fs-sosp91/README.md).
-The `id-store` cold compactor sorts event descriptors, isolates tenants and
-graphs, and seals a deterministic segment/manifest plan. It does not decide
-whether already-published objects may be replaced or removed. Keep that
-packing contract independent of any future cleaning strategy.
+The `id-store` cold compactor in
+[`pkgs/id/crates/id-store/src/cold_compactor.rs`](../../../pkgs/id/crates/id-store/src/cold_compactor.rs)
+(`plan`, `ColdEvent`, `CompactionConfig`, `CompactionPlan`, `SegmentPlan`,
+`PlanConflict`, `SubjectBloom`) sorts event descriptors by
+`(tenant, graph, predicate, subject, seq)`, isolates tenants and graphs into
+segments sized within the 64–256 MiB band (`MIN_SEGMENT_BYTES` to
+`MAX_SEGMENT_BYTES`, flagging single events larger than the maximum as
+`SegmentPlan::oversize`), refuses conflicting same-key/different-hash forks as
+`PlanConflict` entries while deduplicating byte-identical duplicates, attaches
+a dynamic v2 `SubjectBloom` filter (`SBF2`, 1% target false-positive rate,
+`16..=262_144` 64-bit words, `1..=16` hash probes, backward-compatible with
+128-byte v1 filters), and seals a deterministic chained segment/manifest
+digest plan. It does not decide whether already-published objects may be
+replaced or removed. Keep that packing contract independent of any future
+cleaning strategy.
 
 Try age and utilization as **candidate ranking signals only**, not as
 deletion authority. For example, a 100 MiB segment with 30 MiB still

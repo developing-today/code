@@ -10,9 +10,7 @@
   "has_assets": false,
   "has_modules": true,
   "etag": "d8e9a4c097b59d849948045e6e3ef396bd328e7e03526c3da662d0db84e4ca2e",
-  "handlers": [
-    "fetch"
-  ],
+  "handlers": ["fetch"],
   "last_deployed_from": "cf_cli",
   "compatibility_date": "2025-09-15",
   "usage_model": "standard",

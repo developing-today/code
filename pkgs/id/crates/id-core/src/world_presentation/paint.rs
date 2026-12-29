@@ -92,7 +92,7 @@ fn emit_primary_run(
     let Some(first) = run.first() else {
         return;
     };
-    output.push_str(&format!("\x1b[{};{}H", y + 1, x + 1));
+    let _ = write!(output, "\x1b[{};{}H", y + 1, x + 1);
     let default_style = first.fg == 0 && first.bg == 0 && !first.bold;
     let all_spaces = run.iter().all(|cell| cell.symbol == " ");
     if all_spaces && default_style && x + run.len() == next_width {
@@ -104,10 +104,10 @@ fn emit_primary_run(
         output.push_str("\x1b[1m");
     }
     if first.fg != 0 {
-        output.push_str(&format!("\x1b[38;5;{}m", first.fg));
+        let _ = write!(output, "\x1b[38;5;{}m", first.fg);
     }
     if first.bg != 0 {
-        output.push_str(&format!("\x1b[48;5;{}m", first.bg));
+        let _ = write!(output, "\x1b[48;5;{}m", first.bg);
     }
     for cell in run {
         output.push_str(&cell.symbol);
@@ -214,7 +214,7 @@ impl ScreenSurface {
         if !output.is_empty() {
             // An absolute move clears the terminal's pending-wrap state after
             // writing a row through its last column, without changing cells.
-            write!(&mut output, "\x1b[{};{}H", height, width).ok()?;
+            write!(&mut output, "\x1b[{height};{width}H").ok()?;
         }
         Some(output)
     }

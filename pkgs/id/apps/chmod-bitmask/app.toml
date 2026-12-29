@@ -3,6 +3,8 @@ id = "chmod-bitmask"
 name = "chmod and umask Helper"
 version = "0.1.0"
 description = "Convert between symbolic (rwxr-x---), octal (750) and umask results, and read POSIX permission bitmasks."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

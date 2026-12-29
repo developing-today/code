@@ -54,7 +54,11 @@ export async function renderGoogle(container,{clientId,nonce},callback,onError) 
         }
       },
     });
-    gis.renderButton(container,{type:"standard",theme:"outline",size:"large",text:"continue_with"});
+    // Size the visible control before GIS adds its own iframe gutters.
+    const width = Math.min(240, container.clientWidth);
+    gis.renderButton(container,width < 200 ?
+      {type:"icon",theme:"outline",size:"large"} :
+      {type:"standard",theme:"outline",size:"large",text:width < 240 ? "signin_with" : "continue_with",width:String(width)});
   } catch (error) {
     if (current()) onError(error);
   }

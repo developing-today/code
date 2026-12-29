@@ -7,6 +7,12 @@
 - **Dedupe evidence**: Checked live GitHub issues (`#21508`, `#21470`, `#6277`, closed `#10712`) and `pkgs/id/crates/id-cli/src/app_manifest.rs:89`, `pkgs/id/crates/id-worlds/src/program_bundle.rs`, `pkgs/id/crates/id-caps/src/cap_diff.rs`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (`8fd43d7f89`, 2026-12-27):** Core `id-sync` discovery listing and herd-proof namespace resolution modules tracked in Packets **D2-B** and **D2-C** have landed in `pkgs/id/`:
+>
+> - **Packet D2-B (`IDEA-0629`, `#22006`):** Herd-proof namespace refresh (`REFRESH_CENTRE_PER_MILLE`, `JITTER_PER_MILLE`, `refresh_at`, `Flight`, `Singleflight`, `Staleness`, `OfflineAnswer`, `Verified`, `offline_answer`, `MAX_SNAPSHOT_BYTES`, `SNAPSHOT_VERSION`, `NamespaceSnapshot`) has landed in `pkgs/id/crates/id-sync/src/namespace_refresh.rs` (529 lines), paired with the resolver front (`ResolverFront`, `Lookup`, `Fetched`, `Answer`, `Completion`, `name_key`) in `pkgs/id/crates/id-sync/src/namespace_front.rs` (425 lines) and bounded negative cache in `pkgs/id/crates/id-sync/src/negative_cache.rs` (341 lines). Four-layer zero-monopoly discovery fabric composition (`IDEA-0645`) remains open.
+> - **Packet D2-C (`IDEA-0512`, `#18855`):** Signed world/app discovery announcements (`Announcement`, `SignedAnnouncement`, `Occupancy`, `Visibility`, `Subject`, `validate`, `validate_at`, `sign`, `verify`) and verified listing views (`Listing`, `ListingSource`, `ListingSubject`, `ListingFacts`, `ListingRefusal`, `verify_listing`) have landed in `pkgs/id/crates/id-sync/src/announcement.rs` (772 lines) and `pkgs/id/crates/id-sync/src/listing.rs` (419 lines), backed by property tests in `pkgs/id/crates/id-sync/tests/listing_proptest.rs` (285 lines). Discovery v4 §9 follow-ons (`IDEA-0381`) and arithmetic v1 recommendations (`IDEA-0384`) remain open.
+> - **Remaining scope:** Packets **D2-A** (`IDEA-0623` remix purity-delta re-certification) and **D2-D** (`IDEA-0383` manifest execution/confinement) remain open, and the corrupted trailing indented duplicate accounting table from the initial export has been removed.
+
 ## 1. Entry Accounting Table (8 Entries)
 
 | Entry ID    | Tier | Disposition                                 | Target Packet / Existing Issue / Reason                                                                                                                                  |

@@ -1205,14 +1205,14 @@ func (s *Server) handle(ctx context.Context, c *Conn, req request) *response {
 			(up.Code != codeURLElicitationRequired || peer.eligibleURLElicitationRequired()) {
 			return up.relay(req.ID)
 		}
-		// A client-side validation failure (the caller's arguments
-		// failed the tool's inputSchema, code -32602) is the caller's
-		// bug, not a tool failure: relay it as the protocol error it
-		// is instead of an isError result. The check is an interface
-		// assertion so this package does not import the client's
-		// error type.
+		// Arguments mcpx refused before the tool ran (they failed the
+		// tool's inputSchema, code -32602) are a protocol error only to
+		// a client older than 2025-11-25. Everyone else gets the
+		// isError result below. The check is an interface assertion so
+		// this package does not import the client's error type.
 		var coded interface{ RPCCode() int }
-		if errors.As(err, &coded) && coded.RPCCode() == codeInvalidParams {
+		if !peer.argumentErrorsAreResults() &&
+			errors.As(err, &coded) && coded.RPCCode() == codeInvalidParams {
 			return fail(codeInvalidParams, err.Error())
 		}
 		if err != nil {

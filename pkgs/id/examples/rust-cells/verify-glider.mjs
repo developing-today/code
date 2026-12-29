@@ -1,6 +1,10 @@
 // Usage: node verify-glider.mjs <built.wasm>
 // Oracle: literal row-major live-cell sets for the four B3/S23 generations.
 // Exercise the actual guest wire interface, including reopening in a fresh instance.
+// ABI reference: exercises `../roc-world/ABI.md` (import-free Wasm32 guest,
+// `plaza_abi_version() -> 1`, `plaza_alloc`/`plaza_free`, `plaza_init`,
+// `plaza_update`, `plaza_view`/`plaza_layout`/`plaza_records`/`plaza_wants`,
+// `plaza_snapshot`/`plaza_restore`, `plaza_out_len`) against `./src/lib.rs`.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 

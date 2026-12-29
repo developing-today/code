@@ -25,7 +25,7 @@ const retiredV1Paths = [
 ];
 
 test("pins the repository's V2 plugin SDK directly", () => {
-  assert.equal(packageJson.dependencies?.["@opencode/plugin"], "2.4.5");
+  assert.equal(packageJson.dependencies?.["@opencode/plugin"], "2.6.6");
 });
 
 test("the isolated v2 profile selects the v2 mcpx adapter directory", () => {

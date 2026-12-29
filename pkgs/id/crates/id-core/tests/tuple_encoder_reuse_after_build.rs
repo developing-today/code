@@ -17,5 +17,5 @@ fn encoder_resets_buffer_on_build_for_clean_reuse() {
         decode(&second).unwrap(),
         vec![TupleValue::String("two".to_owned()), TupleValue::Int(2)]
     );
-    assert!(empty.is_empty());
+    assert_eq!(empty, [] as [u8; 0]);
 }

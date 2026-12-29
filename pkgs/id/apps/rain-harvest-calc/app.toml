@@ -3,6 +3,8 @@ id = "rain-harvest-calc"
 name = "Rainwater Harvesting Calculator"
 version = "0.1.0"
 description = "Catchment yield from roof area and rainfall, storage sizing for a dry spell, and first-flush diverter volume."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

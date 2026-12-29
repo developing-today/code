@@ -3,6 +3,11 @@ app [program] { pf: platform "../roc-world/platform.roc" }
 ## The no-Screen legacy-text world: this program imports no platform
 ## modules at all. `view` returns plain UTF-8 text (`count=N`), which the
 ## host presents as-is instead of a screen document.
+##
+## ABI reference: targets `../roc-world/platform.roc` and implements the
+## 8-callback Plaza ABI v1 in `../roc-world/ABI.md` (16 `plaza_*` exports
+## + linear memory, `plaza_abi_version() -> 1`, legacy plain-text `view`/
+## `layout` fallback, and total `utf8-text-v1` `snapshot`/`restore`).
 
 Model := { count : I64 }
 

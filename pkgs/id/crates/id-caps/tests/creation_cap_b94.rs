@@ -69,7 +69,10 @@ fn attenuate_narrows_monotonically_and_refuses_widening() {
         quota: Some(4),
         ..Attenuation::default()
     });
-    assert!(matches!(wider_quota, Err(AttenuateError::LargerQuota { .. })));
+    assert!(matches!(
+        wider_quota,
+        Err(AttenuateError::LargerQuota { .. })
+    ));
 
     let later_exp = narrow.attenuate(&Attenuation {
         expires_at: Some(600),

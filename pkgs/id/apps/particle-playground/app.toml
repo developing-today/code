@@ -3,6 +3,8 @@ id = "particle-playground"
 name = "Particle Playground"
 version = "0.1.0"
 description = "Steer a seeded stream of falling particles into a cup with gravity wells, bumpers, the emitter's aim and air drag. Fixed-point physics, so the same seed and the same placements always play out the same."
+primary_genre = "simulation"
+genres = ["simulation", "sandbox"]
 
 [program]
 kind = "roc-world"

@@ -32,3 +32,7 @@ Section 4 of RFC 3987 defines strict rules to keep logical and visual representa
 
 - **Homograph & Normalization Risks**: Visually identical Unicode sequences (composed NFC vs. decomposed NFD, or cross-script confusables) produce different UTF-8 byte sequences and therefore different percent-encoded URIs unless normalized carefully before comparison.
 - **Boundary Conversion Discipline**: Keep IRIs in Unicode form for presentation/authoring and convert to RFC 3986 URIs strictly at wire-protocol boundaries that require ASCII.
+  | Direction | Core Algorithm (RFC 3987 Section 3) | Critical Edge Cases |
+  | --- | --- | --- |
+  | **IRI -> URI** | 1. Encode each non-ASCII character (and disallowed ASCII) into UTF-8 octets (RFC 3629). 2. Convert each octet to `%HH` using uppercase hex digits. 3. Replace the original character with the `%HH` sequence. | Existing `%HH` triplets and reserved URI delimiters are preserved without double-encoding; internationalized domain names (`ireg-name`) may additionally undergo IDNA/Punycode conversion when resolved over DNS. |
+  | **URI -> IRI** | 1. Convert percent-encodings to octets EXCEPT `%`, RFC 3986 `reserved` characters, and US-ASCII characters disallowed in URIs. 2. Re-percent-encode any octet not belonging to a strictly valid UTF-8 sequence. 3. Decode valid UTF-8 sequences into Unicode characters (excluding disallowed IRI/bidi characters). | Never blindly decode percent-encoded reserved delimiters (`%2F`, `%3F`, `%23`), and reject overlong or invalid UTF-8 sequences by re-percent-encoding them. |

@@ -1,8 +1,19 @@
 //! Standalone browser WebAssembly host for pure Roc interactive apps.
 //!
-//! Exports an import-free `web_*` ABI over linear memory so any browser or
+//! Implements `roc-web-wasm` ABI v1 (see `../../ABI.md`): exports linear
+//! `memory` and 14 import-free `web_*` symbols (`web_abi_version() -> 1`,
+//! `web_alloc`, `web_free`, `web_init`, `web_update`, `web_view`,
+//! `web_layout`, `web_records`, `web_wants`, `web_snapshot`, `web_restore`,
+//! `web_out_len`, `web_error_ptr`, `web_error_len`) so any browser or
 //! JavaScript runtime can instantiate and drive a Roc app directly with
 //! `WebAssembly.instantiate(bytes, {})` — no WASI, no server required.
+//!
+//! Ownership & diagnostics (`../../ABI.md`):
+//! - Read-only projections (`web_view`, `web_layout`, `web_records`,
+//!   `web_wants`, `web_snapshot`) retain `model` via `abi.increfBox` and share
+//!   a single `last_out` `RocStr` slot whose length is read via `web_out_len`.
+//! - `roc_crashed` copies up to 4096 diagnostic bytes into `last_crash`
+//!   (`web_error_ptr`/`web_error_len`) before trapping.
 const std = @import("std");
 const abi = @import("roc_platform_abi.zig");
 

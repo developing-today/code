@@ -73,7 +73,7 @@ design record doc/2026-11-23T13-09-25Z_design_release-workflow-per-app-tags,
   .github/scripts/release-gate.sh implements, plus the app's own
   evidence workflow when the watched set does not cover it), checks
   the version against the ratified #5790 discipline (short app-name
-  prefix, first tag 0.1.0, 0.x only, next minor or next patch only),
+  prefix, first tag 0.1.0 except id at 0.12.0, 0.x only, next minor or next patch only),
   cuts the annotated app tag carrying the release-attestation:v1
   block and the annotated repo tag for the release point, pushes
   both, and appends the release record to the release ledger in the
@@ -1501,9 +1501,12 @@ def execute_rollback_cloudflare(name, defn, entries, *, state=None, actor=None):
 
 # --- Sandbox manifest + restore (slice 4, issue #5770) ------------------
 #
-# Oracle: design §4.4. The manifest is the list of currently-activated
+# Oracle: design §4.4. The manifest's targets are the currently-activated
 # sandbox targets, a file in the persistent home (the state dir):
 # {name: {"profile": <profile link path>, "units": [<unit file>, ...]}}.
+# A pending record temporarily carries one candidate across activation. The
+# deploy and boot restorers finish that candidate after a crash between unit
+# activation and the atomic manifest commit.
 # The restorer — `deploy restore` here, restore.py standalone at boot —
 # reads it and links each target's current generation's rendered units
 # into the unit dir, daemon-reloads, and enables each target's enable
@@ -1517,14 +1520,43 @@ def sandbox_manifest_path(explicit_state=None):
 
 
 def read_sandbox_manifest(explicit_state=None):
+    return read_sandbox_manifest_document(explicit_state)["targets"]
+
+
+def read_sandbox_manifest_document(explicit_state=None):
     path = sandbox_manifest_path(explicit_state)
     if not os.path.exists(path):
-        return {}
+        return {"targets": {}, "pending": None}
     with open(path, "r", encoding="utf-8") as fh:
         data = json.load(fh, object_pairs_hook=_no_duplicate_keys)
     if not isinstance(data, dict) or not isinstance(data.get("targets", {}), dict):
         raise ValueError(f"sandbox manifest {path} is not a targets object")
-    return data.get("targets", {})
+    pending = data.get("pending")
+    if pending is not None and (
+        not isinstance(pending, dict)
+        or not isinstance(pending.get("target"), str)
+        or not isinstance(pending.get("entry"), dict)
+    ):
+        raise ValueError(f"sandbox manifest {path} has an invalid pending target")
+    return {"targets": data.get("targets", {}), "pending": pending}
+
+
+def write_sandbox_manifest(targets, explicit_state=None, pending=None):
+    """Atomically persist targets and an optional activation recovery record."""
+    path = sandbox_manifest_path(explicit_state)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp-{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            data = {"targets": targets}
+            if pending is not None:
+                data["pending"] = pending
+            json.dump(data, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def record_sandbox_target(name, unit_files, base=None, explicit_state=None):
@@ -1534,14 +1566,25 @@ def record_sandbox_target(name, unit_files, base=None, explicit_state=None):
         "profile": profile_link(name, base),
         "units": sorted(unit_files),
     }
-    path = sandbox_manifest_path(explicit_state)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.tmp-{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump({"targets": targets}, fh, indent=2, sort_keys=True)
-        fh.write("\n")
-    os.replace(tmp, path)
+    write_sandbox_manifest(targets, explicit_state)
     return targets[name]
+
+
+def stage_sandbox_target(name, unit_files, base=None, explicit_state=None):
+    """Journal one candidate before activation; keep old targets authoritative."""
+    document = read_sandbox_manifest_document(explicit_state)
+    entry = {"profile": profile_link(name, base), "units": sorted(unit_files)}
+    pending = {"target": name, "entry": entry}
+    write_sandbox_manifest(document["targets"], explicit_state, pending=pending)
+    return entry
+
+
+def clear_pending_sandbox_target(name, explicit_state=None):
+    """Discard an uncommitted activation while preserving every old target."""
+    document = read_sandbox_manifest_document(explicit_state)
+    pending = document["pending"]
+    if pending is not None and pending["target"] == name:
+        write_sandbox_manifest(document["targets"], explicit_state)
 
 
 def _link_generation_units(profile, unit_files, units_dir):
@@ -1604,7 +1647,11 @@ def restore_sandbox(base=None, state=None, units_dir=None):
     deployed yet); a target whose generation is missing fails its
     own line without stopping the others."""
     try:
-        targets = read_sandbox_manifest(state)
+        document = read_sandbox_manifest_document(state)
+        targets = dict(document["targets"])
+        if document["pending"] is not None:
+            pending = document["pending"]
+            targets[pending["target"]] = pending["entry"]
     except (OSError, ValueError) as exc:
         return 1, [f"deploy restore: cannot read the sandbox manifest: {exc}"]
     if not targets:
@@ -1612,6 +1659,7 @@ def restore_sandbox(base=None, state=None, units_dir=None):
     units_dir = units_dir if units_dir is not None else unit_dir(scope="system")
     lines = []
     code = 0
+    restored = set()
     for name in sorted(targets):
         entry = targets[name]
         try:
@@ -1622,9 +1670,22 @@ def restore_sandbox(base=None, state=None, units_dir=None):
             code = 1
             lines.append(f"deploy restore: {name}: FAILED: {exc}")
             continue
+        restored.add(name)
         enable = enable_unit_for(linked)
         lines.append(
             f"deploy restore: {name}: linked {', '.join(linked)}; {enable} active"
+        )
+    pending = document["pending"]
+    if pending is not None and pending["target"] in restored:
+        targets[pending["target"]] = pending["entry"]
+        try:
+            write_sandbox_manifest(targets, state)
+        except OSError as exc:
+            return 1, lines + [
+                f"deploy restore: could not commit recovered manifest target {pending['target']}: {exc}"
+            ]
+        lines.append(
+            f"deploy restore: committed recovered manifest target {pending['target']}"
         )
     return code, lines
 
@@ -2030,13 +2091,17 @@ def _generation_unit_files(name, defn, generation, base, state):
     return sorted(render_sandbox_units(name, defn, base))
 
 
-def _flip_back_sandbox(name, defn, *, previous, base, state, units_dir):
+def _flip_back_sandbox(
+    name, defn, *, previous, base, state, units_dir, failed_unit_files=None
+):
     """Restore the previous generation after a failed sandbox
     activation; with no previous generation, disable the target's
     units and unlink them. Never raises (same contract as _flip_back)."""
     if previous is None:
         manifest = read_sandbox_manifest(state)
-        unit_files = manifest.get(name, {}).get("units", [unit_name(name)])
+        unit_files = failed_unit_files or manifest.get(name, {}).get(
+            "units", [unit_name(name)]
+        )
         run_cmd(
             systemctl_argv("system", "disable", "--now", enable_unit_for(unit_files))
         )
@@ -2090,23 +2155,33 @@ def execute_deploy_sandbox(
         )
         return 1, [f"deploy {name}: REFUSED: {refusal}"]
     lines = []
+    unit_files = [unit_name(name)]
     try:
+        unit_files = sorted(render_sandbox_units(name, defn, base))
         link = install_generation(name, artifact, generation, base)
         lines.append(f"installed generation {generation} into the profile {link}")
         unit_files = write_sandbox_units(name, defn, generation, base)
-        record_sandbox_target(name, unit_files, base=base, explicit_state=state)
+        stage_sandbox_target(name, unit_files, base=base, explicit_state=state)
         lines.append(
-            f"rendered {', '.join(unit_files)} into generation "
-            f"{generation} and recorded {name} in the sandbox manifest"
+            f"rendered {', '.join(unit_files)} into generation {generation} "
+            f"and staged {name} in the sandbox manifest"
         )
         _restore_target(name, link, unit_files, defn, units_dir=units_dir)
+        record_sandbox_target(name, unit_files, base=base, explicit_state=state)
         lines.append(
             f"linked the units into {units_dir}; {enable_unit_for(unit_files)} active"
         )
-    except (ActivationError, ValueError) as exc:
+    except (ActivationError, OSError, ValueError) as exc:
         outcome = _flip_back_sandbox(
-            name, defn, previous=current, base=base, state=state, units_dir=units_dir
+            name,
+            defn,
+            previous=current,
+            base=base,
+            state=state,
+            units_dir=units_dir,
+            failed_unit_files=unit_files,
         )
+        clear_pending_sandbox_target(name, state)
         record_generation(
             name,
             artifact=artifact,
@@ -2225,9 +2300,8 @@ ATTESTATION_HEADER = "release-attestation:v1"
 # .github/scripts/release-gate.sh (which mirrors main-broken.yml's
 # workflow_run.workflows list). Renaming a watched workflow means
 # updating all three places together — the same instruction the gate
-# script carries. Since 2026-11-16 every watched workflow is non-push
-# (nightly main CI), so the non-push rule below is the live one; the
-# push rules stay for any workflow that regains a push trigger.
+# script carries. mcpx requires a push on the release SHA. The other workflows
+# are scheduled or manually dispatched.
 WATCHED_WORKFLOWS = [
     "nix ci",
     "id",
@@ -2238,17 +2312,18 @@ WATCHED_WORKFLOWS = [
     "identity build",
     "map build",
     "id bench",
+    "pm-console nightly",
 ]
 NON_PUSH_WORKFLOWS = {
     "nix ci",
     "id",
-    "mcpx",
     "mcpx conformance",
     "mcpx nix build",
     "go modules build",
     "identity build",
     "map build",
     "id bench",
+    "pm-console nightly",
 }
 PATH_FILTERED_WORKFLOWS = set()
 
@@ -2346,12 +2421,59 @@ def remote_tags(repo):
     return tags
 
 
-def plan_release_version(existing, requested, bump):
+# The standalone ID CLI has no service definition. Decision D8 (#12231)
+# assigns its first release to Phase 12, then normal 0.x rules apply.
+ID_FIRST_VERSION = (0, 12, 0)
+
+
+def id_phase12_notes(repo, commit):
+    """Use only the latest dated audit in the candidate tree, never the checkout."""
+    entries = _git_checked(
+        repo,
+        "ls-tree",
+        "-d",
+        "--name-only",
+        f"{commit}:doc",
+        what="list ID exit audits",
+    )
+    audits = [
+        name
+        for name in entries.splitlines()
+        if re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z_phase_id_phase12_exit_audit_rerun",
+            name,
+        )
+    ]
+    if not audits:
+        raise ReleaseError("missing Phase 12 exit audit")
+    latest = max(audits)
+    path = f"doc/{latest}/{latest}.md"
+    audit = _git_checked(repo, "show", f"{commit}:{path}", what="read ID exit audit")
+    rows = []
+    for line in audit.splitlines():
+        if not re.match(r"^\|\s*\d+\s*\|", line):
+            continue
+        fields = [field.strip() for field in line.strip("|").split("|")]
+        if (
+            len(fields) != 5
+            or fields[0] != str(len(rows) + 1)
+            or fields[2] != "**Met**"
+            or not all(fields)
+        ):
+            raise ReleaseError("invalid or unmet Phase 12 exit criterion")
+        number, criterion, _, result, _ = fields
+        rows.append(f"{number}. {criterion} — {result}")
+    if len(rows) != 9 or "**Tally: 9 met, 0 not met, 0 unmeasured.**" not in audit:
+        raise ReleaseError("Phase 12 requires nine met criteria")
+    return "Phase 12 exit audit: " + path + "\n\n" + "\n".join(rows)
+
+
+def plan_release_version(existing, requested, bump, *, app=None):
     """The version a release may cut. `existing` is the app's tagged
     versions; `requested` a parsed (X, Y, Z) or None; `bump` is
     'minor' or 'patch' and decides when no version is requested.
     Returns the version tuple; raises ReleaseError on any discipline
-    violation (design §2 precondition 3, #5790: first tag 0.1.0, 0.x
+    violation (design §2 precondition 3, #5790: first tag 0.1.0 except ID, 0.x
     only, next minor or next patch only)."""
     if requested is not None and requested[0] != 0:
         raise ReleaseError(
@@ -2359,6 +2481,10 @@ def plan_release_version(existing, requested, bump):
             "need a separate 1.0 decision (#5790)"
         )
     if not existing:
+        if app == "id":
+            if requested is not None and requested != ID_FIRST_VERSION:
+                raise ReleaseError("the first ID tag must be id/v0.12.0 (#12231)")
+            return ID_FIRST_VERSION
         if requested is not None and requested != (0, 1, 0):
             raise ReleaseError(
                 f"the first tag for an app is 0.1.0, not {format_version(requested)}"
@@ -2406,6 +2532,35 @@ def _runs_by_recency(runs):
     return sorted(runs, key=lambda r: r.get("created_at") or "", reverse=True)
 
 
+def _list_workflows(slug):
+    """Read every page of the Actions workflow registry.
+
+    The API can contain more than 100 workflows. A first-page-only lookup
+    makes watched workflows later in the registry look renamed and refuses
+    every release even when their gate runs are green.
+    """
+    workflows = []
+    page = 1
+    while page <= 100:
+        response = _gh_api(slug, f"actions/workflows?per_page=100&page={page}")
+        batch = response.get("workflows")
+        total = response.get("total_count")
+        if not isinstance(batch, list):
+            raise ReleaseError(f"workflow page {page}: response has no workflows list")
+        workflows.extend(batch)
+        if isinstance(total, int):
+            if len(workflows) >= total:
+                return workflows
+            if not batch:
+                raise ReleaseError(
+                    f"workflow page {page}: stopped before total_count {total}"
+                )
+        elif len(batch) < 100:
+            return workflows
+        page += 1
+    raise ReleaseError("workflow listing exceeded 100 API pages")
+
+
 def _judge_runs(runs, workflow, commit, repo):
     """Pick the run that judges `commit` for a non-push workflow and
     return its attestation record. Design §3 part 1 (the gate
@@ -2435,17 +2590,18 @@ def _judge_runs(runs, workflow, commit, repo):
 
 
 def _judge_push_runs(runs, workflow, commit):
-    """The gate script's push rules, for a watched workflow that has
-    regained a push trigger: an exact-SHA run judges; a path-filtered
-    workflow with no run on the SHA falls back to its latest push run
-    on main; any other workflow without an exact-SHA run refuses."""
+    """Only workflows explicitly eligible for fallback can use an older
+    push. MCPX filters paths but requires a push on the release commit."""
     exact = [r for r in runs if r.get("head_sha") == commit]
     if exact:
         run = _runs_by_recency(exact)[0]
     elif workflow in PATH_FILTERED_WORKFLOWS and runs:
         run = _runs_by_recency(runs)[0]
     else:
-        raise ReleaseError(f"{workflow}: no push run on the release commit")
+        raise ReleaseError(
+            f"{workflow}: no push run on the release commit {commit} "
+            "(exact-SHA run required; older runs cannot qualify)"
+        )
     if run.get("status") != "completed" or run.get("conclusion") != "success":
         raise ReleaseError(
             f"{workflow}: push run {run.get('id')} on {run.get('head_sha')} "
@@ -2466,7 +2622,7 @@ def judge_gate(slug, repo, commit, evidence_workflow):
     the judged run records in watched order. Raises ReleaseError
     listing every failure — fail closed: a workflow that cannot be
     judged is a workflow that is not green."""
-    workflows = _gh_api(slug, "actions/workflows?per_page=100").get("workflows", [])
+    workflows = _list_workflows(slug)
     ids = {wf.get("name"): wf.get("id") for wf in workflows}
     judged = []
     failures = []
@@ -2591,8 +2747,7 @@ def app_evidence_workflow(registry, app):
     instance, is deployed as the queue-broker and secrets-broker
     services, both running bin/fleet. Definitions resolving to one
     app must agree on the field; disagreement is registry data in
-    conflict and refuses. An app no definition resolves to is not
-    this tool's to release."""
+    conflict and refuses. ID is a release-only CLI with a watched workflow."""
     candidates = []
     if app in registry:
         candidates.append(registry[app])
@@ -2600,6 +2755,8 @@ def app_evidence_workflow(registry, app):
         for defn in registry.values():
             if os.path.basename(defn.get("entryPoint", "")) == app:
                 candidates.append(defn)
+    if not candidates and app == "id":
+        return "id"
     if not candidates:
         raise ReleaseError(
             f"app {app!r} is not in the deploy registry (no definition "
@@ -2788,7 +2945,13 @@ def execute_release(
                     f"{requested_tag} already exists at "
                     f"{tags[requested_tag]}, not at {commit}"
                 )
-        version = plan_release_version(existing, requested, bump)
+        version = plan_release_version(existing, requested, bump, app=app)
+        notes = ""
+        if app == "id":
+            if commit != origin_main:
+                raise ReleaseError("ID releases require the exact current main head")
+            if not existing:
+                notes = id_phase12_notes(repo, commit) + "\n\n"
         version_text = format_version(version)
         app_tag = f"{app}/v{version_text}"
         if app_tag in tags:
@@ -2804,19 +2967,6 @@ def execute_release(
         repo_tag = next_repo_tag(list(tags), today, feature)
         if repo_tag in tags:
             raise ReleaseError(f"{repo_tag} already exists on the remote")
-        # Unpublished local leftovers from a failed earlier run are
-        # deleted on this pass (design §2); a tag the remote also has
-        # was already refused above.
-        for name in (app_tag, repo_tag):
-            rc, local_commit, _e = _git(
-                repo, "rev-parse", f"refs/tags/{name}^{{commit}}"
-            )
-            if rc == 0 and name not in tags:
-                _git(repo, "tag", "-d", name)
-                lines.append(
-                    f"removed unpublished local tag {name} "
-                    f"(leftover at {local_commit.strip()})"
-                )
         slug = gh_repo_slug(repo)
         if slug is None:
             raise ReleaseError(
@@ -2824,11 +2974,24 @@ def execute_release(
                 "and no github.com origin remote); the gate cannot be judged"
             )
         runs = judge_gate(slug, repo, commit, evidence)
+        if app == "id":
+            # A green verdict is stale if main moved during CI lookup.
+            head = _git_checked(
+                repo,
+                "ls-remote",
+                "origin",
+                "refs/heads/main",
+                what="confirm ID release head",
+            )
+            if head.split() != [commit, "refs/heads/main"]:
+                raise ReleaseError(
+                    "remote main moved during ID release, refresh and retry"
+                )
         at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         block = compose_attestation(
             app, version_text, commit, evidence, runs, actor, at
         )
-        app_message = f"{app} v{version_text}\n\n{block}\n"
+        app_message = f"{app} v{version_text}\n\n{notes}{block}\n"
         repo_version = repo_tag[len("repo/v") :]
         repo_block = compose_attestation(
             "repo", repo_version, commit, evidence, runs, actor, at
@@ -2845,10 +3008,25 @@ def execute_release(
                 "deploy release --dry-run: no tags cut, nothing recorded "
                 "(origin/main as last fetched)"
             )
+            if notes:
+                lines.append(notes.rstrip())
             lines.append(f"  would cut {app_tag} at {commit}")
             lines.append(f"  would cut {repo_tag} at {commit}")
             lines.append(f"  gate: {verdicts}")
             return 0, lines
+        # Unpublished local leftovers from a failed earlier run are
+        # deleted on this pass (design §2); a tag the remote also has
+        # was already refused above.
+        for name in () if dry_run else (app_tag, repo_tag):
+            rc, local_commit, _e = _git(
+                repo, "rev-parse", f"refs/tags/{name}^{{commit}}"
+            )
+            if rc == 0 and name not in tags:
+                _git(repo, "tag", "-d", name)
+                lines.append(
+                    f"removed unpublished local tag {name} "
+                    f"(leftover at {local_commit.strip()})"
+                )
         _git_checked(
             repo,
             "tag",

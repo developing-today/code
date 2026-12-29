@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "liko12",
+  "component": "clean-room-liko12-adapter-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/LIKO-12/LIKO-12",
+  "revision": "a222562d110cda1c0267369044daeec407eb99dc",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Upstream LIKO-12/LIKO-12 (archived 2024-01-24, MIT, revision a222562d110cda1c0267369044daeec407eb99dc) is commercially safe with zero copyleft. This clean-room offline adapter (pkgs/id-explorer/platforms/adapters/liko12.mjs) implements a strictly bounded .lk12 virtual disk parser and Map-backed DiskOS/Lua-subset AST interpreter with clean-room 4x6 bitmap font and original .lk12 fixtures (pkgs/id-explorer/platforms/fixtures/liko12/). Explicitly excludes Native_DLLs, LuaJIT, LuaJIT FFI, binary bytecode, and LOVE host filesystem/network/subprocess APIs.",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

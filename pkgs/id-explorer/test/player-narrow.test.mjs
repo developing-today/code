@@ -86,6 +86,26 @@ test("oracle: a max-width 600px guarantee keeps every interactive control at 44p
   assert.deepEqual(minHeights(rule.body), [44]);
 });
 
+test("oracle: narrow max-width 600px overrides keep #hold-mode-toggle, .vault-ac button, and #midway a at 44px", () => {
+  const narrow600 = blocks(css).filter(
+    (b) => b.prelude.startsWith("@media") && /max-width:\s*600px/.test(b.prelude),
+  );
+  const rules = narrow600.flatMap((b) => blocks(b.body));
+  const holdRule = findRule(rules, "#hold-mode-toggle");
+  assert.ok(holdRule, "narrow override must target #hold-mode-toggle");
+  assert.deepEqual(minHeights(holdRule.body), [44]);
+  assert.ok(hasDeclaration(holdRule.body, "min-inline-size", "44px"));
+
+  const vaultAcNarrow = findRule(rules, ".vault-ac button, .vault-shell .vault-ac button");
+  assert.ok(vaultAcNarrow, "narrow override must target .vault-ac button, .vault-shell .vault-ac button");
+  assert.deepEqual(minHeights(vaultAcNarrow.body), [44]);
+
+  const midwayLink = findRule(rules, "#midway a");
+  assert.ok(midwayLink, "narrow override must target #midway a");
+  assert.deepEqual(minHeights(midwayLink.body), [44]);
+  assert.ok(hasDeclaration(midwayLink.body, "display", "inline-flex"));
+});
+
 test("oracle: player and vault ship styles in player.css without runtime <style> injection under strict style-src 'self'", () => {
   const playerJs = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
   const vaultJs = readFileSync(new URL("../player/vault.mjs", import.meta.url), "utf8");
@@ -99,7 +119,8 @@ test("oracle: player and vault ship styles in player.css without runtime <style>
   }
   assert.doesNotMatch(playerHtml, /<style\b/i);
   assert.match(playerHtml, /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?:\.\/)?player\.css["']/);
-  assert.match(starterTs, /superPage \? "style-src 'self' 'unsafe-inline'" : "style-src 'self'"/);
+  assert.doesNotMatch(starterTs, /style-src 'self' 'unsafe-inline'/);
+  assert.match(starterTs, /"style-src 'self'"/);
 
   const playerCssIdx = playerHtml.indexOf("player.css");
   const vaultCssIdx = playerHtml.indexOf("vault.css");
@@ -118,15 +139,24 @@ test("oracle: player and vault ship styles in player.css without runtime <style>
   assert.match(vaultAcRule.body, /min-height:\s*40px\b/);
   assert.match(vaultAcRule.body, /padding:\s*6px 10px\b/);
   const vaultAcActiveIdx = playerBlocks.findIndex(
-    (b) => normalizePrelude(b.prelude) === '.vault-ac button[aria-selected="true"], .vault-ac button:hover',
+    (b) => normalizePrelude(b.prelude) === '.vault-ac button[aria-selected="true"]',
   );
   assert.ok(
     vaultAcActiveIdx > vaultAcBaseIdx,
-    "selected/hover .vault-ac button rule block must follow .vault-shell .vault-ac button",
+    "selected .vault-ac button rule block must follow .vault-shell .vault-ac button",
   );
   const vaultAcActiveRule = playerBlocks[vaultAcActiveIdx];
-  assert.ok(hasDeclaration(vaultAcActiveRule.body, "background", "#332f56"), "selected/hover .vault-ac button must set background: #332f56");
-  assert.ok(hasDeclaration(vaultAcActiveRule.body, "border-color", "#968ace"), "selected/hover .vault-ac button must set border-color: #968ace");
+  assert.ok(hasDeclaration(vaultAcActiveRule.body, "background", "#332f56"), "selected .vault-ac button must set background: #332f56");
+  assert.ok(hasDeclaration(vaultAcActiveRule.body, "border-color", "#968ace"), "selected .vault-ac button must set border-color: #968ace");
+  const hoverGuards = playerBlocks.filter(
+    (b) => b.prelude.startsWith("@media") && /\(\s*hover\s*:\s*hover\s*\)/i.test(b.prelude),
+  );
+  const vaultAcHoverRule = hoverGuards.flatMap((b) => blocks(b.body)).find(
+    (b) => normalizePrelude(b.prelude) === ".vault-ac button:hover",
+  );
+  assert.ok(vaultAcHoverRule, ".vault-ac button:hover must sit inside @media (hover: hover)");
+  assert.ok(hasDeclaration(vaultAcHoverRule.body, "background", "#332f56"), "hover .vault-ac button must set background: #332f56");
+  assert.ok(hasDeclaration(vaultAcHoverRule.body, "border-color", "#968ace"), "hover .vault-ac button must set border-color: #968ace");
 
   for (const selector of [
     "#surface .plain-pre.illustrated",

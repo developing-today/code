@@ -53,3 +53,11 @@ Generate the documentation with `roc docs platform/main.roc` and then serve the 
 ## Advaced - LLVM IR
 
 You can generate the LLVM IR for the app with `roc build --no-link --emit-llvm-ir examples/hello.roc` which is an authoritative reference for what roc will generate in the application object.
+
+## Nightly CI schedule
+
+The `rust-basic-cli-template` job in [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml)
+builds and tests this platform template on the nightly `17 7 * * *` (`07:17 UTC`)
+schedule and on `workflow_dispatch` (`45 min` job timeout). This workflow is
+inventoried in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+under Surface 4.

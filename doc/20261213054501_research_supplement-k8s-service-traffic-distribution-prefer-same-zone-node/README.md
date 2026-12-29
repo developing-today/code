@@ -46,3 +46,8 @@ This supplement synthesizes Kubernetes Service locality routing via `.spec.traff
 - [Virtual IPs and Service Proxies -- Kubernetes Documentation](https://kubernetes.io/docs/reference/networking/virtual-ips/)
 - [Topology Aware Routing -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/services-networking/topology-aware-routing/)
 - [KEP-4444: Traffic Distribution for Services -- Kubernetes Contributors](https://www.kubernetes.dev/resources/keps/4444/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Single-zone endpoint overload | `PreferSameZone` sends 100% of a zone's traffic to its local pods even if that zone has only 1 pod and heavy client skew | Pair `PreferSameZone` with `topologySpreadConstraints` and per-zone capacity monitoring/HPA |
+  | Silent override of `trafficDistribution` | Legacy `service.kubernetes.io/topology-mode: Auto` annotation remains on the Service manifest | Remove `service.kubernetes.io/topology-mode` before migrating Services to `.spec.trafficDistribution` |
+  | Deprecated field value in new manifests | Copying older examples using `trafficDistribution: PreferClose` | Standardize new manifests on `PreferSameZone` or `PreferSameNode` |

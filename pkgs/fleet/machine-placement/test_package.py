@@ -2,7 +2,7 @@
 """Check the packaged machine-placement reader (#2179).
 
 Oracle: the executable consumed by automatic queue claims must bundle the
-selector and its two runtime-imported modules, and run with PyYAML available.
+selector and its three runtime-imported modules, and run with PyYAML available.
 The machine registry remains a separate live input, not a snapshot in Nix.
 
 Stdlib-only; reads the package derivation source.
@@ -30,6 +30,7 @@ class MachinePlacementPackageTests(unittest.TestCase):
             "scripts/fleet-machine-placement.py",
             "scripts/validate-fleet-machine-registry.py",
             "scripts/fleet-machine-watchdog.py",
+            "scripts/fleet_turso.py",
         ):
             self.assertIn(source, self.package)
         self.assertIn("python3.withPackages (ps: [ ps.pyyaml ])", self.package)

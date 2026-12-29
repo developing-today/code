@@ -36,6 +36,16 @@ import {
 } from "./render-core.ts";
 import { sessionCard, tierItemCard } from "./render-quota.ts";
 
+// Direct shell and full renders can precede the first registry read.
+// A live source initially uses "fixtures" as its uninitialized marker.
+// Keep the chip once the route has primed the registry (#23795).
+function attentionFreshnessChips(detail?: ProvenanceDetail): string {
+  if (!detail) return "";
+  const keys: (keyof Provenance)[] = ["orchestration", "attention"];
+  if (detail.registry.state !== "fixtures") keys.push("registry");
+  return freshnessChips(detail, keys);
+}
+
 export interface AttentionAct {
   actionsByObject?: Map<string, DashAction[]>;
   identities?: AuthorIdentity[];
@@ -500,7 +510,7 @@ ${sections.header}${sections.queues}${sections.sessions}${questionsHtml}`,
     provenance,
     "/attention",
     act?.identities ? ACTION_SCRIPT + COMMENT_SCRIPT + BULK_SCRIPT : "",
-    detail ? freshnessChips(detail, ["orchestration", "attention"]) : "",
+    attentionFreshnessChips(detail),
   );
 }
 
@@ -841,6 +851,6 @@ ${attentionFragment("sessions", skel("sessions"), refsQuery, { initial: true })}
     provenance,
     "/attention",
     ACTION_SCRIPT + COMMENT_SCRIPT + BULK_SCRIPT + FRAG_WATCHDOG_SCRIPT,
-    detail ? freshnessChips(detail, ["orchestration", "attention"]) : "",
+    attentionFreshnessChips(detail),
   );
 }

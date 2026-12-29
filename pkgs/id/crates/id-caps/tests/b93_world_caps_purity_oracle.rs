@@ -25,10 +25,16 @@ fn purity_level_lattice_order_wire_round_trip_and_join_laws() {
         assert_eq!(PurityLevel::from_wire_name(level.wire_name()), Some(level));
         assert_eq!(level.join(PurityLevel::L1Pure), level);
         assert_eq!(level.join(level), level);
-        assert_eq!(level.join(PurityLevel::UnscopedImpure), PurityLevel::UnscopedImpure);
+        assert_eq!(
+            level.join(PurityLevel::UnscopedImpure),
+            PurityLevel::UnscopedImpure
+        );
         assert_eq!(level.is_certified(), level != PurityLevel::UnscopedImpure);
     }
-    assert_eq!(PurityLevel::from_wire_name("impure"), Some(PurityLevel::UnscopedImpure));
+    assert_eq!(
+        PurityLevel::from_wire_name("impure"),
+        Some(PurityLevel::UnscopedImpure)
+    );
     assert_eq!(PurityLevel::from_wire_name("invalid_level"), None);
 }
 
@@ -97,7 +103,10 @@ init_for_host = |seed| Box.box((program.init)(seed))
     ]);
     let pure_scan = derive_used_caps(&sources, Path::new("/fx/app/main.roc"), None).unwrap();
     assert!(pure_scan.certified());
-    assert_eq!(derive_purity_level(&pure_scan, &PROVIDER_REGISTRY), PurityLevel::L1Pure);
+    assert_eq!(
+        derive_purity_level(&pure_scan, &PROVIDER_REGISTRY),
+        PurityLevel::L1Pure
+    );
 
     let uncertified = UsedCaps::new(
         BTreeSet::new(),

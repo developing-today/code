@@ -86,12 +86,12 @@ never receives raw provider payloads.
 
 These are the existing knobs; the contract reuses them and adds none.
 
-| Knob | Default | Scope | Meaning for `generate` |
-|---|---|---|---|
-| `prompt.catalogBudget` | 1200 | call | approximate token ceiling for the catalog slice sent when `catalog: true` |
-| `prompt.maxTokens` | 1500 | call | cap on output tokens for one `generate` call; `maxTokens` in the request may only lower it |
-| `prompt.sampleTimeout` | 1m30s | daemon | fallback wait for a generation when `model.timeout` is unset |
-| `model.budget` | settings | — | a hard ceiling; `maxTokens` is capped by it (`execsvc.ModelTokenCap`) |
+| Knob                   | Default  | Scope  | Meaning for `generate`                                                                     |
+| ---------------------- | -------- | ------ | ------------------------------------------------------------------------------------------ |
+| `prompt.catalogBudget` | 1200     | call   | approximate token ceiling for the catalog slice sent when `catalog: true`                  |
+| `prompt.maxTokens`     | 1500     | call   | cap on output tokens for one `generate` call; `maxTokens` in the request may only lower it |
+| `prompt.sampleTimeout` | 1m30s    | daemon | fallback wait for a generation when `model.timeout` is unset                               |
+| `model.budget`         | settings | —      | a hard ceiling; `maxTokens` is capped by it (`execsvc.ModelTokenCap`)                      |
 
 A `generate` call that exceeds its timeout fails with a timeout error and
 returns no partial text. It does not retry.

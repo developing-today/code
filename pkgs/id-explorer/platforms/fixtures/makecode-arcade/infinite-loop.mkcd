@@ -1,0 +1,19 @@
+{
+  "schema": "id.arcade-bundle/v1",
+  "title": "Infinite Loop Guard",
+  "sprites": {},
+  "onStart": [],
+  "onUpdate": [
+    {
+      "op": "while",
+      "cond": true,
+      "body": [
+        {
+          "op": "inc",
+          "name": "n",
+          "by": 1
+        }
+      ]
+    }
+  ]
+}

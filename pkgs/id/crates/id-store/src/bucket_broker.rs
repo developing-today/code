@@ -522,6 +522,7 @@ mod port_tests {
     };
 
     #[test]
+    #[expect(clippy::unwrap_used)]
     fn shared_bucket_is_an_isolated_object_bucket_port() {
         let bucket = BucketRef {
             bucket_id: "shared-prod".into(),
@@ -547,7 +548,7 @@ mod port_tests {
     }
 
     #[test]
-    fn observability_helpers_and_fine_grained_revoke_ops_work() {
+    fn observability_helpers_and_fine_grained_revoke_ops_work() -> Result<(), BrokerError> {
         assert!(!BucketOp::Get.is_mutating());
         assert!(!BucketOp::List.is_mutating());
         assert!(!BucketOp::Head.is_mutating());
@@ -559,9 +560,9 @@ mod port_tests {
             trust_domain: "prod".into(),
             mode: TrustMode::BrokeredUntrusted,
         };
-        let mut broker = BucketBroker::new(bucket, MemoryStorage::new()).unwrap();
-        let t1 = TenantId::from_bytes([1; 16]);
-        let t2 = TenantId::from_bytes([2; 16]);
+        let mut broker = BucketBroker::new(bucket, MemoryStorage::new())?;
+        let t1: TenantId = 1;
+        let t2: TenantId = 2;
         broker.register_tenant(t1, "prod");
         broker.register_tenant(t2, "staging");
         assert_eq!(broker.tenant_count(), 2);
@@ -573,7 +574,7 @@ mod port_tests {
 
         let req = BrokerRequest::new(t1, "alice");
         let key = ObjectKey::from_bytes([9; 32]);
-        broker.put(&req, key, vec![1, 2, 3, 4]).unwrap();
+        broker.put(&req, key, vec![1, 2, 3, 4])?;
         assert_eq!(broker.storage().len(), 1);
         assert_eq!(broker.storage().total_bytes(), 4);
 
@@ -591,5 +592,6 @@ mod port_tests {
             broker.authorize(&req, BucketOp::Get),
             Err(BrokerError::Unauthorized)
         );
+        Ok(())
     }
 }

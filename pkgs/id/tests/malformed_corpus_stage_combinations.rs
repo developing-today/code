@@ -63,7 +63,10 @@ fn base_body_map(key: &SigningKey, payload: &[u8]) -> Vec<(Value, Value)> {
             Value::Text("key".into()),
             Value::Bytes(key.verifying_key().to_bytes().to_vec()),
         ),
-        (Value::Text("suite".into()), Value::Text(SUITE_ED25519.into())),
+        (
+            Value::Text("suite".into()),
+            Value::Text(SUITE_ED25519.into()),
+        ),
         (
             Value::Text("payload_id".into()),
             Value::Map(vec![
@@ -98,7 +101,10 @@ fn corpus_valid_signature_over_semantically_invalid_body_fails_at_stage_1() {
     let extra_wire = encode_canonical(&Value::Map(vec![
         (Value::Text("body".into()), extra_val),
         (Value::Text("payload".into()), Value::Bytes(payload.clone())),
-        (Value::Text("signature".into()), Value::Bytes(extra_sig.to_vec())),
+        (
+            Value::Text("signature".into()),
+            Value::Bytes(extra_sig.to_vec()),
+        ),
     ]))
     .unwrap();
 
@@ -194,9 +200,16 @@ fn corpus_invalid_signature_over_semantically_valid_body_respects_stage_order() 
     let mut len_and_sig = forged.clone();
     len_and_sig.body.payload_length = 999;
     let err = gate
-        .admit_canonical(&len_and_sig.canonical_bytes().unwrap(), &ctx("alice", TENANT))
+        .admit_canonical(
+            &len_and_sig.canonical_bytes().unwrap(),
+            &ctx("alice", TENANT),
+        )
         .unwrap_err();
-    assert_eq!(err.class(), "payload", "PayloadLength must beat BadSignature");
+    assert_eq!(
+        err.class(),
+        "payload",
+        "PayloadLength must beat BadSignature"
+    );
     assert!(matches!(
         err,
         AdmissionRejection::Payload(EnvelopeError::PayloadLength { .. })
@@ -249,7 +262,11 @@ fn corpus_local_admit_matches_wire_stage_1_for_semantically_invalid_bodies() {
     };
 
     let err = gate.admit(&invalid_env, &ctx("alice", TENANT)).unwrap_err();
-    assert_eq!(err.class(), "malformed", "local admit Stage 1 must beat Stage 2");
+    assert_eq!(
+        err.class(),
+        "malformed",
+        "local admit Stage 1 must beat Stage 2"
+    );
     assert!(matches!(
         err,
         AdmissionRejection::Malformed(EnvelopeError::Field {

@@ -186,6 +186,12 @@ pub struct CandidateFacts {
     pub final_version: bool,
     /// Reports only: the file is a partial/`.tmp` write still in flight.
     pub partial_write: bool,
+    /// Optional producer metadata for a trusted landing callback (#30923).
+    /// Omitted on legacy and unattributed candidates. Arbitrary requests
+    /// have no authority to grant ownership: the generic runner neither
+    /// acts on these values nor copies them into the decision log.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub generic_labels: BTreeMap<String, Vec<String>>,
 }
 
 /// What the §2 filter decides for one candidate.

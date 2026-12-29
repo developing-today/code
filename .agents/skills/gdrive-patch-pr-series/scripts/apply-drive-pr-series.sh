@@ -76,38 +76,104 @@ SELECTED_PRS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --folder-id) FOLDER_ID="${2:-}"; shift 2 ;;
-    --folder-id=*) FOLDER_ID="${1#*=}"; shift ;;
-    --local-dir) LOCAL_DIR="${2:-}"; shift 2 ;;
-    --local-dir=*) LOCAL_DIR="${1#*=}"; shift ;;
-    --repo) REPO_PATH="${2:-}"; shift 2 ;;
-    --repo=*) REPO_PATH="${1#*=}"; shift ;;
-    --verify-only) VERIFY_ONLY=1; shift ;;
-    --pr) SELECTED_PRS+=("${2:-}"); shift 2 ;;
-    --pr=*) SELECTED_PRS+=("${1#*=}"); shift ;;
-    --all-prs) ALL_PRS=1; shift ;;
-    --mode) MODE="${2:-}"; shift 2 ;;
-    --mode=*) MODE="${1#*=}"; shift ;;
-    --branch) SINGLE_BRANCH="${2:-}"; shift 2 ;;
-    --branch=*) SINGLE_BRANCH="${1#*=}"; shift ;;
-    --base) BASE_OVERRIDE="${2:-}"; shift 2 ;;
-    --base=*) BASE_OVERRIDE="${1#*=}"; shift ;;
-    --run-verify) RUN_VERIFY=1; shift ;;
-    --push) DO_PUSH=1; shift ;;
-    --open-prs) DO_OPEN_PRS=1; shift ;;
-    --draft) DRAFT_FLAG=1; shift ;;
-    -n|--dry-run) DRY_RUN=1; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) die "Unknown argument: $1 (use --help)" ;;
+  --folder-id)
+    FOLDER_ID="${2:-}"
+    shift 2
+    ;;
+  --folder-id=*)
+    FOLDER_ID="${1#*=}"
+    shift
+    ;;
+  --local-dir)
+    LOCAL_DIR="${2:-}"
+    shift 2
+    ;;
+  --local-dir=*)
+    LOCAL_DIR="${1#*=}"
+    shift
+    ;;
+  --repo)
+    REPO_PATH="${2:-}"
+    shift 2
+    ;;
+  --repo=*)
+    REPO_PATH="${1#*=}"
+    shift
+    ;;
+  --verify-only)
+    VERIFY_ONLY=1
+    shift
+    ;;
+  --pr)
+    SELECTED_PRS+=("${2:-}")
+    shift 2
+    ;;
+  --pr=*)
+    SELECTED_PRS+=("${1#*=}")
+    shift
+    ;;
+  --all-prs)
+    ALL_PRS=1
+    shift
+    ;;
+  --mode)
+    MODE="${2:-}"
+    shift 2
+    ;;
+  --mode=*)
+    MODE="${1#*=}"
+    shift
+    ;;
+  --branch)
+    SINGLE_BRANCH="${2:-}"
+    shift 2
+    ;;
+  --branch=*)
+    SINGLE_BRANCH="${1#*=}"
+    shift
+    ;;
+  --base)
+    BASE_OVERRIDE="${2:-}"
+    shift 2
+    ;;
+  --base=*)
+    BASE_OVERRIDE="${1#*=}"
+    shift
+    ;;
+  --run-verify)
+    RUN_VERIFY=1
+    shift
+    ;;
+  --push)
+    DO_PUSH=1
+    shift
+    ;;
+  --open-prs)
+    DO_OPEN_PRS=1
+    shift
+    ;;
+  --draft)
+    DRAFT_FLAG=1
+    shift
+    ;;
+  -n | --dry-run)
+    DRY_RUN=1
+    shift
+    ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  *) die "Unknown argument: $1 (use --help)" ;;
   esac
 done
 
-[[ -n "$REPO_PATH" ]] || die "--repo <PATH> is required"
+[[ -n $REPO_PATH ]] || die "--repo <PATH> is required"
 [[ -d "$REPO_PATH/.git" || -f "$REPO_PATH/.git" ]] || die "Not a git repository: $REPO_PATH"
-[[ -n "$FOLDER_ID" || -n "$LOCAL_DIR" ]] || die "Specify either --folder-id <ID> or --local-dir <DIR>"
-[[ -z "$FOLDER_ID" || -z "$LOCAL_DIR" ]] || die "Specify only one of --folder-id or --local-dir"
-[[ "$MODE" == "stacked" || "$MODE" == "single-branch" ]] || die "--mode must be stacked or single-branch"
-if [[ "$DO_OPEN_PRS" -eq 1 && "$DRY_RUN" -eq 0 ]]; then
+[[ -n $FOLDER_ID || -n $LOCAL_DIR ]] || die "Specify either --folder-id <ID> or --local-dir <DIR>"
+[[ -z $FOLDER_ID || -z $LOCAL_DIR ]] || die "Specify only one of --folder-id or --local-dir"
+[[ $MODE == "stacked" || $MODE == "single-branch" ]] || die "--mode must be stacked or single-branch"
+if [[ $DO_OPEN_PRS -eq 1 && $DRY_RUN -eq 0 ]]; then
   DO_PUSH=1
 fi
 
@@ -117,18 +183,18 @@ command -v git >/dev/null 2>&1 || die "git is required"
 STAGING_DIR=""
 WORKTREE_DIR=""
 cleanup() {
-  if [[ -n "$WORKTREE_DIR" && -d "$WORKTREE_DIR" ]]; then
+  if [[ -n $WORKTREE_DIR && -d $WORKTREE_DIR ]]; then
     git -C "$REPO_PATH" worktree remove --force "$WORKTREE_DIR" >/dev/null 2>&1 || rm -rf "$WORKTREE_DIR"
   fi
-  if [[ -n "$STAGING_DIR" && -d "$STAGING_DIR" ]]; then
+  if [[ -n $STAGING_DIR && -d $STAGING_DIR ]]; then
     rm -rf "$STAGING_DIR"
   fi
 }
 trap cleanup EXIT
 
 PATCH_DIR=""
-if [[ -n "$LOCAL_DIR" ]]; then
-  [[ -d "$LOCAL_DIR" ]] || die "Local dir does not exist: $LOCAL_DIR"
+if [[ -n $LOCAL_DIR ]]; then
+  [[ -d $LOCAL_DIR ]] || die "Local dir does not exist: $LOCAL_DIR"
   PATCH_DIR="$LOCAL_DIR"
 else
   command -v "$GDRIVE_BIN" >/dev/null 2>&1 || die "$GDRIVE_BIN not found on PATH"
@@ -136,7 +202,7 @@ else
   PATCH_DIR="$STAGING_DIR"
   echo "[1/4] Listing Google Drive folder $FOLDER_ID (read-only)..."
   LISTING_JSON="$STAGING_DIR/_listing.json"
-  "$GDRIVE_BIN" readonly ls "$FOLDER_ID" --max 0 --json > "$LISTING_JSON"
+  "$GDRIVE_BIN" readonly ls "$FOLDER_ID" --max 0 --json >"$LISTING_JSON"
 
   python3 - "$LISTING_JSON" "$STAGING_DIR" "$GDRIVE_BIN" <<'PY'
 import json, os, subprocess, sys
@@ -269,18 +335,18 @@ print(f"VERIFIED: {len(pr_plans)} PRs, {total_commits} contiguous patches, DAG &
 PY
 
 BASE_REF="$BASE_OVERRIDE"
-if [[ -z "$BASE_REF" ]]; then
+if [[ -z $BASE_REF ]]; then
   BASE_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["base_sha"] or "")' "$PLAN_JSON")"
-  if [[ -n "$BASE_SHA" ]] && git -C "$REPO_PATH" cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+  if [[ -n $BASE_SHA ]] && git -C "$REPO_PATH" cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
     BASE_REF="$BASE_SHA"
   else
     BASE_REF="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["base_ref"])' "$PLAN_JSON")"
   fi
 fi
-git -C "$REPO_PATH" rev-parse --verify "${BASE_REF}^{commit}" >/dev/null 2>&1 \
-  || die "Base ref '$BASE_REF' not found in $REPO_PATH (run git fetch origin first)"
+git -C "$REPO_PATH" rev-parse --verify "${BASE_REF}^{commit}" >/dev/null 2>&1 ||
+  die "Base ref '$BASE_REF' not found in $REPO_PATH (run git fetch origin first)"
 
-if [[ "$VERIFY_ONLY" -eq 1 ]]; then
+if [[ $VERIFY_ONLY -eq 1 ]]; then
   echo "[3/4] Running isolated read-only git am --3way replay onto $BASE_REF..."
   WORKTREE_DIR="$(mktemp -d -t drive-pr-wt-XXXXXX)"
   rmdir "$WORKTREE_DIR"
@@ -293,10 +359,10 @@ if [[ "$VERIFY_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
-if [[ "$MODE" == "single-branch" ]]; then
+if [[ $MODE == "single-branch" ]]; then
   TARGET_BRANCH="${SINGLE_BRANCH:-$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["branch"] or "feat/drive-import")' "$PLAN_JSON")}"
   echo "[3/4] Single-branch mode: target=$TARGET_BRANCH base=$BASE_REF"
-  if [[ "$DRY_RUN" -eq 1 ]]; then
+  if [[ $DRY_RUN -eq 1 ]]; then
     echo "DRY-RUN: git -C $REPO_PATH checkout -B $TARGET_BRANCH $BASE_REF"
     echo "DRY-RUN: git -C $REPO_PATH am --3way --keep-cr <all patches>"
     exit 0
@@ -310,7 +376,7 @@ if [[ "$MODE" == "single-branch" ]]; then
 fi
 
 # Stacked PR mode
-if [[ "$ALL_PRS" -eq 0 && "${#SELECTED_PRS[@]}" -eq 0 ]]; then
+if [[ $ALL_PRS -eq 0 && ${#SELECTED_PRS[@]} -eq 0 ]]; then
   die "Specify --verify-only, --pr <PR-ID>, --all-prs, or --mode single-branch"
 fi
 

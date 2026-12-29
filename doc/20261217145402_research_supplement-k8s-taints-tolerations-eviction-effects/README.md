@@ -35,3 +35,9 @@ A toleration matches a taint when `key` and `effect` match (empty `key` with `op
 - Audit `NoExecute` taint rollouts to ensure critical system DaemonSets carry explicit tolerations before tainting active nodes.
 - Avoid wildcard tolerations (`operator: Exists` with empty `key` and `effect`) on regular workloads so spot/GPU isolation taints are not bypassed.
 - Verify `tolerationSeconds` is set deliberately on stateful workloads that need bounded failover timing under `node.kubernetes.io/unreachable`.
+  - Kubernetes Documentation, _Taints and Tolerations_: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+    | Effect | New Pod Scheduling | Already-Running Pods |
+    | --- | --- | --- |
+    | `NoSchedule` | Hard reject unless Pod has matching toleration | Unaffected (not evicted) |
+    | `PreferNoSchedule` | Soft preference to avoid; scheduler may still place Pod if no better node exists | Unaffected |
+    | `NoExecute` | Hard reject unless Pod has matching toleration | Evicted immediately if untolerated; if tolerated with `tolerationSeconds`, evicted after that grace duration unless taint is removed first; if tolerated without `tolerationSeconds`, remains bound indefinitely |

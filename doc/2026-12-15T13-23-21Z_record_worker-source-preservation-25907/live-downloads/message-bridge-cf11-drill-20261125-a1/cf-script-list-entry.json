@@ -10,16 +10,11 @@
   "has_assets": false,
   "has_modules": true,
   "etag": "d1cd517247db468ea3467c82048f88ee8c5ca2bb86795ed655c44e02cf05dd39",
-  "handlers": [
-    "fetch",
-    "scheduled"
-  ],
+  "handlers": ["fetch", "scheduled"],
   "named_handlers": [
     {
       "name": "MessageStore",
-      "handlers": [
-        "class"
-      ]
+      "handlers": ["class"]
     }
   ],
   "last_deployed_from": "wrangler",

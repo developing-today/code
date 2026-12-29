@@ -199,7 +199,12 @@ pub fn backoff_delay(attempt: i64, retry_after: Option<i64>, jitter_unit: f64) -
     let base = BACKOFF_BASE_SECONDS
         .saturating_mul(1i64 << shift)
         .min(BACKOFF_CAP_SECONDS);
-    let jittered = (base as f64 * (0.5 + jitter_unit.clamp(0.0, 0.999_999))) as i64;
+    let unit = if jitter_unit.is_finite() {
+        jitter_unit.clamp(0.0, 0.999_999)
+    } else {
+        0.5
+    };
+    let jittered = (base as f64 * (0.5 + unit)) as i64;
     jittered.clamp(1, BACKOFF_CAP_SECONDS)
 }
 
@@ -220,10 +225,10 @@ impl Circuit {
     }
 
     pub fn record_rate_limit(&mut self, now: i64) {
-        self.consecutive_rate_limits += 1;
+        self.consecutive_rate_limits = self.consecutive_rate_limits.saturating_add(1);
         self.last_error_class = Some("rate_limit".to_string());
         if self.consecutive_rate_limits >= CIRCUIT_THRESHOLD {
-            self.open_until = now + CIRCUIT_OPEN_SECONDS;
+            self.open_until = self.open_until.max(now.saturating_add(CIRCUIT_OPEN_SECONDS));
         }
     }
 
@@ -320,7 +325,7 @@ pub trait Store {
 
 /// In-memory store: the trial harness's storage, and the reference
 /// semantics for the SQL implementation.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct MemStore {
     entries: Vec<Entry>,
     seq: u64,
@@ -344,6 +349,14 @@ impl Store for MemStore {
     ) -> Result<EnqueueOutcome, String> {
         if !KINDS.contains(&kind) {
             return Err(format!("kind {kind:?} is not an outbox creation kind"));
+        }
+        if repo.trim().is_empty() || repo.chars().any(char::is_control) {
+            return Err("repo must be non-empty and contain no control characters".to_string());
+        }
+        if dedup_key.trim().is_empty() || dedup_key.chars().any(char::is_control) {
+            return Err(
+                "dedup_key must be non-empty and contain no control characters".to_string(),
+            );
         }
         let hash = payload_hash(&payload);
         if let Some(existing) = self
@@ -412,7 +425,7 @@ impl Store for MemStore {
             e.state = "leased".to_string();
         }
         e.lease_owner = Some(owner.to_string());
-        e.lease_until = Some(now + LEASE_SECONDS);
+        e.lease_until = Some(now.saturating_add(LEASE_SECONDS));
         Some(e.clone())
     }
 
@@ -520,6 +533,7 @@ pub enum StepOutcome {
 /// The serial drainer. One instance drains in created_at order,
 /// pacing creates and refusing to create while the circuit is open
 /// or the hourly budget is spent.
+#[derive(Debug)]
 pub struct Drainer {
     pub owner: String,
     pub circuit: Circuit,
@@ -607,10 +621,10 @@ impl Drainer {
         // Pacing: minimum gap + hourly budget, checked before the
         // create so a paced step never holds a create mid-flight.
         if let Some(last) = self.last_create_at {
-            let wait = MIN_GAP_SECONDS - (now - last);
+            let wait = MIN_GAP_SECONDS.saturating_sub(now.saturating_sub(last));
             if wait > 0 {
                 entry.state = "pending".to_string();
-                entry.available_at = last + MIN_GAP_SECONDS;
+                entry.available_at = last.saturating_add(MIN_GAP_SECONDS);
                 entry.lease_owner = None;
                 entry.lease_until = None;
                 store.save(&entry);
@@ -1212,5 +1226,28 @@ mod tests {
         let m = metrics_of(&store.all(), &Circuit::default(), 460);
         assert_eq!(m.pending, 2);
         assert_eq!(m.oldest_pending_age_seconds, Some(360));
+    }
+
+    #[test]
+    fn enqueue_rejects_blank_or_control_char_repo_and_dedup_key() {
+        let mut store = MemStore::new();
+        assert!(store.enqueue("  ", "issue", payload("a"), "k1", None, 100).is_err());
+        assert!(store.enqueue("org/repo\n", "issue", payload("a"), "k1", None, 100).is_err());
+        assert!(store.enqueue("org/repo", "issue", payload("a"), "  ", None, 100).is_err());
+        assert!(store.enqueue("org/repo", "issue", payload("a"), "k1\r", None, 100).is_err());
+    }
+
+    #[test]
+    fn backoff_handles_nan_jitter_and_circuit_never_shortens_on_clock_skew() {
+        assert_eq!(backoff_delay(2, None, f64::NAN), 60);
+        assert_eq!(backoff_delay(2, None, f64::INFINITY), 60);
+        let mut circuit = Circuit::default();
+        for _ in 0..CIRCUIT_THRESHOLD {
+            circuit.record_rate_limit(1_000);
+        }
+        assert_eq!(circuit.open_until, 1_000 + CIRCUIT_OPEN_SECONDS);
+        // Clock skew backward must not shorten open_until.
+        circuit.record_rate_limit(500);
+        assert_eq!(circuit.open_until, 1_000 + CIRCUIT_OPEN_SECONDS);
     }
 }

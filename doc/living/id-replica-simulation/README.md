@@ -6,12 +6,21 @@ Decision for the Physalia portion of
 Adopt repeatable scenarios as an engineering method, not the consensus
 implementation or its reported timing target.
 
-The existing `pkgs/id/examples/id-netsim` example permits seeded jitter,
-directional loss and deterministic replay. Adjacent trace windows reconstruct
-the same observed arrivals, and the in-memory journal example tests committed
-prefix recovery. Neither witness proves a real world replica has fenced an
-old writer or that a read will observe a committed write. An arrival in the
-simulator is not an application acknowledgement.
+The existing `pkgs/id/examples/id-netsim` example (`lib.rs`, `clock.rs`, and
+`journal.rs`) permits seeded jitter, directional loss, branch forking, and
+deterministic replay via `Plan` (`new`, `fork`, `partition`,
+`set_link_timing`, `observe_between` / `trace_between`), `PeerClocks`, and
+`VirtualJournal`. Adjacent trace windows reconstruct the same observed
+arrivals (`adjacent_trace_windows_reconstruct_seeded_replay`), forked plans
+isolate branch edits (`fork_repeats_the_queued_prefix_and_next_jitter_draw`,
+`fork_edits_stay_local_to_its_branch`), directional partitions heal on
+schedule (`partition_is_directional_and_heals_at_its_end`), and the in-memory
+journal tests committed prefix recovery
+(`link_and_journal_replay_preserves_only_committed_prefix` and
+`reopening_discards_the_partial_tail_without_advancing_the_record_index`).
+Neither witness proves a real world replica has fenced an old writer or that
+a read will observe a committed write. An arrival in the simulator is not an
+application acknowledgement.
 
 ## One bounded next check
 

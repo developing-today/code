@@ -56,3 +56,73 @@ expect match (Varint.decode_signed_prefix([]), Varint.decode_signed_prefix([128,
     (Err(Varint.Failure.Truncated), Err(Varint.Failure.NonCanonical), Err(Varint.Failure.Overflow)) => Bool.True
     _ => Bool.False
 }
+
+expect match (
+    Varint.decode_exact(Varint.encode(18446744073709551615)),
+    Varint.decode_signed_exact(Varint.encode_signed(-9223372036854775808)),
+    Varint.decode_signed_exact(Varint.encode_signed(9223372036854775807)),
+) {
+    (Ok(top), Ok(low), Ok(high)) => top == 18446744073709551615
+        and low == -9223372036854775808 and high == 9223372036854775807
+    _ => Bool.False
+}
+expect match (
+    Varint.decode_exact([128, 1, 0]),
+    Varint.decode_signed_exact([1, 128]),
+    Varint.decode_prefix([128, 1, 0]),
+) {
+    (Err(Varint.ExactFailure.TrailingBytes), Err(Varint.ExactFailure.TrailingBytes), Ok(prefix)) =>
+        prefix.value == 128 and prefix.consumed == 2
+    _ => Bool.False
+}
+expect match (
+    Varint.decode_exact([]),
+    Varint.decode_signed_exact([128, 0, 1]),
+    Varint.decode_exact(List.append(List.repeat(255, 9), 2)),
+) {
+    (Err(Varint.ExactFailure.Prefix(Varint.Failure.Truncated)),
+     Err(Varint.ExactFailure.Prefix(Varint.Failure.NonCanonical)),
+     Err(Varint.ExactFailure.Prefix(Varint.Failure.Overflow))) => Bool.True
+    _ => Bool.False
+}
+
+expect Varint.max_bytes == 10
+expect {
+    values = [0, 1, 127, 128, 16383, 16384, 2097151, 2097152, 4294967296, 18446744073709551615]
+    List.all(values, |value| Varint.encoded_len(value) == List.len(Varint.encode(value)))
+        and Varint.encoded_len(0) == 1
+        and Varint.encoded_len(18446744073709551615) == Varint.max_bytes
+}
+expect {
+    signed_values : List(I64)
+    signed_values = [-9223372036854775808, -65536, -65, -64, -1, 0, 1, 63, 64, 65536, 9223372036854775807]
+    List.all(signed_values, |value| Varint.encoded_signed_len(value) == List.len(Varint.encode_signed(value)))
+        and Varint.encoded_signed_len(-9223372036854775808) == Varint.max_bytes
+        and Varint.encoded_signed_len(9223372036854775807) == Varint.max_bytes
+}
+expect {
+    values : List(U64)
+    values = [0, 127, 128, 624485, 18446744073709551615]
+    bytes = Varint.encode_list(values)
+    match (Varint.decode_list([]), Varint.decode_list(bytes)) {
+        (Ok(empty), Ok(roundtrip)) => List.len(empty) == 0 and roundtrip == values
+        _ => Bool.False
+    }
+}
+expect {
+    values : List(I64)
+    values = [-9223372036854775808, -65, -1, 0, 1, 64, 9223372036854775807]
+    bytes = Varint.encode_signed_list(values)
+    match (Varint.decode_signed_list([]), Varint.decode_signed_list(bytes)) {
+        (Ok(empty), Ok(roundtrip)) => List.len(empty) == 0 and roundtrip == values
+        _ => Bool.False
+    }
+}
+expect match (
+    Varint.decode_list([0, 128]),
+    Varint.decode_list([1, 128, 0]),
+    Varint.decode_signed_list(List.concat([2], List.append(List.repeat(255, 9), 2))),
+) {
+    (Err(Varint.Failure.Truncated), Err(Varint.Failure.NonCanonical), Err(Varint.Failure.Overflow)) => Bool.True
+    _ => Bool.False
+}

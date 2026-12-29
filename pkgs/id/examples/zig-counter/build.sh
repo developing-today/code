@@ -4,6 +4,9 @@
 # builds the wasm32-freestanding module with the pinned Zig (the
 # version guard is ../zig-sdk/zig-toolchain.sh), and copies the
 # result to counter.wasm.
+# ABI reference: builds `./src/main.zig` (via `./build.zig` and
+# `../zig-sdk/zig-toolchain.sh`) into an import-free `wasm32-freestanding`
+# guest implementing `../roc-world/ABI.md` (`plaza_abi_version() -> 1`).
 #
 # Usage: build.sh
 #   Accepts no positional arguments.

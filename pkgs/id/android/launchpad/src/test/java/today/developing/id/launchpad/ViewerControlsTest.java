@@ -40,4 +40,32 @@ public class ViewerControlsTest {
         assertArrayEquals(new int[]{4, 6, 8, 10},
                 ViewerControls.safePadding(4, 6, 8, 10, -5, -10, -3, -20, false));
     }
+
+    @Test public void textScaleProgressRoundTripsAndClampsBounds() {
+        assertEquals(0, ViewerControls.textScaleProgress(0));
+        assertEquals(0, ViewerControls.textScaleProgress(ViewerControls.MIN_TEXT_SCALE));
+        assertEquals(3, ViewerControls.textScaleProgress(ViewerControls.DEFAULT_TEXT_SCALE));
+        assertEquals(ViewerControls.TEXT_SCALE_MAX_PROGRESS,
+                ViewerControls.textScaleProgress(ViewerControls.MAX_TEXT_SCALE));
+        assertEquals(ViewerControls.TEXT_SCALE_MAX_PROGRESS, ViewerControls.textScaleProgress(999));
+
+        assertEquals(ViewerControls.MIN_TEXT_SCALE, ViewerControls.progressToTextScale(-5));
+        assertEquals(ViewerControls.MIN_TEXT_SCALE, ViewerControls.progressToTextScale(0));
+        assertEquals(ViewerControls.DEFAULT_TEXT_SCALE, ViewerControls.progressToTextScale(3));
+        assertEquals(ViewerControls.MAX_TEXT_SCALE,
+                ViewerControls.progressToTextScale(ViewerControls.TEXT_SCALE_MAX_PROGRESS));
+        assertEquals(ViewerControls.MAX_TEXT_SCALE, ViewerControls.progressToTextScale(99));
+
+        for (int step = 0; step <= ViewerControls.TEXT_SCALE_MAX_PROGRESS; step++) {
+            int scale = ViewerControls.progressToTextScale(step);
+            assertEquals(step, ViewerControls.textScaleProgress(scale));
+        }
+    }
+
+    @Test public void backCallbackHelpersIgnoreNullInputsSafely() {
+        assertNull(ViewerControls.registerBackCallback(null, () -> {}));
+        assertNull(ViewerControls.registerBackCallback(null, null));
+        ViewerControls.unregisterBackCallback(null, null);
+        ViewerControls.unregisterBackCallback(null, new Object());
+    }
 }

@@ -32,15 +32,14 @@ use id_sync::server_profile::{ChunkReassembler, ReassemblerLimits, chunk_payload
 use id_sync::thin_codec::{ThinMessage, decode_thin_frame, encode_thin_frame};
 use tempfile::TempDir;
 
-use super_e2e_support::{
-    ChildPeakRss, OracleId, OracleTracker, id_binary,
-    parse_proc_status_vm_hwm_kib, parse_proc_status_vm_rss_kib, read_child_vm_hwm_kib,
-    run_child_with_peak_rss,
-};
 #[cfg(feature = "web")]
 use super_e2e_support::SuperIdServer;
 #[cfg(target_os = "linux")]
 use super_e2e_support::wait4_child_ru_maxrss_kib;
+use super_e2e_support::{
+    ChildPeakRss, OracleId, OracleTracker, id_binary, parse_proc_status_vm_hwm_kib,
+    parse_proc_status_vm_rss_kib, read_child_vm_hwm_kib, run_child_with_peak_rss,
+};
 
 const SHARD_COUNT: usize = 16;
 
@@ -256,7 +255,11 @@ fn cli_streaming_put_get_child_peak_rss() {
         "RSS_CLI_PUT transfer_class=bulk_debug_subprocess_transfer pid={} vm_hwm_kib={} vm_rss_kib={:?} ru_maxrss_kib={:?} wall_us={}",
         put_rss.pid, put_rss.vm_hwm_kib, put_rss.vm_rss_kib, put_rss.ru_maxrss_kib, put_out.wall_us
     );
-    tracker.assert_peak_rss_ceiling(&put_rss, 256 * 1024, "id put 16MiB (bulk debug subprocess transfer)");
+    tracker.assert_peak_rss_ceiling(
+        &put_rss,
+        256 * 1024,
+        "id put 16MiB (bulk debug subprocess transfer)",
+    );
 
     let mut get_cmd = Command::new(id_binary());
     get_cmd
@@ -273,7 +276,11 @@ fn cli_streaming_put_get_child_peak_rss() {
         "RSS_CLI_GET transfer_class=bulk_debug_subprocess_transfer pid={} vm_hwm_kib={} vm_rss_kib={:?} ru_maxrss_kib={:?} wall_us={}",
         get_rss.pid, get_rss.vm_hwm_kib, get_rss.vm_rss_kib, get_rss.ru_maxrss_kib, get_out.wall_us
     );
-    tracker.assert_peak_rss_ceiling(&get_rss, 256 * 1024, "id get 16MiB (bulk debug subprocess transfer)");
+    tracker.assert_peak_rss_ceiling(
+        &get_rss,
+        256 * 1024,
+        "id get 16MiB (bulk debug subprocess transfer)",
+    );
 
     // Verify exact BLAKE3 via streaming file read.
     let mut reader = std::fs::File::open(&dst).unwrap();
@@ -303,7 +310,9 @@ async fn server_streaming_upload_and_206_range_peak_rss() {
                     return Err(format!("duplicate {field} line in /proc status"));
                 }
                 if !rest.starts_with([' ', '\t']) {
-                    return Err(format!("missing whitespace after ':' on {field} line: {line:?}"));
+                    return Err(format!(
+                        "missing whitespace after ':' on {field} line: {line:?}"
+                    ));
                 }
                 let mut parts = rest.split_ascii_whitespace();
                 let Some(num_s) = parts.next() else {
@@ -313,7 +322,9 @@ async fn server_streaming_upload_and_206_range_peak_rss() {
                     return Err(format!("missing unit on {field} line: {line:?}"));
                 };
                 if parts.next().is_some() {
-                    return Err(format!("unexpected trailing tokens on {field} line: {line:?}"));
+                    return Err(format!(
+                        "unexpected trailing tokens on {field} line: {line:?}"
+                    ));
                 }
                 if unit != "kB" {
                     return Err(format!("expected unit 'kB' on {field} line, got {unit:?}"));
@@ -349,10 +360,8 @@ async fn server_streaming_upload_and_206_range_peak_rss() {
         }
     };
     let srv_dir = TempDir::new().unwrap();
-    let srv = SuperIdServer::spawn_persistent_in(
-        srv_dir.path().to_path_buf(),
-        &["--web", "--port", "0"],
-    );
+    let srv =
+        SuperIdServer::spawn_persistent_in(srv_dir.path().to_path_buf(), &["--web", "--port", "0"]);
     let baseline_hwm_kib = srv.child_vm_hwm_kib().unwrap();
     let (base_anon_kib, base_file_kib) = read_breakdown(srv.pid()).unwrap();
 
@@ -387,7 +396,10 @@ async fn server_streaming_upload_and_206_range_peak_rss() {
     let (hdr_part, body_part) = raw_resp
         .split_once("\r\n\r\n")
         .expect("valid HTTP response");
-    assert!(hdr_part.starts_with("HTTP/1.1 200"), "upload failed: {hdr_part}\n{body_part}");
+    assert!(
+        hdr_part.starts_with("HTTP/1.1 200"),
+        "upload failed: {hdr_part}\n{body_part}"
+    );
     let json_body: serde_json::Value = serde_json::from_str(body_part).unwrap();
     let expected_hex = hasher.finalize().to_hex().to_string();
     let expected_cid = format!("content/raw-blake3-256.{expected_hex}");
@@ -423,7 +435,10 @@ async fn server_streaming_upload_and_206_range_peak_rss() {
     let slice_bytes = range_resp.bytes().await.unwrap();
     assert_eq!(status, 206);
     assert_eq!(accept_ranges.as_deref(), Some("bytes"));
-    assert_eq!(content_range.as_deref(), Some(format!("bytes {start}-{end}/{total_bytes}").as_str()));
+    assert_eq!(
+        content_range.as_deref(),
+        Some(format!("bytes {start}-{end}/{total_bytes}").as_str())
+    );
     assert_eq!(blake3::hash(&slice_bytes), blake3::hash(&expected_tail));
     tracker.record_assertion();
 
@@ -434,11 +449,31 @@ async fn server_streaming_upload_and_206_range_peak_rss() {
         .await
         .unwrap();
     let r416_status = r416.status().as_u16();
-    let r416_accept_ranges = r416.headers().get("accept-ranges").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let r416_content_range = r416.headers().get("content-range").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let r416_content_length = r416.headers().get("content-length").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let r416_nosniff = r416.headers().get("x-content-type-options").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let r416_csp = r416.headers().get("content-security-policy").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let r416_accept_ranges = r416
+        .headers()
+        .get("accept-ranges")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let r416_content_range = r416
+        .headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let r416_content_length = r416
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let r416_nosniff = r416
+        .headers()
+        .get("x-content-type-options")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let r416_csp = r416
+        .headers()
+        .get("content-security-policy")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     let r416_body = r416.bytes().await.unwrap();
     tracker.assert_http_range_416(
         r416_status,
@@ -475,15 +510,18 @@ async fn server_streaming_upload_and_206_range_peak_rss() {
     );
     #[cfg(target_os = "linux")]
     {
-        let d_anon = delta_anon_kib.expect(
-            "expected Linux /proc/<pid>/status RssAnon baseline and post-upload readings",
-        );
+        let d_anon = delta_anon_kib
+            .expect("expected Linux /proc/<pid>/status RssAnon baseline and post-upload readings");
         assert!(
             d_anon < 32 * 1024,
             "server RssAnon heap delta {d_anon} KiB suggests full-body RAM buffering of 64 MiB payload"
         );
     }
-    tracker.assert_peak_rss_ceiling(&peak_rss, 256 * 1024, "id serve 64MiB streaming upload + 206");
+    tracker.assert_peak_rss_ceiling(
+        &peak_rss,
+        256 * 1024,
+        "id serve 64MiB streaming upload + 206",
+    );
     tracker.finish();
 }
 
@@ -720,7 +758,8 @@ async fn latency_regression_guard_local_compute_and_loopback() {
     let mut chunk_samples = Vec::with_capacity(50);
     for i in 0_u64..55 {
         let t0 = Instant::now();
-        let frames = chunk_payload(&sess, [1; 32], None, i + 1, 1, 1000, &payload, 64 * 1024).unwrap();
+        let frames =
+            chunk_payload(&sess, [1; 32], None, i + 1, 1, 1000, &payload, 64 * 1024).unwrap();
         let mut rx = ChunkReassembler::new(ReassemblerLimits::default());
         let mut done = None;
         for f in &frames {
@@ -738,7 +777,11 @@ async fn latency_regression_guard_local_compute_and_loopback() {
     // Note: in debug (`opt-level=0`) builds, 256 KiB chunk+reassembly+BLAKE3 measures
     // p99 ~8.8-18.6ms; the 50_000us ceiling stays strictly <100ms so any >=100ms
     // regression fails closed.
-    summarize_latency("server_chunk_reassembly_256k", "local_compute_us", &chunk_samples);
+    summarize_latency(
+        "server_chunk_reassembly_256k",
+        "local_compute_us",
+        &chunk_samples,
+    );
     tracker.assert_latency_sla(&chunk_samples, 50_000, None);
 
     // 3. GraphIndex point lookup & prefix scan (2,000 materialized rows)
@@ -775,7 +818,11 @@ async fn latency_regression_guard_local_compute_and_loopback() {
             point_samples.push(u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX));
         }
     }
-    summarize_latency("graph_index_point_lookup", "local_compute_us", &point_samples);
+    summarize_latency(
+        "graph_index_point_lookup",
+        "local_compute_us",
+        &point_samples,
+    );
     tracker.assert_latency_sla(&point_samples, 20_000, None);
 
     let mut scan_samples = Vec::with_capacity(150);
@@ -793,7 +840,11 @@ async fn latency_regression_guard_local_compute_and_loopback() {
             scan_samples.push(u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX));
         }
     }
-    summarize_latency("graph_index_prefix_scan_p16", "local_compute_us", &scan_samples);
+    summarize_latency(
+        "graph_index_prefix_scan_p16",
+        "local_compute_us",
+        &scan_samples,
+    );
     tracker.assert_latency_sla(&scan_samples, 20_000, None);
 
     // 4. KeysetCursorV2 codec + 16-shard dispatch
@@ -808,7 +859,11 @@ async fn latency_regression_guard_local_compute_and_loopback() {
             cursor_samples.push(u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX));
         }
     }
-    summarize_latency("keyset_cursor_v2_codec", "local_compute_us", &cursor_samples);
+    summarize_latency(
+        "keyset_cursor_v2_codec",
+        "local_compute_us",
+        &cursor_samples,
+    );
     tracker.assert_latency_sla(&cursor_samples, 10_000, None);
 
     let mut shard_samples = Vec::with_capacity(1000);

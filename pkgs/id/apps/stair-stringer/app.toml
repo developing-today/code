@@ -3,6 +3,8 @@ id = "stair-stringer"
 name = "Stair Stringer Calculator"
 version = "0.1.0"
 description = "Per-step rise and run, stringer length and 2R+G comfort checks from total rise, step count and going."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

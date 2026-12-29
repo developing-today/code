@@ -3,6 +3,8 @@ id = "sprite-studio"
 name = "Sprite Studio"
 version = "0.1.0"
 description = "Draw pixel sprites, edit timed frames and share a compact patch against named artwork."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

@@ -17,6 +17,10 @@
 # check), so these tests are part of the normal test flow and cannot
 # silently rot. A negative test that starts compiling, or that fails
 # for a different reason, fails this script.
+#
+# ABI reference: enforces compile-time capability gating between
+# `../roc-world/platform.roc` (exposes `RocCap` for `plaza_wants` in
+# `../roc-world/ABI.md`) and `../roc-world/platform-no-caps.roc`.
 set -euo pipefail
 
 cd "$(dirname "$0")"

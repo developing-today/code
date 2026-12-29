@@ -48,7 +48,10 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/tables",
       "/try/realms",
       "/try/platforms",
-    ].includes(url.pathname)
+      "/try/system",
+      "/try/warehouse-sim",
+    ].includes(url.pathname) ||
+    /^\/try\/system\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?$/.test(url.pathname)
   ) {
     url.pathname += "/";
     return Response.redirect(url, 308);
@@ -57,12 +60,14 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   const recordable = app && (!/^\/try\/(player|services|platforms)\//.test(app) || launches.has(app));
   url.search = "";
   const store = url.pathname.startsWith("/try/store/");
-  const superPage = url.pathname === "/try/super/";
+  const superPage = url.pathname === "/try/super/" || url.pathname === "/try/super/index.html";
   const embedded =
     [
       "/try/",
       "/try/super/",
       "/try/live/",
+      "/try/live/races/",
+      "/try/live/races/index.html",
       "/try/sprites/",
       "/try/reach/",
       "/try/haven/",
@@ -77,6 +82,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/player/replays/",
       "/try/tables/",
       "/try/realms/",
+      "/try/warehouse-sim/",
     ].includes(url.pathname) ||
     [
       "/try/flight/recordings/",
@@ -86,8 +92,13 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/realms/hollow.html",
     ].includes(url.pathname) ||
     url.pathname.startsWith("/try/services/") ||
-    url.pathname.startsWith("/try/platforms/");
-  const result = await assets.fetch(new Request(url, { method: request.method }));
+    url.pathname.startsWith("/try/platforms/") ||
+    url.pathname.startsWith("/try/system/");
+  const assetUrl = new URL(url);
+  if (/^\/try\/system\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?\/$/.test(assetUrl.pathname)) {
+    assetUrl.pathname = "/try/system/index.html";
+  }
+  const result = await assets.fetch(new Request(assetUrl, { method: request.method }));
   const headers = new Headers(result.headers);
   headers.set("Cache-Control", "private, no-store");
   headers.set("Referrer-Policy", "no-referrer");
@@ -97,7 +108,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     [
       "default-src 'none'",
       "script-src 'self' 'wasm-unsafe-eval'",
-      superPage ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'",
+      "style-src 'self'",
       // Keep all game pages same-origin. Only an explicitly launched
       // multiplayer worker needs n0's HTTPS latency checks and relay sockets.
       ...([

@@ -7,6 +7,9 @@
 - **Dedupe evidence**: Checked live GitHub issues (`#7970`, `#2091`, `#2249`, `#5813`, `#806`, `#4630`, `#21548`) and `pkgs/id/crates/id-worlds/src/world/replication.rs:80`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+
+> **Status update (`2026-12-27`, commit `79fde9953b`)**: Core Packet Y2-A and Packet Y2-B relay and replication slices have landed on `main`: `pkgs/id/crates/id-sync/src/relay_gate.rs` (`MembershipFrontier`, `AllowlistFrontier`, `GateRefusal`, `GateDecision`, `RelayGate`, `with_max_hops`), `pkgs/id/crates/id-sync/src/relay_ingest.rs` (`CHAINED_RELAY_ALPN`, `ChainedSink`, `RelayBoundaryGate`, `forward_message`, `RelayIngestMetrics`, `ChainedRelayProtocol`, `with_boundary_gate`), and `pkgs/id/crates/id-sync/src/announcement_relay.rs` (`DEVELOPING_TODAY_RELAY`, `SinkOutcome`, `PublishReport`, `RelaySinks`, `publish`, `fetch`, `fetch_with_facts`) implement the `#2036` / `#3796` relay boundary gate and pkarr announcement relay sinks; `pkgs/id/crates/id-worlds/src/world/replication_receiver.rs` (`MAX_STAGED_TRANSFER_BYTES`, `ReceiverError`, `ReceiverProgress`, `DurableReceiver`, `begin_session`, `begin_incremental_session`, `accept_frame`) and `pkgs/id/crates/id-worlds/src/world_replication_net.rs` (`REPLICATION_ALPN`, `ReplicationRequest`, `WorldReplicationProtocol`, `sync_replica_once`, `follow_replica_session`) implement `#806` durable read-replica journal streaming. Remaining Packet Y2-A (`IDEA-0197`, `IDEA-0205`), Packet Y2-B (`IDEA-0192`, `IDEA-0220`), Packet Y2-C (`IDEA-0210`, `IDEA-0211`), and Packet Y2-D (`IDEA-0550`) remain open.
+
 ## 1. Entry Accounting Table (11 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                                       |

@@ -31,6 +31,9 @@ pub enum IdEncoding {
     /// RFC 4648 §7 lowercase base32hex (extended hex alphabet
     /// `0–9`, `a–v`) without `=` padding.
     Base32HexLower,
+    /// Base 62 (`0–9`, `A–Z`, `a–z` in that order), preserving
+    /// leading zero bytes as leading `0` characters (#21759).
+    Base62,
 }
 
 impl IdEncoding {
@@ -44,6 +47,7 @@ impl IdEncoding {
             IdEncoding::Base32Lower => "base32-lower",
             IdEncoding::Base64NoPad => "base64-nopad",
             IdEncoding::Base32HexLower => "base32hex-lower",
+            IdEncoding::Base62 => "base62",
         }
     }
 
@@ -65,6 +69,7 @@ impl IdEncoding {
             IdEncoding::Base32Lower => encode_base32_lower(bytes),
             IdEncoding::Base64NoPad => encode_base64_nopad(bytes, BASE64_ALPHABET),
             IdEncoding::Base32HexLower => encode_base32hex_lower(bytes),
+            IdEncoding::Base62 => encode_base62(bytes),
         }
     }
 
@@ -89,6 +94,7 @@ impl IdEncoding {
             IdEncoding::Base32Lower => decode_base32_lower(text),
             IdEncoding::Base64NoPad => decode_base64_nopad_std(text),
             IdEncoding::Base32HexLower => decode_base32hex_lower(text),
+            IdEncoding::Base62 => decode_base62(text),
         }
     }
 }
@@ -322,6 +328,7 @@ pub const fn id_encodings() -> &'static [IdEncoding] {
         IdEncoding::Base32Lower,
         IdEncoding::Base64NoPad,
         IdEncoding::Base32HexLower,
+        IdEncoding::Base62,
     ]
 }
 
@@ -356,7 +363,23 @@ const fn hex_nibble(byte: u8) -> Result<u8, IdEncodingError> {
 
 const BASE36_LOWER: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
 
+/// Base62 alphabet in index order: digits, uppercase, lowercase.
+/// The order is part of the stable `base62` registry profile; other
+/// orderings in the wild must not be decoded as this profile.
+const BASE62: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
 fn encode_base36_lower(bytes: &[u8]) -> String {
+    encode_radix(bytes, BASE36_LOWER)
+}
+
+fn encode_base62(bytes: &[u8]) -> String {
+    encode_radix(bytes, BASE62)
+}
+
+/// Positional radix encoding preserving leading zero bytes as
+/// leading zero digits (`alphabet[0]`).
+fn encode_radix(bytes: &[u8], alphabet: &[u8]) -> String {
+    let radix = u16::try_from(alphabet.len()).expect("radix alphabet fits u16");
     let leading_zero_bytes = bytes.iter().take_while(|&&byte| byte == 0).count();
     let mut value = bytes[leading_zero_bytes..].to_vec();
     let mut digits = Vec::new();
@@ -366,19 +389,19 @@ fn encode_base36_lower(bytes: &[u8]) -> String {
         let mut quotient = Vec::with_capacity(value.len());
         for byte in value {
             let current = remainder * 256 + u16::from(byte);
-            let digit = (current / 36) as u8;
-            remainder = current % 36;
+            let digit = (current / radix) as u8;
+            remainder = current % radix;
             if !quotient.is_empty() || digit != 0 {
                 quotient.push(digit);
             }
         }
-        digits.push(BASE36_LOWER[usize::from(remainder)]);
+        digits.push(alphabet[usize::from(remainder)]);
         value = quotient;
     }
 
     let mut encoded = String::with_capacity(leading_zero_bytes + digits.len());
     for _ in 0..leading_zero_bytes {
-        encoded.push('0');
+        encoded.push(char::from(alphabet[0]));
     }
     for digit in digits.into_iter().rev() {
         encoded.push(char::from(digit));
@@ -387,20 +410,38 @@ fn encode_base36_lower(bytes: &[u8]) -> String {
 }
 
 fn decode_base36_lower(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    // Uppercase letters name the same digits but are not the
+    // canonical lowercase profile.
+    if text.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    decode_radix(text, BASE36_LOWER)
+}
+
+fn decode_base62(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    decode_radix(text, BASE62)
+}
+
+/// Decode a canonical radix string. A leading zero digit is only
+/// canonical for a leading zero byte, which the re-encode check
+/// enforces exactly.
+fn decode_radix(text: &str, alphabet: &[u8]) -> Result<Vec<u8>, IdEncodingError> {
+    let radix = u16::try_from(alphabet.len()).expect("radix alphabet fits u16");
     let encoded = text.as_bytes();
-    let leading_zero_bytes = encoded.iter().take_while(|&&byte| byte == b'0').count();
+    let leading_zero_bytes = encoded
+        .iter()
+        .take_while(|&&byte| byte == alphabet[0])
+        .count();
     let mut value = Vec::<u8>::new();
 
     for &byte in &encoded[leading_zero_bytes..] {
-        let digit = match byte {
-            b'0'..=b'9' => byte - b'0',
-            b'a'..=b'z' => byte - b'a' + 10,
-            b'A'..=b'Z' => return Err(IdEncodingError::NonCanonical),
-            _ => return Err(IdEncodingError::InvalidDigit),
-        };
-        let mut carry = u16::from(digit);
+        let digit = alphabet
+            .iter()
+            .position(|&candidate| candidate == byte)
+            .ok_or(IdEncodingError::InvalidDigit)? as u16;
+        let mut carry = digit;
         for byte in value.iter_mut().rev() {
-            let current = u16::from(*byte) * 36 + carry;
+            let current = u16::from(*byte) * radix + carry;
             *byte = current as u8;
             carry = current >> 8;
         }
@@ -412,7 +453,7 @@ fn decode_base36_lower(text: &str) -> Result<Vec<u8>, IdEncodingError> {
 
     let mut decoded = vec![0; leading_zero_bytes];
     decoded.extend(value);
-    if encode_base36_lower(&decoded) != text {
+    if encode_radix(&decoded, alphabet) != text {
         return Err(IdEncodingError::NonCanonical);
     }
     Ok(decoded)

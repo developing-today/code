@@ -1128,7 +1128,7 @@ impl DeclarationRegistry {
                 )
             {
                 record.state = LifecycleState::Stale;
-                expired += 1;
+                expired = next_expired_count(expired);
             }
             false
         });
@@ -1420,6 +1420,10 @@ fn to_hex(bytes: &[u8]) -> String {
         out.push_str(&format!("{byte:02x}"));
     }
     out
+}
+
+const fn next_expired_count(expired: usize) -> usize {
+    expired.saturating_add(1)
 }
 
 #[cfg(test)]
@@ -2139,5 +2143,32 @@ mod tests {
         let view = registry.declaration_view();
         assert_eq!(view.len(), 1);
         assert_eq!(view[0].digest, digest);
+    }
+
+    #[test]
+    fn session_expiry_counter_saturates_at_usize_max() {
+        // Oracle: session expiry counting increments accurately for multiple
+        // records and saturates at usize::MAX without panic or wraparound.
+        assert_eq!(next_expired_count(0), 1);
+        assert_eq!(next_expired_count(2), 3);
+        assert_eq!(next_expired_count(usize::MAX - 1), usize::MAX);
+        assert_eq!(next_expired_count(usize::MAX), usize::MAX);
+
+        let mut registry = DeclarationRegistry::new();
+        for (seed, name) in [
+            (31, "exp-a.provider"),
+            (32, "exp-b.provider"),
+            (33, "exp-c.provider"),
+        ] {
+            let provider = key(seed);
+            let mut offer = declaration(&provider, name, 1);
+            offer.ttl_class = TtlClass::Session;
+            let signed = SignedManifest::sign(offer, &provider);
+            let digest = registry.file_signed(&signed, 200).unwrap();
+            registry.admit(&digest, "registry-1", 200).unwrap();
+            registry.mark_live_for_session(&digest, "sess-sat").unwrap();
+        }
+        assert_eq!(registry.end_session("sess-sat"), 3);
+        assert_eq!(registry.end_session("sess-sat"), 0);
     }
 }

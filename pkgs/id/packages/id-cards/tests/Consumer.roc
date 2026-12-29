@@ -79,3 +79,57 @@ expect {
     Cards.project(hands, 1) == [{ seat: 0, count: 2, cards: [] }, { seat: 1, count: 1, cards: [3] }, { seat: 2, count: 3, cards: [] }]
     and List.all(Cards.project(hands, 9), |row| row.cards == [])
 }
+
+## draw_order over the 52 numbers is draw_shuffle; over a short deck it is a
+## permutation of that deck and nothing else.
+expect {
+    skat = List.map_with_index(List.repeat(0, 32), |_z, i| i)
+    out = Cards.draw_order(skat, 99).deck
+    Cards.draw_order(Cards.fresh_deck, 42) == Cards.draw_shuffle(42)
+        and List.len(out) == 32
+        and List.all(skat, |c| List.contains(out, c))
+        and Cards.draw_order([], 5) == { state: 5, deck: [] }
+}
+
+## name_in and parse_in round-trip every card in an ace-high alphabet and
+## take 10 for T in either case.
+expect {
+    ranks = Str.to_utf8("23456789TJQKA")
+    suits = Str.to_utf8("CDSH")
+    round = List.all(Cards.fresh_deck, |c| Cards.parse_in(Cards.name_in(c, ranks, suits), ranks, suits) == Ok(c))
+    round
+        and Cards.name_in(12, ranks, suits) == "AC"
+        and Cards.parse_in("10h", ranks, suits) == Ok(3 * 13 + 8)
+        and Cards.parse_in("1H", ranks, suits) == Err(NotACard)
+        and Cards.parse_in("", ranks, suits) == Err(NotACard)
+        and Cards.name_in(52, ranks, suits) == "2?"
+}
+
+## is_standard_deck, cut, and draw_top (#26157): permutation validation,
+## order-preserving rotation, and short-safe top draws that partition.
+expect Cards.is_standard_deck(Cards.fresh_deck)
+    and Cards.is_standard_deck(Cards.shuffle(Rng.initialize(7)).deck)
+    and !Cards.is_standard_deck(List.drop_first(Cards.fresh_deck, 1))
+    and !Cards.is_standard_deck(List.append(List.drop_first(Cards.fresh_deck, 1), 51))
+    and !Cards.is_standard_deck([])
+expect Cards.cut([1, 2, 3, 4], 2) == [3, 4, 1, 2]
+    and Cards.cut([1, 2, 3], 0) == [1, 2, 3]
+    and Cards.cut([1, 2, 3], 3) == [1, 2, 3]
+    and Cards.cut([1, 2, 3], 99) == [1, 2, 3]
+    and Cards.cut([], 2) == []
+    and is_full_deck(Cards.cut(Cards.shuffle(Rng.initialize(4)).deck, 17))
+expect Cards.draw_top([5, 6, 7], 2) == { drawn: [5, 6], rest: [7] }
+    and Cards.draw_top([5, 6], 9) == { drawn: [5, 6], rest: [] }
+    and Cards.draw_top([5, 6], 0) == { drawn: [], rest: [5, 6] }
+
+## burn, sort_hand, and cards_of_suit (#26157).
+expect Cards.burn([5, 6, 7], 1) == { burned: [5], rest: [6, 7] }
+    and Cards.burn([5], 9) == { burned: [5], rest: [] }
+    and Cards.burn([5, 6], 0) == { burned: [], rest: [5, 6] }
+expect Cards.sort_hand([51, 0, 13, 1, 26]) == [0, 1, 13, 26, 51]
+    and Cards.sort_hand([]) == []
+    and Cards.sort_hand(Cards.shuffle(Rng.initialize(11)).deck) == Cards.fresh_deck
+    and Cards.sort_hand([52, 3, 3]) == [3, 3, 52]
+expect Cards.cards_of_suit([0, 13, 1, 26, 51], 0) == [0, 1]
+    and Cards.cards_of_suit(Cards.fresh_deck, 3) == List.drop_first(Cards.fresh_deck, 39)
+    and Cards.cards_of_suit([0, 1], 9) == []

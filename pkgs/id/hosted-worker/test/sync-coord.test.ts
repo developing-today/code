@@ -89,7 +89,9 @@ test("SyncCoord.own and advance execute a single SELECT per call and match persi
     { author: "author-b", next_seq: 2, head: "event-b1" },
     { author: "author-a", next_seq: 4, head: "event-a3" },
   ]);
-  assert.equal(selectCount, 1, "advance() should perform only one SELECT");
+  // One for the coordinator row, one for the stored entries it diffs
+  // against, so only changed authors are written (#30582).
+  assert.equal(selectCount, 2, "advance() should perform two SELECTs");
   assert.equal(advanced.started_ms, 2000);
   assert.equal(advanced.updated_ms, 2050);
   assert.deepEqual(advanced, coord.get("peer-a"));
@@ -114,4 +116,35 @@ test("SyncCoord.countActive and listActive respect TTL expiry, bounds, and non-e
   now += LIVE_SESSION_TTL_MS;
   assert.equal(coord.countActive(), 0);
   assert.deepEqual(coord.listActive(), []);
+});
+
+test("SyncCoord rejects non-finite timestamps across read and write paths", () => {
+  let now = 5_000;
+  const coord = new SyncCoord(makeSql(), "tenant-a", () => now);
+  coord.own("peer-a", "s-1", initial);
+
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.throws(() => coord.countActive(bad), /invalid sync timestamp/);
+    assert.throws(() => coord.listActive(10, bad), /invalid sync timestamp/);
+    now = bad;
+    assert.throws(() => coord.own("peer-b", "s-2", []), /invalid sync timestamp/);
+    assert.throws(() => coord.advance("peer-a", "s-1", initial), /invalid sync timestamp/);
+    assert.throws(() => coord.end("peer-a", "s-1"), /invalid sync timestamp/);
+    now = 5_000;
+  }
+  assert.equal(coord.countActive(5_000), 1);
+});
+
+test("SyncCoord rejects null, non-object, or blank-author watermark entries without TypeError", () => {
+  const sql = makeSql();
+  const coord = new SyncCoord(sql, "tenant-a", () => 1_000);
+  for (const bad of [[null], ["not-an-object"], [{ author: "   ", next_seq: 0, head: null }]]) {
+    assert.throws(() => coord.own("peer-a", "s-1", bad as unknown as SyncWatermark[]), /invalid sync watermark/);
+  }
+
+  sql.exec(
+    `INSERT INTO sync_coord (tenant_id, peer_id, session_id, state, watermark, started_ms, updated_ms)
+     VALUES ('tenant-a', 'peer-corrupt', 's-bad', 'active', '[null]', 1000, 1000)`,
+  );
+  assert.throws(() => coord.get("peer-corrupt"), /invalid sync watermark/);
 });

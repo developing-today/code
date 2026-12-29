@@ -10,9 +10,7 @@
   "has_assets": false,
   "has_modules": true,
   "etag": "e7fd42bf377897aecb4d4567ed783ae5045e41fb7ad0194073f51e742c5dc912",
-  "handlers": [
-    "fetch"
-  ],
+  "handlers": ["fetch"],
   "last_deployed_from": "api",
   "compatibility_date": "2025-10-01",
   "usage_model": "standard",

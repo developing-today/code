@@ -4,18 +4,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `tower-shift` |
-| **Title** | Tower Shift |
-| **Status** | `implemented-on-main` |
-| **Type** | `game` |
+| Field                  | Value                                                                             |
+| ---------------------- | --------------------------------------------------------------------------------- |
+| **Slug**               | `tower-shift`                                                                     |
+| **Title**              | Tower Shift                                                                       |
+| **Status**             | `implemented-on-main`                                                             |
+| **Type**               | `game`                                                                            |
 | **Genre / Tags / Era** | Puzzle / spatial tower-shifting strategy; turn-based, deterministic; modern-indie |
-| **Catalog Issue(s)** | #28437, #28449 (Set 4), #28454 (Set 9) |
-| **Program Issue(s)** | #28315 |
-| **Code Location** | `pkgs/id/packages/id-tower-shift/ and pkgs/id/examples/tower-shift-stdio/` |
-| **Drive Provenance** | ROC Arcade Program census & `pkgs/id/packages/id-tower-shift/`. |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| **Catalog Issue(s)**   | #28437, #28449 (Set 4), #28454 (Set 9)                                            |
+| **Program Issue(s)**   | #28315                                                                            |
+| **Code Location**      | `pkgs/id/packages/id-tower-shift/ and pkgs/id/examples/tower-shift-stdio/`        |
+| **Drive Provenance**   | ROC Arcade Program census & `pkgs/id/packages/id-tower-shift/`.                   |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)      |
 
 ## Core Concept
 
@@ -44,11 +44,11 @@ Spatial puzzle/strategy title implemented as a pure Roc library (`id-tower-shift
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Package location | `pkgs/id/packages/id-tower-shift/` |
-| Current runner | `pkgs/id/examples/tower-shift-stdio/` |
-| App promotion target | `pkgs/id/apps/tower-shift/` |
+| Field                | Value / Target                        |
+| -------------------- | ------------------------------------- |
+| Package location     | `pkgs/id/packages/id-tower-shift/`    |
+| Current runner       | `pkgs/id/examples/tower-shift-stdio/` |
+| App promotion target | `pkgs/id/apps/tower-shift/`           |
 
 ## UX & Accessibility Rules
 

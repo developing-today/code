@@ -27,6 +27,42 @@ final class PageExit {
 
     boolean isConfirming() { return confirming; }
 
+    boolean isIdle() { return pending == null && !confirming; }
+
+    int generation() { return generation; }
+
+    static boolean isCleanResult(String result) { return "1".equals(result); }
+
+    static boolean isPendingResult(String result) { return "0".equals(result); }
+
+    static boolean isDirtyOrErrorResult(String result) {
+        return !isCleanResult(result) && !isPendingResult(result);
+    }
+
+    boolean canStartLeave() { return pending == null; }
+
+    boolean isCurrentGeneration(int id) {
+        return generation == id && pending != null && !confirming;
+    }
+
+    static String buildStartScript(int id) {
+        return "(() => {"
+                + "if (typeof window.launchpadHasPendingEdits !== 'function') "
+                + "return document.querySelector('.ProseMirror,.page-recovery') ? -1 : 1;"
+                + "if (window.launchpadHasPendingEdits() === false) return 1;"
+                + "const state = window.__launchpadExit = { id:" + id + ", status:0 };"
+                + "Promise.resolve(window.launchpadFlushEdits()).then(ok => {"
+                + "state.status = ok === true ? 1 : -1; }, () => { state.status = -1; });"
+                + "return 0; })()";
+    }
+
+    static String buildPollScript(int id) {
+        return "(() => {const s = window.__launchpadExit;"
+                + "if (!s || s.id !== " + id + ") return -1;"
+                + "if (s.status === 1 && window.launchpadHasPendingEdits() !== false) return -1;"
+                + "return s.status; })()";
+    }
+
     void cancel() {
         generation++;
         pending = null;
@@ -40,30 +76,18 @@ final class PageExit {
         host.later(FLUSH_TIMEOUT_MS, () -> check(id, null));
         // evaluateJavascript cannot await a Promise. Only exchange a status code,
         // never an editor value, URL, or a callable Java object.
-        String start = "(() => {"
-                + "if (typeof window.launchpadHasPendingEdits !== 'function') "
-                + "return document.querySelector('.ProseMirror,.page-recovery') ? -1 : 1;"
-                + "if (window.launchpadHasPendingEdits() === false) return 1;"
-                + "const state = window.__launchpadExit = { id:" + id + ", status:0 };"
-                + "Promise.resolve(window.launchpadFlushEdits()).then(ok => {"
-                + "state.status = ok === true ? 1 : -1; }, () => { state.status = -1; });"
-                + "return 0; })()";
-        host.evaluate(start, result -> check(id, result));
+        host.evaluate(buildStartScript(id), result -> check(id, result));
     }
 
     private void check(int id, String result) {
         if (generation != id || confirming) return;
-        if ("1".equals(result)) {
+        if (isCleanResult(result)) {
             finish(id, true);
-        } else if ("0".equals(result)) {
+        } else if (isPendingResult(result)) {
             host.later(POLL_INTERVAL_MS, () -> {
                 if (generation != id || confirming) return;
                 // A new keystroke since the save completed must not be discarded.
-                String poll = "(() => {const s = window.__launchpadExit;"
-                        + "if (!s || s.id !== " + id + ") return -1;"
-                        + "if (s.status === 1 && window.launchpadHasPendingEdits() !== false) return -1;"
-                        + "return s.status; })()";
-                host.evaluate(poll, value -> check(id, value));
+                host.evaluate(buildPollScript(id), value -> check(id, value));
             });
         } else {
             confirming = true;
@@ -76,5 +100,17 @@ final class PageExit {
         Runnable action = pending;
         cancel();
         if (leave && action != null) action.run();
+    }
+
+    static int maxPollAttempts() {
+        return Math.max(1, FLUSH_TIMEOUT_MS / POLL_INTERVAL_MS);
+    }
+
+    boolean isAwaitingFlush() { return pending != null && !confirming; }
+
+    boolean leaveIfIdle(Runnable action) {
+        if (action == null || !isIdle()) return false;
+        leave(action);
+        return true;
     }
 }

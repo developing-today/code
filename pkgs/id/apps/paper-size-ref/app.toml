@@ -3,6 +3,8 @@ id = "paper-size-ref"
 name = "Paper, Photo & Ring Size Reference"
 version = "0.1.0"
 description = "Paper dimensions in mm and inches, standard photo print sizes, and ring-size conversions."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

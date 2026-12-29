@@ -5,6 +5,10 @@ app [program] {
 
 import core.Flight
 
+# ABI reference: binds all 8 callbacks against `../../roc-web-wasm/platform.roc`
+# (`../../roc-web-wasm/ABI.md`, 14 `web_*` exports + linear `memory`,
+# `web_abi_version() -> 1`; peer to `../../roc-world/ABI.md`).
+
 Model : Flight.State
 
 program = {

@@ -1,4 +1,7 @@
-// Run after building the 14 utility web modules. No DOM or service required.
+// Run after building the 14 utility web modules (`../ABI.md` `web_*` ABI v1:
+// `web_init`, `web_update`, `web_view`, `web_records`, `web_snapshot`,
+// `web_restore`, aligned with `../../roc-world/ABI.md`). No DOM or service
+// required.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../web/runtime.mjs";

@@ -108,7 +108,10 @@ function validateCount(value: number, field: string): void {
   if (!Number.isSafeInteger(value) || value < 0) throw new Error(`${field} must be a non-negative safe integer`);
 }
 
-function priorityFor(cell: TrialCoverageCell, status: CoverageStatus): Omit<TrialCoverageCandidate, "cellKey"> | null {
+function priorityFor(
+  cell: TrialCoverageCell,
+  status: CoverageStatus,
+): Pick<TrialCoverageCandidate, "priority" | "reason"> | null {
   if (!cell.eligible || cell.retired || (cell.wallRate !== null && cell.wallRate >= 1)) return null;
   if (status === "not-tried") return { priority: 1, reason: "safe model never tried" };
   if ((cell.canonicalTier === "low" || cell.canonicalTier === "high") && status !== "measured") {

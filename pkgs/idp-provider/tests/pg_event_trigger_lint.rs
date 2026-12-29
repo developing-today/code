@@ -8,7 +8,7 @@
 //! in the `sql_drop` function, and an `event_triggers = false`
 //! recovery drill shipped with the bundle.
 
-use idp_provider::pg_event_trigger_lint::{check, Bundle, EventKind, Problem, TriggerDef};
+use idp_provider::pg_event_trigger_lint::{Bundle, EventKind, Problem, TriggerDef, check};
 
 fn trigger(name: &str, event: EventKind, body: &str) -> TriggerDef {
     TriggerDef {

@@ -3,6 +3,8 @@ id = "seed-germination-planner"
 name = "Seed Germination Planner"
 version = "0.1.0"
 description = "Plan sowing dates from last frost and estimate seedlings from packet viability."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

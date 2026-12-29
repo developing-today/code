@@ -70,7 +70,8 @@ def _records_turso(rows: list[list[object]]) -> dict[str, dict[str, str | None]]
         if handle in records:
             raise ParityError("Turso placement_sessions returned duplicate handles")
         records[handle] = {
-            field: _canonical(value) for field, value in zip(FIELDS, row[1:], strict=True)
+            field: _canonical(value)
+            for field, value in zip(FIELDS, row[1:], strict=True)
         }
     return records
 
@@ -83,7 +84,9 @@ def _date_counts(records: dict[str, dict[str, str | None]]) -> dict[str, object]
         try:
             if created_at is None:
                 raise ValueError
-            normalized = created_at[:-1] + "+00:00" if created_at.endswith("Z") else created_at
+            normalized = (
+                created_at[:-1] + "+00:00" if created_at.endswith("Z") else created_at
+            )
             parsed = datetime.fromisoformat(normalized)
             if parsed.tzinfo is None:
                 raise ValueError

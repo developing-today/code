@@ -1,0 +1,28 @@
+{
+  "exported_at": 1767225600,
+  "graph": {
+    "edges": [
+      { "created_at": 10, "from": "note", "kind": "shared-as", "to": "post" },
+      { "created_at": 11, "from": "board", "kind": "contains", "to": "post" },
+      { "created_at": 12, "from": "post", "kind": "contains", "to": "reply" },
+      { "created_at": 13, "from": "reply", "kind": "anchored-to", "to": "note" },
+      { "created_at": 14, "from": "note", "kind": "edited-as", "to": "v2" },
+      { "created_at": 15, "from": "fork", "kind": "forked-from", "to": "note" },
+      { "created_at": 16, "from": "note", "kind": "authored-by", "to": "alice" },
+      { "created_at": 17, "from": "secret", "kind": "references", "to": "note" }
+    ],
+    "hidden": ["secret"],
+    "nodes": [
+      { "created_at": 1, "id": "note", "kind": "note" },
+      { "created_at": 2, "id": "board", "kind": "board" },
+      { "created_at": 3, "id": "post", "kind": "post" },
+      { "created_at": 4, "id": "reply", "kind": "reply" },
+      { "created_at": 5, "id": "chat", "kind": "chat-thread" },
+      { "created_at": 6, "id": "v2", "kind": "version" },
+      { "created_at": 7, "id": "fork", "kind": "fork" },
+      { "created_at": 0, "id": "alice", "kind": "actor" },
+      { "created_at": 8, "id": "secret", "kind": "note" }
+    ]
+  },
+  "snapshot_version": 1
+}

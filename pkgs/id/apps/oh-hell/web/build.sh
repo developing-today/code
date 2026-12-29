@@ -14,3 +14,5 @@ mv oh-hell-web.wasm.opt oh-hell-web.wasm
 $WASM_TOOLS strip oh-hell-web.wasm -o oh-hell-web.wasm.stripped
 mv oh-hell-web.wasm.stripped oh-hell-web.wasm
 $WASM_TOOLS validate oh-hell-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget oh-hell oh-hell-web.wasm

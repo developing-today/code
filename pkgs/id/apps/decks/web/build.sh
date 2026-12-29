@@ -19,3 +19,5 @@ mv decks-web.wasm.opt decks-web.wasm
 mv decks-web.wasm.s decks-web.wasm
 "$WASM_TOOLS" validate decks-web.wasm
 echo "Built decks-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget decks decks-web.wasm

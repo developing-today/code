@@ -45,6 +45,50 @@ pub struct GrantSetSnapshot {
     pub consumed: BTreeSet<GrantId>,
 }
 
+impl GrantSetSnapshot {
+    /// Whether this snapshot carries the format version supported by this crate.
+    #[must_use]
+    pub const fn is_supported_format(&self) -> bool {
+        self.format == SNAPSHOT_FORMAT
+    }
+
+    /// Whether the snapshot holds zero grants.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.grants.is_empty()
+    }
+
+    /// Total number of grants in this snapshot.
+    #[must_use]
+    pub fn grant_count(&self) -> usize {
+        self.grants.len()
+    }
+
+    /// Number of revoked grant IDs recorded in this snapshot.
+    #[must_use]
+    pub fn revoked_count(&self) -> usize {
+        self.revoked.len()
+    }
+
+    /// Number of consumed `snapshot_once` grant IDs recorded in this snapshot.
+    #[must_use]
+    pub fn consumed_count(&self) -> usize {
+        self.consumed.len()
+    }
+
+    /// Number of delegated grants (those naming a parent grant) in this snapshot.
+    #[must_use]
+    pub fn delegated_count(&self) -> usize {
+        self.grants.iter().filter(|g| g.parent.is_some()).count()
+    }
+
+    /// Number of root grants (those with no parent grant) in this snapshot.
+    #[must_use]
+    pub fn root_count(&self) -> usize {
+        self.grants.iter().filter(|g| g.parent.is_none()).count()
+    }
+}
+
 /// Why a snapshot did not load. Nothing is loaded when any check fails.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadError {
@@ -72,6 +116,35 @@ impl fmt::Display for LoadError {
             Self::Invalid(id, err) => write!(f, "grant {id} is invalid: {err}"),
             Self::UnknownId(id) => write!(f, "{id} names no grant in the snapshot"),
             Self::NotSnapshotOnce(id) => write!(f, "grant {id} is not snapshot_once"),
+        }
+    }
+}
+
+impl LoadError {
+    /// Stable machine-readable error code for structured logs and diagnostics.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownFormat(_) => "unknown_format",
+            Self::DuplicateId(_) => "duplicate_id",
+            Self::UnknownParent(_) => "unknown_parent",
+            Self::Invalid(_, _) => "invalid",
+            Self::UnknownId(_) => "unknown_id",
+            Self::NotSnapshotOnce(_) => "not_snapshot_once",
+        }
+    }
+
+    /// The offending grant ID, if this load error is associated with a specific
+    /// grant.
+    #[must_use]
+    pub const fn grant_id(&self) -> Option<&GrantId> {
+        match self {
+            Self::UnknownFormat(_) => None,
+            Self::DuplicateId(id)
+            | Self::UnknownParent(id)
+            | Self::Invalid(id, _)
+            | Self::UnknownId(id)
+            | Self::NotSnapshotOnce(id) => Some(id),
         }
     }
 }
@@ -193,5 +266,102 @@ impl GrantSet {
         set.revoked = snapshot.revoked;
         set.consumed = snapshot.consumed;
         Ok(set)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::{Delegation, Operation, Scope};
+
+    fn root_grant(id: &str, duration: Duration, may_delegate: bool) -> Grant {
+        Grant {
+            id: GrantId(id.to_owned()),
+            issuer: "owner".to_owned(),
+            subject: Subject::Identity("alice".to_owned()),
+            scopes: BTreeSet::from([Scope::Object("doc-1".to_owned())]),
+            operations: BTreeSet::from([Operation::Read]),
+            duration,
+            delegation: Delegation {
+                may_delegate,
+                may_redelegate: false,
+            },
+            parent: None,
+        }
+    }
+
+    #[test]
+    fn snapshot_diagnostics_and_load_error_helpers() {
+        let empty = GrantSet::new().to_snapshot();
+        assert!(empty.is_supported_format());
+        assert!(empty.is_empty());
+        assert_eq!(empty.grant_count(), 0);
+        assert_eq!(empty.root_count(), 0);
+        assert_eq!(empty.delegated_count(), 0);
+        assert_eq!(empty.revoked_count(), 0);
+        assert_eq!(empty.consumed_count(), 0);
+
+        let root = root_grant("g-root", Duration::Standing, true);
+        let child = Grant {
+            id: GrantId("g-child".to_owned()),
+            issuer: "alice".to_owned(),
+            subject: Subject::Identity("bob".to_owned()),
+            scopes: BTreeSet::from([Scope::Object("doc-1".to_owned())]),
+            operations: BTreeSet::from([Operation::Read]),
+            duration: Duration::Standing,
+            delegation: Delegation::default(),
+            parent: Some(GrantId("g-root".to_owned())),
+        };
+        let once = root_grant("g-once", Duration::SnapshotOnce, false);
+
+        let snapshot = GrantSetSnapshot {
+            format: SNAPSHOT_FORMAT,
+            grants: vec![root, child, once],
+            revoked: BTreeSet::from([GrantId("g-child".to_owned())]),
+            consumed: BTreeSet::from([GrantId("g-once".to_owned())]),
+        };
+        assert!(snapshot.is_supported_format());
+        assert!(!snapshot.is_empty());
+        assert_eq!(snapshot.grant_count(), 3);
+        assert_eq!(snapshot.root_count(), 2);
+        assert_eq!(snapshot.delegated_count(), 1);
+        assert_eq!(snapshot.revoked_count(), 1);
+        assert_eq!(snapshot.consumed_count(), 1);
+
+        let loaded = GrantSet::from_snapshot(snapshot).expect("snapshot loads");
+        let roundtrip = loaded.to_snapshot();
+        assert_eq!(roundtrip.grant_count(), 3);
+        assert_eq!(roundtrip.root_count(), 2);
+        assert_eq!(roundtrip.delegated_count(), 1);
+        assert_eq!(roundtrip.revoked_count(), 1);
+        assert_eq!(roundtrip.consumed_count(), 1);
+
+        let gid = GrantId("g-bad".to_owned());
+        assert_eq!(LoadError::UnknownFormat(99).code(), "unknown_format");
+        assert_eq!(LoadError::UnknownFormat(99).grant_id(), None);
+        assert_eq!(LoadError::DuplicateId(gid.clone()).code(), "duplicate_id");
+        assert_eq!(LoadError::DuplicateId(gid.clone()).grant_id(), Some(&gid));
+        assert_eq!(
+            LoadError::UnknownParent(gid.clone()).code(),
+            "unknown_parent"
+        );
+        assert_eq!(
+            LoadError::Invalid(gid.clone(), GrantError::EmptyScope).code(),
+            "invalid"
+        );
+        assert_eq!(
+            LoadError::Invalid(gid.clone(), GrantError::EmptyScope).grant_id(),
+            Some(&gid)
+        );
+        assert_eq!(LoadError::UnknownId(gid.clone()).code(), "unknown_id");
+        assert_eq!(
+            LoadError::NotSnapshotOnce(gid.clone()).code(),
+            "not_snapshot_once"
+        );
+        assert_eq!(
+            LoadError::NotSnapshotOnce(gid.clone()).grant_id(),
+            Some(&gid)
+        );
     }
 }

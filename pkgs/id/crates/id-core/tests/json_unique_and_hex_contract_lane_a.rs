@@ -1,4 +1,10 @@
 //! Integration contract tests for `id_core::json_unique` and `id_core::hex`.
+//!
+//! ABI.md drift audit (2026-12-27T00:05:09Z, base `2662b5814ea5`, Refs #20792, Refs #20785):
+//! Audited line-by-line against `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`; pure safe Rust `id_core::json_unique`
+//! and `id_core::hex` contract tests with zero FFI exports, `unsafe` blocks,
+//! or Roc host ABI drift.
 
 use id_core::hex::hex_encode;
 use id_core::json_unique::{from_slice_without_duplicate_keys, parse_json_without_duplicate_keys};
@@ -93,13 +99,18 @@ fn hex_encode_covers_empty_and_all_256_byte_values() -> Result<(), String> {
         .bytes()
         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     {
-        return Err(String::from("hex_encode must emit strictly lowercase ASCII hex"));
+        return Err(String::from(
+            "hex_encode must emit strictly lowercase ASCII hex",
+        ));
     }
     if !encoded.starts_with("000102030405060708090a0b0c0d0e0f") {
         return Err(format!("unexpected hex prefix: {}", &encoded[..32]));
     }
     if !encoded.ends_with("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff") {
-        return Err(format!("unexpected hex suffix: {}", &encoded[encoded.len() - 32..]));
+        return Err(format!(
+            "unexpected hex suffix: {}",
+            &encoded[encoded.len() - 32..]
+        ));
     }
     Ok(())
 }

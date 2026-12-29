@@ -131,6 +131,9 @@ impl Snapshot {
             }
             // Check if `joined` refers to a directory in the snapshot.
             let prefix = format!("{joined}/");
+            if seen.iter().any(|visited| visited.starts_with(&prefix)) {
+                return SymlinkOutcome::Dangling(format!("symlink directory cycle at: {joined}"));
+            }
             let under: Vec<String> = self
                 .entries
                 .range(prefix.clone()..)
@@ -150,7 +153,12 @@ impl Snapshot {
 /// Join a relative symlink `target` against the parent directory of `link_path`,
 /// normalizing `.` and `..`. Returns `None` if absolute or escapes repo root.
 pub fn join_lexical(link_path: &str, target: &str) -> Option<String> {
-    if target.is_empty() || target.starts_with('/') || target.bytes().any(|b| b == 0) {
+    if link_path.is_empty()
+        || link_path.bytes().any(|b| b == 0)
+        || target.is_empty()
+        || target.starts_with('/')
+        || target.bytes().any(|b| b == 0)
+    {
         return None;
     }
     let mut stack: Vec<&str> = match link_path.rsplit_once('/') {
@@ -243,5 +251,52 @@ mod tests {
         assert!(validate_immutable_sha("d11a8478").is_err());
         assert!(validate_immutable_sha("D11A847846300854EBB922824B6F9F4277833E30").is_err());
         assert!(validate_immutable_sha(&"0".repeat(40)).is_err());
+    }
+
+    #[test]
+    fn resolve_symlink_rejects_ancestor_directory_cycles() {
+        let mut entries = BTreeMap::new();
+        entries.insert(
+            "foo/self_link".to_string(),
+            TreeEntry {
+                mode: MODE_SYMLINK,
+                oid: "a".repeat(40),
+                symlink_target: Some(".".to_string()),
+            },
+        );
+        entries.insert(
+            "foo/sub/parent_link".to_string(),
+            TreeEntry {
+                mode: MODE_SYMLINK,
+                oid: "b".repeat(40),
+                symlink_target: Some("..".to_string()),
+            },
+        );
+        entries.insert("foo/file.txt".to_string(), TreeEntry::file("c".repeat(40)));
+        entries.insert(
+            "bar/dir_link".to_string(),
+            TreeEntry {
+                mode: MODE_SYMLINK,
+                oid: "d".repeat(40),
+                symlink_target: Some("../real".to_string()),
+            },
+        );
+        entries.insert("real/a.txt".to_string(), TreeEntry::file("e".repeat(40)));
+
+        let snap = Snapshot::new("1".repeat(40), "2".repeat(40), ObjectFormat::Sha1, entries);
+        assert!(matches!(
+            snap.resolve_symlink_targets("foo/self_link"),
+            SymlinkOutcome::Dangling(_)
+        ));
+        assert!(matches!(
+            snap.resolve_symlink_targets("foo/sub/parent_link"),
+            SymlinkOutcome::Dangling(_)
+        ));
+        assert_eq!(
+            snap.resolve_symlink_targets("bar/dir_link"),
+            SymlinkOutcome::Resolved(vec!["real/a.txt".to_string()])
+        );
+        assert_eq!(join_lexical("", "a"), None);
+        assert_eq!(join_lexical("a b", "c"), None);
     }
 }

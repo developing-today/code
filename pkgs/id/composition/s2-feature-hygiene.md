@@ -11,9 +11,11 @@ Date: 2026-11-24. Slice of developing-today/code#14056, plan §7.4 / §10.
   cfg dependency. The web crate's `id-worlds` dev-dependency already enables
   `sandbox` and `test-utils`, so tests retain execution support.
 - Kept member defaults as-is and documented their divergence: `id-caps`
-  defaults to `sandbox`; `id-cli` to `sandbox,world`; `id-core` to
-  `world,sandbox`. The root facade sets `default-features = false` on each
-  member dependency and owns the effective build defaults.
+  defaults to `sandbox`; `id-cli` and `id-core` now default to
+  `world-state,sandbox-exec` (updated from the pre-rename `world`/`sandbox`
+  names). The root facade sets `default-features = false` on each member
+  dependency and owns the effective build defaults (`world-state`,
+  `sandbox-exec`).
 - Added `composition/variants.toml` as the source for the shipped `web` and
   `lib` feature sets and root defaults. Nix reads the TOML, while just and
   `scripts/build.sh` use `scripts/variant-features.sh`. Validation check 8
@@ -24,8 +26,10 @@ Date: 2026-11-24. Slice of developing-today/code#14056, plan §7.4 / §10.
 
 ## Verification
 
-- Variant helper outputs `web,sandbox,ssh,world`, `sandbox,world`, and
-  `web,ssh` (web minus Cargo defaults); unknown variants/options fail.
+- Variant helper (`scripts/variant-features.sh`) outputs
+  `web,sandbox-exec,ssh,world-state` (`web`), `sandbox-exec,world-state`
+  (`lib`), `web,ssh` (`web --minus-defaults`), and empty output for
+  `lib --minus-defaults` (#24074); unknown variants/options fail.
 - Nix evaluation of `id-lib` and the variant TOML expression succeeds.
 - `just --fmt --check` and `just --dump` pass. `just just-recipes-check`
   passes after regenerating `just-recipes.json` (which also catches up
@@ -35,7 +39,7 @@ Date: 2026-11-24. Slice of developing-today/code#14056, plan §7.4 / §10.
   is resolved — Fleet Actions run 45440505886 (`cargo check -p id-store` on
   developing-today/code) succeeded, and `cargo check -p id-web --all-targets`
   passes locally. `cargo tree -e features -p id` for the Nix invocation
-  (`--features web,sandbox,ssh,world`, defaults on) and the cargo invocation
+  (`--features web,sandbox-exec,ssh,world-state`, defaults on) and the cargo invocation
   (`--features web,ssh`, defaults on) is byte-identical (6201 lines each);
   `nix eval` of `id-web`/`id-lib` `buildFeatures` returns the variant sets
   from the single source. `validate.py`, `build-sh-test.sh`, and

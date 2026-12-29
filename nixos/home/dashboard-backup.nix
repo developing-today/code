@@ -9,14 +9,16 @@
 # aa-last-good.json, charge-inputs/).
 #
 # Home-manager module: imported by the amd host config
-# (nixos/hosts/default.nix) with services.dashboard-backup.enable = true.
+# (nixos/hosts/default.nix) with services.dashboard-backup.enable = false
+# since developing-today/code#21059 (option A).
 #
 # Folded into the flake 2026-11-01 (developing-today/code#3720):
 # until then the units were plain files in ~/.config/systemd/user.
 #
-# NOT the flake's pm-dashboard-backup (nixos/home/laptop-backups.nix,
-# code#1516): that is a separate, newer job. This older job is folded
-# in as-is; merging the two backups is a separate decision.
+# Superseded by pm-dashboard-backup (nixos/home/laptop-backups.nix,
+# code#1516): consolidated under code#21059 (#21725) after folding
+# meta-quota-export journal coverage into pm-dashboard-backup.sh so
+# both jobs no longer write overlapping 04:30 archives.
 {
   config,
   lib,

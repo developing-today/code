@@ -427,21 +427,35 @@ export function createProofStore({ proofs = [], secretKey = null } = {}) {
     }
     const id = String(snap.proofId || snap.runId || snap.worldProof || "");
     if (!id) throw new RangeError("proofId required");
+    const revoked = record.revoked;
+    const verified = record.verified;
     const stored = {};
     for (const k of Object.keys(record)) {
       if (k === "__proto__") continue;
       const value =
         k === "achievements" && hasOwnAchievements
           ? storedAchievements
-          : Object.hasOwn(snap, k)
-            ? snap[k]
-            : record[k];
+          : k === "revoked"
+            ? revoked
+            : k === "verified"
+              ? verified
+              : Object.hasOwn(snap, k)
+                ? snap[k]
+                : record[k];
       Object.defineProperty(stored, k, {
         value,
         enumerable: true,
         writable: true,
         configurable: true,
       });
+    }
+    // Fail closed on prototype-inherited revocation or unverified flags; never
+    // promote a prototype-inherited verified: true into an own property.
+    if (!Object.hasOwn(stored, "revoked") && revoked === true) {
+      stored.revoked = true;
+    }
+    if (!Object.hasOwn(stored, "verified") && verified === false) {
+      stored.verified = false;
     }
     stored.proofId = id;
     records.set(id, stored);
@@ -572,7 +586,8 @@ export function verifyAchievementClaim(claim, proofStore, opts = {}) {
   }
 
   const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
-  if (proof.expiresAt != null && (!Number.isFinite(proof.expiresAt) || nowMs >= proof.expiresAt)) {
+  const expiresAt = proof.expiresAt;
+  if (expiresAt != null && (!Number.isFinite(expiresAt) || nowMs >= expiresAt)) {
     return fail("proof_expired");
   }
 
@@ -652,9 +667,10 @@ export function drawAchievementBadge(ctx, avatarState, sx, sy, opts = {}) {
   if (!ach || typeof ach !== "object" || Array.isArray(ach)) return null;
   const snap = snapshotPoolFields(ach);
   if (isPoolAchievementTainted(snap)) return null;
+  const actorId = avatarState.id;
   const mutedIds = opts.mutedIds instanceof Set ? opts.mutedIds : new Set(opts.mutedIds || []);
   const blockedIds = opts.blockedIds instanceof Set ? opts.blockedIds : new Set(opts.blockedIds || []);
-  if (mutedIds.has(avatarState.id) || blockedIds.has(avatarState.id)) return null;
+  if (mutedIds.has(actorId) || blockedIds.has(actorId)) return null;
 
   const catalogEntry = Object.hasOwn(ACHIEVEMENT_CATALOG, snap.id) ? ACHIEVEMENT_CATALOG[snap.id] : null;
   const glyph = cleanBadgeText(ach.badgeGlyph, catalogEntry?.badgeGlyph || "🏆");

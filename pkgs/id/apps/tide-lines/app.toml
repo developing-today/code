@@ -3,6 +3,8 @@ id = "tide-lines"
 name = "Tide Lines"
 version = "0.1.0"
 description = "Drift a row or anchor a stone to line up a winning chain. Take turns on one screen or reserve seats."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"

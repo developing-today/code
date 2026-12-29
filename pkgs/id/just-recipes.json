@@ -2528,9 +2528,12 @@
     },
     "test-android-remote": {
       "attributes": [{ "group": "test" }],
-      "body": [["cargo test -p id-android-remote"]],
+      "body": [
+        ["cargo test -p id-android-remote"],
+        ["cargo clippy -p id-android-remote --no-deps --features host-jni-check --lib"]
+      ],
       "dependencies": [],
-      "doc": "Run the Android remote-drive session bridge's contract and loopback tests (#1831).",
+      "doc": "Run the Android remote-drive session bridge's contract and loopback tests (#1831), and compile its Android-only JNI surface on the host.",
       "name": "test-android-remote",
       "parameters": [],
       "priors": 0,

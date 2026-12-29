@@ -19,3 +19,5 @@ mv media-viewer-web.wasm.opt media-viewer-web.wasm
 mv media-viewer-web.wasm.s media-viewer-web.wasm
 "$WASM_TOOLS" validate media-viewer-web.wasm
 echo "Built media-viewer-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget media-viewer media-viewer-web.wasm

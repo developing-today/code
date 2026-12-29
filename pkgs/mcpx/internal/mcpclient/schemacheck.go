@@ -35,9 +35,9 @@ type toolSchemas struct {
 
 // InvalidParamsError is a CallTool argument set that failed validation
 // against the tool's inputSchema. It carries the JSON-RPC Invalid Params
-// code (-32602): the caller sent something wrong, which is a protocol
-// error, never a tool failure — surfaces that translate generic call
-// errors into isError results must pass it through (see RPCCode).
+// code (-32602), so a surface can tell it from a tool that ran and failed.
+// What a host is sent depends on its revision: internal/mcpserver answers
+// with the protocol error before 2025-11-25 and an isError result from it.
 type InvalidParamsError struct {
 	Tool string
 	Err  error
@@ -51,7 +51,7 @@ func (e *InvalidParamsError) Unwrap() error { return e.Err }
 
 // RPCCode is the JSON-RPC error code this failure stands for. The
 // gateway's invoke path checks for it (an interface assertion, so no
-// import cycle) and relays the error as a protocol error.
+// import cycle).
 func (e *InvalidParamsError) RPCCode() int { return codeInvalidParams }
 
 // schemaHash keys the compiled-validator cache: a re-list recompiles

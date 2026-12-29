@@ -74,3 +74,43 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    high = { ..synthetic, numerator: 3, denominator: 4, source_id: "higher" }
+    low_first = { ..synthetic, numerator: 2, denominator: 3, source_id: "earliest-low" }
+    low_second = { ..synthetic, numerator: 4, denominator: 6, source_id: "later-equivalent-low" }
+    one = { ..request, source_minor: 1 }
+    match Quote.lowest_capture([high, low_first, low_second], one, 3) {
+        Ok(choice) => choice.index == 1 and choice.estimate.captured.source_id == "earliest-low"
+            and choice.estimate.target_whole_minor == 0 and choice.estimate.remainder == 2 and choice.estimate.divisor == 3
+        _ => Bool.False
+    }
+}
+
+expect {
+    expired = { ..synthetic, expires: 15 }
+    match (Quote.lowest_capture([synthetic, expired], request, 2),
+        Quote.lowest_capture([synthetic, expired], request, 1),
+        Quote.lowest_capture([], request, 10),
+        Quote.lowest_capture(List.repeat(synthetic, 129), request, 129)) {
+        (Err(RefusedAt(problem)), Err(TooManyCaptures), Err(NoCaptures), Err(TooManyCaptures)) =>
+            match problem.reason {
+                Quote.Failure.Expired => problem.index == 1
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}
+
+expect {
+    inverted_result = Quote.invert_rate(synthetic)
+    exact_request : Quote.Request
+    exact_request = { source: "ZZZ", target: "XXX", source_minor: 11, at_second: 15 }
+    match inverted_result {
+        Ok(inv) => match Quote.estimate(inv, exact_request) {
+            Ok(est) => Quote.is_exact(est) and est.target_whole_minor == 4
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
+    }
+}

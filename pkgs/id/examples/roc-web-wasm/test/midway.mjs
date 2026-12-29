@@ -1,6 +1,9 @@
 // Usage: node midway.mjs (after building all three Midway targets).
 // Oracles: complete, hand-authored games, cross-host state equality and
 // snapshot idempotence over a repeatable input stream. '.' advances time.
+// ABI contract (`../ABI.md`, `web_*` ABI v1; `../../roc-world/ABI.md`,
+// `plaza_*` ABI v1): compares `web/*-web.wasm` and `program/*.wasm`
+// side-by-side via `plaza_* -> web_*` export remapping over `WebWasmApp`.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -35,8 +38,9 @@ async function verify([id, tape, expected, fields]) {
   // Ice Crown skips trapped players. Attribute each newly missing ice
   // tile to the player who actually moved, then add the survivor bonus.
   const distances=[0,0,0,0];
-  let slides=0;
+  let slides=0, now=0;
   for (let key of tape) {
+    if (key === "~") key = "tick";
     const ice=id==="ice-crown" && key==="x" && web.records().app_result.outcome==="in_progress";
     const skater=ice ? web.records().seat : 0;
     const holes=ice ? web.view().split("#").length-1 : 0;
@@ -48,7 +52,8 @@ async function verify([id, tape, expected, fields]) {
     if (key === ".") {
       const [interval] = parseTickIntervals(web.wants());
       assert.ok(interval, id+" must have an active clock");
-      web.sendHostEvent({cap:"time.tick",interval,now:lines.length*interval});
+      now += interval;
+      web.sendHostEvent({cap:"time.tick",interval,now});
       world.update(1,"tick");
       lines.push("tick");
     } else {
@@ -82,7 +87,7 @@ async function verify([id, tape, expected, fields]) {
     }
   }
   const result = web.records();
-  if (expected===null) {
+  if (expected===null || fields.cpu===false) {
     assert.match(result.app_result.outcome,/^(p[1-4]|draw)$/,id+" "+web.recordsRaw());
     assert.equal(result.cpu,false);
     const points=[result.p1,result.p2,result.p3,result.p4];
@@ -94,7 +99,8 @@ async function verify([id, tape, expected, fields]) {
       assert.ok(Math.max(...points)>=10);
     }
     if (result.app_result.outcome!=="draw") assert.equal(result[result.app_result.outcome],Math.max(...points),id);
-  } else assert.equal(result.app_result.outcome,expected,id+" "+web.recordsRaw());
+  }
+  if (expected!==null) assert.equal(result.app_result.outcome,expected,id+" "+web.recordsRaw());
   if (midway.get(id).playhouse) {
     assert.equal(web.layout(360,820),web.view());
     assert.deepEqual(web.wants().subscribe,[]);

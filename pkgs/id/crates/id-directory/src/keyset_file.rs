@@ -218,8 +218,9 @@ impl KeysetFile {
 
     /// Files a scanned [`EnrolAccept`] as a `DeviceEnrolled` record,
     /// countersigned by the new device. Anything stale is refused: the
-    /// accept must address this admin, this identity, and the current
-    /// head, and its countersignature must verify.
+    /// accept must address this admin, this identity, the current head,
+    /// and the next expected Lamport clock, and its countersignature
+    /// must verify.
     ///
     /// # Errors
     ///
@@ -248,6 +249,12 @@ impl KeysetFile {
         ensure!(
             state.is_admin(&author),
             "{author} is not an active admin key of this identity"
+        );
+        let expected_lamport = self.next_lamport()?;
+        ensure!(
+            accept.offer.lamport == expected_lamport,
+            "this enrolment offer has an unexpected lamport ({}, expected {expected_lamport})",
+            accept.offer.lamport
         );
         let record = accept.record(admin)?;
         let mut next = self.log.clone();
@@ -833,5 +840,49 @@ mod tests {
             |_: &Path| -> std::io::Result<()> { Err(std::io::Error::other("sync refused")) };
         let fresh = dir.path().join("other.jsonl.final");
         assert!(append_final_heads_with_parent_sync(&fresh, &[head], failing).is_err());
+    }
+
+    #[test]
+    fn complete_enrol_rejects_tampered_or_overflowing_lamport() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(KEYSET_FILE);
+        let (mut file, _) = KeysetFile::open_or_migrate(&path, &key(1)).unwrap();
+        let state = file.state().unwrap();
+
+        // A joining device that inflates lamport to u64::MAX must be refused
+        // before it can permanently brick next_lamport().
+        let max_offer = EnrolOffer::mint(
+            &state.identity_id,
+            &public(1),
+            &state.head_hash,
+            u64::MAX,
+            "dos-device",
+        )
+        .unwrap();
+        let max_accept = max_offer.accept(&key(2)).unwrap();
+        let err = file.complete_enrol(&key(1), &max_accept).unwrap_err();
+        assert!(err.to_string().contains("unexpected lamport"), "{err}");
+        assert_eq!(file.records().count(), 1);
+
+        // Any non-sequential lamport jump is also refused.
+        let jump_offer = EnrolOffer::mint(
+            &state.identity_id,
+            &public(1),
+            &state.head_hash,
+            2,
+            "jump-device",
+        )
+        .unwrap();
+        let jump_accept = jump_offer.accept(&key(2)).unwrap();
+        let err = file.complete_enrol(&key(1), &jump_accept).unwrap_err();
+        assert!(err.to_string().contains("unexpected lamport"), "{err}");
+        assert_eq!(file.records().count(), 1);
+
+        // The keyset remains healthy and can still mint a normal enrolment.
+        let valid_offer = file.enrol_offer(&key(1), "laptop").unwrap();
+        assert_eq!(valid_offer.lamport, 1);
+        let valid_accept = valid_offer.accept(&key(2)).unwrap();
+        file.complete_enrol(&key(1), &valid_accept).unwrap();
+        assert_eq!(file.records().count(), 2);
     }
 }

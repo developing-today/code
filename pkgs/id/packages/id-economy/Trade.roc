@@ -322,6 +322,49 @@ Trade := {}.{
             }
         }
     }
+
+    ## Return Bool.True when the session is in the Open phase.
+    is_open : Session -> Bool
+    is_open = |session| session.phase == Open
+
+    ## Return Bool.True when the session is in the Locked phase.
+    is_locked : Session -> Bool
+    is_locked = |session| session.phase == Locked
+
+    ## Return Bool.True when the session is in the Confirmed phase.
+    is_confirmed : Session -> Bool
+    is_confirmed = |session| session.phase == Confirmed
+
+    ## Return Bool.True when both parties have locked their offers.
+    both_locked : Session -> Bool
+    both_locked = |session| session.lock_a and session.lock_b
+
+    ## Return Bool.True when both parties have confirmed the current revision.
+    both_confirmed : Session -> Bool
+    both_confirmed = |session| session.confirm_a and session.confirm_b
+
+    ## Return the current offer for the specified party side.
+    offer_for : Session, Side -> Offer
+    offer_for = |session, side| match side {
+        PartyA => session.offer_a
+        PartyB => session.offer_b
+    }
+
+    ## Return Bool.True when an offer contains zero currency and no item stacks.
+    is_empty_offer : Offer -> Bool
+    is_empty_offer = |offer| offer.amount == 0 and List.is_empty(offer.items)
+
+    ## Overflow-safe total item quantity across all stacks in an offer.
+    total_offer_items : Offer -> Try(U64, [Overflow])
+    total_offer_items = |offer| {
+        List.fold_until(offer.items, Ok(0.U64), |acc, stack| match acc {
+            Err(Overflow) => Break(Err(Overflow))
+            Ok(total) => match Currency.checked_add(total, stack.qty) {
+                Ok(next) => Continue(Ok(next))
+                Err(Overflow) => Break(Err(Overflow))
+            }
+        })
+    }
 }
 
 is_terminal : Trade.Phase -> Bool
@@ -462,5 +505,62 @@ set_item = |invs, owner, item_id, qty| {
         replaced.items
     } else {
         List.append(replaced.items, { owner, item_id, qty })
+    }
+}
+
+expect Trade.is_empty_offer(Trade.empty_offer)
+
+expect match Trade.open(1.U64, "alice", "alice") {
+    Err(SameParty) => Bool.True
+    _ => Bool.False
+}
+
+expect match Trade.open(1.U64, "alice", "bob") {
+    Err(_) => Bool.False
+    Ok(s0) => {
+        offer_a = { currency: "GOLD", amount: 50.U64, items: [{ item_id: "gem", qty: 2.U64 }] }
+        offer_b = { currency: "", amount: 0.U64, items: [{ item_id: "potion", qty: 3.U64 }] }
+        match Trade.apply(s0, OfferChanged(PartyA, offer_a)) {
+            Err(_) => Bool.False
+            Ok(s1) => match Trade.apply(s1, Lock(PartyA)) {
+                Err(_) => Bool.False
+                Ok(s2) => match Trade.apply(s2, OfferChanged(PartyB, offer_b)) {
+                    Err(_) => Bool.False
+                    Ok(s3) => {
+                        # Offer change must reset locks and bump revision (anti-bait-and-switch).
+                        reset_ok = Trade.is_open(s3) and !Trade.both_locked(s3) and !s3.lock_a and s3.revision == 2.U64
+                        items_ok = match Trade.total_offer_items(Trade.offer_for(s3, PartyB)) {
+                            Ok(total) => total == 3.U64
+                            Err(_) => Bool.False
+                        }
+                        reset_ok and items_ok and !Trade.is_empty_offer(Trade.offer_for(s3, PartyA))
+                    }
+                }
+            }
+        }
+    }
+}
+
+expect match Trade.open(2.U64, "alice", "bob") {
+    Err(_) => Bool.False
+    Ok(s0) => match Trade.apply(s0, Lock(PartyA)) {
+        Err(_) => Bool.False
+        Ok(s1) => match Trade.apply(s1, Lock(PartyB)) {
+            Err(_) => Bool.False
+            Ok(s2) => {
+                stale_rejected = match Trade.apply(s2, Confirm(PartyA, 99.U64)) {
+                    Err(StaleRevision) => Bool.True
+                    _ => Bool.False
+                }
+                locked_ok = Trade.is_locked(s2) and Trade.both_locked(s2) and !Trade.both_confirmed(s2)
+                match Trade.apply(s2, Confirm(PartyA, s2.revision)) {
+                    Err(_) => Bool.False
+                    Ok(s3) => match Trade.apply(s3, Confirm(PartyB, s3.revision)) {
+                        Err(_) => Bool.False
+                        Ok(s4) => stale_rejected and locked_ok and Trade.is_confirmed(s4) and Trade.both_confirmed(s4)
+                    }
+                }
+            }
+        }
     }
 }

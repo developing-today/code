@@ -30,6 +30,9 @@ if [ -z "${WASM_OPT:-}" ]; then
   fi
 fi
 
+# ABI contract: ../roc-world/ABI.md (Plaza ABI v1: 16 plaza_* exports +
+# linear memory, plaza_abi_version() -> 1, paired guest-profile getters,
+# zero imports) and ../roc-world/platform.roc.
 (cd ../roc-world && bash ./build-host.sh >/dev/null)
 "$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=mind-map.wasm
 

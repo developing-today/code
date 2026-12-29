@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `deck-delver` |
-| **Title** | Deck Delver |
-| **Status** | `branch-ci-gated` |
-| **Type** | `game` |
+| Field                  | Value                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| **Slug**               | `deck-delver`                                                                              |
+| **Title**              | Deck Delver                                                                                |
+| **Status**             | `branch-ci-gated`                                                                          |
+| **Type**               | `game`                                                                                     |
 | **Genre / Tags / Era** | Roguelike deckbuilder; branching-map, relics, telegraphed-intents, shop-economy; roguelike |
-| **Catalog Issue(s)** | #28437, #28445 (Set 1 roguelikes), #28454 (Set 9 indie strategy) |
-| **Program Issue(s)** | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`) |
-| **Code Location** | `Branch `55089d57d0`: `pkgs/id/apps/deck-delver/` (CI-gated awaiting Roc CI)` |
-| **Drive Provenance** | ROC Arcade Program Wave 4 (`4d1264a9`), `id-roguelike` + `id-economy` kits. |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| **Catalog Issue(s)**   | #28437, #28445 (Set 1 roguelikes), #28454 (Set 9 indie strategy)                           |
+| **Program Issue(s)**   | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`)            |
+| **Code Location**      | `Branch `55089d57d0`: `pkgs/id/apps/deck-delver/` (CI-gated awaiting Roc CI)`              |
+| **Drive Provenance**   | ROC Arcade Program Wave 4 (`4d1264a9`), `id-roguelike` + `id-economy` kits.                |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)               |
 
 ## Core Concept
 
@@ -47,12 +47,12 @@ Roguelike deckbuilder across a branching 8-floor spire map featuring combo multi
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Spire depth | `8` branching floors |
-| Purity / perms | `pure` (`graph`, `graph.read`) |
-| Targets | `roc-world`, `roc-web-wasm`, `roc-stdio` |
-| Route | `/deck-delver` |
+| Field          | Value / Target                           |
+| -------------- | ---------------------------------------- |
+| Spire depth    | `8` branching floors                     |
+| Purity / perms | `pure` (`graph`, `graph.read`)           |
+| Targets        | `roc-world`, `roc-web-wasm`, `roc-stdio` |
+| Route          | `/deck-delver`                           |
 
 ## UX & Accessibility Rules
 

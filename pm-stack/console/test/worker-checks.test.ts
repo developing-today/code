@@ -156,7 +156,8 @@ describe("the binding roster", () => {
 
   test("wrangler.jsonc declares the binding for every roster entry", () => {
     for (const spec of WORKER_BINDINGS) {
-      expect([spec.name, wrangler.includes(`"binding": "${spec.binding}", "service": "${spec.name}"`)]).toEqual([
+      const service = spec.service ?? spec.name;
+      expect([spec.name, wrangler.includes(`"binding": "${spec.binding}", "service": "${service}"`)]).toEqual([
         spec.name,
         true,
       ]);

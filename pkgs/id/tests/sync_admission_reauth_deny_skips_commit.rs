@@ -1,5 +1,10 @@
 //! Reauthorizer denial commit and outbox suppression oracle for SyncAdmission
 //! (P-ING-02, issue #10192).
+//!
+//! ABI.md drift audit (2026-12-28T17:26:53Z, base 7df6d8aba4ec, Refs #20792, Refs #20785):
+//! Pure Rust integration oracle exercising `pkgs/id/crates/id-core/src/admission_gate.rs`.
+//! Contains zero `extern "C"`, `#[no_mangle]`, `roc_fx_*`, or `#[repr(C)]` FFI symbols;
+//! no drift against `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
 
 #![allow(
     clippy::unwrap_used,

@@ -5,17 +5,17 @@ edge webhook gateway with durable replay). Built 2026-10-23.
 
 ## What runs where
 
-| Piece | Name / URL |
-|---|---|
-| Gateway Worker | `webhook-gateway` — https://webhook-gateway.developing-today.workers.dev |
-| Webhook endpoint | `POST /webhooks/github` |
-| Sink Worker (stand-in receiver) | `webhook-gateway-sink` — https://webhook-gateway-sink.developing-today.workers.dev |
-| Ledger service (internal-only) | `ledger-svc` — NO public URL (workers.dev off, no routes); RPC only via the gateway's `LEDGER` service binding (`ledger-svc/` in this directory) |
-| D1 database | `webhook-gateway` (id `67a80707-b130-47e3-9283-f75f5cb5fd82`), table `deliveries` |
-| R2 bucket | `webhook-gateway-payloads` (raw payloads at `github/<delivery-id>.json`) |
-| Queue | `webhook-gateway-delivery` (consumer: batch 1, concurrency 1, 100 retries) |
-| Cron sweeper | every 5 min, re-enqueues stale pending rows in received order and removes delivered payload bodies after 30 days |
-| GitHub webhook | repo `developing-today/code`, hook id **702310646**, events: `issues` (+ automatic `ping`) |
+| Piece                           | Name / URL                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Gateway Worker                  | `webhook-gateway` — https://webhook-gateway.developing-today.workers.dev                                                                                                                                                                                                                                                                                               |
+| Webhook endpoint                | `POST /webhooks/github`                                                                                                                                                                                                                                                                                                                                                |
+| Sink Worker (stand-in receiver) | `webhook-gateway-sink` — https://webhook-gateway-sink.developing-today.workers.dev                                                                                                                                                                                                                                                                                     |
+| Ledger service (internal-only)  | `ledger-svc` — NO public URL (workers.dev off, no routes); RPC only via the gateway's `LEDGER` service binding (`ledger-svc/` in this directory)                                                                                                                                                                                                                       |
+| D1 database                     | `webhook-gateway` (binding `DB`, id `67a80707-b130-47e3-9283-f75f5cb5fd82`), table `deliveries`                                                                                                                                                                                                                                                                        |
+| R2 bucket                       | `webhook-gateway-payloads` (binding `PAYLOADS`, raw payloads at `github/<delivery-id>.json`)                                                                                                                                                                                                                                                                           |
+| Queue                           | `webhook-gateway-delivery` (producer binding `DELIVERY_QUEUE`; consumer: batch 1, 5s max batch timeout, concurrency 1, 100 retries)                                                                                                                                                                                                                                    |
+| Cron sweeper                    | `*/5 * * * *` (`wrangler.toml` `[triggers]`, `src/index.js` `scheduled`): re-enqueues up to 100 pending rows older than 10 min in received order and prunes up to 1000 delivered R2 payload bodies older than 30 days per tick while retaining the D1 ledger; tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 7 (`#17379`) |
+| GitHub webhook                  | repo `developing-today/code`, hook id **702310646**, events: `issues` (+ automatic `ping`)                                                                                                                                                                                                                                                                             |
 
 ## Flow
 
@@ -33,18 +33,20 @@ edge webhook gateway with durable replay). Built 2026-10-23.
    body + original relevant headers (plus `x-webhook-gateway-id` /
    `x-webhook-gateway-received-at`) to `TARGET_URL`. Only a real 2xx
    marks the row `delivered`. Anything else increments attempts, records
-   `last_error`, and retries with exponential backoff (1m → 30m cap).
+   `last_error`, and retries with exponential backoff (2m → 30m cap via `min(60 * 2^min(attempts, 5), 1800)` seconds after incrementing `attempts`).
    Rows are never dropped and there is no "failed" terminal state —
-   pending *is* the durable state during an outage.
+   pending _is_ the durable state during an outage.
 4. The cron sweeper re-enqueues any pending row whose last attempt is
-   >10 min old, oldest first. `POST /admin/replay` (Bearer `ADMIN_TOKEN`)
-   force-replays *all* pending rows in received order.
+   > 10 min old, oldest first. `POST /admin/replay` (Bearer `ADMIN_TOKEN`)
+   > force-replays up to 500 pending rows per call in received order (`received_at ASC, id ASC`).
 
 ## Payload retention
 
 Raw R2 payload bodies are retained for 30 days after a delivery is marked
 `delivered`, then removed by the five-minute scheduled sweep in batches of at
-most 100. The D1 delivery ledger is retained. Pending deliveries keep their
+most 1000, using one batched `PAYLOADS.delete(...)` call and one batched
+`UPDATE deliveries SET payload_deleted_at = ...` per tick. The D1 delivery
+ledger is retained. Pending deliveries keep their
 payload bodies indefinitely so replay remains possible, regardless of age.
 
 ## TARGET_URL and the service-binding interim
@@ -62,7 +64,7 @@ which delivers through a service binding to the sink Worker, because:
 
 When the real inward endpoint exists, set `TARGET_URL` to its https URL
 in `wrangler.toml` and redeploy — no code change needed. The sink can
-then be deleted (`wrangler delete` in `sink/` + delete its KV namespace
+then be deleted (`cf workers delete webhook-gateway-sink` + delete its KV namespace
 `de71535ffc1a48dc98ffc70343c7b9c1`).
 
 ## Operator endpoints
@@ -70,7 +72,7 @@ then be deleted (`wrangler delete` in `sink/` + delete its KV namespace
 - `GET /health` — public liveness.
 - `GET /admin/status` — Bearer `ADMIN_TOKEN`; counts by status + 20 most
   recent ledger rows + current target.
-- `POST /admin/replay` — Bearer `ADMIN_TOKEN`; replays all pending.
+- `POST /admin/replay` — Bearer `ADMIN_TOKEN`; re-enqueues up to 500 pending rows per call in received order (`received_at ASC, id ASC`).
 
 ## Secrets
 
@@ -82,9 +84,14 @@ Generated 2026-10-23, filed in Bitwarden project "developing today"
 - `cloudflare.webhook-gateway.admin-token` — Worker secret `ADMIN_TOKEN`.
 
 To rotate/set a Worker secret from a Bitwarden-fetched value, use
-`set-secret.py` in this directory (exact-bytes stdin, no trailing
-newline). Note: `~/tools/cloudflare/wrangler-secret.py` hardcodes the
-nix-cache project dir and must not be reused for this Worker.
+`set-secret.py` in this directory: the value is read from a file and
+passed to `cf workers secrets update` by `@file` reference —
+byte-exact, no trailing newline added, never in argv. (The generic
+bridge helper, `pkgs/cf/cf-secret.py` — mirrored at
+`~/tools/cloudflare/cf-secret.py` — takes the Worker explicitly via
+`--worker`; `set-secret.py` is this Worker's pinned form of it. The
+wrangler-era helper it replaced hardcoded the nix-cache project dir;
+that wart is gone.)
 
 ## Acceptance test evidence (2026-10-23, all times UTC)
 
@@ -109,6 +116,5 @@ nix-cache project dir and must not be reused for this Worker.
 
 - Repoint `TARGET_URL` to the real inward endpoint when the cluster
   tunnel exists; delete the sink Worker + KV afterwards.
-- Move this prototype into a repo (currently `~/workspace/webhook-gateway/`).
 - Add more senders/repos by generalizing the `/webhooks/<sender>` route
   and per-sender secrets.

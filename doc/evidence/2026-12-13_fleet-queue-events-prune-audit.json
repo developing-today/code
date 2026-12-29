@@ -4,11 +4,7 @@
   "marker_kind": "events_pruned",
   "read_only": true,
   "route_started_at": "2026-11-26T13:23:00Z",
-  "selected_fields": [
-    "aggregate counts",
-    "created_at bounds",
-    "keep_days bounds"
-  ],
+  "selected_fields": ["aggregate counts", "created_at bounds", "keep_days bounds"],
   "stores": {
     "d1": {
       "deleted_total": 189810,

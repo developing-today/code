@@ -201,7 +201,10 @@ impl Attestation {
                     runs.push(GateRun::parse_value(val)?);
                 }
                 "tag" => {
-                    if val.is_empty() {
+                    if val.is_empty()
+                        || val.bytes().any(|b| b <= 0x20 || b == 0x7f)
+                        || unit_tags.iter().any(|existing| existing == val)
+                    {
                         return None;
                     }
                     unit_tags.push(val.to_string());
@@ -268,7 +271,15 @@ impl Attestation {
             None => None,
         };
         let seq = match fields.get("seq") {
-            Some(v) => Some(v.parse::<u64>().ok()?),
+            Some(v) => {
+                if v.is_empty()
+                    || !v.bytes().all(|b| b.is_ascii_digit())
+                    || (v.len() > 1 && v.starts_with('0'))
+                {
+                    return None;
+                }
+                Some(v.parse::<u64>().ok()?)
+            }
             None => None,
         };
         let deploy_id = match fields.get("deploy") {
@@ -537,19 +548,38 @@ impl Evidence {
                 });
             }
         }
+        // Destination class must be explicitly populated.
+        if self.destination.class.trim().is_empty() {
+            refusals.push(Refusal::EvidenceMismatch {
+                unit: unit.to_string(),
+                field: "destination.class".to_string(),
+            });
+        }
         // Destination live verification requirement:
         // required unless class is `release-asset` or `none`.
+        let live_verify_valid = |lv: &LiveVerify| {
+            let at_valid = UtcStamp::from_rfc3339(lv.at.trim())
+                .or_else(|_| UtcStamp::parse_compact(lv.at.trim()))
+                .is_ok();
+            lv.ok
+                && !lv.kind.trim().is_empty()
+                && !lv.url.trim().is_empty()
+                && !lv.expect.trim().is_empty()
+                && !lv.observed.trim().is_empty()
+                && lv.observed == lv.expect
+                && at_valid
+        };
         let needs_live_verify =
             self.destination.class != "release-asset" && self.destination.class != "none";
         if needs_live_verify {
             match &self.live_verify {
-                Some(lv) if lv.ok => {}
+                Some(lv) if live_verify_valid(lv) => {}
                 _ => refusals.push(Refusal::LiveVerifyFailed {
                     unit: unit.to_string(),
                 }),
             }
         } else if let Some(lv) = &self.live_verify {
-            if !lv.ok {
+            if !live_verify_valid(lv) {
                 refusals.push(Refusal::LiveVerifyFailed {
                     unit: unit.to_string(),
                 });
@@ -664,6 +694,26 @@ impl Evidence {
             EVIDENCE_SET_SCHEMA => {
                 let set: EvidenceSet = serde_json::from_value(val)
                     .map_err(|e| format!("invalid {EVIDENCE_SET_SCHEMA}: {e}"))?;
+                if set.units.is_empty() {
+                    return Err(format!(
+                        "{EVIDENCE_SET_SCHEMA} must contain at least one unit"
+                    ));
+                }
+                let mut seen_units = BTreeSet::new();
+                for ev in &set.units {
+                    if ev.schema != EVIDENCE_SCHEMA {
+                        return Err(format!(
+                            "unsupported child evidence schema '{}' for unit '{}' in {EVIDENCE_SET_SCHEMA}",
+                            ev.schema, ev.unit
+                        ));
+                    }
+                    if !seen_units.insert(ev.unit.as_str()) {
+                        return Err(format!(
+                            "duplicate unit '{}' in {EVIDENCE_SET_SCHEMA}",
+                            ev.unit
+                        ));
+                    }
+                }
                 Ok(set.units)
             }
             other => Err(format!("unsupported evidence schema '{other}'")),
@@ -699,7 +749,7 @@ pub fn canonical_json_value(value: &Value) -> String {
         Value::Null => "null".to_string(),
         Value::Bool(b) => if *b { "true" } else { "false" }.to_string(),
         Value::Number(n) => n.to_string(),
-        Value::String(s) => serde_json::to_string(s).expect("string serializes"),
+        Value::String(s) => serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string()),
         Value::Array(items) => {
             let inner: Vec<String> = items.iter().map(canonical_json_value).collect();
             format!("[{}]", inner.join(","))
@@ -710,7 +760,7 @@ pub fn canonical_json_value(value: &Value) -> String {
             let inner: Vec<String> = keys
                 .into_iter()
                 .map(|k| {
-                    let key_json = serde_json::to_string(k).expect("key serializes");
+                    let key_json = serde_json::to_string(k).unwrap_or_else(|_| "\"\"".to_string());
                     let val_json = canonical_json_value(&map[k]);
                     format!("{key_json}:{val_json}")
                 })
@@ -810,4 +860,154 @@ pub fn sha256_hex(data: &[u8]) -> String {
         s.push_str(&format!("{b:02x}"));
     }
     s
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn sample_sha() -> Sha {
+        Sha::full("0123456789abcdef0123456789abcdef01234567").unwrap()
+    }
+
+    fn sample_digest() -> Digest {
+        Digest::parse("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+            .unwrap()
+    }
+
+    fn sample_evidence(sha: &Sha, digest: &Digest) -> Evidence {
+        Evidence {
+            schema: EVIDENCE_SCHEMA.to_string(),
+            unit: "fleet".to_string(),
+            sha: sha.as_str().to_string(),
+            batch: None,
+            input_hash: None,
+            artifact_digest: digest.as_str().to_string(),
+            artifact_kind: "binary".to_string(),
+            version: Some("0.1.0".to_string()),
+            reported_version: Some("0.1.0".to_string()),
+            tag: None,
+            checks: vec![EvidenceCheck {
+                name: "cargo test".to_string(),
+                kind: None,
+                run_id: Some(7),
+                run_url: None,
+                conclusion: "success".to_string(),
+                head_sha: sha.as_str().to_string(),
+                required: true,
+            }],
+            outcome: "success".to_string(),
+            destination: EvidenceDestination {
+                class: "worker".to_string(),
+                env: None,
+                channel: None,
+            },
+            live_verify: Some(LiveVerify {
+                kind: "http".to_string(),
+                url: "https://example.invalid/health".to_string(),
+                expect: "0.1.0".to_string(),
+                observed: "0.1.0".to_string(),
+                ok: true,
+                at: "2026-12-23T04:00:00Z".to_string(),
+            }),
+            timings: ReleaseTimings::default(),
+            actor: "bot".to_string(),
+            tool: "fleet-release".to_string(),
+            at: "2026-12-23T04:00:00Z".to_string(),
+            run: None,
+        }
+    }
+
+    #[test]
+    fn live_verify_ok_with_mismatched_observed_fails_closed() {
+        let sha = sample_sha();
+        let digest = sample_digest();
+        let unit = UnitName::new("fleet").unwrap();
+        let mut ev = sample_evidence(&sha, &digest);
+        ev.live_verify.as_mut().unwrap().observed = "0.0.9".to_string();
+
+        let refusals = ev
+            .validate(&unit, &sha, &digest)
+            .expect_err("ok: true with observed != expect must fail closed");
+        assert!(
+            refusals
+                .iter()
+                .any(|r| matches!(r, Refusal::LiveVerifyFailed { .. }))
+        );
+    }
+
+    #[test]
+    fn blank_destination_class_is_rejected() {
+        let sha = sample_sha();
+        let digest = sample_digest();
+        let unit = UnitName::new("fleet").unwrap();
+        let mut ev = sample_evidence(&sha, &digest);
+        ev.destination.class = "   ".to_string();
+
+        let refusals = ev
+            .validate(&unit, &sha, &digest)
+            .expect_err("blank destination.class must fail closed");
+        assert!(refusals.iter().any(|r| matches!(
+            r,
+            Refusal::EvidenceMismatch { field, .. } if field == "destination.class"
+        )));
+    }
+
+    #[test]
+    fn parse_single_or_set_rejects_empty_and_duplicate_unit_sets() {
+        let empty = format!(r#"{{"schema":"{EVIDENCE_SET_SCHEMA}","units":[]}}"#);
+        let err = Evidence::parse_single_or_set(&empty).expect_err("empty set must fail");
+        assert!(err.contains("at least one unit"), "err: {err}");
+
+        let sha = sample_sha();
+        let digest = sample_digest();
+        let ev = sample_evidence(&sha, &digest);
+        let dup_set = EvidenceSet {
+            schema: EVIDENCE_SET_SCHEMA.to_string(),
+            units: vec![ev.clone(), ev],
+        };
+        let raw = serde_json::to_string(&dup_set).unwrap();
+        let err = Evidence::parse_single_or_set(&raw).expect_err("duplicate unit must fail");
+        assert!(err.contains("duplicate unit"), "err: {err}");
+    }
+
+    #[test]
+    fn attestation_parse_rejects_duplicate_tags_and_noncanonical_seq() {
+        let sha = sample_sha();
+        let dup_tags = format!(
+            "{ATTESTATION_HEADER}\nunit: repo\nversion: 0.1.0\ncommit: {sha}\ngate: unit-evidence/v1\nrun: cargo 7 success {sha}\nactor: bot\ntool: fleet-release\nat: 2026-12-23T04:00:00Z\ntag: api/v0.1.0\ntag: api/v0.1.0\n"
+        );
+        assert!(Attestation::parse(&dup_tags).is_none());
+
+        let leading_zero_seq = format!(
+            "{ATTESTATION_HEADER}\nunit: fleet\nversion: 0.1.0\ncommit: {sha}\ngate: unit-evidence/v1\nrun: cargo 7 success {sha}\nactor: bot\ntool: fleet-release\nat: 2026-12-23T04:00:00Z\nseq: 007\n"
+        );
+        assert!(Attestation::parse(&leading_zero_seq).is_none());
+    }
+
+    #[test]
+    fn live_verify_rejects_blank_url_or_invalid_timestamp_and_set_rejects_bad_child_schema() {
+        let sha = sample_sha();
+        let digest = sample_digest();
+        let unit = UnitName::new("fleet").unwrap();
+
+        let mut bad_url = sample_evidence(&sha, &digest);
+        bad_url.live_verify.as_mut().unwrap().url = "   ".to_string();
+        assert!(bad_url.validate(&unit, &sha, &digest).is_err());
+
+        let mut bad_at = sample_evidence(&sha, &digest);
+        bad_at.live_verify.as_mut().unwrap().at = "not-a-timestamp".to_string();
+        assert!(bad_at.validate(&unit, &sha, &digest).is_err());
+
+        let mut bad_child = sample_evidence(&sha, &digest);
+        bad_child.schema = "fleet-release-evidence/v99".to_string();
+        let set = EvidenceSet {
+            schema: EVIDENCE_SET_SCHEMA.to_string(),
+            units: vec![bad_child],
+        };
+        let raw = serde_json::to_string(&set).unwrap();
+        let err = Evidence::parse_single_or_set(&raw).expect_err("bad child schema must fail");
+        assert!(err.contains("unsupported child evidence schema"), "{err}");
+    }
 }

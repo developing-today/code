@@ -10,11 +10,7 @@
   "has_assets": false,
   "has_modules": true,
   "etag": "04e5ab93019bfa56bfc3b4cf22003c168d0e3945cc6e2f6036ab301bc5dafd87",
-  "handlers": [
-    "fetch",
-    "queue",
-    "scheduled"
-  ],
+  "handlers": ["fetch", "queue", "scheduled"],
   "last_deployed_from": "wrangler",
   "compatibility_date": "2025-09-01",
   "usage_model": "standard",

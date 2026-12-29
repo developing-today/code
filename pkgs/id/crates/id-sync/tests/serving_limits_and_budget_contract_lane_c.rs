@@ -31,7 +31,15 @@ fn owner_aggregate_refusal_does_not_burn_reader_rate_slot() -> Result<(), String
 
     // First fetch consumes 2 of 3 owner objects and 1 of 2 reader rate slots.
     let first = gate
-        .serve_fetch("owner-a", "share-1", "reader-1", &[50, 50], 0, &share_limits, 1_000)
+        .serve_fetch(
+            "owner-a",
+            "share-1",
+            "reader-1",
+            &[50, 50],
+            0,
+            &share_limits,
+            1_000,
+        )
         .map_err(|err| format!("first fetch should succeed: {err:?}"))?;
     if first.objects != 2 || first.bytes != 100 || first.capped_by.is_some() {
         return Err(format!("unexpected first page: {first:?}"));
@@ -54,22 +62,49 @@ fn owner_aggregate_refusal_does_not_burn_reader_rate_slot() -> Result<(), String
     // Because the aggregate refusal did not burn reader-1's rate slot on share-1,
     // a 1-object fetch on share-1 still succeeds within the same window.
     let followup = gate
-        .serve_fetch("owner-a", "share-1", "reader-1", &[25], 0, &share_limits, 2_000)
+        .serve_fetch(
+            "owner-a",
+            "share-1",
+            "reader-1",
+            &[25],
+            0,
+            &share_limits,
+            2_000,
+        )
         .map_err(|err| format!("followup fetch should succeed: {err:?}"))?;
     if followup.objects != 1 || followup.bytes != 25 {
         return Err(format!("unexpected followup page: {followup:?}"));
     }
 
     // Third admitted request on (share-1, reader-1) in the same minute is rate-limited.
-    let rate_limited = gate.serve_fetch("owner-a", "share-1", "reader-1", &[10], 0, &share_limits, 2_500);
-    if !matches!(rate_limited, Err(ServingRefusal::RateLimited { retry_after_ms }) if retry_after_ms == RATE_WINDOW_MS - 1_500) {
-        return Err(format!("expected RateLimited with exact retry_after_ms, got {rate_limited:?}"));
+    let rate_limited = gate.serve_fetch(
+        "owner-a",
+        "share-1",
+        "reader-1",
+        &[10],
+        0,
+        &share_limits,
+        2_500,
+    );
+    if !matches!(rate_limited, Err(ServingRefusal::RateLimited { retry_after_ms }) if retry_after_ms == RATE_WINDOW_MS - 1_500)
+    {
+        return Err(format!(
+            "expected RateLimited with exact retry_after_ms, got {rate_limited:?}"
+        ));
     }
 
     // Pruning past both windows clears expired state cleanly.
     gate.prune(1_000 + RATE_WINDOW_MS);
     let after_window = gate
-        .serve_fetch("owner-a", "share-1", "reader-1", &[10], 0, &share_limits, 1_000 + RATE_WINDOW_MS)
+        .serve_fetch(
+            "owner-a",
+            "share-1",
+            "reader-1",
+            &[10],
+            0,
+            &share_limits,
+            1_000 + RATE_WINDOW_MS,
+        )
         .map_err(|err| format!("post-window fetch should succeed: {err:?}"))?;
     if after_window.objects != 1 || after_window.bytes != 10 {
         return Err(format!("unexpected post-window page: {after_window:?}"));
@@ -170,7 +205,9 @@ fn zero_validation_and_receive_budget_prioritize_object_limit_before_bytes() -> 
         return Err(String::from("expected ByteLimit when objects fit"));
     }
     if budget != snapshot {
-        return Err(String::from("byte-denied unit must not mutate ReceiveBudget"));
+        return Err(String::from(
+            "byte-denied unit must not mutate ReceiveBudget",
+        ));
     }
     budget
         .accept(2, 100)

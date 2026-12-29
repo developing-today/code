@@ -3,6 +3,8 @@ id = "burrow-bell"
 name = "Burrow Bell"
 version = "0.1.0"
 description = "Dig through a maze to reclaim three chimes while evading a shade."
+primary_genre = "roguelike"
+genres = ["roguelike", "adventure"]
 
 [program]
 kind = "roc-world"

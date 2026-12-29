@@ -94,7 +94,7 @@ fn arb_kind() -> impl Strategy<Value = BlobLineageKind> {
             max_decode_bytes: max,
         }),
         prop_oneof![Just("en"), Just("es")].prop_map(|language| BlobLineageKind::CaptionFor {
-            language: language.to_string(),
+            language: language.to_owned(),
         }),
     ]
 }

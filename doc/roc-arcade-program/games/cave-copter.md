@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `cave-copter` |
-| **Title** | Cave Copter |
-| **Status** | `implemented-on-main` |
-| **Type** | `game` |
+| Field                  | Value                                                                                           |
+| ---------------------- | ----------------------------------------------------------------------------------------------- |
+| **Slug**               | `cave-copter`                                                                                   |
+| **Title**              | Cave Copter                                                                                     |
+| **Status**             | `implemented-on-main`                                                                           |
+| **Type**               | `game`                                                                                          |
 | **Genre / Tags / Era** | One-button arcade flyer / precision runner; procedural cave, seeded, high-score; classic-arcade |
-| **Catalog Issue(s)** | #28437, #28450 (Set 5), #28438 |
-| **Program Issue(s)** | #28315, #26109 (deduplicated open tracking issue) |
-| **Code Location** | `pkgs/id/apps/cave-copter/` |
-| **Drive Provenance** | Baseline Super/warehouse spec & Launchpad feedback (`#26109`). |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| **Catalog Issue(s)**   | #28437, #28450 (Set 5), #28438                                                                  |
+| **Program Issue(s)**   | #28315, #26109 (deduplicated open tracking issue)                                               |
+| **Code Location**      | `pkgs/id/apps/cave-copter/`                                                                     |
+| **Drive Provenance**   | Baseline Super/warehouse spec & Launchpad feedback (`#26109`).                                  |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                    |
 
 ## Core Concept
 
@@ -47,12 +47,12 @@ Fly a one-button helicopter through a narrowing, procedurally seeded cavern. Tog
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Goal distance | `240` columns to win |
-| Control inputs | 1 toggle button (`X` / Space / touch) |
-| Purity / perms | `impure` (`time.tick` only) |
-| Replay size | Compact toggle-tick log (tens to hundreds of bytes per run) |
+| Field          | Value / Target                                              |
+| -------------- | ----------------------------------------------------------- |
+| Goal distance  | `240` columns to win                                        |
+| Control inputs | 1 toggle button (`X` / Space / touch)                       |
+| Purity / perms | `impure` (`time.tick` only)                                 |
+| Replay size    | Compact toggle-tick log (tens to hundreds of bytes per run) |
 
 ## UX & Accessibility Rules
 

@@ -8,7 +8,7 @@ description: Exhaustive internal-soundness review of design records — gaps, de
 Judge a design's **internal soundness** only: gaps in the design itself,
 whether it has a dependency order and the order makes sense, and whether
 its heads (leading/first slices) are prioritised appropriately. Whether a
-design is *sufficient* at all is a different audit (the sufficient-design
+design is _sufficient_ at all is a different audit (the sufficient-design
 standard); refer outright failures there instead of duplicating.
 
 ## Procedure

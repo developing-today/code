@@ -8,6 +8,11 @@ import maze.Maze
 import input.DirectionInput
 import input.Contacts
 
+# Host ABI contract: targets `../roc-stdio/platform.roc` (native `x64musl`
+# 3-callback stdio ABI: `roc_init`, `roc_update`, `roc_view`), driven by
+# `../roc-stdio/host/src/stdio_host.zig` with escape-free stdout framing.
+# Distinct from the 8-callback Wasm32 Plaza ABI v1 in `../roc-world/ABI.md`.
+
 Stage := [Chase, Tutorial, PowerDrill].{}
 Best : { points : U64, turns : U64 }
 Record : Try(Best, [Unset])

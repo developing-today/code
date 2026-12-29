@@ -513,11 +513,53 @@ Auction := {}.{
     search_open_at : House, Filter, U64 -> List(Listing)
     search_open_at = |house, filter, now| {
         matches = List.keep_if(house.listings, |listing| {
-            listing.status == Active and
-                listing.starts_at <= now and
-                now < listing.ends_at and
+            is_open_at(listing, now) and
                 matches_filter(listing, { ..filter, only_active: Bool.True })
         })
+        sort_listings(matches)
+    }
+
+    ## Return Bool.True when the listing is currently in the Active status.
+    is_active : Listing -> Bool
+    is_active = |listing| listing.status == Active
+
+    ## Return Bool.True when at least one bid has been placed on the listing.
+    has_bids : Listing -> Bool
+    has_bids = |listing| listing.high_bid > 0
+
+    ## Return Bool.True when the listing defines an instant buyout price.
+    has_buyout : Listing -> Bool
+    has_buyout = |listing| listing.buyout_price > 0
+
+    ## Return Bool.True when the listing is Active and open at timestamp `now`
+    ## (starts_at <= now < ends_at).
+    is_open_at : Listing, U64 -> Bool
+    is_open_at = |listing, now| {
+        listing.status == Active and listing.starts_at <= now and now < listing.ends_at
+    }
+
+    ## Return remaining time units before `ends_at` when open at `now`, or 0 otherwise.
+    time_remaining : Listing, U64 -> U64
+    time_remaining = |listing, now| {
+        if is_open_at(listing, now) {
+            listing.ends_at - now
+        } else {
+            0.U64
+        }
+    }
+
+    ## Count currently Active listings in the auction house.
+    active_count : House -> U64
+    active_count = |house| {
+        List.fold(house.listings, 0.U64, |acc, listing| {
+            if listing.status == Active { acc + 1 } else { acc }
+        })
+    }
+
+    ## Return all listings created by `seller`, deterministically sorted.
+    seller_listings : House, Str -> List(Listing)
+    seller_listings = |house, seller| {
+        matches = List.keep_if(house.listings, |listing| listing.seller == seller)
         sort_listings(matches)
     }
 }
@@ -590,5 +632,103 @@ insert_sorted = |sorted, item| {
         res.out
     } else {
         List.append(res.out, item)
+    }
+}
+
+expect match Auction.calc_fee_split(1000.U64, 500.U64) {
+    Ok(split) => split.gross == 1000 and split.fee == 50 and split.net == 950
+    Err(_) => Bool.False
+}
+
+expect match Auction.calc_fee_split(1000.U64, 10001.U64) {
+    Err(InvalidFeeBps) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    fees = {
+        listing_fee_bps: 100.U64,
+        sale_fee_bps: 500.U64,
+        fee_account: "house_fees",
+        escrow_account: "house_escrow",
+    }
+    match Currency.register_currency(Currency.empty, { code: "GOLD", decimals: 0, symbol: "G" }) {
+        Err(_) => Bool.False
+        Ok(b1) => match Currency.mint(b1, "GOLD", "seller", 500.U64, "seed") {
+            Err(_) => Bool.False
+            Ok(b2) => match Currency.mint(b2, "GOLD", "bidder_a", 1000.U64, "seed") {
+                Err(_) => Bool.False
+                Ok(b3) => match Auction.new_house(b3, fees) {
+                    Err(_) => Bool.False
+                    Ok(h0) => {
+                        params = {
+                            seller: "seller",
+                            item_id: "sword_01",
+                            tags: ["weapon", "rare"],
+                            currency: "GOLD",
+                            start_price: 100.U64,
+                            min_increment: 10.U64,
+                            buyout_price: 300.U64,
+                            starts_at: 10.U64,
+                            ends_at: 50.U64,
+                        }
+                        match Auction.create_listing(h0, params) {
+                            Err(_) => Bool.False
+                            Ok(created) => {
+                                l = created.listing
+                                open_ok = Auction.is_active(l) and
+                                    !Auction.has_bids(l) and
+                                    Auction.has_buyout(l) and
+                                    Auction.is_open_at(l, 20.U64) and
+                                    !Auction.is_open_at(l, 50.U64) and
+                                    Auction.time_remaining(l, 20.U64) == 30.U64 and
+                                    Auction.time_remaining(l, 55.U64) == 0.U64 and
+                                    Auction.active_count(created.house) == 1.U64 and
+                                    List.len(Auction.seller_listings(created.house, "seller")) == 1
+                                match Auction.place_bid(created.house, l.id, "bidder_a", 100.U64, 25.U64) {
+                                    Err(_) => Bool.False
+                                    Ok(bid_res) => open_ok and Auction.has_bids(bid_res.listing) and bid_res.listing.high_bid == 100.U64
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+expect {
+    fees = {
+        listing_fee_bps: 0.U64,
+        sale_fee_bps: 0.U64,
+        fee_account: "fees",
+        escrow_account: "escrow",
+    }
+    match Currency.register_currency(Currency.empty, { code: "GOLD", decimals: 0, symbol: "G" }) {
+        Err(_) => Bool.False
+        Ok(b1) => match Auction.new_house(b1, fees) {
+            Err(_) => Bool.False
+            Ok(h0) => {
+                params = {
+                    seller: "seller",
+                    item_id: "shield_01",
+                    tags: ["armor"],
+                    currency: "GOLD",
+                    start_price: 50.U64,
+                    min_increment: 5.U64,
+                    buyout_price: 0.U64,
+                    starts_at: 0.U64,
+                    ends_at: 100.U64,
+                }
+                match Auction.create_listing(h0, params) {
+                    Err(_) => Bool.False
+                    Ok(created) => match Auction.cancel_listing(created.house, created.listing.id, "seller") {
+                        Err(_) => Bool.False
+                        Ok(h1) => !Auction.has_buyout(created.listing) and Auction.active_count(h1) == 0.U64
+                    }
+                }
+            }
+        }
     }
 }

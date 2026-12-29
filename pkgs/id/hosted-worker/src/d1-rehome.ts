@@ -26,7 +26,7 @@ import type { BridgeStore } from "./bridge-store.ts";
 import type { D1BridgeStore } from "./d1-bridge-store.ts";
 import { decodeEvent, Malformed, type SignedEvent } from "./event.ts";
 
-export type RehomeRefusal = "rehome_target_not_empty" | "rehome_bad_signature" | "rehome_mismatch";
+export type RehomeRefusal = "rehome_target_not_empty" | "rehome_bad_signature" | "rehome_mismatch" | "rehome_aborted";
 
 export class RehomeError extends Error {
   constructor(
@@ -38,6 +38,12 @@ export class RehomeError extends Error {
   }
 }
 
+export interface RehomeProgress {
+  phase: "snapshot_verify" | "snapshot_ingest" | "delta_verify" | "delta_ingest" | "verify_target";
+  processed: number;
+  total: number;
+}
+
 export interface RehomeReport {
   /** Events replayed from the snapshot. */
   snapshot: number;
@@ -45,6 +51,18 @@ export interface RehomeReport {
   delta: number;
   /** Authors whose chains, heads and fork state now match. */
   authors: number;
+  /** Total target ingest batches executed across snapshot and delta passes. */
+  batches?: number;
+  /** Total elapsed wall time in milliseconds. */
+  durationMs?: number;
+  /** Wall time spent decoding and re-verifying signatures in milliseconds. */
+  verifyDurationMs?: number;
+  /** Wall time spent ingesting batches into the target D1 store in milliseconds. */
+  ingestDurationMs?: number;
+  /** Wall time spent verifying the target canonical state and adopting log offsets in milliseconds. */
+  verifyTargetDurationMs?: number;
+  /** Number of commit-order log offset rows adopted into the target D1 store. */
+  adoptedOffsets?: number;
 }
 
 export interface RehomeOptions {
@@ -55,6 +73,16 @@ export interface RehomeOptions {
   /** Runs between the snapshot and the delta pass: the window in
    * which the source may still take writes until its fence lands. */
   beforeDelta?: () => Promise<void> | void;
+  /** Optional abort signal checked between verification chunks and ingest batches. */
+  signal?: AbortSignal;
+  /** Optional progress telemetry callback emitted after each chunk or batch. */
+  onProgress?: (progress: RehomeProgress) => void;
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) {
+    throw new RehomeError("rehome_aborted", "rehome aborted by caller signal");
+  }
 }
 
 interface Held {
@@ -113,9 +141,16 @@ async function verifyOne(held: Held): Promise<SignedEvent> {
 /** Decode and signature-check every event again in bounded concurrent
  * chunks; any failure refuses the whole rehome before the target is
  * touched for it, reporting the earliest failing event in replay order. */
-async function verified(events: Held[], concurrency: number): Promise<SignedEvent[]> {
+async function verified(
+  events: Held[],
+  concurrency: number,
+  phase: "snapshot_verify" | "delta_verify",
+  signal: AbortSignal | undefined,
+  onProgress: ((progress: RehomeProgress) => void) | undefined,
+): Promise<SignedEvent[]> {
   const out: SignedEvent[] = new Array(events.length);
   for (let i = 0; i < events.length; i += concurrency) {
+    throwIfAborted(signal);
     const end = Math.min(i + concurrency, events.length);
     const results = await Promise.allSettled(events.slice(i, end).map(verifyOne));
     for (let j = 0; j < results.length; j++) {
@@ -123,22 +158,39 @@ async function verified(events: Held[], concurrency: number): Promise<SignedEven
       if (res.status === "rejected") throw res.reason;
       out[i + j] = res.value;
     }
+    onProgress?.({ phase, processed: end, total: events.length });
   }
   return out;
 }
 
-function sameSortedStrings(a: readonly string[], b: readonly string[]): boolean {
+function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
+  const setA = new Set(a);
+  if (setA.size !== b.length) return false;
+  for (const item of b) {
+    if (!setA.has(item)) return false;
   }
   return true;
 }
 
-async function replay(target: D1BridgeStore, events: SignedEvent[], nowMs: number, batchSize: number): Promise<void> {
+async function replay(
+  target: D1BridgeStore,
+  events: SignedEvent[],
+  nowMs: number,
+  batchSize: number,
+  phase: "snapshot_ingest" | "delta_ingest",
+  signal: AbortSignal | undefined,
+  onProgress: ((progress: RehomeProgress) => void) | undefined,
+): Promise<number> {
+  let batches = 0;
   for (let i = 0; i < events.length; i += batchSize) {
-    await target.ingestBatch(events.slice(i, i + batchSize), nowMs);
+    throwIfAborted(signal);
+    const end = Math.min(i + batchSize, events.length);
+    await target.ingestBatch(events.slice(i, end), nowMs);
+    batches += 1;
+    onProgress?.({ phase, processed: end, total: events.length });
   }
+  return batches;
 }
 
 /** Replay a Durable Object tenant's event log into its empty D1
@@ -149,6 +201,7 @@ export async function rehomeEventLog(
   nowMs: number,
   options: RehomeOptions = {},
 ): Promise<RehomeReport> {
+  const startedAt = Date.now();
   const batchSize = options.batchSize ?? 256;
   const verifyConcurrency = options.verifyConcurrency ?? 32;
   if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
@@ -157,17 +210,64 @@ export async function rehomeEventLog(
   if (!Number.isSafeInteger(verifyConcurrency) || verifyConcurrency < 1) {
     throw new RangeError(`rehome verifyConcurrency must be a positive safe integer, got ${verifyConcurrency}`);
   }
+  throwIfAborted(options.signal);
   if ((await target.syncEntries()).length > 0) {
     throw new RehomeError("rehome_target_not_empty", "the tenant D1 database already holds events");
   }
-  const snapshot = await verified(replayOrder(source, new Set()), verifyConcurrency);
-  await replay(target, snapshot, nowMs, batchSize);
+  let verifyDurationMs = 0;
+  let ingestDurationMs = 0;
+  let batches = 0;
+
+  const snapVerifyStart = Date.now();
+  const snapshot = await verified(
+    replayOrder(source, new Set()),
+    verifyConcurrency,
+    "snapshot_verify",
+    options.signal,
+    options.onProgress,
+  );
+  verifyDurationMs += Math.max(0, Date.now() - snapVerifyStart);
+
+  const snapIngestStart = Date.now();
+  batches += await replay(target, snapshot, nowMs, batchSize, "snapshot_ingest", options.signal, options.onProgress);
+  ingestDurationMs += Math.max(0, Date.now() - snapIngestStart);
+
+  throwIfAborted(options.signal);
   await options.beforeDelta?.();
+  throwIfAborted(options.signal);
+
   const seen = new Set(snapshot.map((e) => e.id));
-  const delta = await verified(replayOrder(source, seen), verifyConcurrency);
-  await replay(target, delta, nowMs, batchSize);
+  const deltaVerifyStart = Date.now();
+  const delta = await verified(
+    replayOrder(source, seen),
+    verifyConcurrency,
+    "delta_verify",
+    options.signal,
+    options.onProgress,
+  );
+  verifyDurationMs += Math.max(0, Date.now() - deltaVerifyStart);
+
+  const deltaIngestStart = Date.now();
+  batches += await replay(target, delta, nowMs, batchSize, "delta_ingest", options.signal, options.onProgress);
+  ingestDurationMs += Math.max(0, Date.now() - deltaIngestStart);
+
+  throwIfAborted(options.signal);
+  const verifyTargetStart = Date.now();
   const authors = await verifyRehomed(source, target);
-  return { snapshot: snapshot.length, delta: delta.length, authors };
+  const adoptedOffsets = await adoptLogOffsets(source, target, { signal: options.signal });
+  const verifyTargetDurationMs = Math.max(0, Date.now() - verifyTargetStart);
+  options.onProgress?.({ phase: "verify_target", processed: authors, total: authors });
+  return {
+    snapshot: snapshot.length,
+    delta: delta.length,
+    authors,
+    batches,
+    durationMs: Math.max(0, Date.now() - startedAt),
+    verifyDurationMs,
+    ingestDurationMs,
+    verifyTargetDurationMs,
+    adoptedOffsets,
+  };
 }
 
 /** Check that the D1 store holds exactly the source's event log: the
@@ -188,15 +288,57 @@ export async function verifyRehomed(source: BridgeStore, target: D1BridgeStore):
       `the D1 event log does not match the source after replay (${differing.join(", ")} differ)`,
     );
   }
-  const sourceIds = source
-    .syncEntries()
-    .map((e) => e.id)
-    .sort();
-  const targetIds = (await target.syncEntries()).map((e) => e.id).sort();
-  if (!sameSortedStrings(sourceIds, targetIds)) {
+  const sourceSync = source.syncEntries();
+  const targetSync = await target.syncEntries();
+  if (sourceSync.length !== targetSync.length) {
+    throw new RehomeError("rehome_mismatch", "the D1 sync set does not match the source after replay");
+  }
+  const sourceIds = sourceSync.map((e) => e.id);
+  const targetIds = targetSync.map((e) => e.id);
+  if (!sameStringSet(sourceIds, targetIds)) {
     throw new RehomeError("rehome_mismatch", "the D1 sync set does not match the source after replay");
   }
   return Object.keys(expected.chains).length;
+}
+
+/** Give the D1 store the source's commit order (#22870), so a fan-out
+ * reader's cursor means the same after the move. Replay numbered the
+ * D1 log in replay order; this replaces that numbering with the
+ * source's, after finishing the source's own backfill. Call it only
+ * once the logs are verified equal; it is safe to call again. */
+export interface AdoptLogOffsetsOptions {
+  /** Rows per backfill/read page (positive safe integer, default 4096). */
+  pageSize?: number;
+  /** Optional abort signal checked between backfill and paging steps. */
+  signal?: AbortSignal;
+}
+
+export async function adoptLogOffsets(
+  source: BridgeStore,
+  target: D1BridgeStore,
+  options: AdoptLogOffsetsOptions = {},
+): Promise<number> {
+  const pageSize = options.pageSize ?? 4096;
+  if (!Number.isSafeInteger(pageSize) || pageSize < 1) {
+    throw new RangeError(`adoptLogOffsets pageSize must be a positive safe integer, got ${pageSize}`);
+  }
+  while (!source.logOffsetsReady()) {
+    throwIfAborted(options.signal);
+    source.backfillLogOffsets(pageSize);
+  }
+  const rows: { offset: number; author: string; seq: number; kind: "event" | "fork" }[] = [];
+  for (let page = source.logOffsetsAfter(0, pageSize); page.length > 0; ) {
+    throwIfAborted(options.signal);
+    rows.push(...page);
+    page = source.logOffsetsAfter(page[page.length - 1]!.offset, pageSize);
+  }
+  throwIfAborted(options.signal);
+  await target.replaceLogOffsets(rows, source.logHead(), source.logReservedEnd());
+  await target.importConsumerGroups(source.consumerGroupCursors(), Date.now());
+  if (!(await target.logOffsetsReady()) || (await target.logHead()) !== source.logHead()) {
+    throw new RehomeError("rehome_mismatch", "the D1 commit order does not match the source after adoption");
+  }
+  return rows.length;
 }
 
 /** JSON with object keys sorted at every level: the comparison is

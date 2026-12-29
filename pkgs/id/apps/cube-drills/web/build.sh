@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Usage: build.sh accepts no arguments.
 set -euo pipefail
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
 source ../../../examples/roc-toolchain.sh
@@ -17,3 +20,5 @@ $WASM_TOOLS strip cube-drills-web.wasm -o cube-drills-web.wasm.stripped
 mv cube-drills-web.wasm.stripped cube-drills-web.wasm
 $WASM_TOOLS validate cube-drills-web.wasm
 echo "Built cube-drills-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget cube-drills cube-drills-web.wasm

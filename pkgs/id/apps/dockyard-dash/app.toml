@@ -3,6 +3,8 @@ id = "dockyard-dash"
 name = "Dockyard Dash"
 version = "0.1.0"
 description = "Race two tugs through a crowded harbor. Steer your boat, haul in the tow and finish with the barge."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

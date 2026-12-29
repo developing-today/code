@@ -1,3 +1,5 @@
+import lib.RocJson
+import kit.Campaign
 import kit.Commands
 import kit.Panel
 import kit.Settings
@@ -85,6 +87,9 @@ expect Commands.parse_host_control("{\"cap\":\"time.tick\",\"interval\":40}") ==
 expect Commands.parse_host_control("frame 2 32 5") == FrameStep({ one: 2, two: 32, steps: 5 })
 expect Commands.parse_host_control("settings mode=endurance") == SettingsDelta("mode=endurance")
 expect Commands.parse_host_control("restart bad") == Unknown
+expect Commands.parse_host_control("tick bad") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":-1}") == Unknown
+expect Commands.parse_host_control("{\"cap\":\"time.tick\",\"interval\":\"bad\"}") == Unknown
 
 ## Oracle: Settings validation enforces field schemas, separates cosmetic settings from cohorts,
 ## and produces sorted deterministic JSON.
@@ -339,4 +344,169 @@ expect {
         Str.contains(custom_ui, "Try sample") and
         Str.contains(custom_ui, "Start over") and
         Str.contains(custom_ui, "Share result")
+}
+
+Calc : { ok : Bool, message : Str, total : U64 }
+
+calc_init : U64 -> Calc
+calc_init = |seed| { ok: Bool.True, message: "ready", total: seed }
+
+calc_example : Calc -> Calc
+calc_example = |m| { ..m, message: "example" }
+
+calc_apply : Calc, List(Str) -> Calc
+calc_apply = |m, words| { ..m, total: List.len(words), message: "ran" }
+
+calc_run : Calc, Str -> Calc
+calc_run = |m, raw| Commands.dispatch(m, raw, 12, "Add numbers.", { reset: calc_init, example: calc_example, apply: calc_apply })
+
+## dispatch answers the shared cases and hands the rest to the app.
+expect {
+    m = { ok: Bool.True, message: "", total: 5 }
+    long = calc_run(m, "add 1 2 3 4 5 6")
+    multi = calc_run(m, "add 1\nadd 2")
+    help = calc_run(m, "help")
+    ran = calc_run(m, "add 1 2")
+    !long.ok and long.message == "Use at most 12 UTF-8 bytes. Enter help for an example."
+        and multi.message == Commands.multiline_message and help.message == "Add numbers."
+        and ran.total == 3 and calc_run(m, "example").message == "example"
+        and calc_run(m, "reset").total == 0
+}
+
+Rows : { ok : Bool, message : Str, extra_lines : List(Str) }
+
+rows_init : U64 -> Rows
+rows_init = |_seed| { ok: Bool.True, message: "", extra_lines: [] }
+
+rows_apply : Rows, List(Str) -> Rows
+rows_apply = |m, words| { ..m, extra_lines: words }
+
+## dispatch_rows also clears the rows on the shared answers.
+expect {
+    m = { ok: Bool.True, message: "", extra_lines: ["old"] }
+    steps = { reset: rows_init, example: |x| x, apply: rows_apply }
+    help = Commands.dispatch_rows(m, "help", 40, "How to.", steps)
+    ran = Commands.dispatch_rows(m, "a b", 40, "How to.", steps)
+    help.extra_lines == [] and help.message == "How to." and ran.extra_lines == ["a", "b"]
+}
+
+Viewer : { events : U64, last_participant : U64, last_payload : Str, seen : Str }
+
+viewer_json : Viewer, RocJson -> Viewer
+viewer_json = |m, _doc| { ..m, seen: "json" }
+
+viewer_line : Viewer, Str -> Viewer
+viewer_line = |m, text| { ..m, seen: "line ${text}" }
+
+## route_event counts every event, ignores the host and splits JSON from text.
+expect {
+    m = { events: 0, last_participant: 0, last_payload: "", seen: "" }
+    steps = { json: viewer_json, line: viewer_line }
+    host = Commands.route_event(m, 0, "{}", steps)
+    j = Commands.route_event(host, 2, "{\"cmd\":\"x\"}", steps)
+    t = Commands.route_event(j, 3, "hello", steps)
+    host.events == 1 and host.seen == "" and j.seen == "json" and j.last_participant == 2
+        and t.seen == "line hello" and t.events == 3 and t.last_payload == "hello"
+}
+
+## Panel.seated_table keeps the last 12 journal lines and fills in an 80x24 viewport.
+expect {
+    journal = ["line 1", "line 2", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10", "line 11", "line 12", "line 13", "line 14"]
+    out = Panel.seated_table({ title: "Hearts", app_id: "hearts", viewer: "north", message: "Your lead.", table: ["hand: 2C"], journal, status: "round 1", width: 0, height: 0 })
+    Str.contains(out, "Hearts as seen by north")
+        and Str.contains(out, "round 1 vp=80x24")
+        and Str.contains(out, "line 14")
+        and !Str.contains(out, "\"line 2\"")
+        and Str.contains(out, "\"line 3\"")
+}
+
+## Commands.fail and Commands.succeed set the message and the ok flag and keep
+## every other field.
+expect {
+    m = { ok: Bool.True, message: "", count: 3 }
+    bad = Commands.fail(m, "No.")
+    good = Commands.succeed(bad, "Yes.")
+    !bad.ok and bad.message == "No." and bad.count == 3 and good.ok and good.message == "Yes."
+}
+
+## Panel.journal_append keeps the newest entries; Panel.journal_read restores
+## them from a save and drops what is over the limit.
+expect Panel.journal_append(["a", "b"], "c", 2) == ["b", "c"]
+expect {
+    doc = RocJson.Object([{ key: "journal", value: RocJson.from_strings(["one", "two", "three"]) }])
+    Panel.journal_read(doc, 2) == ["two", "three"] and Panel.journal_read(RocJson.Null, 5) == []
+}
+
+## Panel.table_text puts the status first, indents each row, and ends with the message.
+expect Panel.table_text("TURN p1", ["hand: 2C", "trick: (empty)"], "Your lead.") == "TURN p1\n  hand: 2C\n  trick: (empty)\nYour lead."
+
+## Oracle: a snapshot keeps the status line, older snapshots read as a bare
+## body, and a body that itself has several lines survives.
+expect Panel.with_status("calc 3", "Saved", Bool.True) == "calc 3\n#status 1 Saved"
+expect Panel.with_status("", "a\\nb\nc", Bool.False) == "\n#status 0 a\\\\nb\\nc"
+expect Panel.split_status(Panel.with_status("x", "a\\nb\nc\\", Bool.True)).message == "a\\nb\nc\\"
+expect {
+    kept = Panel.split_status(Panel.with_status("seed 0\nphrase 5", "Line one\nline two", Bool.False))
+    kept.body == "seed 0\nphrase 5" and kept.has_status and kept.message == "Line one\nline two" and !kept.ok
+}
+expect {
+    old = Panel.split_status("seed 0\nphrase 5")
+    old.body == "seed 0\nphrase 5" and !old.has_status and old.message == "" and old.ok
+}
+expect Panel.split_status("calc 3\n#status not json").body == "calc 3\n#status not json"
+expect Panel.split_status(Panel.with_status("", "", Bool.True)).has_status
+
+## Campaign: the eight-job practice run shared by the household calculators.
+## Starting, saving the undo slot, undoing and clearing change only the
+## campaign fields, and its save line round-trips through split, the field
+## check and from_words.
+campaign_blank = Campaign.cleared({ game_level: 9, game_score: 9, game_lives: 9, game_tries: 9, game_pick: 9, game_hints: 9, game_streak: 9, game_status: 9, prev_level: 9, prev_score: 9, prev_lives: 9, prev_tries: 9, prev_pick: 9, prev_hints: 9, prev_streak: 9, prev_status: 9, has_prev: Bool.True, note: "kept" })
+
+expect campaign_blank.game_status == 0 and campaign_blank.game_lives == 3 and campaign_blank.prev_pick == 1 and !campaign_blank.has_prev and campaign_blank.note == "kept"
+
+expect {
+    run = Campaign.started(campaign_blank)
+    saved = Campaign.save_prev(run)
+    moved = { ..saved, game_score: 40, game_tries: 2 }
+    back = Campaign.undone(moved)
+    run.game_level == 1 and run.game_status == 1 and saved.has_prev and back.game_score == 0 and back.game_tries == 3 and !back.has_prev
+}
+
+expect {
+    saved = Campaign.save_prev(Campaign.started(campaign_blank))
+    run = { ..saved, game_score: 25, game_pick: 12 }
+    line = Campaign.text(run)
+    parts = Campaign.split(Campaign.attach("posts 12 1.8", run))
+    line == "game 1 25 3 3 12 0 0 1 1 0 3 3 1 0 0 1 1"
+        and parts.base == "posts 12 1.8"
+        and Campaign.valid_words(parts.game_words, 999)
+        and !Campaign.valid_words(parts.game_words, 9)
+        and Campaign.from_words(campaign_blank, parts.game_words) == { ..run, note: "kept" }
+}
+
+expect Campaign.attach("posts 12", campaign_blank) == "posts 12"
+expect Campaign.attach("a\nb", Campaign.started(campaign_blank)) == "a\nb\ngame 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0"
+expect Campaign.split("posts 12") == { base: "posts 12", game_words: [] }
+expect !Campaign.valid_words(Str.split_on("game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 x", " "), 999)
+expect Campaign.score_text(campaign_blank) == "No game running. Type play to start the 8-job challenge."
+expect Campaign.restore("posts 12 game 9", |base| { ..campaign_blank, note: base }, |_| Bool.False, |m, _| m, campaign_blank) == campaign_blank
+
+## Oracle: keep_status wraps a program so its snapshot carries the status
+## line; the app's own snapshot and restore are untouched, and a body that
+## does not restore exactly keeps the app's own restore result.
+expect {
+    plain = {
+        snapshot: |m| U64.to_str(m.n),
+        restore: |t| match U64.from_str(t) {
+            Ok(n) => { n, message: "Restored", ok: Bool.True }
+            Err(_) => { n: 0, message: "Bad", ok: Bool.False }
+        },
+    }
+    kept = Panel.keep_status(plain)
+    saved = (kept.snapshot)({ n: 7, message: "Saw 7", ok: Bool.False })
+    back = (kept.restore)(saved)
+    saved == "7\n#status 0 Saw 7"
+    and back == { n: 7, message: "Saw 7", ok: Bool.False }
+    and (kept.restore)("7") == { n: 7, message: "Restored", ok: Bool.True }
+    and (kept.restore)("x\n#status 1 Hi") == { n: 0, message: "Bad", ok: Bool.False }
 }
