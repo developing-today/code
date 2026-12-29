@@ -118,7 +118,9 @@ proptest! {
             &view.announcements,
             &Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
         );
-        prop_assert_eq!(view.index.source, IndexSource::Fresh);
+        // By reference: `view` is used below (to_json) and prop_assert_eq!
+        // on the field would partially move it (E0382).
+        prop_assert_eq!(&view.index.source, &IndexSource::Fresh);
 
         if grouping == Grouping::Tag {
             prop_assert!(view.groups.iter().any(|g| g.key == UNTAGGED_GROUP));

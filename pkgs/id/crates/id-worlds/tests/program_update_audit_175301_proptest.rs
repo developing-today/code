@@ -213,7 +213,11 @@ proptest! {
         let candidate = build_bundle(
             &name,
             v_inst + 1,
-            if include_notes { Some(notes.as_str()) } else { None },
+            // A present-but-blank changelog is refused at export
+            // (program_bundle manifest check: "changelog must not be
+            // empty when present"), so blank notes take the same None
+            // path as excluded notes — the fallback asserted below.
+            if include_notes && !notes.trim().is_empty() { Some(notes.as_str()) } else { None },
             &key,
         )?;
         let empty = BTreeSet::new();

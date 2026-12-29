@@ -6,7 +6,7 @@ use std::io::Cursor;
 
 use id_worlds::world::MAX_JOURNAL_VERSION;
 use id_worlds::world_owner_report::{
-    LiveSnapshot, Measured, OWNER_REPORT_SCHEMA_VERSION, OwnerReportError,
+    LiveSnapshot, Measure, Measured, OWNER_REPORT_SCHEMA_VERSION, OwnerReportError,
     PreflightShortfallKind, PreflightShortfallSample, ReportLimits, ReportRequest, ReportWindow,
     UnavailableReason, aggregate_preflight_shortfalls, check_schema_version, project,
 };
@@ -101,13 +101,16 @@ proptest! {
         prop_assert_eq!(report.joins.count, 0);
         prop_assert_eq!(&report.joins.in_window, &Measure::Known(0));
         prop_assert!(report.joins.in_window_complete);
+        // available_since and members.active_count are Measure<u64>
+        // fields (world_owner_report.rs), not Measured — only `storage`
+        // below is Measured.
         prop_assert_eq!(
             &report.joins.available_since,
-            &Measured::Unavailable(UnavailableReason::NoJoins)
+            &Measure::Unavailable(UnavailableReason::NoJoins)
         );
         prop_assert_eq!(
             &report.members.active_count,
-            &Measured::Unavailable(UnavailableReason::LiveStateNotProvided)
+            &Measure::Unavailable(UnavailableReason::LiveStateNotProvided)
         );
         prop_assert_eq!(&report.storage, &Measured::Unavailable(UnavailableReason::StorageNotMeasured));
 
@@ -185,7 +188,7 @@ proptest! {
         let with_live = base.with_live(Some(&live));
 
         prop_assert_eq!(with_live.members.active_count, Measured::Known(connected_participants));
-        prop_assert_eq!(with_live.members.sessions, Measured::Known(sessions));
+        prop_assert_eq!(with_live.members.sessions, Measure::Known(sessions));
         prop_assert_eq!(with_live.members.as_of_unix_ms, Some(as_of_unix_ms));
         prop_assert_eq!(with_live.joins, expected_joins);
         prop_assert_eq!(with_live.storage, expected_storage);
