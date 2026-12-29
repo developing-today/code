@@ -79,8 +79,6 @@ proptest! {
             let low = centre.saturating_sub(spread).min(latest);
             let high = (centre + spread).min(latest);
             prop_assert!(delay >= low && delay <= high);
-        } else {
-            prop_assert!(first <= u64::MAX);
         }
     }
 
