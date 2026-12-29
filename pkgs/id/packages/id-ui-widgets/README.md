@@ -283,15 +283,24 @@ check whether the host can still equip it.
 
 ## Testing
 
+From the repository root with the pinned Roc toolchain:
+
 ```sh
-cd pkgs/id/packages/id-ui-widgets
-roc test tests/package.roc
+roc test pkgs/id/packages/id-ui-widgets/package.roc
+roc test pkgs/id/packages/id-ui-widgets/tests/package.roc
 ```
 
-The [consumer suite](tests/package.roc) exposes 9 test modules (`Consumer`,
-`QuestConsumer`, `DialogueConsumer`, `TurnConsumer`, `ComposerConsumer`,
-`TradeConsumer`, `EquipmentConsumer`, `CharacterConsumer`, and
-`AuctionConsumer`).
+The [package manifest](package.roc) includes 17 inline `expect` checks across library modules, and the [consumer suite](tests/package.roc) (`widgets: "../package.roc"`) exposes 9 test modules with 76 `expect`s (93 total):
+
+- [`tests/Consumer.roc`](tests/Consumer.roc) (11 `expect`s)
+- [`tests/QuestConsumer.roc`](tests/QuestConsumer.roc) (14 `expect`s)
+- [`tests/DialogueConsumer.roc`](tests/DialogueConsumer.roc) (10 `expect`s)
+- [`tests/TurnConsumer.roc`](tests/TurnConsumer.roc) (9 `expect`s)
+- [`tests/ComposerConsumer.roc`](tests/ComposerConsumer.roc) (8 `expect`s)
+- [`tests/TradeConsumer.roc`](tests/TradeConsumer.roc) (8 `expect`s)
+- [`tests/EquipmentConsumer.roc`](tests/EquipmentConsumer.roc) (8 `expect`s)
+- [`tests/CharacterConsumer.roc`](tests/CharacterConsumer.roc) (4 `expect`s)
+- [`tests/AuctionConsumer.roc`](tests/AuctionConsumer.roc) (4 `expect`s)
 
 ## Scheduled CI & Fleet Registry
 
