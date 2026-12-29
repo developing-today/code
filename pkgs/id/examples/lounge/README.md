@@ -48,7 +48,7 @@ grant `time.tick` (via `--world-cap time.tick` or `id world caps --grant time.ti
   [`../roc-world/ABI.md`](../roc-world/ABI.md) via
   [`../roc-world/platform.roc`](../roc-world/platform.roc).
 - Uses the capability protocol on participant `0` (`wants` `"v": 1` envelope
-  at `main.roc:86-92` subscribing to `players` and `time.tick:5000` and issuing
+  at [`main.roc`](main.roc):86-93 subscribing to `players` and `time.tick:5000` and issuing
   `chat.say` / `time.now` via `pf.RocCap`, with `utf8-text-v1` `snapshot`/`restore`
   preserving pending requests), specified in
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
@@ -57,3 +57,11 @@ grant `time.tick` (via `--world-cap time.tick` or `id world caps --grant time.ti
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_*`, v1) and the
   native `x64musl` 3-callback stdio platform in
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

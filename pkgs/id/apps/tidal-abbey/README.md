@@ -35,7 +35,7 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 - **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/tidal-abbey"`, `wasm_bundle = "web/tidal-abbey-web.wasm"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & I/O:** `default_surface = "text"`, `line_mode = true`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:293` sets `wants = |_m| "{}"` and defines 38 inline `expect` checks covering the full WIN route, flooded LOSE, DANGER, hint cost, aliases, invalid-input notices, next-level escalation, and legacy `TA1` restore)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:292-293` sets `wants = |_m| "{}"` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) and defines 38 inline `expect` checks covering the full WIN route, flooded LOSE, DANGER, hint cost, aliases, invalid-input notices, next-level escalation, and legacy `TA1` restore)
 
 | Platform       | Entrypoint         | Build script            | Output                     |
 | -------------- | ------------------ | ----------------------- | -------------------------- |
@@ -46,7 +46,9 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 All three build scripts delegate to [`pkgs/id/scripts/build-midway.sh`](../../scripts/build-midway.sh). In `roc-stdio`, sending `records` switches the view to print the JSON `records` output instead of the text grid. Run unit tests and host builds from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/tidal-abbey/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/tidal-abbey/game/main.roc
+python3 pkgs/id/scripts/roc_app_census.py --check --app tidal-abbey
 nix develop ./pkgs/id --command bash pkgs/id/apps/tidal-abbey/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/tidal-abbey/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/tidal-abbey/stdio/build.sh
@@ -57,7 +59,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/tidal-abbey/stdio/build.sh
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
   (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
   (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
@@ -68,8 +70,10 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/tidal-abbey/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+
 ## Fleet Schedule & CI References
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
 - [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [ID Roc Game CI Workflow](../../../../.github/workflows/id-roc-game.yml) — repository CI workflow covering `pkgs/id/apps/*` Roc game checks.
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
