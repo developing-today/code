@@ -118,7 +118,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "38418cae32b010b22c70445a4f09cafb992512ef"
+      "lastDeployedCommit": "23d6265152f172f30dd82b36dccffea8ea4b78d2"
     },
     {
       "name": "voice-line",
