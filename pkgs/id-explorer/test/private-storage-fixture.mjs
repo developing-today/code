@@ -37,9 +37,9 @@ export async function storageFixture(t) {
     }
     return meters.get(key);
   }
-  function open() {
+  function open(resolveFile) {
     return privateStorage(db, {
-      origin, accounts, adminEmails, meter, operator: () => signerKey.id,
+      origin, accounts, adminEmails, meter, resolveFile, operator: () => signerKey.id,
       async approve(record) {
         state.actions.push(record);
         const signature = await sign(signerKey.key, "storage-allowance", record);
