@@ -48,15 +48,24 @@ func TestParseSSERetry(t *testing.T) {
 // default, exactly as before).
 func TestReadSSERetryClamp(t *testing.T) {
 	tr := &HTTPTransport{}
-	st := tr.readSSE(context.TODO(), strings.NewReader("retry: 315360000000\n\n"), nil)
+	st, err := tr.readSSE(context.TODO(), strings.NewReader("retry: 315360000000\n\n"), nil)
+	if err != nil {
+		t.Fatalf("readSSE: %v", err)
+	}
 	if st.retry != 60*time.Second {
 		t.Errorf("readSSE retry = %v, want 60s (clamped)", st.retry)
 	}
-	st = tr.readSSE(context.TODO(), strings.NewReader("retry: 3000\n\n"), nil)
+	st, err = tr.readSSE(context.TODO(), strings.NewReader("retry: 3000\n\n"), nil)
+	if err != nil {
+		t.Fatalf("readSSE: %v", err)
+	}
 	if st.retry != 3*time.Second {
 		t.Errorf("readSSE retry = %v, want 3s", st.retry)
 	}
-	st = tr.readSSE(context.TODO(), strings.NewReader("retry: -5\n\n"), nil)
+	st, err = tr.readSSE(context.TODO(), strings.NewReader("retry: -5\n\n"), nil)
+	if err != nil {
+		t.Fatalf("readSSE: %v", err)
+	}
 	if st.retry != 0 {
 		t.Errorf("readSSE retry = %v, want 0 (ignored, default applies)", st.retry)
 	}
