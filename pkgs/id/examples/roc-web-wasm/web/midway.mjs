@@ -98,7 +98,7 @@ export const midway = new Map([
     [["x","Start"],["a","Previous"],["d","Next"],["b","Block"],["u","Build"],["g","Dig"],["f","Float"]], ["time.tick"])],
   ["domino-docks", playhouse("boards","Domino Docks",
     "Cover two neighboring squares to load cargo. Match colors for bonuses. When no domino fits, most points wins.",
-    [["a","Previous"],["d","Next"],["w","Back 8"],["s","Skip 8"],["x","Play"]])],
+    [["a","Previous"],["d","Next"],["w","Back 8"],["s","Skip 8"],["x","Play"],["hint","Hint −2"]])],
   ["ice-crown", playhouse("boards","Ice Crown",
     "Slide across the ice in one of eight directions. The tile you leave falls away. Trap your rivals to be the last skater moving.",
     [["a","Previous"],["d","Next"],["x","Play"]])],
