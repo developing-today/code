@@ -125,10 +125,9 @@ path available.
   copy opened for that name. **Open offline** repeats the signed checks,
   reports stale permission and offers the isolated command player.
   **Remove offline copy** requires confirmation and leaves saves intact.
-- A private sync controller can pass aggregate events to
-  `library.syncState`. The review notice changes no local position or
-  score. Offline play here is a new session, with no verified outcome.
-  The host still owns the protected journal and any later verification.
+- The private sync controller passes aggregate events to
+  `library.syncState`. A review notice preserves local progress. Offline
+  play here is a new session with no verified score.
 
 The [Chromium test](../test/offline-library.test.mjs) uses the actual Store
 and Super modules, a signed test publication of the owned Checklist build,
@@ -360,3 +359,31 @@ The collection case checks two versions sharing both packs. It withdraws
 one approval, locks the library and opens the other version disconnected.
 No production endpoint, service worker registration or deployment policy
 is changed by building this profile.
+
+### Private progress for approved releases
+
+For a release with a restorable snapshot, return `progress: true` in the
+trusted `policy.access(reader, planId)` decision. Give the service
+`commitProgress: privateProgressCommit(privateStorage)` with a dedicated
+durable SQLite store supporting `sql.exec` and `transactionSync`. The signed
+permit then enables this exact installation. Other releases retain their
+session-only behavior. Keep this authority independent of public archives,
+scores and replay eligibility.
+
+The command player saves each edited snapshot in encrypted browser storage.
+Start resumes the local copy only if the same signed build reproduces it.
+The existing backup preference defaults to enabled. Pausing stops uploads
+and leaves local saves and queued work intact. A session never receives
+another installation's save. Removing a pin leaves progress intact.
+
+The [reconnect client](graph-reconnect.md) drains on authenticated startup,
+new edits and foreground return. It checks the session and permission before
+sending a private state payload. The server repeats those checks and stores
+the revision against the expected previous head. A lost reply retries the
+same revision. A competing head shows a review warning and preserves the
+local edit. This adapter neither fetches another device's save nor resolves
+conflicts automatically. No closed-browser wake is required.
+
+The Chromium progress case in `test/offline-private.test.mjs` restarts
+the browser offline, retries through a lost reply and SQLite restart,
+checks a conflicting head, and pauses sync with the shared preference.

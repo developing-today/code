@@ -1,7 +1,7 @@
 // Private, host-owned controls for an admitted text-command release.
 // The named connection rechecks the signed build at every action. The
 // guest supplies text and a snapshot, never HTML, handlers or a transport.
-export function appendReleasePlayer(parent, release, { observe, trackFrames }, current, signal) {
+export function appendReleasePlayer(parent, release, { observe, trackFrames, progress }, current, signal) {
   const doc = parent.ownerDocument;
   const region = doc.createElement("section");
   region.setAttribute("aria-label", "Isolated app");
@@ -12,7 +12,9 @@ export function appendReleasePlayer(parent, release, { observe, trackFrames }, c
     return el;
   };
   make("h3", "Run this build");
-  make("p", "Commands run in isolation. This session keeps one local snapshot until you leave. Restart clears it.");
+  make("p", progress ?
+    "Start resumes your local save. Commands update this device. Private backup follows your sync setting." :
+    "Commands run in isolation. This session keeps one local snapshot until you leave. Restart clears it.");
   const button = label => {
     const control = make("button", label);
     control.type = "button";
@@ -57,6 +59,7 @@ export function appendReleasePlayer(parent, release, { observe, trackFrames }, c
     event.preventDefault();
     const startTime = performance.now();
     const actions = [];
+    const resume = progress && !op && snapshot===undefined;
     if (op) actions.push({ op: "restore", text: snapshot }, { op, participant: 1, text: input.value });
     else {
       snapshot = undefined;
@@ -73,6 +76,9 @@ export function appendReleasePlayer(parent, release, { observe, trackFrames }, c
       try { finishFrames = trackFrames?.(); } catch { /* optional measurement */ }
     }
     try {
+      const saved = resume ? await progress.read() : null;
+      if (signal.aborted || !current()) return;
+      if (saved) actions.unshift({ op:"restore",text:saved });
       result = await release.run({ actions });
       if (signal.aborted || !region.isConnected || !current()) return;
       if (!result.ok) {
@@ -82,10 +88,16 @@ export function appendReleasePlayer(parent, release, { observe, trackFrames }, c
       const [view, next] = result.results;
       if (typeof view !== "string" || typeof next !== "string" || !next.length)
         throw Error("unsupported view");
+      if (saved && saved!==next) throw Error("Could not restore this copy");
+      let failed = false;
+      if (op && progress) {
+        try { await progress.save(next,signal); } catch { failed = true; }
+        if (signal.aborted || !current()) return;
+      }
       output.textContent = view;
       snapshot = next;
       input.value = "";
-      state.textContent = "Ready";
+      state.textContent = failed ? "Could not save this edit. Check storage and other tabs before leaving." : "Ready";
       start.textContent = "Restart app";
       enable(true);
       if (!op) firstInteractive = performance.now();

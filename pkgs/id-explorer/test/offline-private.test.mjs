@@ -10,7 +10,8 @@ import { chromium } from "playwright-core";
 import { buildOfflineShell,publicOfflineRoots } from "../offline-shell-build.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
 import { offlinePlan } from "../src/offline-install.mjs";
-import { privateOfflineService } from "../src/offline-private-service.mjs";
+import { catalogDb } from "./catalog-db.mjs";
+import { privateOfflineService, privateProgressCommit } from "../src/offline-private-service.mjs";
 import { fixture } from "./offline-install-fixture.mjs";
 import { intakeFor } from "./takedown-accounts.mjs";
 import { hash } from "./closure-fixture.mjs";
@@ -32,7 +33,11 @@ async function setup(t,bytes,grouped=false) {
   const accounts = new PublisherAccounts(db);
   const access = { expires:Date.now()+60000,
     policy:{ host:{ label:"pilot",settings:{ pin:true,allowStale:true,retainMs:60000 } } } };
-  const state = { access,status:"active" };
+  const state = { access,status:"active",attempts:[],commits:new Map(),remote:null };
+  const dir = await mkdtemp(join(tmpdir(),"private-progress-"));
+  const progress = catalogDb(join(dir,"progress.db"));
+  t.after(async()=>{ progress.close(); await rm(dir,{ recursive:true,force:true }); });
+  const save = privateProgressCommit(progress);
   const entry = { ...record,title:"Checklist" };
   let collection;
   if (grouped) {
@@ -49,15 +54,29 @@ async function setup(t,bytes,grouped=false) {
       status:()=>state.status,
     },
     ...(grouped ? { collection } : { entry }),
+    commitProgress(row,signal) {
+      state.attempts.push(row);
+      const result = save(row,signal);
+      if (!result.ok) return result;
+      state.commits.set(row.head,row);
+      state.remote = row.head;
+      if (state.lose) {
+        state.lose = false;
+        progress.reopen();
+        throw Error("Lost acknowledgement");
+      }
+      return result;
+    },
     policy:{ eligible:()=>f.status.eligible,access:(_,id)=>state.denied===id ? null :
-      state.changed===id ? { ...access,policy:{} } : state.access },
+      state.changed===id ? { ...access,policy:{} } :
+      state.progress===id ? { ...access,progress:true } : state.access },
     pack:async (_,id,signal,transfer)=>{
       if (transfer) await state.wait?.();
       const pack = f.serverPack(id);
       return state.blocked===id ? { ...pack,authorize:()=>false } : pack;
     },
   });
-  return { ...f,state,roots,accounts,service,collection };
+  return { ...f,state,roots,accounts,service,collection,progress };
 }
 
 function client({ accounts,service }) {
@@ -113,6 +132,36 @@ test("signed scope binds ranked versions, each approval and withdrawal belongs t
   assert.deepEqual(after.grant.items.map(item=>item.grant.plan.id),[b.id]);
   assert.deepEqual(after.grant.selections,{ complete:null,popular:null,recommended:[b.id] });
   assert.ok(await crypto.subtle.verify("Ed25519",keyPin,new Uint8Array(after.proof),encode(JSON.stringify(after.grant))));
+});
+
+test("checkpoint grants require the signed installation, account and current policy",async t=>{
+  const f = await setup(t,undefined,true);
+  const { query,authenticate } = client(f);
+  const cookie = await authenticate();
+  f.state.progress = f.record.id;
+  const { grant } = await (await query("catalog",{},cookie)).json();
+  const [a,b] = grant.items.map(row=>row.grant);
+  assert.equal(a.progress,true);
+  assert.equal(b.progress,undefined);
+  const payload = JSON.stringify({ state:"private snapshot" });
+  const edit = grant=>({ installation:grant.plan.id,session:grant.session,approval:grant.approval,
+    payload,job:crypto.randomUUID(),base:null });
+  const first = edit(a);
+  assert.equal((await query("progress",edit(b),cookie)).status,403);
+  assert.equal((await query("progress",{ ...first,installation:b.plan.id },cookie)).status,410);
+  assert.equal((await query("progress",{ ...first,payload:'{"state":"x","log":"run"}' },cookie)).status,400);
+  assert.equal((await query("progress",first,await authenticate())).status,401);
+  assert.equal(f.state.commits.size,0);
+  f.state.lose = true;
+  assert.equal((await query("progress",first,cookie)).status,503);
+  const ack = await query("progress",first,cookie);
+  assert.deepEqual(await ack.json(),{ head:f.state.remote });
+  assert.equal(f.state.commits.size,1);
+  assert.deepEqual(f.progress.sql.exec("SELECT payload FROM offline_progress").toArray(),[{ payload }]);
+  assert.equal((await query("progress",edit(a),cookie)).status,409);
+  f.state.progress = null;
+  assert.equal((await query("progress",first,cookie)).status,410);
+  assert.equal(f.state.commits.size,1);
 });
 
 test("signed session required for plans and every pack, including after an async account change",async t=>{
@@ -207,12 +256,14 @@ test("signed session required for plans and every pack, including after an async
   assert.equal((await query("pack",{ ...pack,approval:next.approval },cookie)).status,401);
 });
 
-for (const withdrawal of ["catalog","takedown","member"]) test("signed-in Store survives shutdown until withdrawal by "+withdrawal,
+for (const withdrawal of ["catalog","takedown","member","progress"]) test("signed-in Store survives shutdown until withdrawal by "+withdrawal,
   { skip:!process.env.CHROME_BIN || !process.env.ID_OWNED_PLAYER,timeout:120000 },async t=>{
     const { wasm } = await owned();
     const grouped = withdrawal==="member";
     const f = await setup(t,wasm.bytes,grouped);
     const { host,record,db,accounts,service,roots } = f;
+    const progress = withdrawal==="progress";
+    if (progress) f.state.progress = record.id;
     const advertise = version=>db.transactionSync(()=>host.catalog.write({ id:owner },{ op:"publish",
       listing:{ namespace:owner,name:"test",version,title:"Checklist",description:"Private installation",
         shards:1,kind:"app",category:"tool",platforms:["Web"],tags:[] },
@@ -364,7 +415,7 @@ for (const withdrawal of ["catalog","takedown","member"]) test("signed-in Store 
     context = null;
     await stop();
 
-    const cold = await launch();
+    let cold = await launch();
     assert.ok((await cold.goto(home)).fromServiceWorker());
     await tap(cold,"Unlock offline apps");
     await tap(cold,"Checklist · 1 · Last used");
@@ -372,9 +423,55 @@ for (const withdrawal of ["catalog","takedown","member"]) test("signed-in Store 
     await cold.getByText(/Offline play.*last-known permission/).waitFor();
     await tap(cold,"Start app");
     await cold.getByText("Ready",{ exact:true }).waitFor();
+    if (progress) await context.setOffline(true);
     await cold.getByLabel("App command").fill("add a Milk");
     await tap(cold,"Send command");
     await cold.getByLabel("App view").filter({ hasText:"Milk" }).waitFor();
+    if (progress) {
+      await cold.getByText(/Private updates are waiting/).waitFor();
+      assert.equal(f.state.attempts.length,0);
+      await context.close();
+      cold = await launch();
+      await context.setOffline(true);
+      assert.ok((await cold.goto(home)).fromServiceWorker());
+      await tap(cold,"Unlock offline apps");
+      await tap(cold,"Checklist · 1 · Last used");
+      await tap(cold,"Open offline");
+      await tap(cold,"Start app");
+      await cold.getByLabel("App view").filter({ hasText:"Milk" }).waitFor();
+      await cold.getByText(/Private updates are waiting/).waitFor();
+      f.state.lose = true;
+      await start(port);
+      const ack = cold.waitForResponse(r=>r.url()===origin+"/private-install/" && r.status()===200 &&
+        r.request().postDataJSON()?.op==="progress");
+      await context.setOffline(false);
+      await ack;
+      assert.equal(f.state.commits.size,1);
+      assert.equal(f.state.attempts.length,2);
+      const [one,two] = f.state.attempts;
+      assert.deepEqual(one,two);
+      assert.equal(one.installation,record.id);
+      assert.deepEqual(Object.keys(JSON.parse(one.payload)),["state"]);
+      assert.match(one.payload,/Milk/);
+      f.progress.sql.exec("UPDATE offline_progress SET head=? WHERE owner=?",hash("another device"),one.owner);
+      await cold.getByLabel("App command").fill("add b Bread");
+      await tap(cold,"Send command");
+      await cold.getByText(/Your progress needs review/).waitFor();
+      assert.match(await cold.getByLabel("App view").innerText(),/Bread/);
+      assert.equal(f.state.commits.size,1);
+      await cold.evaluate(owner=>{
+        localStorage.setItem("id-save-paused/v1/"+owner,"yes");
+        dispatchEvent(new Event("id-backup-preference"));
+      },one.owner);
+      await cold.getByText(/Private sync is paused/).waitFor();
+      const count = f.state.attempts.length;
+      await cold.getByLabel("App command").fill("add c Tea");
+      await tap(cold,"Send command");
+      await cold.getByLabel("App view").filter({ hasText:"Tea" }).waitFor();
+      assert.equal(f.state.attempts.length,count);
+      await context.setOffline(true);
+      await stop();
+    }
     const previous = await cold.getByLabel("App view").elementHandle();
     await context.setOffline(true);
     if (withdrawal==="catalog") f.hide();
