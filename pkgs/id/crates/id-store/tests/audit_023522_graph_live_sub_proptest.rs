@@ -2,7 +2,7 @@
 //! Property-based tests for `id_store::graph_live_sub` (`GraphLiveSubBridge`,
 //! `decode_row_triple`, `BridgeError`, and policy/pattern isolation).
 
-use id_core::graph::live_sub::{EndReason, HostConfig, Row, SubEvent, VisKey};
+use id_core::graph::live_sub::{EndReason, HostConfig, Row, SubEvent};
 use id_core::graph::query::{DisclosureProfile, GraphReadPolicy};
 use id_core::signed_envelope::LogicalGraphId;
 use id_store::graph_index::{AssertionKey, GraphIndex, IndexedTriple, Pattern};
@@ -45,6 +45,7 @@ proptest! {
         let row = Row {
             key: encoded.clone(),
             value: encoded,
+            support: Vec::new(),
         };
         let (g, s, p, o) = decode_row_triple(&row).unwrap();
         prop_assert_eq!(g, graph);
@@ -62,8 +63,8 @@ proptest! {
         prop_assume!(graph_a != graph_b);
         let dir = TempDir::new().unwrap();
         let index = GraphIndex::open(&dir.path().join("idx.redb")).unwrap();
-        let mut bridge = GraphLiveSubBridge::new(HostConfig::default());
-        let vis_key = VisKey::new(vis_bytes);
+        let mut bridge = GraphLiveSubBridge::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+        let vis_key = vis_bytes;
 
         let deny_disclose = StaticPolicy {
             readable: false,
@@ -101,7 +102,7 @@ proptest! {
             .unwrap_err();
         prop_assert!(matches!(mismatch, BridgeError::VisKeyPatternMismatch));
 
-        bridge.end(sub_id, EndReason::ClientClosed).unwrap();
+        bridge.end(sub_id, EndReason::Cancelled).unwrap();
         prop_assert!(bridge.release(sub_id));
     }
 
@@ -117,8 +118,8 @@ proptest! {
         prop_assume!(graph != other_graph);
         let dir = TempDir::new().unwrap();
         let index = GraphIndex::open(&dir.path().join("idx.redb")).unwrap();
-        let mut bridge = GraphLiveSubBridge::new(HostConfig::default());
-        let vis_key = VisKey::new(vis_bytes);
+        let mut bridge = GraphLiveSubBridge::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+        let vis_key = vis_bytes;
 
         let allow = StaticPolicy {
             readable: true,

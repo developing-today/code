@@ -198,7 +198,7 @@ proptest! {
             }
             cursor = page.next;
         }
-        prop_assert_eq!(paged_tt, full_tt.rows);
+        prop_assert_eq!(&paged_tt, &full_tt.rows);
         for row in &paged_tt {
             prop_assert!(row.created_or_seq >= 50 && row.created_or_seq < 450);
         }

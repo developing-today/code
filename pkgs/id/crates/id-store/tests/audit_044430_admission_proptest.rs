@@ -41,7 +41,7 @@ proptest! {
                 return Err(TestCaseError::fail("valid HookId rejected"));
             };
             prop_assert_eq!(op_id.as_str(), raw.as_str());
-            prop_assert_eq!(op_id.to_string(), raw);
+            prop_assert_eq!(op_id.to_string(), raw.clone());
             prop_assert_eq!(hook_id.as_str(), raw.as_str());
             prop_assert_eq!(hook_id.to_string(), raw);
         } else {

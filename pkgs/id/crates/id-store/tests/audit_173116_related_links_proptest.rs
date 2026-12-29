@@ -53,7 +53,7 @@ proptest! {
     ) {
         let pr = PathRef::new(&path_str).unwrap();
         prop_assert_eq!(pr.as_str(), path_str.as_str());
-        prop_assert_eq!(pr.to_string(), path_str);
+        prop_assert_eq!(pr.to_string(), path_str.clone());
         prop_assert!(pr.same_target(&pr, PathComparison::Exact));
         prop_assert!(pr.same_target(&pr, PathComparison::Nfc));
 
@@ -96,7 +96,7 @@ proptest! {
 
         prop_assert_eq!(&c_fwd, &c_rev);
         prop_assert_eq!(&c_fwd, &c_dup);
-        prop_assert_eq!(canonical_links(&c_fwd).unwrap(), c_fwd);
+        prop_assert_eq!(canonical_links(&c_fwd).unwrap(), c_fwd.clone());
 
         let mut view: BTreeMap<String, Value> = BTreeMap::new();
         set_view_links(&mut view, &links).unwrap();

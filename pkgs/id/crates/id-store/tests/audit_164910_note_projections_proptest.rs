@@ -125,7 +125,7 @@ proptest! {
         let tree = make_tree(&spec);
         let full = outline_entries(&tree);
         let empty_collapsed = BTreeSet::new();
-        prop_assert_eq!(folded_entries(&tree, &empty_collapsed), full);
+        prop_assert_eq!(&folded_entries(&tree, &empty_collapsed), &full);
 
         let mut collapsed = BTreeSet::new();
         for (idx, entry) in full.iter().enumerate() {

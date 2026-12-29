@@ -16,7 +16,7 @@ use redb::Database;
 use tempfile::tempdir;
 
 use id_core::login_binding::{
-    AuthAccount, AuthenticatedAccount, BindingStatement, ChallengePurpose, ChallengeResponse,
+    AuthAccount, AuthenticatedAccount, BindingStatement, ChallengePurpose,
     CustodyProfile, SignedBinding,
 };
 use id_store::login_authorizer::{
@@ -38,7 +38,7 @@ fn make_statement(account: &AuthAccount, key: &SigningKey, generation: u64) -> B
 
 fn purpose_strategy() -> impl Strategy<Value = ChallengePurpose> {
     prop_oneof![
-        Just(ChallengePurpose::SignIn),
+        Just(ChallengePurpose::LoginAcceptance),
         Just(ChallengePurpose::PasswordReplacement),
     ]
 }
@@ -126,7 +126,7 @@ proptest! {
             auth.dispatch(
                 LoginRequest::IssueChallenge {
                     account: account.clone(),
-                    purpose,
+                    purpose: purpose.clone(),
                 },
                 now,
             )
@@ -176,7 +176,7 @@ proptest! {
             .dispatch(
                 LoginRequest::IssueChallenge {
                     account: account.clone(),
-                    purpose,
+                    purpose: purpose.clone(),
                 },
                 now,
             )
@@ -185,7 +185,7 @@ proptest! {
             prop_assert!(false, "expected LoginResponse::Challenge");
             return Ok(());
         };
-        let response = ChallengeResponse::sign(&challenge, &key_a);
+        let response = challenge.sign(&key_a).unwrap();
         let verify_time = now.saturating_add(verify_offset);
         let verified = auth
             .dispatch(
@@ -207,7 +207,7 @@ proptest! {
             .dispatch(
                 LoginRequest::IssueChallenge {
                     account: account.clone(),
-                    purpose,
+                    purpose: purpose.clone(),
                 },
                 now,
             )
@@ -216,13 +216,13 @@ proptest! {
             prop_assert!(false, "expected Challenge");
             return Ok(());
         };
-        let bad_resp = ChallengeResponse::sign(&ch_wrong, &key_b);
+        let bad_resp = ch_wrong.sign(&key_b).unwrap();
         prop_assert!(
             auth.dispatch(LoginRequest::VerifyChallenge { response: bad_resp }, now)
                 .is_err()
         , "expected the asserted condition to hold");
         // Even with the right key afterwards, the consumed challenge cannot be reused.
-        let late_good = ChallengeResponse::sign(&ch_wrong, &key_a);
+        let late_good = ch_wrong.sign(&key_a).unwrap();
         prop_assert!(
             auth.dispatch(LoginRequest::VerifyChallenge { response: late_good }, now)
                 .is_err()
@@ -242,7 +242,7 @@ proptest! {
             prop_assert!(false, "expected Challenge");
             return Ok(());
         };
-        let exp_resp = ChallengeResponse::sign(&ch_exp, &key_a);
+        let exp_resp = ch_exp.sign(&key_a).unwrap();
         prop_assert!(
             auth.dispatch(
                 LoginRequest::VerifyChallenge { response: exp_resp },

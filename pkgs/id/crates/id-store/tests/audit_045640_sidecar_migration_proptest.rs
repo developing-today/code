@@ -240,7 +240,7 @@ proptest! {
             } => {
                 prop_assert_eq!(source_digest, src2.source_digest());
                 prop_assert_eq!(head.generation, 1);
-                prop_assert_eq!(snapshot.body.parent, Some(head0.snapshot_id));
+                prop_assert_eq!(snapshot.body.parent_snapshot_id, Some(head0.snapshot_id));
                 snapshot.verify(&ProfileDispatch::default()).unwrap();
             }
             MigrationOutcome::AlreadyMigrated { .. } => {

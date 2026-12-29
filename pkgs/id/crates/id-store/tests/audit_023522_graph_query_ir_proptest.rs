@@ -85,7 +85,7 @@ proptest! {
             disclosure: DisclosureProfile::DiscloseUnauthorized,
         };
         let err = query.scan(&index, &disclose, None, limit).unwrap_err();
-        prop_assert_eq!(err, QueryError::UnauthorizedGraph);
+        prop_assert_eq!(&err, &QueryError::UnauthorizedGraph);
         prop_assert_eq!(err.class(), "unauthorized_graph");
 
         let low_disclosure = StaticPolicy {
@@ -118,7 +118,7 @@ proptest! {
         });
 
         let err = query.scan(&index, &policy, Some(&garbage), 16).unwrap_err();
-        prop_assert_eq!(err, QueryError::CursorMismatch);
+        prop_assert_eq!(&err, &QueryError::CursorMismatch);
         prop_assert_eq!(err.class(), "cursor_mismatch");
     }
 }

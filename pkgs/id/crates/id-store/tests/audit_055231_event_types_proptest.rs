@@ -15,7 +15,7 @@ use id_core::rejection::Reason;
 use id_store::event_types::{
     Block, BlockKind, Chain, Ingest, Refusal, StoreError, be_u64, hash_of, seq_num,
 };
-use p2panda_core::Hash;
+use p2panda_core::{Hash, SeqNum};
 use proptest::prelude::*;
 
 fn valid_block_kinds() -> Vec<BlockKind> {
@@ -38,13 +38,13 @@ fn arb_reason() -> impl Strategy<Value = String> {
 proptest! {
     #[test]
     fn chain_encode_decode_round_trips_and_rejects_bad_length_or_flag(
-        next_seq in any::<u64>(),
+        next_seq in any::<u32>(),
         head_hash in arb_hash(),
         frozen in any::<bool>(),
         bad_flag in 2_u8..=u8::MAX,
     ) {
         let chain = Chain {
-            next_seq,
+            next_seq: SeqNum::from(next_seq),
             head: if next_seq == 0 { None } else { Some(head_hash) },
             frozen,
         };
@@ -104,7 +104,10 @@ proptest! {
         bad_bytes in prop::collection::vec(any::<u8>(), 0..48),
     ) {
         prop_assert_eq!(be_u64(&n.to_be_bytes()).unwrap(), n);
-        prop_assert_eq!(seq_num(n).unwrap(), n);
+        prop_assert_eq!(seq_num(u64::from(n as u32)).unwrap(), SeqNum::from(n as u32));
+        if n > u64::from(u32::MAX) {
+            prop_assert!(matches!(seq_num(n), Err(StoreError::Corrupt(_))));
+        }
         prop_assert_eq!(hash_of(&raw_hash).unwrap(), Hash::from_bytes(raw_hash));
 
         if bad_bytes.len() != 8 {
@@ -119,9 +122,10 @@ proptest! {
     fn refusal_and_ingest_reason_classification_matches_contract(
         id in arb_hash(),
         author in any::<[u8; 32]>(),
-        seq in any::<u64>(),
+        seq in 0u64..=10_000,
         msg in arb_reason(),
     ) {
+        let seq = seq_num(seq).expect("valid seq");
         prop_assert_eq!(Refusal::Malformed(msg.clone()).reason(), None);
         prop_assert_eq!(Refusal::Frozen.reason(), Some(Reason::Frozen));
         prop_assert_eq!(Refusal::WaitingFull.reason(), Some(Reason::Waiting));

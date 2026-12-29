@@ -50,7 +50,7 @@ proptest! {
         for t in &parsed {
             prop_assert!(t.subject.starts_with(app.prefix()));
             prop_assert_eq!(t.predicate.as_str(), "title");
-            prop_assert_eq!(t.object_json, val.to_string());
+            prop_assert_eq!(t.object_json.clone(), val.to_string());
         }
     }
 

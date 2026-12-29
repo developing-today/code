@@ -35,8 +35,8 @@ fn state_strategy() -> impl Strategy<Value = LocationState> {
 fn access_strategy() -> impl Strategy<Value = AccessClass> {
     prop_oneof![
         Just(AccessClass::Public),
-        Just(AccessClass::Private),
-        Just(AccessClass::Restricted),
+        Just(AccessClass::Scope),
+        Just(AccessClass::StoredUnverified),
     ]
 }
 
@@ -275,7 +275,7 @@ proptest! {
             "c2",
             "loc-2",
             obs,
-            AccessClass::Private,
+            AccessClass::Scope,
             LocationState::Fresh,
             agen,
         );

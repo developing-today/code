@@ -200,7 +200,7 @@ proptest! {
             event: ThreadEvent::Proposal(proposal),
         }];
 
-        let open_proj = project_threads(&events, &[], &OpenAuthority);
+        let open_proj = project_threads(events.clone(), Vec::new(), &OpenAuthority);
         let stale_text = render_projection(&open_proj, &|_| Some(vec![other_head]));
         let fresh_text = render_projection(&open_proj, &|_| Some(vec![base]));
         let unknown_text = render_projection(&open_proj, &|_| None);
@@ -211,8 +211,8 @@ proptest! {
         prop_assert!(!stale_text.contains("refused events:"));
 
         let accepted_proj = project_threads(
-            &events,
-            &[AcceptingEdit {
+            events,
+            vec![AcceptingEdit {
                 id: edit_id,
                 object: obj,
                 author,

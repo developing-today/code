@@ -138,13 +138,12 @@ proptest! {
             prop_assert_eq!(
                 rel,
                 Released::StillReferenced {
-                    key,
                     remaining: remaining as u64,
                 }
             );
         }
         let final_rel = index.release(&scope, &content, &secrets).unwrap();
-        prop_assert_eq!(final_rel, Released::Unreferenced(key));
+        prop_assert_eq!(final_rel, Released::LastReference { key });
         prop_assert!(index.is_empty());
         prop_assert_eq!(
             index.release(&scope, &content, &secrets).unwrap_err(),

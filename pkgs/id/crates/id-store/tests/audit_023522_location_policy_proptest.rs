@@ -3,7 +3,7 @@
 //! `AuthorizedLocations`, `AckResult`, and `ExternalAck`).
 
 use id_core::id_shape::{ContentId, HashProfile};
-use id_core::location_ref::{LocatorKind, TypedLocator};
+use id_core::location_ref::TypedLocator;
 use id_store::location_index::{LocationIndex, LocationIndexError, MAX_LABEL_BYTES};
 use id_store::location_policy::{AckResult, ExternalAck, ScopeAuthorization};
 use proptest::prelude::*;
@@ -58,7 +58,7 @@ proptest! {
     ) {
         let index = LocationIndex::new(ns.clone(), tenant.clone()).unwrap();
         let cid = ContentId::new(HashProfile::RawBlake3_256, digest);
-        let locator = TypedLocator::new(LocatorKind::LocalPath, format!("/tmp/{loc_suffix}"))
+        let locator = TypedLocator::parse_tagged(&format!("laptop/local/tmp/{loc_suffix}"))
             .unwrap();
 
         let scoped = ScopeAuthorization::for_scope(ns, tenant).unwrap();

@@ -117,11 +117,11 @@ proptest! {
         let env = bid.to_envelope_id();
         prop_assert_eq!(BlobObjectId::from_envelope_id(env), Ok(bid));
 
-        // Non-RawBlake3_256 profile fails closed.
-        let wrong_env = EnvelopeId::from_content_id(ContentId::new(HashProfile::RawSha256, bytes));
+        // Non-RawBlake3_256 profile (AtlasChunkSha256Utf8) fails closed.
+        let wrong_env = EnvelopeId::from_content_id(ContentId::new(HashProfile::AtlasChunkSha256Utf8, bytes));
         prop_assert_eq!(
             BlobObjectId::from_envelope_id(wrong_env),
-            Err(BlobGcBarrierError::UnsupportedHashProfile(HashProfile::RawSha256))
+            Err(BlobGcBarrierError::UnsupportedHashProfile(HashProfile::AtlasChunkSha256Utf8))
         );
     }
 
