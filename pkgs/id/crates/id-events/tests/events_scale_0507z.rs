@@ -16,6 +16,13 @@ impl WorldAccess for StaticAccess {
     fn is_current_member(&self, world: &str, peer: &EndpointId) -> bool {
         world == self.world && self.members.contains(peer)
     }
+
+    // Runtime adjudication (lane C r2): the trait gained
+    // worlds_referencing on main; this fixture's world references no
+    // blobs, and the pull-policy scenarios below do not exercise it.
+    fn worlds_referencing(&self, _hash: &iroh_blobs::hash::Hash) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 fn peer_from_byte(seed: u8) -> Result<EndpointId, Box<dyn std::error::Error>> {

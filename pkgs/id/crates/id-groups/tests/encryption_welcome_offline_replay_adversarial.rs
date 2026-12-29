@@ -150,7 +150,12 @@ fn duplicate_chunk_replay_and_post_completion_replay_fail_closed() {
     for chunk in &chunks[1..] {
         out = reassembly.push(chunk).unwrap();
     }
-    assert_eq!(out, Some(env1));
+    // Runtime adjudication (lane C r2): Envelope no longer implements
+    // PartialEq on current main; equality is checked on the canonical
+    // CBOR encoding, which is the wire identity the split/reassembly
+    // round-trip must preserve.
+    let out = out.expect("reassembly completes on the final chunk");
+    assert_eq!(encode_cbor(&out).unwrap(), encode_cbor(&env1).unwrap());
 
     // Replaying the final chunk after completion must fail closed.
     let total = u32::try_from(chunks.len()).unwrap();

@@ -51,12 +51,26 @@ fn explain_matches_resolved_digest_and_classifies_all_provenance_layers() {
     }
 
     // Fixed gates are always reported as SOURCE_FIXED.
+    // Runtime adjudication (lane C r2): on current main, explain also
+    // reports the compiled-in control link (links.control.enabled) as
+    // SOURCE_FIXED, so the fixed set is the five gates plus that entry.
     let fixed_entries = exp.entries_by_source(SOURCE_FIXED);
-    assert_eq!(fixed_entries.len(), FIXED_GATE_IDS.len());
-    for entry in fixed_entries {
+    assert_eq!(fixed_entries.len(), FIXED_GATE_IDS.len() + 1);
+    for entry in &fixed_entries {
         assert!(entry.is_fixed());
         assert_eq!(entry.value, "true");
     }
+    for gate in FIXED_GATE_IDS {
+        let path = format!("gates.{}", gate.replace('-', "_"));
+        assert!(
+            fixed_entries.iter().any(|e| e.path == path),
+            "fixed gate {path} must be reported"
+        );
+    }
+    assert!(
+        fixed_entries.iter().any(|e| e.path == "links.control.enabled"),
+        "the compiled-in control link must be reported fixed"
+    );
 
     // Document-set behavior field is attributed to SOURCE_DOCUMENT.
     let tier = exp.entry("behavior.tier");
