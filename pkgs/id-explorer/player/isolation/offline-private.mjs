@@ -15,6 +15,7 @@ import { createOfflineLibrary } from "./offline-library.mjs";
 const encode = value=>new TextEncoder().encode(JSON.stringify(value));
 const hash = value=>digest(encode(value));
 const verifyKey = bytes=>crypto.subtle.importKey("raw",new Uint8Array(bytes),"Ed25519",false,["verify"]);
+class CachePolicyConflict extends Error {}
 const requireAccess = ok=>{ if (!ok) throw Error("Offline permission unavailable"); };
 
 async function post(device,body,signal) {
@@ -145,6 +146,8 @@ async function runtime({ signal:parent,decodeBrotli,createWorker,roots },reader)
     let live,stored;
     if (reader) {
       const response = await post(device,{ op:"catalog" },signal);
+      if (response.status===409 && response.headers.get("x-id-offline-conflict")==="cache-policy")
+        throw new CachePolicyConflict("Offline cache policies conflict");
       if (response.status===410) await devicePermit(device,null,{ owner:reader });
       requireAccess(response.ok);
       live = await response.json();
@@ -254,9 +257,18 @@ export async function mountPrivateOffline(options) {
       notice.replaceChildren(link);
       library.signal.addEventListener("abort",()=>notice.replaceChildren(),{ once:true });
     }
-  } catch {
+  } catch (error) {
     controller.abort();
-    const notice = document.querySelector("[data-offline-status]");
-    if (notice) notice.textContent = "Offline setup unavailable. Check this account or reconnect.";
+    const conflict = error instanceof CachePolicyConflict;
+    let notice = document.querySelector("[data-offline-status]");
+    if (conflict && !notice) {
+      notice = document.createElement("aside");
+      notice.setAttribute("data-offline-status","");
+      notice.setAttribute("role","status");
+      document.body.prepend(notice);
+    }
+    if (notice) notice.textContent = conflict ?
+      "Offline setup paused. Apps in this catalog have conflicting cache policies. Ask the host to separate the affected apps into different catalogs, then reload." :
+      "Offline setup unavailable. Check this account or reconnect.";
   }
 }

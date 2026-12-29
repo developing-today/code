@@ -84,6 +84,13 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
     }
   }
 
+  async function confirmCatalog(rows,stillCurrent,reply) {
+    for (const row of rows) if (!await row.confirm()) return refuse(410);
+    if (!await stillCurrent()) return refuse(401);
+    if (!rows.every(row=>row.current())) return refuse(410);
+    return reply();
+  }
+
   async function catalogResponse(rows,stillCurrent) {
     const items = rows.map(({ grant,title })=>({ grant,title }));
     let result;
@@ -91,8 +98,12 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
       const { owner,session,policy } = items[0].grant;
       // One encrypted inventory has one policy. Never inherit a more
       // permissive member's settings, or silently shorten a ranked set.
-      if (!items.every(({ grant })=>grant.owner===owner && grant.session===session &&
-          hash(grant.policy)===hash(policy))) return refuse(503);
+      if (!items.every(({ grant })=>grant.owner===owner && grant.session===session)) return refuse(503);
+      if (!items.every(({ grant })=>hash(grant.policy)===hash(policy))) {
+        // Even the conflict signal is private. Disclose no member details.
+        return confirmCatalog(rows,stillCurrent,()=>new Response(null,
+          { status:409,headers:{ ...headers,"x-id-offline-conflict":"cache-policy" } }));
+      }
       const available = new Set(items.map(({ grant })=>grant.plan.id));
       const selections = Object.fromEntries(Object.entries(sets).map(([kind,ids])=>
         [kind,ids.every(id=>available.has(id)) ? ids : null]));
@@ -102,10 +113,8 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
     const proof = await crypto.subtle.sign("Ed25519",signingKey,encode(result.grant));
     const payload = encode({ ...result,proof:[...new Uint8Array(proof)] });
     if (payload.length>2<<20) return refuse(503);
-    for (const row of rows) if (!await row.confirm()) return refuse(410);
-    if (!await stillCurrent()) return refuse(401);
-    if (!rows.every(row=>row.current())) return refuse(410);
-    return new Response(payload,{ headers:{ ...headers,"content-type":"application/json" } });
+    return confirmCatalog(rows,stillCurrent,()=>new Response(payload,
+      { headers:{ ...headers,"content-type":"application/json" } }));
   }
 
   return async request=>{
