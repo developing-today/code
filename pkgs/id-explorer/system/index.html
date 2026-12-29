@@ -359,6 +359,19 @@
           ></pre>
         </div>
 
+        <section
+          id="ram-watch-hud"
+          class="watch-hud-bar"
+          aria-label="Live RAM-Watch HUD"
+          hidden
+        >
+          <div class="watch-hud-header">
+            <strong id="watch-hud-title">Live RAM Watch</strong>
+            <span id="watch-hud-badge" class="cart-badge">No watch descriptor</span>
+          </div>
+          <dl id="watch-hud-metrics" class="watch-hud-metrics"></dl>
+        </section>
+
         <div
           class="control-bar"
           role="toolbar"
@@ -375,6 +388,37 @@
             Debugger
           </button>
         </div>
+
+        <section
+          id="replay-panel"
+          class="replay-bar"
+          aria-label="Replay recording and snapshot scrubber"
+        >
+          <div class="replay-bar-top">
+            <span id="replay-status" class="replay-status">REC · 0 frames · 0 checkpoints</span>
+            <div class="replay-actions">
+              <button type="button" id="btn-export-replay">Export Replay JSON</button>
+              <button type="button" id="btn-submit-replay">Save &amp; Verify Replay</button>
+            </div>
+          </div>
+          <div class="replay-scrubber-row">
+            <label for="replay-scrubber">Timeline</label>
+            <input
+              id="replay-scrubber"
+              type="range"
+              min="0"
+              max="0"
+              value="0"
+              aria-label="Scrub recorded replay frame"
+            />
+            <span id="replay-frame-label" class="replay-frame-label">Frame 0 / 0</span>
+          </div>
+          <div
+            id="replay-checkpoints"
+            class="replay-checkpoints"
+            aria-label="Periodic snapshot checkpoints"
+          ></div>
+        </section>
 
         <form
           id="text-input-form"
@@ -421,7 +465,7 @@
             <input
               id="cartridge-search"
               type="search"
-              placeholder="Search built-in &amp; published cartridges…"
+              placeholder="Search built-in, vendored &amp; published cartridges…"
               autocomplete="off"
             />
             <span id="cartridge-count" class="cartridge-count"></span>
@@ -432,6 +476,75 @@
 
       <aside class="inspector-column">
         <div id="debugger-mount" class="panel-card"></div>
+        <details id="leaderboard-panel" class="panel-card leaderboard-drawer">
+          <summary class="dbg-summary">
+            <span>Leaderboard</span>
+            <span id="leaderboard-tier-badge" class="cart-badge">Verified</span>
+          </summary>
+          <div class="leaderboard-controls">
+            <label for="leaderboard-board-select" class="sr-only">Select leaderboard</label>
+            <select id="leaderboard-board-select" aria-label="Select leaderboard"></select>
+            <label class="notice-pref-row">
+              <input id="leaderboard-show-self-reported" type="checkbox" />
+              <span>Show unverified / self-reported</span>
+            </label>
+            <button type="button" id="btn-refresh-leaderboard">Refresh</button>
+          </div>
+          <div id="leaderboard-mount" class="leaderboard-mount"></div>
+        </details>
+        <details id="personal-best-panel" class="panel-card pb-drawer">
+          <summary class="dbg-summary">
+            <span>Local Personal Bests (Unverified)</span>
+            <span id="pb-count-badge" class="cart-badge">0 PBs</span>
+          </summary>
+          <form id="pb-form" class="pb-form" aria-label="Log local personal best">
+            <div class="pb-form-row">
+              <label for="pb-board-id" class="sr-only">Board</label>
+              <select id="pb-board-id" aria-label="Personal best board">
+                <option value="main">Main Score</option>
+                <option value="speedrun">Speedrun / Time</option>
+                <option value="level:1">Level 1</option>
+                <option value="match:kda">Match / KDA</option>
+              </select>
+              <label for="pb-metric" class="sr-only">Metric</label>
+              <select id="pb-metric" aria-label="Personal best metric">
+                <option value="points">Points (DESC)</option>
+                <option value="timeMs">Time ms (ASC)</option>
+                <option value="level">Level (DESC)</option>
+                <option value="kda">KDA (DESC)</option>
+              </select>
+            </div>
+            <div class="pb-form-row">
+              <input
+                id="pb-value"
+                type="number"
+                step="any"
+                placeholder="Score / Time (ms) / Level"
+                aria-label="Personal best value"
+                required
+              />
+              <input
+                id="pb-level"
+                type="text"
+                placeholder="Level (optional)"
+                aria-label="Level identifier"
+              />
+            </div>
+            <div class="pb-combat-row">
+              <input id="pb-wins" type="number" min="0" step="1" placeholder="W" aria-label="Wins" />
+              <input id="pb-losses" type="number" min="0" step="1" placeholder="L" aria-label="Losses" />
+              <input id="pb-kills" type="number" min="0" step="1" placeholder="K" aria-label="Kills" />
+              <input id="pb-deaths" type="number" min="0" step="1" placeholder="D" aria-label="Deaths" />
+              <input id="pb-assists" type="number" min="0" step="1" placeholder="A" aria-label="Assists" />
+            </div>
+            <div class="pb-form-actions">
+              <button type="submit" id="btn-save-pb">Save Local PB</button>
+              <button type="button" id="btn-submit-self-reported">Submit Unverified to Board</button>
+            </div>
+          </form>
+          <p id="pb-status" class="dbg-muted" role="status"></p>
+          <ul id="pb-list" class="pb-list"></ul>
+        </details>
         <div id="diagnostics-mount" class="panel-card"></div>
         <div class="panel-card">
           <label class="notice-pref-row">

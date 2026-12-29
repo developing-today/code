@@ -79,7 +79,7 @@ From `id-cli`, in one block: `aliases`, `app_manifest`, `chat_presence`, `cli`, 
 
 From `id-web`: the whole crate as `id::web`, under the `web` feature only.
 
-ARCHITECTURE.md lists the root's `id-core` re-exports as 12 modules and concludes that modules not re-exported by `id` are internal to the workspace. The code disagrees: the facade also re-exports `id-core`'s `admission_gate`, `migration_control`, `petname`, `world_presentation`, and `qr`, and 94 sub-crate modules across nine sub-crates in `src/lib.rs` (plus `id-groups` via `src/groups/mod.rs`) (disagreement LIB-6). The re-export list in `src/lib.rs` is the public/internal line.
+An earlier documentation disagreement (LIB-6) is resolved: `ARCHITECTURE.md` once listed the root's `id-core` re-exports as 12 modules and concluded that modules not re-exported by `id` were internal to the workspace, whereas the facade also re-exports `id-core`'s `admission_gate`, `migration_control`, `petname`, `world_presentation`, and feature-gated `qr`, and 94 sub-crate modules across nine sub-crates in `src/lib.rs` (plus `id-groups` via `src/groups/mod.rs`). `ARCHITECTURE.md` now lists those modules and points to `src/lib.rs` as the authoritative public/internal line.
 
 ## Item-level re-exports
 
@@ -116,7 +116,7 @@ An earlier documentation disagreement (LIB-15) is resolved: the `dht` feature co
 
 ## Dependents
 
-Four production consumers depend on the facade from outside the split family: `id-native-shell`, `id-hw-shell`, `id-tui-shell` and `id-firmware`, each with `default-features = false, features = ["world"]` (see [Guest apps and shells as consumers](guests-and-shells.md)). Inside the workspace, `id-store` dev-depends on the facade: its `store_traits` tests run against the real `EventStore`, and a comment at `crates/id-store/Cargo.toml` in the `[dev-dependencies]` section states that production code in `id-store` never names the facade. Direct-crate-path use inside the facade's own `src/` runs the other way: mentions of `id_<crate>::` count `id-core` 99, `id-currency-registry` 63, `id-store` 32, `id-worlds` 28, `id-events` 20, `id-cli` 16, `id-sync` 15, `id-directory` 11, `id-groups` 8, `id-caps` 7, and `id-grants` 2.
+Four production consumers depend on the facade from outside the split family: `id-native-shell`, `id-hw-shell`, `id-tui-shell` and `id-firmware`, each with `default-features = false, features = ["world"]` (see [Guest apps and shells as consumers](guests-and-shells.md)). Inside the workspace, `id-store` dev-depends on the facade: its `store_traits` tests run against the real `EventStore`, and a comment at `crates/id-store/Cargo.toml` in the `[dev-dependencies]` section states that production code in `id-store` never names the facade. Direct-crate-path use inside the facade's own `src/` runs the other way: mentions of `id_<crate>::` count `id-core` 114, `id-currency-registry` 63, `id-store` 40, `id-worlds` 28, `id-events` 20, `id-cli` 19, `id-sync` 15, `id-directory` 11, `id-groups` 9, `id-caps` 7, and `id-grants` 2.
 
 ## Embedding examples from real call sites
 
@@ -144,4 +144,4 @@ let sandbox = crate::sandbox::Sandbox::compile(
 )?;
 ```
 
-The integration test `pkgs/id/tests/first_app_poc.rs:33-45` composes three crates through facade paths in one import block — `id::{chain::{sign, ChainExt, Event}, documents::{DocumentRef, DOCUMENT_KIND}, event_store::{EventStore, Ingest}, idset::…, tag_claims::{TagOp, SET_KIND}, waiting::…}` — and builds the counted did-it view from `id-events` and `id-store` parts with no new protocol code. In total, `use id::` occurs 2472 times under `pkgs/id/tests/`, which is the strongest evidence that the re-export list above is the real public API.
+The integration test `pkgs/id/tests/first_app_poc.rs:33-45` composes three crates through facade paths in one import block — `id::{chain::{sign, ChainExt, Event}, documents::{DocumentRef, DOCUMENT_KIND}, event_store::{EventStore, Ingest}, idset::…, tag_claims::{TagOp, SET_KIND}, waiting::…}` — and builds the counted did-it view from `id-events` and `id-store` parts with no new protocol code. In total, `use id::` occurs 2477 times under `pkgs/id/tests/`, which is the strongest evidence that the re-export list above is the real public API.

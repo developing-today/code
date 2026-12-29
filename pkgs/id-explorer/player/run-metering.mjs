@@ -5,7 +5,7 @@ const workerCounters = ["moduleBytes", "inputBytes", "outputBytes", "memoryBytes
   "bandwidthBytes", "effects", "fuel", "pulls", "retries", "verifiedChunks", "dataBytes", "metadataBytes"];
 const transferCounters = ["requests", "transferredBytes", "dependencyReads", "dependencyBytes",
   "bootPackReads", "bootPackBytes", "syncs", "syncBytes", "cacheHits", "cacheBytes"];
-const durations = ["fetch", "verification", "init"];
+const durations = ["fetch", "verification", "init", "boot", "packVerification"];
 const workerTimings = ["verificationMs", "instantiateMs", "initMs", "firstViewMs", "actionsMs"];
 const demoPasses = ["run", "reload", "replay"];
 // The collector and the private dashboard share this closed vocabulary.
@@ -54,6 +54,11 @@ function startupMetrics(startup) {
       (firstInteractive === undefined || end <= firstInteractive));
     metrics[key + "Ms"] = end - begin;
   }
+  if (startup.boot !== undefined) {
+    requireValid(startup.boot.begin === start);
+    for (const part of [startup.fetch, startup.packVerification])
+      if (part !== undefined) requireValid(part.end <= startup.boot.end);
+  }
   return metrics;
 }
 
@@ -94,7 +99,7 @@ function summarize(receipts) {
   const complete = receipts.filter(row => !row.partial);
   const metrics = {}, totals = {};
   for (const key of ["elapsedMs", ...workerCounters, ...transferCounters,
-    ...workerTimings, "fetchMs", "firstInteractiveMs"]) {
+    ...workerTimings, "fetchMs", "firstInteractiveMs", "bootMs", "packVerificationMs"]) {
     const rows = workerCounters.includes(key) ? complete : receipts;
     const values = rows.map(row => row[key]).filter(value => value !== undefined);
     metrics[key] = distribution(values);
@@ -180,7 +185,7 @@ export function runReport({ receipts, frames, ...window }) {
 
 export function runScope({ appId, buildSha256, variantHash, cache, source }) {
   requireValid(tag(appId) && hash(buildSha256) && hash(variantHash) && tag(source) &&
-    ["cold", "warm", "unknown"].includes(cache));
+    ["cold", "warm", "partial", "unknown"].includes(cache));
   return Object.freeze({ appId, buildSha256, variantHash, cache, source });
 }
 
@@ -244,4 +249,48 @@ export function createRunMeter(input,
     return runReport(read(windowMs));
   }
   return Object.freeze({ observe, frame, read, report });
+}
+
+// Shared by warm listing interactions and signed release demonstrations.
+// Never bridge a hidden interval or flush a pending batch after withdrawal.
+export function trackVisibleFrames({ document: doc, signal, current, observe, publish, done }) {
+  const screen = doc.defaultView, queue = [];
+  let previous, scheduled, stopped = false;
+  function publishBatch() {
+    if (!queue.length || !current()) return;
+    const batch = queue.splice(0);
+    try { Promise.resolve(publish(batch)).catch(() => {}); }
+    catch { /* A collector failure cannot interrupt the interaction. */ }
+  }
+  function reset() { previous = undefined; }
+  function cancel() {
+    if (stopped) return;
+    stopped = true;
+    signal.removeEventListener("abort", cancel);
+    doc.removeEventListener("visibilitychange", reset);
+    screen.cancelAnimationFrame(scheduled);
+    done();
+  }
+  function tick(at) {
+    if (stopped || !current()) return cancel();
+    if (doc.visibilityState !== "visible") reset();
+    else {
+      const interval = at - previous;
+      previous = at;
+      if (interval > 0 && observe(interval) && publish) {
+        queue.push(interval);
+        if (queue.length === 256) publishBatch();
+      }
+    }
+    if (!stopped) scheduled = screen.requestAnimationFrame(tick);
+  }
+  if (signal.aborted) return;
+  scheduled = screen.requestAnimationFrame(tick);
+  doc.addEventListener("visibilitychange", reset);
+  signal.addEventListener("abort", cancel, { once: true });
+  return () => {
+    if (stopped) return;
+    cancel();
+    publishBatch();
+  };
 }

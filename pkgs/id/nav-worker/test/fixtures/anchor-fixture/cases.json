@@ -119,9 +119,7 @@
       {
         "wire": {
           "direction": "in",
-          "edge_kinds": [
-            "anchored-to"
-          ],
+          "edge_kinds": ["anchored-to"],
           "op": "neighbors",
           "target": "object"
         }

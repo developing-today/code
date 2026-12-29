@@ -67,10 +67,9 @@ export function notFoundResponse(path: string, provenance?: Provenance): Respons
 
 /** The top-level error boundary's response for a handler throw:
  *  JSON 500 for /api routes, a styled 500 page for page routes. */
-export function errorBoundaryResponse(path: string, err: unknown, provenance?: Provenance): Response {
+export function errorBoundaryResponse(path: string, _err: unknown, provenance?: Provenance): Response {
   if (isApiPath(path)) {
-    const message = err instanceof Error ? err.message : String(err);
-    return new Response(JSON.stringify({ error: `internal error: ${message}` }, null, 2), {
+    return new Response(JSON.stringify({ error: "internal server error" }, null, 2), {
       status: 500,
       headers: { "content-type": "application/json; charset=utf-8" },
     });

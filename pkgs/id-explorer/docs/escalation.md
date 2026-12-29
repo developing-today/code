@@ -29,10 +29,12 @@ a classifier each request has its own decision. A policy can also return
 The host's pause operation suspends the guest and returns a resume
 function. The web adapter belongs in the trusted top-level document above
 an isolated frame. The host owns the 60-second timeout, the admission
-and session abort signals and the choice controls. Call `close` when a
-run ends. A standing grant requires an explicit choice. Every accepted
-decision goes to private storage as a signed graph record including a
-commitment to the admission and no free text from the app. Return its
+and session abort signals and the choice controls. The whole dialog closes
+at the earliest of the host timeout, admission expiry or any visible
+request's expiry. Late replies cannot grant access or record a permanent
+refusal. Call `close` when a run ends. A standing grant requires an explicit
+choice. The host stores each accepted decision privately as a signed graph
+record with a commitment to the admission and no app text. Return its
 descriptor ID from `retain` only after durable storage. Treat the returned
 grant as evidence for host-side enforcement. A guest echoing its contents
 has no authority.
@@ -72,8 +74,15 @@ host can display a request. Neither the guest nor a catalog entry can
 select the renderer.
 
 For the web use `{ kind: "web", surface }`. On an explicitly provisioned
-private Android host use `{ kind: "android", surface, attach }`. Register
-the listener before initiating native admission. The harness calls
+private Android host use `{ kind: "android", surface, admissionPort }`.
+The host provides a dedicated private channel and binds the native end
+through [PlayerActivity](../../id/android/launchpad/permission-admission.md).
+The control port sends one ticket and cancellation only. Any message
+from the native end retires the reader. It cannot approve a request.
+
+If the host already has an authenticated ticket transport it may supply
+`attach` instead of `admissionPort`. Register the listener before
+initiating native admission. The harness calls
 `attach(ticket, signal)` on the first eligible ask with the exact
 `app`, `publisher`, `buildSha256`, packaged `slug` and fresh 64-hex
 `nonce`. Hand these values to the trusted admission owner through the
@@ -106,6 +115,14 @@ declarations. Each requested currency operation names its exact key.
 The native sheet resolves the app, world, path, approval rule, expiry
 and original ceilings from that declaration. App explanations stay in
 the labelled quote. A balance read never offers charge controls.
+
+The private port accepts one reply for the current sheet ID. Each approval
+must include the selected action, positive whole use count and absolute
+expiry returned by the native sheet. A single use must have a count of
+one. Standing consent requires the host to have enabled that choice.
+A denial or permanent denial contains only its action. An incomplete or
+invalid choice records a normal denial for that row. Other rows retain
+their individual decisions. A missing row invalidates the entire reply.
 
 For charges, the user can lower the per-charge and cumulative limits in
 minor units. The dialog and harness both validate the canonical decimal
@@ -220,8 +237,8 @@ On Fleet with Gradle, JDK 17, Android SDK 35 and Node 24, run
 `bash test/android/reader-wire.sh` in `pkgs/id-explorer`. This runs
 the Launchpad debug unit tests before using the compiled
 Android admission and sheet classes and the JSON library from Gradle.
-The private test reader hands off its ticket, guest bytes and permission
-message. The Java fixture selects a one-use limit. The reader verifies
+The test hands the private reader’s control packet, independently
+admitted identity, guest bytes and permission message to Java. The Java fixture selects a one-use limit. The reader verifies
 the signed grant and the resulting balance for limits on either side
 of the purchase amount. This checks the protocol. WebView dispatch
 and a physical touch still require a device check.

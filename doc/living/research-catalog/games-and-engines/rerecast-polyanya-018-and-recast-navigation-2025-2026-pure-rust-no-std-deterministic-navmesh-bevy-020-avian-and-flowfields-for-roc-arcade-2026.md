@@ -21,7 +21,9 @@ For the **ROC Arcade Program (`#28437`)**, `rerecast` (`libm` deterministic, `no
 ## Architecture & Pipeline Separation
 
 ### 1. Rerecast (`rerecast` + `bevy_rerecast` + `avian_rerecast`)
+
 Rerecast faithfully ports Recast's voxelization-to-polygon pipeline into safe/idiomatic Rust ([lib.rs/crates/bevy_rerecast](https://lib.rs/crates/bevy_rerecast)):
+
 - **Voxelization & Partitioning**: Converts input triangle meshes (`Mesh3dBackendPlugin` or `AvianBackendPlugin` static rigid-body colliders) into heightfields, filters walkable spans, and partitions regions via **Watershed**, **Monotone**, or **Layer** algorithms.
 - **Dual Output Meshes**: Generates both a simplified **Polygon Mesh** (fast convex polygon graph for pathfinding) and an optional **Detail Mesh** (triangle mesh preserving vertical height fidelity on slopes and stairs).
 - **Tiled & Partial Regeneration**: Supports tiled navmeshes and on-demand full or partial regeneration (`NavmeshGenerator::regenerate` emitting `NavmeshReady` triggers).
@@ -29,9 +31,11 @@ Rerecast faithfully ports Recast's voxelization-to-polygon pipeline into safe/id
 - **Determinism & `no_std`**: Both `rerecast` and `bevy_rerecast_core` support `no_std` and cross-platform determinism via the `libm` feature (critical for deterministic lockstep/rollback replays and Wasm/native parity).
 
 ### 2. Polyanya (`polyanya 0.18.0`) vs. Detour Funnel
+
 Traditional Recast/Detour runs A* over polygon centroids followed by string-pulling (Simple Stupid Funnel Algorithm), which can produce suboptimal detours around large polygons. **Polyanya** searches directly over visible intervals on polygon edges to find **provably optimal any-angle paths** without post-pass funnel artifacts, and supports multi-layer 3D overlap (bridges, elevators, one-way drop-offs, toggleable doors via conditional layers).
 
 ### 3. Flowfield Tiles (`bevy_flowfield_tiles_plugin`)
+
 For arcade swarm/RTS/tower-defense genres (hundreds to thousands of enemies converging on a player or base), per-agent navmesh A* scales poorly. Sector/portal flowfields ([lib.rs/crates/bevy_flowfield_tiles_plugin](https://lib.rs/crates/bevy_flowfield_tiles_plugin)) amortize pathing into a shared 2D/3D vector field over `world_unit_size * 10` sectors, trading per-agent goal flexibility for $O(1)$ per-agent steering lookups.
 
 ---
@@ -40,29 +44,30 @@ For arcade swarm/RTS/tower-defense genres (hundreds to thousands of enemies conv
 
 Verified directly from [janhohenheim/rerecast/releases](https://github.com/janhohenheim/rerecast/releases) and [lib.rs/crates/polyanya](https://lib.rs/crates/polyanya):
 
-| Project / Release | Date | Key Milestones & Fixes |
-| :--- | :--- | :--- |
-| `rerecast` `v0.1.0`–`v0.3.0` | Aug–Oct 2025 | Initial MVP (`0.1.0`), compound collider fixes & simplified backend API (`0.2.0`, Bevy `0.16`), Bevy `0.17` & Avian bump (`0.3.0`). |
-| `oxidized_navigation` | Nov 14, 2025 | Officially deprecated in favor of `rerecast` for higher Recast fidelity and newer Bevy support. |
-| `rerecast` `v0.4.0` | Jan 28, 2026 | Bevy `0.18` support, `avian3d` `f32` precision fix, contour `len` vs. `capacity` bugfix (`#42`). |
-| `rerecast` `v0.5.0` | Aug 5, 2026 | Bevy `0.19` and Avian `0.6` support. |
-| `polyanya` `0.18.0` | Oct 27, 2026 | Latest 2026 release (40 releases total, MIT/Apache-2.0); multi-layer 3D navmeshes, conditional/one-way layers, Wasm Bevy demos. |
+| Project / Release            | Date                | Key Milestones & Fixes                                                                                                                                                                                                                                |
+| :--------------------------- | :------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rerecast` `v0.1.0`–`v0.3.0` | Aug–Oct 2025        | Initial MVP (`0.1.0`), compound collider fixes & simplified backend API (`0.2.0`, Bevy `0.16`), Bevy `0.17` & Avian bump (`0.3.0`).                                                                                                                   |
+| `oxidized_navigation`        | Nov 14, 2025        | Officially deprecated in favor of `rerecast` for higher Recast fidelity and newer Bevy support.                                                                                                                                                       |
+| `rerecast` `v0.4.0`          | Jan 28, 2026        | Bevy `0.18` support, `avian3d` `f32` precision fix, contour `len` vs. `capacity` bugfix (`#42`).                                                                                                                                                      |
+| `rerecast` `v0.5.0`          | Aug 5, 2026         | Bevy `0.19` and Avian `0.6` support.                                                                                                                                                                                                                  |
+| `polyanya` `0.18.0`          | Oct 27, 2026        | Latest 2026 release (40 releases total, MIT/Apache-2.0); multi-layer 3D navmeshes, conditional/one-way layers, Wasm Bevy demos.                                                                                                                       |
 | `rerecast` `v0.6.0`–`v0.6.1` | Oct 26–Nov 12, 2026 | Bevy `0.20` (`0.6.0`), Rust `1.100` clippy fix (`#73`), contour hole bridging + jitter `usize` overflow fix (`#72`), skip unmerged holes instead of aborting (`#74`), tiled navmesh triangulation fix (`#62`), missing region truncation fix (`#75`). |
 
 ---
 
 ## Comparison: Rerecast + Polyanya vs. C++ Recast/Detour vs. Flowfield Tiles
 
-| Dimension | Rerecast `0.6.1` + Polyanya `0.18.0` | Upstream C++ Recast & Detour (`1.6.0+`) | Flowfield Tiles (`bevy_flowfield_tiles_plugin`) |
-| :--- | :--- | :--- | :--- |
-| Language & ABI | Pure Rust (`no_std` core, MIT/Apache-2.0) | C++ (zlib); requires FFI/C-ABI wrapper for Rust/Roc | Pure Rust (Bevy plugin) |
-| Cross-platform determinism | **Yes** (`libm` feature) | Compiler/platform FP variance across MSVC/GCC/Clang | Grid-deterministic (watch float tie-breaks) |
-| Path optimality | Optimal any-angle (Polyanya) | Suboptimal polygon A* + funnel smoothing (Detour) | Grid-aligned vector field (ideal for crowds) |
-| Dynamic crowds / avoidance | Pair with `landmass` or local steering | Built-in `DetourCrowd` (RVO/velocity obstacles) | Native shared-goal crowd flow |
-| Wasm & Android packaging | Zero C++ toolchain; single `cargo` build | Requires Emscripten/Android NDK C++ build & 16 KB ELF care | Zero C++ toolchain |
-| Best ROC Arcade genres | 3D/2.5D action, stealth, dungeon, isometric | Legacy C++/Godot/Unreal engines | Horde shooters, tower defense, RTS swarms |
+| Dimension                  | Rerecast `0.6.1` + Polyanya `0.18.0`        | Upstream C++ Recast & Detour (`1.6.0+`)                    | Flowfield Tiles (`bevy_flowfield_tiles_plugin`) |
+| :------------------------- | :------------------------------------------ | :--------------------------------------------------------- | :---------------------------------------------- |
+| Language & ABI             | Pure Rust (`no_std` core, MIT/Apache-2.0)   | C++ (zlib); requires FFI/C-ABI wrapper for Rust/Roc        | Pure Rust (Bevy plugin)                         |
+| Cross-platform determinism | **Yes** (`libm` feature)                    | Compiler/platform FP variance across MSVC/GCC/Clang        | Grid-deterministic (watch float tie-breaks)     |
+| Path optimality            | Optimal any-angle (Polyanya)                | Suboptimal polygon A* + funnel smoothing (Detour)          | Grid-aligned vector field (ideal for crowds)    |
+| Dynamic crowds / avoidance | Pair with `landmass` or local steering      | Built-in `DetourCrowd` (RVO/velocity obstacles)            | Native shared-goal crowd flow                   |
+| Wasm & Android packaging   | Zero C++ toolchain; single `cargo` build    | Requires Emscripten/Android NDK C++ build & 16 KB ELF care | Zero C++ toolchain                              |
+| Best ROC Arcade genres     | 3D/2.5D action, stealth, dungeon, isometric | Legacy C++/Godot/Unreal engines                            | Horde shooters, tower defense, RTS swarms       |
 
 Distinction between verified facts and open gaps:
+
 - **Verified facts**: `rerecast` `v0.6.1` Bevy `0.20` compatibility, `no_std` + `libm` determinism, `avian_rerecast` backend, `v0.6.1` hole-bridging/tiling bugfixes, `oxidized_navigation` deprecation, and `polyanya` `0.18.0` multi-layer support.
 - **Verified limitations / open gaps**: `rerecast` currently provides only `avian_rerecast` as a built-in physics backend (Rapier requires a custom backend adapter); `polyanya` documents remaining optimization gaps (collinear optimization, triangle optimization, slim search nodes near vertices, and start/end node lookup cost); neither `rerecast` nor `polyanya` ships a drop-in replacement for `DetourCrowd`'s built-in multi-agent local avoidance without pairing with `landmass` or custom steering.
 

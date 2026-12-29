@@ -127,7 +127,7 @@ pub use login::cmd_login;
 pub use match_audit::cmd_match_audit;
 pub use mcp::{cmd_mcp, cmd_mcp_with};
 pub use moderation::cmd_moderation;
-pub use nav::{NavExtend, cmd_nav, cmd_nav_with};
+pub use nav::{NavExtend, cmd_nav, cmd_nav_export, cmd_nav_with, snapshot_of};
 pub use peers::{PeersOptions, cmd_peers};
 pub use petname::cmd_petname;
 pub use publish::{cmd_publications, cmd_publish, cmd_unpublish};

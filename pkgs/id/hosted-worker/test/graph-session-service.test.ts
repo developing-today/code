@@ -129,10 +129,15 @@ test("proxy-authorization, whitespace tokens, and all-zero secrets fail closed",
   );
   const { service, host, opens, request, token } = await setup();
   try {
+    // Fetch strips leading and trailing HTTP whitespace before the Worker
+    // sees the value. Exercise a tab that survives that normalization.
+    const embedded = request("control", `${token.slice(0, 1)}\t${token.slice(1)}`);
+    assert.equal(request("control", `\t${token}`).headers.get(WORLD_CALLER_CONTEXT_HEADER), token);
+    assert.ok(embedded.headers.get(WORLD_CALLER_CONTEXT_HEADER)?.includes("\t"));
     for (const req of [
       request("data", token, { "proxy-authorization": "Basic eDp5" }),
       request("data", `${token} extra`),
-      request("control", `\t${token}`),
+      embedded,
     ]) {
       assert.equal((await service.fetch(req)).status, 403);
     }

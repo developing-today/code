@@ -185,8 +185,22 @@ public final class OfflineBundleStore1839zTest {
         }
         assertFalse(store.isInstalled("app1"));
 
-        store.installWithDigest("app1", new ByteArrayInputStream(good), goodDigest.toUpperCase(Locale.ROOT));
+        // The remote manifest and install boundary both require canonical lowercase.
+        String upper = goodDigest.toUpperCase(Locale.ROOT);
+        try {
+            store.installWithDigest("app1", new ByteArrayInputStream(good), upper);
+            fail("Expected rejection of a noncanonical digest");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("SHA-256"));
+        }
+        assertFalse(store.isInstalled("app1"));
+        assertFalse(store.readDigests().containsKey("app1"));
+
+        store.installWithDigest("app1", new ByteArrayInputStream(good), goodDigest);
         assertEquals(goodDigest, store.readDigests().get("app1"));
+        try (InputStream opened = store.open("app1")) {
+            assertArrayEquals(good, readAll(opened));
+        }
     }
 
     @Test

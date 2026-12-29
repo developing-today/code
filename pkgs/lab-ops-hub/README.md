@@ -52,7 +52,7 @@ targets in both crawlers. Known residual: validation is on the literal
 host — a public hostname that _resolves_ to a private address (DNS
 rebinding) is not re-checked.
 
-- `GET /version` — unauthenticated deployed commit stamp (`env.VERSION`, `#15793`, polled by `pm-console-edge`)
+- `GET /version` — unauthenticated deployed commit stamp (`env.VERSION`, `#15793`, polled by `pm-console-edge`; returns `405` on non-GET)
 - `GET /api/health` — binding check + row counts (the only public `/api/*` route)
 - `GET /api/budget` — self-counted usage vs included amounts
 - `GET|POST /api/machines` — cluster inventory (GET is KV-cached)
@@ -62,6 +62,7 @@ rebinding) is not re-checked.
 - `GET|POST /api/live` — Durable Object board; WebSocket upgrade for live clients
 - `POST /api/crawl {url}` — container crawl (or `{"via":"worker"}` to force fallback), full text archived to R2
 - `GET /api/crawls`
+- Error & fallback responses (`src/index.ts`): missing notes on `POST /api/notes/:id/summarize` return `404`, unhandled handler errors return `500` (`{ error }`), and unmatched paths fall through to static dashboard assets (`env.ASSETS.fetch(req)`)
 
 ## Testing
 

@@ -578,7 +578,7 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   user-select: none;
   -webkit-user-select: none;
 }
-.puzzle-deck .deck-tools {
+.puzzle-deck :is(.deck-tools, .puzzle-deck-tools) {
   display: grid;
   align-content: center;
   gap: 0.4rem;

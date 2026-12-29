@@ -28,13 +28,7 @@ export const NAV_OPS: readonly WireOp[] = [
   "path",
 ];
 
-const ALLOWED_KEYS: ReadonlySet<string> = new Set([
-  "op",
-  "id",
-  "target",
-  "limit",
-  "max_depth",
-]);
+const ALLOWED_KEYS: ReadonlySet<string> = new Set(["op", "id", "target", "limit", "max_depth"]);
 
 /** Why a payload was refused: a stable machine name, mirroring the
  * adapter's own refusal reasons where they overlap. */
@@ -47,25 +41,14 @@ export type PayloadRefusal =
   | "invalid-limit"
   | "invalid-max-depth";
 
-export type PayloadResult =
-  | { ok: true; request: WireRequest }
-  | { ok: false; refusal: PayloadRefusal };
+export type PayloadResult = { ok: true; request: WireRequest } | { ok: false; refusal: PayloadRefusal };
 
 function boundedId(value: unknown): value is string {
   return typeof value === "string" && value.length >= 1 && value.length <= 1024;
 }
 
-function boundedInt(
-  value: unknown,
-  min: number,
-  max: number,
-): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= min &&
-    value <= max
-  );
+function boundedInt(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
 }
 
 /** Validates one mcpx payload and maps it to a wire request. */
@@ -77,10 +60,7 @@ export function payloadToWireRequest(body: unknown): PayloadResult {
   for (const key of Object.keys(payload)) {
     if (!ALLOWED_KEYS.has(key)) return { ok: false, refusal: "unknown-keys" };
   }
-  if (
-    typeof payload.op !== "string" ||
-    !(NAV_OPS as readonly string[]).includes(payload.op)
-  ) {
+  if (typeof payload.op !== "string" || !(NAV_OPS as readonly string[]).includes(payload.op)) {
     return { ok: false, refusal: "unknown-op" };
   }
   if (!boundedId(payload.id)) return { ok: false, refusal: "missing-id" };

@@ -20,13 +20,13 @@ For **ROC Arcade (`#28437`)**, this 2025–2026 snapshot delivers three high-lev
 
 KallistiOS (KOS) remains the primary open-source operating system and hardware SDK for Sega Dreamcast (Hitachi SH-4 200 MHz CPU, NEC/VideoLogic PowerVR2 CLX2 tile-based deferred renderer, and ARM7DI AICA audio co-processor), with direct architectural overlap with Sega NAOMI arcade hardware.
 
-| Component | Verified Version / Date | Key Changes & Capabilities | Primary Source |
-| :--- | :--- | :--- | :--- |
-| **KallistiOS `2.2.1`** | Sep 23, 2025 | Stable `v2.2.x` release line update on SourceForge / GitHub `v2.2.x` branch | [SourceForge CADCDev Files](https://sourceforge.net/projects/cadcdev/files/kallistios/) |
-| **KallistiOS `2.2.2`** | Apr 18, 2026 | Current `v2.2.x` stable archive (`KallistiOS-2.2.2.tar.gz` / `.zip`, 26.9 MB); recommended clone via `git clone https://github.com/KallistiOS/KallistiOS.git -b v2.2.x` | [SourceForge CADCDev Files](https://sourceforge.net/projects/cadcdev/files/kallistios/), [Dreamcast Wiki Getting Started](https://dreamcast.wiki/Getting_Started_with_Dreamcast_development) |
-| **`kos-chain` (KallistiOS Toolchain Builder)** | Feb 7, 2026 | Renamed to **KallistiOS Toolchain Builder**, relocated to `utils/kos-chain`, and stabilized **GCC `15.2.0`** for `sh-elf` (SH-4) and `arm-eabi` (AICA ARM7) cross-toolchains | [kos-chain CHANGELOG](https://kos-docs.dreamcast.wiki/md_utils_2kos-chain_2doc_2CHANGELOG.html) |
-| **`kos-ports`** | Rolling (2025–2026) | Curated ported C/C++ library tree integrated directly with KOS environment Makefiles | [KallistiOS/kos-ports](https://github.com/KallistiOS/kos-ports) |
-| **DreamShell `4.0.2`** | Jun 6, 2025 | Updated KOS + GCC `15.1` with LTO (~2 KB smaller core binary), SCI-SPI SD card support, and GDI custom LBA/TOC handling | [DC-SWAT DreamShell 4.0.2](http://www.dc-swat.ru/blog/dreamshell/1144.html) |
+| Component                                      | Verified Version / Date | Key Changes & Capabilities                                                                                                                                                   | Primary Source                                                                                                                                                                               |
+| :--------------------------------------------- | :---------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **KallistiOS `2.2.1`**                         | Sep 23, 2025            | Stable `v2.2.x` release line update on SourceForge / GitHub `v2.2.x` branch                                                                                                  | [SourceForge CADCDev Files](https://sourceforge.net/projects/cadcdev/files/kallistios/)                                                                                                      |
+| **KallistiOS `2.2.2`**                         | Apr 18, 2026            | Current `v2.2.x` stable archive (`KallistiOS-2.2.2.tar.gz` / `.zip`, 26.9 MB); recommended clone via `git clone https://github.com/KallistiOS/KallistiOS.git -b v2.2.x`      | [SourceForge CADCDev Files](https://sourceforge.net/projects/cadcdev/files/kallistios/), [Dreamcast Wiki Getting Started](https://dreamcast.wiki/Getting_Started_with_Dreamcast_development) |
+| **`kos-chain` (KallistiOS Toolchain Builder)** | Feb 7, 2026             | Renamed to **KallistiOS Toolchain Builder**, relocated to `utils/kos-chain`, and stabilized **GCC `15.2.0`** for `sh-elf` (SH-4) and `arm-eabi` (AICA ARM7) cross-toolchains | [kos-chain CHANGELOG](https://kos-docs.dreamcast.wiki/md_utils_2kos-chain_2doc_2CHANGELOG.html)                                                                                              |
+| **`kos-ports`**                                | Rolling (2025–2026)     | Curated ported C/C++ library tree integrated directly with KOS environment Makefiles                                                                                         | [KallistiOS/kos-ports](https://github.com/KallistiOS/kos-ports)                                                                                                                              |
+| **DreamShell `4.0.2`**                         | Jun 6, 2025             | Updated KOS + GCC `15.1` with LTO (~2 KB smaller core binary), SCI-SPI SD card support, and GDI custom LBA/TOC handling                                                      | [DC-SWAT DreamShell 4.0.2](http://www.dc-swat.ru/blog/dreamshell/1144.html)                                                                                                                  |
 
 ### Why `kos-chain` Relocation & GCC `15.2.0` Matter
 
@@ -41,12 +41,12 @@ On December 14, 2026, **`SH4DER-PVR`** ([JiltedValkyrie/SH4DER-PVR](https://gith
 
 ### Console-Measured Hardware Budgets (`SH4DER-PVR`, Dec 2026)
 
-| Operation / Path | Measured Performance | Hardware / SDK Context |
-| :--- | :--- | :--- |
-| **Vertex submission (`pvr_dr`, KallistiOS default)** | **228 ns / vertex** | Standard KOS direct-render submission path |
-| **Vertex submission (`_fmovd` senders + loaded matrix)** | **159 ns / vertex** | ~30.3% faster per-vertex submission using SH-4 64-bit `fmov.d` store-queue bursts with preloaded XMTRX |
-| **RAM → VRAM upload (512 KB transfer)** | **498 MB/s** | Forward PVR DMA into PowerVR2 texture/framebuffer memory |
-| **VRAM → RAM download (`sh4der_pvrx_vram_download_*`)** | **37 MB/s** | Background reverse PVR DMA implemented by `SH4DER-PVR` (KallistiOS lacks built-in reverse PVR DMA); SH-4 CPU continues executing concurrently |
+| Operation / Path                                         | Measured Performance | Hardware / SDK Context                                                                                                                        |
+| :------------------------------------------------------- | :------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Vertex submission (`pvr_dr`, KallistiOS default)**     | **228 ns / vertex**  | Standard KOS direct-render submission path                                                                                                    |
+| **Vertex submission (`_fmovd` senders + loaded matrix)** | **159 ns / vertex**  | ~30.3% faster per-vertex submission using SH-4 64-bit `fmov.d` store-queue bursts with preloaded XMTRX                                        |
+| **RAM → VRAM upload (512 KB transfer)**                  | **498 MB/s**         | Forward PVR DMA into PowerVR2 texture/framebuffer memory                                                                                      |
+| **VRAM → RAM download (`sh4der_pvrx_vram_download_*`)**  | **37 MB/s**          | Background reverse PVR DMA implemented by `SH4DER-PVR` (KallistiOS lacks built-in reverse PVR DMA); SH-4 CPU continues executing concurrently |
 
 ### Engineering Takeaways for ROC Arcade
 

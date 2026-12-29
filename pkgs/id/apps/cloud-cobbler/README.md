@@ -27,6 +27,15 @@ Declared in `app.toml` (`id = "cloud-cobbler"`, `name = "Cloud Cobbler"`, `versi
 - **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc:630`)
 - **Build scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh`
 
+Run tests and platform builds from the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/cloud-cobbler/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/cloud-cobbler/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cloud-cobbler/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cloud-cobbler/stdio/build.sh
+```
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds

@@ -84,6 +84,33 @@ try {
   await loadRom(blocked,"F00A1202");
   await blocked.waitForFunction(()=>document.querySelector("#activity").textContent.includes("Previous save needs recovery"));
   assert.equal(await getStored(blocked),incompatible);
+  await blocked.locator("#recovery summary").click();
+  await Promise.all([
+    blocked.waitForURL(url=>/^chip8-recovery-[a-f0-9]{32}$/.test(url.searchParams.get("local") ?? "")),
+    blocked.getByRole("button",{name:"Start separate local session",exact:true}).click(),
+  ]);
+  await blocked.waitForSelector('body[data-state="ready"]');
+  await loadRom(blocked,"F00A1202");
+  await blocked.getByRole("button",{name:"Step",exact:true}).click();
+  await blocked.getByRole("button",{name:"Hex key 5",exact:true}).click();
+  await blocked.waitForFunction(mainKey=>Object.keys(localStorage).some(k=>{
+    if(!k.startsWith(mainKey+"/"))return false;
+    const state=JSON.parse(JSON.parse(localStorage.getItem(k)).state);
+    return state.cart_rom.toUpperCase()==="F00A1202"&&state.cycles===2;
+  }),key);
+  assert.equal(await getStored(blocked),incompatible);
+  await blocked.reload();
+  await blocked.waitForSelector('#activity[data-recovered]',{state:"attached"});
+  assert.equal((await getState(blocked)).cycles,2);
+  assert.equal(await getStored(blocked),incompatible);
+  await blocked.locator("#recovery summary").click();
+  await Promise.all([
+    blocked.waitForURL(url=>!url.searchParams.has("local")),
+    blocked.getByRole("link",{name:"Return to the original session",exact:true}).click(),
+  ]);
+  await blocked.waitForFunction(()=>!document.querySelector("#activity-original").hidden);
+  assert.equal(await getStored(blocked),incompatible);
   await blocked.close();
+  console.log("CHIP8_SEPARATE_SESSION_OK");
   console.log("CHIP8_ACTIVITY_BROWSER_OK");
 }finally{await browser.close();}
