@@ -17,6 +17,23 @@ The result distinguishes the current ownership era from the signing
 era in `bindingEra`. This service confers no permission to run, replace
 or publish the returned object.
 
+## Local takedowns
+
+A catalog with intake enabled checks local decisions on the signed
+namespace, path, binding, and each verified descriptor and byte hash.
+The path may differ from the discovery alias. The resolver checks the
+requested type and evidence before adding marks to `trace.takedowns`.
+The trace contains only the scope, state, rationale class and annotation
+label. A suspension excludes the match before scoring or public activity
+lookup. An annotation leaves it eligible. Global lookup can return another
+eligible candidate. An exact suspended pin remains unresolved.
+
+A new namespace publication checks the signed target ID, path and
+namespace before signing and again at insertion with the new binding ID.
+The release service still verifies the full dependency and byte closure.
+Suspending one binding leaves other bindings, retained history, grants
+and revocations intact. A peer notice alone has no effect.
+
 ## Typed lookup at a chosen home
 
 Configure `trust.federation` as the private `NamespaceFederation` on the

@@ -113,7 +113,10 @@ fn spec_table_screen_codec_v1_patch_roundtrip_and_fail_closed() {
     ));
 
     // Empty / truncated payload rejected as Invalid
-    assert!(matches!(decode_patch(&[]), Err(ScreenCodecError::Invalid(_))));
+    assert!(matches!(
+        decode_patch(&[]),
+        Err(ScreenCodecError::Invalid(_))
+    ));
 }
 
 #[test]

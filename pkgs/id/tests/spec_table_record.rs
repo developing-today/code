@@ -15,7 +15,9 @@ use id_core::graph::record::{
 use id_core::graph::term::{ObjectRef, Term, Triple};
 use id_core::hash_profile::ProfileDispatch;
 use id_core::id_shape::{ContentId, HashProfile};
-use id_core::signed_envelope::{Body, Envelope, EnvelopeId, LogicalGraphId, PayloadId, SUITE_ED25519};
+use id_core::signed_envelope::{
+    Body, Envelope, EnvelopeId, LogicalGraphId, PayloadId, SUITE_ED25519,
+};
 
 fn graph(seed: u8) -> LogicalGraphId {
     LogicalGraphId::new([seed; 32])
@@ -58,7 +60,10 @@ fn record_constants_and_error_class_table() {
         (RecordError::WrongDomain("other".to_owned()), "malformed"),
         (RecordError::GraphMismatch, "malformed"),
         (RecordError::UnsupportedSchema(9), "unsupported"),
-        (RecordError::TooManyTriples(MAX_TRIPLES + 1), "resource_limit"),
+        (
+            RecordError::TooManyTriples(MAX_TRIPLES + 1),
+            "resource_limit",
+        ),
         (RecordError::SelfReference, "self_reference"),
     ];
     for (err, expected) in cases {
@@ -153,7 +158,10 @@ fn record_payload_rejection_table() {
     .unwrap();
     assert!(matches!(
         GraphRecord::from_payload(&missing_triples),
-        Err(RecordError::Field { field: "triples", .. })
+        Err(RecordError::Field {
+            field: "triples",
+            ..
+        })
     ));
 
     let bad_source = encode_canonical(&Value::Map(vec![

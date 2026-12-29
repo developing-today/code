@@ -119,7 +119,8 @@ fn term_rejection_table() {
         Err(TermError::Malformed { .. })
     ));
 
-    let wrong_arity = encode_canonical(&Value::Array(vec![Value::UInt(0), Value::UInt(1)])).unwrap();
+    let wrong_arity =
+        encode_canonical(&Value::Array(vec![Value::UInt(0), Value::UInt(1)])).unwrap();
     assert!(matches!(
         Term::from_bytes(&wrong_arity),
         Err(TermError::Malformed { .. })

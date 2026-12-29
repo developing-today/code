@@ -28,7 +28,7 @@ const app = `
     topics: config.topics, circleFollows: config.circles,
     reportTargets: config.reportTargets,
     sign: event => window.signEvent(event),
-    administration: config.administration, stageMetrics: config.stageMetrics,
+    administration: config.administration, caseDispositions: config.administration, stageMetrics: config.stageMetrics,
     peerNotices: true, deliveryPeers: config.deliveryPeers,
     signPolicy: event => window.signPolicy(event),
     submit: (path, packet) => window.sendForm(path, packet),
@@ -38,28 +38,8 @@ const app = `
       if (op === "contact") window.contactReturned = true;
       return result;
     },
-    open: async (item, signal) => {
-      const selected = await window.openRecord(item);
-      signal.throwIfAborted();
-      if (!config.circles) return;
-      const dialog = document.createElement("dialog");
-      dialog.setAttribute("aria-label", "Selected circle post");
-      const text = document.createElement("p");
-      text.textContent = selected.text;
-      const close = document.createElement("button");
-      close.type = "button";
-      close.textContent = "Close post";
-      close.onclick = () => dialog.close();
-      const remove = () => dialog.remove();
-      signal.addEventListener("abort", remove, { once: true });
-      dialog.onclose = () => {
-        signal.removeEventListener("abort", remove);
-        remove();
-      };
-      dialog.append(text, close);
-      root.append(dialog);
-      dialog.showModal();
-    },
+    open: item => window.openRecord(item),
+    readCircle: route => window.readCircle(route),
   };
   const { pathname, hostname } = location;
   if (pathname === "/account")
@@ -92,7 +72,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     { kind: "thread", subject: proof(20), label: "Thread one" },
     { kind: "chatroom", subject: proof(21), label: "Music room" },
   ];
-  const reviewOps = new Set(["circle-choices", "circle-topics", "reportUser", "reviewUser", "accountReport", "notifications", "pending", "reports", "history", "notices",
+  const reviewOps = new Set(["circle-choices", "circle-topics", "circle-open", "reportUser", "reviewUser", "accountReport", "notifications", "pending", "reports", "history", "notices",
     "deliverPeerNotice", "contact", "moderate", "decide", "review", "reviews", "administration", "logReview", "peerNotices"]);
   const example = "Example Creator", address = "One Example Street";
   const statement = "My original work <img src=x>";
@@ -132,7 +112,8 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
       await beforeRead(op);
       return (kit?.send ?? activity?.send ?? send)(user, op, data);
     });
-    await page.exposeFunction("openRecord", item => activity ? activity.open(item) : opened.push(item));
+    await page.exposeFunction("openRecord", item => opened.push(item));
+    await page.exposeFunction("readCircle", route => activity.readCircle(route));
     const site = "https://" + app + ".test";
     const responses = new Map([
       [site + path, ["text/html", '<!doctype html><html lang="en"><meta charset="utf-8">' +
@@ -1018,7 +999,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await Promise.all([pm.close(), id.close()]);
   });
   await t.test("ID and PM choose Circle follows without any preselected host topics", async t => {
-    const { a, b, send, circle, restart } = await fixture(t, { circles: true });
+    const { a, b, send, circle, restart, client } = await fixture(t, { circles: true });
     await circle(a, { op: "list" });
     const room = await circle(b, { op: "create", name: "Photo walks" });
     await circle(b, { op: "create", name: "Other members only" });
@@ -1027,10 +1008,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     const original = await post("Private original");
     const activity = {
       send, topics: [],
-      async open(item) {
-        const route = await send(a, "circle-open", { owner: a.actor, id: item.id });
-        return { text: (await circle(a, route)).object.text };
-      },
+      readCircle: client(a).readCircle,
     };
     async function chooseThread(page) {
       await button(page, "Circle follows").click();
@@ -1085,7 +1063,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await Promise.all([pm.close(), id.close()]);
   });
   await t.test("real Circle activity crosses ID and PM once and closes on membership withdrawal", async t => {
-    const { a, b, send, circle, restart } = await fixture(t, { circles: true });
+    const { a, b, send, circle, restart, client } = await fixture(t, { circles: true });
     await circle(a, { op: "list" });
     const room = await circle(b, { op: "create", name: "Camera group" });
     await circle(b, { op: "add", circle: room.id, member: a.actor });
@@ -1094,12 +1072,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     const owner = a.actor;
     const activity = {
       send, topics: await send(a, "circle-topics", { owner, circle: room.id, post: initial.id }),
-      async open(item) {
-        const route = await send(a, "circle-open", { owner, id: item.id });
-        if (route.refused) throw Error("No longer a member");
-        const { object } = await circle(a, route);
-        return { text: object.text };
-      },
+      readCircle: client(a).readCircle,
     };
     const id = await surface(a, "id", "/account", true, undefined, activity);
     for (const [i, topic] of activity.topics.entries()) {
@@ -1129,10 +1102,22 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(selected, "Close post").click();
     await selected.waitFor({ state: "detached" });
     await assertFits(id);
-    await circle(b, { op: "remove", circle: room.id, member: owner });
+    // Deliver a previously readable response after the reader lost membership.
+    // Neither the stale response nor the generic opener may display the post.
+    let delayed = false;
+    const before = opened.length;
+    activity.readCircle = async route => {
+      const prior = await client(a).readCircle(route);
+      await circle(b, { op: "remove", circle: room.id, member: owner });
+      delayed = true;
+      return prior;
+    };
     await button(id, "Open activity").tap();
     await status(id, "Could not confirm");
     assert.equal(await id.getByRole("dialog").count(), 0);
+    assert.equal(delayed, true);
+    assert.equal(opened.length, before);
+    assert.equal((await id.locator("main").textContent()).includes(text), false);
     await button(pm, "Refresh").click();
     await ready(pm);
     assert.equal(await pm.getByRole("article").count(), 0);
@@ -1489,6 +1474,37 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     assert.equal(await card(subject, "Account report").count(), 0);
     assert.equal(await button(subject, "Report an account").count(), 0);
     await Promise.all([pm.close(), id.close(), reporter.close(), subject.close()]);
+  });
+  await t.test("PM signs a case disposition and mobile ID sees only the approved log entry", async t => {
+    const kit = await fixture(t);
+    const { a, b, operator, send } = kit;
+    await send(b, "admin:person");
+    await send(a, "file", await submit(a, note(a, "T4")));
+    const report = await send(a, "reportUser", await submit(a, {
+      target: b.actor, reason: "Private statement", evidence: [{ kind: "support", id: proof(5) }],
+    }, { operation: "file-user-report" }));
+    await send(operator, "reviewUser", await submit(operator, {
+      report: report.id, decision: "refer", reason: "For review",
+    }, { operation: "review-user-report" }));
+    const pm = await surface(operator, "pm", "/account", false, undefined, null, kit);
+    await button(card(pm, "Account report"), "Review report").click();
+    await button(pm, "Review access for this case").click();
+    await pm.getByLabel("Profile visibility reason").fill("Internal profile observation");
+    await button(pm, "Sign profile hide").click();
+    await status(pm, "Choose a case rationale");
+    await pm.getByLabel("Case rationale").selectOption("impersonation");
+    await button(pm, "Sign profile hide").click();
+    await status(pm, "Profile hidden.");
+    const id = await surface(operator, "id", "/account", true, undefined, null, kit);
+    await button(card(id, "Content report"), "Review report").tap();
+    await button(id, "Review case log").tap();
+    const log = id.getByRole("region", { name: "Public log preview" });
+    await log.getByText("profile-hide · stands", { exact: true }).waitFor();
+    assert.ok((await log.innerText()).includes("target-user"));
+    for (const hidden of [a.actor, b.actor, report.id, "Private statement", "Internal profile observation"])
+      assert.ok(!(await log.innerText()).includes(hidden));
+    await assertFits(id);
+    await Promise.all([pm.close(), id.close()]);
   });
   await t.test("operators navigate the authorized reports of a private case in mobile ID", async t => {
     const kit = await fixture(t);

@@ -92,10 +92,7 @@ fn validation_boundaries_table() {
     // StrictChain refuses multiple writers; CausalDag accepts them
     let two_ws = WriterSetSpec {
         epoch: 0,
-        writers: BTreeSet::from([
-            w1.verifying_key().to_bytes(),
-            w2.verifying_key().to_bytes(),
-        ]),
+        writers: BTreeSet::from([w1.verifying_key().to_bytes(), w2.verifying_key().to_bytes()]),
     };
     assert!(two_ws.validate(JournalMode::StrictChain).is_err());
     two_ws.validate(JournalMode::CausalDag).unwrap();

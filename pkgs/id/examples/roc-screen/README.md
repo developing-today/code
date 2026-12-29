@@ -2,7 +2,7 @@
 
 A minimal example demonstrating the `id` portable screen presentation protocol (`pf.Screen`) and terminal key parsing (`pf.Key`).
 
-The program maintains a counter that increments for each `+` key parsed by `Key.parse`, renders a bordered `"counter"` box via `Screen.render_json` (20x3 in `view`, reflowing to 30x3 in `layout` when `width >= 30`), publishes `{"count": N}` via `records`, returns `"{}"` for `wants` (declaring no host capabilities under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), and implements a total `utf8-text-v1` `I64` decimal round-trip in `snapshot`/`restore` (falling back to `{ count: 0 }` on parse error).
+The program maintains a counter that increments for each `+` key parsed by `Key.parse`, renders a bordered `"counter"` box via `Screen.render_json` (20x3 in `view`, reflowing width to 30 in `layout` when `width >= 30` while keeping height at 3 rows), publishes `{"count": N}` via `records`, returns `"{}"` for `wants` (declaring no host capabilities and shipping no `app.toml` manifest under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)), and implements a total `utf8-text-v1` `I64` decimal round-trip in `snapshot`/`restore` (falling back to `{ count: 0 }` on parse error).
 
 Adapters (SSH ANSI presenter, browser DOM presenter) render the structured screen contract natively without executing arbitrary markup.
 
@@ -32,3 +32,7 @@ id serve --data-dir ./data --world --world-admin-token "$ADMIN" \
 ```
 
 Join with SSH or web to see the styled box counter, and send `+` to increment.
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

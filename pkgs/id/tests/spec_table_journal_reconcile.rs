@@ -73,24 +73,54 @@ fn spec_table_journal_reconcile_constants_and_domains() {
 
 #[test]
 fn spec_table_journal_reconcile_selector_and_payload_kind_tokens() {
-    assert_eq!(ForkBranchSelector::BranchA.opposite(), ForkBranchSelector::BranchB);
-    assert_eq!(ForkBranchSelector::BranchB.opposite(), ForkBranchSelector::BranchA);
+    assert_eq!(
+        ForkBranchSelector::BranchA.opposite(),
+        ForkBranchSelector::BranchB
+    );
+    assert_eq!(
+        ForkBranchSelector::BranchB.opposite(),
+        ForkBranchSelector::BranchA
+    );
     assert_eq!(ForkBranchSelector::BranchA.as_str(), "branch_a");
     assert_eq!(ForkBranchSelector::BranchB.as_str(), "branch_b");
-    assert_eq!(ForkBranchSelector::parse("branch_a").unwrap(), ForkBranchSelector::BranchA);
-    assert_eq!(ForkBranchSelector::parse("branch_b").unwrap(), ForkBranchSelector::BranchB);
+    assert_eq!(
+        ForkBranchSelector::parse("branch_a").unwrap(),
+        ForkBranchSelector::BranchA
+    );
+    assert_eq!(
+        ForkBranchSelector::parse("branch_b").unwrap(),
+        ForkBranchSelector::BranchB
+    );
 
     let bad_sel = ForkBranchSelector::parse("branch_c").unwrap_err();
-    assert!(matches!(bad_sel, ReconcileError::InvalidField { field: "branch_selector", .. }));
+    assert!(matches!(
+        bad_sel,
+        ReconcileError::InvalidField {
+            field: "branch_selector",
+            ..
+        }
+    ));
     assert_eq!(bad_sel.class(), "malformed");
 
     assert_eq!(PayloadKindTag::InlineCbor.as_str(), "inline_cbor");
     assert_eq!(PayloadKindTag::BlobRef.as_str(), "blob_ref");
-    assert_eq!(PayloadKindTag::parse("inline_cbor").unwrap(), PayloadKindTag::InlineCbor);
-    assert_eq!(PayloadKindTag::parse("blob_ref").unwrap(), PayloadKindTag::BlobRef);
+    assert_eq!(
+        PayloadKindTag::parse("inline_cbor").unwrap(),
+        PayloadKindTag::InlineCbor
+    );
+    assert_eq!(
+        PayloadKindTag::parse("blob_ref").unwrap(),
+        PayloadKindTag::BlobRef
+    );
 
     let bad_kind = PayloadKindTag::parse("raw_bytes").unwrap_err();
-    assert!(matches!(bad_kind, ReconcileError::InvalidField { field: "payload_kind", .. }));
+    assert!(matches!(
+        bad_kind,
+        ReconcileError::InvalidField {
+            field: "payload_kind",
+            ..
+        }
+    ));
     assert_eq!(bad_kind.class(), "malformed");
 }
 
@@ -106,25 +136,53 @@ fn spec_table_journal_reconcile_policy_validation_matrix() {
 
     // quorum_m == 0 rejected
     let zero_q = ForkResolutionPolicy::operator_quorum(0, BTreeSet::from([k1])).unwrap_err();
-    assert!(matches!(zero_q, ReconcileError::InsufficientQuorum { required: 1, verified: 0 }));
+    assert!(matches!(
+        zero_q,
+        ReconcileError::InsufficientQuorum {
+            required: 1,
+            verified: 0
+        }
+    ));
     assert_eq!(zero_q.class(), "insufficient_quorum");
 
     // empty authorized_keys rejected
     let empty_keys = ForkResolutionPolicy::operator_quorum(1, BTreeSet::new()).unwrap_err();
-    assert!(matches!(empty_keys, ReconcileError::InvalidField { field: "policy.authorized_keys", .. }));
+    assert!(matches!(
+        empty_keys,
+        ReconcileError::InvalidField {
+            field: "policy.authorized_keys",
+            ..
+        }
+    ));
 
     // quorum_m > authorized_keys.len() rejected
     let over_q = ForkResolutionPolicy::operator_quorum(3, BTreeSet::from([k1, k2])).unwrap_err();
-    assert!(matches!(over_q, ReconcileError::InsufficientQuorum { required: 3, verified: 2 }));
+    assert!(matches!(
+        over_q,
+        ReconcileError::InsufficientQuorum {
+            required: 3,
+            verified: 2
+        }
+    ));
 
     // > MAX_RESOLUTION_APPROVERS rejected
     let too_many: BTreeSet<[u8; 32]> = (1_u8..=65_u8).map(key_bytes).collect();
     let cap_err = ForkResolutionPolicy::operator_quorum(1, too_many).unwrap_err();
-    assert!(matches!(cap_err, ReconcileError::InvalidField { field: "policy.authorized_keys", .. }));
+    assert!(matches!(
+        cap_err,
+        ReconcileError::InvalidField {
+            field: "policy.authorized_keys",
+            ..
+        }
+    ));
 
     // weak all-zero public key rejected
-    let weak_err = ForkResolutionPolicy::operator_quorum(1, BTreeSet::from([[0u8; 32]])).unwrap_err();
-    assert!(matches!(weak_err, ReconcileError::WeakKey { .. } | ReconcileError::InvalidPublicKey { .. }));
+    let weak_err =
+        ForkResolutionPolicy::operator_quorum(1, BTreeSet::from([[0u8; 32]])).unwrap_err();
+    assert!(matches!(
+        weak_err,
+        ReconcileError::WeakKey { .. } | ReconcileError::InvalidPublicKey { .. }
+    ));
 }
 
 #[test]
@@ -154,18 +212,27 @@ fn spec_table_journal_reconcile_fork_proof_and_scope_digests() {
     // seq == 0 rejected
     let mut seq_zero = valid.clone();
     seq_zero.seq = 0;
-    assert!(matches!(fork_proof_digest(&seq_zero), Err(ReconcileError::InvalidForkProof { .. })));
+    assert!(matches!(
+        fork_proof_digest(&seq_zero),
+        Err(ReconcileError::InvalidForkProof { .. })
+    ));
 
     // self-fork rejected
     let mut self_fork = valid.clone();
     self_fork.entry_b = entry_a;
-    assert!(matches!(fork_proof_digest(&self_fork), Err(ReconcileError::InvalidForkProof { .. })));
+    assert!(matches!(
+        fork_proof_digest(&self_fork),
+        Err(ReconcileError::InvalidForkProof { .. })
+    ));
 
     // reversed order rejected
     let mut reversed = valid.clone();
     reversed.entry_a = entry_b;
     reversed.entry_b = entry_a;
-    assert!(matches!(fork_proof_digest(&reversed), Err(ReconcileError::InvalidForkProof { .. })));
+    assert!(matches!(
+        fork_proof_digest(&reversed),
+        Err(ReconcileError::InvalidForkProof { .. })
+    ));
 
     // Scope digest separation across variants
     let s_world = journal_scope_digest(&JournalScope::WorldRun {
@@ -210,7 +277,10 @@ fn spec_table_journal_reconcile_writer_fence_and_reintegration_plan_cbor() {
     // Zero scope_digest rejected
     let mut zero_scope = fence.clone();
     zero_scope.scope_digest = [0u8; 32];
-    assert!(matches!(zero_scope.validate(), Err(ReconcileError::InvalidWriterFence { .. })));
+    assert!(matches!(
+        zero_scope.validate(),
+        Err(ReconcileError::InvalidWriterFence { .. })
+    ));
 
     // Trailing byte tamper rejected
     let mut tampered = encoded.clone();

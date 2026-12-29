@@ -66,19 +66,31 @@ fn spec_table_login_binding_constants_accounts_and_custody_tokens() {
     let long = "x".repeat(MAX_TEXT_BYTES + 1);
     assert!(matches!(
         AuthAccount::oidc("", "sub"),
-        Err(BindingError::Field { field: "issuer", .. })
+        Err(BindingError::Field {
+            field: "issuer",
+            ..
+        })
     ));
     assert!(matches!(
         AuthAccount::oidc("https://idp", ""),
-        Err(BindingError::Field { field: "subject", .. })
+        Err(BindingError::Field {
+            field: "subject",
+            ..
+        })
     ));
     assert!(matches!(
         AuthAccount::opaque(""),
-        Err(BindingError::Field { field: "account_id", .. })
+        Err(BindingError::Field {
+            field: "account_id",
+            ..
+        })
     ));
     assert!(matches!(
         AuthAccount::opaque(&long),
-        Err(BindingError::Field { field: "account_id", .. })
+        Err(BindingError::Field {
+            field: "account_id",
+            ..
+        })
     ));
 }
 
@@ -106,11 +118,17 @@ fn spec_table_login_binding_registry_enrol_update_and_history_roundtrip() {
     // Mismatched signing key rejected on enrol
     assert!(matches!(
         SignedBinding::enrol(stmt1.clone(), &k2),
-        Err(BindingError::Field { field: "id_public_key", .. })
+        Err(BindingError::Field {
+            field: "id_public_key",
+            ..
+        })
     ));
 
     let signed1 = SignedBinding::enrol(stmt1.clone(), &k1).unwrap();
-    assert_eq!(SignedBinding::from_wire(&signed1.to_wire()).unwrap(), signed1);
+    assert_eq!(
+        SignedBinding::from_wire(&signed1.to_wire()).unwrap(),
+        signed1
+    );
 
     let mut reg = BindingRegistry::new();
 
@@ -123,7 +141,10 @@ fn spec_table_login_binding_registry_enrol_update_and_history_roundtrip() {
     // Valid enrol succeeds and stores binding
     let stored1 = reg.enrol(&session, signed1.clone()).unwrap().clone();
     assert_eq!(reg.bound_key(&acct), Some(k1.verifying_key().to_bytes()));
-    assert_eq!(StoredBinding::from_wire(&stored1.to_wire()).unwrap(), stored1);
+    assert_eq!(
+        StoredBinding::from_wire(&stored1.to_wire()).unwrap(),
+        stored1
+    );
 
     // Duplicate enrol rejected
     assert_eq!(
@@ -188,7 +209,10 @@ fn spec_table_login_binding_registry_enrol_update_and_history_roundtrip() {
     // Persisted history bytes replay to identical state
     let history = reg.history_bytes().unwrap();
     let replayed = BindingRegistry::from_history_bytes(&history, &verifier).unwrap();
-    assert_eq!(replayed.bound_key(&acct), Some(k3.verifying_key().to_bytes()));
+    assert_eq!(
+        replayed.bound_key(&acct),
+        Some(k3.verifying_key().to_bytes())
+    );
     assert_eq!(replayed.binding(&acct).unwrap().statement.generation, 3);
 }
 
@@ -196,11 +220,17 @@ fn spec_table_login_binding_registry_enrol_update_and_history_roundtrip() {
 fn spec_table_login_binding_challenge_issuer_lifecycle_and_wire() {
     assert!(matches!(
         ChallengeIssuer::new("", 60),
-        Err(BindingError::Field { field: "audience", .. })
+        Err(BindingError::Field {
+            field: "audience",
+            ..
+        })
     ));
     assert!(matches!(
         ChallengeIssuer::new("https://auth.example", 0),
-        Err(BindingError::Field { field: "ttl_secs", .. })
+        Err(BindingError::Field {
+            field: "ttl_secs",
+            ..
+        })
     ));
 
     let k1 = signing_key(7);
@@ -218,7 +248,8 @@ fn spec_table_login_binding_challenge_issuer_lifecycle_and_wire() {
         generation: 1,
         prev: None,
     };
-    reg.enrol(&session, SignedBinding::enrol(stmt, &k1).unwrap()).unwrap();
+    reg.enrol(&session, SignedBinding::enrol(stmt, &k1).unwrap())
+        .unwrap();
 
     let mut issuer = ChallengeIssuer::new("https://auth.example", 30).unwrap();
     assert_eq!(issuer.outstanding(), 0);
@@ -234,18 +265,27 @@ fn spec_table_login_binding_challenge_issuer_lifecycle_and_wire() {
         device_key: k_wrong.verifying_key().to_bytes(),
         scope: vec!["world:alpha:read".to_owned()],
     };
-    assert_eq!(ChallengePurpose::from_wire(&purpose.to_wire()).unwrap(), purpose);
+    assert_eq!(
+        ChallengePurpose::from_wire(&purpose.to_wire()).unwrap(),
+        purpose
+    );
 
     let challenge = issuer.issue(&reg, &acct, purpose, 1_000).unwrap();
     assert_eq!(issuer.outstanding(), 1);
-    assert_eq!(Challenge::from_wire(&challenge.to_wire()).unwrap(), challenge);
+    assert_eq!(
+        Challenge::from_wire(&challenge.to_wire()).unwrap(),
+        challenge
+    );
 
     let resp = challenge.sign(&k1).unwrap();
     assert_eq!(ChallengeResponse::from_wire(&resp.to_wire()).unwrap(), resp);
 
     let verified = issuer.verify(&reg, &resp, 1_010).unwrap();
     assert_eq!(verified.signer, k1.verifying_key().to_bytes());
-    assert_eq!(VerifiedChallenge::from_wire(&verified.to_wire()).unwrap(), verified);
+    assert_eq!(
+        VerifiedChallenge::from_wire(&verified.to_wire()).unwrap(),
+        verified
+    );
     assert_eq!(issuer.outstanding(), 0);
 
     // Replay of consumed nonce rejected as UnknownChallenge
@@ -259,7 +299,10 @@ fn spec_table_login_binding_challenge_issuer_lifecycle_and_wire() {
         .issue(&reg, &acct, ChallengePurpose::PasswordReplacement, 1_000)
         .unwrap();
     let resp_exp = ch_exp.sign(&k1).unwrap();
-    assert_eq!(issuer.verify(&reg, &resp_exp, 1_030), Err(BindingError::Expired));
+    assert_eq!(
+        issuer.verify(&reg, &resp_exp, 1_030),
+        Err(BindingError::Expired)
+    );
 
     // Wrong signer rejected as BadSignature and consumes nonce
     let ch_bad = issuer

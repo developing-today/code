@@ -19,10 +19,16 @@ fn key_bounds_entry_size_cap_and_debug_format() -> Result<()> {
     // Empty keys and keys exceeding 4096 bytes are rejected across all entrypoints.
     ensure!(cache.get("").is_err(), "empty key get must fail");
     ensure!(cache.put("", b"x").is_err(), "empty key put must fail");
-    ensure!(cache.remove("", true).is_err(), "empty key remove must fail");
+    ensure!(
+        cache.remove("", true).is_err(),
+        "empty key remove must fail"
+    );
 
     let overlong_key = "k".repeat(4097);
-    ensure!(cache.get(&overlong_key).is_err(), "overlong key get must fail");
+    ensure!(
+        cache.get(&overlong_key).is_err(),
+        "overlong key get must fail"
+    );
     ensure!(
         cache.put(&overlong_key, b"x").is_err(),
         "overlong key put must fail"

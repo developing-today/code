@@ -28,7 +28,10 @@ fn tenant_isolation_blocks_foreign_locators_and_returns_ciphertext_to_cotenants(
     assert_eq!(book.resolve(10, &loc_20), Err(LocatorError::ForeignLocator));
 
     // Owner receives decrypted plaintext; co-tenant receives ciphertext only.
-    assert_eq!(book.fetch(10, 10, &content)?, Fetched::Plaintext(plaintext.to_vec()));
+    assert_eq!(
+        book.fetch(10, 10, &content)?,
+        Fetched::Plaintext(plaintext.to_vec())
+    );
     let cotenant_view = book.fetch(20, 10, &content)?;
     match cotenant_view {
         Fetched::CiphertextOnly(bytes) => {
@@ -41,8 +44,14 @@ fn tenant_isolation_blocks_foreign_locators_and_returns_ciphertext_to_cotenants(
     }
 
     // Unregistered tenants and missing content return typed errors.
-    assert_eq!(book.fetch(99, 10, &content), Err(LocatorError::UnknownTenant(99)));
-    assert_eq!(book.fetch(10, 99, &content), Err(LocatorError::UnknownTenant(99)));
+    assert_eq!(
+        book.fetch(99, 10, &content),
+        Err(LocatorError::UnknownTenant(99))
+    );
+    assert_eq!(
+        book.fetch(10, 99, &content),
+        Err(LocatorError::UnknownTenant(99))
+    );
     assert_eq!(
         book.fetch(10, 10, &[0xff; 32]),
         Err(LocatorError::UnknownContent([0xff; 32]))
@@ -55,7 +64,8 @@ fn tenant_isolation_blocks_foreign_locators_and_returns_ciphertext_to_cotenants(
 }
 
 #[test]
-fn key_rotation_advances_epoch_rekeys_multiblock_payloads_and_invalidates_old_locators() -> Result<()> {
+fn key_rotation_advances_epoch_rekeys_multiblock_payloads_and_invalidates_old_locators()
+-> Result<()> {
     let mut book = LocatorBook::new();
     book.register_tenant(1, BucketKey::from_bytes([0x01; 32]));
     book.register_tenant(2, BucketKey::from_bytes([0x02; 32]));
@@ -77,15 +87,24 @@ fn key_rotation_advances_epoch_rekeys_multiblock_payloads_and_invalidates_old_lo
     assert_eq!(book.key_epoch(2), Some(0));
 
     // Epoch-0 locators are invalidated for tenant 1; tenant 2 is unaffected.
-    assert_eq!(book.resolve(1, &loc_empty_e0), Err(LocatorError::ForeignLocator));
-    assert_eq!(book.resolve(1, &loc_multi_e0), Err(LocatorError::ForeignLocator));
+    assert_eq!(
+        book.resolve(1, &loc_empty_e0),
+        Err(LocatorError::ForeignLocator)
+    );
+    assert_eq!(
+        book.resolve(1, &loc_multi_e0),
+        Err(LocatorError::ForeignLocator)
+    );
     assert_eq!(book.resolve(2, &loc_other_e0)?, cid_multi);
 
     // Canonical content IDs stay unchanged and owner plaintext survives multiple rotations.
     let loc_multi_e1 = book.locator_for(1, &cid_multi)?;
     assert_ne!(loc_multi_e1, loc_multi_e0);
     assert_eq!(book.resolve(1, &loc_multi_e1)?, cid_multi);
-    assert_eq!(book.fetch(1, 1, &cid_empty)?, Fetched::Plaintext(Vec::new()));
+    assert_eq!(
+        book.fetch(1, 1, &cid_empty)?,
+        Fetched::Plaintext(Vec::new())
+    );
     assert_eq!(
         book.fetch(1, 1, &cid_multi)?,
         Fetched::Plaintext(payload_multi.clone())
@@ -93,8 +112,14 @@ fn key_rotation_advances_epoch_rekeys_multiblock_payloads_and_invalidates_old_lo
 
     let e2 = book.rotate_key(1, BucketKey::from_bytes([0xb2; 32]))?;
     assert_eq!(e2, 2);
-    assert_eq!(book.resolve(1, &loc_multi_e1), Err(LocatorError::ForeignLocator));
-    assert_eq!(book.fetch(1, 1, &cid_multi)?, Fetched::Plaintext(payload_multi));
+    assert_eq!(
+        book.resolve(1, &loc_multi_e1),
+        Err(LocatorError::ForeignLocator)
+    );
+    assert_eq!(
+        book.fetch(1, 1, &cid_multi)?,
+        Fetched::Plaintext(payload_multi)
+    );
     assert_eq!(
         book.rotate_key(999, BucketKey::from_bytes([0xff; 32])),
         Err(LocatorError::UnknownTenant(999))

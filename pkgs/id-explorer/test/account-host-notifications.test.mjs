@@ -38,7 +38,13 @@ test("workerd: one account host delivers real posts and rechecks the selected Ci
   assert.equal(card.destination, "activity");
   for (const hidden of [id, saved.id, root.id, b.actor, "Private"]) assert.ok(!JSON.stringify(card).includes(hidden));
   const open = () => call("circle-open", { owner: a.actor, id: card.id });
-  assert.equal((await circle(a, await open())).object.text, reply.text);
+  const route = await open();
+  assert.equal((await circle(a, route)).object.text, reply.text);
+  const { readCircle } = client(a);
+  assert.deepEqual(await readCircle(route), { viewer: a.actor, circle: id, id: saved.id, text: reply.text });
+  await assert.rejects(readCircle({ ...route, op: "remove" }));
+  await assert.rejects(client(b).readCircle(route));
+  await assert.rejects(readCircle(route, AbortSignal.abort()));
   await notices("mark", { id: card.id, read: true });
   await restart();
   assert.deepEqual(await notices("inbox"), [{ ...card, read: true }]);
@@ -49,6 +55,7 @@ test("workerd: one account host delivers real posts and rechecks the selected Ci
   assert.equal((await open()).id, saved.id);
   await circle(b, { op: "remove", circle: id, member: a.actor });
   await assert.rejects(open());
+  await assert.rejects(readCircle(route));
   await assert.rejects(call("circle-topics", selected));
   assert.deepEqual(await notices("inbox"), []);
 });

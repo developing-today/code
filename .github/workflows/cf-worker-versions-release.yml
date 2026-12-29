@@ -19,12 +19,14 @@ name: cf-worker versions release
 # The standard, per run:
 #   1. build in Actions (npm ci / npm install in the Worker's own
 #      directory; the cold-store Worker also runs its bundle build);
-#   2. `wrangler versions upload`, tagged `gha-<commit sha, 12>` with
+#   2. a version upload (`wrangler versions upload`, or
+#      `cf workers versions create` for rows whose table entry sets
+#      driver=cf — #35124), tagged `gha-<commit sha, 12>` with
 #      the full SHA in the version message — the upload serves nothing.
 #      First release of a Worker that does not exist yet is the one
-#      exception (#18233): `versions upload` cannot create a Worker,
+#      exception (#18233): a version upload cannot create a Worker,
 #      so when no deployment exists the step bootstraps with a plain
-#      `wrangler deploy` (creates the Worker, serving at 100%) and the
+#      deploy (creates the Worker, serving at 100%) and the
 #      health gate below applies unchanged;
 #   3. keep the currently-serving version at 100% and stage the
 #      candidate at 0%;
@@ -223,6 +225,10 @@ jobs:
         run: |
           set -euo pipefail
           # dir | bootstrap/rollback health URL | health marker | exact-version URL
+          # driver: which Cloudflare CLI drives this Worker's release
+          # (#35124). Rows flip from wrangler to cf one Worker at a
+          # time; the unflipped path stays fully wired until it flips.
+          driver="wrangler"
           case "$WORKER" in
             github-ci)
               dir="pkgs/github-ci/worker"; build=""
@@ -238,12 +244,12 @@ jobs:
               dir="pkgs/cold-store-reaper/worker"; build="npm test && npm run build"
               health_url="https://cold-store-rehydrator.developing-today.workers.dev/health"
               health_marker='"ok":true'
-              version_url="https://cold-store-rehydrator.developing-today.workers.dev/version" ;;
+              version_url="https://cold-store-rehydrator.developing-today.workers.dev/version"; driver="cf" ;;
             fleet-git-rehost)
               dir="infra/github-backup/rehost/worker"; build="npm test"
               health_url="https://git.security.cab/"
               health_marker="fleet-git-rehost"
-              version_url="https://git.security.cab/version" ;;
+              version_url="https://git.security.cab/version"; driver="cf" ;;
             lab-ops-hub)
               dir="pkgs/lab-ops-hub"; build="npm test"
               health_url="https://lab-ops-hub.developing-today.workers.dev/api/health"
@@ -256,6 +262,7 @@ jobs:
               version_url="https://cf-container-hello.developing-today.workers.dev/version" ;;
             developing-today-backup)
               dir="infra/github-backup/worker"; build="npm test"
+              driver="cf"
               health_url="https://developing-today-backup.developing-today.workers.dev/health"
               health_marker="ok"
               version_url="https://developing-today-backup.developing-today.workers.dev/version" ;;
@@ -290,6 +297,7 @@ jobs:
           {
             echo "dir=$dir"
             echo "build=$build"
+            echo "driver=$driver"
             echo "health_url=$health_url"
             echo "health_marker=$health_marker"
             echo "version_url=$version_url"
@@ -324,6 +332,21 @@ jobs:
             chmod +x "$wrangler_bin"
           fi
           echo "WRANGLER_BIN=$wrangler_bin" >> "$GITHUB_ENV"
+          if [ -x ./node_modules/.bin/cf ]; then
+            cf_bin="$PWD/node_modules/.bin/cf"
+          else
+            # cf-driver rows whose Worker pins no cf of its own use the
+            # estate's pinned cf through this runner wrapper (#35124),
+            # mirroring the wrangler fallback above.
+            cf_bin="$RUNNER_TEMP/cf"
+            cat > "$cf_bin" <<'CF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec npx --yes cf@1.3.0 "$@"
+          CF
+            chmod +x "$cf_bin"
+          fi
+          echo "CF_BIN=$cf_bin" >> "$GITHUB_ENV"
       - name: Install cold-store local-proof tools
         if: steps.secrets.outputs.ready == 'true' && inputs.worker == 'cold-store-rehydrator'
         run: |
@@ -365,22 +388,56 @@ jobs:
           HEALTH_URL: ${{ steps.row.outputs.health_url }}
           HEALTH_MARKER: ${{ steps.row.outputs.health_marker }}
           VERSION_URL: ${{ steps.row.outputs.version_url }}
+          DRIVER: ${{ steps.row.outputs.driver }}
           BACKUP_WORKER_BEARER: ${{ secrets.BACKUP_WORKER_BEARER }}
           BACKUP_WEBHOOK_SECRET: ${{ secrets.BACKUP_WEBHOOK_SECRET }}
         run: |
           set -euo pipefail
-          previous="$("$WRANGLER_BIN" deployments list 2>/dev/null \
-            | grep -oE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' \
-            | head -n 1 || true)"
+          if [ "$DRIVER" = "cf" ]; then
+            # cf has no `deployments status`: the newest deployment in
+            # the list is the active one (same parse as the driver).
+            previous="$("$CF_BIN" workers deployments list --worker "$WORKER" 2>/dev/null \
+              | python3 -c '
+          import json, sys
+          try:
+              payload = json.load(sys.stdin)
+          except ValueError:
+              payload = None
+          rows = []
+          if isinstance(payload, list):
+              rows = payload
+          elif isinstance(payload, dict):
+              result = payload.get("result")
+              if isinstance(result, list):
+                  rows = result
+              elif isinstance(result, dict):
+                  rows = result.get("items") or result.get("deployments") or []
+              if not rows and isinstance(payload.get("deployments"), list):
+                  rows = payload["deployments"]
+          deployments = [d for d in rows if isinstance(d, dict)]
+          deployments.sort(key=lambda d: str(d.get("created_on") or ""))
+          versions = (deployments[-1].get("versions") or []) if deployments else []
+          first = versions[0].get("version_id", "") if versions and isinstance(versions[0], dict) else ""
+          print(first if isinstance(first, str) else "")
+          ' 2>/dev/null || true)"
+          else
+            previous="$("$WRANGLER_BIN" deployments list 2>/dev/null \
+              | grep -oE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' \
+              | head -n 1 || true)"
+          fi
           if [ "$OPERATION" = "deploy" ] && [ "$WORKER" != "pm-dispatch-hosted" ] && [ -n "$previous" ]; then
             release_args=(
               --worker "$WORKER" \
               --commit "$GITHUB_SHA" \
               --health-url "$VERSION_URL" \
-              --wrangler-bin "$WRANGLER_BIN" \
               --curl-bin "$(command -v curl)" \
               --github-output "$GITHUB_OUTPUT"
             )
+            if [ "$DRIVER" = "cf" ]; then
+              release_args+=(--cf-bin "$CF_BIN")
+            else
+              release_args+=(--wrangler-bin "$WRANGLER_BIN")
+            fi
             if [ "$WORKER" = "developing-today-backup" ]; then
               test -n "$BACKUP_WORKER_BEARER"
               test -n "$BACKUP_WEBHOOK_SECRET"
@@ -470,7 +527,13 @@ jobs:
             # previous version to preserve and versions upload cannot create it.
             # Bootstrap directly, then require the exact SHA on /version.
             deploy_log="$RUNNER_TEMP/deploy.log"
-            deploy_args=(deploy --var "VERSION:${GITHUB_SHA}")
+            if [ "$DRIVER" = "cf" ]; then
+              # cf has no --var: the project config stamps VERSION
+              # from GITHUB_SHA (see the driver's --cf-bin contract).
+              deploy_args=(deploy)
+            else
+              deploy_args=(deploy --var "VERSION:${GITHUB_SHA}")
+            fi
             if [ "$WORKER" = "developing-today-backup" ]; then
               test -n "$BACKUP_WORKER_BEARER"
               test -n "$BACKUP_WEBHOOK_SECRET"
@@ -485,10 +548,31 @@ jobs:
               ' "$secret_file"
               deploy_args+=(--secrets-file "$secret_file")
             fi
-            "$WRANGLER_BIN" "${deploy_args[@]}" | tee "$deploy_log"
+            if [ "$DRIVER" = "cf" ]; then
+              # cf prints its deploy report on stderr; merge it into
+              # the log the version-id scrape reads.
+              "$CF_BIN" "${deploy_args[@]}" 2>&1 | tee "$deploy_log"
+            else
+              "$WRANGLER_BIN" "${deploy_args[@]}" | tee "$deploy_log"
+            fi
             version_id="$(grep -oE '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' "$deploy_log" | tail -n 1 || true)"
+            if [ -z "$version_id" ] && [ "$DRIVER" = "cf" ]; then
+              # The version cf just deployed is the worker's newest.
+              version_id="$("$CF_BIN" workers versions get latest --worker "$WORKER" 2>/dev/null \
+                | python3 -c '
+          import json, sys
+          try:
+              payload = json.load(sys.stdin)
+          except ValueError:
+              payload = None
+          version = payload if isinstance(payload, dict) else {}
+          if isinstance(version.get("result"), dict):
+              version = version["result"]
+          print(version.get("id", "") if isinstance(version, dict) else "")
+          ' 2>/dev/null || true)"
+            fi
             if [ -z "$version_id" ]; then
-              echo "wrangler deploy printed no version id" >&2
+              echo "deploy printed no version id" >&2
               exit 1
             fi
             healthy=false
@@ -509,8 +593,13 @@ jobs:
           fi
           # Rollback path: the requested historical version is promoted
           # directly, then the existing public health marker is checked.
-          "$WRANGLER_BIN" versions deploy "${ROLLBACK_VERSION}@100" --yes \
-            --message "GHA rollback $WORKER to $ROLLBACK_VERSION"
+          if [ "$DRIVER" = "cf" ]; then
+            "$CF_BIN" workers deployments create --worker "$WORKER" --strategy percentage \
+              --versions "[{\"version_id\":\"$ROLLBACK_VERSION\",\"percentage\":100}]"
+          else
+            "$WRANGLER_BIN" versions deploy "${ROLLBACK_VERSION}@100" --yes \
+              --message "GHA rollback $WORKER to $ROLLBACK_VERSION"
+          fi
           healthy=false
           for _ in $(seq 1 20); do
             body="$(curl -fsS --max-time 10 "$HEALTH_URL" 2>/dev/null || true)"
@@ -522,8 +611,13 @@ jobs:
           if [ "$healthy" != true ]; then
             echo "${WORKER} did not answer its rollback health gate ($HEALTH_URL) as version $ROLLBACK_VERSION" >&2
             if [ -n "$previous" ] && [ "$previous" != "$ROLLBACK_VERSION" ]; then
-              "$WRANGLER_BIN" versions deploy "${previous}@100" --yes \
-                --message "auto-restore after failed rollback health gate, run $GITHUB_RUN_ID" || true
+              if [ "$DRIVER" = "cf" ]; then
+                "$CF_BIN" workers deployments create --worker "$WORKER" --strategy percentage \
+                  --versions "[{\"version_id\":\"$previous\",\"percentage\":100}]" || true
+              else
+                "$WRANGLER_BIN" versions deploy "${previous}@100" --yes \
+                  --message "auto-restore after failed rollback health gate, run $GITHUB_RUN_ID" || true
+              fi
             fi
             exit 1
           fi

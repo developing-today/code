@@ -32,3 +32,5 @@ text commands use algebraic coordinates (`A1`..`H8`, case-insensitive) with
 cd pkgs/id/packages/id-reversi
 roc test tests/package.roc
 ```
+
+The [consumer suite](tests/package.roc) exposes `Consumer`.

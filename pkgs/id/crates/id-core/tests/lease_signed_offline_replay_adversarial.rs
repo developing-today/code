@@ -13,9 +13,7 @@ use id_core::canonical_cbor::{Value, encode_canonical};
 use id_core::hash_profile::ProfileDispatch;
 use id_core::id_shape::HashProfile;
 use id_core::lease::{LeaseDomain, LeaseId, WireLease};
-use id_core::lease_signed::{
-    LEASE_SIGNING_DOMAIN, LeaseSignError, SignedLease, domain_label,
-};
+use id_core::lease_signed::{LEASE_SIGNING_DOMAIN, LeaseSignError, SignedLease, domain_label};
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 
 const PROFILE: HashProfile = HashProfile::RawBlake3_256;
@@ -193,7 +191,8 @@ fn offline_replay_sign_rejects_empty_holder_zero_epoch_and_zero_ttl() {
 }
 
 #[test]
-fn offline_replay_wire_lease_decode_rejects_unknown_version_unknown_field_bad_scope_and_trailing_bytes() {
+fn offline_replay_wire_lease_decode_rejects_unknown_version_unknown_field_bad_scope_and_trailing_bytes()
+ {
     let base = sample_lease(LeaseDomain::GrantHold);
     let Value::Map(base_entries) = base.to_value() else {
         panic!("WireLease::to_value must return a CBOR map");
@@ -280,10 +279,7 @@ fn offline_replay_verified_lease_anchoring_applies_clock_skew_margin_determinist
     let signed = SignedLease::sign(&lease, "grantor-clock", &key, PROFILE)
         .expect("world session lease should sign");
     let verified = signed
-        .verify(
-            &key.verifying_key().to_bytes(),
-            &ProfileDispatch::default(),
-        )
+        .verify(&key.verifying_key().to_bytes(), &ProfileDispatch::default())
         .expect("signed lease should verify");
 
     // Normal margin: deadline = received_at_ms + (granted_ttl_ms - margin_ms).

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { worker } from "./launchpad-fixture.mjs";
-import { digest } from "../graph/pack.mjs";
+import { digest, pack } from "../graph/pack.mjs";
+import { loadPack } from "../graph/remote.mjs";
+import { replicaPackReader, replicaSender } from "../src/replica-sender.mjs";
 import { checkedGraphFile, observationStore, observeGraphFile, reviewObservations } from "../src/graph-provenance.mjs";
 import { releaseBindingEvidence } from "../src/named-release.mjs";
 import { replicaReceipts, replicaReceiptService } from "../src/replica-receipts.mjs";
@@ -327,4 +329,99 @@ test("workerd verifies both ends of a private signed receipt transfer over a ser
   assert.deepEqual(await check("ok"), { ids: [root, head], calls: 1, status: 200 });
   assert.deepEqual(await check("wrong"), { ids: [], calls: 1, status: 403 });
   assert.deepEqual(await check("redirect"), { ids: [], calls: 1, status: null });
+});
+
+async function senderFixture() {
+  const f = await fixture();
+  const { item, store, subject, uploader, right, policy, write } = f;
+  const upload = await write(uploader, "upload");
+  const state = { objects: new Map([[item.id, item.file]]), blobs: new Map([[item.file.hash, item.bytes]]) };
+  const root = digest(pack(state));
+  const wire = pack(state, true);
+  const path = "/try/graph/api?" + new URLSearchParams({ pack: root, full: "1" });
+  const controls = { permitted: true, expose: true, current: true, writes: 0, read: () => new Response(wire) };
+  const primary = { current: () => controls.current };
+  const second = { current: () => true };
+  const service = replicaSender({ session: request => request.headers.has("x-second") ? second : primary,
+    store: { ...store, async retain(...args) {
+      controls.writes++;
+      return store.retain(...args);
+    } },
+    signer: right, policy, read: uri => { assert.equal(uri, path); return controls.read(); },
+    select: (_, requested) => requested === root ? { ...subject, previous: [upload] } : null,
+    permit: () => controls.permitted, allow: () => controls.expose,
+  });
+  const origin = "https://sender.test";
+  function client(other = false, signal) {
+    const dispatch = handler => req => {
+      if (other) req.headers.set("x-second", "1");
+      return handler(req);
+    };
+    const read = replicaPackReader({ origin, dispatch: dispatch(service.serve), signal });
+    const receipts = replicaReceipts({ origin, actor: right.actor, policy, current: () => true,
+      dispatch: dispatch(service.receipts) });
+    return { read, open: () => read(path), trail: () => receipts(subject) };
+  }
+  return { ...f, ...client(), client, root, wire, controls, upload };
+}
+
+test("a private serve requires the exact full packet and is visible only on its authenticated channel", async () => {
+  const { root, item, controls, client, read, trail, audit, upload, right } = await senderFixture();
+  const denied = /replica-receipts-unavailable/;
+  await assert.rejects(trail(), denied);
+  const state = await loadPack(root, true, read);
+  assert.deepEqual(state.blobs.get(item.file.hash), item.bytes);
+  const rows = await trail();
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].id, upload);
+  const report = await audit([rows[1].id]);
+  assert.equal(report.status, "verified");
+  assert.equal(report.observations[0].operation, "serve");
+  assert.equal(report.observations[0].actor, right.actor);
+  await assert.rejects(client(true).trail(), denied);
+  controls.expose = false;
+  await assert.rejects(trail(), denied);
+  controls.expose = true;
+  assert.deepEqual(await trail(), rows);
+  assert.equal(controls.writes, 1);
+});
+
+test("an abandoned, replaced or withdrawn transfer cannot issue a receipt or reuse an earlier tip", async () => {
+  const { open, trail, client, controls } = await senderFixture();
+  await (await open()).arrayBuffer();
+  assert.equal((await trail()).length, 2);
+  const pending = (await open()).body.getReader();
+  await assert.rejects(trail());
+  const replacement = (await open()).body.getReader();
+  await assert.rejects(pending.read());
+  assert.equal((await replacement.read()).done, false);
+  await replacement.cancel();
+  await assert.rejects(trail());
+  const controller = new AbortController();
+  const interrupted = (await client(false, controller.signal).open()).body.getReader();
+  await interrupted.read();
+  controller.abort();
+  await assert.rejects(interrupted.read());
+  for (const field of ["current", "permitted"]) {
+    const transfer = (await open()).body.getReader();
+    await transfer.read();
+    controls[field] = false;
+    await assert.rejects(transfer.read());
+    controls[field] = true;
+    await assert.rejects(trail());
+  }
+  assert.equal(controls.writes, 1);
+});
+
+test("a damaged, partial, missing or unselected response produces neither a delivered pack nor a serve", async () => {
+  const { open, wire, controls, read, trail } = await senderFixture();
+  const damaged = wire.slice();
+  damaged[damaged.length - 1] ^= 1;
+  for (const reply of [new Response(damaged), new Response(wire, { status: 206 }), new Response(null, { status: 404 })]) {
+    controls.read = () => reply;
+    await assert.rejects(open(), /replica-pack-unavailable/);
+  }
+  await assert.rejects(loadPack(id("other"), true, read), /replica-pack-unavailable/);
+  await assert.rejects(trail());
+  assert.equal(controls.writes, 0);
 });

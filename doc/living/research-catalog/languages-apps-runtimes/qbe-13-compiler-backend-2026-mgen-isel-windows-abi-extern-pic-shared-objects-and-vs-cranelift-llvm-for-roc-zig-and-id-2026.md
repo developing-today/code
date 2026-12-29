@@ -25,12 +25,12 @@ For `developing-today/code` (`id`, `Fleet`, `Launchpad`, and `Roc`), QBE 1.3 is 
 
 ## Release Timeline & Verified 1.3 Engineering Changes
 
-| Release | Date | Archive Size | Key Verified Milestones |
-| :--- | :--- | :--- | :--- |
-| **QBE 1.0** | 2022-06-22 | `238 KiB` | Target parity across `amd64`, `arm64`, and `rv64` after 8 years of development ([Releases](https://c9x.me/compile/releases.html)). |
-| **QBE 1.1** | 2023-02-01 | `240 KiB` | `arm64_apple` target, thread-local storage (TLS), `blit` instruction for small aggregates, `hlt` non-termination instruction, stack-slot coalescing ([Releases](https://c9x.me/compile/releases.html)). |
-| **QBE 1.2** | 2024-02-16 | `241 KiB` | Stack-slot coalescing correctness fixes; experimental `dbgfile` and `dbgloc` directives ([Releases](https://c9x.me/compile/releases.html)). |
-| **QBE 1.3** | 2026-06-01 | `275 KiB` | ~7k LOC added / ~1.5k deleted: GVN/GCM + CFG/loop optimizations (CoreMark `>63%` vanilla / `70%` adjusted, Hare test suite `33%` faster), `mgen` OCaml IL matcher (`isel.c` / `runmatch()`), `-t amd64_win` Windows ABI, `extern` `DYNCONST` PIC/GOT shared-object support ([Release Notes](https://c9x.me/compile/release/qbe-1.3.html)). |
+| Release     | Date       | Archive Size | Key Verified Milestones                                                                                                                                                                                                                                                                                                                    |
+| :---------- | :--------- | :----------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **QBE 1.0** | 2022-06-22 | `238 KiB`    | Target parity across `amd64`, `arm64`, and `rv64` after 8 years of development ([Releases](https://c9x.me/compile/releases.html)).                                                                                                                                                                                                         |
+| **QBE 1.1** | 2023-02-01 | `240 KiB`    | `arm64_apple` target, thread-local storage (TLS), `blit` instruction for small aggregates, `hlt` non-termination instruction, stack-slot coalescing ([Releases](https://c9x.me/compile/releases.html)).                                                                                                                                    |
+| **QBE 1.2** | 2024-02-16 | `241 KiB`    | Stack-slot coalescing correctness fixes; experimental `dbgfile` and `dbgloc` directives ([Releases](https://c9x.me/compile/releases.html)).                                                                                                                                                                                                |
+| **QBE 1.3** | 2026-06-01 | `275 KiB`    | ~7k LOC added / ~1.5k deleted: GVN/GCM + CFG/loop optimizations (CoreMark `>63%` vanilla / `70%` adjusted, Hare test suite `33%` faster), `mgen` OCaml IL matcher (`isel.c` / `runmatch()`), `-t amd64_win` Windows ABI, `extern` `DYNCONST` PIC/GOT shared-object support ([Release Notes](https://c9x.me/compile/release/qbe-1.3.html)). |
 
 ### 1. Optimization Pipeline & The Streaming Inlining Boundary
 
@@ -83,14 +83,14 @@ Before considering QBE 1.3 for any component in `developing-today/code`, account
 
 ## Comparison: QBE 1.3 vs. Cranelift, LLVM 22/23, and Zig/Roc Dev Backends
 
-| Dimension | QBE 1.3 (Jun 2026) | Cranelift (`0.138+`) | LLVM (`22–23`) | Roc / Zig Self-Hosted Dev Backends |
-| :--- | :--- | :--- | :--- | :--- |
-| **Source Footprint & Build Speed** | `275 KiB` `.tar.xz` pure C; builds in seconds | Rust crate workspace; fast incremental builds | Multi-million LOC C++; heavy build & cache cost | Integrated directly in compiler binary (no external C++ lib) |
-| **Targets** | `amd64_sysv`, `amd64_apple`, `amd64_win`, `arm64`, `arm64_apple`, `rv64` | `x86_64`, `aarch64`, `riscv64`, `s390x` | Broadest (x86, ARM, RISC-V, Wasm, GPU/SPIR-V, embedded) | Native x86_64/aarch64/Wasm (expanding rapidly) |
-| **Optimization Ceiling** | ~63%–70% of `gcc -O2` (scalar/CFG; no inlining or SIMD) | Fast mid-end (`aegraph` + ISLE); strong JIT/dev perf | Peak AOT optimization (LTO, PGO, BOLT, auto-vectorization) | Fast debug/dev iteration; delegates peak release opts to LLVM (or custom passes) |
-| **Output & Linking Model** | Textual `.s` assembly; ELF/PIC `.so` via `extern` `DYNCONST` | In-memory JIT + object emission (`cranelift-object`) | Object files, bitcode, LTO, full DWARF/CodeView | Direct machine-code / object emission (skips textual assembler) |
-| **C ABI & Shared-Object Fit** | Full C ABI + 1.3 `extern` GOT/PIC; MinGW `as` for Win64 | C ABI support; primarily Wasmtime / `rustc_codegen_cranelift` | Reference C/C++ ABI + CFI/sanitizers | Custom host ABI / C ABI boundary |
-| **Best Fit in `developing-today/code`** | Lightweight C/DSL compilers, bootstrap tools, ABI fuzz targets | `id`/`Fleet` Wasmtime JIT, fast Rust debug codegen | Production release builds (`id`, `Fleet`, `OpenBLAS`/SIMD) | Rapid `Roc` & `Zig` dev-loop compilation |
+| Dimension                               | QBE 1.3 (Jun 2026)                                                       | Cranelift (`0.138+`)                                          | LLVM (`22–23`)                                             | Roc / Zig Self-Hosted Dev Backends                                               |
+| :-------------------------------------- | :----------------------------------------------------------------------- | :------------------------------------------------------------ | :--------------------------------------------------------- | :------------------------------------------------------------------------------- |
+| **Source Footprint & Build Speed**      | `275 KiB` `.tar.xz` pure C; builds in seconds                            | Rust crate workspace; fast incremental builds                 | Multi-million LOC C++; heavy build & cache cost            | Integrated directly in compiler binary (no external C++ lib)                     |
+| **Targets**                             | `amd64_sysv`, `amd64_apple`, `amd64_win`, `arm64`, `arm64_apple`, `rv64` | `x86_64`, `aarch64`, `riscv64`, `s390x`                       | Broadest (x86, ARM, RISC-V, Wasm, GPU/SPIR-V, embedded)    | Native x86_64/aarch64/Wasm (expanding rapidly)                                   |
+| **Optimization Ceiling**                | ~63%–70% of `gcc -O2` (scalar/CFG; no inlining or SIMD)                  | Fast mid-end (`aegraph` + ISLE); strong JIT/dev perf          | Peak AOT optimization (LTO, PGO, BOLT, auto-vectorization) | Fast debug/dev iteration; delegates peak release opts to LLVM (or custom passes) |
+| **Output & Linking Model**              | Textual `.s` assembly; ELF/PIC `.so` via `extern` `DYNCONST`             | In-memory JIT + object emission (`cranelift-object`)          | Object files, bitcode, LTO, full DWARF/CodeView            | Direct machine-code / object emission (skips textual assembler)                  |
+| **C ABI & Shared-Object Fit**           | Full C ABI + 1.3 `extern` GOT/PIC; MinGW `as` for Win64                  | C ABI support; primarily Wasmtime / `rustc_codegen_cranelift` | Reference C/C++ ABI + CFI/sanitizers                       | Custom host ABI / C ABI boundary                                                 |
+| **Best Fit in `developing-today/code`** | Lightweight C/DSL compilers, bootstrap tools, ABI fuzz targets           | `id`/`Fleet` Wasmtime JIT, fast Rust debug codegen            | Production release builds (`id`, `Fleet`, `OpenBLAS`/SIMD) | Rapid `Roc` & `Zig` dev-loop compilation                                         |
 
 ## Relevance & Actionable Takeaways for `developing-today/code`
 
