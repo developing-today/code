@@ -63,7 +63,7 @@ A paste holds at most 400 lines and 32768 bytes; a board holds at most
 ## State and Records
 
 - **`records`**: emits JSON with `app_id` (`"pastebin"`), `pastes`, `pins`, `ttls`, `workspace_schema` (`"id.workspace/v1"`), `persistence_hint`, `workspace_export` (`schema`, `app_id`, `rev`, `pinned`, `preset_count`, `history_count`, `presets`, `history`), and `graph_proposal`.
-- **`snapshot` / `restore`**: `snapshot` (`core/App.roc:823-831`) writes JSON tagged `"schema": "id.workspace/v1"` containing `steps`, `selected`, `pastes`, `drafts`, `pins`, `ttls`, and an optional additive `challenge` object (`phase`, `round`, `tries`, `lives`, `score`, `streak`, `level`, `hints`, `hint_used`) when a challenge is active or finished. `restore` hashes every paste again and keeps only those whose text still matches their name, within the same limits, so an edited snapshot cannot bring in a paste under a false id (falling back to `init(0)` on invalid JSON).
+- **`snapshot` / `restore`**: `snapshot` (`core/App.roc:835-843`) writes JSON tagged `"schema": "id.workspace/v1"` containing `steps`, `selected`, `pastes`, `drafts`, `pins`, `ttls`, and an optional additive `challenge` object (`phase`, `round`, `tries`, `lives`, `score`, `streak`, `level`, `hints`, `hint_used`) when a challenge is active or finished. `restore` hashes every paste again and keeps only those whose text still matches their name, within the same limits, so an edited snapshot cannot bring in a paste under a false id (falling back to `init(0)` on invalid JSON).
 
 ## Host ABI & Platform Contracts
 
@@ -84,7 +84,7 @@ A paste holds at most 400 lines and 32768 bytes; a board holds at most
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol))**:
-  [`core/App.roc`](core/App.roc) (`core/App.roc:820-821`) implements `wants = |_model| "{}"`,
+  [`core/App.roc`](core/App.roc) (`core/App.roc:832-833`) implements `wants = |_model| "{}"`,
   matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`).
 
 ## Scheduled CI & Fleet Registry
