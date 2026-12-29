@@ -1,3 +1,13 @@
+/// Typed Component Model contract for the optional flock steering experiment.
+///
+/// Composed in `build.sh` from the core Roc guest (`../flock-roc/web/flock.wasm`,
+/// speaking `../roc-web-wasm/ABI.md` `web_*` ABI v1) and the Zig canonical-ABI
+/// adapter (`adapter.zig`, which verifies `web_abi_version() == 1` before calling
+/// `web_init`, `web_update`, `web_view`, and `web_out_len`).
+///
+/// Host callers (`src/lib.rs::validate_batch`) enforce 1..=256 contiguous ticks
+/// (`MAX_TICKS_PER_CALL`) starting at `first-tick`, and verify 1-to-1 tick order
+/// on the returned list (`src/lib.rs::validate_tick_outputs`).
 package id:flock;
 
 interface types {

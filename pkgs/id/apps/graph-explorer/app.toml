@@ -3,6 +3,8 @@ id = "graph-explorer"
 name = "Graph Explorer"
 version = "0.1.0"
 description = "Explore connected records in a radial graph, a list or a tree."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

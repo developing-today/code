@@ -12,8 +12,9 @@ fleet queue dispatch --repo developing-today/code --ref <sha> \
   --dispatch --json
 ```
 
-Run `bash pkgs/id/scripts/roc-native-smoke.sh --list` to list exact selectors
-without building. Replace selectors with `--all` for all supported checks; the runner
+Run `bash pkgs/id/scripts/roc-native-smoke.sh --list` to list all 18 exact selectors
+without building, or `--help` (`-h`) for usage (usage and precondition errors exit
+`64`). Replace selectors with `--all` for all supported checks; the runner
 never builds all by default. Pass only changed examples in normal development.
 Every argument is checked before the first build, then each selected example
 runs independently and prints PASS or FAIL. A failed example does not suppress
@@ -48,10 +49,10 @@ Lexicon Ledger covers both journals, edition switching, and local LL1 checkpoint
 Changes under id-lexicon-ledger or lexicon-ledger-stdio select that example independently.
 
 Star Sector covers the starter voyage, transaction refusals, and SS1 replay and undo.
-Changes under id-star-sector or star-sector-stdio select that example independently.
+Changes under `id-star-sector`, `id-ui-widgets`, or `star-sector-stdio` select it.
 
 Dragon Inn covers daily restoration, DI1 saves, and the unlocked cellar commissions.
-Changes under id-dragon-inn or dragon-inn-stdio select that example independently.
+Changes under `id-dragon-inn`, `id-ui-widgets`, or `dragon-inn-stdio` select it.
 
 Clockwork Courier covers three terminal routes, local undo, replay checkpoints,
 and per-route records. Changes to id-skill-cooldown select Clockwork Courier.
@@ -64,3 +65,8 @@ under id-tower-shift or tower-shift-stdio select it independently.
 Bastion Turn plays through Canal, Relay and Tidegate and checks flooding,
 blocked moves, legal order previews, checkpoints and a timeout. Changes under `id-bastion-turn` or
 `bastion-turn-stdio` select this native example independently.
+
+Archivist's Conspiracy (`archivists-conspiracy-stdio`, package `id-archivists-conspiracy`),
+Brass Lantern (`brass-lantern-stdio`, packages `id-brass-lantern` and `id-ui-widgets`),
+and Tetromino (`tetromino-stdio`, package `id-tetromino`) are also supported selectors
+in `roc-native-smoke.sh`.

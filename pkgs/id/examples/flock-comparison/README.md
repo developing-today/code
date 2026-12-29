@@ -19,3 +19,30 @@ From the repository root:
 cargo test --locked --manifest-path pkgs/id/examples/flock-comparison/Cargo.toml
 cargo run --locked --manifest-path pkgs/id/examples/flock-comparison/Cargo.toml
 ```
+
+## Public API, report schema, and test bounds
+
+Verified against `Cargo.toml` (`id-flock-comparison`, Rust edition 2024),
+`src/lib.rs`, and `src/main.rs`:
+
+- **Entrypoint**: `pub fn compare() -> Result<ComparisonReport, String>`.
+- **`ComparisonReport` fields**: `schema` (`"flock-solver-comparison/v1"`),
+  `trace` (`"FLOCK1:shared-256-row-policy;seed=7;tick-prefix=260"`),
+  `ticks` (`260`), `normalization`, `rapier`, `avian`, `differences`, and
+  `limitations`.
+- **`SolverReport` fields**: `finite_state`,
+  `max_normalized_resting_penetration`, `contact_start_count`,
+  `contact_stop_count`, `sleep_event_count`, `wake_event_count`,
+  `peak_projectile_speed_m_per_s`, and `dual_wall_contact_ticks`.
+- **`MeasurementDifferences` fields**:
+  `contact_start_count_avian_minus_rapier`,
+  `wake_event_count_avian_minus_rapier`,
+  `dual_wall_contact_ticks_avian_minus_rapier`, and
+  `peak_speed_m_per_s_avian_minus_rapier`.
+- **Per-backend bounds (`assert_solver_bounds`)**: `finite_state == true`,
+  `max_normalized_resting_penetration` in `0.0..=0.1`
+  (`MAX_NORMALIZED_RESTING_PENETRATION`), `contact_start_count` in `4..=128`
+  (`MIN_CONTACT_STARTS..=MAX_CONTACT_EVENTS`), `contact_stop_count <= 128`,
+  `sleep_event_count >= 1`, `wake_event_count >= 1` (`MIN_WAKE_EVENTS`), and
+  `peak_projectile_speed_m_per_s` in `20.0..=10_000.0` m/s
+  (`MIN_PEAK_SPEED..=MAX_PEAK_SPEED`).

@@ -19,3 +19,5 @@ mv ssh-viewer-web.wasm.opt ssh-viewer-web.wasm
 mv ssh-viewer-web.wasm.s ssh-viewer-web.wasm
 "$WASM_TOOLS" validate ssh-viewer-web.wasm
 echo "Built ssh-viewer-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget ssh-viewer ssh-viewer-web.wasm

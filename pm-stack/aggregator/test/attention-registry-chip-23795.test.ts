@@ -38,7 +38,17 @@ beforeAll(async () => {
       goals: [],
       actions: [],
     },
-    registry: [{ id: "ses-chip-1", source: "opencode-sandbox", label: "Chip probe session", taskRefs: [] }],
+    registry: [
+      {
+        id: "ses-chip-1",
+        source: "opencode-sandbox",
+        label: "Chip probe session",
+        agentId: "chip",
+        agentLabel: "Chip probe",
+        status: "active",
+        taskRefs: [],
+      },
+    ],
   };
   const feedFile = join(dir, "fleet-feed.json");
   await writeFile(feedFile, JSON.stringify(feed));
@@ -57,6 +67,7 @@ beforeAll(async () => {
       PM_AGG_FRESHNESS_PORT: String(port + 1000),
       PM_AGG_SOURCE: "live",
       PM_AGG_FEED_FILE: feedFile,
+      PM_CORE_FEED_PAUSE_FILE: join(dir, "fleet-feed.pause"),
       PM_AGG_REGISTRY_FILE: join(dir, "registry.json"),
       PM_AGG_COMMENTS_FILE: join(dir, "comments.json"),
       PM_AGG_SNAPSHOTS_DIR: join(dir, "snapshots"),
@@ -93,16 +104,23 @@ afterAll(() => {
 });
 
 describe("attention registry chip is truthful on a cold first request (#23795)", () => {
+  // Use the shared lowercase facet label. A store-only fallback also
+  // reports live, so prove that the fixture row survived validation.
+  function expectLiveRegistry(html: string) {
+    expect(html).toMatch(
+      /<span class="fchip live" title="live \(1 session records · 1 from the latest feed[^"]*">registry · live · 1 session records/,
+    );
+    expect(html).not.toContain("registry · fixtures");
+  }
+
   test("the first-ever /attention shell already renders the registry chip as live", () => {
-    expect(firstAttentionHtml).toContain("Registry · live");
-    expect(firstAttentionHtml).not.toContain("Registry · fixtures");
+    expectLiveRegistry(firstAttentionHtml ?? "");
   });
 
   test("the full /attention render keeps the registry chip live", async () => {
     const res = await fetch(`${baseUrl}/attention?full=1`);
     expect(res.ok).toBe(true);
     const html = await res.text();
-    expect(html).toContain("Registry · live");
-    expect(html).not.toContain("Registry · fixtures");
+    expectLiveRegistry(html);
   }, 120_000);
 });

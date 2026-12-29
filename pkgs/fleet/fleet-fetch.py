@@ -4,7 +4,7 @@
 This scheduled helper accepts no command-line arguments.
 
 For each fleet repo: pull current state via `gh api` and upsert a row
-into agent_repo_snapshots in the fleet-queue Turso DB. One events row
+into agent_repo_snapshots in the fleet-queue D1 database. One events row
 per run (worker_id 'fleet-fetcher', kind 'snapshot_refresh') plus
 watermarks in agent_watermarks (same DB). Zero agent tokens: pure
 script, run by fleet-fetch.timer.
@@ -14,9 +14,9 @@ The former clone-warming `git fetch` step was removed; the snapshot
 payload always came from `gh api`, and the nix upstream watermark now
 reads the nixpkgs-unstable head from `gh api` too.
 
-Writes go through the libSQL HTTP pipeline to fleet-queue (token by
+Writes go through the D1 gateway libSQL HTTP pipeline (token by
 name: turso.fleet-queue-rw-token). Failure of one repo never fails
-the others; exit is non-zero only if ALL repos fail.
+the others; exit is non-zero on a database error or if all repos fail.
 
 History: snapshots/watermarks lived in Supabase muse-dev
 (agent.repo_snapshots / agent.watermarks) until 2026-11-07, when the
@@ -33,7 +33,7 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
+import urllib.request
 from datetime import datetime, timezone
 
 # Anchor on the real home, NOT $HOME: under systemd HOME=/root, which broke
@@ -71,12 +71,7 @@ def jb(obj):
     return q(json.dumps(obj)) + "::jsonb"
 
 
-EVENTS_TURSO_URL = "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
-
-
-def events_sink():
-    """AGENT_EVENTS_SINK for the snapshot_refresh row: pg|dual|turso."""
-    return os.environ.get("AGENT_EVENTS_SINK", "pg").strip().lower()
+QUEUE_D1_URL = "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
 
 
 def queue_token():
@@ -85,16 +80,18 @@ def queue_token():
     tok = run(["fleet", "secrets", "get", "turso.fleet-queue-rw-token"], timeout=60)
     token = tok.stdout.strip()
     if tok.returncode != 0 or not token:
-        raise RuntimeError(
-            f"secrets get turso.fleet-queue-rw-token failed: {tok.stderr.strip()[:200]}"
-        )
+        raise RuntimeError("could not resolve fleet-queue credential")
     return token
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def turso_pipeline(statements):
     """Run SQL statements against fleet-queue via the libSQL HTTP
     pipeline. Raises on any error result."""
-    import urllib.request
 
     body = json.dumps(
         {
@@ -105,7 +102,7 @@ def turso_pipeline(statements):
         }
     ).encode()
     req = urllib.request.Request(
-        EVENTS_TURSO_URL + "/v2/pipeline",
+        QUEUE_D1_URL + "/v2/pipeline",
         data=body,
         method="POST",
         headers={
@@ -115,14 +112,25 @@ def turso_pipeline(statements):
             "User-Agent": "fleet-d1-client/1",
         },
     )
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    # A redirect must never carry the service credential to another origin.
+    opener = urllib.request.build_opener(NoRedirect())
+    with opener.open(req, timeout=60) as resp:
         out = json.loads(resp.read())
-    failed = [r for r in out.get("results", []) if r.get("type") == "error"]
-    if failed:
-        raise RuntimeError(
-            f"turso pipeline failed: "
-            f"{failed[0].get('error', {}).get('message', 'pipeline error')}"[:200]
-        )
+    # HTTP 200 alone does not prove that D1 accepted every statement.
+    results = out.get("results") if isinstance(out, dict) else None
+    expected = ["execute"] * len(statements) + ["close"]
+    if not isinstance(results, list) or len(results) != len(expected):
+        raise RuntimeError("incomplete D1 gateway pipeline response")
+    for index, (result, kind) in enumerate(zip(results, expected)):
+        response = result.get("response") if isinstance(result, dict) else None
+        if (
+            not isinstance(response, dict)
+            or result.get("type") != "ok"
+            or response.get("type") != kind
+            or (kind == "execute" and not isinstance(response.get("result"), dict))
+        ):
+            raise RuntimeError(f"D1 gateway {kind} failed at index {index}")
+    return [item["response"]["result"] for item in results[:-1]]
 
 
 def turso_events_append(kind, detail, at_iso):
@@ -247,9 +255,9 @@ def fetch_repo(repo):
 
 
 def write_sql(statements):
-    """Statements run against the fleet-queue Turso DB
+    """Statements run against the fleet-queue D1 database
     (agent_repo_snapshots / agent_watermarks / events)."""
-    turso_pipeline(statements)
+    return turso_pipeline(statements)
 
 
 def snapshot_statements(repo, snap, started):
@@ -263,14 +271,26 @@ def snapshot_statements(repo, snap, started):
         f"{snap['open_pr_count']}, {snap['open_issue_count']}, "
         f"{q(json.dumps(snap['ci_summary']))}, {fetched}, 'fetcher')"
         " on conflict (repo) do update set"
-        " head_sha = excluded.head_sha,"
+        # A concurrent webhook owns the newer head. Still refresh the
+        # PR/issue lists that webhooks do not populate.
+        " head_sha = CASE WHEN julianday(agent_repo_snapshots.fetched_at)"
+        " > julianday(excluded.fetched_at) THEN agent_repo_snapshots.head_sha"
+        " ELSE excluded.head_sha END,"
         " default_branch = excluded.default_branch,"
         " open_prs = excluded.open_prs,"
         " open_issues = excluded.open_issues,"
         " open_pr_count = excluded.open_pr_count,"
         " open_issue_count = excluded.open_issue_count,"
         " ci_summary = excluded.ci_summary,"
-        f" fetched_at = {fetched}, fetch_source = 'fetcher';"
+        " fetched_at = CASE WHEN julianday(agent_repo_snapshots.fetched_at)"
+        " > julianday(excluded.fetched_at) THEN agent_repo_snapshots.fetched_at"
+        " ELSE excluded.fetched_at END,"
+        " fetch_source = CASE WHEN julianday(agent_repo_snapshots.fetched_at)"
+        " > julianday(excluded.fetched_at) THEN agent_repo_snapshots.fetch_source"
+        " ELSE excluded.fetch_source END"
+        " WHERE agent_repo_snapshots.fetch_source = 'webhook'"
+        " OR julianday(agent_repo_snapshots.fetched_at) IS NULL"
+        " OR julianday(agent_repo_snapshots.fetched_at) <= julianday(excluded.fetched_at);"
     ]
     if snap.get("_upstream_sha"):
         stmts.append(
@@ -278,7 +298,9 @@ def snapshot_statements(repo, snap, started):
             f"{q(UPSTREAM_WATERMARK_KEY)}, "
             f"{q(json.dumps({'sha': snap['_upstream_sha'], 'repo': repo, 'fetched_at': started}))}, "
             f"{fetched}) on conflict (key) do update set"
-            f" value = excluded.value, updated_at = {fetched};"
+            " value = excluded.value, updated_at = excluded.updated_at"
+            " WHERE julianday(agent_watermarks.updated_at) IS NULL"
+            " OR julianday(agent_watermarks.updated_at) <= julianday(excluded.updated_at);"
         )
     return stmts
 
@@ -326,22 +348,30 @@ def main(argv=None):
             results[repo]["write_ok"] = False
             write_errors.append(f"{repo}: {str(exc)[:200]}")
 
-    ok_repos = [r for r, v in results.items() if v["ok"]]
-    sink = events_sink()
-    ev_detail = {"at": started, "repos": results}
+    ok_repos = [r for r, v in results.items() if v.get("write_ok")]
+    ev_detail = {
+        "at": started,
+        "repos": results,
+        "watermark_current": False,
+        "systemd_invocation": bool(os.environ.get("INVOCATION_ID")),
+    }
     final_stmts = [
         "insert into agent_watermarks (key, value, updated_at) values ("
-        f"'fetcher:last_run', {q(json.dumps({'at': started, 'repos_ok': ok_repos, 'repos_failed': [r for r, v in results.items() if not v['ok']]}))}, "
+        f"'fetcher:last_run', {q(json.dumps({'at': started, 'repos_ok': ok_repos, 'repos_failed': [r for r, v in results.items() if not v.get('write_ok')]}))}, "
         f"{q(started)}) on conflict (key) do update set"
-        f" value = excluded.value, updated_at = {q(started)};",
+        " value = excluded.value, updated_at = excluded.updated_at"
+        " WHERE julianday(agent_watermarks.updated_at) IS NULL"
+        " OR julianday(agent_watermarks.updated_at) <= julianday(excluded.updated_at);",
+        "SELECT updated_at FROM agent_watermarks WHERE key = 'fetcher:last_run'",
     ]
-    sink_notes = []
-    if sink == "pg":
-        # The PG event leg retired with the #5693 repoint; the
-        # snapshot_refresh event's home is the fleet-queue sink.
-        sink_notes.append("sink=pg ignored: PG event leg retired (#5693)")
     try:
-        write_sql(final_stmts)
+        # A successful conditional upsert can be a no-op if another run won.
+        # Verify the durable watermark before publishing this run as current.
+        _, readback = write_sql(final_stmts)
+        ((cell,),) = readback["rows"]
+        if cell.get("type") != "text" or cell.get("value") != started:
+            raise RuntimeError("D1 fetcher:last_run does not match this run")
+        ev_detail["watermark_current"] = True
         db_ok = not write_errors
     except Exception as exc:
         db_ok = False
@@ -350,7 +380,7 @@ def main(argv=None):
         turso_events_append("snapshot_refresh", ev_detail, started)
     except Exception as exc:
         db_ok = False
-        write_errors.append(f"turso-events: {str(exc)[:200]}")
+        write_errors.append(f"d1-events: {str(exc)[:200]}")
 
     summary = (
         f"{started} fleet-fetch: "
@@ -362,10 +392,7 @@ def main(argv=None):
         )
         + f" db_write={'ok' if db_ok else 'FAIL'}"
     )
-    if sink != "pg":
-        summary += f" events_sink={sink}"
-    if sink_notes:
-        summary += " sink_notes=" + " | ".join(sink_notes)
+    summary += " events_sink=d1-gateway/fleet-queue"
     if write_errors:
         summary += " write_errors=" + " | ".join(write_errors)
     os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)

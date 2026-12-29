@@ -779,7 +779,7 @@ describe("pm_work_lifecycle_policy/v1", () => {
     // Oracle: MOB-02 governing clock-uncertainty rule and D4: uncertain
     // freshness cannot promote work, but stale holds remain restrictive.
     const active = ev({ broker: p(bound("ses_a"), "fleet_broker"), sessions: p([ses("ses_a")], "session_adapter") });
-    const cases: [string, LifecycleEvidence, string][] = [
+    const cases: [string, LifecycleEvidence, LifecycleColumnResult["column"]][] = [
       ["active", active, "In Progress"],
       ["ready", ev({ policy: high }), "Ready"],
       ["parked", ev({ broker: p(task({ status: "parked" }), "fleet_broker"), policy: high }), "Parked"],

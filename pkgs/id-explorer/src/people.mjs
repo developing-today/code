@@ -1,8 +1,11 @@
+import {decodePortrait,validPortrait,portraitSVG} from "../community/portraits.mjs";
+import {symbols,pickedColor} from "../player/club/identity.mjs";
 import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 import {contactResponse} from "./social.mjs";
 import { readFeed } from "./graph.mjs";
 import { visiblePageActivity } from "./pages.mjs";
 import { defaultAlias, personID, trueColor, validAbout, validAvatar, validHue, validName } from "../player/club/identity.mjs";
+import { invalidateLeagueCache } from "./league.mjs";
 
 export const peoplePath="/try/community/profiles";
 export const MAX_NICKNAMES=12;
@@ -14,14 +17,18 @@ const reply=(data,status=200)=>Response.json(data,{status,headers:{"cache-contro
 const problem=(error,status=400)=>reply({error},status);
 const exact=(data,keys)=>Object.keys(data).every(k=>keys.includes(k));
 const name=value=>typeof value==="string" && value.length<=48 ? value.normalize("NFC").trim() : null;
+const UNSAFE_DESC_RE=/[\p{Cc}\p{Cs}\p{Bidi_Control}\u200B\u2060\uFEFF\u2028\u2029]/u;
+export const MAX_DESCRIPTION=1000;
+export function normalizeDescription(value){
+  if(typeof value!=="string")return {ok:false,error:"Description must be text."};
+  const clean=value.normalize("NFC").replaceAll("\r\n","\n").trim();
+  if(clean.length>MAX_DESCRIPTION)return {ok:false,error:"Use up to "+MAX_DESCRIPTION+" characters for your description."};
+  if(UNSAFE_DESC_RE.test(clean.replaceAll("\n","")))return {ok:false,error:"Remove control or hidden direction characters from your description."};
+  return {ok:true,value:clean};
+}
 
-export function maskId(id){
-  if(typeof id!=="string" || !id)return "••••";
-  return "••••"+id.slice(-4);
-}
-export function maskName(_name,id=""){
-  return id?"Streamer · "+maskId(id):"Streamer";
-}
+export function maskId(){ return ""; }
+export function maskName(){ return "Player"; }
 
 export function normalizeNicknames(input){
   if(!Array.isArray(input))return {ok:false,error:"Nicknames must be a list."};
@@ -64,7 +71,9 @@ export function normalizeShowTrueNameByApp(input){
 export function resolveDisplayIdentity(profile,{appId=null,streamerMode=false}={}){
   const id=typeof profile?.id==="string"?profile.id:"";
   if(streamerMode){
-    return {name:maskName(profile?.alias,id),id:maskId(id),masked:true,source:"streamer",showTrueName:false};
+    const name=profile?.pet?.trim() || profile?.defaultNickname?.trim() ||
+      (personID(id)?defaultAlias(trueColor(id)):"Player");
+    return {name,id:"",masked:true,source:"streamer",showTrueName:false};
   }
   const pet=typeof profile?.pet==="string"?profile.pet.trim():"";
   if(pet)return {name:pet,id,masked:false,source:"pet",showTrueName:false};
@@ -98,7 +107,9 @@ const changed=()=>problem("Your active ID changed. Reopen the profile.",409);
 // The public D1 feed contains only published events. Never use subject as
 // authority over private data. After D1, recheck the live session, then
 // perform all membership tests and private projections in the same turn.
-async function activity(request,storage,accounts,graph,viewer,subject){
+async function activity(request,storage,accounts,graph,viewer,subject,visible){
+  const withheld=()=>reply({viewer,items:[],publicUnavailable:true});
+  if (!visible(subject)) return withheld();
   const items=[];
   let publicUnavailable=!graph;
   if(graph){
@@ -113,6 +124,7 @@ async function activity(request,storage,accounts,graph,viewer,subject){
     } catch {publicUnavailable=true;}
   }
   if(viewerFor(await accounts.actor(request))!==viewer)return changed();
+  if (!visible(subject)) return withheld();
   const sql=(q,...args)=>storage.sql.exec(q,...args).toArray();
   if(viewer && sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='circle_posts'").length){
     sql("CREATE INDEX IF NOT EXISTS circle_profile ON circle_posts(circle,actor,created)");
@@ -132,14 +144,14 @@ async function activity(request,storage,accounts,graph,viewer,subject){
 
 // The current session supplies the viewer. Linked accounts never inherit
 // names, colors or private nicknames. Graph objects only store canonical IDs.
-export async function peopleResponse(request,storage,accounts,admit,graph=null,notify=null) {
+export async function peopleResponse(request,storage,accounts,admit,graph=null,notify=null,profileVisible=null) {
   if (request.method!=="POST") return problem("Use POST.",405);
   if (request.headers.get("origin")!==new URL(request.url).origin ||
       request.headers.get("content-type")?.split(";")[0]!=="application/json")
     return problem("Use Launchpad to edit names.",403);
   let data;
   try {
-    data = await readBoundedJson(request, 8192);
+    data = await readBoundedJson(request, 16384);
   } catch (err) {
     if (err instanceof BoundedBodyError && err.status === 413) return problem("Request is too large.", 413);
     return problem("Invalid request.");
@@ -158,17 +170,16 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
   // Resolve the short-lived session after reading the entire command. SQL below
   // runs without awaiting any other I/O between authorization and persistence.
   const viewer=viewerFor(await accounts.actor(request));
+  // The private host can suppress discovery without destroying profile
+  // data, the owner's own editor or a viewer's private nicknames.
+  const visible = id => id===viewer || profileVisible===null || profileVisible(id)===true;
   if (op==="activity") {
     if (owner!==viewer) return changed();
-    return activity(request,storage,accounts,graph,viewer,subject);
+    return activity(request,storage,accounts,graph,viewer,subject,visible);
   }
   if (op!=="lookup" && (!viewer || owner!==viewer)) return changed();
   if (op==="social") return contactResponse(storage,viewer,admit,data,reply,problem,notify);
-  const sql=(q,...args)=>storage.sql.exec(q,...args).toArray();
-  sql("CREATE TABLE IF NOT EXISTS display_profiles(id TEXT PRIMARY KEY, alias TEXT NOT NULL, hue INTEGER)");
-  sql("CREATE TABLE IF NOT EXISTS private_names(owner TEXT, subject TEXT, pet TEXT NOT NULL, PRIMARY KEY(owner,subject))");
-  sql("CREATE TABLE IF NOT EXISTS profile_cards(id TEXT PRIMARY KEY, avatar TEXT NOT NULL, about TEXT NOT NULL)");
-  sql("CREATE TABLE IF NOT EXISTS profile_identities(id TEXT PRIMARY KEY, nicknames TEXT NOT NULL DEFAULT '[]', default_nickname TEXT NOT NULL DEFAULT '', show_true_name_by_app TEXT NOT NULL DEFAULT '{}')");
+  const sql=profileTables(storage);
   if (op==="contacts") {
     // Only this ID's explicit nicknames. The pasted URI never leaves the client.
     const contacts=sql("SELECT subject AS id,pet FROM private_names WHERE owner=? ORDER BY subject LIMIT 501",viewer);
@@ -178,12 +189,18 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
   if (op==="lookup") targets=[...new Set(ids)];
   else if (op==="profile") {
     const alias=name(data.alias);
-    if (!exact(data,["op","owner","alias","hue","avatar","about","nicknames","defaultNickname","showTrueNameByApp"]) ||
+    if (!exact(data,["op","owner","alias","hue","avatar","about","description","nicknames","defaultNickname","showTrueNameByApp"]) ||
         (alias!=="" && !validName(alias)) || !(hue===null || validHue(hue)))
       return problem("Use up to 20 letters, numbers, spaces, periods, underscores or dashes and a valid hue.");
-    const {avatar,about,nicknames,defaultNickname,showTrueNameByApp}=data;
+    const {avatar,about,description,nicknames,defaultNickname,showTrueNameByApp}=data;
     if (avatar!==undefined && !validAvatar(avatar)) return problem("Choose a valid picture.");
     if (about!==undefined && !validAbout(about)) return problem("Use up to 180 characters on one line.");
+    let parsedDescription;
+    if (description!==undefined) {
+      const checked=normalizeDescription(description);
+      if (!checked.ok) return problem(checked.error);
+      parsedDescription=checked.value;
+    }
     let parsedNicknames,parsedDefault,parsedVisibility;
     if (nicknames!==undefined) {
       const checked=normalizeNicknames(nicknames);
@@ -209,11 +226,11 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
       const nextNicknames=parsedNicknames ?? parseJsonField(prior?.nicknames,[]);
       let nextDefault=parsedDefault ?? prior?.default_nickname ?? "";
       const nextVisibility=parsedVisibility ?? parseJsonField(prior?.show_true_name_by_app,{});
-      if (parsedDefault!==undefined && nextDefault!=="" && nextNicknames.length>0 && !nextNicknames.includes(nextDefault)) {
+      if (parsedDefault!==undefined && nextDefault!=="" && !nextNicknames.includes(nextDefault)) {
         return problem("Default nickname must be one of your saved nicknames.");
       }
-      if (nextDefault!=="" && nextNicknames.length>0 && !nextNicknames.includes(nextDefault)) {
-        nextDefault=nextNicknames[0];
+      if (nextDefault!=="" && !nextNicknames.includes(nextDefault)) {
+        nextDefault=nextNicknames[0]??"";
       }
       if (!nextNicknames.length && !nextDefault && !Object.keys(nextVisibility).length) {
         sql("DELETE FROM profile_identities WHERE id=?",viewer);
@@ -230,8 +247,13 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
       if (!image && !bio) sql("DELETE FROM profile_cards WHERE id=?",viewer);
       else sql("INSERT OR REPLACE INTO profile_cards VALUES(?,?,?)",viewer,image,bio);
     }
+    if (parsedDescription!==undefined) {
+      if (parsedDescription==="") sql("DELETE FROM profile_descriptions WHERE id=?",viewer);
+      else sql("INSERT INTO profile_descriptions VALUES(?,?) ON CONFLICT(id) DO UPDATE SET description=excluded.description",viewer,parsedDescription);
+    }
     if (alias==="" && hue===null) sql("DELETE FROM display_profiles WHERE id=?",viewer);
     else sql("INSERT INTO display_profiles VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET alias=excluded.alias,hue=excluded.hue",viewer,alias,hue);
+    invalidateLeagueCache(storage);
     targets=[viewer];
   } else {
     const pet=name(data.pet);
@@ -251,22 +273,50 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
   const where=targets.map(()=>"?").join(",");
   const profiles=new Map(sql("SELECT * FROM display_profiles WHERE id IN ("+where+")",...targets).map(r=>[r.id,r]));
   const cards=new Map(sql("SELECT * FROM profile_cards WHERE id IN ("+where+")",...targets).map(r=>[r.id,r]));
+  const descriptions=new Map(sql("SELECT * FROM profile_descriptions WHERE id IN ("+where+")",...targets).map(r=>[r.id,r.description]));
   const identities=new Map(sql("SELECT * FROM profile_identities WHERE id IN ("+where+")",...targets).map(r=>[r.id,r]));
   const privateNames=viewer ? new Map(sql("SELECT subject,pet FROM private_names WHERE owner=? AND subject IN ("+where+")",
     viewer,...targets).map(r=>[r.subject,r.pet])) : new Map();
   return reply({viewer,people:targets.map(id=>{
+    if (!visible(id)) return {id,alias:"",hue:null,...(privateNames.has(id)?{pet:privateNames.get(id)}:{})};
     const identity=identities.get(id);
     const nicknames=identity?parseJsonField(identity.nicknames,[]):[];
     const defaultNickname=identity?.default_nickname||"";
     const showTrueNameByApp=identity?parseJsonField(identity.show_true_name_by_app,{}):{};
+    const description=descriptions.get(id)||"";
     return {
       id,alias:profiles.get(id)?.alias||"",hue:profiles.get(id)?.hue??null,
       ...(cards.get(id)?.avatar?{avatar:cards.get(id).avatar}:{}),
       ...(cards.get(id)?.about?{about:cards.get(id).about}:{}),
+      ...(description?{description}:{}),
       ...(nicknames.length?{nicknames}:{}),
       ...(defaultNickname?{defaultNickname}:{}),
       ...(Object.keys(showTrueNameByApp).length?{showTrueNameByApp}:{}),
       ...(privateNames.has(id)?{pet:privateNames.get(id)}:{}),
     };
   })});
+}
+
+function profileTables(storage){
+  const sql=(q,...args)=>storage.sql.exec(q,...args).toArray();
+  sql("CREATE TABLE IF NOT EXISTS display_profiles(id TEXT PRIMARY KEY, alias TEXT NOT NULL, hue INTEGER)");
+  sql("CREATE TABLE IF NOT EXISTS private_names(owner TEXT, subject TEXT, pet TEXT NOT NULL, PRIMARY KEY(owner,subject))");
+  sql("CREATE TABLE IF NOT EXISTS profile_cards(id TEXT PRIMARY KEY, avatar TEXT NOT NULL, about TEXT NOT NULL)");
+  sql("CREATE TABLE IF NOT EXISTS profile_descriptions(id TEXT PRIMARY KEY, description TEXT NOT NULL)");
+  sql("CREATE TABLE IF NOT EXISTS profile_identities(id TEXT PRIMARY KEY, nicknames TEXT NOT NULL DEFAULT '[]', default_nickname TEXT NOT NULL DEFAULT '', show_true_name_by_app TEXT NOT NULL DEFAULT '{}')");
+  return sql;
+}
+
+// Only called for the authenticated viewer. The Android toolbar never needs
+// private names, visibility maps, or the full profile editor payload.
+export function accountBadge(storage,id){
+  const sql=profileTables(storage);
+  const row=sql("SELECT alias,hue FROM display_profiles WHERE id=?",id)[0];
+  const nickname=sql("SELECT default_nickname FROM profile_identities WHERE id=?",id)[0]?.default_nickname;
+  const avatar=sql("SELECT avatar FROM profile_cards WHERE id=?",id)[0]?.avatar;
+  const name=nickname || row?.alias || defaultAlias(trueColor(id));
+  if(symbols.includes(avatar))return {name,symbol:avatar};
+  if(validAvatar(avatar)&&avatar.length===4096)return {name,rgb:avatar};
+  const traits=validPortrait(avatar||"")?decodePortrait(avatar):undefined;
+  return {name,svg:portraitSVG(id,traits,pickedColor(id,row?.hue,false),"standard")};
 }

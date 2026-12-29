@@ -105,10 +105,10 @@ id search hello
 
 Queries are case-insensitive. Match quality is ordered exact, then
 prefix, then contains, over the file name and the hash. There is no glob
-matching (disagreement CLI-8): the README example `id find "*.rs"` does
-not match every `.rs` file, because the query is a substring query, not
-a pattern. The literal query `*.rs` matches only a name or hash
-containing that character sequence.
+matching: a query like `*.rs` is treated as a literal substring and
+matches only a name or hash containing that character sequence (the old
+README example `id find "*.rs"` was updated to `id find ".rs"`,
+resolving disagreement CLI-8).
 
 Retrieve the best match in one step with `find`, which writes the best
 matching file to a file of its own name by default:
@@ -130,7 +130,8 @@ value exists), `key:value` (the pair), a quoted `"literal"`, and a bare
 term, which matches case-insensitively across subject, key, and value.
 
 A search with no matches in the `find`, `search`, or `show` commands is
-an error: `Error: no matches found for: <queries>`, exit code 1.
+an error: `Error: no matches found for: <queries>`, exit code 1. By
+contrast, `tag search` prints `(no matching tags)` and exits with code 0.
 
 ## 6. One-command world smoke test
 
@@ -140,7 +141,8 @@ id world doctor
 
 `world doctor` takes no node argument and contacts no host. It checks
 the local world toolchain — the Roc compiler (flag `--roc-bin`,
-environment variable `ID_ROC_BIN`, falling back to `roc` on the `PATH`)
+environment variable `ID_ROC_BIN`, then the pinned nightly, falling back
+to `roc` on the `PATH`)
 and the Roc platform (flag `--platform`, environment variable
 `ID_ROC_PLATFORM`, falling back to `./examples/roc-world`) — and prints
 a report. Add `--json` for the machine-readable form. The exit rule is

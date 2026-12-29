@@ -44,6 +44,8 @@ def _require_env(name):
 def export_with_clients(d1, source_name, target_name, create):
     """The export over an already-built D1Client (the hermetic tests
     drive this with a SQLite-backed fake; export() is the live path)."""
+    if target_name == fq_common.LIVE_D1_NAME:
+        raise RuntimeError("live fleet-queue cannot be a backup target")
     if source_name == target_name:
         raise RuntimeError(
             f"source and target D1 databases are the same ({source_name!r}); "
@@ -64,6 +66,8 @@ def export_with_clients(d1, source_name, target_name, create):
             )
         db = d1.create_database(target_name)
     db_id = db["uuid"]
+    if source_db["uuid"] == db_id:
+        raise RuntimeError("source and target resolve to the same database")
     d1.import_sql(db_id, dump)
     for table, col, where, expected in splits:
         rows = d1.query(
@@ -78,7 +82,11 @@ def export_with_clients(d1, source_name, target_name, create):
     meta = d1.read_meta(db_id)
     if meta is None:
         raise RuntimeError("D1 copy has no export meta after import; import is suspect")
+    if meta.get("exported_at") != exported_at or meta.get("counts") != counts:
+        raise RuntimeError("backup export record does not match this run")
     readback = d1.counts(db_id, list(counts))
+    if d1.read_meta(db_id) != meta:
+        raise RuntimeError("another export replaced the backup during verification")
     mismatched = {
         name: (counts[name], readback.get(name))
         for name in counts

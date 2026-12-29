@@ -103,3 +103,52 @@ export async function deviceResponse(id,challenge,step,owner) {
   const signature=hex(await crypto.subtle.sign("Ed25519",record.privateKey,bytes));
   return {id,signature};
 }
+
+// Only a first-party top-level launch may upgrade the local ID to a posting
+// session. Never switch a signed-in tab or consume an account/link request.
+const signedOutKey="id.launchpad.signed-out/v1";
+export function rememberSignOut(out) {
+  try {
+    if (out) localStorage.setItem(signedOutKey,"yes");
+    else localStorage.removeItem(signedOutKey);
+  } catch {}
+}
+export function automaticRoute(url) {
+  return url.protocol==="https:" && /^\/try\/(store|player|super|community)\/(index\.html)?$/.test(url.pathname) &&
+    !hasOverride(url.searchParams) &&
+    !["signin","connected","android","pair","native-google","cabinet","switch","logout","approve-link"].some(k=>url.searchParams.has(k));
+}
+let opening;
+export function openDeviceSession() {
+  if (opening) return opening;
+  opening=(async()=>{
+    const url=new URL(location.href);
+    if (window!==window.top || !automaticRoute(url) || url.origin!==new URL(import.meta.url).origin) return false;
+    const active=()=>!localStorage.getItem(signedOutKey) && location.href===url.href;
+    if (!active()) return false;
+    const signal=AbortSignal.timeout(6000);
+    const request=async(command)=>{
+      const res=await fetch(command?"/try/store/auth":"/try/player/profile",{
+        mode:"same-origin",credentials:"same-origin",redirect:"error",cache:"no-store",signal,
+        ...(command?{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(command)}:{}),
+      });
+      if (!res.ok) throw Error("Device session unavailable");
+      return res.json();
+    };
+    const connect=async()=>{
+      if (!active() || (await request()).id!==null) return false;
+      const id=await ensureDeviceID();
+      if (!active()) return false;
+      const {ticket,options}=await request({op:"key",automatic:true});
+      const response=await deviceResponse(id,options.challenge);
+      if (!active()) return false;
+      const user=await request({op:"finish",ticket,response,automatic:true});
+      if (user.id!=="u-"+id || (await request()).id!==user.id) return false;
+      localStorage.setItem("id-save-primary/v1",user.id);
+      localStorage.setItem("id.launchpad.auth-changed",crypto.randomUUID());
+      return true;
+    };
+    return navigator.locks ? navigator.locks.request("id-device-session",{signal},connect) : connect();
+  })().catch(()=>false).finally(()=>{opening=undefined;});
+  return opening;
+}

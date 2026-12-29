@@ -220,6 +220,7 @@ impl KittyKeyboard {
 
     /// Signal transport queue loss: queued bytes the assembler never saw
     /// are a fatal gap in active mode.
+    #[must_use]
     pub fn queue_lost(&mut self) -> AssemblyError {
         self.assembler.queue_lost()
     }
@@ -249,6 +250,8 @@ impl KittyKeyboard {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     fn now() -> std::time::Instant {
@@ -332,5 +335,227 @@ mod tests {
         assert!(kitty.has_partial_token());
         kitty.feed(b"5u", now()).unwrap();
         assert_eq!(kitty.take_token().unwrap(), b"\x1b[97;5u".to_vec());
+    }
+
+    proptest! {
+        #[test]
+        fn prop_flags_report_parses_all_u32_and_rejects_overflow_or_wrong_suffix(
+            flags in any::<u32>(),
+            overflow in (u64::from(u32::MAX) + 1)..=u64::MAX,
+            bad_suffix in "[a-tv-zA-Z0-9]",
+        ) {
+            let valid = format!("\x1b[?{flags}u");
+            prop_assert_eq!(VerifyFilter::flags_report(valid.as_bytes()), Some(flags));
+
+            let too_big = format!("\x1b[?{overflow}u");
+            prop_assert_eq!(VerifyFilter::flags_report(too_big.as_bytes()), None);
+
+            let wrong_end = format!("\x1b[?{flags}{bad_suffix}");
+            prop_assert_eq!(VerifyFilter::flags_report(wrong_end.as_bytes()), None);
+        }
+
+        #[test]
+        fn prop_verify_filter_consumes_at_most_one_answer_and_checks_disambiguate_bit(
+            flags in any::<u32>(),
+            prefix_keys in proptest::collection::vec("[a-z0-9]{1,8}", 0..4),
+        ) {
+            let mut filter = VerifyFilter {
+                outstanding: true,
+                answered: None,
+            };
+            for key in &prefix_keys {
+                prop_assert_eq!(filter.classify(key.as_bytes()), ReplyDisposition::Forward);
+            }
+            let reply = format!("\x1b[?{flags}u");
+            prop_assert_eq!(filter.classify(reply.as_bytes()), ReplyDisposition::Consume);
+            prop_assert!(!filter.outstanding);
+            prop_assert_eq!(filter.answered, Some((flags & DISAMBIGUATE_FLAG) != 0));
+            prop_assert_eq!(filter.classify(reply.as_bytes()), ReplyDisposition::Forward);
+        }
+
+        #[test]
+        fn prop_kitty_keyboard_lifecycle_and_fallback_preserve_tokens_in_order(
+            flags in any::<u32>(),
+            before in "[a-z]{0,4}",
+            after in "[a-z]{0,4}",
+        ) {
+            let mut kitty = KittyKeyboard::new();
+            kitty.begin_verify();
+            prop_assert_eq!(kitty.phase(), KittyPhase::Verifying);
+            prop_assert!(kitty.pushed());
+
+            let chunk = format!("{before}\x1b[?{flags}u{after}");
+            kitty.feed(chunk.as_bytes(), now()).unwrap();
+
+            let expected_active = (flags & DISAMBIGUATE_FLAG) != 0;
+            if expected_active {
+                prop_assert_eq!(kitty.phase(), KittyPhase::Active);
+                prop_assert!(!kitty.verify_failed());
+            } else {
+                prop_assert_eq!(kitty.phase(), KittyPhase::Verifying);
+                prop_assert!(kitty.verify_failed());
+            }
+
+            prop_assert!(kitty.fallback());
+            prop_assert_eq!(kitty.phase(), KittyPhase::Inactive);
+            prop_assert!(!kitty.is_engaged());
+
+            let mut drained = Vec::new();
+            while let Some(token) = kitty.take_token() {
+                drained.extend(token);
+            }
+            let expected_bytes = format!("{before}{after}");
+            prop_assert_eq!(drained, expected_bytes.into_bytes());
+
+            kitty.pop_written();
+            prop_assert!(!kitty.pushed());
+        }
+
+        #[test]
+        fn prop_flags_report_never_panics_on_arbitrary_bytes(
+            bytes in proptest::collection::vec(any::<u8>(), 0..128),
+        ) {
+            let _ = VerifyFilter::flags_report(&bytes);
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod proptest_invariants {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn flags_report_round_trips_u32_and_rejects_overflow_or_malformed(
+            flags in any::<u32>(),
+            overflow in (u64::from(u32::MAX) + 1)..=u64::MAX,
+            bad_char in b'a'..=b'z',
+        ) {
+            let valid = format!("\x1b[?{flags}u");
+            prop_assert_eq!(VerifyFilter::flags_report(valid.as_bytes()), Some(flags));
+
+            let too_big = format!("\x1b[?{overflow}u");
+            prop_assert_eq!(VerifyFilter::flags_report(too_big.as_bytes()), None);
+
+            let malformed = format!("\x1b[?{flags}{}u", char::from(bad_char));
+            prop_assert_eq!(VerifyFilter::flags_report(malformed.as_bytes()), None);
+        }
+
+        #[test]
+        fn verify_filter_is_strictly_single_shot(
+            first_flags in any::<u32>(),
+            second_flags in any::<u32>(),
+        ) {
+            let mut filter = VerifyFilter {
+                outstanding: true,
+                answered: None,
+            };
+            let first = format!("\x1b[?{first_flags}u");
+            let second = format!("\x1b[?{second_flags}u");
+
+            prop_assert_eq!(filter.classify(first.as_bytes()), ReplyDisposition::Consume);
+            prop_assert_eq!(filter.answered, Some(first_flags & DISAMBIGUATE_FLAG != 0));
+            prop_assert!(!filter.outstanding);
+
+            prop_assert_eq!(filter.classify(second.as_bytes()), ReplyDisposition::Forward);
+            prop_assert_eq!(filter.answered, Some(first_flags & DISAMBIGUATE_FLAG != 0));
+        }
+
+        #[test]
+        fn kitty_phase_transitions_depend_strictly_on_disambiguate_bit(flags in any::<u32>()) {
+            let mut kitty = KittyKeyboard::new();
+            prop_assert_eq!(kitty.phase(), KittyPhase::Inactive);
+            prop_assert!(!kitty.is_engaged());
+            prop_assert!(!kitty.pushed());
+
+            kitty.begin_verify();
+            prop_assert_eq!(kitty.phase(), KittyPhase::Verifying);
+            prop_assert!(kitty.is_engaged());
+            prop_assert!(kitty.pushed());
+
+            let reply = format!("\x1b[?{flags}u");
+            kitty.feed(reply.as_bytes(), std::time::Instant::now()).unwrap();
+            prop_assert!(!kitty.has_held_tokens());
+            prop_assert!(kitty.pushed());
+
+            if flags & DISAMBIGUATE_FLAG != 0 {
+                prop_assert_eq!(kitty.phase(), KittyPhase::Active);
+                prop_assert!(!kitty.verify_failed());
+            } else {
+                prop_assert_eq!(kitty.phase(), KittyPhase::Verifying);
+                prop_assert!(kitty.verify_failed());
+            }
+        }
+
+        #[test]
+        fn coalesced_ascii_keys_and_chunk_splits_preserve_order_and_fallback_semantics(
+            prefix_keys in prop::collection::vec(b'a'..=b'z', 0..16),
+            suffix_keys in prop::collection::vec(b'a'..=b'z', 0..16),
+            raw_flags in 0_u32..1024_u32,
+            chunk_sizes in prop::collection::vec(1_usize..=5_usize, 1..32),
+        ) {
+            let flags = raw_flags | DISAMBIGUATE_FLAG;
+            let mut stream = Vec::new();
+            stream.extend_from_slice(&prefix_keys);
+            stream.extend_from_slice(format!("\x1b[?{flags}u").as_bytes());
+            stream.extend_from_slice(&suffix_keys);
+
+            let now = std::time::Instant::now();
+            let mut whole = KittyKeyboard::new();
+            whole.begin_verify();
+            whole.feed(&stream, now).unwrap();
+            whole.finish().unwrap();
+
+            let mut chunked = KittyKeyboard::new();
+            chunked.begin_verify();
+            let mut offset = 0;
+            let mut idx = 0;
+            while offset < stream.len() {
+                let step = chunk_sizes[idx % chunk_sizes.len()];
+                let end = offset.saturating_add(step).min(stream.len());
+                chunked.feed(&stream[offset..end], now).unwrap();
+                offset = end;
+                idx += 1;
+            }
+            chunked.finish().unwrap();
+
+            prop_assert_eq!(whole.phase(), KittyPhase::Active);
+            prop_assert_eq!(chunked.phase(), KittyPhase::Active);
+
+            let mut whole_tokens = Vec::new();
+            while let Some(tok) = whole.take_token() {
+                whole_tokens.extend_from_slice(&tok);
+            }
+            let mut chunked_tokens = Vec::new();
+            while let Some(tok) = chunked.take_token() {
+                chunked_tokens.extend_from_slice(&tok);
+            }
+            let mut expected = Vec::new();
+            expected.extend_from_slice(&prefix_keys);
+            expected.extend_from_slice(&suffix_keys);
+            prop_assert_eq!(whole_tokens, expected.clone());
+            prop_assert_eq!(chunked_tokens, expected);
+
+            // Fallback preserves already-assembled held tokens and reports owed pop.
+            let mut fb = KittyKeyboard::new();
+            fb.begin_verify();
+            fb.feed(&prefix_keys, now).unwrap();
+            prop_assert!(fb.fallback());
+            prop_assert_eq!(fb.phase(), KittyPhase::Inactive);
+            prop_assert!(!fb.is_engaged());
+            prop_assert!(fb.pushed());
+            let mut drained = Vec::new();
+            while let Some(tok) = fb.take_token() {
+                drained.extend_from_slice(&tok);
+            }
+            prop_assert_eq!(drained, prefix_keys);
+            fb.pop_written();
+            prop_assert!(!fb.pushed());
+        }
     }
 }

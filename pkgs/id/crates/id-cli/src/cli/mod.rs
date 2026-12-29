@@ -51,10 +51,15 @@
 //!   doc          Documents: publish a file, fetch its bytes; list events, frontier, history
 //!   claim        Tag claims on any subject (set, clear, list, search)
 //!   compact      Reclaim live-class event bytes with one retention pass
+//!   backup       Whole-node streaming IDBUNDLE/2 online backup, verification, restore, and hosted sync
+//!   restore      Atomically verify and restore an IDBUNDLE/2 whole-node backup archive
+//!   instance     Manage persistent game and utility instances (policies, auto-saves, deterministic replays)
 //!   graph        Evaluate app plans and share portable graph collections
 //!   nav          Navigate the typed object graph (neighbors, backlinks, threads, history, path)
+//!   nav-export   Export this node's note graph as a stamped nav snapshot envelope
 //!   talk         Talk pages: post on and list an object's discussion
 //!   hosted       Push to, pull from and read heads of a hosted instance over the bridge
+//!   atlas        Search Atlas, the hosted cross-database search surface, with the operator scope
 //!   writer-sets  Writer sets in the event store (show, expand, discover)
 //!   migrate-tags Migrate existing files to name/file auto-tags (alias: migrate)
 //! ```
@@ -120,6 +125,8 @@ use std::path::PathBuf;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
 
+pub mod atlas;
+pub mod backup;
 pub mod claim;
 pub mod doc;
 pub mod gallery;
@@ -142,6 +149,8 @@ pub mod walk;
 pub mod world;
 pub mod writer_sets;
 
+pub use atlas::{AtlasCommand, AtlasTarget};
+pub use backup::{BackupCommand, InstanceCommand, RestoreArgs};
 pub use claim::{ClaimCommand, ClaimScope};
 pub use doc::DocCommand;
 pub use gallery::{GalleryArgs, GalleryCommand};
@@ -152,7 +161,7 @@ pub use login::{LoginBindingArgs, LoginCommand};
 pub use match_audit::MatchAuditCommand;
 pub use mcp::McpCommand;
 pub use moderation::ModerationCommand;
-pub use nav::{NavArgs, NavOp};
+pub use nav::{NavArgs, NavExportArgs, NavOp};
 pub use petname::PetnameCommand;
 pub use registry::{RegistryArgs, RegistryCommand};
 pub use setup::SetupArgs;
@@ -567,6 +576,24 @@ pub struct ServeArgs {
     /// for several.
     #[arg(long = "registry-key", value_name = "HEX", requires = "registry_lists")]
     pub registry_keys: Vec<String>,
+    /// Gossip the maintenance records (witness handovers, prune tombstones
+    /// and writer fences) of journals in this `GraphJournalStore` over
+    /// Iroh (`IDEA-0686`). Peers learn the rotations they missed. Every
+    /// record received is checked against its journal before it is held.
+    #[arg(
+        long = "journal-gossip-store",
+        value_name = "PATH",
+        requires = "journal_gossip_journals"
+    )]
+    pub journal_gossip_store: Option<PathBuf>,
+    /// A journal to gossip, as its 64-hex `raw-blake3-256` genesis ID.
+    /// Repeat for several.
+    #[arg(
+        long = "journal-gossip-journal",
+        value_name = "HEX",
+        requires = "journal_gossip_store"
+    )]
+    pub journal_gossip_journals: Vec<String>,
     /// Host a multiplayer world over Iroh (and `/ws/world` with `--web`).
     #[arg(long, requires = "world_admin_token")]
     pub world: bool,
@@ -1126,6 +1153,19 @@ pub enum Command {
     /// ```
     #[command(aliases = ["output", "out"])]
     Cat {
+        /// Read one verified ProseMirror checkpoint from an authorized local graph collection.
+        /// Supply a descriptor ID, or a signed path with --document-owner.
+        #[arg(long, requires = "document_key", conflicts_with_all = ["stdin", "hash", "name_only", "no_relay"])]
+        document_store: Option<PathBuf>,
+        /// Pinned public key of the note owner in this local collection.
+        #[arg(long, requires = "document_store")]
+        document_key: Option<String>,
+        /// Exact signing public key for the bound document name.
+        #[arg(long, requires = "document_store")]
+        document_owner: Option<String>,
+        /// Pin a signed revision. Without a pin there must be exactly one head.
+        #[arg(long, requires = "document_store")]
+        document_head: Option<String>,
         /// Names or hashes to output.
         ///
         /// If first arg is a 64-char hex node ID, content is fetched
@@ -1730,6 +1770,26 @@ pub enum Command {
         /// How many of each author's most recent applied events are always kept.
         #[arg(long, default_value_t = crate::commands::compact::DEFAULT_RETAIN_RECENT)]
         retain_recent: u32,
+        /// Compact all node `redb` store files in place using `redb::Database::compact()`.
+        #[arg(long)]
+        redb: bool,
+        /// Node data directory to compact when `--redb` is set (defaults to `.`).
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+    },
+    /// Whole-node streaming `IDBUNDLE/2` online backup, verification, restore, and hosted sync (`#22035`).
+    Backup {
+        /// Backup action to perform.
+        #[command(subcommand)]
+        command: BackupCommand,
+    },
+    /// Atomically verify and restore an `IDBUNDLE/2` whole-node backup archive (`#22035`).
+    Restore(RestoreArgs),
+    /// Manage persistent game and utility instances (policies, auto-saves, deterministic replays).
+    Instance {
+        /// Instance persistence action to perform.
+        #[command(subcommand)]
+        command: InstanceCommand,
     },
     /// Walk a typed graph snapshot: neighbors, backlinks, threads,
     /// history, or a bounded path (native graph navigation, #7612).
@@ -1745,6 +1805,15 @@ pub enum Command {
     /// id nav path NOTE --to REPLY --max-depth 4 --graph graph.json --json
     /// ```
     Nav(NavArgs),
+    /// Export this node's note graph as a stamped nav snapshot
+    /// envelope for the hosted id.nav executor (#32882): the same
+    /// projection `id nav` walks over the event store, serialized in
+    /// the `--graph` wire form inside a `NavSnapshotEnvelope`.
+    ///
+    /// ```bash
+    /// id nav-export --out snapshot.json
+    /// ```
+    NavExport(NavExportArgs),
     /// Post on and list an object's talk page: the signed discussion attached to it (#5834).
     ///
     /// A post is a signed `talk.post.v1` event, attributed to this node's key. Whoever can see
@@ -1795,6 +1864,29 @@ pub enum Command {
         /// The hosted action to run.
         #[command(subcommand)]
         command: HostedCommand,
+    },
+    /// Search Atlas, the fleet's cross-database search surface,
+    /// through its hosted Worker.
+    ///
+    /// This is the operator scope: the call states no Launchpad
+    /// user, so the answer is the unscoped one the Worker pins for
+    /// gate-token callers — the same surface the PM search door
+    /// fans out to. The per-user Launchpad ceiling is enforced on
+    /// the door's `launchpad:search` route, never here.
+    ///
+    /// # Examples
+    ///
+    /// ```bash
+    /// id atlas search provider quota registry
+    /// ID_ATLAS_TOKEN=<gate token> id atlas search provider quota registry
+    /// ```
+    Atlas {
+        /// Print JSON instead of lines.
+        #[arg(long, global = true)]
+        json: bool,
+        /// The atlas action to run.
+        #[command(subcommand)]
+        command: AtlasCommand,
     },
     /// Writer sets stored in the event store: show one, expand it, or discover
     /// sets by scope (writer-set spec §§4–5; issue #6690).

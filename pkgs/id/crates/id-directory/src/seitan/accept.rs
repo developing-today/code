@@ -127,7 +127,11 @@ pub fn parse(message: &[u8]) -> Result<Fields, ProofError> {
     if de.position() != message.len() as u64 {
         return Err(ProofError::Malformed);
     }
-    if wire.stage != "accept" || wire.version != VERSION {
+    if wire.stage != "accept"
+        || wire.version != VERSION
+        || wire.uid.trim().is_empty()
+        || wire.uid.chars().any(char::is_control)
+    {
         return Err(ProofError::Malformed);
     }
     let invite_id = InviteId::from_hex(&wire.invite_id).ok_or(ProofError::Malformed)?;
@@ -151,4 +155,29 @@ pub fn verify(public_key: &[u8; 32], proof: &Proof) -> Result<(), ProofError> {
     let signature = Signature::from_bytes(&proof.signature);
     key.verify_strict(&proof.message, &signature)
         .map_err(|_| ProofError::BadSignature)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod parse_uid_tests {
+    use super::{ProofError, message, parse};
+    use crate::seitan::derive::InviteId;
+
+    #[test]
+    fn empty_or_whitespace_uid_is_rejected_as_malformed() {
+        let id = InviteId::from_hex("6303ec430123456789abcdef01234527").unwrap();
+        for bad_uid in ["", "   ", "\t\n"] {
+            let encoded = message(bad_uid, 1, 1_700_000_000_000, &id).unwrap();
+            assert_eq!(parse(&encoded), Err(ProofError::Malformed));
+        }
+    }
+
+    #[test]
+    fn control_char_uid_is_rejected_as_malformed() {
+        let id = InviteId::from_hex("6303ec430123456789abcdef01234527").unwrap();
+        for bad_uid in ["alice\0", "alice\nbob", "alice\r", "alice\u{009b}31m"] {
+            let encoded = message(bad_uid, 1, 1_700_000_000_000, &id).unwrap();
+            assert_eq!(parse(&encoded), Err(ProofError::Malformed));
+        }
+    }
 }

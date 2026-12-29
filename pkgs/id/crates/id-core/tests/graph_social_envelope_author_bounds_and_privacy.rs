@@ -5,11 +5,11 @@ use id_core::graph::social_envelope::{EnvelopeError, MAX_AUTHOR_BYTES, SOCIAL_SC
 use id_core::graph::term::ObjectRef;
 use id_core::id_shape::{ContentId, HashProfile};
 
-fn cref(n: u8) -> ObjectRef {
+const fn cref(n: u8) -> ObjectRef {
     ObjectRef::Content(ContentId::new(HashProfile::RawBlake3_256, [n; 32]))
 }
 
-fn profile_with_author(author: String) -> SocialObject {
+const fn profile_with_author(author: String) -> SocialObject {
     SocialObject {
         object_id: cref(1),
         kind: SocialObjectKind::Profile,

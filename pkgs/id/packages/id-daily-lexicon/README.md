@@ -5,8 +5,46 @@ UTC day index at the host boundary for consistent indexing. The small v1 board
 rotates through 32 authored lowercase words. It is public and repeats; it is
 not a blind challenge service or a large dictionary.
 
-`Daily.grade` awards exact matches first and only counts unused occurrences
-for misplaced letters. Invalid inputs do not consume attempts. `Daily.replay`
-rebuilds status solely from the day and legal guesses, rejecting extra turns
-after the result. The core allows any five lowercase ASCII letters; dictionary
-membership, host, trivia and public ranking are not included.
+`Daily.solution(day)` returns the five-letter v1 answer for `day % 32`.
+`Daily.grade(answer, guess)` awards exact matches first and only counts unused
+occurrences for misplaced letters (`Mark`: `Exact`, `Present`, `Absent`).
+`Daily.guess(state, word)` applies one guess and returns a `Turn`
+(`{ state, marks, remaining }`) without consuming attempts on invalid inputs.
+`Daily.replay(day, guesses)` rebuilds `State` (`{ day, attempts, status }` with
+`Status`: `Playing`, `Won`, `Lost`) solely from the day and legal guesses,
+rejecting extra turns after the result (`Failure`: `BadAnswer`, `BadGuess`,
+`Finished`). The core allows any five lowercase ASCII letters; dictionary
+membership, trivia, and public ranking are not included; the companion `roc-stdio` terminal host lives in [`../../examples/daily-lexicon-stdio/README.md`](../../examples/daily-lexicon-stdio/README.md).
+
+## Public API (`Daily`)
+
+- **Types**:
+  - `Mark := [Exact, Present, Absent]`
+  - `Status := [Playing, Won, Lost]`
+  - `State := { day : U64, attempts : List(Str), status : Status }`
+  - `Turn := { state : State, marks : List(Mark), remaining : U64 }`
+  - `Failure := [BadAnswer, BadGuess, Finished]`
+- **Functions**:
+  - `solution : U64 -> Str` — returns the five-letter v1 answer for `day % 32`.
+  - `start : U64 -> State` — initializes a fresh six-guess state for `day`.
+  - `grade : Str, Str -> Try(List(Mark), Failure)` — grades `guess` against `answer`, rejecting invalid words with `BadAnswer` or `BadGuess`.
+  - `guess : State, Str -> Try(Turn, Failure)` — applies one guess to an active state, returning `Err(Finished)` once won or lost.
+  - `replay : U64, List(Str) -> Try(State, Failure)` — deterministically replays a full sequence of legal guesses from `start(day)`.
+
+## Testing
+
+Run with the repository-pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-daily-lexicon/tests/package.roc
+```
+
+The [consumer test manifest](tests/package.roc) exposes `Consumer`.
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

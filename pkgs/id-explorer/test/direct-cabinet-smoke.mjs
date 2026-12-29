@@ -43,6 +43,7 @@ async function fixture(route){
     case 'live/live.css':body=await web(example+'live.css')+await web('live/cabinet.css');break
     case 'live/river.mjs':body=await web(example+'river.mjs');break
     case 'live/controls.mjs':body=await web(runtime+'live-controls.mjs');break
+    case 'live/run-replay.mjs':body=await web(runtime+'run-replay.mjs');break
     case 'live/session.mjs':body=await web(runtime+'live-session.mjs');break
     case 'haven/account.mjs':body='export function accountDialog(){} export function signOut(){}';break
     default:

@@ -20,6 +20,38 @@ SparseSet(a) := { sparse : List(U64), keys : List(U64), items : List(a), capacit
     len : SparseSet(a) -> U64
     len = |store| List.len(store.keys)
 
+    ## Hard upper bound on sparse key range supported by empty.
+    max_key_limit : U64
+    max_key_limit = 65536
+
+    ## Configured exclusive upper bound on sparse keys (0..key_limit).
+    key_limit : SparseSet(a) -> U64
+    key_limit = |store| List.len(store.sparse)
+
+    ## Configured maximum number of dense components stored simultaneously.
+    capacity : SparseSet(a) -> U64
+    capacity = |store| store.capacity
+
+    ## Whether the sparse set currently holds zero components.
+    is_empty : SparseSet(a) -> Bool
+    is_empty = |store| len(store) == 0
+
+    ## Whether inserting a new key would fail with Full.
+    is_full : SparseSet(a) -> Bool
+    is_full = |store| len(store) >= store.capacity
+
+    ## Remaining free component slots before capacity is reached.
+    remaining_capacity : SparseSet(a) -> U64
+    remaining_capacity = |store|
+        if len(store) < store.capacity { store.capacity - len(store) } else { 0 }
+
+    ## Total membership check: Bool.True iff key is in range and currently present.
+    contains : SparseSet(a), U64 -> Bool
+    contains = |store, key| match List.get(store.sparse, key) {
+        Ok(encoded) => encoded != 0
+        Err(_) => Bool.False
+    }
+
     ## Parallel dense sequences. Removals fill a hole with the last entry.
     dense_keys : SparseSet(a) -> List(U64)
     dense_keys = |store| store.keys
@@ -77,8 +109,8 @@ SparseSet(a) := { sparse : List(U64), keys : List(U64), items : List(a), capacit
         } else if size == 0 or from_key >= until_key {
             Ok({ rows: [], next: Err(End) })
         } else {
-            capacity = if max_rows < size { max_rows } else { size }
-            match collect_page(store, from_key, until_key, capacity, List.with_capacity(capacity)) {
+            page_rows = if max_rows < size { max_rows } else { size }
+            match collect_page(store, from_key, until_key, page_rows, List.with_capacity(page_rows)) {
                 Ok(page) => Ok(page)
                 Err(InvalidStore) => Err(InvalidStore)
             }
@@ -187,4 +219,26 @@ SparseSet(a) := { sparse : List(U64), keys : List(U64), items : List(a), capacit
             }
         }
     }
+}
+
+expect {
+    s0 = SparseSet.empty(8, 2) ?? crash "valid limits"
+    s1 = SparseSet.put(s0, 3, "alpha") ?? crash "insert first"
+    s2 = SparseSet.put(s1, 6, "beta") ?? crash "insert second"
+    removed = SparseSet.remove(s2, 3) ?? crash "remove first"
+    SparseSet.max_key_limit == 65536
+        and SparseSet.key_limit(s0) == 8
+        and SparseSet.capacity(s0) == 2
+        and SparseSet.is_empty(s0)
+        and !SparseSet.is_full(s0)
+        and SparseSet.remaining_capacity(s0) == 2
+        and !SparseSet.contains(s0, 3)
+        and SparseSet.contains(s1, 3)
+        and !SparseSet.contains(s1, 99)
+        and SparseSet.is_full(s2)
+        and SparseSet.remaining_capacity(s2) == 0
+        and removed.value == "alpha"
+        and !SparseSet.contains(removed.store, 3)
+        and SparseSet.contains(removed.store, 6)
+        and SparseSet.remaining_capacity(removed.store) == 1
 }

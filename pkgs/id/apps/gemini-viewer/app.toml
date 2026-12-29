@@ -3,6 +3,8 @@ id = "gemini-viewer"
 name = "Gemini Viewer"
 version = "0.1.0"
 description = "Gemini protocol viewer with full Gemtext parsing, TLS SHA-256 TOFU pinning, status 10/11/20/30/40/51/60 handling, and redirect loop protection."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

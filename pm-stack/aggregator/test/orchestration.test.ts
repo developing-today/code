@@ -370,6 +370,17 @@ describe("orchestration provenance contract (#1110)", () => {
     });
   });
 
+  test("rejects generatedAt beyond 60s future skew while accepting a 30s clock lead (#29258)", () => {
+    const now = Date.now();
+    const tooFarAhead = { ...LIVE_SHAPE, generatedAt: new Date(now + 61_000).toISOString() };
+    const withinTolerance = { ...LIVE_SHAPE, generatedAt: new Date(now + 30_000).toISOString() };
+
+    expect(orchestrationSectionProblem(tooFarAhead)).toBe("generatedAt");
+    expect(normalizeOrchestrationSection(tooFarAhead)).toBeNull();
+    expect(orchestrationSectionProblem(withinTolerance)).toBeNull();
+    expect(normalizeOrchestrationSection(withinTolerance)?.generatedAt).toBe(withinTolerance.generatedAt);
+  });
+
   test("rejects malformed provenance forms, naming the field", () => {
     for (const provenance of [42, {}, { sources: "fleet feed" }, { sources: ["ok", 7] }, { sources: [], runId: 5 }]) {
       const bad = { ...LIVE_SHAPE, provenance };
@@ -450,6 +461,17 @@ describe("live source orchestration states (#1140)", () => {
     expect(src.provenance().orchestration).toContain("invalid");
     expect(src.provenance().orchestration).toContain("provenance");
     expect(src.provenance().orchestration).not.toContain("has not published");
+  });
+
+  test("invalid: a far-future section is rejected by the live serving path (#29258)", async () => {
+    const future = { ...LIVE_SHAPE, generatedAt: new Date(Date.now() + 120_000).toISOString() };
+    const src = await sourceWithFeed({ orchestration: future });
+
+    expect(await src.orchestration()).toBeNull();
+    expect(src.diagnostics?.().orchestration.state).toBe("invalid");
+    expect(src.diagnostics?.().orchestration.failedChecks).toContain("generatedAt");
+    expect(src.provenance().orchestration).toContain("invalid");
+    expect(src.provenance().orchestration).toContain("generatedAt");
   });
 
   test("live: the published shape is served with its run id", async () => {

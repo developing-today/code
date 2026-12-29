@@ -1,4 +1,9 @@
 import lib.RocCap
+import kit.Tape
+import rng.Rng
+import lib.RocText
+import kit.Record
+import lib.RocList
 
 # Berzerk Rooms: shoot your way through a run of robot rooms.
 #
@@ -30,7 +35,7 @@ Model : {
     seed : U64, difficulty : U64, room : U64, entry : U64, cells : List(U8),
     robots : List(U64), at : U64, alive : Bool, facing : U64, shots : List(Shot),
     otto : U64, rbeats : U64, beats : U64, kills : U64, score : U64, intent : Str,
-    phase : Str, path : Str,
+    phase : Str, path : Str, paused : Bool,
 }
 
 Game := {}.{
@@ -85,31 +90,10 @@ max_beats : U64
 max_beats = 600
 
 max_path : U64
-max_path = 1000
+max_path = 2400
 
 seed_count : U64
 seed_count = 90
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
 
 on_border : U64 -> Bool
 on_border = |i| {
@@ -176,13 +160,13 @@ Layout : { rng : U64, cells : List(U8) }
 ## Draws posts until every door can be reached from the way in.
 layout_room : U64, U64 -> Layout
 layout_room = |rng, entry| {
-    shell = List.map(indices(cell_count), |i| if (on_border(i) and !(is_door(i))) or i == pick(doors, entry) { wall_c } else { floor_c })
+    shell = List.map(RocList.indices(cell_count), |i| if (on_border(i) and !(is_door(i))) or i == pick(doors, entry) { wall_c } else { floor_c })
     drawn = List.fold(posts, { rng, cells: shell }, |acc, post| {
-        d = sample(acc.rng, 4)
+        d = Rng.park_miller_sample(acc.rng, 4)
         { rng: d.rng, cells: set_walls(acc.cells, List.map([0, 1, 2], |k| if k == 0 { post } else if k == 1 { step(post, d.index) } else { step(step(post, d.index), d.index) })) }
     })
     way_in = pick(inside, entry)
-    seen = flood(drawn.cells, [way_in], List.map(indices(cell_count), |i| i == way_in))
+    seen = flood(drawn.cells, [way_in], List.map(RocList.indices(cell_count), |i| i == way_in))
     if List.all(inside, |c| List.get(seen, c) ?? Bool.False) { drawn } else { layout_room(drawn.rng, entry) }
 }
 
@@ -202,7 +186,7 @@ place_robots = |cells, at, want, rng, placed, tries| {
     if List.len(placed) >= want or tries >= 400 {
         placed
     } else {
-        d = sample(rng, cell_count)
+        d = Rng.park_miller_sample(rng, cell_count)
         k = d.index
         fits = kind_at(cells, k) == floor_c and !(on_border(k)) and dist(k, at) >= 6 and !(List.any(placed, |p| p == k))
         place_robots(cells, at, want, d.rng, if fits { List.append(placed, k) } else { placed }, tries + 1)
@@ -216,7 +200,7 @@ start = |seed, difficulty| {
     {
         seed: s, difficulty, room: 0, entry: 0, cells: first.cells, robots: first.robots,
         at: first.at, alive: Bool.True, facing: 3, shots: [], otto: gone, rbeats: 0, beats: 0,
-        kills: 0, score: 0, intent: "", phase: "in_progress", path: "",
+        kills: 0, score: 0, intent: "", phase: "in_progress", path: "", paused: Bool.False,
     }
 }
 
@@ -296,7 +280,7 @@ next_room = |m, door| {
 Crowd : { robots : List(U64), alive : Bool, shots : List(Shot), kills : U64, score : U64 }
 
 robots_act : Model -> Crowd
-robots_act = |m| List.fold(indices(List.len(m.robots)), { robots: m.robots, alive: m.alive, shots: m.shots, kills: m.kills, score: m.score }, |acc, i| {
+robots_act = |m| List.fold(RocList.indices(List.len(m.robots)), { robots: m.robots, alive: m.alive, shots: m.shots, kills: m.kills, score: m.score }, |acc, i| {
     r = pick(acc.robots, i)
     if r == gone or !(acc.alive) {
         acc
@@ -325,7 +309,7 @@ Flight : { robots : List(U64), alive : Bool, kills : U64, score : U64, kept : Li
 fly : List(U8), U64, Crowd -> Flight
 fly = |cells, player, crowd| List.fold(crowd.shots, { robots: crowd.robots, alive: crowd.alive, kills: crowd.kills, score: crowd.score, kept: [] }, |acc, shot| {
     strides = if shot.own == 1 { 2 } else { 1 }
-    out = List.fold(indices(strides), { shot, live: Bool.True, robots: acc.robots, alive: acc.alive, kills: acc.kills, score: acc.score }, |st, _k| {
+    out = List.fold(RocList.indices(strides), { shot, live: Bool.True, robots: acc.robots, alive: acc.alive, kills: acc.kills, score: acc.score }, |st, _k| {
         if !(st.live) or !(st.alive) {
             st
         } else {
@@ -382,24 +366,44 @@ tick = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
+
+canon : Str -> Str
+canon = |key|
+    if key == "up" or key == "k" { "w" }
+    else if key == "left" or key == "h" { "a" }
+    else if key == "down" or key == "j" { "s" }
+    else if key == "right" or key == "l" { "d" }
+    else if key == "fire" or key == "enter" or key == "space" { "x" }
+    else if key == "pause" { "p" }
+    else { key }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw| {
+    key = canon(raw)
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if (key == "next" or key == "n") and m.phase == "won" {
+        ## Endless: room four and beyond, robots keep growing, score carries.
+        entry = opposite(m.entry)
+        fresh = build_room(m.seed, m.room, entry)
+        capped({ ..m, entry: entry, cells: fresh.cells, robots: fresh.robots, at: fresh.at, facing: 3 - entry, shots: [], otto: gone, rbeats: 0, phase: "in_progress", paused: Bool.False, path: "${m.path}n" })
+    }
     else if m.phase != "in_progress" { m }
+    else if key == "p" { capped({ ..m, paused: !m.paused, path: "${m.path}p" }) }
+    else if m.paused { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" { capped({ ..m, intent: key, path: "${m.path}${key}" }) }
     else { m }
+}
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)
+wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 250)
 
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 square : Model, U64 -> List(U8)
 square = |m, i| {
@@ -418,7 +422,7 @@ square = |m, i| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |row| as_text(List.join(List.map(indices(cols), |col| square(m, row * cols + col))))), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(rows), |row| RocText.text_of(List.join(List.map(RocList.indices(cols), |col| square(m, row * cols + col))))), "\n")
 
 robots_left : Model -> U64
 robots_left = |m| List.len(List.keep_if(m.robots, |r| r != gone))
@@ -426,60 +430,53 @@ robots_left = |m| List.len(List.keep_if(m.robots, |r| r != gone))
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "Out of the third room! Reset to play again." }
+    if m.phase == "won" { "Out of the third room! Press n / [next] for endless rooms, reset to play again." }
     else if m.phase == "lost" and Str.count_utf8_bytes(m.path) >= max_path { "Out of moves. Reset to retry." }
     else if m.phase == "lost" and m.alive { "Time is up. Reset to retry." }
     else if m.phase == "lost" { "Zapped. Reset to retry." }
+    else if m.paused { "Paused. P or [Pause] to resume." }
+    else if List.any(m.robots, |r| r != gone and aim(m.cells, r, m.at) < 4) { "In a robot's sights - move or fire!" }
     else if m.path == "" { "WASD steps and X fires the way you face. Walls are live; leave by a door." }
     else if m.otto != gone { "Otto is in the room. Get out!" }
     else { "Shots turn back once off a wall. Robots that bump into walls are gone." }
 
 view : Model -> Str
 view = |m| {
-    shown = if m.room >= rooms_to_win { rooms_to_win } else { m.room + 1 }
+    shown = m.room + 1
+    room_label = if m.room >= rooms_to_win { "Room ${shown.to_str()} endless" } else { "Room ${shown.to_str()} of ${rooms_to_win.to_str()}" }
+    queued = if m.intent == "x" { "  Next: fire" } else if m.intent != "" { "  Next: step" } else { "" }
     otto = if m.otto != gone { "Otto is in" } else if m.rbeats >= budget(m.difficulty) { "Otto is due" } else { "Otto in ${(budget(m.difficulty) - m.rbeats).to_str()}" }
-    status = "Beat ${m.beats.to_str()}  Robots left ${robots_left(m).to_str()}  ${otto}"
-    hint = if m.path == "" { "WASD step  X fire  V level before play" } else { "WASD step  X fire" }
-    "BERZERK ROOMS  ${level(m)}  Room ${shown.to_str()} of ${rooms_to_win.to_str()}  ${m.score.to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
+    status = "Beat ${m.beats.to_str()}  Robots left ${robots_left(m).to_str()}  ${otto}${queued}"
+    hint = "[^ up] [< left] [v down] [> right] [FIRE fire] [next] [Pause pause] [Reset reset]"
+    "BERZERK ROOMS  ${level(m)}  ${room_label}  ${m.score.to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = m.score.to_str()
-    result = "{\"app_id\":\"berzerk-rooms\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Berzerk Rooms ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"kills\":${m.kills.to_str()},\"rooms\":${m.room.to_str()},\"beats\":${m.beats.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "berzerk-rooms", title: "Berzerk Rooms", phase: m.phase, level: level(m), difficulty: m.difficulty, score: m.score,
+    fields: [{ name: "kills", value: m.kills }, { name: "rooms", value: m.room }, { name: "beats", value: m.beats }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, tape_key)
+
+## A dot on the tape is a manual tick.
+tape_key : Model, Str -> Model
+tape_key = |m, key| if key == "." { update(m, 1, "tick") } else if key == "n" { update(m, 1, "next") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the rooms and the run.
 snapshot : Model -> Str
-snapshot = |m| "BR1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("BR1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("BR1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "BR1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -541,3 +538,20 @@ expect restore("${snapshot(play(init(0), "d."))}q") == init(0)
 expect restore("BR1104") == init(0) and restore("BR1002") == init(0) and restore("BR1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1400")
 expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !(Str.contains(wants(init(0)), "time.tick")) and !(Str.contains(wants(play(init(0), route_zero)), "time.tick"))
+
+expect update(start(0, 1), 1, "reset").difficulty == 1
+expect update(init(0), 1, "up") == update(init(0), 1, "w") and update(init(0), 1, "fire") == update(init(0), 1, "x")
+expect Str.contains(view(init(0)), "[FIRE fire]")
+expect {
+    won = play(init(0), route_zero)
+    again = update(won, 1, "next")
+    won.phase == "won" and again.phase == "in_progress" and again.room == 3 and List.len(again.robots) == 6 and again.score == won.score
+    and restore(snapshot(again)) == again
+}
+
+## Lane RS union: pause freezes beats and round-trips through snapshot.
+expect {
+    paused = play(init(0), "dp")
+    paused.paused and update(paused, 1, "tick") == paused and restore(snapshot(paused)) == paused
+        and !(Str.contains(wants(paused), "time.tick"))
+}

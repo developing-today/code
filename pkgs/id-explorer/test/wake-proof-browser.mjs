@@ -55,6 +55,7 @@ try {
     }
     const read = {
       "/try/reach/wake-proof.mjs": "reach/wake-proof.mjs",
+      "/try/player/run-replay.mjs": "../id/examples/roc-web-wasm/web/run-replay.mjs",
       "/try/player/live-session.mjs": "../id/examples/roc-web-wasm/web/live-session.mjs",
       "/try/player/club/score-proof.mjs": "player/club/score-proof.mjs",
     }[path];

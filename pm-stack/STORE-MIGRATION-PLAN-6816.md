@@ -150,7 +150,10 @@ still pass the DSN as `-d` argv; file input is **not** a promise that credential
 never enter a subprocess argument. Suites:
 `pm-stack/scripts/kaneo-cutover.test.sh` (driver gates) and
 `pm-stack/scripts/fence-check.test.sh` (fencing rule), both run by
-`.github/workflows/pm-stack-tests.yml`.
+[`.github/workflows/pm-stack-tests.yml`](../.github/workflows/pm-stack-tests.yml)
+(nightly `17 7 * * *` UTC + `workflow_dispatch`, `5–20 min` per-job timeout;
+tracked in [`doc/fleet-schedule-registry.md`](../doc/fleet-schedule-registry.md)
+Surface 4).
 
 ### One-hour Kaneo recovery evidence
 

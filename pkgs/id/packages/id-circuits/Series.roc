@@ -50,4 +50,100 @@ Series := {}.{
         }
     }
 
+    ## Total resistance of count identical ideal resistors in series (1..=64).
+    uniform_resistance : U64, U64 -> Try(U64, Failure)
+    uniform_resistance = |ohms, count| {
+        if count == 0 { Err(Failure.Empty) }
+        else if count > 64 { Err(Failure.TooManyResistors) }
+        else {
+            wide = U64.to_u128(ohms) * U64.to_u128(count)
+            if wide > 18_446_744_073_709_551_615.U128 { Err(Failure.Overflow) }
+            else { Ok(U128.to_u64_wrap(wide)) }
+        }
+    }
+
+    ## Return Bool.True iff the series current has no fractional remainder.
+    current_is_exact : Current -> Bool
+    current_is_exact = |value| value.remainder == 0
+
+    ## Return Bool.True iff the voltage drop has no fractional remainder.
+    drop_is_exact : Drop -> Bool
+    drop_is_exact = |value| value.remainder == 0
+}
+
+expect match Series.resistance([100, 220, 330]) {
+    Ok(total) => total == 650
+    Err(_) => Bool.False
+}
+
+expect match Series.resistance([]) {
+    Err(Series.Failure.Empty) => Bool.True
+    _ => Bool.False
+}
+
+expect match Series.resistance(List.repeat(1.U64, 65)) {
+    Err(Series.Failure.TooManyResistors) => Bool.True
+    _ => Bool.False
+}
+
+expect match Series.resistance([18_446_744_073_709_551_615, 1]) {
+    Err(Series.Failure.Overflow) => Bool.True
+    _ => Bool.False
+}
+
+expect match Series.current(1000, [0, 0]) {
+    Err(Series.Failure.ZeroResistance) => Bool.True
+    _ => Bool.False
+}
+
+expect match Series.current(1000, [100, 150]) {
+    Ok(c) => c.whole_microamps == 4 and c.remainder == 0 and c.denominator == 250 and Series.current_is_exact(c)
+    Err(_) => Bool.False
+}
+
+expect match Series.current(10, [3]) {
+    Ok(c) => c.whole_microamps == 3 and c.remainder == 1 and c.denominator == 3 and !Series.current_is_exact(c)
+    Err(_) => Bool.False
+}
+
+expect match Series.voltage_drops(1000, [100, 300]) {
+    Ok([first, second]) =>
+        first.whole_microvolts == 250
+            and Series.drop_is_exact(first)
+            and second.whole_microvolts == 750
+            and Series.drop_is_exact(second)
+    _ => Bool.False
+}
+
+expect match Series.voltage_drops(10, [1, 2]) {
+    Ok([first, second]) =>
+        first.whole_microvolts == 3
+            and first.remainder == 1
+            and first.denominator == 3
+            and !Series.drop_is_exact(first)
+            and second.whole_microvolts == 6
+            and second.remainder == 2
+            and second.denominator == 3
+            and !Series.drop_is_exact(second)
+    _ => Bool.False
+}
+
+expect match Series.uniform_resistance(470, 4) {
+    Ok(total) => total == 1880
+    Err(_) => Bool.False
+}
+
+expect match Series.uniform_resistance(100, 0) {
+    Err(Series.Failure.Empty) => Bool.True
+    _ => Bool.False
+}
+
+expect match Series.uniform_resistance(100, 65) {
+    Err(Series.Failure.TooManyResistors) => Bool.True
+    _ => Bool.False
+}
+
+expect match Series.uniform_resistance(10_000_000_000_000_000_000, 2) {
+    Err(Series.Failure.Overflow) => Bool.True
+    _ => Bool.False
 }

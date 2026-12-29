@@ -1,3 +1,6 @@
+// ABI reference: tests `../web/live-controls.mjs` input bindings for
+// `../ABI.md` (`../platform.roc`, Web Wasm ABI v1, `web_abi_version() -> 1`,
+// 14 `web_*` exports + linear `memory`; peer to `../../roc-world/ABI.md`).
 import assert from "node:assert/strict";
 import test from "node:test";
 import { liveControls } from "../web/live-controls.mjs";

@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
 set -euo pipefail
-if (( $# )); then echo "Unexpected argument $1" >&2; exit 2; fi
+if (($#)); then
+  echo "Unexpected argument $1" >&2
+  exit 2
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
 source ../../../examples/roc-toolchain.sh

@@ -374,12 +374,6 @@ func (a *App) CmdDaemon(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	// The daemon's one task store, shared with its MCP surface at
-	// MCPServer() (issue #1555). Set here, where the daemon server
-	// exists in this process; commands that never build one leave it
-	// nil and their MCP servers keep private stores.
-	a.daemonStore = srv.TaskStore()
-
 	// mcpx's own MCP server, on the listeners the daemon already has. Built
 	// here because the daemon cannot import the CLI that builds it, and
 	// mounted rather than given a listener of its own: two HTTP servers with
@@ -432,20 +426,22 @@ func (a *App) CmdDaemon(ctx context.Context, args []string) error {
 		srv.PublishLifecycle(event, attrs)
 	}
 
-	if *takeover {
-		ho, err := srv.TakeOver()
-		if err != nil {
-			return err
+	if err := a.bindDaemonAndOpenTaskStore(srv, func() error {
+		if *takeover {
+			ho, err := srv.TakeOver()
+			if err != nil {
+				return err
+			}
+			// systemd must learn the new main PID before the old one exits, or it
+			// treats the old process's exit as the service stopping.
+			if err := sdnotify.MainPID(os.Getpid()); err != nil {
+				logger.Printf("systemd readiness: %v", err)
+			}
+			if err := ho.Done(); err != nil {
+				logger.Printf("releasing the previous daemon: %v", err)
+			}
+			return nil
 		}
-		// systemd must learn the new main PID before the old one exits, or it
-		// treats the old process's exit as the service stopping.
-		if err := sdnotify.MainPID(os.Getpid()); err != nil {
-			logger.Printf("systemd readiness: %v", err)
-		}
-		if err := ho.Done(); err != nil {
-			logger.Printf("releasing the previous daemon: %v", err)
-		}
-	} else {
 		port := a.Settings().Int("daemon.port")
 		// File settings are shared across config-keyed daemons, but a TCP
 		// port cannot be. Background CLI daemons are reached by their Unix
@@ -465,6 +461,9 @@ func (a *App) CmdDaemon(ctx context.Context, args []string) error {
 		if err := sdnotify.Ready(); err != nil {
 			logger.Printf("systemd readiness: %v", err)
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	defer func() {
 		stop := map[string]any{logging.KeyEvent: "daemon.stop"}
@@ -477,6 +476,21 @@ func (a *App) CmdDaemon(ctx context.Context, args []string) error {
 		srv.WarmAsync()
 	}
 	return srv.Serve(ctx)
+}
+
+// bindDaemonAndOpenTaskStore initializes tasks.db only after the daemon has
+// successfully bound its listeners or completed takeover. A failed duplicate
+// start must not run task-store recovery against the active daemon's database,
+// and takeover must let the predecessor finish draining before that recovery.
+func (a *App) bindDaemonAndOpenTaskStore(srv *daemon.Server, bind func() error) error {
+	if err := bind(); err != nil {
+		return err
+	}
+	// The daemon's one task store is shared with its MCP surface at
+	// MCPServer() (issue #1555). Commands that never build a daemon leave
+	// daemonStore nil and their MCP servers keep private stores.
+	a.daemonStore = srv.TaskStore()
+	return nil
 }
 
 // CmdMan prints the manual page.

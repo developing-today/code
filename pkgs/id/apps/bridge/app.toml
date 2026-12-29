@@ -3,6 +3,8 @@ id = "bridge"
 name = "Bridge"
 version = "0.1.0"
 description = "Deterministic four-seat Bridge deal with private hand projections and a committed deck."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

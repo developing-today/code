@@ -21,19 +21,24 @@ Repository CI runs on `main` only, and the book follows the same policy.
 
 ### `fleet-docs.yml` — build only
 
-`.github/workflows/fleet-docs.yml` mirrors the mcpx build job: on push to `main` and on `workflow_dispatch`, it builds `.#fleet-docs`, stages the result, and verifies the rendered site (the index page exists). It **never deploys**. Its job is to fail by name on `main` when a chapter breaks the build — a missing `SUMMARY.md` target under `create-missing = false`, a bad link, a broken derivation — before the deploy path is involved.
+`.github/workflows/fleet-docs.yml` mirrors the mcpx build job: on push to `main`, nightly on its schedule (`17 7 * * *` UTC, tracked in `doc/fleet-schedule-registry.md` Surface 4), and on `workflow_dispatch`, it builds `.#fleet-docs`, stages the result, and verifies the rendered site (the index page exists). It **never deploys**. Its job is to fail by name on `main` when a chapter breaks the build — a missing `SUMMARY.md` target under `create-missing = false`, a bad link, a broken derivation — before the deploy path is involved.
 
 ### `mcpx-docs.yml` — the combined Pages deploy
 
-The deploy lives inside the existing `.github/workflows/mcpx-docs.yml`, whose deploy staging gains the fleet book. The reason is a hard constraint of GitHub Pages:
+The deploy lives inside the existing `.github/workflows/mcpx-docs.yml` (running on pushes to `main`, nightly at `17 7 * * *` UTC per `doc/fleet-schedule-registry.md` Surface 4, and on `workflow_dispatch`), whose deploy staging includes the fleet book alongside the other books in this repository. The reason is a hard constraint of GitHub Pages:
 
 **One repository has one Pages site, and a Pages deploy replaces the whole site.**
 
-The mcpx book already occupies `https://developing-today.github.io/code/`. A fleet-only deploy would publish an artifact containing only the fleet book — and wipe the mcpx book off the site. So the deploy job builds both books and stages one combined site:
+The mcpx book already occupies `https://developing-today.github.io/code/`. A fleet-only deploy would publish an artifact containing only the fleet book — and wipe the mcpx book and every sibling book off the site. So the deploy job builds all seven books and stages one combined site:
 
 ```text
 site/          ← the mcpx book, built with siteUrl "/code/"
 site/fleet/    ← the fleet book, built with siteUrl "/code/fleet/"
+site/atlas/    ← the atlas book, built with siteUrl "/code/atlas/"
+site/id/       ← the id book, built with siteUrl "/code/id/"
+site/code/     ← the Code Book, built with siteUrl "/code/code/"
+site/lab/      ← the Lab Book, built with siteUrl "/code/lab/"
+site/pm/       ← the PM book, built with siteUrl "/code/pm/"
 ```
 
 The fleet book is therefore reached at `https://developing-today.github.io/code/fleet/`, and its `siteUrl` is `/code/fleet/` — the `/code/` project-site prefix plus the `fleet/` staging directory. The combined artifact then goes through the same publish shape as before: a staging job (`configure-pages` + `upload-pages-artifact`) and a separate publish job with the `pages` concurrency group and one retry, the job boundary existing so the Pages artifact metadata has time to propagate before `deploy-pages` fetches it.

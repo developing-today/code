@@ -32,10 +32,8 @@
 //! - Reads never rewrite the stored bytes and never mint a new
 //!   artifact ID: [`MetadataProjection::artifact_id`] is the exact-byte
 //!   identity of design §2 over the bytes handed in, identical before
-//!   and after projection. (When #19502's `metadata_identity` helper
-//!   lands, the private `exact_byte_id` below should delegate to it;
-//!   the contract — hash the exact bytes, never a reserialization —
-//!   is the same.)
+//!   and after projection. The reader and writer use the shared
+//!   [`crate::metadata_identity::metadata_artifact_id`] function.
 //!
 //! Parsing is bounded: at most [`MAX_INPUT_BYTES`] of input and
 //! [`MAX_DEPTH`] of container nesting (counting containers, matching
@@ -44,9 +42,9 @@
 //! untouched and nothing is projected.
 
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
+use crate::metadata_identity::metadata_artifact_id;
 use crate::shards::Tier;
 
 /// The schema version this reader projects.
@@ -124,7 +122,6 @@ pub fn write_item_metadata_v1(
         ));
     };
 
-    let stable_identity = format!("atlas-item-id/v1\n{}\n{}", input.unit_id, input.source);
     let mut chunking = Map::new();
     chunking.insert(
         "strategy".to_string(),
@@ -146,11 +143,11 @@ pub fn write_item_metadata_v1(
     let mut fields = Map::new();
     fields.insert(
         "identity".to_string(),
-        Value::String(exact_byte_id(stable_identity.as_bytes())),
+        Value::String(item_identity(input.unit_id, input.source)),
     );
     fields.insert(
         "content_hash".to_string(),
-        Value::String(exact_byte_id(input.text.as_bytes())),
+        Value::String(metadata_artifact_id(input.text.as_bytes())),
     );
     fields.insert(
         "source".to_string(),
@@ -286,15 +283,8 @@ pub struct MetadataProjection {
     pub reports: Vec<ProjectionReport>,
 }
 
-fn exact_byte_id(exact_bytes: &[u8]) -> String {
-    let digest = Sha256::digest(exact_bytes);
-    let mut id = String::with_capacity("sha256:".len() + 64);
-    id.push_str("sha256:");
-    for byte in digest {
-        use std::fmt::Write as _;
-        write!(&mut id, "{byte:02x}").expect("writing to String cannot fail");
-    }
-    id
+pub(crate) fn item_identity(unit_id: &str, source: &str) -> String {
+    metadata_artifact_id(format!("atlas-item-id/v1\n{unit_id}\n{source}").as_bytes())
 }
 
 /// Maximum container nesting in `bytes`, counting `{`/`[` openers
@@ -630,7 +620,7 @@ fn project_field(
 /// Read one Atlas metadata value from its exact bytes and project it
 /// per the module docs. The input is never modified.
 pub fn project_metadata(exact_bytes: &[u8]) -> MetadataProjection {
-    let artifact_id = exact_byte_id(exact_bytes);
+    let artifact_id = metadata_artifact_id(exact_bytes);
     let mut reports = Vec::new();
     let bare =
         |status: Compatibility, schema_version: Option<u64>, reports: Vec<ProjectionReport>| {
@@ -842,6 +832,7 @@ pub fn project_metadata(exact_bytes: &[u8]) -> MetadataProjection {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    use sha2::{Digest, Sha256};
 
     // In-package copy of the design-doc fixture at
     // doc/2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/fixtures/atlas-metadata-v1.json

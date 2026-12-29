@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 
 struct Reader<'a>(&'a str);
 
-fn word_char(c: char) -> bool {
+const fn word_char(c: char) -> bool {
     c == '_' || c.is_ascii_alphanumeric()
 }
 
@@ -316,7 +316,7 @@ impl Reader<'_> {
         let key = if self.take(".") {
             self.name()?
         } else {
-            "id".to_string()
+            "id".to_owned()
         };
         let label = if key == "id" {
             var.clone()

@@ -72,6 +72,26 @@ Controls := {}.{
         cleared = sample(state, 0)
         { held: 0, pressed: 0, released: cleared.released }
     }
+
+    ## Query whether a single button transitioned to pressed since the last consume.
+    was_pressed : State, U64 -> Bool
+    was_pressed = |state, bit| is_down(state.pressed, bit)
+
+    ## Query whether a single button transitioned to released since the last consume.
+    was_released : State, U64 -> Bool
+    was_released = |state, bit| is_down(state.released, bit)
+
+    ## Return true when a valid button mask has at least one button held.
+    any_down : U64 -> Bool
+    any_down = |mask| valid(mask) and mask != 0
+
+    ## Return true when either pressed or released edges are latched for the next tick.
+    has_edges : State -> Bool
+    has_edges = |state| (valid(state.pressed) and state.pressed != 0) or (valid(state.released) and state.released != 0)
+
+    ## Return true when no buttons are held and no edges are pending.
+    is_idle : State -> Bool
+    is_idle = |state| state.held == 0 and state.pressed == 0 and state.released == 0
 }
 
 direction : Bool, Bool -> I64
@@ -105,4 +125,24 @@ edges = |state, mask, bit| {
         }
         edges(next, mask, bit * 2)
     }
+}
+
+expect Controls.is_idle(Controls.initial) and
+    !Controls.has_edges(Controls.initial) and
+    !Controls.any_down(0) and
+    !Controls.any_down(256) and
+    Controls.any_down(Controls.primary)
+
+expect {
+    pressed = Controls.press(Controls.initial, Controls.primary)
+    tapped = Controls.release(pressed, Controls.primary)
+    consumed = Controls.consume(tapped)
+    blurred = Controls.blur(Controls.press(Controls.initial, Controls.up))
+    Controls.was_pressed(tapped, Controls.primary) and
+        Controls.was_released(tapped, Controls.primary) and
+        Controls.has_edges(tapped) and
+        !Controls.is_idle(tapped) and
+        Controls.is_idle(consumed) and
+        !Controls.was_pressed(blurred, Controls.up) and
+        Controls.was_released(blurred, Controls.up)
 }

@@ -3,7 +3,10 @@
 One row per port claimed, reserved, or observed on the laptop.
 This file is the source of truth for "who owns port N on amd":
 before any service claims a new port, check here first, and add
-its row in the same change that claims it.
+its row in the same change that claims it. For the companion
+inventory of laptop systemd timers and PM-stack process intervals
+(Surface 2b and Surface 6), see
+[doc/fleet-schedule-registry.md](../doc/fleet-schedule-registry.md).
 
 Audit: 2026-11-05 (pm-stack overhaul, Phase A). Method: every
 row's _Source of truth_ is a committed repo file (path:line at

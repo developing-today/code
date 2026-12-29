@@ -315,6 +315,22 @@ fn bad_captures_are_refused_before_any_creation() {
             bytes: MAX_CAPTURE_BYTES + 1
         })
     );
+    for bad_url in [
+        "gemini://   ",
+        "gemini:///no-host",
+        "gemini://?query",
+        "gemini://#frag",
+        "gemini://example.org/with space",
+    ] {
+        assert!(
+            matches!(
+                file_capture(&mut ledger, &cap, bad_url, b"# x", NOW),
+                Err(CurationError::NotGemini(_))
+            ),
+            "expected NotGemini for {bad_url:?}"
+        );
+    }
+    assert_eq!(ledger.used(&cap.grant), 0);
     assert!(file_capture(&mut ledger, &cap, "GEMINI://example.org/", b"# x", NOW).is_ok());
     assert_eq!(ledger.used(&cap.grant), 1);
 }

@@ -82,7 +82,7 @@ fn visibility_unknown_verbs_edge_style_and_invariants() {
         },
     )
     .unwrap();
-    assert!(invariants(&g, &frame).is_empty());
+    assert_eq!(invariants(&g, &frame), [] as [std::string::String; 0]);
     assert_eq!(frame.nodes.len(), 2);
     assert!(frame.node("c").is_none());
     assert_eq!(frame.skipped_unknown_verbs, 1);

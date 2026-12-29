@@ -1,5 +1,8 @@
 ## Portable steering. No renderer, wall clock or entity-store dependency.
 ## Compute once per logical tick, regardless of the number of birds.
+## Mounted by the 14-export wasm32 `web_*` shell (`../../roc-web-wasm/ABI.md`)
+## and the 3-callback native stdio shell (`../../roc-stdio/platform.roc`);
+## distinct from the 16-export Plaza `plaza_*` ABI (`../../roc-world/ABI.md`).
 Rules : { cohesion : U64, alignment : U64, separation : U64, wind_x : I64, wind_y : I64 }
 
 Session : { tick : U64, mode : Str, feedback : Str }

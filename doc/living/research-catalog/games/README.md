@@ -19,7 +19,7 @@ To avoid duplicating documentation trees, **all canonical per-game, console, han
 
 ## Cross-Links
 
-- [`../program-status-tracker/README.md`](../program-status-tracker/README.md)
+- [`../../program-status-tracker/README.md`](../../program-status-tracker/README.md)
 - [`../topics-concepts/deterministic-replay-overlays.md`](../topics-concepts/deterministic-replay-overlays.md)
 - [`../protocols-standards/id-run-v1.md`](../protocols-standards/id-run-v1.md)
 - [`../protocols-standards/id-leaderboard-v1.md`](../protocols-standards/id-leaderboard-v1.md)

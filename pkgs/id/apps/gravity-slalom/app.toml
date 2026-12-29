@@ -3,6 +3,8 @@ id = "gravity-slalom"
 name = "Gravity Slalom"
 version = "0.1.0"
 description = "Slingshot a probe through a course of gates using planetary gravity and at most three thrust pulses. Integer physics with wells in fixed order; deterministic and replayable; aim and pulse by clicks or text."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

@@ -209,6 +209,40 @@ jobs:
           tofu -chdir=infra/cloudflare init -backend=false -input=false
           tofu -chdir=infra/cloudflare validate
 
+      - name: Install SHA-256 pinned bws when BWS_ACCESS_TOKEN is present
+        if: steps.guards.outputs.mode != 'validate'
+        env:
+          BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${BWS_ACCESS_TOKEN:-}" ]]; then
+            echo "BWS_ACCESS_TOKEN not set; skipping bws install (will use repo-secret fallback)."
+            exit 0
+          fi
+          bin_dir="${RUNNER_TEMP}/tofu-bws"
+          mkdir -p "$bin_dir"
+          tsv="scripts/muse/pinned-binaries.tsv"
+          row="$(awk -F'\t' '!/^#/ && $1 == "bws" {print $0; exit}' "$tsv")"
+          if [[ -z "$row" ]]; then
+            echo "::warning::bws missing from ${tsv}"
+            exit 0
+          fi
+          url="$(printf '%s\n' "$row" | awk -F'\t' '{print $3}')"
+          sha="$(printf '%s\n' "$row" | awk -F'\t' '{print $4}')"
+          fmt="$(printf '%s\n' "$row" | awk -F'\t' '{print $5}')"
+          tmp="$(mktemp)"
+          curl -fsSL --retry 4 --retry-delay 2 -o "$tmp" "$url"
+          printf '%s  %s\n' "$sha" "$tmp" | sha256sum -c --quiet -
+          if [[ "$fmt" == "zip" ]]; then
+            unzip -qo "$tmp" -d "${bin_dir}/bws-unpack"
+            found="$(find "${bin_dir}/bws-unpack" -type f -name bws | head -n 1)"
+            mv "$found" "${bin_dir}/bws"
+            rm -rf "${bin_dir}/bws-unpack"
+          fi
+          rm -f "$tmp"
+          chmod +x "${bin_dir}/bws"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+
       - name: Resolve credentials (Fleet/BWS with repo-secret fallback)
         if: steps.guards.outputs.mode != 'validate'
         id: creds
@@ -290,11 +324,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$USE_REMOTE" == "true" ]]; then
-            cat > infra/cloudflare/backend_override.tf <<'EOF'
-          terraform {
-            backend "s3" {}
-          }
-          EOF
+            rm -f infra/cloudflare/backend_override.tf
             umask 077
             cat > "$RUNNER_TEMP/backend-r2.hcl" <<EOF
           bucket                      = "${TFSTATE_BUCKET}"
@@ -309,9 +339,13 @@ jobs:
           use_path_style              = true
           EOF
             tofu -chdir=infra/cloudflare init -reconfigure -input=false -backend-config="$RUNNER_TEMP/backend-r2.hcl"
-            echo "Backend initialized: R2 remote state"
+            echo "Backend initialized: R2 remote state (${TFSTATE_BUCKET})"
           else
-            rm -f infra/cloudflare/backend_override.tf
+            cat > infra/cloudflare/backend_override.tf <<'EOF'
+          terraform {
+            backend "local" {}
+          }
+          EOF
             tofu -chdir=infra/cloudflare init -reconfigure -input=false
             echo "Backend initialized: local state (non-remote dry mode)"
           fi
@@ -330,6 +364,10 @@ jobs:
           token = os.environ["CLOUDFLARE_API_TOKEN"]
           account_id = os.environ["CLOUDFLARE_ACCOUNT_ID"]
 
+          granted_endpoints = []
+          permission_denied = []
+          not_found_endpoints = []
+
           def cf_get(path: str):
               url = f"https://api.cloudflare.com/client/v4{path}"
               req = urllib.request.Request(
@@ -343,7 +381,8 @@ jobs:
                   with urllib.request.urlopen(req, timeout=30) as resp:
                       return json.loads(resp.read().decode("utf-8"))
               except urllib.error.HTTPError as exc:
-                  print(f"ERROR: Cloudflare GET {path} failed with HTTP {exc.code}", file=sys.stderr)
+                  if exc.code not in (401, 403, 404):
+                      print(f"ERROR: Cloudflare GET {path} failed with HTTP {exc.code}", file=sys.stderr)
                   raise
 
           def cf_list_paged(path: str):
@@ -362,53 +401,103 @@ jobs:
                   page += 1
               return items
 
-          zones = cf_list_paged(f"/zones?account.id={account_id}")
+          def probe_list(endpoint: str, allow_404: bool = False):
+              try:
+                  items = cf_list_paged(endpoint)
+                  granted_endpoints.append({"endpoint": endpoint, "status": 200, "count": len(items)})
+                  return items
+              except urllib.error.HTTPError as exc:
+                  if exc.code in (401, 403):
+                      print(f"PERMISSION_DENIED: GET {endpoint} -> HTTP {exc.code}", file=sys.stderr)
+                      permission_denied.append({"endpoint": endpoint, "status": exc.code})
+                      return []
+                  if allow_404 and exc.code == 404:
+                      not_found_endpoints.append({"endpoint": endpoint, "status": 404})
+                      return []
+                  raise
+
+          def probe_result(endpoint: str, allow_404: bool = False):
+              try:
+                  data = cf_get(endpoint)
+                  res = data.get("result")
+                  if isinstance(res, list):
+                      cnt = len(res)
+                  elif isinstance(res, dict) and isinstance(res.get("buckets"), list):
+                      cnt = len(res["buckets"])
+                  elif isinstance(res, dict) and isinstance(res.get("domains"), list):
+                      cnt = len(res["domains"])
+                  elif res is None:
+                      cnt = 0
+                  else:
+                      cnt = 1
+                  granted_endpoints.append({"endpoint": endpoint, "status": 200, "count": cnt})
+                  return res
+              except urllib.error.HTTPError as exc:
+                  if exc.code in (401, 403):
+                      print(f"PERMISSION_DENIED: GET {endpoint} -> HTTP {exc.code}", file=sys.stderr)
+                      permission_denied.append({"endpoint": endpoint, "status": exc.code})
+                      return None
+                  if allow_404 and exc.code == 404:
+                      not_found_endpoints.append({"endpoint": endpoint, "status": 404})
+                      return None
+                  raise
+
+          zones = probe_list(f"/zones?account.id={account_id}")
           dns_records = []
           rulesets = []
           zone_settings = []
           cert_packs = []
           for z in zones:
               zid = z["id"]
-              for rec in cf_list_paged(f"/zones/{zid}/dns_records"):
+              for rec in probe_list(f"/zones/{zid}/dns_records"):
                   rec.setdefault("zone_id", zid)
                   dns_records.append(rec)
-              for rs in cf_list_paged(f"/zones/{zid}/rulesets"):
-                  rs.setdefault("zone_id", zid)
-                  rulesets.append(rs)
-              for st in (cf_get(f"/zones/{zid}/settings").get("result") or []):
-                  st.setdefault("zone_id", zid)
-                  zone_settings.append(st)
-              try:
-                  for cp in cf_list_paged(f"/zones/{zid}/ssl/certificate_packs"):
-                      cp.setdefault("zone_id", zid)
-                      cert_packs.append(cp)
-              except urllib.error.HTTPError as exc:
-                  if exc.code not in (403, 404):
-                      raise
+              for rs in (probe_result(f"/zones/{zid}/rulesets") or []):
+                  if isinstance(rs, dict):
+                      rs.setdefault("zone_id", zid)
+                      rulesets.append(rs)
+              settings_res = probe_result(f"/zones/{zid}/settings")
+              for st in (settings_res or []):
+                  if isinstance(st, dict):
+                      st.setdefault("zone_id", zid)
+                      zone_settings.append(st)
+              for cp in probe_list(f"/zones/{zid}/ssl/certificate_packs", allow_404=True):
+                  cp.setdefault("zone_id", zid)
+                  cert_packs.append(cp)
 
           r2_buckets = []
           r2_custom_domains = []
-          try:
-              raw_buckets = cf_get(f"/accounts/{account_id}/r2/buckets").get("result") or {}
-              bucket_list = raw_buckets.get("buckets", []) if isinstance(raw_buckets, dict) else raw_buckets
-              for b in bucket_list:
-                  b.setdefault("account_id", account_id)
-                  r2_buckets.append(b)
-                  bname = b.get("name")
-                  if bname:
-                      try:
-                          dom_res = cf_get(f"/accounts/{account_id}/r2/buckets/{bname}/domains/custom").get("result") or {}
-                          doms = dom_res.get("domains", []) if isinstance(dom_res, dict) else dom_res
-                          for d in doms:
-                              d.setdefault("account_id", account_id)
-                              d.setdefault("bucket_name", bname)
-                              r2_custom_domains.append(d)
-                      except urllib.error.HTTPError as exc:
-                          if exc.code not in (403, 404):
-                              raise
-          except urllib.error.HTTPError as exc:
-              if exc.code not in (403, 404):
-                  raise
+          raw_buckets = probe_result(f"/accounts/{account_id}/r2/buckets", allow_404=True)
+          bucket_list = (raw_buckets.get("buckets", []) if isinstance(raw_buckets, dict) else (raw_buckets or []))
+          for b in bucket_list:
+              if not isinstance(b, dict):
+                  continue
+              b.setdefault("account_id", account_id)
+              r2_buckets.append(b)
+              bname = b.get("name")
+              if bname:
+                  dom_res = probe_result(
+                      f"/accounts/{account_id}/r2/buckets/{bname}/domains/custom",
+                      allow_404=True,
+                  )
+                  doms = dom_res.get("domains", []) if isinstance(dom_res, dict) else (dom_res or [])
+                  for d in doms:
+                      if isinstance(d, dict):
+                          d.setdefault("account_id", account_id)
+                          d.setdefault("bucket_name", bname)
+                          r2_custom_domains.append(d)
+
+          workers_custom_domains = probe_list(
+              f"/accounts/{account_id}/workers/domains", allow_404=True
+          )
+          for d in workers_custom_domains:
+              if isinstance(d, dict):
+                  d.setdefault("account_id", account_id)
+
+          # Probe additional account-level read-only endpoints for full permission matrix
+          probe_list(f"/accounts/{account_id}/d1/database", allow_404=True)
+          probe_list(f"/accounts/{account_id}/storage/kv/namespaces", allow_404=True)
+          probe_list(f"/accounts/{account_id}/queues", allow_404=True)
 
           snapshot = {
               "account_id": account_id,
@@ -418,11 +507,28 @@ jobs:
               "zone_settings": zone_settings,
               "r2_buckets": r2_buckets,
               "r2_custom_domains": r2_custom_domains,
+              "workers_custom_domains": workers_custom_domains,
               "certificate_packs": cert_packs,
+              "permission_denied": permission_denied,
           }
           out_path = os.path.join(os.environ["RUNNER_TEMP"], "live-inventory.json")
           with open(out_path, "w", encoding="utf-8") as fh:
               json.dump(snapshot, fh, indent=2, sort_keys=True)
+
+          boundary = {
+              "schema": "tofu-cloudflare-permission-boundary/v1",
+              "granted_endpoints": granted_endpoints,
+              "permission_denied": permission_denied,
+              "not_found_endpoints": not_found_endpoints,
+              "counts": {
+                  "granted": len(granted_endpoints),
+                  "denied": len(permission_denied),
+                  "not_found": len(not_found_endpoints),
+              },
+          }
+          boundary_path = os.path.join(os.environ["RUNNER_TEMP"], "permission-boundary.json")
+          with open(boundary_path, "w", encoding="utf-8") as fh:
+              json.dump(boundary, fh, indent=2, sort_keys=True)
           PYEOF
           set +e
           python3 -I infra/cloudflare/import_inventory.py \
@@ -432,9 +538,10 @@ jobs:
             --report-out "$RUNNER_TEMP/import-report.json"
           rc=$?
           set -e
-          python3 -I - "$RUNNER_TEMP/import-report.json" >> "$GITHUB_STEP_SUMMARY" <<'PYEOF'
+          python3 -I - "$RUNNER_TEMP/import-report.json" "$RUNNER_TEMP/permission-boundary.json" >> "$GITHUB_STEP_SUMMARY" <<'PYEOF'
           import json, sys
           rep = json.load(open(sys.argv[1], encoding="utf-8"))
+          bnd = json.load(open(sys.argv[2], encoding="utf-8"))
           c = rep["counts"]
           print("## Cloudflare OpenTofu Import Inventory")
           print("")
@@ -442,7 +549,57 @@ jobs:
           print(f"- **declared-missing-live**: `{c['declared-missing-live']}`")
           print(f"- **live-unmanaged**: `{c['live-unmanaged']}`")
           print(f"- **ambiguous**: `{c['ambiguous']}`")
+          print("")
+          print("## Cloudflare Read-Only API Permission Boundary")
+          print("")
+          print("| Endpoint | Status | Count / Note |")
+          print("| --- | --- | --- |")
+          for row in bnd["granted_endpoints"]:
+              print(f"| `{row['endpoint']}` | `200 OK` | `{row['count']}` item(s) |")
+          for row in bnd["permission_denied"]:
+              print(f"| `{row['endpoint']}` | `HTTP {row['status']}` | denied |")
+          for row in bnd["not_found_endpoints"]:
+              print(f"| `{row['endpoint']}` | `HTTP {row['status']}` | not found (optional) |")
+          if bnd["permission_denied"]:
+              print("")
+              print("> **Remediation**: Configure `BWS_ACCESS_TOKEN` with `cloudflare.api-token-account-wide` (or grant scoped read permissions such as Zone DNS Read, Rulesets Read, Zone Settings Read, SSL/Certificates Read, R2 Read, D1 Read, Workers KV Read, and Queues Read on `CLOUDFLARE_API_TOKEN`) and re-run `tofu-cloudflare.yml` with `mode=import-check`.")
+          sys.stderr.write(f"Permission boundary: {bnd['counts']['granted']} granted, {bnd['counts']['denied']} denied, {bnd['counts']['not_found']} not-found\n")
           PYEOF
+          denied_count="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["counts"]["denied"])' "$RUNNER_TEMP/permission-boundary.json")"
+          if [[ "$denied_count" -gt 0 ]]; then
+            printf 'ERROR: import-check incomplete — %s Cloudflare endpoint(s) returned HTTP 401/403 (see permission-boundary.json and step summary).\n' "$denied_count" >&2
+            exit 1
+          fi
+          exit "$rc"
+
+      - name: Check live Cloudflare Workers drift against deploy/units.json
+        if: steps.guards.outputs.mode == 'import-check'
+        run: |
+          set -euo pipefail
+          set +e
+          python3 -I scripts/check_live_workers_drift.py \
+            --registry deploy/units.json \
+            --live-workers \
+            --fail-on-unaccounted \
+            --out "$RUNNER_TEMP/live-workers-drift.json"
+          rc=$?
+          set -e
+          if [[ -f "$RUNNER_TEMP/live-workers-drift.json" ]]; then
+            python3 -I - "$RUNNER_TEMP/live-workers-drift.json" <<'PYEOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          c = data["counts"]
+          print("")
+          print("## Live Cloudflare Workers Drift Check")
+          print("")
+          print(f"- **live_total**: `{c['live_total']}`")
+          print(f"- **accounted**: `{c['accounted']}` (`unit`: `{c['unit']}`, `live_resource`: `{c['live_resource']}`, `exclusion`: `{c['exclusion']}`)")
+          print(f"- **unaccounted**: `{c['unaccounted']}`")
+          if data["unaccounted"]:
+              print(f"- **unaccounted_ids**: `{', '.join(data['unaccounted'])}`")
+          sys.stderr.write(f"Live Workers drift: {c['live_total']} live, {c['accounted']} accounted, {c['unaccounted']} unaccounted\n")
+          PYEOF
+          fi
           exit "$rc"
 
       - name: Upload import inventory artifacts
@@ -455,6 +612,8 @@ jobs:
           path: |
             ${{ runner.temp }}/import-report.json
             ${{ runner.temp }}/imports.tf
+            ${{ runner.temp }}/permission-boundary.json
+            ${{ runner.temp }}/live-workers-drift.json
 
       - name: Generate plan and enforce zero-destroy guard
         if: steps.guards.outputs.mode == 'plan' || steps.guards.outputs.mode == 'apply'

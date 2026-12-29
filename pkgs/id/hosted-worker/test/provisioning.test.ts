@@ -245,3 +245,30 @@ test("a declared binding jurisdiction that agrees is still not verification (#22
     "bucket_unverified",
   );
 });
+
+test("whitespace DO binding, blank bucket name, and conflicting duplicate bucket evidence fail closed", () => {
+  assert.equal(
+    refusalCode(() => validateEnablement({ ...US_CONFIG, durableObjectBinding: "   " }, US_EVIDENCE)),
+    "missing_do_binding",
+  );
+  assert.equal(
+    refusalCode(() =>
+      validateEnablement(
+        { ...US_CONFIG, bucket: { ...US_CONFIG.bucket!, bucketName: "  " } },
+        evidence("us", "  ", "us"),
+      ),
+    ),
+    "bucket_missing",
+  );
+  const conflictingEvidence: AccountEvidence = {
+    jurisdictions: US_EVIDENCE.jurisdictions,
+    buckets: [
+      { bucketName: "user-blobs-us", actualJurisdiction: "us" },
+      { bucketName: "user-blobs-us", actualJurisdiction: "eu" },
+    ],
+  };
+  assert.equal(
+    refusalCode(() => validateEnablement(US_CONFIG, conflictingEvidence)),
+    "bucket_unverified",
+  );
+});

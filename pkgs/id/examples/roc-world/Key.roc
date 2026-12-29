@@ -1,3 +1,11 @@
+## Terminal key-stream decoder for `plaza_update` / `web_update` UTF-8 input
+## bytes (see `ABI.md` and `../roc-web-wasm/ABI.md`).
+##
+## Exposes legacy `Key.parse : Str -> List(Key)`, rich `kitty-disambiguate-v1`
+## `Key.parse_events : Str -> List(KeyEvent)`, and lossy projection
+## `Key.to_legacy : KeyEvent -> Key`. Re-exported across `platform.roc`,
+## `platform-pure.roc`, `platform-no-caps.roc`, and `package.roc`.
+
 Modifier := [Shift, Alt, Control, Super, Hyper, Meta, CapsLock, NumLock].{
     is_eq : Modifier, Modifier -> Bool
     is_eq = |a, b| Str.inspect(a) == Str.inspect(b)
@@ -437,6 +445,136 @@ Key := [
         }
     }
 
+    ## Whether a decoded key event carries `target` in its modifier list.
+    has_modifier : KeyEvent, Modifier -> Bool
+    has_modifier = |event, target| match event {
+        EventUnknown(_) => Bool.False
+        KeyEvent(record) => List.any(record.modifiers, |modifier| modifier == target)
+    }
+
+    ## Whether a legacy key is a directional or paging navigation key.
+    is_navigation : Key -> Bool
+    is_navigation = |key| match key {
+        Up => Bool.True
+        Down => Bool.True
+        Left => Bool.True
+        Right => Bool.True
+        Home => Bool.True
+        End => Bool.True
+        PageUp => Bool.True
+        PageDown => Bool.True
+        _ => Bool.False
+    }
+
+    ## Whether a named key is a directional or paging navigation key.
+    is_named_navigation : NamedKey -> Bool
+    is_named_navigation = |key| match key {
+        NamedUp => Bool.True
+        NamedDown => Bool.True
+        NamedLeft => Bool.True
+        NamedRight => Bool.True
+        NamedHome => Bool.True
+        NamedEnd => Bool.True
+        NamedPageUp => Bool.True
+        NamedPageDown => Bool.True
+        _ => Bool.False
+    }
+
+    ## Whether a named key is a function key (`F1` through `F12`).
+    is_function_key : NamedKey -> Bool
+    is_function_key = |key| match key {
+        NamedF1 => Bool.True
+        NamedF2 => Bool.True
+        NamedF3 => Bool.True
+        NamedF4 => Bool.True
+        NamedF5 => Bool.True
+        NamedF6 => Bool.True
+        NamedF7 => Bool.True
+        NamedF8 => Bool.True
+        NamedF9 => Bool.True
+        NamedF10 => Bool.True
+        NamedF11 => Bool.True
+        NamedF12 => Bool.True
+        _ => Bool.False
+    }
+
+    ## Human-readable keycap label for cross-platform help bars and hints.
+    label : Key -> Str
+    label = |key| match key {
+        Char(ch) => if ch == " " { "Space" } else { ch }
+        Ctrl(ch) => Str.concat("Ctrl+", ch)
+        Enter => "Enter"
+        Tab => "Tab"
+        Backspace => "Backspace"
+        Escape => "Esc"
+        Delete => "Del"
+        Up => "Up"
+        Down => "Down"
+        Left => "Left"
+        Right => "Right"
+        Home => "Home"
+        End => "End"
+        PageUp => "PgUp"
+        PageDown => "PgDn"
+        Unknown(_) => "?"
+    }
+
+    ## Human-readable shortcut label for a decoded key event (e.g. `"Ctrl+Shift+Tab"`).
+    event_label : KeyEvent -> Str
+    event_label = |event| match event {
+        EventUnknown(_) => "?"
+        KeyEvent(record) => {
+            base = match record.key {
+                Named(named) => named_label(named)
+                UnicodeScalar(scalar) => if scalar == " " { "Space" } else { scalar }
+            }
+            prefix = List.fold(record.modifiers, "", |acc, modifier| Str.concat(acc, Str.concat(modifier_label(modifier), "+")))
+            Str.concat(prefix, base)
+        }
+    }
+
+    modifier_label : Modifier -> Str
+    modifier_label = |modifier| match modifier {
+        Shift => "Shift"
+        Alt => "Alt"
+        Control => "Ctrl"
+        Super => "Super"
+        Hyper => "Hyper"
+        Meta => "Meta"
+        CapsLock => "CapsLock"
+        NumLock => "NumLock"
+    }
+
+    named_label : NamedKey -> Str
+    named_label = |key| match key {
+        NamedEnter => "Enter"
+        NamedTab => "Tab"
+        NamedBackspace => "Backspace"
+        NamedEscape => "Esc"
+        NamedInsert => "Ins"
+        NamedDelete => "Del"
+        NamedUp => "Up"
+        NamedDown => "Down"
+        NamedLeft => "Left"
+        NamedRight => "Right"
+        NamedHome => "Home"
+        NamedEnd => "End"
+        NamedPageUp => "PgUp"
+        NamedPageDown => "PgDn"
+        NamedF1 => "F1"
+        NamedF2 => "F2"
+        NamedF3 => "F3"
+        NamedF4 => "F4"
+        NamedF5 => "F5"
+        NamedF6 => "F6"
+        NamedF7 => "F7"
+        NamedF8 => "F8"
+        NamedF9 => "F9"
+        NamedF10 => "F10"
+        NamedF11 => "F11"
+        NamedF12 => "F12"
+    }
+
     is_plain_lower : Str -> Bool
     is_plain_lower = |scalar| {
         bytes = Str.to_utf8(scalar)
@@ -632,3 +770,17 @@ expect Key.to_legacy(Key.event_scalar("i", [Control], "\u(1b)[105;5u")) == Ctrl(
 expect Key.to_legacy(Key.event_scalar("i", [], "i")) == Char("i")
 expect Key.to_legacy(Key.event_named(NamedTab, [Shift], "\u(1b)[Z")) == Unknown("\u(1b)[Z")
 expect Key.to_legacy(Key.event_named(NamedF5, [], "\u(1b)[15~")) == Unknown("\u(1b)[15~")
+expect Key.has_modifier(Key.event_named(NamedDelete, [Alt, Control], "\u(1b)[3;7~"), Control)
+expect !Key.has_modifier(Key.event_named(NamedDelete, [Alt, Control], "\u(1b)[3;7~"), Shift)
+expect !Key.has_modifier(EventUnknown("\u(1b)"), Control)
+expect Key.is_navigation(Up) and Key.is_navigation(PageDown) and !Key.is_navigation(Enter)
+expect Key.is_named_navigation(NamedHome) and !Key.is_named_navigation(NamedF5)
+expect Key.is_function_key(NamedF1) and Key.is_function_key(NamedF12) and !Key.is_function_key(NamedEscape)
+expect Key.label(Char(" ")) == "Space"
+expect Key.label(Ctrl("k")) == "Ctrl+k"
+expect Key.label(Escape) == "Esc"
+expect Key.label(Unknown("x")) == "?"
+expect Key.event_label(Key.event_named(NamedTab, [Shift], "\u(1b)[Z")) == "Shift+Tab"
+expect Key.event_label(Key.event_named(NamedDelete, [Alt, Control], "\u(1b)[3;7~")) == "Alt+Ctrl+Del"
+expect Key.event_label(Key.event_scalar(" ", [Control], "\u(1b)[32;5u")) == "Ctrl+Space"
+expect Key.event_label(EventUnknown("\u(1b)")) == "?"

@@ -37,8 +37,16 @@ fallback. An unknown form control disables submission for that form.
 A non-semantic response stops the affected session. No browser URL,
 network, filesystem or clipboard services are provided to the module.
 
-The [shared interpreter](../roc-egui/README.md) uses seed zero and participant
-one. This experiment does not implement the entire ID shell or capability
+The [shared interpreter](../roc-egui/README.md) (`../roc-egui/src/guest.rs`)
+binds 9 exports from [roc-web-wasm ABI v1](../roc-web-wasm/ABI.md) (`memory`,
+`web_abi_version`, `web_init`, `web_alloc`, `web_free`, `web_update`,
+`web_records`, `web_view`, and `web_out_len`), using seed zero, participant
+one, 64 MiB memory, 500 million fuel per call group, 256 KiB input, and 1 MiB
+output caps (leaving `web_layout`, `web_wants` — governed by
+[`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+[`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol) —
+`web_snapshot`, `web_restore`, `web_error_ptr`, and `web_error_len` unused).
+This experiment does not implement the entire ID shell or capability
 negotiation. It is a separate Cargo project and leaves ID's CLI unchanged.
 
 ## Fleet verification
@@ -68,3 +76,10 @@ views and record documents against the same modules in the browser runtime
 on Node, and tests drafts, stale callbacks and queued clipboard isolation.
 Neither test certifies physical displays, assistive technology, IME or
 other desktop operating systems. See [#22795](https://github.com/developing-today/code/issues/22795).
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `roc-semantic-desk` desktop host example (`pkgs/id/examples/roc-semantic-desk`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

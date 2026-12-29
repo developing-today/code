@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 
 ## Last Rescue. The simulation advances only on a legal command. Forecasts,
@@ -32,6 +33,10 @@ Model : {
     fox : U64, rabbit : U64, bear : U64, can : U64, pearl : U64,
     rocks : List(U64), first : U64, second : U64,
     tank : U64, armor : U64, jets : U64, log : Str,
+    # Transient feedback for the last command; never in the LR1 log,
+    # so a rejected command leaves the checkpoint byte-identical.
+    # bad marks a rejected command, shown as a loud ERROR line.
+    note : Str, bad : Bool,
 }
 
 Chart : {
@@ -92,7 +97,7 @@ launch = |seed, stage, tank, armor, jets, score, total, log| {
         rabbit: if seed == 0 or seed == 5 { map.b } else if seed == 1 or seed == 3 { map.c } else { map.a },
         bear: if seed == 0 or seed == 2 { map.c } else if seed == 1 or seed == 4 { map.b } else { map.a },
         can: map.can, pearl: map.pearl, rocks: map.rocks, first: map.first, second: map.second,
-        tank: tank, armor: armor, jets: jets, log: log,
+        tank: tank, armor: armor, jets: jets, log: log, note: "", bad: Bool.False,
     }
 }
 
@@ -108,9 +113,6 @@ landing = |at, heading, span| {
     else { if at % 11 >= span { at - span } else { 99 } }
 }
 
-gap : U64, U64 -> U64
-gap = |a, b| if a > b { a - b } else { b - a }
-
 ## A kraken targets the current position. Its forecast never changes
 ## between preview and commit, even if the sailor jumps two cells.
 hunt : Model, U64, Bool -> U64
@@ -123,7 +125,7 @@ hunt = |m, at, moving| {
         ty = m.pos / 11
         east_west = if x < tx { at + 1 } else if x > tx { at - 1 } else { 99 }
         north_south = if y < ty { at + 11 } else if y > ty { at - 11 } else { 99 }
-        horizontal = gap(x, tx) >= gap(y, ty)
+        horizontal = RocNum.abs_diff(x, tx) >= RocNum.abs_diff(y, ty)
         major = if horizontal { east_west } else { north_south }
         minor = if horizontal { north_south } else { east_west }
         if major != m.home and water(m, major) { major }
@@ -160,10 +162,20 @@ sail = |m, cmd, at, heading, leap| {
         score = m.score + 150 * boarded + (if at == m.pearl { 300 } else { 0 }) + bonus
         status = if docked { if m.stage == 3 { "won" } else { "upgrade" } }
             else if hull == 0 or fuel == 0 { "lost" } else { "playing" }
+        note = if status == "won" { "Docked! The whole crew is home." }
+            else if status == "upgrade" { "Docked! Pick tank, armor or jets." }
+            else if status == "lost" and hull == 0 { "A kraken broke the hull." }
+            else if status == "lost" { "The tank ran dry." }
+            else if boarded == 1 { "Aboard! ${saved.to_str()} of 3 rescued this bay." }
+            else if at == m.pearl { "Pearl! +300 points." }
+            else if at == m.can { "Fuel can! +6 fuel." }
+            else if hit { "Kraken hit! Hull ${hull.to_str()} left." }
+            else { "" }
         {
             ..m, pos: at, h: heading, turn: m.turn + 1, fuel: fuel, hull: hull,
             jumps: jumps, first: k1, second: k2, status: status,
             score: score, total: m.total + boarded, saved: saved,
+            note: note, bad: Bool.False,
             fox: if at == m.fox { 99 } else { m.fox },
             rabbit: if at == m.rabbit { 99 } else { m.rabbit },
             bear: if at == m.bear { 99 } else { m.bear },
@@ -174,26 +186,74 @@ sail = |m, cmd, at, heading, leap| {
     }
 }
 
+## Canonicalise capitalised words, bracketed buttons and button
+## labels. Single capitals W A S D keep their jump meaning; a
+## capitalised word like West is a step. Unknown words pass through
+## unchanged and are rejected whole, never decomposed into letters.
+canon : Str -> Str
+canon = |text|
+    if text == "north" or text == "North" or text == "NORTH" or text == "up"
+        or text == "Up" or text == "UP" or text == "^" or text == "[w]" { "w" }
+    else if text == "east" or text == "East" or text == "EAST" or text == "right"
+        or text == "Right" or text == "RIGHT" or text == ">" or text == "[d]" { "d" }
+    else if text == "south" or text == "South" or text == "SOUTH" or text == "down"
+        or text == "Down" or text == "DOWN" or text == "v" or text == "[s]" { "s" }
+    else if text == "west" or text == "West" or text == "WEST" or text == "left"
+        or text == "Left" or text == "LEFT" or text == "<" or text == "[a]" { "a" }
+    else if text == "jump north" or text == "Jump north" or text == "Jump North"
+        or text == "leap north" or text == "[W]" { "W" }
+    else if text == "jump east" or text == "Jump east" or text == "Jump East"
+        or text == "leap east" or text == "[D]" { "D" }
+    else if text == "jump south" or text == "Jump south" or text == "Jump South"
+        or text == "leap south" or text == "[S]" { "S" }
+    else if text == "jump west" or text == "Jump west" or text == "Jump West"
+        or text == "leap west" or text == "[A]" { "A" }
+    else if text == "wait" or text == "Wait" or text == "WAIT" or text == "[.]" { "." }
+    else if text == "Tank" or text == "TANK" or text == "[tank]"
+        or text == "Upgrade fuel" or text == "upgrade fuel" { "tank" }
+    else if text == "Armor" or text == "ARMOR" or text == "[armor]"
+        or text == "Upgrade hull" or text == "upgrade hull" { "armor" }
+    else if text == "Jets" or text == "JETS" or text == "[jets]"
+        or text == "Upgrade jets" or text == "upgrade jets" { "jets" }
+    else if text == "Restart" or text == "RESTART" or text == "[rescue]"
+        or text == "[restart]" or text == "Restart rescue" { "restart" }
+    else if text == "help" or text == "Help" or text == "HELP"
+        or text == "[help]" { "help" }
+    else { text }
+
 play : Model, Str -> Model
-play = |m, cmd| {
-    if m.status == "upgrade" {
+play = |m, raw| {
+    cmd = canon(raw)
+    if cmd == "restart" or cmd == "rescue" { embark(m.seed) }
+    else if cmd == "help" {
+        { ..m, bad: Bool.False, note: "Commands: w a s d, jump W A S D, wait ., tank/armor/jets at upgrade, rescue restarts, ocean is Free Sail." }
+    }
+    else if m.status == "upgrade" {
         if cmd == "tank" or cmd == "armor" or cmd == "jets" {
-            launch(
+            next = launch(
                 m.seed, m.stage + 1,
                 m.tank + (if cmd == "tank" { 1 } else { 0 }),
                 m.armor + (if cmd == "armor" { 1 } else { 0 }),
                 m.jets + (if cmd == "jets" { 1 } else { 0 }),
                 m.score, m.total, Str.concat(m.log, " ${cmd}"),
             )
-        } else { m }
-    } else if m.status != "playing" { m }
-    else if cmd == "." { sail(m, cmd, m.pos, m.h, Bool.False) }
+            { ..next, note: "Bay ${next.stage.to_str()} of 3. Rescue two, then dock at H." }
+        } else { { ..m, bad: Bool.True, note: "Choose an upgrade first: tank, armor or jets." } }
+    } else if m.status != "playing" {
+        { ..m, bad: Bool.True, note: "Voyage over. rescue restarts this chart; ocean is Free Sail." }
+    } else if cmd == "." { sail(m, cmd, m.pos, m.h, Bool.False) }
     else {
         heading = if cmd == "w" or cmd == "W" { 0 } else if cmd == "d" or cmd == "D" { 1 }
             else if cmd == "s" or cmd == "S" { 2 } else if cmd == "a" or cmd == "A" { 3 } else { 4 }
         leap = cmd == "W" or cmd == "D" or cmd == "S" or cmd == "A"
-        if heading == 4 { m }
-        else { sail(m, cmd, landing(m.pos, heading, if leap { 2 } else { 1 }), heading, leap) }
+        at = landing(m.pos, heading, if leap { 2 } else { 1 })
+        if heading == 4 {
+            { ..m, bad: Bool.True, note: "Unknown command. Sail w a s d, jump W A S D, wait ." }
+        } else if leap and m.jumps == 0 {
+            { ..m, bad: Bool.True, note: "No jump charges left. Rescue the fox for +2." }
+        } else if !water(m, at) {
+            { ..m, bad: Bool.True, note: "Blocked by island or edge; no fuel spent." }
+        } else { sail(m, cmd, at, heading, leap) }
     }
 }
 
@@ -249,6 +309,7 @@ report = |m| match RocJson.encode(RocJson.Object([
     { key: "rocks", value: numbers(m.rocks) },
     { key: "enemies", value: numbers(pair(m.first, m.second)) },
     { key: "next", value: numbers(pair(first_move(m), second_move(m))) },
+    { key: "note", value: RocJson.String(m.note) },
 ])) {
     Ok(text) => text
     Err(_) => "{}"
@@ -274,17 +335,35 @@ readout = |m| {
         else if m.status == "upgrade" { "Upgrade for the next crossing with tank, armor or jets." }
         else if m.saved >= 2 { "Return to the lighthouse H or risk a third rescue." }
         else { "Rescue at least two animals, then sail home to H." }
+    danger = if m.note != "" and m.bad { "ERROR: ${m.note} No move made." }
+        else if m.note != "" { "Note: ${m.note}" }
+        else if m.status == "playing" and m.fuel <= 3 {
+            "DANGER: fuel low. Dock with two aboard, or grab + or R."
+        } else if m.status == "playing" and m.hull == 1 {
+            "DANGER: hull critical. One kraken hit sinks you; B repairs."
+        } else if m.status == "playing" and m.saved >= 2 {
+            "GOAL: dock at H now, or risk a third rescue for +200."
+        } else if m.status == "playing" {
+            "GOAL: rescue two, then dock at H. ! is the next kraken strike."
+        } else { "GOAL: rescue restarts this chart; ocean is Free Sail." }
+    buttons = if m.status == "upgrade" {
+            "Buttons: [tank] [armor] [jets] [rescue] [ocean]"
+        } else if m.status == "playing" {
+            "Buttons: [w] [a] [s] [d] [.] [W] [A] [S] [D] [rescue] [ocean]"
+        } else { "Buttons: [rescue] [ocean]" }
     head = [
         "Last Rescue   Stage ${m.stage.to_str()}/3   Turn ${m.turn.to_str()}",
         "Fuel ${m.fuel.to_str()}   Hull ${m.hull.to_str()}   Jumps ${m.jumps.to_str()}",
-        "Aboard ${m.saved.to_str()}/3   Total ${m.total.to_str()}   Score ${m.score.to_str()}",
+        "Aboard ${m.saved.to_str()}/3   Total ${m.total.to_str()}   Score ${m.score.to_str()}   Grade ${if m.total >= 9 { "S" } else if m.total >= 7 { "A" } else if m.total >= 4 { "B" } else if m.total >= 2 { "C" } else { "-" }}",
         goal,
+        danger,
     ]
     List.concat(List.concat(head, grid), [
         "@ boat   H home   # island   K kraken   ! next strike",
         "F fox +2 jumps   B bear +1 hull   R rabbit +4 fuel",
-        "+ fuel can +6   * pearl +300",
+        "+ fuel can +6   * pearl +300   Blocked moves cost nothing",
         "Sail w a s d   Jump W A S D   Wait .",
+        buttons,
     ])
 }
 
@@ -300,10 +379,15 @@ expect {
 }
 expect {
     start = embark(0)
-    play(start, "S") == start and play(start, "tank") == start
-    and play(start, "bad") == start and resume("LR1 0 S") == start
+    blocked = play(start, "S")
+    unknown = play(start, "bad")
+    blocked.log == start.log and blocked.fuel == start.fuel
+    and Str.contains(blocked.note, "Blocked")
+    and play(start, "tank").log == start.log
+    and unknown.log == start.log and Str.contains(unknown.note, "Unknown")
+    and resume("LR1 0 S") == start
     and resume("LR1 2 w invalid") == start and resume("LR1 6") == start
-    and Str.contains(report(start), "playing") and List.len(readout(start)) == 17
+    and Str.contains(report(start), "playing") and List.len(readout(start)) == 19
 }
 expect {
     start = embark(0)
@@ -311,7 +395,10 @@ expect {
     dock = play(near, "d")
     next = play(dock, "tank")
     dock.status == "upgrade" and dock.score == 500 and dock.fuel == 0
-    and play(dock, ".") == dock and next.stage == 2 and next.fuel == 29
+    and play(dock, ".").log == dock.log
+    and Str.contains(play(dock, ".").note, "upgrade")
+    and play(dock, "Upgrade fuel") == next
+    and next.stage == 2 and next.fuel == 29
     and next.saved == 0 and next.total == 2 and next.tank == 1
     and play({ ..near, stage: 3 }, "d").status == "won"
 }
@@ -320,7 +407,9 @@ expect {
     last = play({ ..start, fuel: 1 }, ".")
     hit = play({ ..start, first: 81, hull: 1 }, "a")
     jump = play({ ..start, first: 80, hull: 1 }, "A")
-    last.status == "lost" and hit.status == "lost" and play(hit, "a") == hit
+    last.status == "lost" and hit.status == "lost"
+    and play(hit, "a").log == hit.log
+    and Str.contains(play(hit, "a").note, "Voyage over")
     and jump.hull == 1 and jump.pos == 80
     and collision(81, 80, 80, 81) and !collision(81, 80, 80, 79)
 }
@@ -329,3 +418,35 @@ expect List.all([0, 1, 2, 3, 4, 5], |i| {
     water(m, m.fox) and water(m, m.rabbit) and water(m, m.bear)
     and resume(m.log) == m and mirror(mirror(m.fox)) == m.fox
 })
+
+# Capitalised words step, jump labels leap, restart keeps the chart,
+# and an unknown word never restarts or spends fuel.
+expect {
+    start = embark(0)
+    fox = play(play(start, "West"), "Jump west")
+    chart3 = play(embark(3), "a")
+    low = { ..start, fuel: 2 }
+    play(start, "West") == play(start, "a")
+    and play(start, "[a]") == play(start, "a")
+    and fox.pos == 79 and fox.log == "LR1 0 a A" and resume(fox.log) == fox
+    and play(chart3, "restart") == embark(3)
+    and play(start, "rescuex").log == start.log
+    and play(start, "rescuex").fuel == start.fuel
+    and List.any(readout(low), |line| Str.contains(line, "DANGER: fuel low"))
+    and List.any(readout(start), |line| Str.contains(line, "Buttons: [w]"))
+}
+
+# Rejected commands are loud ERRORs with a byte-identical log; help
+# is free and also leaves the log alone, so an LR1 replay carrying
+# either is still rejected on restore.
+expect {
+    start = embark(0)
+    bad = play(start, "rescuex")
+    helped = play(start, "help")
+    bad.bad and bad.log == start.log and bad.fuel == start.fuel
+    and List.any(readout(bad), |line| Str.contains(line, "ERROR: Unknown command"))
+    and !helped.bad and helped.log == start.log
+    and Str.contains(helped.note, "Commands:")
+    and resume("LR1 0 help") == start
+    and List.any(readout({ ..start, total: 9 }), |line| Str.contains(line, "Grade S"))
+}

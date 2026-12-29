@@ -147,7 +147,12 @@ fn test_cli_parse_compact_retention() {
             let cli = try_parse_on_big_stack(["id", "compact"]).unwrap();
             assert!(matches!(
                 cli.command,
-                Some(Command::Compact { json: false, retain_recent })
+                Some(Command::Compact {
+                    json: false,
+                    retain_recent,
+                    redb: false,
+                    data_dir: None,
+                })
                     if retain_recent == crate::commands::compact::DEFAULT_RETAIN_RECENT
             ));
             let cli = try_parse_on_big_stack([
@@ -165,7 +170,9 @@ fn test_cli_parse_compact_retention() {
                 cli.command,
                 Some(Command::Compact {
                     json: true,
-                    retain_recent: 0
+                    retain_recent: 0,
+                    redb: false,
+                    data_dir: None,
                 })
             ));
             for invalid in ["-1", "not-a-number", "4294967296"] {
@@ -712,6 +719,41 @@ fn test_cli_parse_cat() {
             assert_eq!(sources, vec!["file.txt"]);
         }
         _ => panic!("Expected Cat command"),
+    }
+}
+
+#[test]
+fn test_cli_parse_cat_graph_document() {
+    let cli = parse_on_big_stack([
+        "id",
+        "cat",
+        "--document-store",
+        "workspace",
+        "--document-key",
+        "principal",
+        "--document-owner",
+        "publisher",
+        "--document-head",
+        "revision",
+        "notes/work",
+    ]);
+    match cli.command {
+        Some(Command::Cat {
+            sources,
+            document_store,
+            document_owner,
+            document_head,
+            ..
+        }) => {
+            assert_eq!(
+                document_store.as_deref(),
+                Some(std::path::Path::new("workspace"))
+            );
+            assert_eq!(document_owner.as_deref(), Some("publisher"));
+            assert_eq!(document_head.as_deref(), Some("revision"));
+            assert_eq!(sources, vec!["notes/work"]);
+        }
+        _ => panic!("Expected document cat"),
     }
 }
 
@@ -4435,6 +4477,11 @@ fn test_cli_parse_hosted_actions() {
             HostedCommand::Heads { .. } => 0,
             HostedCommand::Push { .. } => 1,
             HostedCommand::Pull { .. } => 2,
+            HostedCommand::Sync { .. }
+            | HostedCommand::Custody { .. }
+            | HostedCommand::Export { .. } => {
+                unreachable!("unexpected hosted subcommand: {action}")
+            }
         };
         assert_eq!(index, expect, "{action}");
         let target = command.target();
@@ -4442,6 +4489,69 @@ fn test_cli_parse_hosted_actions() {
         assert_eq!(target.binding, HOSTED_BINDING);
         assert_eq!(target.key_file, Some(std::path::PathBuf::from("k.key")));
     }
+}
+
+#[test]
+fn test_cli_parse_hosted_export() {
+    let args = [
+        "id",
+        "hosted",
+        "export",
+        "--url",
+        "https://id.example",
+        "--binding",
+        HOSTED_BINDING,
+        "--out",
+        "backup",
+    ];
+    match parse_hosted(&args).expect("export parses").1 {
+        HostedCommand::Export { out, target } => {
+            assert_eq!(out, PathBuf::from("backup"));
+            assert_eq!(target.binding, HOSTED_BINDING);
+        }
+        other => panic!("expected export, got {other:?}"),
+    }
+    assert!(parse_hosted(&args[..8]).is_err(), "--out is required");
+}
+
+#[test]
+fn test_cli_parse_hosted_pull_log_options() {
+    let base = [
+        "id",
+        "hosted",
+        "pull",
+        "--url",
+        "https://id.example",
+        "--binding",
+        HOSTED_BINDING,
+    ];
+    let parse = |extra: &[&str]| {
+        let mut args = base.to_vec();
+        args.extend_from_slice(extra);
+        parse_hosted(&args).map(|(_, command)| command)
+    };
+    match parse(&[]).expect("pull parses") {
+        HostedCommand::Pull {
+            log_group,
+            per_author,
+            ..
+        } => {
+            assert_eq!(log_group, None);
+            assert!(!per_author);
+        }
+        other => panic!("expected pull, got {other:?}"),
+    }
+    match parse(&["--log-group", "peer:desk"]).expect("pull parses") {
+        HostedCommand::Pull { log_group, .. } => {
+            assert_eq!(log_group.as_deref(), Some("peer:desk"))
+        }
+        other => panic!("expected pull, got {other:?}"),
+    }
+    match parse(&["--per-author"]).expect("pull parses") {
+        HostedCommand::Pull { per_author, .. } => assert!(per_author),
+        other => panic!("expected pull, got {other:?}"),
+    }
+    assert!(parse(&["--per-author", "--log-group", "peer:desk"]).is_err());
 }
 
 #[test]
@@ -5088,5 +5198,41 @@ fn test_top_level_join_accepts_connection_options() {
     assert!(
         try_parse_on_big_stack(["id", "join", "id://ticket/IFBEGRCFIZDUQSKK", "--json"]).is_err(),
         "--json without --command-mode must be a clap error"
+    );
+}
+
+#[test]
+fn test_cli_parse_serve_journal_gossip() {
+    let journal = "ab".repeat(32);
+    match parse_on_big_stack([
+        "id",
+        "serve",
+        "--journal-gossip-store",
+        "/journals.redb",
+        "--journal-gossip-journal",
+        journal.as_str(),
+        "--journal-gossip-journal",
+        journal.as_str(),
+    ])
+    .command
+    {
+        Some(Command::Serve(args)) => {
+            assert_eq!(
+                args.journal_gossip_store.as_deref(),
+                Some(std::path::Path::new("/journals.redb"))
+            );
+            assert_eq!(args.journal_gossip_journals.len(), 2);
+        }
+        _ => panic!("Expected Serve command"),
+    }
+    assert!(
+        try_parse_on_big_stack(["id", "serve", "--journal-gossip-store", "/journals.redb"])
+            .is_err(),
+        "a gossip store needs at least one journal"
+    );
+    assert!(
+        try_parse_on_big_stack(["id", "serve", "--journal-gossip-journal", journal.as_str()])
+            .is_err(),
+        "a gossiped journal needs a store"
     );
 }

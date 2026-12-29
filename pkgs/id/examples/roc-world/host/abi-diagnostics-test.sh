@@ -3,6 +3,9 @@
 # Proves that a mis-signed ABI symbol stops the roc-world host build with
 # the structured diagnostic from src/host.zig (#26084), naming the symbol,
 # both signatures and the ownership rule, instead of a bare linker error.
+# ABI reference: exercises the `../platform.roc` host glue (`./src/host.zig`,
+# `./src/roc_platform_abi.zig`) implementing `../ABI.md` (Plaza ABI v1,
+# 16 `plaza_*` exports + linear `memory`, `plaza_abi_version() -> 1`).
 set -euo pipefail
 if [[ $# -ne 0 ]]; then
   echo "Usage: abi-diagnostics-test.sh (takes no arguments)" >&2

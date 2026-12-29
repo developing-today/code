@@ -1,0 +1,15 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "dos",
+  "component": "clean-room-dos-8086-wasm-core-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/copy/v86/tree/02983caf881d0f6b45552d112bf71487185ec33f",
+  "revision": "02983caf881d0f6b45552d112bf71487185ec33f",
+  "vendorUrl": "https://github.com/developing-today-vendored/v86/tree/02983caf881d0f6b45552d112bf71487185ec33f",
+  "vendorRevision": "02983caf881d0f6b45552d112bf71487185ec33f",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room MIT Zig 0.16.0 wasm32-freestanding 16-bit 8086 Real-Mode .COM + VGA Mode 13h + INT 10h/16h/21h HLE implementation matching repo NOTICE; references copy/v86 @ 02983caf881d0f6b45552d112bf71487185ec33f (BSD-2-Clause) for architecture audit only. Explicitly excludes LGPL-3.0 SeaBIOS/VGABIOS and GPL-2.0 FreeDOS; zero third-party code or ROM images linked or vendored. Therefore spdx is \"MIT\" and copyleftFamily is \"none\".",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

@@ -1,12 +1,12 @@
-# Gallery, match-audit and walk
+# Gallery, registry, match-audit and walk
 
-Source: `pkgs/id/crates/id-cli/src/cli/gallery.rs`, `pkgs/id/crates/id-cli/src/cli/match_audit.rs`, `pkgs/id/crates/id-cli/src/cli/walk.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/gallery.rs — provenance only; this chapter is complete without following it.
+Source: `pkgs/id/crates/id-cli/src/cli/gallery.rs`, `pkgs/id/crates/id-cli/src/cli/registry.rs`, `pkgs/id/crates/id-cli/src/cli/match_audit.rs`, `pkgs/id/crates/id-cli/src/cli/walk.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/gallery.rs — provenance only; this chapter is complete without following it.
 
-Three unrelated command groups share this chapter. `id gallery` administers the program gallery directory that `id serve --gallery-dir` serves. `id match-audit` exports and verifies tic-tac-toe match logs. `id walk` is the walking skeleton: stored nodes, signed records at `id://` addresses, sync between two nodes, and conflict reports.
+Four command groups share this chapter. `id gallery` administers the program gallery directory that `id serve --gallery-dir` serves. `id registry` browses, searches and inspects worlds from local signed registry lists. `id match-audit` exports and verifies tic-tac-toe match logs. `id walk` is the walking skeleton: stored nodes, signed records at `id://` addresses, sync between two nodes, and conflict reports.
 
 Exit behaviour, all commands in this chapter unless a command states otherwise: success exits `0`; a handler error prints `Error: <message>` to stderr and exits `1`; a clap parse error (unknown subcommand or flag, missing required argument, conflicting flags, bad value) prints the error and usage to stderr and exits `2`.
 
-Feature gating differs per group. `id gallery` and `id walk` are not feature-gated: both work in every build, including a `--no-default-features` build. `id match-audit` parses in every build but needs `sandbox-exec` at dispatch: without it, it fails with `this build has no sandbox-exec support`, exit `1` — the same discoverable-command pattern as `id world`, which needs `world-state` (disagreement CLI-10, resolved; see [World commands: joining and playing](cli-worlds.md)).
+Feature gating differs per group. `id gallery`, `id registry` and `id walk` are not feature-gated: all three work in every build, including a `--no-default-features` build. `id match-audit` parses in every build but needs `sandbox-exec` at dispatch: without it, it fails with `this build has no sandbox-exec support`, exit `1` — the same discoverable-command pattern as `id world`, which needs `world-state` (disagreement CLI-10, resolved; see [World commands: joining and playing](cli-worlds.md)).
 
 ## `gallery`
 
@@ -437,3 +437,59 @@ $ id walk sync ./toy-node-b --peer toy-endpoint-id@127.0.0.1:41001
 ```
 
 Failures: an unreachable peer fails the exchange, exit `1`. A malformed peer token fails the command, exit `1`. Sync is one exchange per invocation; run it again for a later state.
+
+## `registry`
+
+Browses, searches and shows worlds over local copies of signed registry lists (#18468), using the same `id_sync::registry_view` attribution and verification rules that `id serve --web --registry-list` serves under `/api/registry`.
+
+```
+id registry --list <PATH>... [--registry-key <HEX>...] [--json] <SUBCOMMAND>
+```
+
+| Flag             | Argument          | Default  | Meaning                                                                                                                                     |
+| ---------------- | ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--list`         | file or dir path  | required | Signed registry list file, or a directory of list files (sorted by filename). Repeatable; the order given is the attribution order on rows. |
+| `--registry-key` | 64 hex characters | — (any)  | Serve only lists signed by this registry key. Repeatable; omitting it accepts every list that verifies against its own embedded key.        |
+| `--json`         | flag (global)     | `false`  | Print the `RegistryView` as pretty-printed JSON instead of formatted text lines. Accepted before or after the subcommand.                   |
+
+Behaviour common to all `registry` subcommands: every list is verified before rendering (its own signature and shape, plus every entry's world-key signature). Failures: omitting `--list` is a clap error, exit `2`; a malformed `--registry-key` (not 64 hex characters), unreadable path, invalid/unverified list, or key mismatch fails with an error on stderr and exits `1`.
+
+### `registry browse`
+
+Lists every live, listed world sorted by name then `world_id`.
+
+```
+id registry --list <PATH>... browse [--occupancy <has_room|near_full|full>]
+```
+
+| Flag          | Argument                    | Default | Meaning                                                                                                                      |
+| ------------- | --------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `--occupancy` | `has_room\|near_full\|full` | — (all) | Filter rows by occupancy state. `parse_occupancy` trims, lowercases, and accepts hyphen spellings (`has-room`, `near-full`). |
+
+### `registry search`
+
+Finds listed worlds whose name or description matches a case-insensitive substring, optionally narrowed by an unsigned tag hint or occupancy.
+
+```
+id registry --list <PATH>... search [<Q>] [--tag <TAG>] [--occupancy <has_room|near_full|full>]
+```
+
+| Flag          | Argument                    | Default | Meaning                                                                                           |
+| ------------- | --------------------------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `<Q>`         | text                        | `""`    | Case-insensitive substring matched against world name and description.                            |
+| `--tag`       | exact tag string            | —       | Filter by an exact tag (unsigned registry hint; reflects what a registry holds, not world truth). |
+| `--occupancy` | `has_room\|near_full\|full` | — (all) | Filter rows by occupancy state (`has-room` and `near-full` are also accepted).                    |
+
+### `registry detail`
+
+Shows one world by its full `world_id` in hex or a unique prefix, including every list's standing and policy.
+
+```
+id registry --list <PATH>... detail <WORLD>
+```
+
+| Flag      | Argument             | Default             | Meaning                                                   |
+| --------- | -------------------- | ------------------- | --------------------------------------------------------- |
+| `<WORLD>` | hex ID or hex prefix | required positional | The `world_id` in hex, or a unique prefix identifying it. |
+
+Failures: if `<WORLD>` matches zero worlds or multiple worlds ambiguously, `detail` prints an error to stderr and exits `1`.

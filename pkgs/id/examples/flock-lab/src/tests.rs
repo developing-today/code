@@ -1,3 +1,5 @@
+// Unit tests for native host parity, CLI/plan parsing, and `IDFLOCK1` capture;
+// invokes no Wasm guest ABI exports (`pilot.rs` drives `../../roc-web-wasm/ABI.md`).
 use super::*;
 use model::{Position, Velocity};
 

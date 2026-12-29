@@ -3,6 +3,10 @@
 ## Compiles pure Roc programs against the `roc-gopher` platform contract while
 ## sharing the pure `roc-world/package.roc` libraries (`Ui`, `Screen`, `Key`,
 ## `Line`, `RocJson`, `Term`, etc.).
+##
+## ABI reference: implements `../roc-world/ABI.md` (16 `plaza_*` exports +
+## linear `memory`, `plaza_abi_version() -> 1`) matching
+## `../roc-world/platform.roc` and sharing `../roc-world/package.roc`.
 platform ""
     requires {
         [Model : model] for program : {
@@ -31,7 +35,7 @@ platform ""
     targets: {
         inputs_dir: "../roc-world/targets/",
         x64musl: { inputs: ["crt1.o", "libhost.a", app, "libc.a", "libzigc.a", "libcompiler_rt.a"] },
-        wasm32: { inputs: ["host.wasm", app], output: Shared, exports: ["plaza_abi_version", "plaza_alloc", "plaza_free", "plaza_init", "plaza_update", "plaza_view", "plaza_layout", "plaza_records", "plaza_wants", "plaza_snapshot", "plaza_restore", "plaza_out_len", "plaza_error_ptr", "plaza_error_len"] },
+        wasm32: { inputs: ["host.wasm", app], output: Shared, exports: ["plaza_abi_version", "plaza_compiler_dialect_version", "plaza_state_codec_version", "plaza_alloc", "plaza_free", "plaza_init", "plaza_update", "plaza_view", "plaza_layout", "plaza_records", "plaza_wants", "plaza_snapshot", "plaza_restore", "plaza_out_len", "plaza_error_ptr", "plaza_error_len"] },
     }
 
 init_for_host : U64 -> Box(Model)

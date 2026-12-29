@@ -33,6 +33,92 @@ if ! command -v roc >/dev/null 2>&1; then
   exit 1
 fi
 echo "roc-test: $(roc version)"
+python3 scripts/check_roc_zero_dependencies.py
+ROC_BIN="$(command -v roc)"
+roc_test_jobs="${ROC_TEST_JOBS:-}"
+if [[ -z $roc_test_jobs ]]; then
+  roc_test_jobs="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+fi
+if [[ ! $roc_test_jobs =~ ^[1-9][0-9]*$ ]]; then
+  echo "roc-test: ROC_TEST_JOBS must be a positive integer, got '$roc_test_jobs'" >&2
+  exit 2
+fi
+roc_tmp="$(mktemp -d)" || roc_tmp=""
+if [[ -z $roc_tmp || ! -d $roc_tmp ]]; then
+  echo "roc-test: mktemp -d failed" >&2
+  exit 1
+fi
+trap 'rm -rf "$roc_tmp"' EXIT
+roc_queue_file="$roc_tmp/queue.nul"
+: >"$roc_queue_file"
+roc_total_passed=0
+roc_total_failed=0
+roc_batch_seq=0
+
+roc() {
+  if [[ $# -eq 2 && $1 == "test" ]]; then
+    printf '%s\0' "$2" >>"$roc_queue_file"
+    return 0
+  fi
+  "$ROC_BIN" "$@"
+}
+
+flush_roc_queue() {
+  local -a targets=() active_pids=()
+  local target idx log_dir job_tmp running=0 rc failed=0
+  if [[ ! -s $roc_queue_file ]]; then
+    return 0
+  fi
+  while IFS= read -r -d '' target; do
+    targets+=("$target")
+  done <"$roc_queue_file"
+  : >"$roc_queue_file"
+  if ((${#targets[@]} == 0)); then
+    return 0
+  fi
+  roc_batch_seq=$((roc_batch_seq + 1))
+  log_dir="$roc_tmp/batch-$roc_batch_seq"
+  mkdir -p "$log_dir"
+  echo "roc-test: running ${#targets[@]} roc test target(s) (batch $roc_batch_seq, jobs=$roc_test_jobs)"
+  for idx in "${!targets[@]}"; do
+    target="${targets[$idx]}"
+    job_tmp="$log_dir/$idx.tmp"
+    mkdir -p "$job_tmp"
+    (
+      set +e
+      TMPDIR="$job_tmp" "$ROC_BIN" test "$target" >"$log_dir/$idx.log" 2>&1
+      echo "$?" >"$log_dir/$idx.rc"
+    ) &
+    active_pids+=("$!")
+    running=$((running + 1))
+    if ((running >= roc_test_jobs)); then
+      if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 3))); then
+        wait -n || true
+      else
+        wait "${active_pids[0]}" || true
+        active_pids=("${active_pids[@]:1}")
+      fi
+      running=$((running - 1))
+    fi
+  done
+  wait || true
+  for idx in "${!targets[@]}"; do
+    target="${targets[$idx]}"
+    rc="$(cat "$log_dir/$idx.rc" 2>/dev/null || echo 1)"
+    if [[ $rc -eq 0 ]]; then
+      roc_total_passed=$((roc_total_passed + 1))
+    else
+      roc_total_failed=$((roc_total_failed + 1))
+      failed=1
+      echo "=== FAIL (exit $rc): roc test $target ===" >&2
+      cat "$log_dir/$idx.log" >&2 || true
+    fi
+  done
+  if ((failed != 0)); then
+    echo "roc-test: batch $roc_batch_seq had failures (continuing remaining batches)" >&2
+  fi
+}
+
 echo "=== Calendar: external recurrence model and consumers (#26120) ==="
 roc test packages/id-calendar-recurrence/tests/package.roc
 echo "=== Personal Calendar: external daily/yearly command oracle (#26120) ==="
@@ -45,7 +131,7 @@ roc test scripts/roc-fixtures/mind-map-tree/package.roc
 
 echo "=== Sketch: external checkpoint, undo and attributed redo (#23194) ==="
 roc test scripts/roc-fixtures/sketch-app/package.roc
-for module in RocJson Screen Key Term RocCap Viewer; do
+for module in RocJson RocList RocNum RocApart RocText RocGrid Ui Line Screen Key Term RocCap Viewer Pointer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
 done
@@ -53,6 +139,7 @@ echo "=== Layout: external split geometry consumer (#26133) ==="
 roc test packages/id-layout/tests/package.roc
 echo "=== viewer identity: exported package consumer and model-based identity matrix (#21985) ==="
 roc test examples/roc-world/viewer-tests/package.roc
+flush_roc_queue
 echo "=== key-parity: kitty-disambiguate-v1 corpus vs the actual Roc decoder (#787 Slice D) ==="
 bash scripts/key-parity-test.sh
 echo "=== term-parity: paint-primary fixtures vs the actual Roc Term contract (#14861 slice 2) ==="
@@ -64,6 +151,10 @@ roc test packages/id-qr/tests/package.roc
 echo "=== Colony and Orbit: public game conservation and tick-order witnesses (#23193) ==="
 roc test scripts/roc-fixtures/colony-ledger/package.roc
 roc test scripts/roc-fixtures/orbit-tick/package.roc
+echo "=== Burrow: blocked dig replay witness (#23124) ==="
+roc test scripts/roc-fixtures/burrow-blocked-dig/package.roc
+echo "=== Cells: sparse ECS checkpoint and next-generation witness (#23037) ==="
+roc test scripts/roc-fixtures/cells-blinker/package.roc
 
 echo "=== id-currency-quote: synthetic captured-rate importing fixture (#19948) ==="
 roc test packages/id-currency-quote/tests/package.roc
@@ -83,6 +174,8 @@ echo "=== SemVer Range Calculator app (#26055) ==="
 roc test apps/semver-range/core/main.roc
 echo "=== Seeded RNG: legacy dice replay consumer (#26099) ==="
 roc test packages/id-rng/tests/package.roc
+echo "=== Midway kit: key tapes and completion records (#29525) ==="
+roc test packages/id-midway-kit/tests/package.roc
 echo "=== Playing cards: shared 52-card deck consumer (#26157) ==="
 roc test packages/id-cards/tests/package.roc
 
@@ -109,23 +202,53 @@ roc test packages/id-schedule/tests/package.roc
 roc test packages/id-audio-mml/tests/package.roc
 roc test packages/id-archivists-conspiracy/tests/package.roc
 roc test packages/id-spatial/tests/package.roc
+roc test packages/id-pathfinding/tests/package.roc
+echo "=== Graph, runtime and utility consumers (#34330) ==="
+roc test packages/id-foundation/tests/package.roc
+roc test packages/id-graph/tests/package.roc
+roc test packages/id-live/tests/package.roc
+roc test packages/id-runtime/tests/package.roc
+roc test packages/id-social/tests/package.roc
+roc test packages/id-sync/tests/package.roc
+roc test packages/id-utility-kit/tests/package.roc
+echo "=== App and simulation consumers (#34330) ==="
+roc test packages/id-app-kit/tests/package.roc
+roc test packages/id-directional-input/tests/package.roc
+roc test packages/id-economy/tests/package.roc
+roc test packages/id-replay-overlay/tests/package.roc
+roc test packages/id-scene/tests/package.roc
+roc test packages/id-sim-sdk/tests/package.roc
+flush_roc_queue
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
 python3 scripts/test_roc_package_conformance.py
 echo "=== Roc package inventory and documented zero-dependency guard ==="
 python3 scripts/test_roc_package_import_policy.py
+python3 scripts/test_roc_shared_helper_guard.py
+python3 scripts/roc_shared_helper_guard.py
+python3 scripts/test_roc_package_modules.py
+python3 scripts/roc_package_modules.py
+python3 scripts/test_roc_app_host_shape.py
+python3 scripts/roc_app_host_shape.py
+python3 scripts/test_roc_changed_scope.py
 python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools --require-zero-dependency id-ratio-recipe --require-zero-dependency id-circuits --require-zero-dependency id-spatial --require-zero-dependency id-odds --require-zero-dependency id-schedule --require-zero-dependency id-audio-mml --require-zero-dependency id-archivists-conspiracy
+echo "=== App packaging parity: declared platforms match entry points (#23089) ==="
+python3 scripts/test_roc_app_packaging_parity.py
+python3 scripts/roc_app_packaging_parity.py
 echo "=== 5-host app compatibility matrix guard ==="
 python3 -I scripts/roc-kit.py matrix --verify --json >/dev/null
 echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
+echo "=== Shared WASM size budget (#26091) ==="
+python3 scripts/test_wasm_size_budget.py
 python3 scripts/roc_abi_check.py
 for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-growth concrete-gravel-calc \
-    cron-explain drive-time file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum jwt-inspect \
-    loan-debt-amortizer lumber-boardfoot markdown-table-pivot mortgage-refinance paint-plan password-entropy power-cost print-fit \
-    reading-pace recipe-scaler regex-glob-test sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours \
-    stitch-row-counter trip-cost unit-price ups-runtime wireguard-planner yarn-yardage-scaler; do
+  cron-explain drive-time env-config-audit file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum \
+  http-request-craft jwt-inspect loan-debt-amortizer log-trace-slicer lumber-boardfoot markdown-table-pivot \
+  mortgage-refinance paint-plan password-entropy pastebin power-cost print-fit reading-pace recipe-scaler regex-glob-test \
+  sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours stitch-row-counter trip-cost unit-price \
+  ups-runtime url-codec wireguard-planner yarn-yardage-scaler; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
@@ -139,10 +262,24 @@ echo "=== Date Difference & Business Days (#26192) ==="
 roc test apps/date-business-days/core/main.roc
 echo "=== Twin-Stick Arena (#26060) ==="
 roc test apps/twinstick-arena/game/main.roc
+echo "=== Rogue FOV Dungeon (#26009) ==="
+roc test apps/rogue-fov-dungeon/game/main.roc
+echo "=== Sonar Hunt (#26106) ==="
+roc test apps/sonar-hunt/game/main.roc
+echo "=== Defender Scroll (#26047) ==="
+roc test apps/defender-scroll/game/main.roc
+echo "=== Tempest Tunnel (#26025) ==="
+roc test apps/tempest-tunnel/game/main.roc
+echo "=== Lunar Lander (#25997) ==="
+roc test apps/lunar-lander/game/main.roc
+echo "=== Snake Arena (#26001) ==="
+roc test apps/snake-arena/game/main.roc
 echo "=== Rhythm Lanes (#26012) ==="
 roc test apps/rhythm-lanes/game/main.roc
 echo "=== Ant Colony (#26072) ==="
 roc test apps/ant-colony-sim/game/main.roc
+echo "=== Dice Notation & Probability Lab (#26180) ==="
+roc test apps/dice-notation-lab/core/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
 echo "=== Moving Load Estimator (#26194) ==="
@@ -207,6 +344,8 @@ echo "=== horde-survival spawns, weapons, gems, level ups and a full run (#26111
 roc test apps/horde-survival/game/main.roc
 echo "=== gauntlet-crawl floors, heroes, shots, generators and a full run (#26063) ==="
 roc test apps/gauntlet-crawl/game/main.roc
+echo "=== missile-command waves, MIRV splits, chain bursts and a full run (#26022) ==="
+roc test apps/missile-command/game/main.roc
 echo "=== rummy-500 deal, digging, melds, lay-offs, scoring and restore (#26249) ==="
 roc test apps/rummy-500/core/main.roc
 echo "=== freecell numbered deals, supermoves and safe auto-play (#26271) ==="
@@ -270,6 +409,10 @@ echo "=== Hashi Bridges (#26149) ==="
 roc test apps/hashi-bridges/game/main.roc
 echo "=== shogi rules, drops and checkmate (#26282) ==="
 roc test apps/shogi/game/main.roc
+echo "=== hnefatafl moves, custodial captures, king capture and escape (#26285) ==="
+roc test apps/hnefatafl/game/main.roc
+echo "=== quiet-march sealed plans, bridge bids and a full march ==="
+roc test apps/quiet-march/game/main.roc
 echo "=== falling sand elements, burning and replay (#26090) ==="
 roc test apps/falling-sand-lab/game/main.roc
 echo "=== traffic flow signals, cars and scoring (#26078) ==="
@@ -286,12 +429,28 @@ echo "=== metronome tap tempo, beat times and accents (#26174) ==="
 roc test apps/metronome-tap-tempo/core/main.roc
 echo "=== room BTU heating load and equipment size (#26128) ==="
 roc test apps/btu-sizing/core/main.roc
+echo "=== hex tactics rules, shrine hold victory, bot and HistorySave (#26279) ==="
+roc test apps/hex-tactics/game/main.roc
+echo "=== cart runner replay, pickups, speed, tamper guard and id.backup/v2 (#26003) ==="
+roc test apps/cart-runner/game/main.roc
+echo "=== morris mill 7-turn win, algebraic moves, bot, undo and saves ==="
+roc test apps/morris-mill/game/main.roc
+echo "=== chmod-bitmask octal, symbolic, umask, special bits, delta and workspace ==="
+roc test apps/chmod-bitmask/core/main.roc
+echo "=== grade-gpa-calc needed, gpa, plus/minus, cumul, target and workspace ==="
+roc test apps/grade-gpa-calc/core/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
+flush_roc_queue
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
 if command -v cargo >/dev/null 2>&1; then
   bash examples/roc-import-policy/roc-import-policy-test.sh
 else
   echo "roc-test: cargo not on PATH - the roc-import-policy fixtures run in the cargo test suite (cargo test -p id-caps --test roc_import_policy); not skipped silently."
 fi
+if ((roc_total_failed != 0)); then
+  echo "roc-test: ${roc_total_failed} of $((roc_total_passed + roc_total_failed)) roc test target(s) failed (jobs=$roc_test_jobs)" >&2
+  exit 1
+fi
+echo "roc-test: ${roc_total_passed} roc test target(s) passed (jobs=$roc_test_jobs)"
 echo "✓ Roc library expectations passed (RocJson, Screen, Key, Term, RocCap, Viewer; viewer package consumer; roc-cap-demo positive + negative tests; id-currency-quote, id-journal, id-ui package consumers)"

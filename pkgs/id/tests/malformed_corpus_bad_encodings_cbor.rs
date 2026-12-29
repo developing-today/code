@@ -125,7 +125,13 @@ fn corpus_invalid_utf8_in_text_fields_rejects_with_invalid_utf8() {
         let err = gate
             .admit_canonical(&case.wire, &ctx("alice"))
             .expect_err(case.id);
-        assert_eq!(err.class(), "malformed", "{} ({})", case.id, case.contract_ref);
+        assert_eq!(
+            err.class(),
+            "malformed",
+            "{} ({})",
+            case.id,
+            case.contract_ref
+        );
         assert_eq!(
             err,
             AdmissionRejection::Malformed(EnvelopeError::Cbor(case.expected_cbor.clone())),
@@ -166,12 +172,13 @@ fn corpus_non_canonical_varints_indefinite_and_map_order_reject_at_stage_1() {
     let v_non_shortest_u64 = splice_subslice(
         &base,
         &[0x61, b'v', 0x01],
-        &[0x61, b'v', 0x1b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01],
+        &[
+            0x61, b'v', 0x1b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        ],
     );
 
     // Replace canonical text header for "body" ([0x64, b'b', b'o', b'd', b'y']) with 1-byte length form.
-    let text_len_non_shortest =
-        splice_subslice(&base, b"\x64body", b"\x78\x04body");
+    let text_len_non_shortest = splice_subslice(&base, b"\x64body", b"\x78\x04body");
 
     let cases = [
         EncodingCase {
@@ -276,7 +283,13 @@ fn corpus_non_canonical_varints_indefinite_and_map_order_reject_at_stage_1() {
         let err = gate
             .admit_canonical(&case.wire, &ctx("alice"))
             .expect_err(case.id);
-        assert_eq!(err.class(), "malformed", "{} ({})", case.id, case.contract_ref);
+        assert_eq!(
+            err.class(),
+            "malformed",
+            "{} ({})",
+            case.id,
+            case.contract_ref
+        );
         assert_eq!(
             err,
             AdmissionRejection::Malformed(EnvelopeError::Cbor(case.expected_cbor.clone())),

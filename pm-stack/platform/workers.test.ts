@@ -36,6 +36,11 @@ const NON_WRANGLER_GENERATORS: readonly { file: string; dir: string; namePattern
     dir: "pkgs/bedside-and-away",
     namePattern: /BEDAWAY_WORKER_NAME\|\|'([^']+)'/,
   },
+  {
+    file: "nixos/services/id-mail/worker/config.json",
+    dir: "nixos/services/id-mail/worker",
+    namePattern: /"retire"\s*:\s*\[\s*"([^"]+)"\s*\]/,
+  },
 ];
 /** Whether a Worker's tracked wrangler config + main module declare an internal-only RPC Worker (workers_dev = false, WorkerEntrypoint, no default fetch export). */
 const isInternalRpcOnly = (name: string, dir: string): boolean => {
@@ -63,6 +68,8 @@ test("every Worker in the repository is in the list, under its own name and dire
   for (const file of tracked) {
     const name = nameIn(file);
     expect([file, name]).not.toEqual([file, ""]);
+    // A generated room template has no concrete account deployment.
+    if (file === "pkgs/id/examples/roc-kit-live/room/wrangler.jsonc" && name === "id-live-__KIT_APP_ID__") continue;
     inRepo.set(name, [...(inRepo.get(name) ?? []), dirname(file)]);
   }
   for (const gen of NON_WRANGLER_GENERATORS) {
@@ -91,6 +98,16 @@ test("a Worker said to be deployed from Actions has a workflow that deploys it a
     const workflow = readFileSync(file, "utf8");
     expect([w.name, workflow.includes("workflow_dispatch")]).toEqual([w.name, true]);
     expect([w.name, workflow.includes(w.path)]).toEqual([w.name, true]);
+    // Resolve the repository's named versions wrapper only for a matching target.
+    if (workflow.includes("uses: ./.github/workflows/cf-worker-versions-release.yml")) {
+      expect(workflow.match(/^ +worker: (\S+)$/m)?.[1]).toBe(w.name);
+      expect(workflow).toMatch(/^ +operation: deploy$/m);
+      const shared = readFileSync(join(ROOT, ".github/workflows/cf-worker-versions-release.yml"), "utf8");
+      expect(shared).toContain("workflow_call:");
+      expect(shared).toContain("inputs.worker");
+      expect(shared).toContain("cf-worker-version-release.sh");
+      continue;
+    }
     // A deploy runs wrangler, native `cf workers versions create`, uploads a
     // version, or runs the Worker's own deploy entry point: its flake deploy
     // app (`nix run .#<name>-deploy`, as message-bridge does) or its

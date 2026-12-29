@@ -28,7 +28,7 @@ fn sample_claim(assurance: AssuranceLevel) -> SubjectEvidence {
 
 #[test]
 fn untrusted_peer_claim_is_capped_to_self_declared_while_trusted_passes_unchanged() {
-    let roots: BTreeSet<String> = ["trusted-peer".to_owned()].into_iter().collect();
+    let roots: BTreeSet<String> = std::iter::once("trusted-peer".to_owned()).collect();
     assert!(is_trusted_peer("trusted-peer", &roots));
     assert!(!is_trusted_peer("random-peer", &roots));
 

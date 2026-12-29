@@ -3,6 +3,8 @@ id = "pacifism"
 name = "Pacifism"
 version = "0.1.0"
 description = "Deterministic fixed-point Geometry Wars Pacifism & Shepard mode arena game."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

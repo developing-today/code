@@ -1,0 +1,55 @@
+[package]
+name = "id-wire"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "Zero-dependency no_std + alloc postcard-v1 thin wire codec shared by id-sync, id-hw-shell, and id-firmware (#28004, #27689)"
+license = "MIT OR Apache-2.0"
+
+# Leaf crate for the WireProfile::Thin postcard-v1 wire codec (#28004, #27689):
+# pure Rust with `#![no_std]` + `extern crate alloc` and zero external
+# dependencies so `id-sync`, `id-hw-shell`, and `id-firmware` share a single
+# compiled codec without pulling `std`, `tokio`, `iroh`, or `reqwest`.
+
+[features]
+default = []
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { version = "1", default-features = false, features = ["alloc", "derive"], optional = true }
+
+[lints.rust]
+unsafe_code = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+rust_2024_compatibility = { level = "warn", priority = -1 }
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
+
+[lints.clippy]
+# Correctness lints indicate likely bugs: they stay at deny even
+# though the broader groups warn (workspace audit, #25105).
+correctness = { level = "deny", priority = -1 }
+all = { level = "warn", priority = -2 }
+pedantic = { level = "warn", priority = -2 }
+nursery = { level = "warn", priority = -2 }
+cargo = { level = "warn", priority = -2 }
+
+# Deny critical issues - these indicate bugs or serious problems
+# (mirrors pkgs/id/Cargo.toml and id-hw-shell).
+# Test modules should add: #[allow(clippy::unwrap_used, clippy::expect_used)]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unimplemented = "deny"
+todo = "deny"
+dbg_macro = "deny"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+cargo_common_metadata = "allow"
+multiple_crate_versions = "allow"
+too_many_lines = "allow"
+too_many_arguments = "allow"

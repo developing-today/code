@@ -979,13 +979,18 @@ test.describe("Tab Indentation", () => {
     }, backward);
     await expect(editor).toBeFocused();
 
-    const readState = () => page.evaluate(() => {
-      /* eslint-disable @typescript-eslint/no-explicit-any */
-      const { doc, selection } = (window as any).idApp.collab.editor.view.state;
-      /* eslint-enable @typescript-eslint/no-explicit-any */
-      return { text: doc.textContent, anchor: selection.anchor, head: selection.head,
-        selected: doc.textBetween(selection.from, selection.to) };
-    });
+    const readState = () =>
+      page.evaluate(() => {
+        /* eslint-disable @typescript-eslint/no-explicit-any */
+        const { doc, selection } = (window as any).idApp.collab.editor.view.state;
+        /* eslint-enable @typescript-eslint/no-explicit-any */
+        return {
+          text: doc.textContent,
+          anchor: selection.anchor,
+          head: selection.head,
+          selected: doc.textBetween(selection.from, selection.to),
+        };
+      });
     expect(await readState()).toEqual({ text: source, ...backward, selected: "rst\n  second\n" });
 
     await page.keyboard.press("Shift+Tab");
@@ -1860,7 +1865,7 @@ test("editor downloads saved bytes, the unsaved buffer, and ProseMirror JSON sep
   expect(saved.ok()).toBeTruthy();
 
   // Keep the edit unsaved, but do not stub any download or blob response.
-  await page.route("**/api/save", route => route.abort());
+  await page.route("**/api/save", (route) => route.abort());
   await page.goto(`/edit/${encodeURIComponent(name)}`);
   await waitForEditorReady(page);
   const editor = page.locator("#editor .ProseMirror");
@@ -1897,6 +1902,7 @@ test("editor downloads saved bytes, the unsaved buffer, and ProseMirror JSON sep
   const json = await getDownload('[data-dl-format="json"]');
   expect(json.name).toBe(`${name}.pm.json`);
   expect(JSON.parse(json.bytes.toString())).toMatchObject({
-    type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: current }] }],
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: current }] }],
   });
 });

@@ -1,0 +1,23 @@
+[app]
+id = "bloodline-ascent"
+name = "Bloodline Ascent"
+version = "0.1.0"
+description = "Networked lineage roguelike where successive heirs climb a 6-floor spire, inheriting traits and heirloom relics while blessing or dueling ancestor death-ghost echoes."
+primary_genre = "roguelike"
+genres = ["roguelike", "rpg", "lineage"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/bloodline-ascent"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/bloodline-ascent-web.wasm"
+purity = "pure"
+permissions = ["graph", "graph.read"]

@@ -204,9 +204,16 @@ export class HostedAccountDirectory {
     return this.legacyRows.size;
   }
 
-  /** The legacy inventory entry for a subject, if one was recorded. */
+  /** The validated account record for a subject, if registered (defensive copy). */
+  get(subjectKey: string): HostedAccountRecord | undefined {
+    const existing = this.rows.get(subjectKey);
+    return existing === undefined ? undefined : { ...existing };
+  }
+
+  /** The legacy inventory entry for a subject, if one was recorded (defensive copy). */
   legacyInventory(subjectKey: string): LegacyHostedAccount | undefined {
-    return this.legacyRows.get(subjectKey);
+    const existing = this.legacyRows.get(subjectKey);
+    return existing === undefined ? undefined : { ...existing };
   }
 
   /**
@@ -236,10 +243,10 @@ export class HostedAccountDirectory {
           "subject key is already bound to a different binding id; failing closed",
         );
       }
-      return existing;
+      return { ...existing };
     }
     this.legacyRows.set(entry.subjectKey, entry);
-    return entry;
+    return { ...entry };
   }
 
   signup(input: NewHostedAccount): HostedAccountRecord {
@@ -252,18 +259,19 @@ export class HostedAccountDirectory {
     }
     const existing = this.rows.get(input.subjectKey);
     if (existing !== undefined) {
-      if (existing.bindingId !== input.bindingId) {
+      const bindingId = parseBindingId(input.bindingId);
+      if (existing.bindingId !== bindingId) {
         throw new FailClosed(
           409,
           "duplicate_subject_conflict",
           "subject key is already bound to a different binding id; failing closed",
         );
       }
-      return existing;
+      return { ...existing };
     }
     const record = createHostedAccountRecord(input);
     this.rows.set(record.subjectKey, record);
-    return record;
+    return { ...record };
   }
 }
 

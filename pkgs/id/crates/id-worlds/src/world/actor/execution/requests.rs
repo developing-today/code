@@ -177,7 +177,7 @@ impl WorldActor {
     /// the ordinary capability result event, then let the program
     /// react. Expired requests are completed first, so a reply that
     /// raced its deadline cannot win after it.
-    pub(super) async fn drain_provider_completions(&mut self) {
+    pub(in crate::world::actor) async fn drain_provider_completions(&mut self) {
         if self.read_only {
             return;
         }
@@ -466,7 +466,10 @@ impl WorldActor {
 
     /// Execute one capability request. Anything the world has not granted is
     /// an error the program sees.
-    pub(super) fn execute(&mut self, request: &Request) -> Result<serde_json::Value, CapError> {
+    pub(in crate::world::actor) fn execute(
+        &mut self,
+        request: &Request,
+    ) -> Result<serde_json::Value, CapError> {
         if request.cap == "form.result" {
             return Err(CapError::bad_args_with("event_only"));
         }
@@ -590,7 +593,7 @@ impl WorldActor {
 
     /// Run a `ws.connect` or `net.connect`: both dial out on the
     /// actor's runtime, against the `http.fetch` allowlist.
-    async fn execute_socket_connect(
+    pub(super) async fn execute_socket_connect(
         &mut self,
         request: &Request,
     ) -> Result<serde_json::Value, CapError> {
@@ -829,7 +832,7 @@ impl WorldActor {
     /// Consume one host response. Invalid field values are reported once to the
     /// program and leave the form pending for explicit adapter re-presentation;
     /// this path never retries or loops on the server.
-    pub(super) async fn submit_form_result(
+    pub(in crate::world::actor) async fn submit_form_result(
         &mut self,
         token: Option<JoinCapability>,
         session_id: Option<SessionId>,
@@ -840,7 +843,7 @@ impl WorldActor {
             .await
     }
 
-    pub(super) async fn submit_form_result_with_attempt(
+    pub(in crate::world::actor) async fn submit_form_result_with_attempt(
         &mut self,
         token: Option<JoinCapability>,
         session_id: Option<SessionId>,
@@ -1489,7 +1492,7 @@ impl WorldActor {
     /// true without delivering again. The fire's `System` entry is
     /// journaled by `deliver`; the receipt follows it, so the source
     /// consumes its occurrence only once both are durable.
-    pub(super) async fn accept_schedule_delivery(
+    pub(in crate::world::actor) async fn accept_schedule_delivery(
         &mut self,
         source: &str,
         id: &str,
@@ -1641,7 +1644,11 @@ impl WorldActor {
 
     /// A participant opened or closed a session: presence transitions deliver
     /// `players` events and arm or disarm ticks.
-    pub(super) async fn handle_presence(&mut self, participant: u64, joined: bool) {
+    pub(in crate::world::actor) async fn handle_presence(
+        &mut self,
+        participant: u64,
+        joined: bool,
+    ) {
         let was_present = self
             .presence
             .get(&participant)
@@ -1710,6 +1717,88 @@ impl WorldActor {
                 .map_or_else(|| participant.to_string(), |p| p.display_name);
             self.deliver(presence_event(participant, &name, now_present))
                 .await;
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    struct QuietProgram;
+
+    impl WorldProgram for QuietProgram {
+        fn snapshot(&mut self) -> Result<Option<String>> {
+            Ok(Some("{}".to_owned()))
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn prop_fresh_form_presentation_token_is_32_lowercase_hex_and_unique(
+            _seed in 0u32..64,
+        ) {
+            let core = WorldCore::new("proptest-actor-req", WorldLimits::default()).unwrap();
+            let actor = WorldActor::for_test(core, Box::new(QuietProgram), None);
+            let t1 = actor.fresh_form_presentation_token();
+            let t2 = actor.fresh_form_presentation_token();
+            prop_assert_eq!(t1.len(), 32);
+            prop_assert_eq!(t2.len(), 32);
+            prop_assert!(t1.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+            prop_assert!(t2.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+            prop_assert_ne!(t1, t2);
+        }
+
+        #[test]
+        fn prop_location_fix_age_advances_monotonically_with_manual_clock(
+            epoch_ms in 1_000u64..1_000_000u64,
+            initial_age_ms in 0u64..60_000u64,
+            advance_ms in 0u64..60_000u64,
+            lat in -90.0f64..=90.0f64,
+            lon in -180.0f64..=180.0f64,
+            accuracy_m in 0.1f64..1000.0f64,
+        ) {
+            let clock = std::sync::Arc::new(crate::world::clock::ManualClock::new(epoch_ms));
+            let core = WorldCore::new_with_clock(
+                "proptest-loc-age",
+                WorldLimits::default(),
+                clock.clone(),
+            )
+            .unwrap();
+            let mut actor = WorldActor::for_test(core, Box::new(QuietProgram), None);
+            prop_assert!(actor.current_location_reading().is_none());
+
+            let reading = crate::world_caps::LocationReading {
+                lat,
+                lon,
+                accuracy_m,
+                fix_age_ms: initial_age_ms,
+                source: crate::world_caps::LocationSource::Gnss,
+            };
+            actor.set_location_fix(reading);
+            clock.advance(advance_ms);
+
+            let served = actor.current_location_reading().unwrap();
+            prop_assert_eq!(served.fix_age_ms, initial_age_ms.saturating_add(advance_ms));
+            prop_assert_eq!(served.lat, lat);
+            prop_assert_eq!(served.lon, lon);
+        }
+
+        #[test]
+        fn prop_players_list_empty_on_fresh_world_and_kv_get_returns_null_for_missing_keys(
+            key in "[a-z0-9_.-]{1,32}",
+        ) {
+            let core = WorldCore::new("proptest-kv-empty", WorldLimits::default()).unwrap();
+            let actor = WorldActor::for_test(core, Box::new(QuietProgram), None);
+            prop_assert!(actor.players_list().is_empty());
+
+            let ans = actor
+                .execute_kv_get(&serde_json::json!({ "key": key }))
+                .unwrap();
+            prop_assert_eq!(ans["value"].clone(), serde_json::Value::Null);
+            prop_assert!(actor.execute_kv_get(&serde_json::json!({})).is_err(), "kv_get without a key must fail");
         }
     }
 }

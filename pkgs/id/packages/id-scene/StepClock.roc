@@ -1,3 +1,10 @@
+# ABI.md drift audit (2026-12-28, base e5b81e7828bc):
+# Audited against pkgs/id/examples/roc-world/ABI.md and
+# pkgs/id/examples/roc-world/platform.roc.
+# Pure Roc StepClock simulation timing module; zero FFI exports
+# or Roc host ABI shims.
+# Status: zero ABI drift (Refs #20792, Refs #20785).
+import foundation.Ascii
 ## Split elapsed time into a bounded batch of simulation ticks and a fractional remainder.
 StepClock := {}.{
     Batch := { steps : U64, dropped : U64, carry : U64 }.{}
@@ -101,6 +108,42 @@ StepClock := {}.{
     with_budget : ClockState, U64 -> ClockState
     with_budget = |state, budget| { ..state, budget }
 
+    ## Whether the clock is actively playing (not paused).
+    is_playing : ClockState -> Bool
+    is_playing = |state| !state.paused
+
+    ## Whether any single-step NextTick debugging advance has occurred on this clock.
+    next_tick_assisted : ClockState -> Bool
+    next_tick_assisted = |state| state.next_tick_count > 0
+
+    ## Canonical lowercase wire label for a step mode, matching encode_json.
+    last_mode_label : StepMode -> Str
+    last_mode_label = |mode| match mode {
+        Play => "play"
+        NextTick => "next_tick"
+    }
+
+    ## Reconfigure the step period while preserving the carry < period invariant.
+    with_period : ClockState, U64 -> Try(ClockState, [ZeroPeriod])
+    with_period = |state, period| {
+        if period == 0 {
+            Err(ZeroPeriod)
+        } else {
+            next_carry = if state.cursor.carry < period { state.cursor.carry } else { 0 }
+            Ok({ ..state, period, cursor: { ..state.cursor, carry: next_carry } })
+        }
+    }
+
+    ## Monotonic elapsed units since the last sampled timestamp without advancing state.
+    elapsed_since : ClockState, U64 -> Try(U64, [TimeWentBackwards])
+    elapsed_since = |state, now| {
+        if now < state.cursor.sampled_at {
+            Err(TimeWentBackwards)
+        } else {
+            Ok(now - state.cursor.sampled_at)
+        }
+    }
+
     ## Whether a batch hit its step budget and dropped catch-up ticks.
     has_dropped : Batch -> Bool
     has_dropped = |batch| batch.dropped > 0
@@ -194,6 +237,19 @@ StepClock := {}.{
             }
         }
     }
+
+    ## Whether any NextTick assist steps have been taken on this clock.
+    is_assisted : ClockState -> Bool
+    is_assisted = |state| state.next_tick_count > 0
+
+    ## Remaining time units until the next simulation tick fires.
+    remaining_to_next_tick : ClockState -> U64
+    remaining_to_next_tick = |state|
+        if state.cursor.carry < state.period {
+            state.period - state.cursor.carry
+        } else {
+            0
+        }
 }
 
 JsonAtom : [UintAtom(U64), BoolAtom(Bool), StrAtom(Str)]
@@ -279,11 +335,11 @@ parse_clock_object : List(U8) -> Try(List({ key : Str, val : JsonAtom }), [Inval
 parse_clock_object = |bytes| {
     n = List.len(bytes)
     p0 = skip_ws(bytes, 0, n)
-    if byte_at(bytes, p0) != 123 {
+    if Ascii.byte_at(bytes, p0) != 123 {
         Err(InvalidJson)
     } else {
         p1 = skip_ws(bytes, p0 + 1, n)
-        if byte_at(bytes, p1) == 125 {
+        if Ascii.byte_at(bytes, p1) == 125 {
             if skip_ws(bytes, p1 + 1, n) == n { Ok([]) } else { Err(InvalidJson) }
         } else {
             parse_members(bytes, p1, n, [])
@@ -300,7 +356,7 @@ parse_members = |bytes, pos, n, acc| {
             Err(_) => Err(InvalidJson)
             Ok(key_res) => {
                 colon = skip_ws(bytes, key_res.next, n)
-                if byte_at(bytes, colon) != 58 {
+                if Ascii.byte_at(bytes, colon) != 58 {
                     Err(InvalidJson)
                 } else {
                     val_at = skip_ws(bytes, colon + 1, n)
@@ -309,7 +365,7 @@ parse_members = |bytes, pos, n, acc| {
                         Ok(val_res) => {
                             next_acc = List.append(acc, { key: key_res.text, val: val_res.val })
                             after = skip_ws(bytes, val_res.next, n)
-                            c = byte_at(bytes, after)
+                            c = Ascii.byte_at(bytes, after)
                             if c == 44 {
                                 parse_members(bytes, skip_ws(bytes, after + 1, n), n, next_acc)
                             } else if c == 125 and skip_ws(bytes, after + 1, n) == n {
@@ -327,7 +383,7 @@ parse_members = |bytes, pos, n, acc| {
 
 parse_atom : List(U8), U64, U64 -> Try({ val : JsonAtom, next : U64 }, [InvalidAtom])
 parse_atom = |bytes, pos, n| {
-    c = byte_at(bytes, pos)
+    c = Ascii.byte_at(bytes, pos)
     if c == 34 {
         match parse_ascii_str(bytes, pos, n) {
             Ok(s) => Ok({ val: StrAtom(s.text), next: s.next })
@@ -347,7 +403,7 @@ parse_atom = |bytes, pos, n| {
 
 parse_ascii_str : List(U8), U64, U64 -> Try({ text : Str, next : U64 }, [InvalidStr])
 parse_ascii_str = |bytes, pos, n| {
-    if byte_at(bytes, pos) != 34 {
+    if Ascii.byte_at(bytes, pos) != 34 {
         Err(InvalidStr)
     } else {
         scan_ascii_str(bytes, pos + 1, n, [])
@@ -359,7 +415,7 @@ scan_ascii_str = |bytes, pos, n, out| {
     if pos >= n or List.len(out) > 32 {
         Err(InvalidStr)
     } else {
-        b = byte_at(bytes, pos)
+        b = Ascii.byte_at(bytes, pos)
         if b == 34 {
             match Str.from_utf8(out) {
                 Ok(text) => Ok({ text, next: pos + 1 })
@@ -379,7 +435,7 @@ parse_uint_token = |bytes, pos, n| {
     count = end - pos
     if count == 0 or count > 20 {
         Err(InvalidUint)
-    } else if count > 1 and byte_at(bytes, pos) == 48 {
+    } else if count > 1 and Ascii.byte_at(bytes, pos) == 48 {
         Err(InvalidUint)
     } else {
         slice = List.sublist(bytes, { start: pos, len: count })
@@ -412,7 +468,7 @@ scan_digits = |bytes, pos, n| {
     if pos >= n {
         pos
     } else {
-        b = byte_at(bytes, pos)
+        b = Ascii.byte_at(bytes, pos)
         if b >= 48 and b <= 57 { scan_digits(bytes, pos + 1, n) } else { pos }
     }
 }
@@ -422,13 +478,10 @@ skip_ws = |bytes, pos, n| {
     if pos >= n {
         pos
     } else {
-        b = byte_at(bytes, pos)
+        b = Ascii.byte_at(bytes, pos)
         if b == 32 or b == 9 or b == 10 or b == 13 { skip_ws(bytes, pos + 1, n) } else { pos }
     }
 }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 expect {
     c0 = StepClock.create(100, 16, 4) ?? crash "valid clock"
@@ -462,5 +515,32 @@ expect {
                     and rt.cursor.carry == step2.state.cursor.carry
                     and rt.last_mode == step2.state.last_mode
             Err(_) => Bool.False
+        }
+}
+
+expect {
+    c0 = StepClock.create(100, 16, 4) ?? crash "valid clock"
+    step1 = StepClock.advance_play(c0, 140) ?? crash "advance play"
+    paused = StepClock.pause(step1.state)
+    stepped = StepClock.step_next_tick(paused) ?? crash "single step"
+    reconfigured = StepClock.with_period(step1.state, 6) ?? crash "shrink period"
+    kept_carry = StepClock.with_period(step1.state, 12) ?? crash "keep carry"
+    StepClock.is_playing(c0)
+        and !StepClock.is_playing(paused)
+        and !StepClock.next_tick_assisted(c0)
+        and StepClock.next_tick_assisted(stepped)
+        and StepClock.last_mode_label(Play) == "play"
+        and StepClock.last_mode_label(NextTick) == "next_tick"
+        and reconfigured.period == 6
+        and reconfigured.cursor.carry == 0
+        and kept_carry.period == 12
+        and kept_carry.cursor.carry == 8
+        and match StepClock.with_period(c0, 0) {
+            Err(ZeroPeriod) => Bool.True
+            _ => Bool.False
+        }
+        and match (StepClock.elapsed_since(step1.state, 165), StepClock.elapsed_since(step1.state, 139)) {
+            (Ok(25), Err(TimeWentBackwards)) => Bool.True
+            _ => Bool.False
         }
 }

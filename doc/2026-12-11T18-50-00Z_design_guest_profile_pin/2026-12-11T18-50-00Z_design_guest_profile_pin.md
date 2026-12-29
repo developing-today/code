@@ -51,7 +51,15 @@ Narrow command: `cd pkgs/id && cargo test -p id-worlds --lib -- program_bundle::
 `test_legacy_bundle_without_profile_still_admitted` in
 `program_bundle::tests`).
 
-This is partial IDEA-0010 evidence only. The full profile (a
-guest-visible dialect/codec getter pair at instantiate, in the shape
-of `plaza_abi_version`) and the counter install/execute/replay proof
-on the pinned profile remain open.
+This is partial IDEA-0010 evidence only. At the time of this slice, the
+guest-visible dialect/codec getter pair at instantiate (in the shape of
+`plaza_abi_version`) and the counter install/execute/replay proof on the
+pinned profile remained open.
+
+> **Status update:** The guest-visible profile getter pair
+> (`plaza_compiler_dialect_version() -> i32` for `roc-v1` and
+> `plaza_state_codec_version() -> i32` for `utf8-text-v1`) has since
+> landed in `pkgs/id/examples/roc-world/host/src/host.zig`,
+> `pkgs/id/examples/roc-world/platform.roc`,
+> `pkgs/id/examples/roc-world/ABI.md`, and
+> `pkgs/id/crates/id-worlds/src/sandbox.rs`.

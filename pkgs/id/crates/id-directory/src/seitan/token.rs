@@ -3,6 +3,7 @@
 use std::fmt;
 
 use rand::RngExt as _;
+use subtle::ConstantTimeEq as _;
 
 /// Keybase's 30-symbol alphabet (`KBase30EncodeStd`).
 pub const ALPHABET: &[u8; 30] = b"abcdefghjkmnpqrsuvwxyz23456789";
@@ -12,7 +13,7 @@ pub const TOKEN_LEN: usize = 18;
 pub const PLUS_INDEX: usize = 6;
 
 /// A lowercase Seitan V2 token. The token is the secret. Its `Debug` output is redacted.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Eq)]
 pub struct Token(String);
 
 /// Why a typed token was refused.
@@ -102,5 +103,61 @@ impl Token {
 impl fmt::Debug for Token {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Token(<redacted>)")
+    }
+}
+
+impl PartialEq for Token {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_bytes().ct_eq(other.0.as_bytes()).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ALPHABET, PLUS_INDEX, TOKEN_LEN, Token, TokenError};
+
+    #[test]
+    fn parse_normalizes_case_and_whitespace_and_uses_constant_time_eq() {
+        let lower = "abcdef+ghjkmnpqrsu";
+        let upper = "  ABCDEF+GHJKMNPQRSU  ";
+        let parsed_lower = Token::parse(lower);
+        let parsed_upper = Token::parse(upper);
+        assert!(parsed_lower.is_ok());
+        assert_eq!(parsed_lower, parsed_upper);
+
+        let different = Token::parse("abcdef+ghjkmnpqrs2");
+        assert!(different.is_ok());
+        assert_ne!(parsed_lower, different);
+    }
+
+    #[test]
+    fn parse_rejects_malformed_tokens_fail_closed() {
+        assert_eq!(Token::parse("short"), Err(TokenError::Length(5)));
+        assert_eq!(
+            Token::parse("abcdef+ghjkmnpqrs\u{00e9}"),
+            Err(TokenError::NotAscii)
+        );
+        assert_eq!(
+            Token::parse("abcde+fghjkmnpqrsu"),
+            Err(TokenError::Symbol('+'))
+        );
+        assert_eq!(
+            Token::parse("abcdef+ghjkmnpqrs0"),
+            Err(TokenError::Symbol('0'))
+        );
+    }
+
+    #[test]
+    fn generated_token_conforms_to_format_and_redacts_debug() {
+        let token = Token::generate();
+        let raw = token.as_str();
+        assert_eq!(raw.len(), TOKEN_LEN);
+        assert_eq!(raw.as_bytes()[PLUS_INDEX], b'+');
+        for (idx, byte) in raw.bytes().enumerate() {
+            if idx != PLUS_INDEX {
+                assert!(ALPHABET.contains(&byte));
+            }
+        }
+        assert_eq!(format!("{token:?}"), "Token(<redacted>)");
     }
 }

@@ -2041,6 +2041,48 @@ test("reprioritize: no-op, queue-only sync note, invalid-type and terminal refus
   assert.ok(String(terminal["error"]).includes("is terminal (done)"), String(terminal["error"]));
 });
 
+test("quarantine-recheck: priority 15 is claimable but an external wait still owns the row (#23208)", async () => {
+  const { store } = setup();
+  const packet = fixPacket(23208, {}, { priority: 15 });
+  const enq = await enqueue(store, nativeEnv(), packet);
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  const reason =
+    "quarantined by claim path: packet failed validation (#5444): packet.priority: 15 is not on the design scale [10, 20, 30, 40, 50, 70, 90]";
+  await store.updateTask(id, {
+    status: "blocked",
+    last_error: reason,
+    ready_condition: { kind: "external", event: "event_drain_report" },
+  });
+  await store.appendEvent(null, id, "blocked", { reason, via: "claim_payload_quarantine" }, iso(clock));
+  const held = await verb(store, hostedEnv(), "quarantine-recheck", { task_id: id });
+  assert.equal((held["row"] as JsonObject)["outcome"], "not_applicable");
+  assert.equal((await store.getTask(id))!.status, "blocked");
+  assert.equal(
+    (await store.eventsForTask(id)).some((e) => e.kind === "unblocked"),
+    false,
+  );
+
+  // A new wait can land between selection and write within one timestamp.
+  await store.updateTask(id, { ready_condition: null });
+  const update = store.conditionalUpdateTask.bind(store);
+  store.conditionalUpdateTask = async (taskId, guard, patch) => {
+    await store.updateTask(taskId, { ready_condition: { kind: "external", event: "new_report" } });
+    return update(taskId, guard, patch);
+  };
+  const raced = await verb(store, hostedEnv(), "quarantine-recheck", { task_id: id });
+  assert.equal((raced["row"] as JsonObject)["outcome"], "release_raced");
+  assert.equal((await store.getTask(id))!.status, "blocked");
+  store.conditionalUpdateTask = update;
+
+  // Simulate the external owner clearing its condition.
+  await store.updateTask(id, { ready_condition: null });
+  const released = await verb(store, hostedEnv(), "quarantine-recheck", { task_id: id });
+  assert.equal((released["row"] as JsonObject)["outcome"], "released");
+  const taken = await claim(store, hostedEnv(), { worker: "priority-test" });
+  assert.equal((taken["row"] as JsonObject)["id"], id);
+  assert.equal((taken["row"] as JsonObject)["priority"], 15);
+});
+
 test("quarantine-recheck: a quarantine that no longer reproduces releases the row (#18274)", async () => {
   const { store } = setup();
   const enq = await enqueue(store, nativeEnv(), fixPacket(7804));

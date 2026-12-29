@@ -19,10 +19,10 @@ fn discovery_constants_and_default_struct_match_contract() {
     assert_eq!(MAX_PEER_NAME_BYTES, 256);
 
     let d = Defaults::default();
-    assert!(d.bootstrap.is_empty());
+    assert_eq!(d.bootstrap, [] as [std::string::String; 0]);
     assert!(d.topic.is_none());
     assert!(d.topic_secret.is_none());
-    assert!(d.web_bindings.is_empty());
+    assert_eq!(d.web_bindings, [] as [std::string::String; 0]);
     assert_eq!(d.relay, RelayPolicy::N0);
     assert!(d.gossip);
     assert_eq!(d.mode, DefaultsMode::Append);

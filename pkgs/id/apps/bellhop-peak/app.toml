@@ -3,6 +3,8 @@ id = "bellhop-peak"
 name = "Bellhop Peak"
 version = "0.1.0"
 description = "Climb a tower in timed jumps. Aim before takeoff, brake in the air and land at the next checkpoint."
+primary_genre = "roguelike"
+genres = ["roguelike", "adventure"]
 
 [program]
 kind = "roc-world"

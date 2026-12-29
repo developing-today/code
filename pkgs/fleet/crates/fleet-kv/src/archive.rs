@@ -547,6 +547,11 @@ pub fn fetch(
             args: partition,
         },
     ])?;
+    if results.len() != 2 {
+        return Err(CentralError::Store(
+            "archive read answered the wrong number of result sets".into(),
+        ));
+    }
     let mut results = results.into_iter();
     let Some(at_ms) = results
         .next()
@@ -556,36 +561,75 @@ pub fn fetch(
         return Ok(None);
     };
     let mut keys = Vec::new();
+    let mut seen_keys = std::collections::HashSet::new();
     for mut row in results.next().map(|rows| rows.rows).unwrap_or_default() {
         if row.len() < 10 {
             return Err(CentralError::Store(
                 "archive row has too few columns".into(),
             ));
         }
+        let namespace = central::string(&row[0]);
+        let key = central::string(&row[1]);
+        crate::validate_namespace(&namespace).map_err(|_| {
+            CentralError::Store(format!("archive row has malformed namespace '{namespace}'"))
+        })?;
+        crate::validate_key(&key)
+            .map_err(|_| CentralError::Store(format!("archive row has malformed key '{key}'")))?;
+        if !seen_keys.insert((namespace.clone(), key.clone())) {
+            return Err(CentralError::Store(format!(
+                "archive returned duplicate key '{namespace}/{key}'"
+            )));
+        }
         let value = std::mem::replace(&mut row[4], Value::Null);
         let state = match row[3].as_str() {
             Some("live") => ArchivedState::Live(value.into_bytes().unwrap_or_default()),
             Some("tombstone") => ArchivedState::Tombstone,
-            Some("blob") => ArchivedState::Blob(KvBlobRefV1 {
-                digest: central::string(&row[7]),
-                bytes_len: central::unsigned(&row[8]),
-                partition: Partition::new(&central::string(&row[5]), &central::string(&row[6])),
-                locator: central::string(&row[9]),
-            }),
-            _ => ArchivedState::Unprotected,
+            Some("blob") => {
+                let jurisdiction = central::string(&row[5]);
+                let tier = central::string(&row[6]);
+                let digest = central::string(&row[7]);
+                let locator = central::string(&row[9]);
+                if jurisdiction.is_empty()
+                    || tier.is_empty()
+                    || digest.is_empty()
+                    || locator.is_empty()
+                {
+                    return Err(CentralError::Store(format!(
+                        "archive blob row '{namespace}/{key}' is missing required reference metadata"
+                    )));
+                }
+                ArchivedState::Blob(KvBlobRefV1 {
+                    digest,
+                    bytes_len: central::unsigned(&row[8]),
+                    partition: Partition::new(&jurisdiction, &tier),
+                    locator,
+                })
+            }
+            Some("unprotected") => ArchivedState::Unprotected,
+            other => {
+                return Err(CentralError::Store(format!(
+                    "archive row '{namespace}/{key}' has unknown state {other:?}"
+                )));
+            }
         };
         let (blob_scope_id, blob_registry_id) =
             if matches!(state, ArchivedState::Blob(_)) && row.len() >= 12 {
                 (
-                    Some(central::string(&row[10])),
-                    Some(central::string(&row[11])),
+                    row[10]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                    row[11]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
                 )
             } else {
                 (None, None)
             };
         keys.push(ArchivedKey {
-            namespace: central::string(&row[0]),
-            key: central::string(&row[1]),
+            namespace,
+            key,
             version: central::unsigned(&row[2]),
             state,
             blob_scope_id,
@@ -675,9 +719,13 @@ pub fn restore_with_blobs(
                     restored.blob_pending.push(pair);
                     continue;
                 };
-                let (Some(scope_id), Some(registry_id)) =
-                    (&archived.blob_scope_id, &archived.blob_registry_id)
-                else {
+                let (Some(scope_id), Some(registry_id)) = (
+                    archived.blob_scope_id.as_deref().filter(|s| !s.is_empty()),
+                    archived
+                        .blob_registry_id
+                        .as_deref()
+                        .filter(|s| !s.is_empty()),
+                ) else {
                     restored.blob_refused.push((
                         pair.0,
                         pair.1,
@@ -689,8 +737,8 @@ pub fn restore_with_blobs(
                 // scope, and it derives the reference from that row:
                 // this address names the row, never a live head.
                 let address = Address {
-                    scope_id: scope_id.clone(),
-                    registry_id: registry_id.clone(),
+                    scope_id: scope_id.to_string(),
+                    registry_id: registry_id.to_string(),
                     namespace: archived.namespace.clone(),
                     key: archived.key.clone(),
                 };
@@ -1131,5 +1179,88 @@ mod tests {
         assert_eq!(mine.keys[0].key, "mine");
         let theirs = fetch(&primary, &other).unwrap().unwrap();
         assert_eq!(theirs.keys[0].key, "theirs");
+    }
+
+    #[test]
+    fn archive_fetch_rejects_truncated_results_unknown_state_and_null_blob_scope() {
+        struct Canned {
+            results: Vec<central::Rows>,
+        }
+        impl Pipeline for Canned {
+            fn transaction(&self, _: &[Statement]) -> central::Result<Vec<central::Rows>> {
+                Ok(self.results.clone())
+            }
+        }
+        let id = Identity::new("user-1", "ctx-1", "part-1");
+
+        // 1. Truncated result set (only 1 of 2 expected) must fail closed, not return empty archive.
+        let truncated = Canned {
+            results: vec![central::Rows {
+                columns: Vec::new(),
+                rows: vec![vec![Value::Integer(1_000)]],
+            }],
+        };
+        let err = fetch(&truncated, &id).unwrap_err();
+        assert_eq!(err.code(), "central_store");
+
+        // 2. Unknown state string must fail closed instead of coercing to Unprotected.
+        let unknown_state = Canned {
+            results: vec![
+                central::Rows {
+                    columns: Vec::new(),
+                    rows: vec![vec![Value::Integer(1_000)]],
+                },
+                central::Rows {
+                    columns: Vec::new(),
+                    rows: vec![vec![
+                        Value::Text("status".into()),
+                        Value::Text("k1".into()),
+                        Value::Integer(1),
+                        Value::Text("corrupted_state".into()),
+                        Value::Blob(Vec::new()),
+                        Value::Null,
+                        Value::Null,
+                        Value::Null,
+                        Value::Null,
+                        Value::Null,
+                        Value::Null,
+                        Value::Null,
+                    ]],
+                },
+            ],
+        };
+        let err = fetch(&unknown_state, &id).unwrap_err();
+        assert_eq!(err.code(), "central_store");
+
+        // 3. Blob row with NULL blob_scope_id/blob_registry_id must decode as None (never Some("")).
+        let unscoped_blob = Canned {
+            results: vec![
+                central::Rows {
+                    columns: Vec::new(),
+                    rows: vec![vec![Value::Integer(1_000)]],
+                },
+                central::Rows {
+                    columns: Vec::new(),
+                    rows: vec![vec![
+                        Value::Text("status".into()),
+                        Value::Text("b1".into()),
+                        Value::Integer(1),
+                        Value::Text("blob".into()),
+                        Value::Blob(Vec::new()),
+                        Value::Text("eu".into()),
+                        Value::Text("standard".into()),
+                        Value::Text("a".repeat(64)),
+                        Value::Integer(12),
+                        Value::Text("r2:kv/blobs/eu/standard/aaa".into()),
+                        Value::Null,
+                        Value::Null,
+                    ]],
+                },
+            ],
+        };
+        let fetched = fetch(&unscoped_blob, &id).unwrap().unwrap();
+        assert_eq!(fetched.keys.len(), 1);
+        assert_eq!(fetched.keys[0].blob_scope_id, None);
+        assert_eq!(fetched.keys[0].blob_registry_id, None);
     }
 }

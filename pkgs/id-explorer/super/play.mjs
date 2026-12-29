@@ -12,7 +12,6 @@ export const SPRINT_HOLD_SEC = 1.1
 export const SPRINT_ACCEL = 220
 export const SPRINT_DECEL = 420
 export const SPRINT_TURN_RATE = 2.6
-export const WALL_STUN_SPEED = 290
 
 export function avatarRadiusPx(scaleClass = 'medium') {
   const ratio = Object.hasOwn(AVATAR_RADIUS_RATIO, scaleClass)
@@ -122,7 +121,7 @@ export function chairAt(actor, objects, requested) {
 }
 
 export function movement(p, api = {}) {
-  let air = 0, fall = 0, seated = null, perch = null, jumpingFast = false, jumpRun = false, pendingTakeoff = false
+  let stride = 0, air = 0, fall = 0, seated = null, perch = null, jumpingFast = false, jumpRun = false, pendingTakeoff = false
   let vx = 0, vy = 0, coasting = false
   let simTimeSec = Number.isFinite(api?.simTimeSec) ? api.simTimeSec : 0
   let lastApiSim = Number.isFinite(api?.simTimeSec) ? api.simTimeSec : null
@@ -147,6 +146,7 @@ export function movement(p, api = {}) {
     if (air || fall || !chairAt(p, [o]) || !canSitFrom(p, o)) return
     seated = o; perch = null; vx = 0; vy = 0; coasting = false
     p.moving = false; p.emote = 'sit'
+    p.facing = o.facing || 's'
     p.seat = o.facing ? { x: o.x, y: o.y, facing: o.facing } : { x: o.x, y: o.y }
   }
   function stand() {
@@ -276,8 +276,6 @@ export function movement(p, api = {}) {
         vx = stepVx; vy = stepVy
       }
     }
-    const moveSpeed = Math.hypot(stepVx, stepVy)
-    const impactStun = moveSpeed > WALL_STUN_SPEED
     air = Math.max(0, air - safeDt)
     p.jump = air ? Math.sin(air / .54 * Math.PI) * 58 : 0
     const oldX = p.x, oldY = p.y
@@ -298,14 +296,14 @@ export function movement(p, api = {}) {
           (q.y < 220 && (q.x < -WAREHOUSE_HALF_W + 20 || q.x > WAREHOUSE_W * 2147483647 || q.y < -WAREHOUSE_H * 2147483647 || (q.y > 195 && Math.abs(q.x) > 49))) ||
           (q.y >= 220 && (
             (q.x <= -60 && q.y <= 1852 && readState('arcade', false) && !(p.x > -72 && q.x > p.x)) ||
-            (q.x >= 1888 && q.y <= 1312 && readState('den', false) && !(p.x < 1900 && q.x < p.x))
+            (q.x >= 828 && q.y <= 1312 && readState('den', false) && !(p.x < 840 && q.x < p.x))
           )) ||
           (q.y >= 220 && (q.x < -1440 || q.x > 3052 || q.y > 5316))
+        // Cancel only the blocked component so a held stick slides along
+        // walls and furniture without storing momentum or disabling controls.
         if (hitBounds) {
-          if (impactStun) {
-            p.x = stepStartX; p.y = stepStartY
-            trip(); tripped = true; break
-          }
+          if (axis === 'x') vx = 0
+          else vy = 0
           continue
         }
         let blocked = false
@@ -313,6 +311,7 @@ export function movement(p, api = {}) {
           if (!o || !o.solid || gap(q, o) >= r) continue
           const inside = gap(p, o) < r
           if (o.kind === 'chair' && (inside || p.jump > 18)) continue
+          if (o.surfaceHeight && (inside || p.jump >= o.surfaceHeight)) continue
           if (o.kind === 'rail' || o.kind === 'gate') {
             if (inside || p.jump > 32) continue
             // Low rail/gate impact while running or sprinting trips.
@@ -325,27 +324,37 @@ export function movement(p, api = {}) {
             }
           }
           if (!inside || gap(q, o) <= gap(p, o)) {
-            if (impactStun && !inside) {
-              p.x = stepStartX
-              p.y = stepStartY
-              trip()
-              tripped = true
-              break
-            }
             blocked = true
             break
           }
         }
         if (tripped) break
         if (!blocked) p[axis] = q[axis]
+        else if (axis === 'x') vx = 0
+        else vy = 0
       }
       if (tripped) break
     }
     if (tripped) return
-    p.moving = safeDt > 0 && Math.hypot(p.x - oldX, p.y - oldY) > safeDt
+    // Advance the local walk cycle from distance actually travelled. A
+    // blocked stick or a dropped render frame must not skate the feet.
+    const travelled = Math.hypot(p.x - oldX, p.y - oldY)
+    p.moving = safeDt > 0 && travelled > safeDt
+    if (p.moving && !airborne) stride = (stride + travelled / 84) % 1
     if (p.moving) {
-      const faceDir = Math.hypot(vx, vy) > RUN_SPEED + 1 ? vx / Math.hypot(vx, vy) : x
+      const mag = Math.hypot(vx, vy)
+      const faceDir = mag > RUN_SPEED + 1 ? vx / mag : x
+      const vertDir = mag > RUN_SPEED + 1 ? vy / mag : y
       if (Math.abs(faceDir) > .15) p.face = Math.sign(faceDir)
+      if (vertDir < -.35 && Math.abs(vertDir) >= Math.abs(faceDir)) p.facing = 'n'
+      else if (vertDir > .35 && Math.abs(vertDir) >= Math.abs(faceDir)) p.facing = 's'
+      else if (Math.abs(faceDir) > .15) p.facing = faceDir < 0 ? 'w' : 'e'
+    }
+    // Feet can land on a low tabletop, then walk off either edge. A
+    // grounded approach still collides with the base, even at full sprint.
+    for (const o of list) {
+      if (o?.surfaceHeight && o.solid && gap(p, o) < r)
+        p.jump = Math.max(p.jump, o.surfaceHeight)
     }
     // Resolve balance once per landing, on the first actual movement.
     // A held direction or drink-induced sway can be moving on touchdown.
@@ -361,8 +370,10 @@ export function movement(p, api = {}) {
     sit,
     stand,
     seat: () => seated,
+    stride: () => stride,
     speed: () => Math.hypot(vx, vy),
     sprinting: () => Math.hypot(vx, vy) > RUN_SPEED + 1,
+    resetMotion: () => { vx = 0; vy = 0; air = 0; fall = 0; perch = null; jumpRun = false; p.jump = 0; p.moving = false },
     rngSeed: () => rngSeed,
     simTimeSec: () => simTimeSec,
   }
@@ -402,22 +413,154 @@ export function createTapWalk(p){
   }
   return {set,cancel,steer,afterStep,target:()=>target}
 }
-const CATALOG_META_FIELDS = ['qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','category']
+const CATALOG_META_FIELDS = ['namespace','kind','vmFamily','systemId','origin','isVmHost','runtimeKind','programKind','package','placement','cabinetPlacement','surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','tags','category','primaryGenre','image','screenshot']
+const SAME_ORIGIN_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|system|tables|crew|signal|flight|graph|peers|store|warehouse-sim)\/|#[a-z0-9-]+$|$)/
+const UNSAFE_LAUNCH_CHARS_RE = /[\s\u0000-\u001f\u007f\\]/
+const EXPLICIT_LAUNCH_CREDS_RE = /^https?:\/\/[^/?#]*@/i
+const SAFE_SYSTEM_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
+
+function resolveCatalogLaunch(o){
+  const raw=typeof o?.launch==='string'?o.launch:''
+  if(raw){
+    if(raw.length>2048||UNSAFE_LAUNCH_CHARS_RE.test(raw)||raw.startsWith('//')||EXPLICIT_LAUNCH_CREDS_RE.test(raw))return null
+    if(raw.startsWith('/')){
+      const rawPath=raw.split(/[?#]/,1)[0]
+      if(rawPath.includes('..'))return null
+      let decodedRaw=rawPath
+      for(let pass=0;pass<2;pass++){
+        let next
+        try{next=decodeURIComponent(decodedRaw)}catch{return null}
+        if(next.includes('..')||UNSAFE_LAUNCH_CHARS_RE.test(next)||next.includes('//'))return null
+        if(next===decodedRaw)break
+        decodedRaw=next
+      }
+      let u
+      try{
+        u=new URL(raw,'https://example.invalid')
+      }catch{return null}
+      if(u.origin!=='https://example.invalid'||u.username||u.password)return null
+      let decodedPath
+      try{decodedPath=decodeURIComponent(u.pathname)}catch{return null}
+      if(UNSAFE_LAUNCH_CHARS_RE.test(decodedPath)||decodedPath.includes('..'))return null
+      if(SAME_ORIGIN_LAUNCH_RE.test(u.pathname))return raw
+      return null
+    }
+    const isWebPublished=(typeof o.namespace==='string'&&o.namespace!==''&&o.namespace!=='id')||o.origin==='web'
+    if(isWebPublished&&/^https:\/\//i.test(raw)){
+      try{
+        const u=new URL(raw)
+        if(u.protocol==='https:'&&!u.username&&!u.password&&Boolean(u.hostname))return raw
+      }catch{return null}
+    }
+    return null
+  }
+  if(o?.kind==='cartridge'&&typeof o.systemId==='string'&&SAFE_SYSTEM_ID_RE.test(o.systemId)){
+    const slug=typeof o.cartridgeSlug==='string'&&o.cartridgeSlug.trim()?o.cartridgeSlug.trim():o.id
+    return `/try/system/?system=${encodeURIComponent(o.systemId)}&cartridge=${encodeURIComponent(slug)}`
+  }
+  if(o?.package===true&&typeof o.id==='string'&&o.id){
+    return `/try/store/?app=${encodeURIComponent(o.id)}`
+  }
+  return null
+}
+const CATEGORY_PRIMARY_GENRE = Object.freeze({
+  game: 'arcade',
+  tool: 'productivity',
+  utility: 'utility',
+  social: 'social',
+  simulation: 'simulation',
+  platform: 'platform',
+  'arcade-action': 'arcade',
+  'puzzle-logic': 'puzzle',
+  'tabletop-cards': 'tabletop',
+  simulations: 'simulation',
+  'strategy-roguelikes': 'strategy',
+  finance: 'calculator',
+  'home-everyday': 'everyday-tool',
+  'dev-electronics': 'dev-tool',
+  'notes-productivity': 'productivity',
+  'reference-tools': 'utility',
+  'viewers-media': 'utility',
+  platforms: 'platform',
+  'cartridge-machine': 'programming',
+  'cartridge-machines': 'programming',
+  'fixture-subset': 'simulation',
+  'examples-fixtures': 'simulation',
+  tools: 'productivity',
+  community: 'social',
+})
+const FALLBACK_GENRES = Object.freeze({
+  rally: ['arcade', 'racing'],
+  driftline: ['arcade', 'racing'],
+  'aurora-reach': ['utility'],
+  'sky-courier': ['arcade', 'strategy'],
+  asteroids: ['arcade', 'action'],
+  'comet-rally': ['arcade', 'action'],
+  'cave-copter': ['arcade', 'action'],
+  bricks: ['arcade', 'action'],
+  'brass-darts': ['dice', 'push-your-luck'],
+  'artillery-wind': ['arcade', 'strategy'],
+  checkers: ['board', 'strategy'],
+  chess: ['board', 'strategy'],
+  backgammon: ['board', 'strategy'],
+  bridge: ['card', 'tabletop'],
+  battleship: ['board', 'strategy'],
+  'crank-castle': ['puzzle', 'strategy'],
+  'burrow-bell': ['roguelike', 'adventure'],
+  'dockyard-dash': ['arcade', 'action'],
+  'domino-topple': ['board', 'strategy'],
+  'falling-sand-lab': ['simulation', 'sandbox'],
+  garden: ['simulation', 'cozy'],
+  freecell: ['card', 'tabletop'],
+  'connect-four': ['board', 'strategy'],
+  'ant-colony-sim': ['simulation', 'sandbox'],
+})
+function fallbackMeta(id){
+  const genres=[...(FALLBACK_GENRES[id]||['arcade'])]
+  return {
+    primaryGenre: genres[0],
+    genres,
+    cabinetIcon: `/try/store/cabinet-icons/${id}.svg`,
+  }
+}
+function derivePrimaryGenre(o){
+  if(typeof o?.primaryGenre==='string'&&o.primaryGenre.trim())return o.primaryGenre.trim().toLowerCase()
+  const firstGenre=Array.isArray(o?.genres)&&typeof o.genres[0]==='string'?o.genres[0].trim().toLowerCase():''
+  if(firstGenre)return firstGenre
+  const cat=typeof o?.category==='string'?o.category.trim().toLowerCase():''
+  if(Object.hasOwn(CATEGORY_PRIMARY_GENRE,cat))return CATEGORY_PRIMARY_GENRE[cat]
+  const kind=typeof o?.kind==='string'?o.kind.trim().toLowerCase():''
+  return Object.hasOwn(CATEGORY_PRIMARY_GENRE,kind)?CATEGORY_PRIMARY_GENRE[kind]:'arcade'
+}
 export function catalog(listings){
   const first='rally driftline aurora-reach sky-courier asteroids comet-rally cave-copter bricks brass-darts artillery-wind checkers chess backgammon bridge battleship crank-castle burrow-bell dockyard-dash domino-topple falling-sand-lab garden freecell connect-four ant-colony-sim'.split(' ')
-  const items=new Map([['rally',{id:'rally',title:'Rally'}]])
-  for(const o of listings){
-    if(o.namespace==='id'&&!o.hidden&&o.id!=='rally'&&o.id!=='super'&&/^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/.test(o.launch)){
-      const item={id:o.id,title:o.title,launch:o.launch}
-      for(const field of CATALOG_META_FIELDS) if(o[field]!==undefined) item[field]=o[field]
-      items.set(o.id,item)
-    }
+  const items=new Map([['rally',{id:'rally',title:'Rally',...fallbackMeta('rally')}]])
+  for(const o of listings??[]){
+    if(!o||typeof o!=='object'||o.hidden||typeof o.id!=='string'||!o.id||o.id==='rally'||o.id==='super')continue
+    const launch=resolveCatalogLaunch(o)
+    if(!launch)continue
+    const item={id:o.id,title:o.title,launch}
+    for(const field of CATALOG_META_FIELDS) if(o[field]!==undefined) item[field]=o[field]
+    if(typeof item.primaryGenre!=='string'||!item.primaryGenre.trim()) item.primaryGenre=derivePrimaryGenre(o)
+    items.set(o.id,item)
   }
   if(items.size===1)for(const id of first.slice(1)){
     const place={driftline:'live','aurora-reach':'reach','sky-courier':'haven'}[id]
-    items.set(id,{id,title:id.replaceAll('-',' '),launch:place?'/try/'+place+'/':'/try/player/?app='+id})
+    items.set(id,{id,title:id.replaceAll('-',' '),launch:place?'/try/'+place+'/':'/try/player/?app='+id,...fallbackMeta(id)})
   }
-  // Immutable pinned order keeps every existing cabinet at its permanent coordinates.
-  const extras=[...items.keys()].filter(id=>!CABINET_REGISTRY.includes(id))
-  return [...new Set([...first,...CABINET_REGISTRY,...extras])].map(id=>items.get(id)).filter(Boolean)
+  // Immutable pinned order keeps every existing cabinet's registryIndex stable
+  // even when other apps are added, hidden, or removed (no .filter(Boolean) index shift).
+  const pinnedOrder=[...new Set([...first,...CABINET_REGISTRY])]
+  const pinnedSet=new Set(pinnedOrder)
+  const extras=[...items.keys()].filter(id=>!pinnedSet.has(id))
+  const out=[]
+  for(let i=0;i<pinnedOrder.length;i++){
+    const entry=items.get(pinnedOrder[i])
+    if(entry)out.push({...entry,registryIndex:i})
+  }
+  for(let j=0;j<extras.length;j++){
+    const entry=items.get(extras[j])
+    if(entry)out.push({...entry,registryIndex:pinnedOrder.length+j})
+  }
+  return out
 }

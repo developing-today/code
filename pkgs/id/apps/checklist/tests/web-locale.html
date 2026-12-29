@@ -5,18 +5,30 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Checklist locale test</title>
     <style>
-      body { margin: 0; font: 16px sans-serif; }
-      roc-wasm-app { display: block; width: 92vw; height: 72vh; margin: 2vh auto; }
+      body {
+        margin: 0;
+        font: 16px sans-serif;
+      }
+      roc-wasm-app {
+        display: block;
+        width: 92vw;
+        height: 72vh;
+        margin: 2vh auto;
+      }
     </style>
     <script type="module">
-      import { defaultSessionPool, registerRocWasmApp } from "../../../examples/roc-web-wasm/web/embed.mjs";
+      import {
+        defaultSessionPool,
+        registerRocWasmApp,
+      } from "../../../examples/roc-web-wasm/web/embed.mjs";
 
       const sessionId = `checklist-${new URL(location.href).searchParams.get("window") ?? "primary"}`;
       const host = document.querySelector("roc-wasm-app");
       host.setAttribute("session-id", sessionId);
       registerRocWasmApp();
       host.setAttribute("src", "/apps/checklist/web/checklist-web.wasm");
-      window.checklistRecords = (sessionId) => defaultSessionPool.getRecords(sessionId);
+      window.checklistRecords = (sessionId) =>
+        defaultSessionPool.getRecords(sessionId);
       window.checklistSend = (sessionId, command) => {
         defaultSessionPool.sendInput(sessionId, 1, command);
         host.render();

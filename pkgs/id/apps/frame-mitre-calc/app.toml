@@ -3,6 +3,8 @@ id = "frame-mitre-calc"
 name = "Picture Frame & Mitre Cut Calculator"
 version = "0.1.0"
 description = "Frame rail lengths from artwork size, frame width and mat border, with 45-degree mitres and total stock length."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

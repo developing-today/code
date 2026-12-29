@@ -27,6 +27,16 @@ FrameDelta := {}.{
         Ok(_) => Ok(build_slice(old, edits, 0))
     }
 
+    ## Prepare an undo delta against the frame that applying edits would
+    ## produce. The caller still owns history and picks the correct frame.
+    ## Validate all edits without building the full resulting frame.
+    reverse_edits : List(U8), List(Edit), U64 -> Try(List(Edit), Failure)
+    reverse_edits = |old, edits, max_bytes| match check_edits(old, edits, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(List.map(edits, |edit|
+            { index: edit.index, byte: List.get(old, edit.index) ?? edit.byte }))
+    }
+
     ## Version 1, little-endian U16 frame size and edit count, then
     ## (little-endian U16 offset, U8 replacement) records.
     encode : Envelope, U64 -> Try(List(U8), Failure)
@@ -192,6 +202,25 @@ FrameDelta := {}.{
         } }
     }
 
+    ## True when an envelope contains no byte replacements.
+    envelope_is_noop : Envelope -> Bool
+    envelope_is_noop = |envelope| List.is_empty(envelope.edits)
+
+    ## Encoded wire byte length for `envelope` (`5 + 3 * len(edits)`).
+    envelope_wire_len : Envelope -> U64
+    envelope_wire_len = |envelope| wire_size(List.len(envelope.edits))
+
+    ## True when sparse delta encoding is strictly smaller than storing raw bytes.
+    prefers_sparse : Measurement -> Bool
+    prefers_sparse = |m| match m.smaller {
+        Storage.Sparse => Bool.True
+        Storage.Raw => Bool.False
+    }
+
+    ## Number of bytes saved by sparse encoding relative to raw storage (`0` when raw is smaller or equal).
+    bytes_saved : Measurement -> U64
+    bytes_saved = |m| if m.raw_bytes > m.sparse_bytes { m.raw_bytes - m.sparse_bytes } else { 0 }
+
 }
 
 check_edits : List(U8), List(FrameDelta.Edit), U64 -> Try(U64, FrameDelta.Failure)
@@ -276,3 +305,12 @@ expect match FrameDelta.encode_between([10, 20, 30], [10, 25, 30], 64) {
 
 wire_size : U64 -> U64
 wire_size = |count| 5 + count * 3
+
+expect FrameDelta.envelope_is_noop({ size: 8, edits: [] }) == Bool.True
+expect FrameDelta.envelope_is_noop({ size: 8, edits: [{ index: 0, byte: 1 }] }) == Bool.False
+expect FrameDelta.envelope_wire_len({ size: 8, edits: [] }) == 5
+expect FrameDelta.envelope_wire_len({ size: 8, edits: [{ index: 0, byte: 1 }, { index: 2, byte: 3 }] }) == 11
+expect FrameDelta.prefers_sparse({ raw_bytes: 32, sparse_bytes: 8, changed: 1, smaller: FrameDelta.Storage.Sparse }) == Bool.True
+expect FrameDelta.prefers_sparse({ raw_bytes: 4, sparse_bytes: 8, changed: 1, smaller: FrameDelta.Storage.Raw }) == Bool.False
+expect FrameDelta.bytes_saved({ raw_bytes: 32, sparse_bytes: 8, changed: 1, smaller: FrameDelta.Storage.Sparse }) == 24
+expect FrameDelta.bytes_saved({ raw_bytes: 4, sparse_bytes: 8, changed: 1, smaller: FrameDelta.Storage.Raw }) == 0

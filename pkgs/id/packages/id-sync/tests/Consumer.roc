@@ -4,6 +4,27 @@ import sync.Cursor
 import sync.Outbox
 import sync.Reconcile
 import sync.OrderedLog
+import sync.Watermark
+import sync.Snapshot
+import sync.VectorClock
+import sync.ConflictPolicy
+import sync.DeltaBatch
+import sync.Tombstone
+import sync.LeaseClock
+import sync.Backpressure
+import sync.RetryWindow
+import sync.BatchCursor
+import sync.CheckpointWindow
+import sync.CompactionPlan
+import sync.QuorumVote
+import sync.EpochFence
+import sync.ReplicaLag
+import sync.AckTracker
+import sync.ChunkProgress
+import sync.DeliveryWindow
+import sync.CausalWindow
+import sync.CreditFlow
+import sync.FrontierClock
 
 Consumer := {}.{}
 
@@ -190,8 +211,8 @@ expect {
 expect {
     batch = [{ name: "a", id: 9.U64 }, { name: "b", id: 4 }, { name: "a", id: 2 }, { name: "b", id: 7 }]
     maxima = OrderedLog.high_water(batch, |item| item.name, |item| item.id)
-    Dict.get(maxima, "a") == Ok(9) and Dict.get(maxima, "b") == Ok(7)
-    and Dict.get(maxima, "absent") == Err(KeyNotFound)
+    (match Dict.get(maxima, "a") { Ok(got__) => got__ == 9, _ => Bool.False }) and (match Dict.get(maxima, "b") { Ok(got__) => got__ == 7, _ => Bool.False })
+    and (match Dict.get(maxima, "absent") { Err(KeyNotFound) => Bool.True, _ => Bool.False })
 }
 
 expect Cursor.contiguous_through(0, [4, 0, 2, 1, 2]) == 2
@@ -403,6 +424,8 @@ expect {
     b = { tick: 4, writer: 2 }
     c : LogicalClock.Stamp
     c = { tick: 5, writer: 0 }
+    # Stamps are nominal, so compare their fields.
+    same = |x, y| x.tick == y.tick and x.writer == y.writer
     z.tick == 0 and z.writer == 7 and
         LogicalClock.is_before(z, a) and
         LogicalClock.is_before(a, b) and
@@ -410,8 +433,60 @@ expect {
         LogicalClock.is_after(b, a) and
         !LogicalClock.is_before(a, a) and
         !LogicalClock.is_after(a, a) and
-        LogicalClock.max(a, b) == b and
-        LogicalClock.max(b, a) == b and
-        LogicalClock.max(b, c) == c and
-        LogicalClock.max(c, c) == c
+        same(LogicalClock.max(a, b), b) and
+        same(LogicalClock.max(b, a), b) and
+        same(LogicalClock.max(b, c), c) and
+        same(LogicalClock.max(c, c), c)
 }
+
+## Watermark: a lagging replica's floor is the cluster's checkpoint, and the
+## applied sequence never moves backward.
+expect {
+    lagging = Watermark.advance(Watermark.observe_target(Watermark.init(0), 40), 10)
+    current = Watermark.advance(Watermark.observe_target(Watermark.init(0), 40), 40)
+    Watermark.cluster_floor([lagging, current]) == Ok(10)
+        and Watermark.is_caught_up(current)
+        and Watermark.lag(Watermark.advance(lagging, 5)) == 30
+}
+
+## Snapshot refuses an empty history; an empty vector clock knows no nodes.
+expect Snapshot.latest([]) == Err(NoSnapshots) and Snapshot.policy(0, 1000, 2) == Err(InvalidPolicy)
+expect VectorClock.tick_of(VectorClock.empty, 1) == 0 and VectorClock.node_count(VectorClock.empty) == 0
+
+## ConflictPolicy, DeltaBatch, Tombstone: one public behaviour each, through the package.
+expect ConflictPolicy.resolve(PreferLocal, { revision: 1, updated_at_ms: 100, node_rank: 1 }, { revision: 9, updated_at_ms: 900, node_rank: 9 }) == KeepLocal
+expect DeltaBatch.empty(0, 1024) == Err(InvalidLimit)
+expect Tombstone.new("", 1000, 1) == Err(EmptyKey)
+
+## LeaseClock: one public behaviour each, through the package.
+expect LeaseClock.init(0, 1000, 0) == Err(InvalidTtl)
+
+## Backpressure, RetryWindow: one public behaviour each, through the package.
+expect Backpressure.init(0, 80, 100) == Err(InvalidWatermarks)
+expect RetryWindow.init(0, 10_000, 3) == Err(InvalidConfig)
+
+## BatchCursor, CheckpointWindow: one public behaviour each, through the package.
+expect BatchCursor.init(100, 0) == Err(InvalidConfig)
+expect CheckpointWindow.init(0) == Err(InvalidMaxLag)
+
+expect CompactionPlan.init(10, 10_001) == Err(InvalidPolicy)
+
+expect QuorumVote.init(3, 4) == Err(InvalidQuorum)
+
+expect EpochFence.accept(EpochFence.init(5), 4) == Err(StaleEpoch)
+
+expect ReplicaLag.lag_of(100, 105) == 0
+
+## AckTracker: one public behaviour each, through the package.
+expect AckTracker.init(0) == Err(InvalidWindow)
+
+## ChunkProgress: one public behaviour each, through the package.
+expect ChunkProgress.init(1024, 0) == Err(InvalidChunkSize)
+
+## DeliveryWindow: one public behaviour each, through the package.
+expect DeliveryWindow.init(1, 0) == Err(InvalidWindowSize)
+
+## CausalWindow, CreditFlow, FrontierClock: one public behaviour each, through the package.
+expect CausalWindow.init(0, 0) == Err(InvalidWindow)
+expect CreditFlow.init(0, 4) == Err(InvalidCap)
+expect FrontierClock.init(5, 8, 6) == Err(InvalidFrontier)

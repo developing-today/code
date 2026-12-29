@@ -1,115 +1,292 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#101d28">
-<title>Flight Simulator · ID</title>
-<link rel="stylesheet" href="sim.css">
-</head>
-<body>
-<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
- <symbol id="wing" viewBox="0 0 40 40"><path d="M1 8q12 0 19 11Q26 7 39 5L22 28l-1 7-5-9Z" fill="currentColor" stroke="none"/><path d="m5 12 12 12m19-15L20 24" stroke="currentColor" fill="none"/></symbol>
- <symbol id="folder" viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h9v11zM3 11h18"/></symbol>
- <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
- <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8 0V5" stroke-width="4"/></symbol>
- <symbol id="playIcon" viewBox="0 0 24 24"><path fill="currentColor" d="m6 4 13 8-13 8z"/></symbol>
- <symbol id="next" viewBox="0 0 24 24"><path d="m5 5 10 7-10 7zM19 5v14"/></symbol>
- <symbol id="rewind" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6"/></symbol>
- <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
- <symbol id="flag" viewBox="0 0 24 24"><path d="M5 21V4c6-5 9 5 15 0v10c-6 5-9-5-15 0"/></symbol>
- <symbol id="cross" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
-</svg>
-<main>
- <header>
-  <div class="title"><svg><use href="#wing"/></svg><h1>Flight Simulator</h1></div>
-  <div class="row actions">
-   <span id="saveState" role="status"></span>
-   <button id="files"><svg><use href="#folder"/></svg>Flights</button>
-   <button id="quickSave" class="accent">Save</button>
-  </div>
- </header>
- <div class="workspace">
-  <section class="view" aria-label="Flight">
-   <div id="stage">
-    <div id="scene">
-     <canvas id="land" aria-hidden="true"></canvas>
-     <canvas id="birds" aria-hidden="true"></canvas>
-     <canvas id="sky" tabindex="0" aria-label="Flight field. Drag numbered centers or the start flag. Arrow keys move the selected center. Space pauses."></canvas>
-     <div class="instruments"><span id="population"></span><span id="perf"></span></div>
-    </div>
-    <div class="transport">
-     <button class="accent" id="play"><svg><use href="#pause"/></svg><span>Pause</span></button>
-     <button id="step" title="Advance one tick" aria-label="Step forward"><svg><use href="#next"/></svg></button>
-     <select id="rate" aria-label="Playback speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
-     <output id="tick" data-tick="0">00:00</output>
-     <button id="restartAll" title="Return all flocks to their starts" aria-label="Restart all flocks"><svg><use href="#rewind"/></svg><span>Restart all</span></button>
-     <button id="fullscreen" title="Expand sky" aria-label="Expand sky" aria-pressed="false"><svg><use href="#expand"/></svg></button>
-    </div>
-   </div>
-   <div class="tools row">
-    <button id="placeStart" aria-pressed="false"><svg><use href="#flag"/></svg>Move start</button>
-    <button id="addCenter" aria-pressed="false"><svg><use href="#plus"/></svg>Add center</button>
-    <label><input id="guides" type="checkbox" checked>Guides</label>
-    <label><input id="trails" type="checkbox">Trails</label>
-   </div>
-   <p id="hint" role="status"></p>
-  </section>
-  <aside aria-label="Flock controls">
-   <div class="row heading"><h2>Flocks <small id="flockTotal"></small></h2><button id="newFlock" class="light"><svg><use href="#plus"/></svg>New flock</button></div>
-   <div class="row picker">
-    <input class="color" id="color" type="color" aria-label="Bird color">
-    <select id="flock" aria-label="Active flock"></select>
-    <button id="removeFlock" title="Remove selected flock" aria-label="Remove selected flock"><svg><use href="#cross"/></svg></button>
-   </div>
-   <div class="row population"><label for="count">Birds</label><input id="count" type="number" inputmode="numeric" min="1" max="1000000" step="1" required>
-    <button id="restart" title="Restart this flock at its flag"><svg><use href="#rewind"/></svg>Restart</button>
-   </div>
-   <div class="presets" aria-label="Bird count shortcuts">
-    <button data-size="1">1</button><button data-size="100">100</button><button data-size="1000">1k</button><button data-size="10000">10k</button><button data-size="100000">100k</button>
-   </div>
-   <hr>
-   <div class="row field"><label for="mode">Flight path</label>
-    <select id="mode"><option value="route">Route</option><option value="split">Split</option><option value="orbit">Orbit</option></select>
-   </div>
-   <div class="row picker">
-    <select id="center" aria-label="Selected center"></select>
-    <button id="target" title="Aim for the selected center next">Go to</button>
-    <button id="removeCenter" title="Remove center" aria-label="Remove selected center"><svg><use href="#cross"/></svg></button>
-   </div>
-   <p id="modeHelp"></p>
-   <div id="sliders"></div>
-   <details id="more"><summary>Flock behavior</summary>
-    <div id="behavior"></div>
-    <label class="row field">Name<input type="text" id="name" maxlength="32" autocomplete="off"></label>
-    <label class="row field">Seed<input id="seed" type="number" inputmode="numeric" min="0" max="4294967295" step="1"></label>
-    <p>Changing the seed or start spread restarts this flock.</p>
-   </details>
-   <details><summary>Positions</summary>
-    <div class="coords"><span></span><span>X</span><span>Y</span>
-     <span>Start</span><input id="startX" aria-label="Start X" type="number" min="0" max="1200"><input id="startY" aria-label="Start Y" type="number" min="0" max="750">
-     <span>Center</span><input id="centerX" aria-label="Center X" type="number" min="0" max="1200"><input id="centerY" aria-label="Center Y" type="number" min="0" max="750">
-    </div>
-   </details>
-  </aside>
- </div>
- <footer>
-  <span id="system"></span>
-  <a href="/try/store/">Launchpad</a>
-  <a id="archive" href="recordings/">Open Flight Recorder ↗</a>
- </footer>
-</main>
-<dialog id="library" aria-labelledby="fileTitle">
- <div class="row heading"><h2 id="fileTitle">Saved flights</h2><button id="closeFiles" aria-label="Close saved flights"><svg><use href="#cross"/></svg></button></div>
- <p>Save every bird’s position and velocity, along with your flocks, starts and centers.</p>
- <label for="saveName">Save on this device</label>
- <div class="row"><input id="saveName" type="text" maxlength="60" placeholder="Name this flight"><button id="saveNow" class="accent">Save</button></div>
- <label for="saved">Resume a flight</label>
- <div class="row"><select id="saved"></select><button id="load">Load</button><button id="delete">Delete</button></div>
- <hr>
- <div class="row"><button id="export">Export file</button><button id="import">Import file</button><input hidden type="file" id="importFile"></div>
- <p id="fileStatus" role="status"></p>
-</dialog>
-<script type="module" src="sim.mjs"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#101d28" />
+    <title>Flight Simulator · ID</title>
+    <link rel="stylesheet" href="sim.css" />
+  </head>
+  <body>
+    <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="wing" viewBox="0 0 40 40">
+        <path
+          d="M1 8q12 0 19 11Q26 7 39 5L22 28l-1 7-5-9Z"
+          fill="currentColor"
+          stroke="none"
+        />
+        <path d="m5 12 12 12m19-15L20 24" stroke="currentColor" fill="none" />
+      </symbol>
+      <symbol id="folder" viewBox="0 0 24 24">
+        <path d="M3 19V5h7l2 3h9v11zM3 11h18" />
+      </symbol>
+      <symbol id="expand" viewBox="0 0 24 24">
+        <path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6" />
+      </symbol>
+      <symbol id="pause" viewBox="0 0 24 24">
+        <path d="M8 5v14m8 0V5" stroke-width="4" />
+      </symbol>
+      <symbol id="playIcon" viewBox="0 0 24 24">
+        <path fill="currentColor" d="m6 4 13 8-13 8z" />
+      </symbol>
+      <symbol id="next" viewBox="0 0 24 24">
+        <path d="m5 5 10 7-10 7zM19 5v14" />
+      </symbol>
+      <symbol id="rewind" viewBox="0 0 24 24">
+        <path d="M3 10a9 9 0 1 1 2 8M3 4v6h6" />
+      </symbol>
+      <symbol id="plus" viewBox="0 0 24 24">
+        <path d="M5 12h14M12 5v14" />
+      </symbol>
+      <symbol id="flag" viewBox="0 0 24 24">
+        <path d="M5 21V4c6-5 9 5 15 0v10c-6 5-9-5-15 0" />
+      </symbol>
+      <symbol id="cross" viewBox="0 0 24 24">
+        <path d="M5 5l14 14M19 5 5 19" />
+      </symbol>
+    </svg>
+    <main>
+      <header>
+        <div class="title">
+          <svg><use href="#wing" /></svg>
+          <h1>Flight Simulator</h1>
+        </div>
+        <div class="row actions">
+          <span id="saveState" role="status"></span>
+          <button id="files">
+            <svg><use href="#folder" /></svg>Flights
+          </button>
+          <button id="quickSave" class="accent">Save</button>
+        </div>
+      </header>
+      <div class="workspace">
+        <section class="view" aria-label="Flight">
+          <div id="stage">
+            <div id="scene">
+              <canvas id="land" aria-hidden="true"></canvas>
+              <canvas id="birds" aria-hidden="true"></canvas>
+              <canvas
+                id="sky"
+                tabindex="0"
+                aria-label="Flight field. Drag numbered centers or the start flag. Arrow keys move the selected center. Space pauses."
+              ></canvas>
+              <div class="instruments">
+                <span id="population"></span><span id="perf"></span>
+              </div>
+            </div>
+            <div class="transport">
+              <button class="accent" id="play">
+                <svg><use href="#pause" /></svg><span>Pause</span>
+              </button>
+              <button
+                id="step"
+                title="Advance one tick"
+                aria-label="Step forward"
+              >
+                <svg><use href="#next" /></svg>
+              </button>
+              <select id="rate" aria-label="Playback speed">
+                <option value="0.25">¼×</option>
+                <option value="0.5">½×</option>
+                <option value="1" selected>1×</option>
+                <option value="2">2×</option>
+              </select>
+              <output id="tick" data-tick="0">00:00</output>
+              <button
+                id="restartAll"
+                title="Return all flocks to their starts"
+                aria-label="Restart all flocks"
+              >
+                <svg><use href="#rewind" /></svg><span>Restart all</span>
+              </button>
+              <button
+                id="fullscreen"
+                title="Expand sky"
+                aria-label="Expand sky"
+                aria-pressed="false"
+              >
+                <svg><use href="#expand" /></svg>
+              </button>
+            </div>
+          </div>
+          <div class="tools row">
+            <button id="placeStart" aria-pressed="false">
+              <svg><use href="#flag" /></svg>Move start
+            </button>
+            <button id="addCenter" aria-pressed="false">
+              <svg><use href="#plus" /></svg>Add center
+            </button>
+            <label><input id="guides" type="checkbox" checked />Guides</label>
+            <label><input id="trails" type="checkbox" />Trails</label>
+          </div>
+          <p id="hint" role="status"></p>
+        </section>
+        <aside aria-label="Flock controls">
+          <div class="row heading">
+            <h2>Flocks <small id="flockTotal"></small></h2>
+            <button id="newFlock" class="light">
+              <svg><use href="#plus" /></svg>New flock
+            </button>
+          </div>
+          <div class="row picker">
+            <input
+              class="color"
+              id="color"
+              type="color"
+              aria-label="Bird color"
+            />
+            <select id="flock" aria-label="Active flock"></select>
+            <button
+              id="removeFlock"
+              title="Remove selected flock"
+              aria-label="Remove selected flock"
+            >
+              <svg><use href="#cross" /></svg>
+            </button>
+          </div>
+          <div class="row population">
+            <label for="count">Birds</label
+            ><input
+              id="count"
+              type="number"
+              inputmode="numeric"
+              min="1"
+              max="1000000"
+              step="1"
+              required
+            />
+            <button id="restart" title="Restart this flock at its flag">
+              <svg><use href="#rewind" /></svg>Restart
+            </button>
+          </div>
+          <div class="presets" aria-label="Bird count shortcuts">
+            <button data-size="1">1</button><button data-size="100">100</button
+            ><button data-size="1000">1k</button
+            ><button data-size="10000">10k</button
+            ><button data-size="100000">100k</button>
+          </div>
+          <hr />
+          <div class="row field">
+            <label for="mode">Flight path</label>
+            <select id="mode">
+              <option value="route">Route</option>
+              <option value="split">Split</option>
+              <option value="orbit">Orbit</option>
+            </select>
+          </div>
+          <div class="row picker">
+            <select id="center" aria-label="Selected center"></select>
+            <button id="target" title="Aim for the selected center next">
+              Go to
+            </button>
+            <button
+              id="removeCenter"
+              title="Remove center"
+              aria-label="Remove selected center"
+            >
+              <svg><use href="#cross" /></svg>
+            </button>
+          </div>
+          <p id="modeHelp"></p>
+          <div id="sliders"></div>
+          <details id="more">
+            <summary>Flock behavior</summary>
+            <div id="behavior"></div>
+            <label class="row field"
+              >Name<input
+                type="text"
+                id="name"
+                maxlength="32"
+                autocomplete="off"
+            /></label>
+            <label class="row field"
+              >Seed<input
+                id="seed"
+                type="number"
+                inputmode="numeric"
+                min="0"
+                max="4294967295"
+                step="1"
+            /></label>
+            <p>Changing the seed or start spread restarts this flock.</p>
+          </details>
+          <details>
+            <summary>Positions</summary>
+            <div class="coords">
+              <span></span><span>X</span><span>Y</span> <span>Start</span
+              ><input
+                id="startX"
+                aria-label="Start X"
+                type="number"
+                min="0"
+                max="1200"
+              /><input
+                id="startY"
+                aria-label="Start Y"
+                type="number"
+                min="0"
+                max="750"
+              />
+              <span>Center</span
+              ><input
+                id="centerX"
+                aria-label="Center X"
+                type="number"
+                min="0"
+                max="1200"
+              /><input
+                id="centerY"
+                aria-label="Center Y"
+                type="number"
+                min="0"
+                max="750"
+              />
+            </div>
+          </details>
+        </aside>
+      </div>
+      <footer>
+        <span id="system"></span>
+        <a href="/try/store/">Launchpad</a>
+        <a id="archive" href="recordings/">Open Flight Recorder ↗</a>
+      </footer>
+    </main>
+    <dialog id="library" aria-labelledby="fileTitle">
+      <div class="row heading">
+        <h2 id="fileTitle">Saved flights</h2>
+        <button id="closeFiles" aria-label="Close saved flights">
+          <svg><use href="#cross" /></svg>
+        </button>
+      </div>
+      <p>
+        Save every bird’s position and velocity, along with your flocks, starts
+        and centers.
+      </p>
+      <label for="saveName">Save on this device</label>
+      <div class="row">
+        <input
+          id="saveName"
+          type="text"
+          maxlength="60"
+          placeholder="Name this flight"
+        /><button id="saveNow" class="accent">Save</button>
+      </div>
+      <label for="saved">Resume a flight</label>
+      <div class="row">
+        <select id="saved"></select
+        ><button id="load">Load</button><button id="delete">Delete</button>
+      </div>
+      <hr />
+      <div class="row">
+        <button id="export">Export file</button
+        ><button id="import">Import file</button
+        ><input hidden type="file" id="importFile" />
+      </div>
+      <p id="fileStatus" role="status"></p>
+    </dialog>
+    <script type="module" src="sim.mjs"></script>
+  </body>
 </html>

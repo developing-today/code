@@ -51,6 +51,43 @@ pub enum RetryOutcome {
     },
 }
 
+impl RetryOutcome {
+    /// Whether the retried edit landed.
+    #[must_use]
+    pub const fn is_edited(&self) -> bool {
+        matches!(self, Self::Edited { .. })
+    }
+
+    /// Whether the agent abandoned the edit during reconciliation.
+    #[must_use]
+    pub const fn is_abandoned(&self) -> bool {
+        matches!(self, Self::Abandoned { .. })
+    }
+
+    /// The revision produced when the edit landed, or `None` if abandoned.
+    #[must_use]
+    pub const fn revision(&self) -> Option<u64> {
+        match self {
+            Self::Edited { revision, .. } => Some(*revision),
+            Self::Abandoned { .. } => None,
+        }
+    }
+
+    /// Number of stale-decision refusals encountered before finishing.
+    #[must_use]
+    pub const fn rejections(&self) -> u32 {
+        match self {
+            Self::Edited { rejections, .. } | Self::Abandoned { rejections } => *rejections,
+        }
+    }
+
+    /// Whether at least one stale-decision refusal occurred before finishing.
+    #[must_use]
+    pub const fn had_conflicts(&self) -> bool {
+        self.rejections() > 0
+    }
+}
+
 /// A world's shared surfaces behind the host's single writer.
 #[derive(Debug)]
 pub struct SurfaceHost {
@@ -590,5 +627,34 @@ mod tests {
             s.edit_document(&r, &editor(2), "plan", replace("after"), 1, T0 + 2)
         });
         assert_eq!(edited, Ok(2));
+    }
+
+    #[test]
+    fn retry_outcome_helpers_expose_status_revision_and_conflict_counts() {
+        let clean = RetryOutcome::Edited {
+            revision: 4,
+            rejections: 0,
+        };
+        assert!(clean.is_edited());
+        assert!(!clean.is_abandoned());
+        assert_eq!(clean.revision(), Some(4));
+        assert_eq!(clean.rejections(), 0);
+        assert!(!clean.had_conflicts());
+
+        let contended = RetryOutcome::Edited {
+            revision: 7,
+            rejections: 2,
+        };
+        assert!(contended.is_edited());
+        assert_eq!(contended.revision(), Some(7));
+        assert_eq!(contended.rejections(), 2);
+        assert!(contended.had_conflicts());
+
+        let abandoned = RetryOutcome::Abandoned { rejections: 1 };
+        assert!(!abandoned.is_edited());
+        assert!(abandoned.is_abandoned());
+        assert_eq!(abandoned.revision(), None);
+        assert_eq!(abandoned.rejections(), 1);
+        assert!(abandoned.had_conflicts());
     }
 }

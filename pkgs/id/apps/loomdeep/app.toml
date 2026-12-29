@@ -3,6 +3,8 @@ id = "loomdeep"
 name = "Loomdeep"
 version = "0.1.0"
 description = "Program a colony on a shared memory ring. Outcode a rival in the arena or build a deep settlement through years of winters."
+primary_genre = "roguelike"
+genres = ["roguelike", "adventure"]
 
 [program]
 kind = "roc-world"

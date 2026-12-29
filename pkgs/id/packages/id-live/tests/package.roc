@@ -1,1 +1,1 @@
-package [Consumer, SequenceDeltaConsumer] { live: "../package.roc" }
+package [Consumer, SequenceDeltaConsumer, FrameBudgetInterp0110z] { live: "../package.roc" }

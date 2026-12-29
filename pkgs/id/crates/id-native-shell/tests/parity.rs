@@ -139,8 +139,7 @@ fn offline_working_set_outcomes_match_the_shared_cross_shell_fixture() {
         via_plan
             .items
             .iter()
-            .all(|item| item.status == Status::OfflineUnverified
-                || item.status == Status::Missing),
+            .all(|item| item.status == Status::OfflineUnverified || item.status == Status::Missing),
         "offline items are only offline_unverified or missing"
     );
 

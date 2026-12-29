@@ -86,6 +86,27 @@ pub async fn cmd_compact(path: Option<PathBuf>, json: bool, retain_recent: u32) 
     Ok(())
 }
 
+/// Runs `id compact --redb`: compacts all `.redb` stores under `data_dir`
+/// (default `.`) via [`id_store::node_backup::compact_node_redb_stores`].
+///
+/// Zero direct `redb` dependency in `id-cli`, preserving the `plain` profile.
+pub fn cmd_compact_redb(data_dir: Option<PathBuf>, json: bool) -> Result<()> {
+    let root = data_dir.unwrap_or_else(|| PathBuf::from("."));
+    let report = id_store::node_backup::compact_node_redb_stores(&root)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "compact redb stores={} before={} after={} reclaimed={}",
+            report.stores.len(),
+            report.total_before_bytes,
+            report.total_after_bytes,
+            report.total_reclaimed_bytes
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

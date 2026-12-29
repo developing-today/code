@@ -122,6 +122,20 @@ Workspace := {}.{
     list_presets : State -> List(Preset)
     list_presets = |ws| ws.presets
 
+    ## Return Bool.True when a preset with the trimmed name exists.
+    has_preset : State, Str -> Bool
+    has_preset = |ws, raw_name| {
+        name = trim_ascii_ws(raw_name)
+        match find_preset(ws.presets, name) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
+    }
+
+    ## Return the number of saved presets.
+    preset_count : State -> U64
+    preset_count = |ws| List.len(ws.presets)
+
     ## Append a calculation entry to the bounded history ring buffer, evicting
     ## the oldest entries when capacity is exceeded. Monotonic seq always advances.
     record_entry : State, Str, Str, Str -> State
@@ -132,9 +146,32 @@ Workspace := {}.{
         { ..ws, history: next_history, next_seq: ws.next_seq + 1 }
     }
 
+    ## Commit and record the same successful calculation snapshot.
+    ## A render or rejected calculation should leave the workspace unchanged.
+    finish_calculation : State, Str, Snapshot -> State
+    finish_calculation = |ws, label, next|
+        record_entry(commit(ws, next), label, next.input, next.summary)
+
     ## Return history entries newest-first.
     recent_entries : State -> List(Entry)
     recent_entries = |ws| reverse_list(ws.history)
+
+    ## Return the number of retained history entries.
+    history_count : State -> U64
+    history_count = |ws| List.len(ws.history)
+
+    ## Return the most recently recorded history entry without reversing the list.
+    latest_entry : State -> Try(Entry, [EmptyHistory])
+    latest_entry = |ws| match last_item(ws.history) {
+        Ok(entry) => Ok(entry)
+        Err(_) => Err(EmptyHistory)
+    }
+
+    ## Look up a retained history entry by its stable sequence number.
+    find_entry : State, U64 -> Try(Entry, [HistoryEntryNotFound])
+    find_entry = |ws, seq|
+        List.fold(ws.history, Err(HistoryEntryNotFound), |prior, entry|
+            if entry.seq == seq { Ok(entry) } else { prior })
 
     ## Clear recorded history entries without resetting monotonic sequence numbers
     ## or modifying pinned comparison slots.
@@ -149,11 +186,45 @@ Workspace := {}.{
     pin_slot_b : State, Entry -> State
     pin_slot_b = |ws, entry| { ..ws, slot_b: Pinned(entry) }
 
+    ## Pin retained history by stable sequence, independent of list position.
+    ## Missing, cleared or evicted entries do not change either slot.
+    pin_recent : State, [SlotA, SlotB], U64 -> Try(State, [HistoryEntryNotFound])
+    pin_recent = |ws, side, seq| match find_entry(ws, seq) {
+        Err(_) => Err(HistoryEntryNotFound)
+        Ok(entry) => match side {
+            SlotA => Ok(pin_slot_a(ws, entry))
+            SlotB => Ok(pin_slot_b(ws, entry))
+        }
+    }
+
+    ## Swap comparison slots A and B in place.
+    swap_slots : State -> State
+    swap_slots = |ws| { ..ws, slot_a: ws.slot_b, slot_b: ws.slot_a }
+
     ## Clear both comparison slots A and B.
     clear_slots : State -> State
     clear_slots = |ws| { ..ws, slot_a: Empty, slot_b: Empty }
 
     ## True when both comparison slots A and B hold pinned entries.
+    ## The entry to pin for the current input: the latest history entry when
+    ## it holds that input, or a fresh one labelled with the input.
+    current_entry : State, Str, Str -> Entry
+    current_entry = |ws, current, summary| {
+        recent = recent_entries(ws)
+        match List.get(recent, 0) {
+            Ok(latest) if latest.input == current => latest
+            _ => { seq: 0, label: current, input: current, summary }
+        }
+    }
+
+    ## A pinned slot as one line: `Slot A: (empty)`, or the entry's number,
+    ## input and summary.
+    format_slot : Str, Slot -> Str
+    format_slot = |label, slot| match slot {
+        Empty => "Slot ${label}: (empty)"
+        Pinned(e) => "Slot ${label}: #${U64.to_str(e.seq)} ${e.input} -> ${e.summary}"
+    }
+
     has_comparison : State -> Bool
     has_comparison = |ws| match (ws.slot_a, ws.slot_b) {
         (Pinned(_), Pinned(_)) => Bool.True
@@ -199,6 +270,14 @@ Workspace := {}.{
 
     can_redo : State -> Bool
     can_redo = |ws| List.len(ws.redo_stack) > 0
+
+    ## Return the number of snapshots currently on the undo stack.
+    undo_depth : State -> U64
+    undo_depth = |ws| List.len(ws.undo_stack)
+
+    ## Return the number of snapshots currently on the redo stack.
+    redo_depth : State -> U64
+    redo_depth = |ws| List.len(ws.redo_stack)
 
     ## Export workspace state (active snapshot, presets, recent history, pinned
     ## comparison slots) as RFC 4180 CSV with safe field escaping.
@@ -399,6 +478,87 @@ Workspace := {}.{
             Err(_) => ""
         }
     }
+
+    ## Whether `ws` is still a fresh `initial(default_history_cap)` workspace:
+    ## no input, presets, history, pins, undo or redo, and the default caps.
+    ## Apps use it to save only a short legacy form when nothing has happened.
+    is_pristine : State -> Bool
+    is_pristine = |ws|
+        ws.active.input == ""
+            and ws.active.summary == ""
+            and List.is_empty(ws.presets)
+            and List.is_empty(ws.history)
+            and ws.next_seq == 1
+            and ws.slot_a == Empty
+            and ws.slot_b == Empty
+            and List.is_empty(ws.undo_stack)
+            and List.is_empty(ws.redo_stack)
+            and ws.history_cap == default_history_cap
+            and ws.undo_cap == default_undo_cap
+
+    ## Whether `ws` holds exactly one finished calculation of `command` and
+    ## nothing else, at the default caps.
+    is_single_calculation : State, Str -> Bool
+    is_single_calculation = |ws, command|
+        List.is_empty(ws.presets)
+            and ws.slot_a == Empty
+            and ws.slot_b == Empty
+            and List.is_empty(ws.redo_stack)
+            and List.len(ws.history) == 1
+            and List.len(ws.undo_stack) == 1
+            and ws.next_seq == 2
+            and ws.history_cap == default_history_cap
+            and ws.undo_cap == default_undo_cap
+            and ws.active.input == command
+
+    ## The workspace as a line-oriented save: `ws1`, then one tab-separated
+    ## line per record (`state`, `caps`, `active`, then each preset, history
+    ## entry, pinned slot, undo and redo snapshot). `command` is the app's own
+    ## text for its current input; every text field is escaped so that it fits
+    ## on one line.
+    encode_lines : Str, State -> Str
+    encode_lines = |command, ws| {
+        entry_line = |tag, e| "${tag}\t${e.seq.to_str()}\t${line_escape(e.label)}\t${line_escape(e.input)}\t${line_escape(e.summary)}"
+        header_lines = [
+            "ws1",
+            "state\t${line_escape(command)}",
+            "caps\t${ws.history_cap.to_str()}\t${ws.undo_cap.to_str()}\t${ws.next_seq.to_str()}",
+            "active\t${line_escape(ws.active.input)}\t${line_escape(ws.active.summary)}",
+        ]
+        presets_lines = List.map(ws.presets, |p| "preset\t${line_escape(p.name)}\t${line_escape(p.input)}\t${line_escape(p.summary)}")
+        history_lines = List.map(ws.history, |e| entry_line("history", e))
+        slot_a_lines = match ws.slot_a {
+            Empty => []
+            Pinned(e) => [entry_line("slot_a", e)]
+        }
+        slot_b_lines = match ws.slot_b {
+            Empty => []
+            Pinned(e) => [entry_line("slot_b", e)]
+        }
+        undo_lines = List.map(ws.undo_stack, |snap| "undo\t${line_escape(snap.input)}\t${line_escape(snap.summary)}")
+        redo_lines = List.map(ws.redo_stack, |snap| "redo\t${line_escape(snap.input)}\t${line_escape(snap.summary)}")
+        Str.join_with(List.join([header_lines, presets_lines, history_lines, slot_a_lines, slot_b_lines, undo_lines, redo_lines]), "\n")
+    }
+
+    ## Read a save written by `encode_lines`, starting from `base` for anything
+    ## the save leaves out. The `state`, `caps` and `active` lines must each
+    ## appear exactly once, the next sequence number must be at least 1, and the
+    ## whole text must be at most 64 KiB; anything else is `Err(BadSnapshot)`.
+    decode_lines : Str, State -> Try({ command : Str, state : State }, [BadSnapshot])
+    decode_lines = |text, base| {
+        if Str.count_utf8_bytes(text) > 65536 {
+            Err(BadSnapshot)
+        } else {
+            rows = List.drop_first(Str.split_on(text, "\n"), 1)
+            start = { ok: Bool.True, command: "", ws: base, saw_state: Bool.False, saw_caps: Bool.False, saw_active: Bool.False }
+            parsed = List.fold(rows, start, |acc, line| if acc.ok { decode_line(acc, Str.split_on(line, "\t")) } else { acc })
+            if parsed.ok and parsed.saw_state and parsed.saw_caps and parsed.saw_active {
+                Ok({ command: parsed.command, state: parsed.ws })
+            } else {
+                Err(BadSnapshot)
+            }
+        }
+    }
 }
 
 encode_snapshot_json : Workspace.Snapshot -> Str
@@ -557,3 +717,111 @@ hex_lower = |n| if n < 10 { 48 + n } else { 87 + n }
 
 hex_upper : U8 -> U8
 hex_upper = |n| if n < 10 { 48 + n } else { 55 + n }
+
+DecodeAcc : { ok : Bool, command : Str, ws : Workspace.State, saw_state : Bool, saw_caps : Bool, saw_active : Bool }
+
+decode_line : DecodeAcc, List(Str) -> DecodeAcc
+decode_line = |acc, cols| {
+    tag = col(cols, 0)
+    n = List.len(cols)
+    ws = acc.ws
+    fail = { ..acc, ok: Bool.False }
+    if tag == "state" and n == 2 and !acc.saw_state {
+        match line_unescape(col(cols, 1)) {
+            Ok(command) => { ..acc, command, saw_state: Bool.True }
+            Err(_) => fail
+        }
+    } else if tag == "caps" and n == 4 and !acc.saw_caps {
+        match (small_u64(col(cols, 1)), small_u64(col(cols, 2)), small_u64(col(cols, 3))) {
+            (Ok(history_cap), Ok(undo_cap), Ok(next_seq)) if next_seq >= 1 =>
+                { ..acc, ws: { ..ws, history_cap, undo_cap, next_seq }, saw_caps: Bool.True }
+            _ => fail
+        }
+    } else if tag == "active" and n == 3 and !acc.saw_active {
+        match (line_unescape(col(cols, 1)), line_unescape(col(cols, 2))) {
+            (Ok(input), Ok(summary)) => { ..acc, ws: { ..ws, active: { input, summary } }, saw_active: Bool.True }
+            _ => fail
+        }
+    } else if tag == "preset" and n == 4 {
+        match (line_unescape(col(cols, 1)), line_unescape(col(cols, 2)), line_unescape(col(cols, 3))) {
+            (Ok(name), Ok(input), Ok(summary)) => { ..acc, ws: { ..ws, presets: List.append(ws.presets, { name, input, summary }) } }
+            _ => fail
+        }
+    } else if (tag == "history" or tag == "slot_a" or tag == "slot_b") and n == 5 {
+        match (small_u64(col(cols, 1)), line_unescape(col(cols, 2)), line_unescape(col(cols, 3)), line_unescape(col(cols, 4))) {
+            (Ok(seq), Ok(label), Ok(input), Ok(summary)) => {
+                entry = { seq, label, input, summary }
+                next = if tag == "history" {
+                    { ..ws, history: List.append(ws.history, entry) }
+                } else if tag == "slot_a" {
+                    { ..ws, slot_a: Pinned(entry) }
+                } else {
+                    { ..ws, slot_b: Pinned(entry) }
+                }
+                { ..acc, ws: next }
+            }
+            _ => fail
+        }
+    } else if (tag == "undo" or tag == "redo") and n == 3 {
+        match (line_unescape(col(cols, 1)), line_unescape(col(cols, 2))) {
+            (Ok(input), Ok(summary)) => {
+                snap = { input, summary }
+                next = if tag == "undo" { { ..ws, undo_stack: List.append(ws.undo_stack, snap) } } else { { ..ws, redo_stack: List.append(ws.redo_stack, snap) } }
+                { ..acc, ws: next }
+            }
+            _ => fail
+        }
+    } else {
+        fail
+    }
+}
+
+col : List(Str), U64 -> Str
+col = |cols, index| List.get(cols, index) ?? ""
+
+## One to eighteen ASCII digits.
+small_u64 : Str -> Try(U64, [BadUint])
+small_u64 = |text| {
+    bytes = Str.to_utf8(text)
+    if List.is_empty(bytes) or List.len(bytes) > 18 or !List.all(bytes, |b| b >= 48 and b <= 57) {
+        Err(BadUint)
+    } else {
+        Ok(List.fold(bytes, 0, |acc, b| acc * 10 + (b - 48).to_u64()))
+    }
+}
+
+## `%`, tab, CR, LF and other control bytes as `%XX`, the same escape as
+## RocText.escape_line in roc-world, kept here so this package stays
+## dependency-free.
+line_escape : Str -> Str
+line_escape = |text| {
+    hex = |n| if n < 10 { 48 + n } else { 55 + n }
+    bytes = List.fold(Str.to_utf8(text), [], |out, b| if b == 37 or b < 32 { List.concat(out, [37, hex(b / 16), hex(b % 16)]) } else { List.append(out, b) })
+    Str.from_utf8_lossy(bytes)
+}
+
+line_unescape : Str -> Try(Str, [BadEncoding])
+line_unescape = |text| unescape_from(Str.to_utf8(text), 0, [])
+
+unescape_from : List(U8), U64, List(U8) -> Try(Str, [BadEncoding])
+unescape_from = |bytes, pos, out| {
+    len = List.len(bytes)
+    if pos >= len {
+        match Str.from_utf8(out) {
+            Ok(s) => Ok(s)
+            Err(_) => Err(BadEncoding)
+        }
+    } else {
+        b = List.get(bytes, pos) ?? 0
+        if b == 37 {
+            hi = nibble(List.get(bytes, pos + 1) ?? 0)
+            lo = nibble(List.get(bytes, pos + 2) ?? 0)
+            if pos + 2 >= len or hi > 15 or lo > 15 { Err(BadEncoding) } else { unescape_from(bytes, pos + 3, List.append(out, hi * 16 + lo)) }
+        } else {
+            unescape_from(bytes, pos + 1, List.append(out, b))
+        }
+    }
+}
+
+nibble : U8 -> U8
+nibble = |b| if b >= 48 and b <= 57 { b - 48 } else if b >= 65 and b <= 70 { b - 55 } else if b >= 97 and b <= 102 { b - 87 } else { 16 }

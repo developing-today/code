@@ -3,6 +3,8 @@ id = "maze-race"
 name = "Maze Race"
 version = "0.1.0"
 description = "Race a solver ghost through a seeded perfect maze. Collect every key, then reach the door before the ghost, which walks the shortest route through the keys at a fixed pace."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

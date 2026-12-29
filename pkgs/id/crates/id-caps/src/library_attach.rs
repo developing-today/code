@@ -635,6 +635,16 @@ impl AttachmentRegistry {
     }
 
     fn apply_attach(&mut self, entity_id: &str, offer: &LibraryOffer) {
+        let Some(entity) = self.entities.get(entity_id) else {
+            return;
+        };
+        let still_permitted = offer
+            .requirements
+            .iter()
+            .all(|cap| entity.held_caps.contains(cap) && self.ceiling.contains(cap));
+        if !still_permitted {
+            return;
+        }
         let key = AttachKey {
             entity: entity_id.to_string(),
             library_id: offer.library_id.clone(),
@@ -720,7 +730,7 @@ impl AttachmentRegistry {
                 // Patch-only change: no state semantics.
                 return;
             }
-            if offer.declares_migration {
+            if offer.version.minor > from.minor && offer.declares_migration {
                 // The declared migration runs: the state carries
                 // over live under the new minor version.
                 if let Some(live) = self.live_state.get_mut(&from_key) {
@@ -1356,5 +1366,47 @@ library "clock" version="1.1.0" {
                 "version {bad:?} must be refused"
             );
         }
+    }
+
+    #[test]
+    fn begin_tick_refuses_staged_attach_after_entity_caps_narrowed() {
+        let mut registry = registry();
+        registry
+            .attach(
+                "owner-1",
+                "entity-1",
+                offer("1.0.0", &["chat.say", "records.read"]),
+            )
+            .expect("attach stages while entity holds both caps");
+        // Narrow the entity's held capabilities before the tick boundary.
+        registry.register_entity(EntityRecord {
+            entity_id: "entity-1".to_string(),
+            class: "genre".to_string(),
+            owner: "owner-1".to_string(),
+            held_caps: caps(&["chat.say"]),
+        });
+        let snapshot = registry.begin_tick();
+        assert!(
+            !snapshot.is_attached("entity-1", "lib-hash-1"),
+            "staged attach must not activate after entity loses a required cap"
+        );
+        assert!(registry.attachment("entity-1", "lib-hash-1").is_none());
+    }
+
+    #[test]
+    fn minor_downgrade_never_carries_live_state_even_when_migration_declared() {
+        let mut registry = registry();
+        let _ = attached(&mut registry, offer("1.2.0", &["chat.say"]));
+        registry
+            .put_state("entity-1", "lib-hash-1", b"v1.2-state".to_vec())
+            .unwrap();
+        // Downgrading to 1.1.0 with declares_migration=true must not carry 1.2.0 state backward.
+        let _ = attached(&mut registry, offer_with_migration("1.1.0", &["chat.say"]));
+        assert_eq!(registry.get_state("entity-1", "lib-hash-1"), None);
+        let inert = registry.inert_entries("entity-1", "lib-hash-1", 1);
+        assert_eq!(inert.len(), 1);
+        assert_eq!(inert[0].reason, InertReason::MinorUpgradeNoMigration);
+        assert!(inert[0].flagged());
+        assert_eq!(inert[0].bytes, b"v1.2-state".to_vec());
     }
 }

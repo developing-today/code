@@ -3,6 +3,8 @@ id = "recipe-scaler"
 name = "Recipe Scaler"
 version = "0.1.0"
 description = "Change the number of servings and resize the whole ingredient list."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

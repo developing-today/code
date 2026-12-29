@@ -116,13 +116,10 @@ test('SDK oracle • manual and offline replay stays separate, restarts preserve
   assert.equal(verifyRun(lanternGame,saved).ok,false)
 })
 
-test('Personal records oracle • opt-in only, separate tempo groups, no records from an abandoned song',()=>{
+test('Personal records oracle • automatic saving, separate tempo groups, no records from an abandoned song',()=>{
   const data=new Map()
   const api={save:(key,v)=>data.set(key,v),local:(key,f)=>data.get(key)??f}
   const full=play(createRun(lanternGame,options()))
-  assert.equal(record(api,lanternGame,full).ok,false)
-  assert.equal(data.size,0)
-  api.save('records.enabled.v1',true)
   const partial=createRun(lanternGame,options())
   partial.tick();partial.end()
   assert.equal(record(api,lanternGame,partial.export()).ok,false)

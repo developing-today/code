@@ -7,6 +7,22 @@ Equipment := {}.{
     Row := { slot : Slot, occupant : Occupant, alternatives : List(Gear) }.{}
     Failure := [TooManyRows, BadText, DuplicateSlot, DuplicateGear, InvalidAssignment].{}
 
+    ## Maximum equipment slots (and assignments) accepted by project.
+    max_slots : U64
+    max_slots = 12
+
+    ## Maximum inventory gear items accepted by project.
+    max_inventory : U64
+    max_inventory = 48
+
+    ## Maximum UTF-8 byte length for slot and gear IDs.
+    max_id_bytes : U64
+    max_id_bytes = 48
+
+    ## Maximum UTF-8 byte length for slot and gear labels.
+    max_label_bytes : U64
+    max_label_bytes = 160
+
     ## Preserve the supplied slot and gear order. Reject stale assignments
     ## or a gear item supplied for a different slot rather than masking it.
     project : List(Slot), List(Gear), List(Assignment) -> Try(List(Row), Failure)
@@ -93,6 +109,28 @@ Equipment := {}.{
         Ok(row) => Ok(row)
         Err(_) => Err(NotFound)
     }
+
+    ## Return the currently equipped gear for a row, or NotEquipped when empty.
+    equipped_gear : Row -> Try(Gear, [NotEquipped])
+    equipped_gear = |row| match row.occupant {
+        Occupant.Equipped(gear) => Ok(gear)
+        Occupant.Empty => Err(NotEquipped)
+    }
+
+    ## Number of unequipped alternative gear items available for this slot.
+    alternative_count : Row -> U64
+    alternative_count = |row| List.len(row.alternatives)
+
+    ## Total unequipped alternative gear items across all projected rows.
+    total_alternatives : List(Row) -> U64
+    total_alternatives = |rows| List.fold(rows, 0, |total, row| total + alternative_count(row))
+
+    ## Return Bool.True iff the preview swaps one equipped item for another.
+    is_preview_swap : Preview -> Bool
+    is_preview_swap = |diff| match (diff.before, diff.after) {
+        (Occupant.Equipped(_), Occupant.Equipped(_)) => Bool.True
+        _ => Bool.False
+    }
 }
 
 valid_text : Str, U64 -> Bool
@@ -143,5 +181,46 @@ expect {
     ) {
         (Err(Equipment.Failure.DuplicateSlot), Err(Equipment.Failure.DuplicateGear), Err(Equipment.Failure.InvalidAssignment)) => Bool.True
         _ => Bool.False
+    }
+}
+
+expect {
+    slots = [
+        { id: "head", label: "Head" },
+        { id: "hand", label: "Hand" },
+    ]
+    inventory = [
+        { id: "helm", label: "Iron Helm", slot: "head" },
+        { id: "hood", label: "Cloth Hood", slot: "head" },
+        { id: "blade", label: "Short Blade", slot: "hand" },
+    ]
+    assignments = [{ slot: "head", gear: "helm" }]
+    match Equipment.project(slots, inventory, assignments) {
+        Err(_) => Bool.False
+        Ok(rows) => match (Equipment.find_row(rows, "head"), Equipment.find_row(rows, "hand")) {
+            (Ok(head_row), Ok(hand_row)) =>
+                Equipment.alternative_count(head_row) == 1
+                    and Equipment.alternative_count(hand_row) == 1
+                    and Equipment.total_alternatives(rows) == 2
+                    and match Equipment.equipped_gear(head_row) { Ok(g) => g.id == "helm", Err(_) => Bool.False }
+                    and match Equipment.equipped_gear(hand_row) { Err(NotEquipped) => Bool.True, _ => Bool.False }
+                    and match Equipment.preview(head_row, Equipment.Selection.Equip("hood")) {
+                        Ok(diff) => Equipment.is_preview_swap(diff)
+                        Err(_) => Bool.False
+                    }
+                    and match Equipment.preview(hand_row, Equipment.Selection.Equip("blade")) {
+                        Ok(diff) => !Equipment.is_preview_swap(diff)
+                        Err(_) => Bool.False
+                    }
+                    and match Equipment.preview(head_row, Equipment.Selection.Unequip) {
+                        Ok(diff) => !Equipment.is_preview_swap(diff)
+                        Err(_) => Bool.False
+                    }
+                    and match Equipment.preview(head_row, Equipment.Selection.Equip("helm")) {
+                        Err(Equipment.PreviewFailure.Unchanged) => Bool.True
+                        _ => Bool.False
+                    }
+            _ => Bool.False
+        }
     }
 }

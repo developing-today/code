@@ -1,6 +1,8 @@
-// One held mask for keyboard, controller, pointer capture and the touch pad.
-// Game-specific meaning lives in the guest. Sample at the input cadence,
-// independently of how often the browser fires repeat events or draws.
+// One held 5-bit input mask (bits 1/2/4/8/16) for keyboard, controller,
+// pointer capture, and the touch pad, feeding Plaza ABI v1 `plaza_update`
+// participant events (`../../roc-world/ABI.md`). Game-specific meaning
+// lives in the guest. Sample at the input cadence, independently of how
+// often the browser fires repeat events or draws.
 const bindings = new Map([["ArrowLeft",1],["KeyA",1],["ArrowRight",2],["KeyD",2],
   ["ArrowUp",4],["KeyW",4],["ArrowDown",8],["KeyS",8],["Space",16]]);
 export function liveControls(target, action, {enabled, blur, togglePause, width=640, height=800}) {

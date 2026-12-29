@@ -5,5 +5,7 @@ app [program] {
 
 import game.Game
 
-# The deterministic rules core is shared by the future web and stdio adapters.
+# Thin roc-world entry point; the web and stdio adapters share Game.program.
+Model : Game.State
+
 program = Game.program

@@ -3,6 +3,8 @@ id = "pipe-puzzle"
 name = "Pipe Puzzle"
 version = "0.1.0"
 description = "Rotate pipe tiles to join the source to the drain before the water front, one square every few beats, reaches a gap. Every seeded grid has a route."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

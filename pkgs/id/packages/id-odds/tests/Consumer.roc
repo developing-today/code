@@ -98,3 +98,41 @@ rank_is_outside = |histogram, rank| match DiceSum.sum_at_rank(histogram, rank) {
     Err(DiceSum.RankFailure.OutsideDistribution) => Bool.True
     _ => Bool.False
 }
+
+expect match (
+    DiceSum.distribution(2, 6),
+    DiceSum.distribution(1, 6),
+    DiceSum.distribution(0, 6),
+    DiceSum.distribution(3, 6),
+) {
+    (Ok(pair_roll), Ok(single_roll), Ok(no_roll), Ok(triple_roll)) => {
+        pair_peak = DiceSum.modal_sums(pair_roll)
+        single_peak = DiceSum.modal_sums(single_roll)
+        empty_peak = DiceSum.modal_sums(no_roll)
+        triple_peak = DiceSum.modal_sums(triple_roll)
+        pair_peak.ways_per_sum == 6 and pair_peak.sums == [7]
+            and single_peak.ways_per_sum == 1 and single_peak.sums == [1, 2, 3, 4, 5, 6]
+            and empty_peak.ways_per_sum == 1 and empty_peak.sums == [0]
+            and triple_peak.ways_per_sum == 27 and triple_peak.sums == [10, 11]
+    }
+    _ => Bool.False
+}
+
+expect {
+    List.all([2.U64, 3, 4, 7, 8, 15, 16], |dice_count|
+        List.all([2.U64, 3, 4, 6, 10, 12], |face_count|
+            match DiceSum.distribution(dice_count, face_count) {
+                Err(_) => Bool.False
+                Ok(histogram) => {
+                    twice_center = dice_count * (face_count + 1)
+                    center_floor = twice_center / 2
+                    central_sums = if twice_center % 2 == 0 { [center_floor] }
+                        else { [center_floor, center_floor + 1] }
+                    found_peak = DiceSum.modal_sums(histogram)
+                    found_peak.sums == central_sums and found_peak.ways_per_sum > 0
+                        and List.all(central_sums, |central_sum|
+                            DiceSum.count_at(histogram, central_sum) == found_peak.ways_per_sum)
+                        and List.all(histogram.counts, |ways| ways <= found_peak.ways_per_sum)
+                }
+            }))
+}

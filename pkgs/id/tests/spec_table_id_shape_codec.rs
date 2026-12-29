@@ -134,21 +134,51 @@ fn spec_table_id_shape_canonical_binary_and_text_bijection() {
         (
             "derived_numeric_bytes",
             Id::Derived(DerivedId::new(DerivedKind::Numeric, vec![0x00, 0x01]).unwrap()),
-            vec![0x03, ID_SHAPE_VERSION, 0x02, 0x02, 0x00, 0x00, 0x00, 0x00, 0x01],
+            vec![
+                0x03,
+                ID_SHAPE_VERSION,
+                0x02,
+                0x02,
+                0x00,
+                0x00,
+                0x00,
+                0x00,
+                0x01,
+            ],
             "derived/numeric/v1.0001".to_string(),
             "id_shape.rs:36-38, 56-59, 489",
         ),
         (
             "derived_stream_bytes",
             Id::Derived(DerivedId::new(DerivedKind::Stream, vec![0xde, 0xad]).unwrap()),
-            vec![0x03, ID_SHAPE_VERSION, 0x03, 0x02, 0x00, 0x00, 0x00, 0xde, 0xad],
+            vec![
+                0x03,
+                ID_SHAPE_VERSION,
+                0x03,
+                0x02,
+                0x00,
+                0x00,
+                0x00,
+                0xde,
+                0xad,
+            ],
             "derived/stream/v1.dead".to_string(),
             "id_shape.rs:36-38, 56-59, 490",
         ),
         (
             "derived_signed_world_bytes",
             Id::Derived(DerivedId::new(DerivedKind::SignedWorld, vec![0xca, 0xfe]).unwrap()),
-            vec![0x03, ID_SHAPE_VERSION, 0x04, 0x02, 0x00, 0x00, 0x00, 0xca, 0xfe],
+            vec![
+                0x03,
+                ID_SHAPE_VERSION,
+                0x04,
+                0x02,
+                0x00,
+                0x00,
+                0x00,
+                0xca,
+                0xfe,
+            ],
             "derived/signed-world/v1.cafe".to_string(),
             "id_shape.rs:36-38, 56-59, 491",
         ),
@@ -166,12 +196,12 @@ fn spec_table_id_shape_canonical_binary_and_text_bijection() {
             "{row_id} ({contract_ref}): text encoding mismatch"
         );
         assert_eq!(
-            parse_id_bytes(expected_bytes, &ParsePolicy::ALL).unwrap(),
+            parse_id_bytes(expected_bytes, ParsePolicy::ALL).unwrap(),
             *id,
             "{row_id} ({contract_ref}): binary decode mismatch"
         );
         assert_eq!(
-            parse_id_text(expected_text, &ParsePolicy::ALL).unwrap(),
+            parse_id_text(expected_text, ParsePolicy::ALL).unwrap(),
             *id,
             "{row_id} ({contract_ref}): text decode mismatch"
         );
@@ -186,14 +216,14 @@ fn spec_table_id_shape_profile_separation_and_refusals() {
     // ParsePolicy::only enforces strict profile separation (id_shape.rs:245-284).
     let only_raw = ParsePolicy::only(HashProfile::RawBlake3_256);
     let only_atlas = ParsePolicy::only(HashProfile::AtlasChunkSha256Utf8);
-    assert!(parse_id_text(&raw_text, &only_raw).is_ok());
+    assert!(parse_id_text(&raw_text, only_raw).is_ok());
     assert!(matches!(
-        parse_id_text(&atlas_text, &only_raw),
+        parse_id_text(&atlas_text, only_raw),
         Err(IdShapeError::UnsupportedProfile { .. })
     ));
-    assert!(parse_id_text(&atlas_text, &only_atlas).is_ok());
+    assert!(parse_id_text(&atlas_text, only_atlas).is_ok());
     assert!(matches!(
-        parse_id_text(&raw_text, &only_atlas),
+        parse_id_text(&raw_text, only_atlas),
         Err(IdShapeError::UnsupportedProfile { .. })
     ));
 
@@ -240,16 +270,16 @@ fn spec_table_id_shape_profile_separation_and_refusals() {
     ];
 
     for (row_id, bytes, expected) in &bin_refusals {
-        let got = parse_id_bytes(bytes, &ParsePolicy::ALL).expect_err(row_id);
+        let got = parse_id_bytes(bytes, ParsePolicy::ALL).expect_err(row_id);
         assert_eq!(got, *expected, "{row_id} (id_shape.rs:20-23, 636-645)");
     }
 
     assert!(matches!(
-        parse_id_bytes(&bad_profile_bytes, &ParsePolicy::ALL),
+        parse_id_bytes(&bad_profile_bytes, ParsePolicy::ALL),
         Err(IdShapeError::UnsupportedProfile { .. })
     ));
     assert!(matches!(
-        parse_id_bytes(&trailing_content, &ParsePolicy::ALL),
+        parse_id_bytes(&trailing_content, ParsePolicy::ALL),
         Err(IdShapeError::Malformed { .. })
     ));
 
@@ -261,14 +291,14 @@ fn spec_table_id_shape_profile_separation_and_refusals() {
         ("redundant_unreserved_escape", "array/b.%41"),
         ("unencoded_space_in_array", "array/b.hello world"),
     ] {
-        let err = parse_id_text(bad_text, &ParsePolicy::ALL).expect_err(row_id);
+        let err = parse_id_text(bad_text, ParsePolicy::ALL).expect_err(row_id);
         assert!(
             matches!(err, IdShapeError::Malformed { .. }),
             "{row_id} expected Malformed, got {err:?}"
         );
     }
     assert_eq!(
-        parse_id_text("derived/name/v2.61", &ParsePolicy::ALL).expect_err("unknown_derived_version"),
+        parse_id_text("derived/name/v2.61", ParsePolicy::ALL).expect_err("unknown_derived_version"),
         IdShapeError::UnsupportedVersion {
             shape: IdShape::Derived,
             version: 2,

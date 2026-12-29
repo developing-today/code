@@ -31,6 +31,16 @@ Maze := {}.{
     remaining : State -> U64
     remaining = |state| List.len(List.keep_if(state.tiles, is_food))
 
+    ## Report accepted inputs in north/east/south/west/wait order without
+    ## advancing a turn. A legal move can still lead to capture.
+    legal_moves : State -> Try(List(Direction), Failure)
+    legal_moves = |state| match state.status {
+        Status.Won | Status.Lost => Ok([])
+        Status.Playing => if !valid_turn_state(state) { Err(Failure.BadState) }
+            else { Ok(List.keep_if([Direction.North, Direction.East, Direction.South, Direction.West, Direction.Wait],
+                |direction| open(state.tiles, adjacent(state.player, direction)))) }
+    }
+
     ## Refused moves take no turn. A pellet worth 10, a power pellet 50,
     ## and a caught ghost 200. Power applies for four turns including its pickup.
     play : State, Direction -> Try(State, Failure)
@@ -38,9 +48,7 @@ Maze := {}.{
         Status.Won => Err(Failure.Finished)
         Status.Lost => Err(Failure.Finished)
         Status.Playing => {
-            if List.len(state.tiles) != 49 or state.power > 4 or !open(state.tiles, state.player) or
-                !open(state.tiles, state.ghost) or !open(state.tiles, state.spawn) or
-                !List.all(state.tiles, |tile| tile == 35 or tile == 32 or is_food(tile)) {
+            if !valid_turn_state(state) {
                 Err(Failure.BadState)
             } else {
                 player = adjacent(state.player, direction)
@@ -50,6 +58,11 @@ Maze := {}.{
         }
     }
 }
+
+valid_turn_state : Maze.State -> Bool
+valid_turn_state = |state| List.len(state.tiles) == 49 and state.power <= 4
+    and open(state.tiles, state.player) and open(state.tiles, state.ghost) and open(state.tiles, state.spawn)
+    and List.all(state.tiles, |tile| tile == 35 or tile == 32 or is_food(tile))
 
 acceptable : U8, U64 -> Bool
 acceptable = |tile, i| {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveSaveFilename, sanitizeSaveFilename } from "./save-filename";
+import { captureRenameTarget, resolveSaveFilename, sanitizeSaveFilename } from "./save-filename";
 
 // The dataset literals below mirror exactly what the server emits on
 // #editor-container (pkgs/id/crates/id-web/src/templates.rs): data-doc-id is the RAW
@@ -99,5 +99,43 @@ describe("sanitizeSaveFilename", () => {
     expect(sanitizeSaveFilename("...")).toBe("untitled");
     expect(sanitizeSaveFilename("///")).toBe("untitled");
     expect(sanitizeSaveFilename("")).toBe("untitled");
+  });
+});
+
+describe("rename ownership during navigation", () => {
+  it("rejects a late flush after a different editor takes over the same container", async () => {
+    const page = document.createElement("div");
+    document.body.append(page);
+    try {
+      page.dataset.filename = "old.md";
+      let view = {};
+      const stillHere = captureRenameTarget(page, () => view);
+      expect(stillHere()).toBe(true);
+      const afterFlush = Promise.resolve().then(stillHere);
+      view = {};
+      expect(await afterFlush).toBe(false);
+    } finally {
+      page.remove();
+    }
+  });
+
+  it("rejects a late response after returning to a same-name viewer", async () => {
+    const page = document.createElement("div");
+    page.dataset.filename = "old.md";
+    document.body.append(page);
+    const replacement = page.cloneNode() as HTMLElement;
+    try {
+      const stillHere = captureRenameTarget(page, () => undefined);
+      expect(stillHere()).toBe(true);
+      page.dataset.filename = "new.md";
+      expect(stillHere()).toBe(false);
+      page.dataset.filename = "old.md";
+      const afterResponse = Promise.resolve().then(stillHere);
+      page.replaceWith(replacement);
+      expect(await afterResponse).toBe(false);
+    } finally {
+      page.remove();
+      replacement.remove();
+    }
   });
 });

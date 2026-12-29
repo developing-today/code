@@ -114,3 +114,19 @@ expect same(
     Weekly.preview(year_turn_rule(2, Weekly.Ending.Until(year_turn_day(14))), year_turn_day(6), year_turn_day(37), 20),
     [20240108], Bool.False,
 )
+
+expect {
+    first_day : Recurrence.Date
+    first_day = { year: 1, month: 1, day: 1 }
+    final_week : Recurrence.Date
+    final_week = { year: 9999, month: 12, day: 27 }
+    final_day : Recurrence.Date
+    final_day = { year: 9999, month: 12, day: 31 }
+    long_rule : Weekly.Rule
+    long_rule = { start: first_day, interval: 521722,
+        weekdays: [Recurrence.Weekday.Monday], ending: Weekly.Ending.Unlimited, excluded: [] }
+    same(Weekly.preview(long_rule, first_day, final_day, 2), [10101, 99991227], Bool.False)
+        and same(Weekly.preview(long_rule, final_week, final_day, 1), [99991227], Bool.False)
+        and same(Weekly.preview({ ..long_rule, ending: Weekly.Ending.Count(1) }, final_week, final_day, 1), [], Bool.False)
+        and same(Weekly.preview({ ..long_rule, interval: 521723 }, first_day, final_day, 2), [10101], Bool.False)
+}

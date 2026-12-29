@@ -102,7 +102,82 @@ async function withExistingStore(idb, dbName, storeName, mode, fn) {
   }
 }
 
-function createMemoryRunStore({ maxBytes = RUN_CACHE_MAX_BYTES, maxRuns = RUN_CACHE_MAX_RUNS } = {}) {
+// A saved archive and an acknowledged score are separate receipts.
+function settledRun(row) {
+  return row.synced && (row.verified || !row.verifyAfter &&
+    !["verification_pending", "rank_pending", "issuer_unavailable", "board_unavailable", "rate_limited", "error"].includes(row.verificationStatus) &&
+    !(row.verifyAttempts >= 3 && !row.verificationStatus));
+}
+
+function runLabel(row) {
+  if (row.verified) return "verified";
+  if (!row.synced) return "local";
+  if (!settledRun(row)) return row.verificationStatus === "rank_pending" ? "rank pending" : "score check pending";
+  if (["diverged", "divergent"].includes(row.verificationStatus)) return "score rejected · replay differs";
+  if (row.verificationStatus === "offline_replayed") return "offline replay checked · unranked";
+  return row.verifyDone ? "unranked" : "synced";
+}
+
+// A binding belongs to the run that actually delivered the answer. Keep
+// it outside id.run/v1, whose events may be exported, ranked or uploaded.
+const graphJournals = new WeakMap();
+
+function graphBindingChecksum(api, runId, request, frame, binding) {
+  return api.sha256HexSync(api.canonicalRunJson([runId, request, frame, binding]));
+}
+
+export function resolveGraphRead(session, call, value, binding, api) {
+  const frame = call.resolve(value);
+  if (!frame || !binding || session.truncated) return;
+  if (!graphJournals.has(session)) graphJournals.set(session, []);
+  graphJournals.get(session).push({ completion: frame.seq, binding,
+    sha256: graphBindingChecksum(api, session.runId, call.request, frame, binding) });
+}
+
+// Snapshot with exportBundle(), before the local write joins its queue.
+// Truncated transcripts may have already dropped the issuing checkpoint.
+export function localGraphFields(session) {
+  const entries = graphJournals.get(session);
+  return entries && !session.truncated ? { graphBindings: entries.slice() } : {};
+}
+
+// Check accidental corruption and mismatched runs without consulting a
+// resolver. This checksum cannot confer authority or ranking eligibility.
+function verifyLocalGraph(record, api) {
+  const entries = record.graphBindings;
+  if (entries === undefined) return; // Older runs contain just the guest answer.
+  const invalid = () => { throw Error("The saved graph binding does not match this replay."); };
+  if (record.runId !== record.header.runId || !Array.isArray(entries) || !entries.length) invalid();
+  const pending = new Map();
+  let index = 0;
+  for (const frame of record.frames) {
+    const { effect, event } = frame.payload ?? {};
+    if (effect?.stream !== "graph.get") continue;
+    if (effect.op === "issue") {
+      pending.set(effect.id, effect.request);
+      continue;
+    }
+    const request = pending.get(effect.id);
+    pending.delete(effect.id);
+    if (effect.op !== "resolve" || !request?.args?.name) continue;
+    const row = entries[index++];
+    if (row?.completion !== frame.seq || !row.binding ||
+        row.sha256 !== graphBindingChecksum(api, record.runId, request, frame, row.binding) ||
+        event?.value?.name !== request.args.name || event.value.version !== row.binding.version ||
+        event.value.via !== row.binding.via) invalid();
+  }
+  if (index !== entries.length) invalid();
+}
+
+// All local entry points pass through the same check and projection.
+// Only this public transcript can reach a viewer, upload or download.
+export function localReplayBundle(record, api) {
+  verifyLocalGraph(record, api);
+  const { format = "id.run/v1", header, frames, summary } = record;
+  return { format, header, frames, summary };
+}
+
+function createMemoryRunStore({ maxBytes, maxRuns, belongs }) {
   const rows = new Map();
   function totalBytes() {
     let sum = 0;
@@ -112,6 +187,7 @@ function createMemoryRunStore({ maxBytes = RUN_CACHE_MAX_BYTES, maxRuns = RUN_CA
   return {
     volatile: true,
     async putRun(record) {
+      if (!belongs(record)) return { stored: false, reason: "unavailable" };
       const copy = structuredClone(record);
       copy.updatedAt = copy.updatedAt ?? Date.now();
       const bytes = stampByteLength(copy);
@@ -122,9 +198,9 @@ function createMemoryRunStore({ maxBytes = RUN_CACHE_MAX_BYTES, maxRuns = RUN_CA
       const evictedRunIds = [];
       let evictedUnsyncedCount = 0;
       const ordered = [...rows.values()].sort(
-        (a, b) => Number(Boolean(b.synced)) === Number(Boolean(a.synced))
+        (a, b) => Boolean(settledRun(b)) === Boolean(settledRun(a))
           ? (a.updatedAt - b.updatedAt) || a.runId.localeCompare(b.runId)
-          : (a.synced ? -1 : 1),
+          : (settledRun(a) ? -1 : 1),
       );
       let curBytes = totalBytes();
       while ((rows.size + 1 > maxRuns || curBytes + bytes > maxBytes) && ordered.length) {
@@ -132,37 +208,40 @@ function createMemoryRunStore({ maxBytes = RUN_CACHE_MAX_BYTES, maxRuns = RUN_CA
         rows.delete(victim.runId);
         curBytes -= victim.byteLength || 0;
         evictedRunIds.push(victim.runId);
-        if (!victim.synced) evictedUnsyncedCount++;
+        if (!settledRun(victim)) evictedUnsyncedCount++;
       }
       rows.set(copy.runId, copy);
       return { stored: true, byteLength: bytes, evictedRunIds, evictedUnsyncedCount };
     },
     async getRun(runId) {
       const r = rows.get(runId);
-      return r ? structuredClone(r) : null;
+      return belongs(r) ? structuredClone(r) : null;
     },
     async listRuns({ appId, limit = 50 } = {}) {
       return [...rows.values()]
-        .filter((r) => !appId || r.appId === appId)
+        .filter((r) => belongs(r) && (!appId || r.appId === appId))
         .sort((a, b) => (b.updatedAt - a.updatedAt) || (b.startedAt - a.startedAt))
         .slice(0, limit)
         .map((r) => structuredClone(r));
     },
     async deleteRun(runId) {
-      return rows.delete(runId);
+      return belongs(rows.get(runId)) && rows.delete(runId);
     },
     async clearRuns() {
-      rows.clear();
+      for (const [id, row] of rows) if (belongs(row)) rows.delete(id);
     },
     async stats() {
       let bytes = 0, syncedCount = 0, syncedBytes = 0, unsyncedCount = 0, unsyncedBytes = 0;
+      let count = 0;
       for (const r of rows.values()) {
+        if (!belongs(r)) continue;
+        count++;
         const b = r.byteLength || byteLengthOf(r);
         bytes += b;
-        if (r.synced) { syncedCount++; syncedBytes += b; }
+        if (settledRun(r)) { syncedCount++; syncedBytes += b; }
         else { unsyncedCount++; unsyncedBytes += b; }
       }
-      return { count: rows.size, bytes, syncedCount, syncedBytes, unsyncedCount, unsyncedBytes };
+      return { count, bytes, syncedCount, syncedBytes, unsyncedCount, unsyncedBytes };
     },
   };
 }
@@ -174,9 +253,25 @@ export function createLocalRunStore({
   idb = safeStorage(() => globalThis.indexedDB),
   maxBytes = RUN_CACHE_MAX_BYTES,
   maxRuns = RUN_CACHE_MAX_RUNS,
+  ownerId = () => "local",
+  activityScope,
+  guestProgress = false,
 } = {}) {
+  // Bind a store to the profile that opened it. Losing that profile locks
+  // the handle, including reads already waiting for IndexedDB to complete.
+  // Standalone viewers cannot enumerate a signed-in player's local runs.
+  const owner = ownerId();
+  const scope = activityScope ?? owner;
+  const scoped = scope === "local" || scope === owner && accountScope.test(owner);
+  const cacheProfile = Object.freeze({
+    current: () => Boolean(owner && ownerId() === owner),
+    activity: scoped ? scope : null,
+    progress: !scoped ? null : owner !== "local" ? owner : guestProgress ? "guest" : "device",
+  });
+  const belongs = row => Boolean(row && cacheProfile.current() &&
+    (row.header ? row.header.participants?.[0]?.playerId : "local") === owner);
   if (!idb || typeof idb.open !== "function") {
-    return createMemoryRunStore({ maxBytes, maxRuns });
+    return { ...createMemoryRunStore({ maxBytes, maxRuns, belongs }), cacheProfile };
   }
   const open = () =>
     openIdb(idb, RUN_CACHE_DB, (db) => {
@@ -188,6 +283,7 @@ export function createLocalRunStore({
 
   return {
     volatile: false,
+    cacheProfile,
     async putRun(record) {
       const db = await open();
       try {
@@ -205,21 +301,32 @@ export function createLocalRunStore({
           }
           const allReq = store.getAll();
           allReq.onsuccess = () => {
-            const existing = (allReq.result || []).filter((r) => r.runId !== copy.runId);
+            const all = allReq.result || [];
+            if (!belongs(copy) || all.some(r => r.runId === copy.runId && !belongs(r))) {
+              result = { stored: false, reason: "unavailable" };
+              return;
+            }
+            const existing = all.filter(r => r.runId !== copy.runId);
             let curBytes = existing.reduce((acc, r) => acc + (r.byteLength ?? byteLengthOf(r)), 0);
             let curCount = existing.length;
-            const candidates = [...existing].sort((a, b) => {
-              if (Boolean(a.synced) !== Boolean(b.synced)) return a.synced ? -1 : 1;
+            const candidates = existing.filter(belongs).sort((a, b) => {
+              if (Boolean(settledRun(a)) !== Boolean(settledRun(b))) return settledRun(a) ? -1 : 1;
               return ((a.updatedAt || 0) - (b.updatedAt || 0)) || String(a.runId).localeCompare(String(b.runId));
             });
             while ((curCount + 1 > maxRuns || curBytes + bytes > maxBytes) && candidates.length) {
               const victim = candidates.shift();
-              store.delete(victim.runId);
               curCount--;
               curBytes -= victim.byteLength ?? byteLengthOf(victim);
               result.evictedRunIds.push(victim.runId);
-              if (!victim.synced) result.evictedUnsyncedCount++;
+              if (!settledRun(victim)) result.evictedUnsyncedCount++;
             }
+            // Keep the global byte/count cap without evicting another
+            // account's pending work or disclosing its run IDs.
+            if (curCount + 1 > maxRuns || curBytes + bytes > maxBytes) {
+              result = { stored: false, reason: "cache_full" };
+              return;
+            }
+            for (const id of result.evictedRunIds) store.delete(id);
             store.put(copy);
           };
           tx.oncomplete = () => resolve(result);
@@ -235,7 +342,7 @@ export function createLocalRunStore({
         return await new Promise((resolve, reject) => {
           const tx = db.transaction(RUN_CACHE_STORE, "readonly");
           const req = tx.objectStore(RUN_CACHE_STORE).get(runId);
-          tx.oncomplete = () => resolve(req.result ?? null);
+          tx.oncomplete = () => resolve(belongs(req.result) ? req.result : null);
           tx.onabort = () => reject(tx.error);
         });
       } finally {
@@ -250,7 +357,7 @@ export function createLocalRunStore({
           const req = tx.objectStore(RUN_CACHE_STORE).getAll();
           tx.oncomplete = () => {
             const list = (req.result || [])
-              .filter((r) => !appId || r.appId === appId)
+              .filter((r) => belongs(r) && (!appId || r.appId === appId))
               .sort((a, b) => ((b.updatedAt || 0) - (a.updatedAt || 0)) || ((b.startedAt || 0) - (a.startedAt || 0)))
               .slice(0, limit);
             resolve(list);
@@ -266,8 +373,10 @@ export function createLocalRunStore({
       try {
         return await new Promise((resolve, reject) => {
           const tx = db.transaction(RUN_CACHE_STORE, "readwrite");
-          tx.objectStore(RUN_CACHE_STORE).delete(runId);
-          tx.oncomplete = () => resolve(true);
+          const store = tx.objectStore(RUN_CACHE_STORE);
+          const req = store.get(runId);
+          req.onsuccess = () => { if (belongs(req.result)) store.delete(runId); };
+          tx.oncomplete = () => resolve(belongs(req.result));
           tx.onabort = () => reject(tx.error);
         });
       } finally {
@@ -279,7 +388,11 @@ export function createLocalRunStore({
       try {
         await new Promise((resolve, reject) => {
           const tx = db.transaction(RUN_CACHE_STORE, "readwrite");
-          tx.objectStore(RUN_CACHE_STORE).clear();
+          const store = tx.objectStore(RUN_CACHE_STORE);
+          const req = store.getAll();
+          req.onsuccess = () => {
+            for (const row of req.result || []) if (belongs(row)) store.delete(row.runId);
+          };
           tx.oncomplete = () => resolve();
           tx.onabort = () => reject(tx.error);
         });
@@ -295,11 +408,11 @@ export function createLocalRunStore({
           const req = tx.objectStore(RUN_CACHE_STORE).getAll();
           tx.oncomplete = () => {
             let bytes = 0, syncedCount = 0, syncedBytes = 0, unsyncedCount = 0, unsyncedBytes = 0;
-            const list = req.result || [];
+            const list = (req.result || []).filter(belongs);
             for (const r of list) {
               const b = r.byteLength ?? byteLengthOf(r);
               bytes += b;
-              if (r.synced) { syncedCount++; syncedBytes += b; }
+              if (settledRun(r)) { syncedCount++; syncedBytes += b; }
               else { unsyncedCount++; unsyncedBytes += b; }
             }
             resolve({ count: list.length, bytes, syncedCount, syncedBytes, unsyncedCount, unsyncedBytes });
@@ -313,6 +426,55 @@ export function createLocalRunStore({
   };
 }
 
+const localProfile = Object.freeze({ current: () => true, activity: "local", progress: "device" });
+const accountScope = /^u-[a-f0-9]{64}$/;
+
+function checkProfile(profile) {
+  if (!profile.current()) throw Error("Profile changed. Reopen to manage this cache.");
+}
+
+// Match the exact slot written by enableRecovery, including fixed deals.
+// Unverified, directed and unrecognizable legacy slots have no provable owner.
+function activityHeads(storage, profile) {
+  const heads = [];
+  if (!storage || !(profile.activity === "local" || accountScope.test(profile.activity))) return heads;
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i);
+    if (!key?.startsWith(ACTIVITY_LS_PREFIX)) continue;
+    const slot = key.slice(ACTIVITY_LS_PREFIX.length);
+    const match = /^[a-z0-9][a-z0-9-]{0,79}(?:\/(local|u-[a-f0-9]{64})(\.deal-\d{1,16})?)?$/.exec(slot);
+    if (!match || (match[1] ?? "local") !== profile.activity || (match[1] === "local" && !match[2])) continue;
+    const value = storage.getItem(key);
+    if (value === null) continue;
+    // Follow only this slot's immutable body. A bare key, an orphan, or
+    // another slot's pointer cannot establish ownership of a stored body.
+    const prefix = "@body/" + slot + "/";
+    const body = value.startsWith(prefix) &&
+      /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.slice(prefix.length));
+    heads.push({ key, value, body });
+  }
+  return heads;
+}
+
+async function pendingProgress(idb, profile) {
+  const rows = [];
+  if (!["guest", "device"].includes(profile.progress) && !accountScope.test(profile.progress)) return rows;
+  await withExistingStore(idb, PROGRESS_DB, PROGRESS_STORE, "readonly", store => {
+    const keys = store.getAllKeys();
+    keys.onsuccess = () => {
+      if (!profile.current()) return;
+      for (const key of keys.result) {
+        if (!Array.isArray(key) || key.length !== 3 || key[0] !== profile.progress) continue;
+        const get = store.get(key);
+        get.onsuccess = () => {
+          if (profile.current() && get.result?.unsent && !get.result.claimed) rows.push(get.result);
+        };
+      }
+    };
+  });
+  return rows;
+}
+
 /**
  * Exact byte usage meter across id-runs-v1, id-activity-v1/id-activity/v1/*,
  * and unsent id-player-progress rows. Never touches id-launchpad-device or manual saves.
@@ -322,6 +484,8 @@ export async function measureLocalCache({
   storage = safeStorage(),
   runStore = null,
 } = {}) {
+  const profile = runStore?.cacheProfile ?? localProfile;
+  checkProfile(profile);
   let runsCount = 0, runsBytes = 0;
   let syncedCount = 0, syncedBytes = 0;
   let unsyncedCount = 0, unsyncedBytes = 0;
@@ -339,44 +503,40 @@ export async function measureLocalCache({
   } else {
     const runRows = await withExistingStore(idb, RUN_CACHE_DB, RUN_CACHE_STORE, "readonly", (s) => s.getAll()).catch(() => null);
     if (Array.isArray(runRows)) {
-      runsCount = runRows.length;
       for (const r of runRows) {
+        if (r.header && r.header.participants?.[0]?.playerId !== "local") continue;
+        runsCount++;
         const b = r.byteLength ?? byteLengthOf(r);
         runsBytes += b;
-        if (r.synced) { syncedCount++; syncedBytes += b; }
+        if (settledRun(r)) { syncedCount++; syncedBytes += b; }
         else { unsyncedCount++; unsyncedBytes += b; }
       }
     }
   }
 
-  let activityCount = 0, activityBytes = 0;
-  const bodyRows = await withExistingStore(idb, ACTIVITY_DB, ACTIVITY_STORE, "readonly", (s) => s.getAll()).catch(() => null);
-  if (Array.isArray(bodyRows)) {
-    activityCount += bodyRows.length;
-    for (const v of bodyRows) activityBytes += byteLengthOf(v);
-  }
-  if (storage) {
-    try {
-      for (let i = 0; i < storage.length; i++) {
-        const k = storage.key(i);
-        if (k && k.startsWith(ACTIVITY_LS_PREFIX)) {
-          activityCount++;
-          activityBytes += byteLengthOf(k) + byteLengthOf(storage.getItem(k));
-        }
+  checkProfile(profile);
+  const heads = activityHeads(storage, profile);
+  let activityCount = heads.length;
+  let activityBytes = heads.reduce((n, head) => n + byteLengthOf(head.key) + byteLengthOf(head.value), 0);
+  if (heads.some(head => head.body)) {
+    await withExistingStore(idb, ACTIVITY_DB, ACTIVITY_STORE, "readonly", store => {
+      if (!profile.current()) return;
+      for (const { value, body } of heads) if (body) {
+        const get = store.get(value);
+        get.onsuccess = () => {
+          if (profile.current() && get.result !== undefined) {
+            activityCount++;
+            activityBytes += byteLengthOf(get.result);
+          }
+        };
       }
-    } catch { /* ignore unavailable storage */ }
+    });
   }
-
-  let unsentProgressCount = 0, unsentProgressBytes = 0;
-  const progressRows = await withExistingStore(idb, PROGRESS_DB, PROGRESS_STORE, "readonly", (s) => s.getAll()).catch(() => null);
-  if (Array.isArray(progressRows)) {
-    for (const row of progressRows) {
-      if (row?.unsent) {
-        unsentProgressCount++;
-        unsentProgressBytes += byteLengthOf(row);
-      }
-    }
-  }
+  checkProfile(profile);
+  const progress = await pendingProgress(idb, profile);
+  checkProfile(profile);
+  const unsentProgressCount = progress.length;
+  const unsentProgressBytes = progress.reduce((n, row) => n + byteLengthOf(row), 0);
 
   return {
     runsCount,
@@ -409,7 +569,10 @@ export async function clearLocalCache({
   onBeforeClearCache = null,
   onAfterClearCache = null,
 } = {}) {
+  const profile = runStore?.cacheProfile ?? localProfile;
+  includeActivity &&= profile.activity === "local" || accountScope.test(profile.activity);
   const before = await measureLocalCache({ idb, storage, runStore });
+  checkProfile(profile);
   if (typeof confirmFn === "function") {
     const parts = [];
     if (before.unsyncedCount > 0) {
@@ -421,7 +584,8 @@ export async function clearLocalCache({
     const warning = parts.length
       ? `Warning: ${parts.join(" and ")} have not uploaded yet. Clear cached local run logs${includeActivity ? " and temporary activity state" : ""}? Your Launchpad ID (id-launchpad-device), manual saves, and notebooks stay untouched.`
       : `Clear ${formatBytes(before.runsBytes + (includeActivity ? before.activityBytes : 0))} of cached local run logs${includeActivity ? " and activity bodies" : ""}? Your Launchpad ID, manual saves, and notebooks stay untouched.`;
-    const ok = await confirmFn(warning, before);
+    const ok = await confirmFn(warning + " Only this profile’s cache is affected.", before);
+    checkProfile(profile);
     if (!ok) return { cleared: false, cancelled: true, before, after: before };
   }
 
@@ -432,25 +596,31 @@ export async function clearLocalCache({
     await onBeforeClearCache();
   }
   try {
+    checkProfile(profile);
     if (runStore && typeof runStore.clearRuns === "function") {
       await runStore.clearRuns().catch(() => null);
     } else {
-      await withExistingStore(idb, RUN_CACHE_DB, RUN_CACHE_STORE, "readwrite", (s) => s.clear()).catch(() => null);
+      await createLocalRunStore({ idb }).clearRuns().catch(() => null);
     }
 
+    checkProfile(profile);
     if (includeActivity) {
-      await withExistingStore(idb, ACTIVITY_DB, ACTIVITY_STORE, "readwrite", (s) => s.clear()).catch(() => null);
-      if (storage) {
-        const toRemove = [];
-        for (let i = 0; i < storage.length; i++) {
-          const k = storage.key(i);
-          if (k && k.startsWith(ACTIVITY_LS_PREFIX)) toRemove.push(k);
+      const heads = activityHeads(storage, profile);
+      const remove = store => {
+        checkProfile(profile);
+        for (const { key, value, body } of heads) {
+          if (storage.getItem(key) !== value) continue;
+          storage.removeItem(key);
+          if (body) store.delete(value);
         }
-        for (const k of toRemove) storage.removeItem(k);
-      }
+      };
+      if (heads.some(head => head.body)) {
+        await withExistingStore(idb, ACTIVITY_DB, ACTIVITY_STORE, "readwrite", remove);
+      } else remove();
     }
 
     after = await measureLocalCache({ idb, storage, runStore });
+    checkProfile(profile);
     const runsClean = after.runsCount === 0 && after.runsBytes === 0;
     const activityClean = !includeActivity || (after.activityCount === 0 && after.activityBytes === 0);
     activityCleared = includeActivity && activityClean;
@@ -471,24 +641,100 @@ export async function clearLocalCache({
   };
 }
 
-// Raw runs may be archived privately. Only the scorebook's separate preview
-// and confirmation flow can publish a projected run or opt into replication.
-function privateConsent(value) {
-  return { privateArchive: value?.privateArchive === true, publicGraph: false };
+// Canonical backroom Pool exclusion mirrored from src/pool-id.mjs.
+const POOL_EXCLUDED_IDS = Object.freeze([
+  "pool",
+  "super-backroom-pool",
+  "backroom-pool",
+  "super-pool",
+  "pool-table",
+  "backroom-pool-table",
+  "super-pool-table",
+  "super-backroom-pool-table",
+]);
+const POOL_IDS = new Set(POOL_EXCLUDED_IDS);
+const POOL_IDS_FLAT = new Set(POOL_EXCLUDED_IDS.map((id) => id.replace(/-/g, "")));
+const POOL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
+const POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]+/gu;
+const POOL_SEP_RE = /[\s_./\\:\-+\p{Pd}\u2043\u2212\u3002\uff61]+/gu;
+const MAX_PERCENT_DECODE_ROUNDS = 16;
+
+function stripPoolInvisible(text) {
+  return text.replace(POOL_FAST_STRIP_RE, "").replace(POOL_STRIP_RE, "");
 }
 
-export function readRunConsent({ storage = safeStorage(), prefix = "" } = {}) {
+function normalizePoolInternal(value) {
+  if (typeof value !== "string") return { norm: "", residualPercent: false };
+  let text = stripPoolInvisible(value);
+  for (let i = 0; i < MAX_PERCENT_DECODE_ROUNDS && text.includes("%"); i++) {
+    try {
+      const decoded = decodeURIComponent(text);
+      if (decoded === text) break;
+      text = stripPoolInvisible(decoded);
+    } catch {
+      break;
+    }
+  }
+  const residualPercent = text.includes("%");
+  text = text.replace(POOL_SEP_RE, "-").replace(/^-+|-+$/g, "");
+  const norm = stripPoolInvisible(stripPoolInvisible(text.normalize("NFD")).normalize("NFKC"))
+    .trim()
+    .toLowerCase()
+    .replace(POOL_SEP_RE, "-")
+    .replace(/^-+|-+$/g, "");
+  return { norm, residualPercent };
+}
+
+export function isPoolExcludedId(value, opts = { failClosedPercent: true }) {
+  if (typeof value !== "string") return false;
+  const failClosedPercent = opts?.failClosedPercent !== false;
+  if (typeof value.isWellFormed === "function" && !value.isWellFormed()) return true;
+  const { norm, residualPercent } = normalizePoolInternal(value);
+  if (failClosedPercent && residualPercent) return true;
+  return POOL_IDS.has(norm) || POOL_IDS_FLAT.has(norm.replace(/-/g, ""));
+}
+
+// Score-eligible hosted runs sync automatically to Cloudflare (private archive +
+// public leaderboard projection unless explicitly opted out or excluded like Pool).
+export function normalizeRunConsent(value, { publicEligible = true } = {}) {
+  const privateArchive = value?.privateArchive === true;
+  const publicGraph = publicEligible && privateArchive && value?.publicGraph !== false;
+  return { privateArchive, publicGraph };
+}
+
+function privateConsent(value, opts) {
+  return normalizeRunConsent(value, opts);
+}
+
+export function readRunConsent({
+  storage = safeStorage(),
+  prefix = "",
+  defaultPrivate = false,
+  publicEligible = true,
+  defaultPublic = publicEligible,
+} = {}) {
+  const eligible = publicEligible !== false;
   try {
-    return privateConsent(JSON.parse(storage?.getItem(prefix + CONSENT_KEY) ?? "null"));
+    const value = storage?.getItem(prefix + CONSENT_KEY);
+    if (value == null) {
+      if (defaultPrivate === true) {
+        return normalizeRunConsent(
+          { privateArchive: true, publicGraph: defaultPublic !== false },
+          { publicEligible: eligible },
+        );
+      }
+      return normalizeRunConsent(null, { publicEligible: eligible });
+    }
+    return normalizeRunConsent(JSON.parse(value), { publicEligible: eligible });
   } catch {
-    return privateConsent(null);
+    return normalizeRunConsent(null, { publicEligible: eligible });
   }
 }
 
-export function writeRunConsent(next, { storage = safeStorage(), prefix = "" } = {}) {
-  const clean = privateConsent(next);
+export function writeRunConsent(next, { storage = safeStorage(), prefix = "", publicEligible = true, keepPrivate = false } = {}) {
+  const clean = normalizeRunConsent(next, { publicEligible });
   try {
-    storage?.setItem(prefix + CONSENT_KEY, JSON.stringify(clean));
+    storage?.setItem(prefix + CONSENT_KEY, JSON.stringify(keepPrivate ? { ...clean, keepPrivate: true } : clean));
   } catch { /* ignore quota */ }
   return clean;
 }
@@ -498,12 +744,18 @@ export function createRunSyncClient({
   origin = globalThis.location?.origin ?? "https://id.test",
   enabled = () => true,
   ownerId = () => null,
+  requireOwner = false,
+  scoreGame = () => false,
+  // Read at each POST, including automatic retries and explicit verification.
+  // Turning sync off must not prevent reading or deleting an existing archive.
+  canUpload = () => true,
 } = {}) {
-  async function postJson(path, bodyObj, { keepalive = false } = {}) {
-    if (!enabled() || !fetchFn) return { skipped: true };
+  async function postJson(path, bodyObj, { keepalive = false, expectedOwner = ownerId() } = {}) {
+    if (!enabled() || !fetchFn || !canUpload()) return { skipped: true };
     const body = JSON.stringify(bodyObj);
     const headers = { "content-type": "application/json" };
     const viewer = ownerId();
+    if ((requireOwner && !viewer) || viewer !== expectedOwner) return { skipped: true };
     if (viewer) headers["x-id-viewer"] = viewer;
     const res = await fetchFn(origin + path, {
       method: "POST",
@@ -516,27 +768,103 @@ export function createRunSyncClient({
       keepalive: Boolean(keepalive && utf8.encode(body).length < 60000),
     });
     const data = await res.json().catch(() => ({}));
+    // A final frame or verification can complete after an account switch.
+    if (ownerId() !== expectedOwner || !canUpload()) return { skipped: true };
     if (!res.ok) return { ok: false, status: res.status, data };
     return { ok: true, status: res.status, data };
   }
 
-  async function startRun(header, opts) {
+  // Live saves use variable-sized batches. Only advance over frames whose
+  // contents match an authenticated readback, never on a sequence hint alone.
+  function sameJson(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object" ||
+        Array.isArray(a) !== Array.isArray(b)) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length &&
+      keys.every(key => Object.hasOwn(b, key) && sameJson(a[key], b[key]));
+  }
+  async function committedPrefix(client, runId, frames, owner, minCount) {
+    if (!owner || ownerId() !== owner || !enabled()) return -1;
+    const remote = await client.fetchRun(runId).catch(() => null);
+    if (ownerId() !== owner || !enabled() || remote?.owner !== owner ||
+        remote.header?.runId !== runId || !Array.isArray(remote.frames) ||
+        remote.frames.length < minCount) return -1;
+    const offset = frames[0]?.seq - 1;
+    const n = remote.frames.length - offset;
+    if (!Number.isSafeInteger(offset) || offset < 0 || n <= 0 || n > frames.length) return -1;
+    for (let i = 0; i < n; ++i) {
+      if (frames[i]?.seq !== offset + i + 1 || !sameJson(frames[i], remote.frames[offset + i])) return -1;
+    }
+    return n;
+  }
+
+  // Score replays use the same disclosure subset as publicLiveFrame.
+  // Keep the owner and game-supplied result in the local record only.
+  // The server independently checks the entire grammar and recomputes
+  // the result. Never infer consent or change run IDs during projection.
+  const projected = new Set();
+  function wireFrames(runId, frames) {
+    const end = frames.at(-1);
+    if (!projected.has(runId) || end?.kind !== "end" || !Object.hasOwn(end.payload ?? {}, "app_result")) return frames;
+    const { app_result, ...payload } = end.payload;
+    return [...frames.slice(0, -1), { ...end, payload }];
+  }
+
+  async function startRun(header, opts = {}) {
     // Old exports can carry stale permissions. The server also accepts a
     // nested header, so reject envelopes here before normalizing consent.
     if (header.header !== undefined) throw new Error("Expected a single run header.");
-    return postJson("/try/runs/start", { ...header, consent: privateConsent(header.consent) }, opts);
+    const publicEligible = !isPoolExcludedId(header.appId);
+    const expectedOwner = opts.expectedOwner ?? ownerId();
+    const body = { ...header, consent: privateConsent(header.consent, { publicEligible }) };
+    const participant = body.participants?.[0];
+    if (!requireOwner || !expectedOwner || !body.consent.privateArchive || !publicEligible ||
+        !scoreGame(header.appId) || body.participants?.length !== 1 || participant?.seat !== 1 ||
+        participant.playerId !== expectedOwner || Object.keys(participant).some(k => !["seat", "playerId"].includes(k)))
+      return postJson("/try/runs/start", body, opts);
+    const options = { ...opts, expectedOwner };
+    const start = await postJson("/try/runs/start", {
+      ...body, participants: [{ seat: 1, playerId: "local" }],
+    }, options);
+    if (start.ok) projected.add(header.runId);
+    if (start.status !== 409) return start;
+    // Previous clients started archives with the owner in the header.
+    // The server must match the original header in full before resuming.
+    const legacy = await postJson("/try/runs/start", body, options);
+    if (legacy.ok) projected.delete(header.runId);
+    return legacy;
   }
 
   return {
     startRun,
     async flushFrames(runId, frames, opts = {}) {
       if (!frames.length) return { ok: true, nextSeq: null };
+      frames = wireFrames(runId, frames);
       let lastRes = { ok: true };
-      for (let i = 0; i < frames.length; i += 64) {
-        const chunk = frames.slice(i, i + 64);
-        lastRes = await postJson(`/try/runs/${encodeURIComponent(runId)}/frames`, { frames: chunk }, opts);
+      const expectedOwner = Object.hasOwn(opts, "expectedOwner") ? opts.expectedOwner : ownerId();
+      let limit = 64;
+      for (let i = 0; i < frames.length;) {
+        const chunk = frames.slice(i, i + limit);
+        lastRes = await postJson(`/try/runs/${encodeURIComponent(runId)}/frames`, { frames: chunk }, { ...opts, expectedOwner });
+        if (lastRes.status === 413 && chunk.length > 1) {
+          // A single valid frame can be much larger than 1/64 of a batch.
+          limit = Math.floor(chunk.length / 2);
+          continue;
+        }
+        const expected = lastRes.data?.expectedSeq;
+        if (lastRes.status === 409 && Number.isSafeInteger(expected) && expected > chunk[0].seq) {
+          // A lost response can leave a live flush behind the stored head.
+          const matched = await committedPrefix(this, runId, frames.slice(i), expectedOwner, expected - 1);
+          if (matched < 1) return lastRes;
+          i += matched;
+          lastRes = { ok: true, data: { duplicate: true, nextSeq: chunk[0].seq + matched } };
+          continue;
+        }
         if (!lastRes.ok) return lastRes;
+        i += chunk.length;
       }
+      if (frames.at(-1)?.kind === "end") projected.delete(runId);
       return lastRes;
     },
     verifyRun(runId) {
@@ -566,6 +894,7 @@ export function createRunSyncClient({
       if (!enabled() || !fetchFn) return { ok: false };
       const headers = {};
       const viewer = ownerId();
+      if (requireOwner && !viewer) return { skipped: true };
       if (viewer) headers["x-id-viewer"] = viewer;
       const res = await fetchFn(`${origin}/try/runs/${encodeURIComponent(runId)}`, {
         method: "DELETE",
@@ -577,11 +906,35 @@ export function createRunSyncClient({
       return { ok: res.ok, status: res.status };
     },
     async uploadBundle(bundle, opts = {}) {
-      const startRes = await startRun(bundle.header, opts);
-      if (startRes.skipped) return startRes;
+      const expectedOwner = ownerId();
+      const { header, frames } = bundle;
+      // The verifier can display a local-only export or another player's
+      // replay. Re-enabling sync later must not upload either as this owner.
+      if (requireOwner && (!expectedOwner || header.participants?.[0]?.playerId !== expectedOwner ||
+          header.consent?.privateArchive !== true)) return { skipped: true };
+      // RunSession exports cumulative offline state. The original /start
+      // may have been online before a later frame was recorded offline.
+      const resumeOffline = expectedOwner && header.offline === true && frames.some(f => f.offline === true);
+      // A saved replay can predate the public sharing preference. Never
+      // infer permission to publish from permission to keep an archive.
+      const startRes = await startRun({
+        ...header,
+        consent: { ...header.consent, publicGraph: header.consent?.publicGraph === true },
+        ...(resumeOffline ? { resumeOffline: true } : {}),
+      }, { ...opts, expectedOwner });
       if (!startRes.ok) return startRes;
-      const framesRes = await this.flushFrames(bundle.header.runId, bundle.frames, opts);
-      return framesRes;
+      const count = startRes.data?.run?.frameCount;
+      let offset = 0;
+      if (expectedOwner && startRes.data?.duplicate && count > 0) {
+        if (frames[0]?.seq !== 1) return { ok: false, status: 409 };
+        offset = await committedPrefix(this, header.runId, wireFrames(header.runId, frames), expectedOwner, count);
+        if (offset < 1) return { ok: false, status: 409, data: { error: "Stored replay prefix does not match this run." } };
+        if (offset === frames.length) {
+          if (frames.at(-1)?.kind === "end") projected.delete(header.runId);
+          return startRes;
+        }
+      }
+      return this.flushFrames(header.runId, frames.slice(offset), { ...opts, expectedOwner });
     },
   };
 }
@@ -619,12 +972,14 @@ async function readGraphPack(root, signal) {
 
 const proofModulePath = "/try/player/club/score-proof.mjs";
 async function replayKeys(signal) {
-  const res = await fetch("/.well-known/id-run-keys.json", {
-    mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
+  const { matchesRunIssuer, readRunKeys } = await import(proofModulePath);
+  const keys = await readRunKeys(async path => {
+    const res = await fetch(path, {
+      mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store", signal,
+    });
+    if (!res.ok) throw Error("Receipt key unavailable.");
+    return res.json();
   });
-  if (!res.ok) throw Error("Receipt key unavailable.");
-  const keys = await res.json();
-  const { matchesRunIssuer } = await import(proofModulePath);
   if (!matchesRunIssuer(keys?.issuer, globalThis.location?.origin)) throw Error("Unsupported issuer.");
   return keys;
 }
@@ -784,7 +1139,7 @@ export function classifyRunTrust(bundle, verification = null) {
   if (offline) {
     return { key: "offline", label: "Offline / self-reported", tone: "warn" };
   }
-  return { key: "self_reported", label: "Offline / self-reported", tone: "neutral" };
+  return { key: "self_reported", label: "Unverified score", tone: "neutral" };
 }
 
 export function buildValidatorVersionOptions(bundle, extraVersions = []) {
@@ -863,6 +1218,20 @@ function replayDetails(bundle) {
 }
 
 let cachedDepsPromise;
+// First-party JS reducers have no Wasm to fetch, so a standalone page could
+// only check their structure. Replay them in the page instead, but only for
+// the exact build the server re-simulates (#27951 C3C).
+// Resolve the module at run time: the offline player bundle has no Super files,
+// and there the import fails and the page keeps its structural check.
+const superModule = path => import(new URL(path, import.meta.url).href);
+const JS_REDUCERS = { rally: () => superModule("../super/rally.mjs").then(m => m.rallyGame) };
+export async function jsReducerFor(header) {
+  const load = typeof header?.appId === "string" && Object.hasOwn(JS_REDUCERS, header.appId) ? JS_REDUCERS[header.appId] : null;
+  if (!load) return null;
+  const reducer = await load();
+  return reducer?.build !== undefined && header.buildSha256 === `${header.appId}-${reducer.build}` ? reducer : null;
+}
+
 async function resolveDeps(explicit) {
   if (explicit) return explicit;
   if (!cachedDepsPromise) {
@@ -880,6 +1249,108 @@ function el(doc, tag, className = "", text = "") {
   if (className) node.className = className;
   if (text !== "") node.textContent = text;
   return node;
+}
+
+// This function is embedded verbatim in the download. Keep it self-contained.
+// Only the archived first-party worker is executable. All replay data is inert.
+async function offlineReplay(pins) {
+  const byId = id => document.getElementById(id);
+  const status = byId("result");
+  let worker, timer;
+  try {
+    const read = async id => {
+      const encoded = byId(id).textContent;
+      const data = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+      const hex = Array.from(digest, n => n.toString(16).padStart(2, "0")).join("");
+      if (hex !== pins[id]) throw Error("Changed or missing " + id);
+      return id === "worker" ? encoded : data;
+    };
+    const [source, bytes, evidence] = await Promise.all(["worker", "guest", "evidence"].map(read));
+    const {bundle, peerPin} = JSON.parse(new TextDecoder().decode(evidence));
+    const receipt = bundle.summary.receipt;
+    byId("identity").textContent = [receipt.appId, "Claimed host " + receipt.issuer,
+      peerPin ? "Pinned peer key " + peerPin : "Host key checked at export", "Revision " + receipt.revision,
+      "Guest " + pins.guest, "Worker " + pins.worker, "Evidence " + receipt.evidenceSha256].join("\n");
+    // Chromium cannot load blob module workers from opaque file origins.
+    worker = new Worker("data:text/javascript;base64," + source, {type:"module"});
+    const result = await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(Error("Simulation timed out")), 15000);
+      worker.onerror = worker.onmessageerror = event => reject(Error("Archived worker unavailable. " + (event.message || event.type)));
+      worker.onmessage = ({data}) => resolve(data);
+      worker.postMessage({bundle, bytes, digest:pins.guest, validatorRevision:receipt.revision,
+        validatorObjectId:pins.guest}, [bytes.buffer]);
+    });
+    if (result.error) throw Error(result.error);
+    const v = result.verification;
+    if (v?.verified !== true || v.original !== true || v.digest !== pins.guest ||
+        v.validatorRevision !== receipt.revision || v.score !== receipt.score ||
+        !Array.isArray(result.views) || !result.views.length) throw Error("Simulation did not match. " + (v?.error || v?.status || ""));
+    const slider = byId("frame");
+    slider.max = result.views.length - 1;
+    slider.oninput = () => {
+      byId("position").textContent = "Frame " + (+slider.value + 1) + " of " + result.views.length;
+      byId("view").textContent = result.views[+slider.value];
+    };
+    slider.value = 0;
+    slider.oninput();
+    slider.hidden = false;
+    status.textContent = "Locally reproduced score " + v.score;
+  } catch (error) {
+    status.textContent = "Unverified. " + error.message;
+  } finally {
+    clearTimeout(timer);
+    worker?.terminate();
+  }
+}
+
+function encodeReplayBytes(bytes) {
+  const chunks = [];
+  for (let i = 0; i < bytes.length; i += 24576) {
+    chunks.push(btoa(String.fromCharCode(...bytes.subarray(i, i + 24576))));
+  }
+  return chunks.join("");
+}
+
+export async function offlineReplayHtml(input, deps, peerPin = null) {
+  const signal = AbortSignal.timeout(30000);
+  const bundle = structuredClone({header:input.header, frames:input.frames,
+    summary:{receipt:input.summary?.receipt}});
+  const proof = await replayReceiptStatus(bundle, deps, signal, peerPin);
+  if (!proof.receiptChecked) throw Error("Select a run with a signed receipt.");
+  const receipt = bundle.summary.receipt;
+  const root = "/try/validators/v1/release/" + proof.revision;
+  const read = async path => archiveBytes(await fetch(path, {mode:"same-origin",
+    credentials:"omit", redirect:"error", signal}));
+  const [manifestBytes, worker, guest] = await Promise.all([
+    read(root + ".json"), read(root + "/player/replay-worker.mjs"),
+    resolveReplayValidator({header:bundle.header, source:"archive",
+      computeWasmSha256:deps.computeWasmSha256, signal}),
+  ]);
+  const manifest = JSON.parse(new TextDecoder().decode(manifestBytes));
+  const workerHash = await deps.computeWasmSha256(worker);
+  if (manifest.schema !== "id.validator.release/v1" || manifest.revision !== proof.revision ||
+      manifest.abi !== receipt.abi || !workerHash || manifest.workerSha256 !== workerHash ||
+      !manifest.apps?.some(a => a.appId === receipt.appId && a.buildSha256 === guest.digest &&
+        a.validatorSha256 === guest.digest)) throw Error("Archived release does not match this receipt.");
+  const encode = value => new TextEncoder().encode(value);
+  const evidence = encode(JSON.stringify({bundle, peerPin}));
+  const pins = {worker:workerHash, guest:guest.digest, evidence:await deps.computeWasmSha256(evidence)};
+  const script = "(" + offlineReplay.toString() + ")(" + JSON.stringify(pins) + ");";
+  const hash = encodeReplayBytes(new Uint8Array(await crypto.subtle.digest("SHA-256", encode(script))));
+  return `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; worker-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline replay</title>
+<style>body{color:#e8f2ff;background:#101926;font:1rem system-ui;max-width:54rem;margin:auto;padding:1rem}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}input{width:100%}h1{color:#7be8cc;font-size:1.45rem}</style>
+<h1 id="result">Checking the recorded simulation…</h1>
+<p>${peerPin ? "Peer signature checked against the supplied key at export. The claimed host is unconfirmed." : "Launchpad checked the host signature at export."} This file checks the simulation locally. Only open files from sources you trust.</p>
+<details><summary>Run details</summary><pre id="identity"></pre></details>
+<p id="position"></p><input hidden id="frame" aria-label="Replay frame" type="range" min="0"><pre id="view"></pre>
+<script type="application/octet-stream" id="worker">${encodeReplayBytes(worker)}</script>
+<script type="application/octet-stream" id="guest">${encodeReplayBytes(guest.bytes)}</script>
+<script type="application/octet-stream" id="evidence">${encodeReplayBytes(evidence)}</script>
+<script>${script}</script></html>`;
 }
 
 function downloadBlob(doc, filename, content, type) {
@@ -1080,8 +1551,10 @@ export function mountReplayPanel({
   syncClient = null,
   storage = safeStorage(),
   consentPrefix = "",
+  defaultPrivate = false,
   hosted = false,
   canSync = () => false,
+  historyOwner = () => null,
   getActiveBundle = null,
   getCreateGuest = null,
   getWasmBytes = null,
@@ -1100,22 +1573,32 @@ export function mountReplayPanel({
   const summary = el(doc, "summary", "", "Replays & Verification");
   const stack = el(doc, "div", "replay-stack");
 
-  // Consent toggles when hosted
+  // Sync toggle when hosted (enabled automatically for score-eligible apps)
   const consentRow = el(doc, "div", "replay-row");
-  let consent = readRunConsent({ storage, prefix: consentPrefix });
+  const publicEligible = !isPoolExcludedId(appId);
+  let consent = readRunConsent({ storage, prefix: consentPrefix, defaultPrivate, publicEligible, defaultPublic: defaultPrivate && publicEligible });
   const privLabel = el(doc, "label");
   const privCheck = el(doc, "input");
   privCheck.type = "checkbox";
   privCheck.id = "replay-consent-private";
   privCheck.checked = consent.privateArchive;
-  privLabel.append(privCheck, "Save private runs");
+  // A pre-existing private-only preference stays private across off/on.
+  let keepPrivate = publicEligible && consent.privateArchive && !consent.publicGraph;
+  try {
+    if (JSON.parse(storage?.getItem(consentPrefix + CONSENT_KEY) || "null")?.keepPrivate === true)
+      keepPrivate = true;
+  } catch { /* readRunConsent already disables corrupt preferences */ }
+  const allowPublic = publicEligible && !keepPrivate;
+  privLabel.append(privCheck, allowPublic
+    ? "Sync runs to Cloudflare. Eligible verified scores and replays may be public. Turn off to stop future uploads."
+    : "Sync runs privately to Cloudflare. Turn off to stop future uploads.");
   consentRow.hidden = !hosted;
   consentRow.append(privLabel);
 
   privCheck.onchange = () => {
     consent = writeRunConsent(
-      { privateArchive: privCheck.checked },
-      { storage, prefix: consentPrefix },
+      { privateArchive: privCheck.checked, publicGraph: privCheck.checked && allowPublic },
+      { storage, prefix: consentPrefix, publicEligible, keepPrivate },
     );
   };
 
@@ -1218,7 +1701,7 @@ export function mountReplayPanel({
   const comparison = el(doc, "p", "replay-status");
   comparison.id = "replay-comparison";
   picker.append(versionSelect, validator, digestInput, packInput, wasmFile,
-    el(doc, "small", "", "Choose a validator version or source and press Verify. Comparisons stay on this device and leave the receipt unchanged."));
+    el(doc, "small", "", "Choose a validator version or source and press Verify. Local checks leave your Cloudflare receipt unchanged."));
   picker.hidden = !hosted;
 
   // Playback controls row
@@ -1242,10 +1725,11 @@ export function mountReplayPanel({
   const verifyBtn = el(doc, "button", "", "Verify");
   verifyBtn.type = "button";
   verifyBtn.id = "replay-verify";
-  const serverVerifyBtn = el(doc, "button", "", "Upload privately & verify");
+  const serverVerifyBtn = el(doc, "button", "", "Re-verify on Cloudflare");
   serverVerifyBtn.type = "button";
   serverVerifyBtn.id = "replay-server-verify";
-  serverVerifyBtn.hidden = !hosted;
+  // A standalone run page that cannot sync has nothing to re-verify.
+  serverVerifyBtn.hidden = !hosted || Boolean(standaloneRoot && !canSync());
   const exitBtn = el(doc, "button", "", "Back to live");
   exitBtn.type = "button";
   exitBtn.id = "replay-exit";
@@ -1274,7 +1758,11 @@ export function mountReplayPanel({
   const dlPackBtn = el(doc, "button", "", "Export .idpack");
   dlPackBtn.type = "button";
   dlPackBtn.id = "replay-export-pack";
-  const dlHtmlBtn = el(doc, "button", "", "Export bundle.html");
+  const offlineBtn = el(doc, "button", "", "Save offline verifier");
+  offlineBtn.type = "button";
+  offlineBtn.id = "replay-offline-verifier";
+  offlineBtn.title = "Download this signed run with its original game and replay worker.";
+  const dlHtmlBtn = el(doc, "button", "", "Export transcript HTML");
   dlHtmlBtn.type = "button";
   dlHtmlBtn.id = "replay-export-html";
   const overlayBtn = el(doc, "button", "", "Overlay all runs");
@@ -1309,7 +1797,7 @@ export function mountReplayPanel({
       title: "Simultaneous attempts overlay",
     });
   };
-  exportRow.append(dlJsonBtn, dlPackBtn, dlHtmlBtn, overlayBtn);
+  exportRow.append(dlJsonBtn, dlPackBtn, dlHtmlBtn, offlineBtn, overlayBtn);
 
   const timelineEl = el(doc, "div", "replay-timeline");
   timelineEl.id = "replay-timeline";
@@ -1327,9 +1815,12 @@ export function mountReplayPanel({
     details.open = true;
   }
 
+  const historyRoot = el(doc, "div");
+  historyRoot.hidden = true;
   stack.append(
     consentRow,
     sourceRow,
+    historyRoot,
     picker,
     playRow,
     scrubber,
@@ -1393,12 +1884,26 @@ export function mountReplayPanel({
   }
 
   let controller = null;
+  // Each open or exit takes a new generation, so an open still waiting on
+  // its dependencies or structural check cannot bring a replay back after
+  // the viewer exited or a newer open began.
+  let openGeneration = 0;
   let activeViewerBundle = null;
+  let activePeerPin = null;
   let availableRuns = [];
   let inReplayMode = false;
 
   async function refreshCacheMeter() {
-    const m = await measureLocalCache({ runStore, storage });
+    let m;
+    try {
+      m = await measureLocalCache({ runStore, storage });
+      checkProfile(runStore?.cacheProfile ?? localProfile);
+    } catch {
+      cacheMeter.replaceChildren();
+      cacheSummary.textContent = "Local Cache";
+      cacheStatus.textContent = "Cache unavailable. Check this profile and reopen.";
+      return null;
+    }
     cacheMeter.replaceChildren();
     const lines = [
       ["Local run logs (id-runs-v1)", `${m.runsCount} runs · ${formatBytes(m.runsBytes)}`],
@@ -1420,6 +1925,7 @@ export function mountReplayPanel({
 
   cacheRefreshBtn.onclick = async () => {
     const m = await refreshCacheMeter();
+    if (!m) return;
     cacheStatus.textContent = `Measured ${formatBytes(m.totalCacheBytes)} across local run and activity caches.`;
   };
 
@@ -1434,7 +1940,7 @@ export function mountReplayPanel({
         onBeforeClearCache,
         onAfterClearCache,
       });
-      await refreshCacheMeter();
+      if (!await refreshCacheMeter()) return;
       if (res.cancelled) {
         cacheStatus.textContent = "Cache clear cancelled. Stored data is unchanged.";
       } else {
@@ -1450,6 +1956,48 @@ export function mountReplayPanel({
     }
   };
 
+  let historyVersion = 0, historyKey, closeArchive;
+  function clearHistory() {
+    if (runStore?.cacheProfile && !runStore.cacheProfile.current()) {
+      cacheMeter.replaceChildren();
+      cacheSummary.textContent = "Local Cache";
+      cacheStatus.textContent = "Reopen to manage this profile’s cache.";
+    }
+    historyVersion++;
+    historyKey = null;
+    closeArchive?.();
+    closeArchive = null;
+    historyRoot.replaceChildren();
+    historyRoot.hidden = true;
+  }
+  async function updateHistory() {
+    const item = availableRuns.find(row => row.id === sourceSelect.value)?.archive;
+    if (!item || !hosted || item.owner !== historyOwner() || !canSync()) return clearHistory();
+    const key = JSON.stringify([item.owner, item.runId, item.historyGeneration]);
+    if (historyKey === key) return;
+    clearHistory();
+    historyKey = key;
+    const version = historyVersion;
+    try {
+      const modulePath = "/try/player/private-history.mjs";
+      const { mountOwnerHistory } = await import(modulePath);
+      const runtime = await resolveDeps(deps);
+      if (version !== historyVersion || item.owner !== historyOwner()) return;
+      closeArchive = mountOwnerHistory(historyRoot, {
+        item, current: () => item.owner === historyOwner() && canSync(),
+        render: runtime.renderSurface,
+        download: (name, text) => downloadBlob(doc, name, text, "application/json"),
+        active(value) {
+          if (value) controller?.pause();
+          if (!inReplayMode) onReplayModeChange?.(value);
+        },
+      });
+    } catch {
+      if (version === historyVersion) clearHistory();
+    }
+  }
+  sourceSelect.onchange = () => void updateHistory();
+
   let listRevision = 0;
 
   async function refreshRunList() {
@@ -1464,9 +2012,13 @@ export function mountReplayPanel({
     const locals = runStore ? await runStore.listRuns({ appId, limit: 30 }).catch(() => []) : [];
     if (rev !== listRevision) return;
     for (const item of locals) {
-      if (options.some((o) => o.id === item.runId)) continue;
-      const tag = item.offline ? " *" : "";
-      const st = item.verified ? "verified" : item.synced ? "synced" : "local";
+      const active = options.find(o => o.id === item.runId);
+      if (active) {
+        if (item.summary?.lifecycle === "ended") active.label += " · " + runLabel(item);
+        continue;
+      }
+      const tag = item.offline ? " · offline" : "";
+      const st = runLabel(item);
       options.push({
         kind: "local",
         id: item.runId,
@@ -1476,12 +2028,23 @@ export function mountReplayPanel({
     }
     if (syncClient && hosted) {
       try {
-        const res = await syncClient.listRuns({ appId, mine: canSync(), limit: 20 });
+        const mine = canSync();
+        const owner = historyOwner();
+        const res = await syncClient.listRuns({ appId, mine, limit: 20 });
         if (rev !== listRevision) return;
+        if (owner !== historyOwner()) return clearHistory();
         for (const r of res.items || []) {
-          if (options.some((o) => o.id === r.runId)) continue;
+          const archive = mine && owner && r.owner === owner && r.appId === appId &&
+            /^[a-zA-Z0-9_-]{8,128}$/.test(r.runId) && typeof r.historyGeneration === "string" ? r : null;
+          const local = options.find(o => o.id === r.runId);
+          if (local) {
+            const header = local.record?.header ?? local.bundle?.header;
+            if (archive && header?.buildSha256 === r.buildSha256 && header.appVersion === r.appVersion)
+              local.archive = archive;
+            continue;
+          }
           options.push({
-            kind: "remote",
+            kind: "remote", archive,
             id: r.runId,
             label: `Server · ${r.appId}${r.offline ? " *" : ""} · ${r.frameCount} frames (${r.trust})`,
           });
@@ -1489,6 +2052,7 @@ export function mountReplayPanel({
       } catch { /* offline / unauthenticated fallback */ }
     }
     if (rev !== listRevision) return;
+    const previous = sourceSelect.value;
     availableRuns = options;
     sourceSelect.replaceChildren(
       ...options.map((o) => {
@@ -1497,6 +2061,8 @@ export function mountReplayPanel({
         return opt;
       }),
     );
+    if (previous && options.some(row => row.id === previous)) sourceSelect.value = previous;
+    await updateHistory();
   }
 
   function renderBadges(bundle, verification) {
@@ -1596,15 +2162,23 @@ export function mountReplayPanel({
   }
 
   async function openBundle(bundle, { enterPlayerReplay = !standaloneRoot, autoVerify = true, peerPin = null, compareRuntime = false } = {}) {
+    const generation = ++openGeneration;
+    const superseded = { ok: false, status: "superseded" };
     const resolvedDeps = await resolveDeps(deps);
+    if (generation !== openGeneration) return superseded;
     const structural = await resolvedDeps.verifyRunTranscript(bundle, { yieldAsync: false });
+    if (generation !== openGeneration) return superseded;
     if (!structural.ok) {
       if (!controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = "Could not open replay: " + (structural.error || structural.status);
       return structural;
     }
+    const reducer = !getCreateGuest && standaloneRoot ? await jsReducerFor(bundle.header).catch(() => null) : null;
+    if (generation !== openGeneration) return superseded;
+    clearHistory();
     controller?.close();
     activeViewerBundle = bundle;
+    activePeerPin = peerPin;
     renderedBundleRef = null;
     renderedDivergedSeq = null;
     timelineButtons = [];
@@ -1615,8 +2189,9 @@ export function mountReplayPanel({
       if (banner) banner.hidden = false;
       exitBtn.hidden = false;
     }
-    const createGuest = getCreateGuest ? getCreateGuest(bundle.header) : null;
-    const expectedBuild = getExpectedBuildSha256 ? getExpectedBuildSha256(bundle.header) : null;
+    const createGuest = getCreateGuest ? getCreateGuest(bundle.header) : reducer ? () => reducer : null;
+    const expectedBuild = getExpectedBuildSha256 ? getExpectedBuildSha256(bundle.header)
+      : reducer ? bundle.header.buildSha256 : null;
 
     evidence.textContent = replayDetails(bundle);
     receiptStatus.textContent = "";
@@ -1625,7 +2200,7 @@ export function mountReplayPanel({
     validator.value = "original";
     wasmFile.value = digestInput.value = packInput.value = "";
     validator.onchange();
-    const isolated = hosted && (getWasmBytes || !getCreateGuest);
+    const isolated = hosted && (getWasmBytes || !getCreateGuest) && !reducer;
     const simulate = async signal => {
       const source = validator.value;
       const selectedEntry = versionOptions.find((e) => e.key === versionSelect.value) ?? null;
@@ -1661,7 +2236,8 @@ export function mountReplayPanel({
       return result;
     };
 
-    controller = createReplayController(bundle, {
+    let session = null;
+    session = createReplayController(bundle, {
       simulate: isolated ? simulate : null,
       deps: resolvedDeps,
       createGuest,
@@ -1720,20 +2296,27 @@ export function mountReplayPanel({
           statusEl.textContent = `Frame #${f.seq}/${state.total} · ${f.kind}${f.mode ? " (" + f.mode + ")" : ""}`;
         }
         void renderStageFrame(state, resolvedDeps).catch((err) => {
+          // A late failure from a session that was closed or replaced must
+          // not overwrite the newer session's status.
+          if (session && controller !== session) return;
           if (!controller) statusEl.dataset.verifyState = "error";
           statusEl.textContent = "Could not render replay frame: " + (err?.message || "render error");
         });
       },
     });
+    controller = session;
     if (autoVerify) {
-      await controller.verify();
+      await session.verify();
     }
   }
 
   function exitReplay() {
+    clearHistory();
+    openGeneration++;
     controller?.close();
     controller = null;
     activeViewerBundle = null;
+    activePeerPin = null;
     evidence.textContent = receiptStatus.textContent = comparison.textContent = "";
     if (inReplayMode) {
       inReplayMode = false;
@@ -1743,7 +2326,7 @@ export function mountReplayPanel({
     }
   }
 
-  exitBtn.onclick = () => exitReplay();
+  exitBtn.onclick = () => { exitReplay(); void updateHistory(); };
   playBtn.onclick = () => {
     if (!controller) return;
     if (controller.playing) controller.pause();
@@ -1770,21 +2353,25 @@ export function mountReplayPanel({
     }
     const choice = availableRuns.find((o) => o.id === id);
     if (!choice) return;
+    // Keep the archive actions available after inspecting the selected
+    // run. File imports and peer bundles never supply this selection.
+    const inspectChoice = async bundle => {
+      const result = await openBundle(bundle);
+      if (choice.archive && bundle === activeViewerBundle && sourceSelect.value === choice.id &&
+          bundle.header?.runId === choice.id && bundle.header.buildSha256 === choice.archive.buildSha256)
+        await updateHistory();
+      return result;
+    };
     try {
       if (choice.kind === "live" && getActiveBundle) {
-        return await openBundle(getActiveBundle());
+        return await inspectChoice(getActiveBundle());
       }
       if (choice.kind === "local" && choice.record) {
-        return await openBundle({
-          format: choice.record.format || "id.run/v1",
-          header: choice.record.header,
-          frames: choice.record.frames,
-          summary: choice.record.summary,
-        });
+        return await inspectChoice(localReplayBundle(choice.record, deps));
       }
       if (choice.kind === "remote" && syncClient) {
         const bundle = await syncClient.fetchRun(choice.id);
-        return await openBundle(bundle);
+        return await inspectChoice(bundle);
       }
     } catch (err) {
       if (!controller) statusEl.dataset.verifyState = "error";
@@ -1837,6 +2424,23 @@ export function mountReplayPanel({
       statusEl.textContent = err.message;
     }
   };
+  offlineBtn.onclick = async () => {
+    if (offlineBtn.disabled) return;
+    offlineBtn.disabled = true;
+    offlineBtn.textContent = "Preparing verifier…";
+    try {
+      const bundle = await requireExportBundle();
+      const pin = bundle === activeViewerBundle ? activePeerPin : null;
+      const content = await offlineReplayHtml(bundle, await resolveDeps(deps), pin);
+      downloadBlob(doc, "offline-replay.html", content, "text/html");
+    } catch (err) {
+      statusEl.textContent = "Offline export unavailable. " + err.message;
+    } finally {
+      offlineBtn.disabled = false;
+      offlineBtn.textContent = "Save offline verifier";
+    }
+  };
+
   dlHtmlBtn.onclick = async () => {
     try {
       const resolvedDeps = await resolveDeps(deps);
@@ -1856,11 +2460,15 @@ export function mountReplayPanel({
       if (bundle.frames.at(-1)?.kind !== "end") {
         throw new Error("Finish or restart the run before verifying on server.");
       }
-      const up = await syncClient.uploadBundle(bundle);
+      const up = await syncClient.uploadBundle({
+        ...bundle,
+        header: { ...bundle.header, consent: { ...bundle.header.consent,
+          publicGraph: consent.publicGraph === true && bundle.header.consent?.publicGraph === true } },
+      });
       if (!up.ok) {
         statusEl.dataset.verifyState = "error";
         statusEl.textContent = up.skipped
-          ? "Server verification unavailable (sign in or enable sync)."
+          ? "Cloudflare verification unavailable (sign in to sync automatically)."
           : up.data?.error || `Server rejected upload (${up.status})`;
         return;
       }
@@ -1893,6 +2501,7 @@ export function mountReplayPanel({
     cacheDetails,
     openBundle,
     exitReplay,
+    clearHistory,
     refreshRunList,
     refreshCacheMeter,
     setValidatorVersions: (versions) => syncVersionOptions(activeViewerBundle, versions),

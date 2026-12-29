@@ -411,7 +411,7 @@ defineSuperCase(
     tier: 1,
     milestone: "m5",
     oracle: ["ORA-A11Y-MOBILE"],
-    title: "Personal records toggles opt-in saving and hides Clear records when empty",
+    title: "Personal records defaults to saving and hides Clear records when empty",
   },
   async (ctx) => {
     const target = await getTarget();
@@ -421,18 +421,26 @@ defineSuperCase(
       await page.locator('#panel button:has-text("Personal records")').click();
       await page.locator("#panel[open]").waitFor({ state: "visible" });
       ctx.assert.equal(await page.locator("#title").textContent(), "Personal records");
-      const toggle = page.locator(".br-records button").first();
-      ctx.assert.equal((await toggle.textContent())?.trim(), "Save future results");
-      const clearBtn = page.locator('.br-records button:has-text("Clear records")');
+      const controls = page.locator("#panel .br-records");
+      const pause = controls.getByRole("button", { name: "Pause recording", exact: true });
+      await pause.waitFor({ state: "visible" });
+      const clearBtn = controls.locator('button:has-text("Clear records")');
       ctx.assert.equal(await clearBtn.isHidden(), true);
-      await toggle.click();
-      const pausedLabel = (await toggle.textContent())?.trim() ?? "";
-      ctx.assert.equal(pausedLabel, "Pause recording");
-      ctx.assert.match((await page.locator('.br-records ~ p, #panel [role="status"]').textContent()) ?? "", /saved on this device/i);
-      const toggleBox = await toggle.boundingBox();
+
+      // This live region belongs to the personal records controls,
+      // not the independent signed-standing text in the same panel.
+      const recordingStatus = page.locator('#panel .br-records + p[role="status"]');
+      await pause.click();
+      const resume = controls.getByRole("button", { name: "Resume recording", exact: true });
+      await resume.waitFor({ state: "visible" });
+      ctx.assert.equal((await recordingStatus.textContent())?.trim(), "Saving paused. Existing records are unchanged.");
+      await resume.click();
+      await pause.waitFor({ state: "visible" });
+      ctx.assert.equal((await recordingStatus.textContent())?.trim(), "Completed rounds save automatically.");
+      const toggleBox = await pause.boundingBox();
       ctx.assertOracle("ORA-A11Y-MOBILE", {
         controlsVisible: Boolean(toggleBox && toggleBox.width > 0 && toggleBox.height > 0),
-        ariaLabeled: pausedLabel.length > 0,
+        ariaLabeled: (await pause.textContent())?.trim() === "Pause recording",
       });
     });
   },

@@ -69,6 +69,32 @@ Composer := {}.{
     ## Whether the draft exceeds the configured byte limit.
     is_overflowing : Panel -> Bool
     is_overflowing = |panel| panel.overflow > 0
+
+    ## Whether the draft is empty or whitespace-only while writable.
+    is_empty : Panel -> Bool
+    is_empty = |panel| match panel.status {
+        Status.Empty => Bool.True
+        _ => Bool.False
+    }
+
+    ## Whether the host access mode permits editing and submission.
+    is_writable : Access -> Bool
+    is_writable = |access| match access {
+        Access.Writable => Bool.True
+        _ => Bool.False
+    }
+
+    ## Whether `max_bytes` is within the supported `(0, max_limit]` range.
+    is_valid_limit : U64 -> Bool
+    is_valid_limit = |max_bytes| max_bytes > 0 and max_bytes <= max_limit
+
+    ## Draft utilization in basis points (`0..=10_000`) relative to `max_bytes`.
+    used_bps : Panel, U64 -> U64
+    used_bps = |panel, max_bytes| {
+        if max_bytes == 0 { 0 }
+        else if panel.bytes >= max_bytes { 10_000 }
+        else { panel.bytes * 10_000 / max_bytes }
+    }
 }
 
 byte_boundary : List(U8), U64 -> Bool
@@ -105,4 +131,14 @@ expect {
         and match sending.status { Composer.Status.AlreadySending => Bool.True, _ => Bool.False }
         and match Composer.project("hi", 0, Composer.Access.Writable) { Err(Composer.Failure.BadLimit) => Bool.True, _ => Bool.False }
         and match Composer.project("hi", Composer.max_limit + 1, Composer.Access.Writable) { Err(Composer.Failure.BadLimit) => Bool.True, _ => Bool.False }
+        and Composer.is_empty(empty)
+        and !Composer.is_empty(ready)
+        and Composer.is_writable(Composer.Access.Writable)
+        and !Composer.is_writable(Composer.Access.ReadOnly)
+        and Composer.is_valid_limit(16)
+        and !Composer.is_valid_limit(0)
+        and !Composer.is_valid_limit(Composer.max_limit + 1)
+        and Composer.used_bps(ready, 16) == 3125
+        and Composer.used_bps(long, 4) == 10_000
+        and Composer.used_bps(ready, 0) == 0
 }

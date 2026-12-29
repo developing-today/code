@@ -81,9 +81,9 @@ pub(crate) fn hex_decode(encoded: &str) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.as_chunks::<2>().0 {
+    for &[hi, lo] in bytes.as_chunks::<2>().0 {
         let nibble = |b: u8| char::from(b).to_digit(16);
-        out.push(u8::try_from(nibble(pair[0])? << 4 | nibble(pair[1])?).ok()?);
+        out.push(u8::try_from(nibble(hi)? << 4 | nibble(lo)?).ok()?);
     }
     Some(out)
 }
@@ -94,9 +94,9 @@ pub(crate) fn hex_decode_32(encoded: &str) -> Option<[u8; 32]> {
         return None;
     }
     let mut out = [0_u8; 32];
-    for (slot, pair) in out.iter_mut().zip(bytes.as_chunks::<2>().0.iter()) {
+    for (slot, &[hi, lo]) in out.iter_mut().zip(bytes.as_chunks::<2>().0.iter()) {
         let nibble = |b: u8| char::from(b).to_digit(16);
-        *slot = u8::try_from(nibble(pair[0])? << 4 | nibble(pair[1])?).ok()?;
+        *slot = u8::try_from(nibble(hi)? << 4 | nibble(lo)?).ok()?;
     }
     Some(out)
 }
@@ -174,9 +174,12 @@ pub(crate) fn is_pre_fix_mint_display_name(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::{
+        blob_decode, blob_encode, blob_id, constant_time_eq, hex_decode, hex_decode_32, hex_encode,
         is_pre_fix_mint_display_name, legacy_sanitize_display_name, pre_fix_sanitize_display_name,
-        sanitize_chat, sanitize_display_name,
+        sanitize_chat, sanitize_display_name, token_digest,
     };
 
     #[test]
@@ -299,5 +302,201 @@ mod tests {
     #[test]
     fn chat_preserves_newline_and_tab() {
         assert_eq!(sanitize_chat("a\nb\tc"), "a\nb\tc");
+    }
+
+    proptest! {
+        #[test]
+        fn prop_hex_encode_decode_round_trips(
+            bytes in proptest::collection::vec(any::<u8>(), 0..256),
+        ) {
+            let encoded = hex_encode(&bytes);
+            prop_assert_eq!(encoded.len(), bytes.len() * 2);
+            prop_assert!(
+                encoded
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            );
+            prop_assert_eq!(hex_decode(&encoded), Some(bytes));
+        }
+
+        #[test]
+        fn prop_hex_decode_rejects_odd_length(
+            bytes in proptest::collection::vec(any::<u8>(), 0..64),
+            extra in prop::sample::select(vec!['0', '9', 'a', 'f']),
+        ) {
+            let mut encoded = hex_encode(&bytes);
+            encoded.push(extra);
+            prop_assert_eq!(hex_decode(&encoded), None);
+        }
+
+        #[test]
+        fn prop_hex_decode_32_round_trips_and_rejects_wrong_length(
+            arr in any::<[u8; 32]>(),
+            wrong_len in (0_usize..80).prop_filter("not 32 bytes", |&n| n != 32),
+        ) {
+            let encoded = hex_encode(&arr);
+            prop_assert_eq!(hex_decode_32(&encoded), Some(arr));
+            let wrong = "ab".repeat(wrong_len);
+            prop_assert_eq!(hex_decode_32(&wrong), None);
+        }
+
+        #[test]
+        fn prop_blob_encode_decode_round_trips_and_id_is_canonical(
+            data in proptest::collection::vec(any::<u8>(), 0..512),
+        ) {
+            let encoded = blob_encode(&data);
+            prop_assert_eq!(blob_decode(&encoded), Some(data.clone()));
+            let id = blob_id(&data);
+            prop_assert_eq!(id.len(), 64);
+            prop_assert!(
+                id.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            );
+            prop_assert_eq!(id, blob_id(&data));
+        }
+
+        #[test]
+        fn prop_token_digest_and_constant_time_eq_laws(
+            a in r"\PC{0,64}",
+            b in r"\PC{0,64}",
+        ) {
+            let da = token_digest(&a);
+            let db = token_digest(&b);
+            prop_assert!(constant_time_eq(&da, &da));
+            prop_assert_eq!(constant_time_eq(&da, &db), constant_time_eq(&db, &da));
+            if a == b {
+                prop_assert!(constant_time_eq(&da, &db));
+            }
+        }
+
+        #[test]
+        fn prop_sanitize_display_name_is_idempotent_bounded_and_clean(
+            raw in r"\PC{0,128}",
+        ) {
+            let sanitized = sanitize_display_name(&raw);
+            prop_assert!(sanitized.chars().count() <= 48);
+            prop_assert_eq!(sanitized.trim(), sanitized.as_str());
+            prop_assert!(
+                !sanitized
+                    .chars()
+                    .any(|ch| ch.is_control() || crate::petname::is_format_char(ch))
+            );
+            prop_assert_eq!(sanitize_display_name(&sanitized), sanitized.clone());
+            if !sanitized.is_empty() {
+                prop_assert!(is_pre_fix_mint_display_name(&sanitized));
+            }
+        }
+
+        #[test]
+        fn prop_pre_fix_and_legacy_display_name_sanitizers_preserve_invariants(
+            raw in r"\PC{0,128}",
+        ) {
+            let pre_fix = pre_fix_sanitize_display_name(&raw);
+            prop_assert!(pre_fix.chars().count() <= 48);
+            if !pre_fix.is_empty() {
+                prop_assert!(is_pre_fix_mint_display_name(&pre_fix));
+            }
+
+            let legacy = legacy_sanitize_display_name(&raw);
+            prop_assert!(legacy.chars().count() <= 48);
+            prop_assert_eq!(legacy.trim(), legacy.as_str());
+            prop_assert!(!legacy.chars().any(char::is_control));
+            prop_assert_eq!(legacy_sanitize_display_name(&legacy), legacy);
+        }
+
+        #[test]
+        fn prop_sanitize_chat_is_idempotent(raw in r"\PC{0,128}") {
+            let cleaned = sanitize_chat(&raw);
+            prop_assert_eq!(sanitize_chat(&cleaned), cleaned);
+        }
+    }
+}
+
+#[cfg(test)]
+mod proptest_invariants {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn hex_and_blob_codecs_round_trip_and_reject_odd_or_wrong_len(
+            bytes in prop::collection::vec(any::<u8>(), 0..256),
+            fixed in any::<[u8; 32]>(),
+        ) {
+            let encoded_hex = hex_encode(&bytes);
+            prop_assert_eq!(hex_decode(&encoded_hex), Some(bytes.clone()));
+            prop_assert_eq!(hex_decode(&encoded_hex.to_ascii_uppercase()), Some(bytes.clone()));
+            let odd = format!("{encoded_hex}0");
+            prop_assert_eq!(hex_decode(&odd), None);
+
+            let encoded_blob = blob_encode(&bytes);
+            prop_assert_eq!(blob_decode(&encoded_blob), Some(bytes));
+
+            let fixed_hex = hex_encode(&fixed);
+            prop_assert_eq!(hex_decode_32(&fixed_hex), Some(fixed));
+            prop_assert_eq!(hex_decode_32(&fixed_hex[..62]), None);
+        }
+
+        #[test]
+        fn constant_time_eq_and_token_digest_invariants(
+            left in any::<[u8; 32]>(),
+            right in any::<[u8; 32]>(),
+            token in ".*",
+        ) {
+            prop_assert!(constant_time_eq(&left, &left));
+            prop_assert_eq!(constant_time_eq(&left, &right), left == right);
+            let digest_a = token_digest(&token);
+            let digest_b = token_digest(&token);
+            prop_assert!(constant_time_eq(&digest_a, &digest_b));
+        }
+
+        #[test]
+        fn sanitize_display_name_is_fixed_point_bounded_and_clean(raw in ".*") {
+            let minted = sanitize_display_name(&raw);
+            prop_assert_eq!(sanitize_display_name(&minted), minted.clone());
+            prop_assert!(minted.chars().count() <= 48);
+            prop_assert_eq!(minted.trim(), minted.as_str());
+            prop_assert!(
+                !minted
+                    .chars()
+                    .any(|ch| ch.is_control() || crate::petname::is_format_char(ch))
+            );
+            if !minted.is_empty() {
+                prop_assert!(is_pre_fix_mint_display_name(&minted));
+            }
+        }
+
+        #[test]
+        fn pre_fix_and_legacy_display_name_sanitizers_preserve_restore_compatibility(raw in ".*") {
+            let pre = pre_fix_sanitize_display_name(&raw);
+            prop_assert!(pre.chars().count() <= 48);
+            if !pre.is_empty() {
+                prop_assert!(is_pre_fix_mint_display_name(&pre));
+            }
+            prop_assert_eq!(sanitize_display_name(&pre), pre.trim());
+
+            let legacy = legacy_sanitize_display_name(&raw);
+            prop_assert!(legacy.chars().count() <= 48);
+            prop_assert_eq!(legacy.trim(), legacy.as_str());
+            prop_assert!(!legacy.chars().any(char::is_control));
+            prop_assert_eq!(legacy_sanitize_display_name(&legacy), legacy);
+        }
+
+        #[test]
+        fn sanitize_chat_is_idempotent_and_strips_unsafe_controls_and_bidi(raw in ".*") {
+            let cleaned = sanitize_chat(&raw);
+            prop_assert_eq!(sanitize_chat(&cleaned), cleaned.clone());
+            prop_assert!(
+                !cleaned
+                    .chars()
+                    .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
+            );
+            prop_assert!(!cleaned.contains('\u{202e}'), "bidi override must be stripped");
+            prop_assert!(!cleaned.contains('\u{2066}'), "bidi isolate must be stripped");
+            prop_assert!(!cleaned.contains('\u{2069}'), "bidi isolate end must be stripped");
+        }
     }
 }

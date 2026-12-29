@@ -154,3 +154,52 @@ const fn intent_refusal_name(refusal: IntentRefusal) -> &'static str {
         IntentRefusal::EntityNotOwned => "entity_not_owned",
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn arb_answer() -> impl Strategy<Value = Result<(), IntentRefusal>> {
+        prop_oneof![
+            Just(Ok(())),
+            Just(Err(IntentRefusal::Late)),
+            Just(Err(IntentRefusal::Malformed)),
+            Just(Err(IntentRefusal::EntityNotOwned)),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn function_submission_json_preserves_user_binding_and_answer_schema(
+            user in "[a-z0-9_-]{1,32}",
+            name in "[a-z0-9_.:-]{1,32}",
+            answer in arb_answer(),
+        ) {
+            let submission = FunctionSubmission {
+                user: user.clone(),
+                name: name.clone(),
+                answer,
+            };
+            let rendered = function_submission_json(&submission);
+            prop_assert_eq!(rendered["user"].as_str(), Some(user.as_str()));
+            prop_assert_eq!(rendered["binding"].as_str(), Some(name.as_str()));
+
+            match answer {
+                Ok(()) => {
+                    prop_assert_eq!(rendered["answer"]["ok"].as_bool(), Some(true));
+                    prop_assert!(rendered["answer"].get("error").is_none());
+                }
+                Err(refusal) => {
+                    prop_assert_eq!(rendered["answer"]["ok"].as_bool(), Some(false));
+                    prop_assert_eq!(
+                        rendered["answer"]["error"].as_str(),
+                        Some(intent_refusal_name(refusal))
+                    );
+                }
+            }
+        }
+    }
+}

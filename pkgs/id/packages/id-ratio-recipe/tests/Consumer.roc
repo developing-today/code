@@ -275,3 +275,94 @@ expect {
     List.all(shortage_cases, |left_stock| List.all(shortage_cases, |right_stock|
         List.all(shortage_small, |count_to_make| shortage_replenishment_matches(left_stock, right_stock, count_to_make))))
 }
+
+expect match (
+    Stock.fit_with_limits([{ per_batch: 3, available: 7 }, { per_batch: 0, available: 0 }, { per_batch: 2, available: 5 }]),
+    Stock.fit_with_limits([{ per_batch: 1, available: 0 }, { per_batch: 1, available: 9 }, { per_batch: 4, available: 3 }]),
+    Stock.fit_with_limits([{ per_batch: 1, available: 18446744073709551615 }]),
+    Stock.fit_with_limits([{ per_batch: 0, available: 0 }]),
+    Stock.fit_with_limits(List.repeat({ per_batch: 1, available: 1 }, 65)),
+) {
+    (Ok(tied), Ok(unavailable), Ok(at_max), Err(Stock.Failure.NoRequirement), Err(Stock.Failure.TooManyParts)) =>
+        tied.plan.batches == 2 and tied.plan.remaining == [1, 0, 1] and tied.limiting_indices == [0, 2]
+        and unavailable.plan.batches == 0 and unavailable.limiting_indices == [0, 2]
+        and at_max.plan.batches == 18446744073709551615 and at_max.limiting_indices == [0]
+    _ => Bool.False
+}
+
+expect match (
+    Stock.fit_reserving_with_limits([
+        { per_batch: 3, available: 10, reserved: 5 },
+        { per_batch: 0, available: 4, reserved: 4 },
+        { per_batch: 2, available: 4, reserved: 2 },
+        { per_batch: 1, available: 6, reserved: 0 },
+    ]),
+    Stock.fit_reserving_with_limits([{ per_batch: 3, available: 7, reserved: 7 }]),
+    Stock.fit_reserving_with_limits([{ per_batch: 0, available: 1, reserved: 2 }]),
+    Stock.fit_reserving_with_limits([{ per_batch: 0, available: 7, reserved: 7 }]),
+) {
+    (Ok(tied), Ok(fully_reserved), Err(Stock.ReserveFailure.ReserveExceedsStock), Err(Stock.ReserveFailure.NoRequirement)) =>
+        tied.plan.batches == 1 and tied.plan.remaining == [7, 4, 2, 5] and tied.limiting_indices == [0, 2]
+        and fully_reserved.plan.batches == 0 and fully_reserved.plan.remaining == [7]
+        and fully_reserved.limiting_indices == [0]
+    _ => Bool.False
+}
+
+expect {
+    needs = [1.U64, 2, 3]
+    stocks = [0.U64, 1, 2, 5, 8]
+    reserves = [0.U64, 1, 2]
+    trials = [0.U64, 1, 2, 3, 4, 5, 6, 7, 8]
+    List.all(needs, |clay_need| List.all(needs, |fiber_need|
+        List.all(stocks, |clay_stock| List.all(stocks, |fiber_stock|
+            List.all(reserves, |clay_keep| List.all(reserves, |fiber_keep| {
+                ingredients : List(Stock.ReservedIngredient)
+                ingredients = [
+                    { per_batch: clay_need, available: clay_stock, reserved: clay_keep },
+                    { per_batch: 0, available: 2, reserved: 2 },
+                    { per_batch: fiber_need, available: fiber_stock, reserved: fiber_keep },
+                ]
+                fit_result = Stock.fit_reserving_with_limits(ingredients)
+                if clay_keep > clay_stock or fiber_keep > fiber_stock {
+                    match fit_result {
+                        Err(Stock.ReserveFailure.ReserveExceedsStock) => Bool.True
+                        _ => Bool.False
+                    }
+                } else {
+                    max_count = List.fold(trials, 0.U64, |best_count, attempt|
+                        if attempt * clay_need + clay_keep <= clay_stock and attempt * fiber_need + fiber_keep <= fiber_stock {
+                            attempt
+                        } else { best_count })
+                    clay_left = clay_stock - max_count * clay_need
+                    fiber_left = fiber_stock - max_count * fiber_need
+                    clay_indices = if clay_left < clay_keep + clay_need { [0.U64] } else { [] }
+                    fiber_indices = if fiber_left < fiber_keep + fiber_need { [2.U64] } else { [] }
+                    match fit_result {
+                        Ok(explained) => explained.plan.batches == max_count
+                            and explained.plan.remaining == [clay_left, 2, fiber_left]
+                            and explained.limiting_indices == List.concat(clay_indices, fiber_indices)
+                        _ => Bool.False
+                    }
+                }
+            }))))))
+}
+
+# The maximum supported recipe length includes optional entries and keeps
+# the first and last limiting indices stable in both reserve modes.
+expect {
+    line : List(Stock.ReservedIngredient)
+    line = List.map_with_index(List.repeat(Bool.True, 64), |_, i|
+        if i == 0 { { per_batch: 2, available: 7, reserved: 1 } }
+        else if i == 63 { { per_batch: 3, available: 10, reserved: 1 } }
+        else { { per_batch: 0, available: 5, reserved: 4 } })
+    plain = List.map(line, |ingredient| { per_batch: ingredient.per_batch, available: ingredient.available })
+    expected = List.concat([1.U64], List.concat(List.repeat(5.U64, 62), [1.U64]))
+    match (Stock.fit_with_limits(plain), Stock.fit_reserving_with_limits(line), Stock.consume_reserving(line, 3)) {
+        (Ok(normal), Ok(protected), Ok(after)) =>
+            normal.plan.batches == 3 and protected.plan.batches == 3
+                and normal.limiting_indices == [0, 63] and protected.limiting_indices == [0, 63]
+                and normal.plan.remaining == expected and protected.plan.remaining == expected
+                and after == expected
+        _ => Bool.False
+    }
+}

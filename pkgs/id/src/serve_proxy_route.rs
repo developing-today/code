@@ -16,6 +16,7 @@ pub struct LiveLeg {
 }
 
 impl LiveLeg {
+    /// Construct an empty per-leg route with default mux credits and scheduler queues.
     pub fn new() -> Self {
         Self::default()
     }
@@ -94,15 +95,139 @@ impl LiveLeg {
         self.scheduler.pop_next()
     }
 
+    /// Number of control and DATA frames currently queued on this leg.
     pub fn queued_frames(&self) -> usize {
         self.scheduler.queued_frames()
     }
 
+    /// Whether any control or DATA frame is currently queued for transmission.
+    pub fn has_queued_frames(&self) -> bool {
+        self.scheduler.queued_frames() > 0
+    }
+
+    /// Whether `stream_id` is currently open on this leg.
+    pub fn is_stream_open(&self, stream_id: u32) -> bool {
+        self.mux.stream_available(stream_id).is_some()
+    }
+
+    /// Remaining send credit in bytes for `stream_id`, or `None` if closed.
     pub fn stream_available(&self, stream_id: u32) -> Option<u64> {
         self.mux.stream_available(stream_id)
     }
 
+    /// Remaining connection-wide send credit in bytes on this leg.
     pub fn connection_available(&self) -> u64 {
         self.mux.connection_available()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::LiveLeg;
+    use crate::serve_proxy::{
+        ErrorReason, Frame, FrameType, INITIAL_CONNECTION_CREDIT, INITIAL_STREAM_CREDIT,
+    };
+    use crate::serve_proxy_scheduler::StreamPriority;
+
+    #[test]
+    fn open_and_close_stream_track_liveness_and_reject_duplicates() {
+        let mut leg = LiveLeg::new();
+        assert!(!leg.has_queued_frames());
+        assert!(!leg.is_stream_open(1));
+        assert_eq!(leg.connection_available(), INITIAL_CONNECTION_CREDIT);
+
+        assert!(leg.open_stream(1, StreamPriority::Interactive));
+        assert!(leg.is_stream_open(1));
+        assert_eq!(leg.stream_available(1), Some(INITIAL_STREAM_CREDIT));
+        assert!(!leg.open_stream(1, StreamPriority::Interactive));
+
+        assert!(leg.close_stream(1));
+        assert!(!leg.is_stream_open(1));
+        assert_eq!(leg.stream_available(1), None);
+        assert!(!leg.close_stream(1));
+    }
+
+    #[test]
+    fn send_data_consumes_credit_and_controls_preempt_data() {
+        let mut leg = LiveLeg::new();
+        assert!(leg.open_stream(1, StreamPriority::Interactive));
+
+        let data = Frame::data(1, 1, vec![0xAB; 64]).unwrap();
+        assert!(leg.send_data(data).is_ok());
+        assert!(leg.has_queued_frames());
+        assert_eq!(leg.queued_frames(), 1);
+        assert_eq!(leg.stream_available(1), Some(INITIAL_STREAM_CREDIT - 64));
+        assert_eq!(leg.connection_available(), INITIAL_CONNECTION_CREDIT - 64);
+
+        let ping = Frame::new(FrameType::Ping, 0, 0, vec![1, 2, 3, 4]).unwrap();
+        assert!(leg.enqueue_control(ping).is_ok());
+        assert_eq!(leg.queued_frames(), 2);
+
+        let first = leg.pop_next().expect("control frame should pop first");
+        assert_eq!(first.ty, FrameType::Ping);
+        let second = leg.pop_next().expect("data frame should pop second");
+        assert_eq!(second.ty, FrameType::Data);
+        assert!(!leg.has_queued_frames());
+        assert!(leg.pop_next().is_none());
+    }
+
+    #[test]
+    fn send_data_and_enqueue_control_reject_protocol_violations() {
+        let mut leg = LiveLeg::new();
+        let ping = Frame::new(FrameType::Ping, 0, 0, Vec::new()).unwrap();
+        let err = leg.send_data(ping).unwrap_err();
+        assert_eq!(
+            err.error_reason().unwrap(),
+            Some(ErrorReason::ProtocolViolation)
+        );
+
+        let unopened_data = Frame::data(3, 1, vec![1, 2, 3]).unwrap();
+        let err = leg.send_data(unopened_data).unwrap_err();
+        assert_eq!(
+            err.error_reason().unwrap(),
+            Some(ErrorReason::ProtocolViolation)
+        );
+
+        let data_for_control = Frame::data(1, 1, vec![1]).unwrap();
+        let err = leg.enqueue_control(data_for_control).unwrap_err();
+        assert_eq!(
+            err.error_reason().unwrap(),
+            Some(ErrorReason::ProtocolViolation)
+        );
+
+        let window_update = Frame::new(
+            FrameType::WindowUpdate,
+            0,
+            0,
+            1024u32.to_be_bytes().to_vec(),
+        )
+        .unwrap();
+        let err = leg.enqueue_control(window_update).unwrap_err();
+        assert_eq!(
+            err.error_reason().unwrap(),
+            Some(ErrorReason::ProtocolViolation)
+        );
+    }
+
+    #[test]
+    fn send_data_refuses_credit_overrun() {
+        let mut leg = LiveLeg::new();
+        assert!(leg.open_stream(1, StreamPriority::Bulk));
+
+        // Exhaust the 64 KiB stream window in four 16 KiB DATA frames.
+        for seq in 1..=4 {
+            let chunk = Frame::data(1, seq, vec![0u8; 16 * 1024]).unwrap();
+            assert!(leg.send_data(chunk).is_ok());
+        }
+        assert_eq!(leg.stream_available(1), Some(0));
+
+        let overrun = Frame::data(1, 5, vec![1u8]).unwrap();
+        let err = leg.send_data(overrun).unwrap_err();
+        assert_eq!(
+            err.error_reason().unwrap(),
+            Some(ErrorReason::CreditOverrun)
+        );
     }
 }

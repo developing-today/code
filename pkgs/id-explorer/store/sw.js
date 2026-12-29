@@ -1,22 +1,45 @@
-// Offline shell and stale-while-revalidate asset cache for ID Launchpad.
+// Offline shell and stale-while-revalidate asset cache for ID Launchpad Store/community UI.
 // Never intercept APIs, authentication, downloads, WebSockets, or override targets.
-const SHELL_CACHE = "id-launchpad-shell-v3";
-const ASSET_CACHE = "id-launchpad-assets-v2";
+// Note: /try/player/ is intentionally bypassed below (see fetch handler), and build-time
+// modules (store/runtime.mjs, player/midway.mjs) are not precached here.
+const SHELL_CACHE = "id-launchpad-shell-v11";
+const ASSET_CACHE = "id-launchpad-assets-v5";
 
 const PRECACHE_URLS = [
   "/try/store/",
   "/try/graph/",
   "/try/",
+  "/try/community/activity.mjs",
   "/try/community/appearance.css",
   "/try/community/appearance.mjs",
   "/try/community/audio.css",
   "/try/community/audio.mjs",
   "/try/community/follow.css",
+  "/try/community/id-links.mjs",
+  "/try/community/id-open.css",
+  "/try/community/id-open.mjs",
   "/try/community/palette.mjs",
   "/try/community/panel.css",
+  "/try/community/people.mjs",
+  "/try/community/presence.mjs",
+  "/try/community/recents.mjs",
+  "/try/community/refresh.mjs",
   "/try/community/target.mjs",
+  "/try/store/store.css",
+  "/try/store/store.mjs",
+  "/try/store/search.mjs",
+  "/try/services/atlas-notes/bm25.mjs",
+  "/try/store/account.mjs",
+  "/try/store/device-id.mjs",
+  "/try/store/pairing-recovery.mjs",
+  "/try/store/publish.css",
+  "/try/store/publish.mjs",
+  "/try/store/collections.mjs",
+  "/try/store/showcase.mjs",
+  "/try/store/wasm-preview.mjs",
   "/try/store/manifest.webmanifest",
   "/try/store/icon.svg",
+  "/try/store/cabinet-icons/genres/default.svg",
 ];
 
 const OVERRIDE_KEYS = ["iroh_id", "iroh", "dns", "peer", "server", "graph"];
@@ -44,9 +67,28 @@ const DYNAMIC_PREFIXES = [
   "/try/league/api",
 ];
 const STATIC_ASSET_RE = /\.(?:mjs|js|css|wasm|json|svg|png|webmanifest)$/i;
+const MAX_PATH_DECODE_ROUNDS = 4;
 
 function isStaticAsset(pathname) {
-  return pathname !== "/try/store/sw.js" && STATIC_ASSET_RE.test(pathname);
+  return pathname.toLowerCase() !== "/try/store/sw.js" && STATIC_ASSET_RE.test(pathname);
+}
+
+function decodePathSafely(pathname) {
+  let decoded = pathname;
+  for (let i = 0; i < MAX_PATH_DECODE_ROUNDS && decoded.includes("%"); i++) {
+    try {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) break;
+      decoded = next;
+    } catch {
+      return null;
+    }
+  }
+  if (decoded.includes("%")) return null;
+  if (decoded.includes("\\")) return null;
+  const normalized = decoded.replace(/\/+/g, "/");
+  if (normalized.split("/").some((seg) => seg === "." || seg === "..")) return null;
+  return normalized;
 }
 
 function isPrivateOrNoStore(response) {
@@ -67,33 +109,53 @@ function isScannableMarkup(response) {
   return ct.includes("html") || ct.includes("xml") || !ct;
 }
 
+const NAMED_ENTITIES = {
+  amp: "&",
+  quot: '"',
+  apos: "'",
+  equals: "=",
+  tab: "\t",
+  newline: "\n",
+};
+
 function decodeHtmlEntities(text) {
-  return text
-    .replace(/&#x([0-9a-f]+);?/gi, (_m, hex) => {
-      const cp = parseInt(hex, 16);
-      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)
-        ? String.fromCodePoint(cp)
-        : "\ufffd";
-    })
-    .replace(/&#(\d+);?/g, (_m, dec) => {
-      const cp = parseInt(dec, 10);
-      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)
-        ? String.fromCodePoint(cp)
-        : "\ufffd";
-    });
+  let out = text;
+  for (let round = 0; round < 4; round++) {
+    const next = out
+      .replace(/&(amp|quot|apos|equals|tab|newline);?/gi, (_m, name) => NAMED_ENTITIES[name.toLowerCase()] || _m)
+      .replace(/&#x([0-9a-f]+);?/gi, (_m, hex) => {
+        const cp = parseInt(hex, 16);
+        return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)
+          ? String.fromCodePoint(cp)
+          : "\ufffd";
+      })
+      .replace(/&#(\d+);?/g, (_m, dec) => {
+        const cp = parseInt(dec, 10);
+        return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)
+          ? String.fromCodePoint(cp)
+          : "\ufffd";
+      });
+    if (next === out) break;
+    out = next;
+  }
+  return out;
 }
 
 function hasPersonalizedSaves(text) {
-  return /data-private-saves\s*=\s*["']?u-/i.test(decodeHtmlEntities(text));
+  return /data-private-saves\s*=\s*["']?\s*u-/i.test(decodeHtmlEntities(text));
 }
 
-function isBypassed(request, url) {
+function isBypassed(request, url, decodedPath) {
   if (request.method !== "GET") return true;
   if (url.origin !== self.location.origin) return true;
-  if (url.pathname !== "/try" && !url.pathname.startsWith("/try/")) return true;
-  if (url.pathname.endsWith(".download")) return true;
+  if (decodedPath === null) return true;
+  const rawLower = url.pathname.toLowerCase();
+  const decodedLower = decodedPath.toLowerCase();
+  if (rawLower !== "/try" && !rawLower.startsWith("/try/")) return true;
+  if (decodedLower !== "/try" && !decodedLower.startsWith("/try/")) return true;
+  if (rawLower.endsWith(".download") || decodedLower.endsWith(".download")) return true;
   if (request.headers.get("upgrade")) return true;
-  if (DYNAMIC_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) return true;
+  if (DYNAMIC_PREFIXES.some((prefix) => rawLower.startsWith(prefix) || decodedLower.startsWith(prefix))) return true;
   if (OVERRIDE_KEYS.some((key) => url.searchParams.has(key))) return true;
   return false;
 }
@@ -111,7 +173,7 @@ self.addEventListener("install", (event) => {
               redirect: "error",
             });
             const res = await fetch(req);
-            if (!res || !res.ok || res.type !== "basic" || hasSensitiveVary(res)) return;
+            if (!res || !res.ok || res.redirected || res.type !== "basic" || hasSensitiveVary(res)) return;
             if (isScannableMarkup(res)) {
               const text = await res
                 .clone()
@@ -154,18 +216,14 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
-  if (isBypassed(request, url)) return;
-  let decodedPath;
-  try {
-    decodedPath = decodeURIComponent(url.pathname);
-  } catch {
-    return;
-  }
+  const decodedPath = decodePathSafely(url.pathname);
+  if (isBypassed(request, url, decodedPath)) return;
+  const decodedLower = decodedPath.toLowerCase();
   // The hosted player injects account-specific save namespaces. Never serve
   // an earlier ID's shell. Offline games have their own opt-in worker.
-  if (decodedPath === "/try/player" || decodedPath.startsWith("/try/player/")) return;
+  if (decodedLower === "/try/player" || decodedLower.startsWith("/try/player/")) return;
   // Super manages its own unpersonalized shell cache (id-super-shell-*).
-  if (decodedPath === "/try/super" || decodedPath.startsWith("/try/super/")) return;
+  if (decodedLower === "/try/super" || decodedLower.startsWith("/try/super/")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(
@@ -173,6 +231,7 @@ self.addEventListener("fetch", (event) => {
         .then((response) => {
           if (
             response.ok &&
+            !response.redirected &&
             response.type === "basic" &&
             !isPrivateOrNoStore(response) &&
             !hasSensitiveVary(response)
@@ -197,7 +256,7 @@ self.addEventListener("fetch", (event) => {
         .catch(async () => {
           const cached = await caches.match(request, { cacheName: SHELL_CACHE });
           if (cached) return cached;
-          const fallbackPath = url.pathname.startsWith("/try/graph/") ? "/try/graph/" : "/try/store/";
+          const fallbackPath = decodedPath.startsWith("/try/graph/") ? "/try/graph/" : "/try/store/";
           return (
             (await caches.match(fallbackPath, { cacheName: SHELL_CACHE })) ||
             (await caches.match("/try/", { cacheName: SHELL_CACHE })) ||
@@ -208,14 +267,18 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (isStaticAsset(url.pathname)) {
+  if (isStaticAsset(decodedPath)) {
     event.respondWith(
       caches.open(ASSET_CACHE).then(async (cache) => {
         const cached = await cache.match(request);
-        const update = fetch(request)
+        // A fresh homepage must not boot yesterday's account dialog or
+        // forum module. Keep the last good copy for network failures.
+        const ui = /^\/try\/(?:store|community)\/.+\.(?:mjs|js|css)$/i.test(decodedPath);
+        const update = fetch(request, ui ? { cache: "no-cache" } : undefined)
           .then((response) => {
             if (
               response.ok &&
+              !response.redirected &&
               response.type === "basic" &&
               !isPrivateOrNoStore(response) &&
               !hasSensitiveVary(response)
@@ -225,11 +288,13 @@ self.addEventListener("fetch", (event) => {
             return response;
           })
           .catch(() => null);
+        const shellFallback = () => caches.match(request, { cacheName: SHELL_CACHE });
+        if (ui) return (await update) || cached || (await shellFallback()) || Response.error();
         if (cached) {
           event.waitUntil(update);
           return cached;
         }
-        return (await update) || Response.error();
+        return (await update) || (await shellFallback()) || Response.error();
       }),
     );
   }

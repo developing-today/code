@@ -3,6 +3,8 @@ id = "mastermind"
 name = "Mastermind"
 version = "0.1.0"
 description = "Mastermind: break a secret four-peg code of six colours in ten guesses, scored with black and white key pegs, with the secret hidden until the game ends."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

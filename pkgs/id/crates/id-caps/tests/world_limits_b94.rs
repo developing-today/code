@@ -29,7 +29,10 @@ fn memory_budget_tracks_charge_high_water_release_and_refusals() {
 #[test]
 fn journal_entry_charge_adds_fixed_overhead() {
     assert_eq!(journal_entry_charge(0), JOURNAL_ENTRY_OVERHEAD_BYTES);
-    assert_eq!(journal_entry_charge(256), 256 + JOURNAL_ENTRY_OVERHEAD_BYTES);
+    assert_eq!(
+        journal_entry_charge(256),
+        256 + JOURNAL_ENTRY_OVERHEAD_BYTES
+    );
 }
 
 #[test]

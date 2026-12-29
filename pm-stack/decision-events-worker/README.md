@@ -4,9 +4,12 @@ The Cloudflare half of the decision-set event pipeline. Decision-set
 activity events — `{eventId, setId, questionRef, type, payload, ts}` —
 land in three places, all idempotent on `eventId`:
 
-1. **Turso** (fleet-platform DB, table `decision_set_events`) — written
-   by the aggregator-side sync, following the fleet-platform pattern of
-   code#5690.
+1. **`fleet-platform` via `d1-gateway`** (table `decision_set_events`) —
+   written by the aggregator-side sync over the libSQL/Hrana HTTP
+   pipeline to `https://d1-gateway.developing-today.workers.dev/db/fleet-platform`
+   (`FLEET_PLATFORM_D1_URL`), with `FLEET_PLATFORM_URL` or
+   `DECISION_EVENTS_TURSO_URL` available for Turso rollback, following
+   the fleet-platform pattern of code#5690.
 2. **D1** (this Worker's `decision-events` database, same table shape —
    see `schema.sql`).
 3. **A Durable Object per set** (class `DecisionSetEvents`, keyed by
@@ -19,6 +22,7 @@ land in three places, all idempotent on `eventId`:
 | Route                                    | Auth          | Purpose                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ---------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /events` (alias `/webhook`)        | shared secret | Accept an event batch: `{events: [...]}` (or a bare array / single event). Stores new events in D1, fans them out to each set's Durable Object, returns `{accepted, inserted, duplicates, errors, fanout}`.                                                                                                                                                                                                 |
+| `GET /sets?limit=`                       | shared secret | List every set the Worker holds events for, newest activity first (`limit` defaults to 200, max 1000). Returns `{count, sets}` with per-set `{setId, events, firstTs, lastTs, lastEventId, lastType}`. The edge reads this to discover open sets without a machine (#13491).                                                                                                                                |
 | `GET /sets/<setId>/events?limit=&after=` | shared secret | Read a set's events back from D1, in `(ts, event_id)` order; the response's `nextAfter` is the composite cursor for the next page (see below).                                                                                                                                                                                                                                                              |
 | `GET /sets/<setId>/state`                | shared secret | The set's Durable Object state merged with D1's stored count.                                                                                                                                                                                                                                                                                                                                               |
 | `PUT /sets/<setId>/definitions`          | shared secret | Publish the set's question definitions (one sanitized document per set; `src/definitions.ts` is the contract — the set's page token and answer free text never cross). Re-publishing identical content is a no-op.                                                                                                                                                                                          |
@@ -43,9 +47,10 @@ configured the Worker fails closed (503 on every data route).
 
 `pm-stack/aggregator/scripts/sync-decision-events.ts` drains the
 aggregator's decision-event outbox (JSONL) to both this Worker and
-Turso. Credentials are resolved **by name** only:
+`fleet-platform` via `d1-gateway` (overridable to Turso via `FLEET_PLATFORM_URL` or `DECISION_EVENTS_TURSO_URL`).
+Credentials are resolved **by name** only:
 
-- Turso token: `turso.fleet-platform-rw-token`
+- `fleet-platform` gateway/Turso token (legacy name): `turso.fleet-platform-rw-token`
 - Webhook secret: `cloudflare.decision-events.webhook-secret`
 
 ## GitHub Actions release (#9335 Track B)
@@ -60,7 +65,7 @@ version to 100% with `cf workers deployments create`. The `promote`
 workflow input defaults to false, so a run can upload a version without
 changing the active deployment.
 
-The release uses `cf@1.0.0-rc.2` and Wrangler `4.163.0`, the compatible
+The release uses `cf@1.1.0` and Wrangler `4.173.1`, the compatible
 Build Output toolchain pinned in this package. The programmatic
 `cloudflare.config.ts` is the deployment declaration; `wrangler.toml`
 continues to support local Wrangler development and tests. Both retain
@@ -103,15 +108,33 @@ to writing to both Turso and this Worker.
 Initial database provisioning and the webhook secret remain operator setup:
 
 ```sh
-# Token by name, piped — never on disk/argv (fleet wrangler pattern):
+# Token by name, piped — never on disk/argv (fleet cf pattern):
 fleet secrets get cloudflare.api-token-day-to-day | \
-  python3 ~/tools/cloudflare/wrangler-authed.py d1 create decision-events
-# put the returned database_id in wrangler.toml, then:
+  python3 ~/tools/cloudflare/cf-authed.py d1 create --name decision-events
+# put the returned database_id in wrangler.toml + cloudflare.config.ts, then
+# apply the schema. cf d1 query takes the database id (not the name) and
+# has no --file input; full-line -- comments are stripped first because
+# cf's --sql parser rejects them (the nix-cache workaround):
 fleet secrets get cloudflare.api-token-day-to-day | \
-  python3 ~/tools/cloudflare/wrangler-authed.py d1 execute decision-events --remote --file schema.sql
-fleet secrets get cloudflare.decision-events.webhook-secret | \
-  python3 ~/tools/cloudflare/wrangler-secret.py  # or: wrangler secret put WEBHOOK_SECRET
+  python3 ~/tools/cloudflare/cf-authed.py d1 query 68ade85e-6835-46a8-af6a-a9f2f2d966ae \
+    --sql "$(grep -v '^[[:space:]]*--' schema.sql)"
+# Webhook secret: the value travels via a 0600 temp file and cf's @file
+# input — never argv, no trailing newline added:
+tmp=$(mktemp -d)
+fleet secrets get cloudflare.decision-events.webhook-secret > "$tmp/value"
+chmod 600 "$tmp/value"
+fleet secrets get cloudflare.api-token-day-to-day | \
+  python3 ~/tools/cloudflare/cf-authed.py workers secrets update WEBHOOK_SECRET \
+    --worker decision-events --text @"$tmp/value"
+shred -u "$tmp/value"; rmdir "$tmp"
 ```
+
+## Schedule / cron & CI posture
+
+- **Worker crons**: `wrangler.toml` and `cloudflare.config.ts` declare no `[triggers]` / `crons`, and `src/index.ts` exports no `scheduled` handler — `decision-events` is strictly webhook/request-driven.
+- **Upstream sync timer**: `pm-decision-events-sync.timer` (`OnUnitActiveUSec=5min,OnBootUSec=2min` on laptop user systemd) runs `pm-stack/aggregator/scripts/sync-decision-events.ts` to drain the outbox to Turso and this Worker (tracked in `doc/fleet-schedule-registry.md`, Surface 2b).
+- **Nightly CI tests**: `.github/workflows/pm-stack-tests.yml` runs daily at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch`, executing `pm-stack/decision-events-worker/test/*.test.ts` (tracked in `doc/fleet-schedule-registry.md`, Surface 4).
+- **Deploy workflows**: Automatic deploys on `main` run via `.github/workflows/decision-events-worker-deploy.yml` (push to `pm-stack/decision-events-worker/**`, `pm-stack/platform/workers.json`, or the workflow file, plus `workflow_dispatch`); manual versioned releases run via `.github/workflows/decision-events-worker-release.yml` (`workflow_dispatch`).
 
 ## Tests
 

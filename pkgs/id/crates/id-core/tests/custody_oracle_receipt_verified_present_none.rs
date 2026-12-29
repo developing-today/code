@@ -1,4 +1,4 @@
-//! Custody oracle: TAG_VERIFIED_PRESENT does not map to custody.
+//! Custody oracle: `TAG_VERIFIED_PRESENT` does not map to custody.
 //!
 //! Refs #10192
 

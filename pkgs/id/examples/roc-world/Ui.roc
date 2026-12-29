@@ -1,12 +1,16 @@
 import Line
 import RocJson
 
-## Pure semantic UI builder for the `#5849` vocabulary + 4 additive
-## multi-platform elements (`panel`, `split`, `status-bar`, `embed-slot`).
+## Pure semantic UI builder for the `#5849` vocabulary, 4 additive
+## multi-platform elements (`panel`, `split`, `status-bar`, `embed-slot`), and
+## 6 `semantic/2` elements (`meter`, `badge`, `toast`, `sparkline`, `tree`,
+## `tree-item`; `#21537`).
 ##
-## Emits the exact `semantic/1` JSON wire contract consumed by
-## `roc-web-wasm/web/renderer.mjs`, `WorldSurface::Semantic`, and `id-render`:
-## `{"kind":"semantic","version":1,"title":"...","root":{...},"actions":[...]}`
+## Emits the exact `semantic/1` or `semantic/2` JSON wire contract for
+## `plaza_view` (see `ABI.md`) consumed by `roc-web-wasm/web/renderer.mjs`,
+## `WorldSurface::Semantic`, and `id-render`:
+## `{"kind":"semantic","version":1|2,"title":"...","root":{...},"actions":[...]}`
+## (`render_json` emits `"version":2` iff any `semantic/2` element is present).
 ##
 ## Attributes are ALWAYS emitted inside `"attrs":{...}` so `#5849`'s `kind`
 ## attribute (`list`, `cell`, `alert`, `field`, `preference`, `embed-slot`)
@@ -218,6 +222,47 @@ Ui := {}.{
     ## Attach the `#5849` `disabled-when` binding slot.
     with_disabled_when : Node, Str -> Node
     with_disabled_when = |node, bind| with_attr(node, "disabled-when", StrVal(bind))
+
+    ## Attach a sanitized `id` attribute to an Element node.
+    with_id : Node, Str -> Node
+    with_id = |node, id| with_attr(node, "id", StrVal(id))
+
+    ## Attach a sanitized `title` attribute to an Element node.
+    with_title : Node, Str -> Node
+    with_title = |node, title| with_attr(node, "title", StrVal(title))
+
+    ## Append a sanitized action entry to a top-level semantic UI document.
+    with_action : Doc, Action -> Doc
+    with_action = |document_val, act| {
+        title: document_val.title,
+        root: document_val.root,
+        actions: List.append(document_val.actions, action(act.id, act.action, act.label)),
+    }
+
+    ## Element tag kind for an Element node, or `""` for a TextFragment.
+    kind_of : Node -> Str
+    kind_of = |node| match node {
+        TextFragment(_) => ""
+        Element(el) => el.kind
+    }
+
+    ## Whether an Element node carries an attribute matching `key` (case-insensitive).
+    has_attr : Node, Str -> Bool
+    has_attr = |node, key| {
+        wanted = lowercase_ascii(bytes_to_str(trim_spaces_bytes(Str.to_utf8(Line.sanitize(key)))))
+        if wanted == "" {
+            Bool.False
+        } else {
+            match node {
+                TextFragment(_) => Bool.False
+                Element(el) => List.any(el.attrs, |a| lowercase_ascii(a.key) == wanted)
+            }
+        }
+    }
+
+    ## Whether a document requires `semantic/2` wire framing (contains any v2 element).
+    is_semantic_v2 : Doc -> Bool
+    is_semantic_v2 = |document_val| wire_version(document_val.root) == 2
 
     sanitize_attr_value : AttrValue -> AttrValue
     sanitize_attr_value = |v| match v {
@@ -1664,4 +1709,20 @@ expect {
     kept = Str.join_with(List.repeat("7", 512), ",")
     Str.starts_with(plain, "{\"kind\":\"semantic\",\"version\":1,")
     and Str.contains(long, "\"points\":\"${kept}\"")
+}
+
+# Inspection and fluent builder helpers: kind_of, has_attr, with_id, with_title, with_action, is_semantic_v2
+expect {
+    btn = Ui.with_title(Ui.with_id(Ui.text("Launch"), "launch-btn"), "Open Super")
+    d1 = Ui.with_action(Ui.doc("Reception", Ui.page("P", [btn]), []), Ui.action("go", "open", "Go"))
+    d2 = Ui.doc("Metrics", Ui.page("P", [Ui.badge("info", "ok")]), [])
+    Ui.kind_of(btn) == "text"
+    and Ui.kind_of(Ui.inline("raw")) == ""
+    and Ui.has_attr(btn, "ID")
+    and Ui.has_attr(btn, "title")
+    and !Ui.has_attr(btn, "class")
+    and !Ui.has_attr(Ui.inline("raw"), "id")
+    and List.len(d1.actions) == 1
+    and !Ui.is_semantic_v2(d1)
+    and Ui.is_semantic_v2(d2)
 }

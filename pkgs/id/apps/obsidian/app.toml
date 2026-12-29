@@ -3,6 +3,8 @@ id = "obsidian"
 name = "Vault"
 version = "0.1.0"
 description = "Write Markdown notes, connect them with [[links]] and follow backlinks."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

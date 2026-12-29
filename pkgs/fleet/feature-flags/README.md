@@ -83,3 +83,8 @@ export default {
 ```sh
 node --experimental-strip-types --test test/ofrep.test.ts
 ```
+
+## Scheduled verification & fleet registry
+
+- **Scheduled CI workflows:** For scheduled `pkgs/fleet` verification, see [`.github/workflows/fleet-rust-tests.yml`](../../../.github/workflows/fleet-rust-tests.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`, `60 min` timeout) and [`.github/workflows/fleet-docs.yml`](../../../.github/workflows/fleet-docs.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`, `30 min` timeout).
+- **Fleet schedule registry:** Indexed under Surface 4 (GitHub Actions) and Surface 7 (Cloudflare Worker cron triggers) in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).

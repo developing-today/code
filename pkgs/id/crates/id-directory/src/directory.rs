@@ -112,12 +112,14 @@ pub use id_core::Refusal;
 /// the historical one callers use.
 pub use id_sync::envelope::{Envelope, EnvelopeKind};
 
+#[collapse_debuginfo(yes)]
 macro_rules! refuse {
     ($kind:ident, $($arg:tt)*) => {
         return Err(Refusal::$kind(format!($($arg)*)).into())
     };
 }
 
+#[collapse_debuginfo(yes)]
 macro_rules! refuse_unless {
     ($cond:expr, $kind:ident, $($arg:tt)*) => {
         if !$cond {
@@ -4482,7 +4484,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_drops_a_torn_final_fragment_and_truncates_the_journal() {
+    fn test_replay_drops_a_torn_final_fragment_and_truncates_the_journal() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("directory.jsonl");
         let mut directory = Directory::new();
@@ -4507,7 +4509,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_drops_a_parseable_but_unterminated_final_entry() {
+    fn test_replay_drops_a_parseable_but_unterminated_final_entry() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("directory.jsonl");
         let mut directory = Directory::new();
@@ -4528,7 +4530,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_refuses_a_terminated_corrupt_final_line() {
+    fn test_replay_refuses_a_terminated_corrupt_final_line() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("directory.jsonl");
         let mut directory = Directory::new();

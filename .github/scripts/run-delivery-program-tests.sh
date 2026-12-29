@@ -73,6 +73,9 @@ run_suite "tofu-plan-safe" bash .github/scripts/check-tofu-plan-safe.test.sh
 run_suite "two-secret-proof" bash .github/scripts/fleet-two-secret-proof.test.sh
 run_suite "worker-adapter" bash .github/scripts/delivery-worker-release.test.sh
 run_suite "binary-adapter" bash .github/scripts/delivery-binary-release.test.sh
+run_suite "baseline-seeder" python3 -I scripts/test_seed_delivery_baselines.py
+run_suite "laptop-systemd" bash infra/fleet-converge/systemd/test-install-units.sh
+run_suite "live-workers-drift" python3 -I scripts/test_check_live_workers_drift.py
 
 if [ -f "$ROOT/.github/scripts/delivery-scripts.test.sh" ]; then
   run_suite "delivery-scripts" bash .github/scripts/delivery-scripts.test.sh

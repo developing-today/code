@@ -303,3 +303,27 @@ fn generic_list_pattern_matching_translates_globs() {
     // …while the glob's own wildcards work: ? is exactly one character.
     assert_eq!(run(&["a?b".to_string()]), 2);
 }
+
+#[test]
+fn owner_is_reserved_for_the_exact_generic_dimension() {
+    use atlas_core::launchpad::{OWNER_DIMENSION, owner_dimension};
+
+    let mut dims = builtin_manifest().dimensions;
+    dims.push(owner_dimension());
+    manifest_with(dims).validate().expect("canonical owner");
+    for (shape, semantics, column) in [
+        (Shape::GenericList, Semantics::Pattern, None),
+        (Shape::GenericList, Semantics::Exact, Some("client")),
+        (Shape::ScalarIn, Semantics::Exact, Some("client")),
+        (Shape::JsonList, Semantics::Exact, Some("topics")),
+        (Shape::TimestampRange, Semantics::Exact, Some("created_at")),
+    ] {
+        let invalid = manifest_with(vec![dim(OWNER_DIMENSION, shape, semantics, column)]);
+        assert!(invalid.validate().is_err());
+        let db = Connection::open_in_memory().expect("db");
+        write_manifest_table(&db, &invalid);
+        let loaded = load_manifest(&db, &["main"]);
+        assert!(loaded.warning.is_some());
+        assert_eq!(loaded.manifest, builtin_manifest());
+    }
+}

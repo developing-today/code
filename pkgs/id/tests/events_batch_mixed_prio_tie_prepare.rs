@@ -1,4 +1,8 @@
 //! Mixed priority and lexical tie-break PrepareHook oracle for `EventsAdmission::admit_batch` (P-WR-02, issue #10192).
+//!
+//! ABI drift audit (`2026-12-26T03:19:32Z`): Rust-only integration test oracle with no C FFI
+//! exports or Roc host shims; verified free of drift against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

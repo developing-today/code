@@ -1,5 +1,7 @@
 //! Exercise the same offline preflight command a terminal user runs.
 
+#![expect(clippy::unwrap_used)]
+
 use std::fs;
 use std::process::Command;
 
@@ -37,7 +39,9 @@ fn world_preflight_reads_a_manifest_without_joining_or_writing() {
 
     let invoke = |json| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_id"));
-        command.args(["world", "preflight", "--manifest"]).arg(&path);
+        command
+            .args(["world", "preflight", "--manifest"])
+            .arg(&path);
         if json {
             command.arg("--json");
         }
@@ -59,7 +63,10 @@ fn world_preflight_reads_a_manifest_without_joining_or_writing() {
     assert_eq!(report["surface"], "cli_terminal");
     assert_eq!(report["verification"], "local_manifest_integrity");
     assert_eq!(report["live_checks_performed"], false);
-    assert_eq!(report["parity_card"].as_str(), stdout.split_once('\n').map(|(_, body)| body));
+    assert_eq!(
+        report["parity_card"].as_str(),
+        stdout.split_once('\n').map(|(_, body)| body)
+    );
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 
@@ -147,7 +154,9 @@ fn world_preflight_expected_digest_refuses_other_valid_manifests() {
     fs::write(&path, second.to_canonical_json().unwrap()).unwrap();
     let invoke = |json: bool, expected: &str| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_id"));
-        command.args(["world", "preflight", "--manifest"]).arg(&path);
+        command
+            .args(["world", "preflight", "--manifest"])
+            .arg(&path);
         command.args(["--expect-manifest-digest", expected]);
         if json {
             command.arg("--json");
@@ -208,7 +217,9 @@ fn world_preflight_minimal_build_refuses_without_a_report_or_file_change() {
         .unwrap();
     assert!(!output.status.success(), "{output:?}");
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("this build has no world-state support"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("this build has no world-state support")
+    );
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }

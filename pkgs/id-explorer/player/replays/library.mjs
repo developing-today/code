@@ -1,3 +1,4 @@
+import { readRunKeys } from "../club/score-proof.mjs";
 import { mountReplayLibrary } from "../replay-library.mjs";
 import { inspect } from "../replay-inspect.mjs";
 import { createLocalRunStore, mountReplayPanel } from "../replay-viewer.mjs";
@@ -34,17 +35,54 @@ document.querySelector("#open-peer").addEventListener("click", async () => {
     if (current === selection) peerNotice.textContent = "Could not open peer files. " + error.message;
   }
 });
+function showRoutes(pin) {
+  const details = document.querySelector("#routes");
+  const commands = document.querySelector("#commands");
+  if (!/^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/.test(location.origin)) { details.hidden = true; return; }
+  const base = "id-replay --store public-replays --pin " + pin;
+  function add(label, command) {
+    const title = document.createElement("p");
+    title.textContent = label;
+    const code = document.createElement("code");
+    code.textContent = command;
+    commands.append(title, code);
+  }
+  add("HTTPS from this site", base + " fetch --origin " + location.origin + " --mirror");
+  let started = false;
+  const reveal = async () => {
+    if (!details.open || started) return;
+    started = true;
+    try {
+      const { replays } = await (await get("/.well-known/id-graph")).json();
+      if (replays?.schema !== "id.replay.routes/v1" ||
+          replays.inventory !== location.origin + "/try/replay-objects/v1/") throw Error();
+      const provider = replays.providers?.[0];
+      if (!provider) return;
+      const { endpoint, relay } = provider;
+      if (!/^[a-f0-9]{64}$/.test(endpoint) || typeof endpoint !== "string" ||
+          typeof relay !== "string" || !/^https:\/\/[a-z0-9.-]+\/$/.test(relay)) throw Error();
+      add("Iroh replica via " + new URL(relay).hostname,
+        base + " --relay " + relay + " --relay-only pull --peer " + endpoint + " --mirror");
+    } catch {
+      commands.append(document.createTextNode(" Iroh directory unavailable."));
+    }
+  };
+  details.addEventListener("toggle", reveal);
+  reveal();
+}
+
 async function start() {
   const [registry, profile] = await Promise.all([
-    get("/.well-known/id-run-keys.json").then(r => r.json()),
+    readRunKeys(path => get(path).then(r => r.json())),
     get("/try/player/profile").then(r => r.json()).catch(() => null),
   ]);
   const key = registry.keys?.[0];
   if (registry.issuer !== location.origin || key?.algorithm !== "Ed25519" ||
       !/^[a-f0-9]{64}$/.test(key.publicKey)) throw Error("Unexpected signing authority.");
   document.querySelector("#public-key").textContent = key.publicKey;
+  showRoutes(key.publicKey);
   status.textContent = profile?.id ? "Signed in. Deposits are public and permanent."
-    : "Browsing public replays. Sign in to deposit a copy.";
+    : "Browsing public replays. Sign in to sync your runs automatically.";
   mountReplayLibrary(document.querySelector("#objects"), {
     initialId: new URL(location.href).searchParams.get("id"),
     viewerId: profile?.id ?? null, pins: [key.publicKey], inspect,

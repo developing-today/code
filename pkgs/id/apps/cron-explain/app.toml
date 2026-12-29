@@ -3,6 +3,8 @@ id = "cron-explain"
 name = "Cron & systemd Timer Explainer"
 version = "0.1.0"
 description = "Explain a cron line or a systemd OnCalendar expression in plain words and list its next five run times after a chosen UTC moment."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"
@@ -13,7 +15,7 @@ mode = "adapter"
 route = "/cron-explain"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/cron-explain-web.wasm"

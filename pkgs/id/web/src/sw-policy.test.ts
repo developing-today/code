@@ -184,6 +184,20 @@ describe("classifyRequest", () => {
       "passthrough",
     );
   });
+
+  it("passes Authorization headers, case-variant/capability query params, and URL userinfo through", () => {
+    const authHeader = new Headers({ authorization: "Bearer ucan-token-123" });
+    expect(classifyRequest({ ...get("/blob/abc123"), headers: authHeader }, ORIGIN)).toBe("passthrough");
+    expect(classifyRequest({ ...get("/edit/notes.md", "navigate"), headers: authHeader }, ORIGIN)).toBe("passthrough");
+    expect(classifyRequest({ ...get("/assets/main.ab12cd34.js"), headers: authHeader }, ORIGIN)).toBe("passthrough");
+    for (const query of ["Token=secret", "TOKEN=secret", "access_token=abc", "grant=g1", "ucan=u1", "capability=c1"]) {
+      expect(classifyRequest(get(`/blob/abc123?${query}`), ORIGIN)).toBe("passthrough");
+      expect(classifyRequest(get(`/edit/notes.md?${query}`, "navigate"), ORIGIN)).toBe("passthrough");
+    }
+    expect(
+      classifyRequest({ method: "GET", url: "http://user:pass@localhost:3000/blob/abc123", mode: "cors" }, ORIGIN),
+    ).toBe("passthrough");
+  });
 });
 
 describe("isCacheableBlobResponse", () => {
@@ -202,6 +216,19 @@ describe("isCacheableBlobResponse", () => {
     const redirected = blob("x");
     Object.defineProperty(redirected, "redirected", { value: true });
     expect(isCacheableBlobResponse(redirected)).toBe(false);
+    expect(
+      isCacheableBlobResponse(blob("x", { headers: { "cache-control": "private, max-age=31536000, immutable" } })),
+    ).toBe(false);
+    const withSetCookie = blob("x");
+    const baseHeaders = withSetCookie.headers;
+    Object.defineProperty(withSetCookie, "headers", {
+      value: {
+        has: (name: string) => name.toLowerCase() === "set-cookie" || baseHeaders.has(name),
+        get: (name: string) =>
+          name.toLowerCase() === "set-cookie" ? "session=secret; HttpOnly" : baseHeaders.get(name),
+      },
+    });
+    expect(isCacheableBlobResponse(withSetCookie)).toBe(false);
   });
 
   it("answers an unkept blob offline with an uncacheable 503", () => {
@@ -345,7 +372,9 @@ describe("createShellWorker", () => {
   });
 
   it("shows the offline page when navigation cannot open or read the cache", async () => {
-    const { caches, worker } = setup(async () => { throw new TypeError("offline"); });
+    const { caches, worker } = setup(async () => {
+      throw new TypeError("offline");
+    });
     const pages = await caches.open(pagesCacheName(MANIFEST));
     const unavailable = new DOMException("cache unavailable", "SecurityError");
     vi.spyOn(caches, "open").mockRejectedValueOnce(unavailable);
@@ -481,7 +510,9 @@ describe("createShellWorker", () => {
   });
 
   it("returns an offline miss for a blob if both cache and network are unavailable", async () => {
-    const { caches, worker } = setup(async () => { throw new TypeError("offline"); });
+    const { caches, worker } = setup(async () => {
+      throw new TypeError("offline");
+    });
     vi.spyOn(caches, "open").mockRejectedValueOnce(new DOMException("cache unavailable", "SecurityError"));
     const response = await worker.respond(new Request(`${ORIGIN}/blob/abc123`));
     expect(response?.status).toBe(503);
@@ -530,6 +561,16 @@ describe("createShellWorker", () => {
     expect(worker.respond(navigate("/"))).toBeNull();
     expect(worker.respond(new Request(`${ORIGIN}/assets/main.ab12cd34.js`))).toBeNull();
     expect(worker.respond(new Request(`${ORIGIN}/blob/abc123`))).toBeNull();
+  });
+
+  it("returns the live no-store page even when CacheStorage eviction throws", async () => {
+    const { caches, worker } = setup(async () =>
+      html("private live page", { headers: { "cache-control": "no-store" } }),
+    );
+    vi.spyOn(caches, "open").mockRejectedValueOnce(new DOMException("cache denied", "SecurityError"));
+    const live = await worker.respond(navigate("/settings"));
+    expect(live?.status).toBe(200);
+    expect(await live?.text()).toBe("private live page");
   });
 
   it("leaves passthrough requests to the browser", () => {

@@ -3,6 +3,8 @@ id = "dipole-antenna"
 name = "Dipole and Antenna Lengths"
 version = "0.1.0"
 description = "Half-wave dipole, quarter-wave vertical and folded dipole element lengths from the frequency, shortened by a velocity factor for end effect, in exact decimal arithmetic with a saved list of results."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

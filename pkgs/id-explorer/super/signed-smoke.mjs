@@ -43,7 +43,7 @@ async function asset(path){
     await asset(new URL(match[1],'http://localhost'+path).pathname)
   }
 }
-for(const file of ['index.html','hotel.css','main.mjs'])await asset('/try/super/'+file)
+for(const file of ['index.html','hotel.css','fixtures.css','main.mjs'])await asset('/try/super/'+file)
 const accounts={
   a:{id:'u-'+'1'.repeat(64),alias:'Rowan',guest:false},
   b:{id:'u-'+'2'.repeat(64),alias:'Kestrel',guest:false}
@@ -58,7 +58,12 @@ const control=`<!doctype html><button>Switch to Rowan</button>
 const {outputFiles}=await build({
   stdin:{contents:`
     import {superRequest,SuperWorld} from './world.mjs'
+    import {routeSaves,serveSaves,savePath} from '../src/save-objects.mjs'
     export {SuperWorld}
+    export class LocalSaves {
+      constructor(state,env){this.state=state;this.env=env}
+      fetch(request){return serveSaves(this.state,this.env.STORE,request)}
+    }
     const files=${JSON.stringify(files)},accounts=${JSON.stringify(accounts)}
     const noStore={'cache-control':'private, no-store'}
     export default {fetch(request,env){
@@ -74,6 +79,12 @@ const {outputFiles}=await build({
         if(path==='/api/super/world')return superRequest(request,env,null)
         if(path==='/try/player/profile')return Response.json({id:null},{headers:noStore})
       }
+      if(!account&&cookies.includes('visitor=out')){
+        if(path==='/try/store/api')return Response.json({actor:{guest:true},listings:[]},{headers:noStore})
+        const file=files[path==='/try/super/'?path+'index.html':path]
+        if(file)return new Response(file[1],{headers:{'content-type':file[0]}})
+      }
+      if(path===savePath)return routeSaves(request,env.STORE,account)
       if(!account)return new Response('No local identity',{status:401})
       if(path==='/api/super/world')return superRequest(request,env,account.id)
       const json=data=>Response.json(data,{headers:noStore})
@@ -94,7 +105,7 @@ const options={
   workers:[{name:'super-signed-worker',
     modules:[{type:'ESModule',path:'signed-entry.mjs',contents:outputFiles[0].text}],
     compatibilityDate:'2026-10-01',
-    durableObjects:{SUPER_WORLD:{className:'SuperWorld',useSQLite:true}}}]
+    durableObjects:{STORE:{className:'LocalSaves',useSQLite:true},SUPER_WORLD:{className:'SuperWorld',useSQLite:true}}}]
 }
 let mf,browser,origin,hotel
 const errors=[],secret='Private delivery '+randomUUID(),draft='Discard '+randomUUID()
@@ -116,6 +127,42 @@ async function change(context,key){
   const response=await context.request.post(origin+'/fixture/'+key)
   assert.equal(response.status(),200)
   await response.dispose()
+}
+// Exercise a real cookie race before the first welcome. Delay the store
+// response while a different tab changes the HttpOnly fixture cookie.
+// The server must refuse the cached owner before publishing a player.
+async function initialSwitch(from,to){
+  const context=await browser.newContext({serviceWorkers:'block'})
+  try{
+    await change(context,from)
+    const other=await context.newPage()
+    await other.goto(origin+'/fixture')
+    const page=await context.newPage(),sent=[],received=[]
+    page.setDefaultTimeout(15000)
+    page.on('pageerror',err=>errors.push(err.name+' during identity switch'))
+    page.on('websocket',ws=>{
+      ws.on('framesent',({payload})=>sent.push(JSON.parse(String(payload)).type))
+      ws.on('framereceived',({payload})=>received.push(JSON.parse(String(payload)).type))
+    })
+    let delayed
+    await page.route('**/try/store/api',async route=>{
+      delayed??=(async()=>{
+        const response=await route.fetch()
+        assert.equal(response.status(),200)
+        const status=await other.evaluate(async next=>(await fetch('/fixture/'+next,{method:'POST'})).status,to)
+        assert.equal(status,200)
+        return response
+      })()
+      await route.fulfill({response:await delayed})
+    })
+    await page.goto(hotel)
+    await page.locator('#title').filter({hasText:'Account changed'}).waitFor()
+    assert.ok(delayed)
+    assert.deepEqual(sent,['hi'])
+    assert.deepEqual(received,[])
+    assert.deepEqual(errors,[])
+    console.log('PASS · first admission refused across cookie change',from,'to',to)
+  }finally{await context.close()}
 }
 async function visitor(key){
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1120,height:780}})
@@ -160,7 +207,7 @@ async function inbox(page){
 }
 async function allow(page,key){
   await inbox(page)
-  await press(page,'Allow '+accounts[key].alias+' · '+actor(key).slice(-8))
+  await press(page,'Allow '+accounts[key].alias)
   await page.getByText('Allowed. Both people must choose Allow before exchanging mail.').waitFor()
 }
 async function absent(page){
@@ -249,7 +296,7 @@ async function accountSwitch(a,b){
   assert.equal(mailCount(),sent)
   await inbox(page)
   await page.getByText('No postcards waiting.').waitFor()
-  await page.getByText('Your address ends in '+actor('b').slice(-8)+'.').waitFor()
+  await page.getByText('Your mailbox').waitFor()
   await absent(page)
   assert.equal(a.cards.length,received)
   await close(page)
@@ -279,6 +326,147 @@ async function accountSwitch(a,b){
   console.log('PASS · two signed-in identities, guarded mail, offline resume, cookie switch, second-tab safety dismissal, inbox isolation')
 }
 
+// #27757: keep one browser profile and one origin while switching HttpOnly
+// cookies. Walk with the actual controls and publish via SuperWorld.
+async function boothProfiles(client){
+  const {page,context,welcomes}=client
+  await close(page)
+  const position=axis=>page.locator('#world').evaluate((el,axis)=>+el.dataset[axis],axis)
+  async function walk(axis,target){
+    for(let k=0;k<5;k++){
+      const delta=target-await position(axis)
+      if(Math.abs(delta)<=10)return
+      const sign=Math.sign(delta)
+      const key=axis==='x'?(sign>0?'ArrowRight':'ArrowLeft'):(sign>0?'ArrowDown':'ArrowUp')
+      await page.keyboard.down(key)
+      try{
+        await page.waitForFunction(([axis,sign,dest])=>{
+          const el=document.querySelector('#world')
+          return (+el.dataset[axis]-dest)*sign>=-6
+        },[axis,sign,target],{timeout:25000})
+      }finally{await page.keyboard.up(key)}
+    }
+    assert.ok(Math.abs(target-await position(axis))<=10,'Missed hall table on '+axis)
+  }
+  async function table(){
+    if(await position('x')<840){
+      // Cross Reception below the low lounge, approach the table from the west.
+      await walk('y',3210)
+      await walk('x',1170)
+      await walk('y',3060)
+      await walk('x',1264)
+    }
+    await page.locator('#hint').filter({hasText:'Dress table'}).waitFor()
+    await page.keyboard.press('x')
+    await page.locator('#title').filter({hasText:'Hall table'}).waitFor()
+    return page.getByRole('combobox',{name:'Seats',exact:true})
+  }
+  async function rejoin(key){
+    const previous=welcomes.length
+    await change(context,key)
+    await page.reload()
+    await until('new booth profile',()=>welcomes.length>previous)
+    assert.equal(welcomes.at(-1),actor(key))
+    await online(page,1)
+  }
+  const initial=await table()
+  assert.equal(await initial.inputValue(),'0')
+  await initial.selectOption('2')
+  await press(page,'Share with room')
+  await page.locator('#panel').waitFor({state:'hidden'})
+  const personal=await table()
+  assert.equal(await personal.inputValue(),'2')
+  await personal.selectOption('4')
+  await press(page,'Keep on device')
+  await page.locator('#panel').waitFor({state:'hidden'})
+  await rejoin('a')
+  assert.equal(await (await table()).inputValue(),'4')
+  await close(page)
+  await rejoin('b')
+  assert.equal(await (await table()).inputValue(),'2')
+  await close(page)
+  await rejoin('a')
+  assert.equal(await (await table()).inputValue(),'4')
+  console.log('PASS · same browser kept A’s personal booth through reload, showed B the shared design and restored A')
+}
+
+// #27943: use the actual archive endpoints and a new, empty browser profile.
+// Only the two throwaway fixture identities can access this worker.
+async function privateRoute(client){
+  const {page,context}=client
+  const openJournal=async page=>{await menu(page);await press(page,'Route journal')}
+  const saveRequest=r=>new URL(r.url()).pathname==='/try/store/saves'
+  const uploads=[]
+  page.on('response',r=>{if(saveRequest(r))uploads.push(r)})
+  await close(page)
+  await openJournal(page)
+  await button(page,'Private archive').waitFor()
+  assert.equal(uploads.length,0,'Backup requires consent')
+  await press(page,'Back up new routes privately')
+  await button(page,'Pause private backup').waitFor()
+  await close(page)
+  // The east-facing chair is immediately below the table's west edge.
+  await page.keyboard.down('ArrowDown')
+  try{await page.locator('#hint').filter({hasText:'Sit'}).waitFor()}
+  finally{await page.keyboard.up('ArrowDown')}
+  await page.keyboard.press('x')
+  await page.locator('#world[data-motion=seated]').waitFor()
+  await page.locator('#settings').click()
+  const values={cameraZoom:'1.25',tapWalk:'false',leftHanded:'true',controlSize:'compact',showPad:'on',runMode:'hold',fullScreen:'false'}
+  for(const [key,value] of Object.entries(values))await page.locator('#pref-'+key).selectOption(value)
+  await press(page,'Done')
+
+  await openJournal(page)
+  const end=async p=>{
+    const slider=p.getByRole('slider',{name:'Event number'})
+    await slider.press('End')
+    await p.getByText(/Seated · square marks cushion, dot marks feet/).waitFor()
+  }
+  await end(page)
+  // Let the normal 15-second journal sync upload the recorded page.
+  const uploaded=uploads.at(-1)??await page.waitForResponse(saveRequest,{timeout:30000})
+  assert.ok(uploaded.ok(),'SQLite archive accepted the journal page')
+  await uploaded.finished()
+  await context.close()
+
+  const next=await visitor('a'),p=next.page
+  await online(p,1)
+  await openJournal(p)
+  await button(p,'Back up new routes privately').waitFor()
+  await press(p,'Private archive')
+  await p.getByText('Private archive · select a route',{exact:true}).waitFor()
+  const route=button(p,'Delete').first().locator('..').getByRole('button').first()
+  const [read]=await Promise.all([p.waitForResponse(saveRequest),route.click()])
+  assert.ok(read.ok())
+  await end(p)
+  const saved=p.locator('#content small').filter({hasText:'Camera Close'})
+  const prefs=await saved.innerText()
+  for(const label of ['Tap walking off','Move with right hand','compact buttons','Pad on','Run hold','Keep browser bars'])
+    assert.ok(prefs.includes(label),label)
+
+  // Cookie switches before the cross-tab notification. A stale read must be
+  // refused by the archive even if the old page is still visible.
+  await change(next.context,'b')
+  const forbidden=await next.context.request.post(origin+'/try/store/saves',{
+    headers:{origin,'content-type':'application/octet-stream','x-id-save':read.request().headers()['x-id-save']}
+  })
+  assert.equal(forbidden.status(),403)
+  await forbidden.dispose()
+  const other=await next.context.newPage()
+  await other.goto(origin+'/fixture')
+  await other.evaluate(()=>localStorage.setItem('id.launchpad.auth-changed',crypto.randomUUID()))
+  await p.bringToFront()
+  await p.locator('#title').filter({hasText:'Account changed'}).waitFor()
+  assert.equal(await saved.count(),0)
+  await reloadAs(next,'b')
+  assert.equal(await saved.count(),0)
+  await openJournal(p)
+  await press(p,'Private archive')
+  await p.getByText('No recordings here.',{exact:true}).waitFor()
+  assert.equal(await saved.count(),0)
+  console.log('PASS · opted-in signed route and seated control settings restored to a fresh session, denied after account change')
+}
+
 async function privateRoom(a,b){
   const owner=a.page,guest=b.page
   const open=async p=>{await p.bringToFront();await menu(p);await press(p,'Rooms')}
@@ -295,6 +483,8 @@ async function privateRoom(a,b){
   await press(owner,'Create invite')
   const input=owner.getByLabel('Invite link',{exact:true})
   await input.waitFor()
+  assert.equal(await input.inputValue(),'••••••••')
+  await press(owner,'Show invite link')
   const link=new URL(await input.inputValue())
   const hash=new URLSearchParams(link.hash.slice(1))
   assert.equal(link.origin,origin)
@@ -379,11 +569,15 @@ try{
   assert.ok(['localhost','127.0.0.1','[::1]'].includes(service.hostname))
   origin=service.origin
   hotel=origin+'/try/super/'
-  browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome'})
+  browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_BIN||undefined})
+  await initialSwitch('out','a')
+  await initialSwitch('a','out')
   const a=await visitor('a'),b=await visitor('b')
   await Promise.all([online(a.page,2),online(b.page,2)])
   if(rooms)await privateRoom(a,b)
   await accountSwitch(a,b)
+  await boothProfiles(a)
+  await privateRoute(a)
   assert.deepEqual(errors,[])
 }finally{
   await browser?.close()

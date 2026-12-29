@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { AUTOSAVE_DEBOUNCE_MS, AutoSaveManager } from "./auto-save";
 import { createNavigation, type Navigation } from "./navigation";
 
 /**
@@ -36,21 +37,26 @@ function errorResponse(status: number): Response {
 function deferredFetch(): {
   fetchFn: typeof fetch;
   pending: Map<string, DeferredResponse>;
+  calls: string[];
 } {
   const pending = new Map<string, DeferredResponse>();
-  const fetchFn = ((url: string) =>
-    new Promise<Response>((resolvePromise, rejectPromise) => {
+  const calls: string[] = [];
+  const fetchFn = ((url: string) => {
+    calls.push(url);
+    return new Promise<Response>((resolvePromise, rejectPromise) => {
       pending.set(url, {
         resolve: (html: string) => resolvePromise(okResponse(html)),
         resolveStatus: (status: number) => resolvePromise(errorResponse(status)),
         reject: (err: unknown) => rejectPromise(err),
       });
-    })) as typeof fetch;
-  return { fetchFn, pending };
+    });
+  }) as typeof fetch;
+  return { fetchFn, pending, calls };
 }
 
 let nav: Navigation;
 let pending: Map<string, DeferredResponse>;
+let fetchCalls: string[];
 let onMainSwapped: Mock<() => void>;
 let onPartialSwapped: Mock<(targetSelector: string) => void>;
 let closeEditor: Mock<() => void>;
@@ -60,6 +66,7 @@ beforeEach(() => {
   window.history.pushState(null, "", "/");
   const stub = deferredFetch();
   pending = stub.pending;
+  fetchCalls = stub.calls;
   vi.stubGlobal("fetch", stub.fetchFn);
   onMainSwapped = vi.fn();
   onPartialSwapped = vi.fn();
@@ -150,9 +157,65 @@ describe("navigateTo supersession", () => {
     expect(document.getElementById("main")!.innerHTML).toBe("");
     expect(onMainSwapped).not.toHaveBeenCalled();
   });
+
+  it("closes the editor before a renamed destination fetch can overlap an old-name autosave", async () => {
+    vi.useFakeTimers();
+    try {
+      const files = new Map([["old.md", "intended edits"]]);
+      // The successful rename has already moved the saved content to its new
+      // path before the destination page starts loading.
+      files.set("new.md", files.get("old.md")!);
+      files.delete("old.md");
+      const autoSave = new AutoSaveManager(async () => {
+        files.set("old.md", "stale autosave snapshot");
+        return { ok: true };
+      });
+      closeEditor.mockImplementation(() => autoSave.cancel());
+      autoSave.onContentChange();
+
+      const navigation = nav.navigateTo("/edit/new.md", true, true);
+      await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS);
+
+      const closedBeforeResponse = closeEditor.mock.calls.length === 1;
+      const oldPathWasRecreated = files.has("old.md");
+      const contentAtNewPath = files.get("new.md");
+      pending.get("/edit/new.md")!.resolve("<p>renamed document</p>");
+      await navigation;
+
+      // Oracle: closeEditor cancels the old-name autosave before the deferred
+      // response can settle; ordinary navigation keeps its existing supersession
+      // contract in the tests above.
+      expect(closedBeforeResponse).toBe(true);
+      expect(oldPathWasRecreated).toBe(false);
+      expect(contentAtNewPath).toBe("intended edits");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("fetchPartial supersession (per target)", () => {
+  it("keeps a slow peers refresh in flight and allows a later poll to update", async () => {
+    const slow = nav.fetchPartial("/api/peers", "#peers-content", { skipIfInFlight: true });
+    // This second tick represents the 10-second interval firing before
+    // the first successful response arrives.
+    const overlapping = nav.fetchPartial("/api/peers", "#peers-content", { skipIfInFlight: true });
+
+    expect(fetchCalls).toEqual(["/api/peers"]);
+    await overlapping;
+    pending.get("/api/peers")!.resolve("<li>slow peers response</li>");
+    await slow;
+    expect(document.querySelector("#peers-content")!.innerHTML).toBe("<li>slow peers response</li>");
+
+    const later = nav.fetchPartial("/api/peers", "#peers-content", { skipIfInFlight: true });
+    expect(fetchCalls).toEqual(["/api/peers", "/api/peers"]);
+    pending.get("/api/peers")!.resolve("<li>later peers response</li>");
+    await later;
+
+    expect(document.querySelector("#peers-content")!.innerHTML).toBe("<li>later peers response</li>");
+    expect(onPartialSwapped).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps the newer list content when the stale search response resolves last", async () => {
     const stale = nav.fetchPartial("/api/files?search=ab", "#file-list-content");
     const fresh = nav.fetchPartial("/api/files?search=abc", "#file-list-content");
@@ -273,4 +336,90 @@ it("retains the latest page and query for Back without adding a search history e
   expect(window.location.search).toBe("?page=3&show_deleted=true");
   expect(window.history.length).toBe(size);
   expect(document.getElementById("file-list-content")?.textContent).toBe("third");
+});
+
+it("times out a hung fetchPartial and navigateTo without retrying", async () => {
+  vi.useFakeTimers();
+  const hrefBefore = window.location.href;
+  const fetchMock = vi.fn(
+    (_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    const partial = nav.fetchPartial("/api/peers", "#peers-content");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await partial;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onPartialSwapped).not.toHaveBeenCalled();
+
+    const navigation = nav.navigateTo("/files");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await navigation;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(window.location.href).not.toBe(hrefBefore);
+    expect(window.location.href).toContain("/files");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+describe("fetchPartial focus restoration (#26293)", () => {
+  it("returns focus to the successor of the invoking control after a swap", async () => {
+    const target = document.getElementById("file-list-content")!;
+    target.innerHTML = `<button id="refresh-list" type="button">Refresh</button>`;
+    const before = document.getElementById("refresh-list")!;
+    before.focus();
+    expect(document.activeElement).toBe(before);
+
+    const partial = nav.fetchPartial("/api/files", "#file-list-content");
+    pending.get("/api/files")!.resolve(`<button id="refresh-list" type="button">Refresh</button><p>new</p>`);
+    await partial;
+
+    const after = document.getElementById("refresh-list")!;
+    expect(after).not.toBe(before);
+    expect(document.activeElement).toBe(after);
+  });
+
+  it("falls back to the view heading when the invoking control is gone", async () => {
+    const target = document.getElementById("file-list-content")!;
+    target.innerHTML = `<button id="delete-selected" type="button">Delete</button>`;
+    document.getElementById("delete-selected")!.focus();
+
+    const partial = nav.fetchPartial("/api/files", "#file-list-content");
+    pending.get("/api/files")!.resolve(`<h2>Files</h2><p>empty</p>`);
+    await partial;
+
+    const heading = target.querySelector("h2")!;
+    expect(heading.getAttribute("tabindex")).toBe("-1");
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it("does not move focus when it was outside the swapped target", async () => {
+    const outside = document.createElement("button");
+    outside.id = "outside-control";
+    document.body.append(outside);
+    outside.focus();
+    expect(document.activeElement).toBe(outside);
+
+    const partial = nav.fetchPartial("/api/peers", "#peers-content");
+    pending.get("/api/peers")!.resolve(`<h2>Peers</h2>`);
+    await partial;
+
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it("does not yank a typist to a heading when their field disappears", async () => {
+    const target = document.getElementById("file-list-content")!;
+    target.innerHTML = `<input id="file-search" type="search" />`;
+    document.getElementById("file-search")!.focus();
+
+    const partial = nav.fetchPartial("/api/files", "#file-list-content");
+    pending.get("/api/files")!.resolve(`<h2>Files</h2>`);
+    await partial;
+
+    expect(document.activeElement).toBe(document.body);
+  });
 });

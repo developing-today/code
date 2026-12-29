@@ -19,7 +19,7 @@ const GROUP_ORDER: [u8; 32] = [
 /// [`IDENTITY_KEY`]: R is the identity and S is zero, so `[S]B = R + [k]A`
 /// holds whatever `k` is. `verify_strict` refuses it because the key is small.
 #[must_use]
-pub fn identity_forgery() -> [u8; 64] {
+pub const fn identity_forgery() -> [u8; 64] {
     let mut signature = [0_u8; 64];
     signature[0] = 1;
     signature

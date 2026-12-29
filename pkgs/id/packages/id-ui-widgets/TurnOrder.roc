@@ -10,6 +10,14 @@ TurnOrder := {}.{
     max_entries : U64
     max_entries = 64
 
+    ## Maximum UTF-8 byte length for a participant ID.
+    max_id_bytes : U64
+    max_id_bytes = 48
+
+    ## Maximum UTF-8 byte length for a participant display label.
+    max_label_bytes : U64
+    max_label_bytes = 160
+
     ## Preserve the caller's order, including waiting and out entries.
     ## Nothing is active when active_id is empty. A stale or inactive ID
     ## is rejected rather than moved to the first eligible participant.
@@ -33,6 +41,10 @@ TurnOrder := {}.{
     ## Whether any participant row is currently active.
     has_active : Panel -> Bool
     has_active = |panel| List.any(panel.rows, |row| row.active)
+
+    ## Whether the panel is idle (no participant row is currently active).
+    is_idle : Panel -> Bool
+    is_idle = |panel| !has_active(panel)
 
     ## Return the active participant entry, or NoActive when no row is active.
     active_entry : Panel -> Try(Entry, [NoActive])
@@ -97,6 +109,28 @@ TurnOrder := {}.{
         Status.Out => Bool.True
         _ => Bool.False
     }))
+
+    ## Total number of participant rows in the encounter panel.
+    total_count : Panel -> U64
+    total_count = |panel| List.len(panel.rows)
+
+    ## Whether the encounter panel has no participant rows.
+    is_empty : Panel -> Bool
+    is_empty = |panel| List.is_empty(panel.rows)
+
+    ## Look up a participant row by ID without mutating encounter order.
+    find_row : Panel, Str -> Try(Row, [NotFound])
+    find_row = |panel, entry_id| match List.find_first(panel.rows, |row| row.entry.id == entry_id) {
+        Ok(row) => Ok(row)
+        Err(_) => Err(NotFound)
+    }
+
+    ## Return the first upcoming ready participant, or NoUpcoming if none exist.
+    next_ready : Panel -> Try(Entry, [NoUpcoming])
+    next_ready = |panel| match List.first(upcoming_ready(panel)) {
+        Ok(entry) => Ok(entry)
+        Err(_) => Err(NoUpcoming)
+    }
 }
 
 same_status : TurnOrder.Status, TurnOrder.Status -> Bool
@@ -136,4 +170,34 @@ expect {
         and match TurnOrder.active_entry(idle) { Err(NoActive) => Bool.True, _ => Bool.False }
         and match TurnOrder.project(1, entries, "mage") { Err(TurnOrder.Failure.InvalidActive) => Bool.True, _ => Bool.False }
         and match TurnOrder.project(0, entries, "") { Err(TurnOrder.Failure.BadRound) => Bool.True, _ => Bool.False }
+}
+
+expect {
+    entries = [
+        { id: "hero", label: "Hero", status: TurnOrder.Status.Ready },
+        { id: "mage", label: "Mage", status: TurnOrder.Status.Ready },
+        { id: "goblin", label: "Goblin", status: TurnOrder.Status.Out },
+    ]
+    panel = TurnOrder.project(1, entries, "hero") ?? crash "active panel"
+    empty = TurnOrder.project(1, [], "") ?? crash "empty panel"
+    TurnOrder.total_count(panel) == 3
+        and !TurnOrder.is_empty(panel)
+        and TurnOrder.total_count(empty) == 0
+        and TurnOrder.is_empty(empty)
+        and match TurnOrder.find_row(panel, "mage") {
+            Ok(row) => !row.active and row.entry.label == "Mage"
+            Err(_) => Bool.False
+        }
+        and match TurnOrder.find_row(panel, "missing") {
+            Err(NotFound) => Bool.True
+            _ => Bool.False
+        }
+        and match TurnOrder.next_ready(panel) {
+            Ok(entry) => entry.id == "mage"
+            Err(_) => Bool.False
+        }
+        and match TurnOrder.next_ready(empty) {
+            Err(NoUpcoming) => Bool.True
+            _ => Bool.False
+        }
 }

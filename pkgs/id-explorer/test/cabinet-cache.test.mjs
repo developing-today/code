@@ -81,7 +81,7 @@ test("Only a network failure serves the isolated collection, removal disables fa
 test("Private, redirected, override, utility, and non-navigation requests remain untouched",async()=>{
   const {download,calls,visit}=fixture();
   await download();
-  for(const path of ["profile","progress","?app=checklist","?app=bricks&peer=1","?app=bricks&iroh=",
+  for(const path of ["profile","progress","run-keys.json","?app=checklist","?app=bricks&peer=1","?app=bricks&iroh=",
     "?app=bricks&seed=42","?app=bricks&app=bricks","?app=../bricks","club/pair.mjs",""])assert.equal(visit(path),undefined);
   for(const fields of [{method:"POST"},{mode:"cors"},{url:"https://other.invalid/try/player/?app=bricks"}])
     assert.equal(visit(undefined,fields),undefined);
@@ -92,7 +92,7 @@ test("Store leaves the personalized player shell and its profile to the network"
   const listeners={};
   const self={location:new URL(origin+"/try/store/sw.js"),addEventListener:(name,fn)=>listeners[name]=fn};
   runInNewContext(readFileSync(new URL("../store/sw.js",import.meta.url),"utf8"),{self,URL});
-  for(const path of ["/try/player","/try/player/?app=bricks","/try/player/profile","/try/player/progress"]) {
+  for(const path of ["/try/player","/try/player/?app=bricks","/try/player/profile","/try/player/progress","/try/player/run-keys.json"]) {
     const request={method:"GET",mode:"navigate",url:origin+path,headers:new Headers()};
     listeners.fetch({request,respondWith:()=>assert.fail("personalized HTML intercepted")});
   }

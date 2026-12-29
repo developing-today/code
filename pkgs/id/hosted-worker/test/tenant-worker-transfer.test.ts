@@ -45,7 +45,13 @@ test("transferTenantWorkerState fails closed with 400 before any RPC on invalid 
   const ports = failPorts((name) => calls.push(name));
   for (const bad of [
     { tenantId: "   ", databaseId: DB_ID, jurisdiction: "us" as const, moduleDigest: DIGEST, activatedAt: NOW },
-    { tenantId: "tenant-1", databaseId: "not-a-uuid", jurisdiction: "us" as const, moduleDigest: DIGEST, activatedAt: NOW },
+    {
+      tenantId: "tenant-1",
+      databaseId: "not-a-uuid",
+      jurisdiction: "us" as const,
+      moduleDigest: DIGEST,
+      activatedAt: NOW,
+    },
   ]) {
     await assert.rejects(
       transferTenantWorkerState(bad, ports),

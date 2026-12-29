@@ -13,10 +13,15 @@ and caches the result **indefinitely** (no TTL/eviction in v1).
   and keying live in `src/key.ts`; index.ts calls `queryKey`
   directly only for the inspect/purge routes (search keying runs
   in `src/search.ts`).
-- `src/cache_do.ts` — the `QueryCache` DO: one per query key;
+- `src/cache_do.ts` — the `QueryCache` DO (`QUERY_CACHE` binding, `wrangler.toml` migration `v1` and `cloudflare.config.ts`): one per query key;
   check-and-fill runs inside the DO so a fan-out happens once.
   State machine: absent → embedded → complete; the embedding is
   persisted before the search runs.
+- `src/watermark_do.ts` (pure core in `src/watermark.ts`) — the
+  `WatermarkCoordinator` DO (#18630, `WATERMARK` binding): one
+  instance per deployment that monotonically records the highest
+  `versions.corpus_watermark` observed from search responses and
+  ignores/logs any regressed value.
 - `src/service.ts` — calls to `fleet serve search`
   (`POST /v1/embed`, `POST /v1/search`) via the
   `atlas-search.security.cab` tunnel hostname + Cloudflare
@@ -31,12 +36,17 @@ and caches the result **indefinitely** (no TTL/eviction in v1).
   and keeps no shard list (new `atlas-core-*` databases join the
   fan-out through the service's manifest discovery).
 - `src/key.ts` — query normalization and DO keying. The key is
-  sha256 over the canonical key material (KEY_SCHEMA 2): the
-  normalized query plus `"v": 2`, the pinned ceiling, the
-  disclosure context (`hosted-per-user`, #12622), model
-  revision, vector table, and k. A cached entry is never served
-  across ceilings, disclosure contexts, or embedding spaces;
-  entries keyed under schema v1 are orphaned, never served.
+  sha256 over the canonical key material (`KEY_SCHEMA` 4): the
+  normalized query plus `"v": 4`, the effective ceiling (#8625),
+  the disclosure context (`hosted-per-user`, #12622), the
+  canonical corpus scope (#16880), model revision, vector table,
+  and k. Requests carrying a cache authorization use
+  `TENANT_KEY_SCHEMA` 5 (#10166, binding tenant and policy epoch)
+  and Launchpad-scoped requests use `LAUNCHPAD_KEY_SCHEMA` 6
+  (#30921, binding the Launchpad user). A cached entry is never
+  served across ceilings, corpus scopes, disclosure contexts,
+  tenants/epochs, Launchpad users, or embedding spaces; entries
+  keyed under schemas v1–v3 are orphaned, never served.
 - `src/measurement.ts` — the D1 hot-cache measurement report
   (#13107; design #9134 §7): the §7 counters (hits, skips,
   revalidations per class and tenant; stale_serves, expected
@@ -51,15 +61,26 @@ and caches the result **indefinitely** (no TTL/eviction in v1).
 - `src/freshness.ts` — the D1 hot-cache freshness evaluator
   (#13101; design #9134 §1): pure per-class watermark/TTL rules
   with fail-safe degradation, plus the tenant watermark read seam.
-  Not wired into a read path yet — the D1 store is #13100 and
-  read-path integration is follow-on 4 under #9134.
+  Pure evaluator; composed with the D1 store (#13100) by
+  `src/read_path.ts` (#13105), still unwired from `src/search.ts`.
+- `src/read_path.ts` — the D1 hot-cache read-path composition
+  (#13105, follow-on 4 of 6 under #9134): composes `src/hot_cache.ts`
+  and `src/freshness.ts` with fail-safe fallback and skip logging.
+  Implemented and unit-tested as a library module; not yet wired
+  into the live `src/search.ts` request path.
 
 ## Endpoints
 
-- `GET /health` — open liveness.
-- `POST /v1/search` `{query, k?}` — gated (`Authorization:
-Bearer <GATE_TOKEN>`). Returns `{cache: "miss"|"hit", key,
-query, result, meta}`.
+- `GET /health` — open liveness (`{status: "ok", service: "atlas-search-worker"}`);
+  non-GET requests fall through to `404 not_found`.
+- `GET /version` — open; deployed commit (`VERSION` var, #15793) plus
+  Cloudflare version id/tag when `CF_VERSION_METADATA` is bound (#18610);
+  non-GET requests return `405 method_not_allowed`.
+- `POST /v1/search` `{query, k?, session?, no_cache?, realtime?, launchpad_user?}` — gated (`Authorization:
+  Bearer <GATE_TOKEN>`). Returns `{cache: "miss"|"hit", key,
+  query, result, meta}`. Optional `launchpad_user` (#30921, 1–128 chars
+  of `[A-Za-z0-9._:-]`) scopes the search under `LAUNCHPAD_KEY_SCHEMA` 6
+  and the `secret-bearing` ceiling; invalid values return `400 bad_request`.
 - `GET /v1/cache/inspect?query=..&k=..` — gated; DO metadata
   readback (embedding presence/dims/validity, result presence,
   hit count, timings). The proof/audit surface.
@@ -79,11 +100,36 @@ query, result, meta}`.
   share one cache entry only when the ceilings match). Cache purge and
   inspect are deliberately not MCP tools: purge is a write and
   inspect is an operator/audit surface. Callers authenticate by
-  `AGENT_TOKENS` identities (each search runs under that agent's
-  policy ceiling and is audit-logged with it); corpus scoping is
-  #8625's follow-on slice. The laptop's mcpx connects
+  `AGENT_TOKENS` identities — each search runs under that agent's
+  policy ceiling and is audit-logged with it, and optional per-agent
+  `corpora` allowlists (#16880, `src/mcp_policy.ts`) travel with the
+  request/cache key and are verified against `effective_corpora` before
+  answering or caching. The laptop's mcpx connects
   to this endpoint as its `atlas` server (remote transport,
   bearer auth expanded from the daemon's environment).
+- `POST /v1/admin/retained/audit` `{object, version}`,
+  `GET /v1/admin/retained/compare?object=&from=&to=`,
+  `POST /v1/admin/retained/report`, and
+  `POST /v1/admin/retained/promote` `{class}` — gated (`GATE_TOKEN`);
+  retained-object audit, comparison, on-demand report, and
+  class-promotion routes (#9140 slices 5–7; see
+  `Retained objects` below). Return `503 retained_off` when
+  `RETAINED` is unbound, `405 method_not_allowed` for wrong HTTP methods
+  on those four paths, `404 not_found` for unknown `/v1/admin/retained/*`
+  subpaths, and `404`/`409` on audit or retention-report domain errors
+  (`family_mismatch`, `unknown_retention_class`, `not_earned`, or
+  `RetainedObjectError`).
+- Error envelope (`src/index.ts`): HTTP errors return
+  `{error: {code, message}}`. Missing/invalid bearer tokens return
+  `401 unauthorized`, JSON bodies over 64 KiB on `POST /v1/search`,
+  `POST /v1/cache/purge`, `POST /v1/admin/retained/audit`, and
+  `POST /v1/admin/retained/promote` return `413 payload_too_large`,
+  malformed JSON or invalid fields return `400 bad_request`, non-POST
+  `/mcp` returns `405 method_not_allowed` (`Allow: POST`), malformed
+  `AGENT_POLICY` fails `/mcp` closed with `500 policy_misconfigured`,
+  malformed Durable Object payloads on `/v1/cache/inspect` or
+  `/v1/cache/purge` return `502`, and unmatched paths return
+  `404 not_found`.
 
 ## Deferred cache policy triggers (#6805)
 
@@ -104,9 +150,11 @@ plus get/put/touch/evict primitives. The tier is gated by
 wired into the request path at all: nothing in the Worker calls
 it outside tests, so the flag alone does not activate the cache —
 with the flag on and the binding present, the Worker still never
-touches D1 and the read path is unchanged. Freshness
-(#13101), admission/eviction (#13103), measurement (#13107),
-and read-path integration (#13105) are separate follow-ons. The
+touches D1 and the read path is unchanged. Freshness (`src/freshness.ts`, #13101), admission/eviction
+(`src/admission.ts`, #13103), measurement (`src/measurement.ts`,
+#13107), and the read-path composition (`src/read_path.ts`, #13105)
+are implemented and unit-tested as library modules, but remain
+unwired from `src/search.ts`. The
 `atlas-hot-cache` database is provisioned as
 `38a3e95d-163b-49f9-abf4-eeea4cf77cbb`; the same real id is committed
 in `wrangler.toml` and `cloudflare.config.ts`.
@@ -223,6 +271,9 @@ deterministic: the same archive always yields the same report.
 `GATE_TOKEN`, `SERVICE_TOKEN` (the service's `cf-worker` client
 token), `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET` (Access
 service token for `atlas-search.security.cab`).
+Optional MCP secrets: `AGENT_TOKENS` (JSON map of stable agent ids to
+MCP bearer tokens) and `AGENT_POLICY` (JSON map of agent ids to
+`{ceiling, corpora?}`).
 
 ## Run
 
@@ -239,7 +290,9 @@ Worker release workflow is not used. The workflow tests the source,
 uploads with the pinned `cf` tool, stages the candidate at 0%, verifies
 the exact `/version` commit, and promotes only after that gate.
 `cloudflare.config.ts` is the deploy source of truth; `wrangler.toml`
-drives local dev, tests, and D1 migrations. Keep the two in step.
+drives local dev and tests, and D1 migrations apply through
+`cf d1 migrations` over the same `migrations/` dir. Keep the two in
+step.
 
 ```sh
 # Operator recovery continues to use the same pinned versions tools;
@@ -268,8 +321,9 @@ bun run record-deploy -- --version-id <previous-version-id> \
   --commit <its sha> --event rollback --rollback-of <version rolled back from>
 ```
 
-The script writes through `wrangler d1 execute` to the
-atlas-hot-cache database; the row it appends is the one
+The script writes through `cf d1 query` to the atlas-hot-cache
+database (addressed by id, from `HOT_CACHE_DATABASE_ID` or the
+`cloudflare.config.ts` default); the row it appends is the one
 `VersionRegistry.recordWorkerDeploy` builds in
 `src/version_registry.ts`.
 
@@ -295,3 +349,13 @@ ExecStart is `fleet serve search` (atlasSearchServeViaFleet, #5604),
 so the binary refreshed is the fleet binary the unit runs; the
 Worker degrades to 502 (nothing cached) while the service is
 unreachable.
+
+## Schedule & CI registry alignment
+
+Cross-reference with [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (**Surface 4** and **Surface 7**, #17373, #17379):
+
+- **Worker cron trigger ([`wrangler.toml`](wrangler.toml) `[triggers]`):** `17 */6 * * *` (every 6 hours at minute 17 UTC) invokes `scheduled` -> `runScheduledCycle` in [`src/index.ts`](src/index.ts). Neither [`wrangler.toml`](wrangler.toml) nor [`cloudflare.config.ts`](cloudflare.config.ts) binds `RETAINED` yet (so `scheduled` is a no-op until provisioned), and [`cloudflare.config.ts`](cloudflare.config.ts) does not yet declare the cron trigger or the `WATERMARK` Durable Object binding (`WatermarkCoordinator`, [`wrangler.toml`](wrangler.toml) migration `v2`).
+- **Nightly CI (`17 7 * * *` UTC + `workflow_dispatch`):**
+  - [`.github/workflows/atlas-search-worker-tests.yml`](../../../.github/workflows/atlas-search-worker-tests.yml) (`15 min` timeout) — runs `npm ci` and `npm test` (vitest) in `pkgs/atlas-search/worker`.
+  - [`.github/workflows/atlas-search-pr.yml`](../../../.github/workflows/atlas-search-pr.yml) — runs the Rust test suites (`atlas-search`, `atlas-core`, `atlas-proto`, `atlas-embed`) plus the GitHub-comments checkpoint and gate-A Python checks.
+- **Push-triggered CI (not scheduled):** [`.github/workflows/atlas-search-worker-deploy.yml`](../../../.github/workflows/atlas-search-worker-deploy.yml) (main pushes touching `pkgs/atlas-search/worker/**` and release scripts) and [`.github/workflows/atlas-search-python-tests.yml`](../../../.github/workflows/atlas-search-python-tests.yml) (main pushes touching `pkgs/atlas-search/**`).

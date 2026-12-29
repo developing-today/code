@@ -3,6 +3,8 @@ id = "unit-price"
 name = "Unit Price"
 version = "0.1.0"
 description = "Compare two package sizes and find the lower price per unit."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

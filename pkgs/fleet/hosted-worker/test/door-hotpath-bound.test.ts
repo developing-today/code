@@ -367,3 +367,137 @@ test("claim never loads allTasks (#20770 D1 50 MB cap)", async () => {
   opened.db.close();
   rmSync(opened.dir, { recursive: true, force: true });
 });
+
+async function recheckScenario(store: QueueStore): Promise<void> {
+  clock = T0;
+  const env = hostedEnv();
+  const make = async (issue: number) => {
+    const result = await executeQueueVerb(
+      store,
+      "enqueue",
+      {
+        queue: "repo-health",
+        packet: fixPacket(issue, {}, { priority: 15 }),
+      },
+      env,
+    );
+    assert.equal(result["ok"], true);
+    return (result["row"] as JsonObject)["id"] as number;
+  };
+  const first = await make(501);
+  const second = await make(502);
+  const timer = await make(503);
+  await make(504); // unrelated queued work
+  const reason = "quarantined by claim path: packet.priority: 15 is not on the design scale";
+  for (const id of [first, second]) {
+    await store.updateTask(id, { status: "blocked", last_error: reason, updated_at: iso(clock) });
+    await store.appendEvent(null, id, "blocked", { via: "claim_payload_quarantine" }, iso(clock));
+  }
+  await store.updateTask(timer, {
+    status: "blocked",
+    ready_condition: { kind: "time", until: iso(clock - 60) },
+  });
+  if (!(store instanceof FixtureQueueStore)) {
+    store.allTasks = async () => {
+      throw new Error("rechecks must not materialize the queue");
+    };
+  }
+  const run = async (name: string, args: JsonObject) => {
+    const result = await executeQueueVerb(store, name, args, env);
+    assert.equal(result["ok"], true, JSON.stringify(result));
+    return result["row"] as JsonObject;
+  };
+  assert.equal((await run("quarantine-recheck", { limit: -1 }))["released"], 0);
+  assert.equal((await run("quarantine-recheck", { limit: 1 }))["released"], 1);
+  assert.equal((await store.getTask(first))!.status, "queued");
+  assert.equal((await store.getTask(second))!.status, "blocked");
+
+  // A lease, then a newer event, arrive after the recheck reads the task.
+  const update = store.conditionalUpdateTask.bind(store);
+  store.conditionalUpdateTask = async (...args) => {
+    if (args[2].status === "queued") {
+      await store.upsertLease(
+        {
+          task_id: second,
+          worker_id: "new-worker",
+          lease_until: iso(clock + 60),
+          heartbeat_at: iso(clock),
+        },
+        { keepWorker: false },
+      );
+    }
+    return update(...args);
+  };
+  assert.equal((await run("quarantine-recheck", { task_id: second }))["outcome"], "release_raced");
+  await store.deleteLease(second);
+  store.conditionalUpdateTask = async (...args) => {
+    if (args[2].status === "queued") {
+      await store.appendEvent(null, second, "blocked", { via: "lane" }, iso(clock));
+    }
+    return update(...args);
+  };
+  assert.equal((await run("quarantine-recheck", { task_id: second }))["outcome"], "release_raced");
+  assert.equal((await store.getTask(second))!.status, "blocked");
+
+  // The timestamp is unchanged, but the condition is now external.
+  store.conditionalUpdateTask = async (...args) => {
+    await store.updateTask(timer, { ready_condition: { kind: "external" } });
+    return update(...args);
+  };
+  assert.equal((await run("time-recheck", { limit: 1 }))["raced"], 1);
+  assert.equal((await store.getTask(timer))!.status, "blocked");
+}
+
+test("rechecks bound candidate reads and honor concurrent holds on all doors", async () => {
+  await recheckScenario(new FixtureQueueStore());
+  for (const open of [openLibSQL, openD1]) {
+    const t = open();
+    try {
+      await recheckScenario(t.store);
+    } finally {
+      t.db.close();
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("session lookup chooses the latest task, breaks ties by id and ignores later unrelated binds", async () => {
+  for (const open of [openLibSQL, openD1]) {
+    const t = open();
+    try {
+      const { store } = t;
+      const ids: number[] = [];
+      for (const issue of [1001, 1002, 1003]) {
+        const enq = await executeQueueVerb(
+          store,
+          "enqueue",
+          { queue: "repo-health", packet: fixPacket(issue) },
+          hostedEnv(),
+        );
+        const id = (enq["row"] as JsonObject)["id"] as number;
+        ids.push(id);
+        await store.updateTask(id, { progress: { session_id: "s" }, claimed_at: iso(issue === 1003 ? T0 - 1 : T0) });
+      }
+      const chosen = ids[1]!;
+      for (const [offset, session] of ["s", "s", "other"].entries()) {
+        await store.appendEvent(null, chosen, "session_bound", { session_id: session }, iso(T0 + offset));
+      }
+      store.allTasks = async () => {
+        throw new Error("unexpected full scan");
+      };
+      store.eventsForTask = async () => {
+        throw new Error("unexpected history read");
+      };
+      assert.deepEqual(await store.latestSessionTask("s"), {
+        id: chosen,
+        claimedAt: iso(T0),
+        notBefore: null,
+        startedAt: iso(T0 + 1),
+      });
+      assert.equal(await store.latestSessionTask("missing"), null);
+    } finally {
+      t.db.close();
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  }
+});

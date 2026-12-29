@@ -3,6 +3,10 @@ import SparseSet
 
 ## One typed component column tied to generational entity lifetimes.
 ComponentWorld(a) := { registry : Entities.Registry, components : SparseSet(a) }.{
+    ## Maximum rows accepted in one bounded put_rows or select_rows call.
+    max_batch_rows : U64
+    max_batch_rows = 256
+
     empty : U64, U64 -> Try(ComponentWorld(a), [InvalidLimits])
     empty = |entity_limit, component_limit| match (Entities.empty(entity_limit), SparseSet.empty(entity_limit, component_limit)) {
         (Ok(registry), Ok(components)) => Ok({ registry: registry, components: components })
@@ -14,6 +18,10 @@ ComponentWorld(a) := { registry : Entities.Registry, components : SparseSet(a) }
 
     component_count : ComponentWorld(a) -> U64
     component_count = |world| SparseSet.len(world.components)
+
+    ## Count live entities that do not currently own a component.
+    bare_entity_count : ComponentWorld(a) -> U64
+    bare_entity_count = |world| entity_count(world) - component_count(world)
 
     is_empty : ComponentWorld(a) -> Bool
     is_empty = |world| entity_count(world) == 0
@@ -58,6 +66,13 @@ ComponentWorld(a) := { registry : Entities.Registry, components : SparseSet(a) }
         }
     }
 
+    ## Read a live entity's component, or return the caller's fallback when bare or stale.
+    get_or : ComponentWorld(a), Entities.Handle, a -> a
+    get_or = |world, handle, fallback| match get(world, handle) {
+        Ok(value) => value
+        Err(_) => fallback
+    }
+
     put : ComponentWorld(a), Entities.Handle, a -> Try(ComponentWorld(a), [Stale, Full])
     put = |world, handle, value| {
         if !is_live(world, handle) { Err(Stale) }
@@ -88,7 +103,7 @@ ComponentWorld(a) := { registry : Entities.Registry, components : SparseSet(a) }
     put_rows : ComponentWorld(a), List({ handle : Entities.Handle, value : a }), U64 -> Try(ComponentWorld(a), [OverBudget, NonIncreasing, Stale, Full])
     put_rows = |world, edits, max_rows| {
         requested = List.len(edits)
-        if requested > max_rows or requested > 256 { Err(OverBudget) }
+        if requested > max_rows or requested > max_batch_rows { Err(OverBudget) }
         else {
             applied = List.fold_until(edits, Ok({ prior: 0, first: Bool.True, next: world }), |progress, edit| match progress {
                 Err(reason) => Break(Err(reason))
@@ -119,6 +134,15 @@ ComponentWorld(a) := { registry : Entities.Registry, components : SparseSet(a) }
             Err(Missing) => Err(Missing)
             Err(Outside) => Err(Stale)
         }
+    }
+
+    ## Idempotently clear a component on a live entity without retiring it.
+    ## Succeeds unchanged when the entity is live and bare, and rejects stale handles.
+    remove_component : ComponentWorld(a), Entities.Handle -> Try(ComponentWorld(a), [Stale])
+    remove_component = |world, handle| match take_component(world, handle) {
+        Ok(removed) => Ok(removed.world)
+        Err(Missing) => Ok(world)
+        Err(Stale) => Err(Stale)
     }
 
     ## Exchange the existing components of two live entities in this
@@ -165,7 +189,7 @@ ComponentWorld(a) := { registry : Entities.Registry, components : SparseSet(a) }
     select_rows : ComponentWorld(a), List(Entities.Handle), U64 -> Try(List({ handle : Entities.Handle, value : a }), [OverBudget, NonIncreasing, Stale, Missing])
     select_rows = |world, handles, max_rows| {
         requested = List.len(handles)
-        if requested > max_rows or requested > 256 { Err(OverBudget) }
+        if requested > max_rows or requested > max_batch_rows { Err(OverBudget) }
         else {
             found = List.fold_until(handles, Ok({ prior: 0, first: Bool.True, rows: List.with_capacity(requested) }), |progress, handle| match progress {
                 Err(reason) => Break(Err(reason))
@@ -306,5 +330,24 @@ expect {
         (Err(Missing), Err(Stale)) => !ComponentWorld.has_component(bare.world, bare.handle)
             and !ComponentWorld.has_component(retired, bare.handle)
         _ => Bool.False
+    }
+}
+
+expect {
+    fresh = ComponentWorld.empty(3, 2) ?? crash "valid capacities"
+    bare = ComponentWorld.spawn(fresh) ?? crash "bare entity"
+    owned = ComponentWorld.spawn_with(bare.world, "active") ?? crash "owned entity"
+    cleared = ComponentWorld.remove_component(owned.world, owned.handle) ?? crash "live component"
+    cleared_again = ComponentWorld.remove_component(cleared, owned.handle) ?? crash "idempotent clear"
+    retired = ComponentWorld.retire(cleared_again, bare.handle) ?? crash "live bare handle"
+    match ComponentWorld.remove_component(retired, bare.handle) {
+        Err(Stale) => ComponentWorld.max_batch_rows == 256
+            and ComponentWorld.bare_entity_count(owned.world) == 1
+            and ComponentWorld.bare_entity_count(cleared) == 2
+            and ComponentWorld.bare_entity_count(cleared_again) == 2
+            and ComponentWorld.get_or(owned.world, owned.handle, "fallback") == "active"
+            and ComponentWorld.get_or(owned.world, bare.handle, "fallback") == "fallback"
+            and ComponentWorld.get_or(retired, bare.handle, "fallback") == "fallback"
+        Ok(_) => Bool.False
     }
 }

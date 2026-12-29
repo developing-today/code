@@ -6,7 +6,7 @@ injected fixtures, so no live GitHub access and no GitHub mutation
 of any kind is needed. The hatch-personal lifecycle test replays,
 from fixtures, the exact acceptance cycle a live probe drives
 against the hatch-personal test issue — created open, mirrored
-exactly once across two cycles, then closed and resolved — so the
+exactly once across two cycles, then reported for review — so the
 acceptance semantics are pinned without a live mutation in routine
 tests (the live cycle itself is run once by the implementing lane
 and its evidence recorded on #1652).
@@ -14,12 +14,12 @@ and its evidence recorded on #1652).
 Covers the packet's named tests:
 - new owned delta creates exactly one mirror; a second identical
   cycle creates zero duplicates (dedupe marker searched first);
-- closed delta comments + closes the mirror; a converted mirror
+- closed delta comments without closing the mirror; a converted mirror
   (marker removed) is left open;
 - an upstream-dependency mirror carries the class label, and each
   of the three disposition labels exists and can be carried;
-- title changes retitle the mirror; reopened sources reopen
-  resolved mirrors; baseline creates no mirrors;
+- title changes retitle the mirror; reopened sources leave
+  human decisions intact; baseline creates no mirrors;
 - a failed fetch takes no mirror action and leaves state untouched.
 """
 
@@ -165,7 +165,7 @@ class PullInCycleTests(unittest.TestCase):
         self.assertEqual(len(store.mirrors), 1)
         self.assertTrue(any("no duplicate" in a for a in actions))
 
-    def test_closed_source_resolves_mirror(self):
+    def test_closed_source_only_comments(self):
         state, store = baselined_state(
             {"dezren39/hatch-personal": [issue(1)], "someone/upstream": []}
         )
@@ -194,11 +194,11 @@ class PullInCycleTests(unittest.TestCase):
             NOW3,
         )
         mirror = store.mirrors[0]
-        self.assertEqual(mirror["state"], "closed")
+        self.assertEqual(mirror["state"], "open")
         self.assertTrue(
             any("dezren39/hatch-personal#2" in c for c in mirror["comments"])
         )
-        self.assertTrue(any("resolved mirror" in a for a in actions))
+        self.assertTrue(any("reported source closure on mirror" in a for a in actions))
 
     def test_converted_mirror_left_open_on_source_close(self):
         state, store = baselined_state(
@@ -234,7 +234,7 @@ class PullInCycleTests(unittest.TestCase):
             NOW3,
         )
         self.assertEqual(store.mirrors[0]["state"], "open")
-        self.assertFalse(any("resolved mirror" in a for a in actions))
+        self.assertFalse(any("reported source closure on mirror" in a for a in actions))
 
     def test_upstream_mirror_class_label_and_dispositions(self):
         state, store = baselined_state(
@@ -314,7 +314,9 @@ class PullInCycleTests(unittest.TestCase):
             store,
             NOW4,
         )
-        self.assertEqual(store.mirrors[0]["state"], "closed")
+        self.assertEqual(store.mirrors[0]["state"], "open")
+        # Oracle: even a later reopening must preserve a human decision.
+        store.mirrors[0]["state"] = "closed"
         state, _, _, actions = pull_in.run_pull_in(
             INVENTORY,
             state,
@@ -330,8 +332,10 @@ class PullInCycleTests(unittest.TestCase):
             store,
             "2026-11-01T04:00:00Z",
         )
-        self.assertEqual(store.mirrors[0]["state"], "open")
-        self.assertTrue(any("reopened mirror" in a for a in actions))
+        self.assertEqual(store.mirrors[0]["state"], "closed")
+        self.assertTrue(
+            any("reported source reopening on mirror" in a for a in actions)
+        )
 
     def test_failed_fetch_no_action_state_untouched(self):
         state, store = baselined_state(
@@ -434,9 +438,9 @@ class PullInCycleTests(unittest.TestCase):
         )
         self.assertFalse(had_error)
         self.assertEqual(len(store.mirrors), 1)
-        self.assertEqual(store.mirrors[0]["state"], "closed")
+        self.assertEqual(store.mirrors[0]["state"], "open")
         self.assertEqual(len(actions), 1)
-        self.assertIn("resolved mirror", actions[0])
+        self.assertIn("reported source closure on mirror", actions[0])
 
     def test_inventory_classes_parse(self):
         repos = pull_in.parse_inventory_classes(INVENTORY)

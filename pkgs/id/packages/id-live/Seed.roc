@@ -1,3 +1,4 @@
+import foundation.Ascii
 ## Deterministic xorshift64 PRNG state and canonical JSON codec for replayable seeded apps.
 Seed := {}.{
     State : { initial : U64, current : U64, draws : U64 }
@@ -7,6 +8,10 @@ Seed := {}.{
 
     step_fallback : U64
     step_fallback = 88172645463325252
+
+    ## Maximum accepted UTF-8 byte length for decode_json payloads.
+    max_json_bytes : U64
+    max_json_bytes = 512
 
     ## Initialize deterministic PRNG state from a caller-provided seed.
     ## Zero normalizes the live state while preserving initial == 0 for run headers.
@@ -107,7 +112,7 @@ Seed := {}.{
     ## Total JSON decoder rejecting missing, duplicate, unknown, or noncanonical fields.
     decode_json : Str -> Try(State, [InvalidSeed])
     decode_json = |raw| {
-        if Str.count_utf8_bytes(raw) > 512 {
+        if Str.count_utf8_bytes(raw) > max_json_bytes {
             Err(InvalidSeed)
         } else {
             bytes = Str.to_utf8(raw)
@@ -116,6 +121,46 @@ Seed := {}.{
                 Ok(fields) => validate_fields(fields)
             }
         }
+    }
+
+    ## Return Bool.True when no draws have been consumed from this seed state.
+    is_fresh : State -> Bool
+    is_fresh = |state| state.draws == 0
+
+    ## Return Bool.True when two seed states represent the exact same stream position.
+    same_stream : State, State -> Bool
+    same_stream = |a, b| a.initial == b.initial and a.current == b.current and a.draws == b.draws
+
+    ## Draw `count` sequential U64 values deterministically in order.
+    next_n : State, U64 -> { seed : State, values : List(U64) }
+    next_n = |state, count| draw_n(state, count, [])
+
+    ## Deterministic basis-points chance roll (0..=10000).
+    ## Returns hit = Bool.False for 0 bps and hit = Bool.True for 10000 bps without drawing.
+    chance_bps : State, U64 -> Try({ seed : State, hit : Bool }, [InvalidBps])
+    chance_bps = |state, bps| {
+        if bps > 10000 {
+            Err(InvalidBps)
+        } else if bps == 0 {
+            Ok({ seed: state, hit: Bool.False })
+        } else if bps == 10000 {
+            Ok({ seed: state, hit: Bool.True })
+        } else {
+            match bounded(state, 10000.U64) {
+                Ok(res) => Ok({ seed: res.seed, hit: res.value < bps })
+                Err(EmptyRange) => Err(InvalidBps)
+            }
+        }
+    }
+}
+
+draw_n : Seed.State, U64, List(U64) -> { seed : Seed.State, values : List(U64) }
+draw_n = |state, remaining, acc| {
+    if remaining == 0 {
+        { seed: state, values: acc }
+    } else {
+        stepped = Seed.next_u64(state)
+        draw_n(stepped.seed, remaining - 1, List.append(acc, stepped.value))
     }
 }
 
@@ -172,11 +217,11 @@ parse_flat_u64_object : List(U8) -> Try(List({ key : Str, val : U64 }), [Invalid
 parse_flat_u64_object = |bytes| {
     n = List.len(bytes)
     p0 = skip_ws(bytes, 0, n)
-    if byte_at(bytes, p0) != 123 {
+    if Ascii.byte_at(bytes, p0) != 123 {
         Err(InvalidJson)
     } else {
         p1 = skip_ws(bytes, p0 + 1, n)
-        if byte_at(bytes, p1) == 125 {
+        if Ascii.byte_at(bytes, p1) == 125 {
             if skip_ws(bytes, p1 + 1, n) == n { Ok([]) } else { Err(InvalidJson) }
         } else {
             parse_members(bytes, p1, n, [])
@@ -193,7 +238,7 @@ parse_members = |bytes, pos, n, acc| {
             Err(_) => Err(InvalidJson)
             Ok(key_res) => {
                 colon = skip_ws(bytes, key_res.next, n)
-                if byte_at(bytes, colon) != 58 {
+                if Ascii.byte_at(bytes, colon) != 58 {
                     Err(InvalidJson)
                 } else {
                     val_at = skip_ws(bytes, colon + 1, n)
@@ -202,7 +247,7 @@ parse_members = |bytes, pos, n, acc| {
                         Ok(val_res) => {
                             next_acc = List.append(acc, { key: key_res.text, val: val_res.val })
                             after = skip_ws(bytes, val_res.next, n)
-                            c = byte_at(bytes, after)
+                            c = Ascii.byte_at(bytes, after)
                             if c == 44 {
                                 parse_members(bytes, skip_ws(bytes, after + 1, n), n, next_acc)
                             } else if c == 125 and skip_ws(bytes, after + 1, n) == n {
@@ -220,7 +265,7 @@ parse_members = |bytes, pos, n, acc| {
 
 parse_key_str : List(U8), U64, U64 -> Try({ text : Str, next : U64 }, [InvalidKey])
 parse_key_str = |bytes, pos, n| {
-    if byte_at(bytes, pos) != 34 {
+    if Ascii.byte_at(bytes, pos) != 34 {
         Err(InvalidKey)
     } else {
         scan_ascii_key(bytes, pos + 1, n, [])
@@ -232,7 +277,7 @@ scan_ascii_key = |bytes, pos, n, out| {
     if pos >= n or List.len(out) > 32 {
         Err(InvalidKey)
     } else {
-        b = byte_at(bytes, pos)
+        b = Ascii.byte_at(bytes, pos)
         if b == 34 {
             match Str.from_utf8(out) {
                 Ok(text) => Ok({ text, next: pos + 1 })
@@ -252,7 +297,7 @@ parse_uint_token = |bytes, pos, n| {
     count = end - pos
     if count == 0 or count > 20 {
         Err(InvalidUint)
-    } else if count > 1 and byte_at(bytes, pos) == 48 {
+    } else if count > 1 and Ascii.byte_at(bytes, pos) == 48 {
         Err(InvalidUint)
     } else {
         slice = List.sublist(bytes, { start: pos, len: count })
@@ -279,7 +324,7 @@ scan_digits = |bytes, pos, n| {
     if pos >= n {
         pos
     } else {
-        b = byte_at(bytes, pos)
+        b = Ascii.byte_at(bytes, pos)
         if b >= 48 and b <= 57 { scan_digits(bytes, pos + 1, n) } else { pos }
     }
 }
@@ -289,13 +334,10 @@ skip_ws = |bytes, pos, n| {
     if pos >= n {
         pos
     } else {
-        b = byte_at(bytes, pos)
+        b = Ascii.byte_at(bytes, pos)
         if b == 32 or b == 9 or b == 10 or b == 13 { skip_ws(bytes, pos + 1, n) } else { pos }
     }
 }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 expect {
     s0 = Seed.from_u64(0)
@@ -337,4 +379,29 @@ expect match Seed.decode_json(Seed.encode_json(Seed.advance(Seed.from_u64(12345)
 expect match Seed.decode_json("{\"initial\":1,\"current\":0,\"draws\":0}") {
     Err(InvalidSeed) => Bool.True
     _ => Bool.False
+}
+expect {
+    s0 = Seed.from_u64(77)
+    s1 = Seed.next_u64(s0).seed
+    Seed.is_fresh(s0) and !Seed.is_fresh(s1) and Seed.same_stream(s0, Seed.reset(s1))
+}
+expect {
+    res = Seed.next_n(Seed.from_u64(13), 4)
+    List.len(res.values) == 4 and res.seed.draws == 4 and Seed.same_stream(res.seed, Seed.advance(Seed.from_u64(13), 4))
+}
+expect match Seed.chance_bps(Seed.from_u64(5), 0) {
+    Ok(res) => !res.hit and res.seed.draws == 0
+    Err(_) => Bool.False
+}
+expect match Seed.chance_bps(Seed.from_u64(5), 10000) {
+    Ok(res) => res.hit and res.seed.draws == 0
+    Err(_) => Bool.False
+}
+expect match Seed.chance_bps(Seed.from_u64(5), 10001) {
+    Err(InvalidBps) => Bool.True
+    _ => Bool.False
+}
+expect match Seed.chance_bps(Seed.from_u64(5), 5000) {
+    Ok(res) => res.seed.draws >= 1
+    Err(_) => Bool.False
 }

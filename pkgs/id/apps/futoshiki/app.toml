@@ -3,6 +3,8 @@ id = "futoshiki"
 name = "Futoshiki"
 version = "0.1.0"
 description = "5x5 Futoshiki: fill a Latin square that obeys the greater-than signs, with seeded puzzles that each have one solution, pencil marks, conflict checks and hints."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

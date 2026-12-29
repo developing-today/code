@@ -3,6 +3,8 @@ id = "hex-minesweeper"
 name = "Hex Minesweeper"
 version = "0.1.0"
 description = "Minesweeper on a hexagonal board where every cell has six neighbours: seeded mines placed after a safe first reveal, flood reveal, flags and chording."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"
@@ -13,7 +15,7 @@ mode = "adapter"
 route = "/hex-minesweeper"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "text"
 line_mode = true
 wasm_bundle = "web/hex-minesweeper-web.wasm"

@@ -7,7 +7,13 @@ import {
   type EnablementConfig,
   type EnablementPlan,
 } from "../src/provisioning.ts";
-import { createProductionEnablement, requireProductionEnablement, HOSTED_PRODUCTION_MODES } from "../src/enablement.ts";
+import {
+  createProductionEnablement,
+  isProductionEnablement,
+  isProductionModeEnabled,
+  requireProductionEnablement,
+  HOSTED_PRODUCTION_MODES,
+} from "../src/enablement.ts";
 
 // Tests for the #3403 production enablement point: the place any
 // production hosted signup or migration path must pass through. The
@@ -141,4 +147,31 @@ test("a gate-issued plan cannot be edited to widen what it enables", () => {
     (plan as { jurisdiction: string }).jurisdiction = "fedramp";
   }, TypeError);
   assert.equal(plan.jurisdiction, "us");
+});
+
+test("non-array mode inputs fail closed with no_enablement_mode instead of TypeError", () => {
+  const plan = validateEnablement(US_CONFIG, US_EVIDENCE);
+  assert.deepEqual(
+    refusal(() => createProductionEnablement(plan, null as unknown as readonly string[])),
+    { code: "no_enablement_mode", status: 503 },
+  );
+  assert.deepEqual(
+    refusal(() => createProductionEnablement(plan, "signup" as unknown as readonly string[])),
+    { code: "no_enablement_mode", status: 503 },
+  );
+});
+
+test("isProductionEnablement and isProductionModeEnabled guard without throwing", () => {
+  const plan = validateEnablement(US_CONFIG, US_EVIDENCE);
+  const signupOnly = createProductionEnablement(plan, ["signup"]);
+  const forged = { ...signupOnly, modes: ["signup", "migration"] as const };
+
+  assert.equal(isProductionEnablement(signupOnly), true);
+  assert.equal(isProductionEnablement(forged), false);
+  assert.equal(isProductionEnablement(null), false);
+
+  assert.equal(isProductionModeEnabled(signupOnly, "signup"), true);
+  assert.equal(isProductionModeEnabled(signupOnly, "migration"), false);
+  assert.equal(isProductionModeEnabled(forged, "signup"), false);
+  assert.equal(isProductionModeEnabled(undefined, "signup"), false);
 });
