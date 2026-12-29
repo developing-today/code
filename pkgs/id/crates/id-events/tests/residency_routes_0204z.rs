@@ -103,11 +103,11 @@ fn route_deny_classes_and_route_decision_conversions() {
     assert!(!allow.is_deny());
     assert_eq!(allow.deny_reason(), None);
 
-    let denied = RouteDecision::from(Decision::Deny(vec![DenyReason::EvidenceExpired]));
+    let denied = RouteDecision::from(Decision::Deny(vec![DenyReason::Expired(Plane::Storage)]));
     assert!(matches!(
         denied,
         RouteDecision::Deny(RouteDeny::Residency(ref reasons))
-            if reasons == &[DenyReason::EvidenceExpired]
+            if reasons == &[DenyReason::Expired(Plane::Storage)]
     ));
 }
 

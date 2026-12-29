@@ -114,10 +114,10 @@ fn introspection_tier_ladder_and_wildcard_exclusion_table() {
     );
     // Wildcard grants up to Tier 2 (Pages) and NEVER satisfies Tier 3 (Background).
     assert_eq!(max_granted_tier(["*"]), Some(IntrospectionTier::Pages));
-    assert!(tier_allowed(["*"], IntrospectionTier::Pages));
-    assert!(!tier_allowed(["*"], IntrospectionTier::Background));
+    assert!(tier_allowed(IntrospectionTier::Pages, ["*"]));
+    assert!(!tier_allowed(IntrospectionTier::Background, ["*"]));
     assert!(tier_allowed(
-        [CAP_LAYOUT_INSPECT_BACKGROUND],
-        IntrospectionTier::Background
+        IntrospectionTier::Background,
+        [CAP_LAYOUT_INSPECT_BACKGROUND]
     ));
 }
