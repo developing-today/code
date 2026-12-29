@@ -53,9 +53,13 @@ Declared in `app.toml`:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/coral-casino/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/coral-casino/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/coral-casino/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/coral-casino/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/coral-casino/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/coral-casino/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/coral-casino/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app coral-casino
 ```
 
 Buttons words (`deal humans level auto reset`, then `hit stand double auto reset`, `cpu advance reset` on bot turns, `next reset` after six hands) canonicalise to the tape keys; soft totals, bust/21, the leader, DANGER and the final grade show live.

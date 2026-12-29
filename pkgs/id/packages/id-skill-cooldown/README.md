@@ -50,5 +50,23 @@ cd pkgs/id/packages/id-skill-cooldown
 roc test tests/package.roc
 ```
 
-The [consumer suite](tests/package.roc) exposes 4 test modules (`Consumer`,
-`RosterConsumer`, `ForecastConsumer`, and `RosterForecastConsumer`).
+Or from the repository root:
+
+```sh
+roc test pkgs/id/packages/id-skill-cooldown/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Cooldown, Roster]` with zero package dependencies.
+- [tests/package.roc](tests/package.roc) imports this package via the `skill` alias (`package [Consumer, RosterConsumer, ForecastConsumer, RosterForecastConsumer] { skill: "../package.roc" }`).
+- Consumer test modules (25 `expect` assertions total):
+  - [tests/Consumer.roc](tests/Consumer.roc) — 8 `expect` assertions.
+  - [tests/RosterConsumer.roc](tests/RosterConsumer.roc) — 9 `expect` assertions.
+  - [tests/ForecastConsumer.roc](tests/ForecastConsumer.roc) — 5 `expect` assertions.
+  - [tests/RosterForecastConsumer.roc](tests/RosterForecastConsumer.roc) — 3 `expect` assertions.
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

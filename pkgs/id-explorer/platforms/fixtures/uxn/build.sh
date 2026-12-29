@@ -67,6 +67,9 @@ zig build-exe "${HERE}/core/uxn_core.zig" \
   --export=uxn_get_exited \
   --export=uxn_get_last_error \
   --export=uxn_read_byte \
+  --export=uxn_set_telemetry_enabled \
+  --export=uxn_get_telemetry_ptr \
+  --export=uxn_get_telemetry_count \
   -femit-bin="${HERE}/core/uxn_core.wasm"
 
 node "${HERE}/build_fixtures.mjs"

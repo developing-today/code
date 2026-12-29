@@ -46,8 +46,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app instagram
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
   (`App.program`, `core/App.roc:130-140`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
-  ([`#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol)).
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
   (`App.stdio_program`, `core/App.roc:142-147`) targeting the native `x64musl` 3-callback stdio platform

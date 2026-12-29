@@ -57,10 +57,14 @@ Run these commands in the pinned ID build environment, starting in this app's di
 
 ```sh
 roc test game/main.roc
+roc check program/main.roc
+roc check web/main.roc
+roc check stdio/main.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
+python3 -I ../../scripts/roc_app_census.py --check --app twinstick-arena
 ```
 
 ## Host ABI & Platform Contracts

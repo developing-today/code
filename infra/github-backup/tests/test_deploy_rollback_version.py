@@ -156,8 +156,7 @@ check(
 )
 check(
     "normal: deployments create of the upload happened",
-    "cf workers deployments create" in calls
-    and '"version_id":"uploaded-v1"' in calls,
+    "cf workers deployments create" in calls and '"version_id":"uploaded-v1"' in calls,
 )
 check(
     "normal: advertised live version is the uploaded (configured) version",

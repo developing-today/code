@@ -32,11 +32,14 @@ WorkspaceCommands := {}.{
 
     ## `history` lists recent calculations newest first; `history clear`
     ## empties the list.
-    history = |model, words| {
+    history = |model, words| history_with_empty_hint(model, words, "Run a calculation to record history.")
+
+    ## Same command, with an app-specific hint when the list is empty.
+    history_with_empty_hint = |model, words, empty_hint| {
         if List.len(words) == 1 {
             recent = Workspace.recent_entries(model.workspace)
             if List.is_empty(recent) {
-                { ..model, ok: Bool.True, extra_lines: ["No history entries."], message: "Run a calculation to record history." }
+                { ..model, ok: Bool.True, extra_lines: ["No history entries."], message: empty_hint }
             } else {
                 rows = List.map(recent, |e| "#${U64.to_str(e.seq)} ${e.input} -> ${e.summary}")
                 { ..model, ok: Bool.True, extra_lines: rows, message: "${U64.to_str(List.len(recent))} history entry(ies), newest first." }
@@ -49,13 +52,16 @@ WorkspaceCommands := {}.{
     }
 
     ## `presets` lists the saved presets.
-    presets = |model, words| {
+    presets = |model, words| presets_with_empty_hint(model, words, "Use preset save <name> to save the current calculation.")
+
+    ## Same command, with an app-specific hint when the list is empty.
+    presets_with_empty_hint = |model, words, empty_hint| {
         if List.len(words) != 1 {
             { ..model, ok: Bool.False, extra_lines: [], message: "Use presets with no arguments." }
         } else {
             saved = Workspace.list_presets(model.workspace)
             if List.is_empty(saved) {
-                { ..model, ok: Bool.True, extra_lines: ["No saved presets."], message: "Use preset save <name> to save the current calculation." }
+                { ..model, ok: Bool.True, extra_lines: ["No saved presets."], message: empty_hint }
             } else {
                 rows = List.map(saved, |p| "${p.name}: ${p.input} -> ${p.summary}")
                 { ..model, ok: Bool.True, extra_lines: rows, message: "${U64.to_str(List.len(saved))} saved preset(s)." }
