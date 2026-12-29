@@ -24,7 +24,8 @@ decision. The signature covers the literal UTF-8 domain
 permissions, eligible subset or pinned libraries prompts again. A new build
 with unchanged declarations can carry the prior narrowed selection. The
 default validity and recent-use window share one setting of 30 days. Only a
-successful run refreshes recency. An explicit open-ended grant still needs
+successful run refreshes recency. At the next prompt the browser leaves
+previous one-run choices visible and unchecked. An open-ended grant still needs
 review after inactivity. `policy.list()` returns copies of live standing
 selections and use counts. `policy.revoke(publisher, app)` withdraws
 the selection and interrupts an active run or prompt before logging.
@@ -94,10 +95,13 @@ and clears its controls.
 
 The view uses `policy.list()` and listens for invalidations via
 `policy.subscribe(refresh)`. It refreshes on expiry and visibility changes.
-It shows the publisher, app, exact selected scopes, additional-request rule,
-expiration, successful launches and last successful launch. The counters
-cover successful launches under the current decision, including verified
-prior uses if the wallet restored the decision.
+It shows the publisher, app, live selected scopes, additional-request rule,
+expiration, successful launches and last successful launch. When a scope
+expires before the grant, the view removes that scope at its own deadline.
+It shows when the last remaining access ends and hides the row once no
+scopes remain. The signed selection stays intact for audit and revocation.
+The counters cover successful launches under the current decision,
+including verified prior uses if the wallet restored the decision.
 Broker-backed selections also show the recorded operation counts
 below. Denials and one-off decisions stay out of the list.
 

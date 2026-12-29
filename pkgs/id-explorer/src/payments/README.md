@@ -136,6 +136,16 @@ and limit for the method windows and volume. A report only points to work.
 The authenticated status query remains decisive, and a background check
 cannot capture an approved order. Failed checks rejoin the durable queue.
 
+A method that caches authenticated reversals calls the fourth argument of
+`check(intent, reference, flags, observe)` synchronously once it verifies
+the result. Call `observe(storage, save)` with the same private journal and
+a synchronous function that writes the cache entry and returns the verified
+reason. The host commits this write, its own observation time and pending
+reconciliation together. An in-window reversal remains queued after the
+deadline and blocks exchange until the provisional posting is resolved.
+Reports, browser returns and method-supplied timestamps cannot backdate it.
+Methods without a cache can return the authenticated result directly.
+
 ## Trusted wallet integration
 
 `privateCheckout` in `private-checkout.mjs` opens the alarm-backed host.
@@ -220,3 +230,28 @@ events. This action cannot submit a debit. A seller withdrawing an offer
 does not erase an existing receipt. Access to an item still requires a current grant check on
 each use, including after a refund or chargeback. No game RPC or public
 marketplace route is installed.
+
+### App-initiated payment for an accepted order
+
+For the private reference backend, pass `market.marketplace(orderFor)` as
+the trusted currency library's `marketplace`. Use the same `marketHost`,
+`env.MARKET_ORDERS`, app registry and ledger actors in one process. The
+synchronous `orderFor({ app, world, key, account, unit, listing_id })`
+returns the exact signed order ID selected for the authenticated reader
+and app, or null when this session cannot pay it. Keep the selection
+stable through delivery. Recheck the reader's live session, wallet and
+app permission every time. Never take the selection from the guest.
+
+After seller offer and buyer acceptance, `app.quote({ unit, listing_id })`
+returns the order ID as the quote ID, buyer price, seller, fee and expiry.
+Use that quote ID with `app.purchase`, an idempotency key, a valid-until
+time no later than the order expiry and mode `direct` or `delegated`.
+A direct payment needs a wallet signature. Delegation uses the signed
+purchase grant and prompts separately where its conditions require.
+Every payment also needs a signed app proposal. The ledger checks the
+order and current selection again while committing the debit and fee.
+Only the order ID returns to the app. Use the wallet's existing status
+and delivery recovery for a lost reply.
+
+This adapter covers instant digital orders, including policy-approved
+provisional purchases. It cannot create an order or fund delayed delivery.

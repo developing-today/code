@@ -18,8 +18,8 @@
 //!   derives everything interactive from the description"), so every
 //!   such choice lives here, in one pure place the tests can pin
 //!   without a window or input device.
-//! - The Bevy layer ([`WidgetRenderPlugin`]): whenever the
-//!   presented view's sequence changes, one entity per control is
+//! - The Bevy layer ([`WidgetRenderPlugin`]): when the
+//!   presented sequence or widget document changes, one entity per control is
 //!   rebuilt with the placement the model prescribes, and a focus
 //!   system keeps a [`Focused`] marker on exactly the control the
 //!   model's focus state names. A view whose surface is not a
@@ -39,7 +39,7 @@
 
 use bevy::prelude::{
     App, Color, Commands, Component, Entity, Has, IntoScheduleConfigs, Local, Plugin, Query, Res,
-    Resource, Update, With,
+    Resource, Update,
 };
 use id::world_presentation::{WidgetControl, WidgetSurface, WorldSurface};
 
@@ -344,30 +344,50 @@ impl Plugin for WidgetRenderPlugin {
     }
 }
 
-/// Rebuild the control entities when the presented view's sequence
-/// changes: despawn the old view's controls, restart focus at the
-/// model's initial position, and spawn the new view's controls with
-/// their prescribed placements. Non-widget views clear the controls
-/// and the focus state.
+/// Rebuild entities when the sequence or the actual widget document changes.
+/// A view update may replace its document without advancing the durable
+/// world sequence. Transfer focus only to an unchanged actionable binding;
+/// non-widget views always clear old widget entities and focus.
 #[allow(clippy::needless_pass_by_value)]
 fn rebuild_widgets(
     presented: Res<'_, PresentedView>,
-    mut last_sequence: Local<'_, Option<u64>>,
-    control_entities: Query<'_, '_, Entity, With<WidgetControlEntity>>,
+    mut last_widgets: Local<'_, Option<(u64, WidgetSurface)>>,
+    focus: Option<Res<'_, WidgetFocus>>,
+    control_entities: Query<'_, '_, (Entity, &WidgetControlEntity, &ControlPlacement)>,
     mut commands: Commands<'_, '_>,
 ) {
-    let sequence = presented.0.as_ref().map(|view| view.sequence);
-    if sequence == *last_sequence {
+    let current = presented.0.as_ref().and_then(|view| {
+        let Some(WorldSurface::Widget(widgets)) = view.surface.as_ref() else {
+            return None;
+        };
+        Some((view.sequence, widgets))
+    });
+    if current == last_widgets.as_ref().map(|(seq, widgets)| (*seq, widgets)) {
         return;
     }
-    *last_sequence = sequence;
+    *last_widgets = current.map(|(seq, widgets)| (seq, widgets.clone()));
 
-    for entity in &control_entities {
+    for (entity, _, _) in &control_entities {
         commands.entity(entity).despawn();
     }
-    let Some(model) = presented.0.as_ref().and_then(WidgetModel::from_view) else {
+    let Some((_, widgets)) = current else {
         commands.remove_resource::<WidgetFocus>();
         return;
+    };
+    let model = WidgetModel::from_surface(widgets);
+    let next_focus = match focus {
+        None => model.focus_index,
+        Some(focus) => focus.current.and_then(|index| {
+            let (_, old_id, old) = control_entities
+                .iter()
+                .find(|(_, _, placement)| placement.index == index)?;
+            let action = old.action.as_deref()?;
+            model.controls.iter().position(|control| {
+                control.id == old_id.0
+                    && control.kind == old.kind
+                    && control.action.as_deref() == Some(action)
+            })
+        }),
     };
     for control in &model.controls {
         commands.spawn((
@@ -384,7 +404,7 @@ fn rebuild_widgets(
         ));
     }
     commands.insert_resource(WidgetFocus {
-        current: model.focus_index,
+        current: next_focus,
     });
 }
 
@@ -415,19 +435,23 @@ fn mark_focused(
 mod tests {
     use super::*;
     use crate::render::{ScreenGrid, ShellRenderPlugin};
-    use bevy::prelude::MinimalPlugins;
+    use bevy::prelude::{MinimalPlugins, With};
 
     /// A session view carrying the example widgets, built through
     /// the same server-frame seam the session loop feeds.
     fn widget_view(sequence: u64) -> SessionView {
-        let mut surface = serde_json::to_value(example_widgets()).unwrap();
+        widget_view_with(sequence, example_widgets())
+    }
+
+    fn widget_view_with(sequence: u64, widgets: WidgetSurface) -> SessionView {
+        let mut surface = serde_json::to_value(widgets).unwrap();
         surface["kind"] = serde_json::json!("widget");
         let mut state = crate::session::SessionState::default();
         state
             .apply_server_frame(serde_json::json!({
                 "type": "view", "sequence": sequence, "data": "fallback",
                 "surface": surface,
-                "view_revision": 0
+                "view_revision": sequence
             }))
             .unwrap();
         state.view().unwrap().clone()
@@ -602,13 +626,98 @@ mod tests {
         assert!(!states.iter().find(|(id, _)| id == "enter").unwrap().1);
     }
 
+    fn focused_ids(app: &mut App) -> Vec<String> {
+        let mut query = app
+            .world_mut()
+            .query_filtered::<&WidgetControlEntity, With<Focused>>();
+        query.iter(app.world()).map(|tag| tag.0.clone()).collect()
+    }
+
+    #[test]
+    fn refreshed_widgets_preserve_focus_on_the_same_binding_after_reorder() {
+        let mut app = widget_app();
+        app.update();
+        crate::render::present_in_world(app.world_mut(), widget_view(5));
+        app.update();
+        app.world_mut().resource_mut::<WidgetFocus>().current = Some(1);
+        app.update();
+        assert_eq!(focused_ids(&mut app), ["lights"]);
+
+        let mut refresh = example_widgets();
+        refresh.controls.reverse();
+        refresh.controls.rotate_left(1);
+        crate::render::present_in_world(app.world_mut(), widget_view_with(6, refresh));
+        app.update();
+        assert_eq!(focused_ids(&mut app), ["lights"]);
+        assert_eq!(app.world().resource::<WidgetFocus>().current, Some(0));
+    }
+
+    #[test]
+    fn refreshed_widgets_do_not_focus_a_replacement_command_with_the_same_id() {
+        let mut app = widget_app();
+        app.update();
+        crate::render::present_in_world(app.world_mut(), widget_view(5));
+        app.update();
+        assert_eq!(focused_ids(&mut app), ["start"]);
+
+        let mut refresh = example_widgets();
+        refresh.controls[0] = WidgetControl::Button {
+            id: "start".to_owned(),
+            label: "Stop".to_owned(),
+            action: Some("stop".to_owned()),
+        };
+        crate::render::present_in_world(app.world_mut(), widget_view_with(6, refresh));
+        app.update();
+        assert!(focused_ids(&mut app).is_empty());
+        assert_eq!(app.world().resource::<WidgetFocus>().current, None);
+
+        crate::render::present_in_world(app.world_mut(), widget_view(7));
+        app.update();
+        assert!(focused_ids(&mut app).is_empty());
+    }
+
+    #[test]
+    fn a_same_sequence_refresh_replaces_stale_actions_without_churning_identical_views() {
+        let mut app = widget_app();
+        app.update();
+        crate::render::present_in_world(app.world_mut(), widget_view(5));
+        app.update();
+        let start_control = |app: &mut App| {
+            let mut query = app
+                .world_mut()
+                .query::<(Entity, &WidgetControlEntity, &ControlPlacement)>();
+            query
+                .iter(app.world())
+                .find(|(_, tag, _)| tag.0 == "start")
+                .map(|(entity, _, placement)| (entity, placement.action.clone()))
+                .unwrap()
+        };
+        let original = start_control(&mut app);
+        crate::render::present_in_world(app.world_mut(), widget_view(5));
+        app.update();
+        assert_eq!(start_control(&mut app), original);
+
+        let mut refresh = example_widgets();
+        refresh.controls[0] = WidgetControl::Button {
+            id: "start".to_owned(),
+            label: "Stop".to_owned(),
+            action: Some("stop".to_owned()),
+        };
+        crate::render::present_in_world(app.world_mut(), widget_view_with(5, refresh));
+        app.update();
+        let (new_entity, new_action) = start_control(&mut app);
+        assert_ne!(new_entity, original.0);
+        assert_eq!(new_action.as_deref(), Some("stop"));
+        assert!(focused_ids(&mut app).is_empty());
+    }
+
     #[test]
     fn a_non_widget_view_clears_the_control_entities() {
         let mut app = widget_app();
         app.update();
         crate::render::present_in_world(app.world_mut(), widget_view(5));
         app.update();
-        crate::render::present_in_world(app.world_mut(), text_view(6));
+        crate::render::present_in_world(app.world_mut(), text_view(5));
         app.update();
         let mut query = app.world_mut().query::<&WidgetControlEntity>();
         assert_eq!(query.iter(app.world()).count(), 0);

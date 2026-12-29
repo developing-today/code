@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use std::error::Error;
 
 use id_caps::world_caps::{
-    CapError, CapLedger, CapUsage, Decision, MAX_EVENT_BYTES, UNKNOWN_CAP_USAGE_KEY,
-    catalog_names, is_sensor_cap, result_event, subscription_refused_event, validate_ceiling_names,
+    CapError, CapLedger, CapUsage, Decision, MAX_EVENT_BYTES, UNKNOWN_CAP_USAGE_KEY, catalog_names,
+    is_sensor_cap, result_event, subscription_refused_event, validate_ceiling_names,
     validate_grant_names,
 };
 
@@ -146,10 +146,7 @@ fn result_and_subscription_events_preserve_escaped_ids_and_exact_fallback_keys()
         err_obj.get("error"),
         Some(&serde_json::json!("actor_denied"))
     );
-    assert_eq!(
-        err_obj.get("reason"),
-        Some(&serde_json::json!("restarted"))
-    );
+    assert_eq!(err_obj.get("reason"), Some(&serde_json::json!("restarted")));
 
     // Oversized Ok payload degrades to exact 4-key result_too_large event
     // with no "value" and no "reason".
@@ -162,10 +159,7 @@ fn result_and_subscription_events_preserve_escaped_ids_and_exact_fallback_keys()
         .ok_or("expected JSON object for fallback result_event")?;
     assert_eq!(fallback_obj.len(), 4);
     assert_eq!(fallback_obj.get("cap"), Some(&serde_json::json!("result")));
-    assert_eq!(
-        fallback_obj.get("id"),
-        Some(&serde_json::json!(special_id))
-    );
+    assert_eq!(fallback_obj.get("id"), Some(&serde_json::json!(special_id)));
     assert_eq!(fallback_obj.get("ok"), Some(&serde_json::json!(false)));
     assert_eq!(
         fallback_obj.get("error"),
@@ -182,10 +176,7 @@ fn result_and_subscription_events_preserve_escaped_ids_and_exact_fallback_keys()
         .as_object()
         .ok_or("expected JSON object for subscription_refused_event")?;
     assert_eq!(sub_obj.len(), 4);
-    assert_eq!(
-        sub_obj.get("cap"),
-        Some(&serde_json::json!("subscription"))
-    );
+    assert_eq!(sub_obj.get("cap"), Some(&serde_json::json!("subscription")));
     assert_eq!(sub_obj.get("spec"), Some(&serde_json::json!(special_spec)));
     assert_eq!(sub_obj.get("ok"), Some(&serde_json::json!(false)));
     assert_eq!(sub_obj.get("error"), Some(&serde_json::json!("cap_denied")));

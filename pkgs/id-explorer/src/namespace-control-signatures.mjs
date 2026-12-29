@@ -90,8 +90,12 @@ function command(input, canonical) {
 
 const message = event => schema + "\n" + JSON.stringify(event);
 
+// An owner bridge can bind its approval to these exact canonical bytes
+// before delegating signing to a separate trusted device.
+export const prepareControl = input => command(input, false);
+
 export async function signControl(privateKey, input) {
-  const event = command(input, false);
+  const event = prepareControl(input);
   const bytes = await crypto.subtle.sign("Ed25519", privateKey, utf8.encode(message(event)));
   const signature = Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, "0")).join("");
   return Object.freeze({ event, signature });

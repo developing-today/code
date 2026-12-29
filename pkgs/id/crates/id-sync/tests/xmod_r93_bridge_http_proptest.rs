@@ -2,6 +2,11 @@
 //! case-insensitive lookup, `log_poll_max` clamping and monotonicity, and
 //! `b02_snapshot_wire` canonical record ordering, sequence/TTL bounds, and
 //! inverted-interval rejection).
+//!
+//! ABI.md drift audit (2026-12-28T18:22:20Z, base 4b6a3aad2b58, Refs #20792, Refs #20785):
+//! Pure Rust proptest suite exercising `pkgs/id/crates/id-sync/src/bridge_http.rs`.
+//! Contains zero `extern "C"`, `#[no_mangle]`, `roc_fx_*`, or `#[repr(C)]` FFI symbols;
+//! no drift against `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
 
 use id_sync::bridge::BridgeLimits;
 use id_sync::bridge_http::{

@@ -57,18 +57,24 @@ function setCookieHeader(sessionId: string, maxAgeSeconds: number): string {
   return parts.join("; ");
 }
 
+function isValidSessionId(value: string): boolean {
+  return value.length > 0 && !/[\s;\r\n\x00-\x1f\x7f]/.test(value);
+}
+
 function readSessionId(req: Request): string | null {
   const header = req.headers.get("cookie");
   if (header === null || header.trim() === "") return null;
+  let found: string | null = null;
   for (const part of header.split(";")) {
     const index = part.indexOf("=");
     if (index < 0) continue;
     if (part.slice(0, index).trim() !== SESSION_COOKIE) continue;
     const value = part.slice(index + 1).trim();
-    if (value === "") return null;
-    return value;
+    // Fail closed on duplicate __Host-pm_session cookies or malformed values.
+    if (found !== null || !isValidSessionId(value)) return null;
+    found = value;
   }
-  return null;
+  return found;
 }
 
 /**
@@ -127,15 +133,21 @@ export async function authenticateBrowserSession(req: Request, opts: Authenticat
   if (sessionId === null) return { ok: false, reason: "missing_session" };
   const nowMs = (opts.now ?? Date.now)();
   const idleTimeoutMs = opts.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
+  if (!Number.isFinite(nowMs) || !Number.isFinite(idleTimeoutMs) || idleTimeoutMs <= 0) {
+    return { ok: false, reason: "expired_session" };
+  }
   const session = await opts.store.get(sessionId);
   if (session === null) return { ok: false, reason: "revoked_session" };
-  if (nowMs - session.lastSeenAt >= idleTimeoutMs) {
+  if (!Number.isFinite(session.lastSeenAt) || nowMs - session.lastSeenAt >= idleTimeoutMs) {
     await opts.store.delete(session.id);
     return { ok: false, reason: "expired_session" };
   }
-  await opts.store.touch(session.id, nowMs);
   const live = await opts.resolveLivePrincipal({ ...session });
-  if (live === null) {
+  if (
+    live === null ||
+    live.accountId !== session.principal.accountId ||
+    live.bindingId !== session.principal.bindingId
+  ) {
     await opts.store.delete(session.id);
     await opts.audit?.({
       event: "revoked",
@@ -146,13 +158,14 @@ export async function authenticateBrowserSession(req: Request, opts: Authenticat
     });
     return { ok: false, reason: "revoked_session" };
   }
+  await opts.store.touch(session.id, nowMs);
   return {
     ok: true,
     principal: live,
     // Refresh the browser's cookie expiry on every accepted request so its
     // max-age tracks the server-side 12h idle timeout rather than becoming
     // an absolute lifetime from initial login.
-    setCookie: setCookieHeader(session.id, idleTimeoutMs / 1000),
+    setCookie: setCookieHeader(session.id, Math.floor(idleTimeoutMs / 1000)),
   };
 }
 

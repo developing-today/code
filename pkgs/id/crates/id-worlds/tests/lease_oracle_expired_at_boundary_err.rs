@@ -1,6 +1,16 @@
 //! World admission lease oracle: exclusive upper expiry boundary.
 //!
 //! Refs #10192
+//!
+//! ABI drift audit note (`Refs #20792`, `Refs #20785`): this oracle test
+//! exercises host-side admission lease issuance and expiry enforcement in
+//! `pkgs/id/crates/id-worlds/src/world/admission_lease.rs`
+//! (`SignedAdmissionLease`, `AdmissionLeaseError::Expired`). It runs strictly
+//! on the Rust host layer above the Wasm32 guest ABI defined in
+//! `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, and
+//! `pkgs/id/crates/id-worlds/src/sandbox.rs`, with no guest FFI or Roc
+//! platform binding drift.
 
 #![expect(clippy::expect_used)]
 

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { assertAdapterContract, validateDiagnostics } from "../adapter-contract.mjs";
 import {
   createZmachineAdapter,
+  validateZmachineCoreWasm,
   validateZmachineStory,
   ZM_PREVIEW_WIDTH,
   ZM_PREVIEW_HEIGHT,
@@ -16,6 +17,10 @@ import { sha256Hex } from "../sha256.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixturesDir = path.resolve(here, "../fixtures/zmachine");
+const coreWasmBytes = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "core/zmachine_core.wasm")));
+const badImportWasm = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "bad-import.wasm")));
+const oversizedMemWasm = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "oversized-mem.wasm")));
+const startSectionWasm = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "start-section.wasm")));
 const beaconZ3 = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "beacon.z3")));
 const beaconZ5 = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "beacon.z5")));
 const infZ3 = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "infinite-loop.z3")));
@@ -24,7 +29,7 @@ const truncatedZ3 = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "trunc
 const badBoundsZ5 = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "bad-bounds.z5")));
 const manifest = JSON.parse(fs.readFileSync(path.join(fixturesDir, "manifest.json"), "utf8"));
 
-test("Z-machine adapter satisfies Contract #3 with honest turn stepMode (oracle: adapter-contract.mjs)", () => {
+test("Z-machine adapter satisfies Contract #3 with honest turn stepMode and browser-wasm-sync tier (oracle: adapter-contract.mjs)", () => {
   const adapter = createZmachineAdapter();
   const desc = assertAdapterContract(adapter);
   assert.equal(desc.systemId, "zmachine");
@@ -35,7 +40,32 @@ test("Z-machine adapter satisfies Contract #3 with honest turn stepMode (oracle:
 
   const diag = adapter.getDiagnostics();
   assert.equal(validateDiagnostics(diag).ok, true);
+  assert.equal(diag.executionTier, "browser-wasm-sync");
   assert.equal(diag.instructionStep, false);
+
+  // Lazy instantiation: load() without coreWasmBytes fails closed with missing_core_wasm.
+  const noCoreRes = adapter.load(beaconZ3, { cartId: "zmachine/beacon-z3" });
+  assert.equal(noCoreRes.ok, false);
+  assert.equal(noCoreRes.code, "missing_core_wasm");
+});
+
+test("Z-machine Zig WASM core is import-free (plaza_abi_version === 1) and rejects negative WASM fixtures (oracle: Contract #2)", () => {
+  const val = validateZmachineCoreWasm(coreWasmBytes);
+  assert.equal(val.ok, true);
+
+  const mod = new WebAssembly.Module(coreWasmBytes);
+  assert.equal(WebAssembly.Module.imports(mod).length, 0);
+  const inst = new WebAssembly.Instance(mod, {});
+  assert.equal(inst.exports.plaza_abi_version(), 1);
+
+  assert.equal(validateZmachineCoreWasm(badImportWasm).code, "imports_forbidden");
+  assert.equal(validateZmachineCoreWasm(oversizedMemWasm).code, "memory_too_large");
+  assert.equal(validateZmachineCoreWasm(startSectionWasm).code, "start_section_forbidden");
+
+  const adapter = createZmachineAdapter();
+  assert.equal(adapter.load(beaconZ3, { coreWasmBytes: badImportWasm }).code, "imports_forbidden");
+  assert.equal(adapter.load(beaconZ3, { coreWasmBytes: oversizedMemWasm }).code, "memory_too_large");
+  assert.equal(adapter.load(beaconZ3, { coreWasmBytes: startSectionWasm }).code, "start_section_forbidden");
 });
 
 test("Z-machine header validator accepts v3/v5/v8 and rejects unsupported versions, truncation, and bad bounds (oracle: Z-Machine Spec 1.1 §11)", () => {
@@ -59,7 +89,7 @@ for (const [label, storyBytes, cartId] of [
   ["v5", beaconZ5, "zmachine/beacon-z5"],
 ]) {
   test(`Z-machine ${label} story plays full interactive session (look, go, take, go, quit) and snapshots cleanly (oracle: build_fixtures.mjs)`, () => {
-    const adapter = createZmachineAdapter();
+    const adapter = createZmachineAdapter({ coreWasmBytes });
     const loadRes = adapter.load(storyBytes, { cartId });
     assert.equal(loadRes.ok, true);
 
@@ -88,6 +118,8 @@ for (const [label, storyBytes, cartId] of [
     // Save snapshot BEFORE taking lantern.
     const snap = adapter.snapshot();
     assert.equal(snap.ok, true);
+    assert.equal(typeof snap.envelope.payload.stateBase64, "string");
+    assert.equal(typeof snap.envelope.payload.stateSha256, "string");
 
     assert.equal(adapter.sendText("take").ok, true);
     assert.ok(adapter.getTextOutput().includes("Taken: brass lantern."));
@@ -117,7 +149,7 @@ for (const [label, storyBytes, cartId] of [
 }
 
 test("Z-machine enforces bounded turn fuel on infinite-loop.z3 (oracle: maxFuelPerFrame)", () => {
-  const adapter = createZmachineAdapter();
+  const adapter = createZmachineAdapter({ coreWasmBytes });
   assert.equal(adapter.load(infZ3, { cartId: "zmachine/infinite-loop" }).ok, true);
   const res = adapter.runFrame();
   assert.equal(res.ok, false);
@@ -141,7 +173,6 @@ test("Z-machine manifest validates against schema and disk SHA-256 digests (orac
 
 function buildMiniZStory(version, codeBytes, { abbrevSetup = null } = {}) {
   const mult = version === 3 ? 2 : version === 5 ? 4 : 8;
-  const headerLen = 64;
   const globalsAddr = 0x40; // 480 bytes -> 0x220
   const abbrevAddr = 0x220; // 64 bytes -> 0x260
   const staticMemBase = 0x260;
@@ -163,8 +194,6 @@ function buildMiniZStory(version, codeBytes, { abbrevSetup = null } = {}) {
 }
 
 test("Z-machine bounds self-referential nested abbreviations quickly via shared decode budget (oracle: DoS cap)", () => {
-  // Place self-referencing abbreviation string at word address 0x180 (byte 0x300).
-  // Encode 16 repetitions of (abbrev 0) -> (c=1, idx=0, c=1) etc.
   const code = [
     0x87, 0x03, 0x00, // print_addr 0x0300 (1OP large)
     0xba,             // quit
@@ -173,7 +202,6 @@ test("Z-machine bounds self-referential nested abbreviations quickly via shared 
     abbrevSetup(mem, view, abbrevAddr) {
       const strByteAddr = 0x300;
       view.setUint16(abbrevAddr, strByteAddr / 2, false);
-      // 30 words each containing (1, 0, 1) -> abbrev 0 refs; ends with end bit.
       for (let i = 0; i < 30; i++) {
         const end = i === 29 ? 0x8000 : 0;
         const w = end | (1 << 10) | (0 << 5) | 1;
@@ -181,7 +209,7 @@ test("Z-machine bounds self-referential nested abbreviations quickly via shared 
       }
     },
   });
-  const adapter = createZmachineAdapter();
+  const adapter = createZmachineAdapter({ coreWasmBytes });
   assert.equal(adapter.load(story, { cartId: "zmachine/abbrev-bomb" }).ok, true);
   const t0 = performance.now();
   const res = adapter.runFrame();
@@ -190,36 +218,54 @@ test("Z-machine bounds self-referential nested abbreviations quickly via shared 
   assert.ok(elapsed < 100, `nested abbreviation bomb took ${elapsed.toFixed(2)}ms (>= 100ms)`);
 });
 
-test("Z-machine restore() validates frames/stack/pc atomically before mutating state (oracle: atomic restore)", () => {
-  const adapter = createZmachineAdapter();
+test("Z-machine restore() validates binary state header/pc/frames/stack atomically before mutating state (oracle: atomic restore)", () => {
+  const adapter = createZmachineAdapter({ coreWasmBytes });
   assert.equal(adapter.load(beaconZ5, { cartId: "zmachine/beacon-z5" }).ok, true);
   assert.equal(adapter.runFrame().ok, true);
   const snap = adapter.snapshot();
   assert.equal(snap.ok, true);
   const priorPc = adapter.getDiagnostics().pc;
 
-  for (const badFrames of [
-    [null],
-    [{ returnPc: 100, storeVar: null, stackBase: 0, locals: null, argCount: 0 }],
-    [{ returnPc: -1, storeVar: null, stackBase: 0, locals: [], argCount: 0 }],
-    [
-      { returnPc: 100, storeVar: null, stackBase: 5, locals: [], argCount: 0 },
-      { returnPc: 120, storeVar: null, stackBase: 1, locals: [], argCount: 0 },
-    ],
-    [{ returnPc: 100, storeVar: null, stackBase: 0, locals: [], argCount: 999999 }],
-  ]) {
-    const mutated = structuredClone(snap.envelope);
-    mutated.payload.stack = [0, 0, 0, 0, 0, 0];
-    mutated.payload.frames = badFrames;
-    const res = adapter.restore(mutated);
-    assert.equal(res.ok, false);
-    assert.equal(res.code, "invalid_payload");
-    assert.equal(adapter.getDiagnostics().pc, priorPc);
-  }
+  const rawBytes = new Uint8Array(Buffer.from(snap.envelope.payload.stateBase64, "base64"));
 
-  const badPc = structuredClone(snap.envelope);
-  badPc.payload.pc = 0x100000;
-  assert.equal(adapter.restore(badPc).code, "invalid_payload");
+  // 1. Hash mismatch rejected atomically
+  const badHash = structuredClone(snap.envelope);
+  badHash.payload.stateSha256 = "0".repeat(64);
+  assert.equal(adapter.restore(badHash).code, "invalid_payload");
+  assert.equal(adapter.getDiagnostics().pc, priorPc);
+
+  // 2. Corrupt binary header mutations (re-hashed so Zig core's own atomic validator is exercised)
+  const mutateAndRestore = (mutator) => {
+    const copy = new Uint8Array(rawBytes);
+    mutator(copy, new DataView(copy.buffer));
+    const env = structuredClone(snap.envelope);
+    env.payload.stateBase64 = Buffer.from(copy).toString("base64");
+    env.payload.stateSha256 = sha256Hex(copy);
+    return adapter.restore(env);
+  };
+
+  // Bad magic
+  assert.equal(mutateAndRestore((b) => { b[0] = 0x00; }).code, "invalid_payload");
+  assert.equal(adapter.getDiagnostics().pc, priorPc);
+
+  // Out-of-bounds PC (offset 16, u32 LE)
+  assert.equal(mutateAndRestore((_, dv) => { dv.setUint32(16, 0x100000, true); }).code, "invalid_payload");
+  assert.equal(adapter.getDiagnostics().pc, priorPc);
+
+  // Excessive frames_len (offset 40, u32 LE)
+  assert.equal(mutateAndRestore((_, dv) => { dv.setUint32(40, 999, true); }).code, "invalid_payload");
+  assert.equal(adapter.getDiagnostics().pc, priorPc);
+
+  // Excessive eval_stack_len (offset 36, u32 LE)
+  assert.equal(mutateAndRestore((_, dv) => { dv.setUint32(36, 9999, true); }).code, "invalid_payload");
+  assert.equal(adapter.getDiagnostics().pc, priorPc);
+
+  // Truncated binary buffer
+  const trunc = rawBytes.slice(0, 32);
+  const truncEnv = structuredClone(snap.envelope);
+  truncEnv.payload.stateBase64 = Buffer.from(trunc).toString("base64");
+  truncEnv.payload.stateSha256 = sha256Hex(trunc);
+  assert.equal(adapter.restore(truncEnv).code, "invalid_payload");
   assert.equal(adapter.getDiagnostics().pc, priorPc);
 
   // Pause guard + 1024-char cap on inputHistory.
@@ -231,85 +277,56 @@ test("Z-machine restore() validates frames/stack/pc atomically before mutating s
 });
 
 test("Z-machine var-0 peek/replace cannot read or corrupt caller frame, log_shift/art_shift guard |places|>=16, and copy_table handles overlap (oracle: Z-Machine Spec 1.1)", () => {
-  // v5 routine layout:
-  // 0x280 (main): push 0x1234; call_1s 0x2c0/4 -> g0; print_num g0; print_char ','; pull g1; print_num g1; print_char ',';
-  //               log_shift 0x8001, 16 -> g2; log_shift 0x8001, -16 -> g3; art_shift 0x8001, -16 -> g4; art_shift 0x8001, 32 -> g5;
-  //               copy_table overlap test -> quit.
-  // Callee @ 0x300 (packed = 0x00c0 in v5): 0 locals; load 0 -> g6; store 0, 99; ret g6
   const code = [
-    // push 0x1234 (VAR 0x08 -> 0xe8, types 0x3f = large, omit, omit, omit)
     0xe8, 0x3f, 0x12, 0x34,
-    // call_1s 0x00c0 -> global 0 (0x10): 1OP large 0x88
     0x88, 0x00, 0xc0, 0x10,
-    // print_num g0 (VAR 0x06 -> 0xe6, var=0xbf)
     0xe6, 0xbf, 0x10,
-    // print_char ',' (0xe5, small=0x7f)
     0xe5, 0x7f, 44,
-    // pull g1 (0x11) (VAR 0x09 -> 0xe9, small=0x7f)
     0xe9, 0x7f, 0x11,
-    // print_num g1
     0xe6, 0xbf, 0x11,
-    // print_char ','
     0xe5, 0x7f, 44,
-    // EXT log_shift 0x8001, 16 -> g2 (0x12): 0xbe, 0x02, 0x1f (large, small)
     0xbe, 0x02, 0x1f, 0x80, 0x01, 16, 0x12,
-    // EXT log_shift 0x8001, -16 -> g3 (0x13): 0xbe, 0x02, 0x0f (large, large)
     0xbe, 0x02, 0x0f, 0x80, 0x01, 0xff, 0xf0, 0x13,
-    // EXT art_shift 0x8001, -16 -> g4 (0x14)
     0xbe, 0x03, 0x0f, 0x80, 0x01, 0xff, 0xf0, 0x14,
-    // EXT art_shift 0x8001, 32 -> g5 (0x15)
     0xbe, 0x03, 0x1f, 0x80, 0x01, 32, 0x15,
-    // print_num g2,g3,g4,g5
     0xe6, 0xbf, 0x12, 0xe5, 0x7f, 44,
     0xe6, 0xbf, 0x13, 0xe5, 0x7f, 44,
     0xe6, 0xbf, 0x14, 0xe5, 0x7f, 44,
     0xe6, 0xbf, 0x15, 0xe5, 0x7f, 44,
-    // copy_table 0x0100 -> 0x0101 size -3 (overlapping forward): 0xfd, 0x03 (large, large, large, omit)
     0xfd, 0x03, 0x01, 0x00, 0x01, 0x01, 0xff, 0xfd,
-    // loadb 0x0102, 0 -> g7 (0x17) (0x10 = long 2OP small,small)
     0xd0, 0x1f, 0x01, 0x02, 0, 0x17,
-    // print_num g7
     0xe6, 0xbf, 0x17,
-    0xba, // quit
+    0xba,
   ];
   const story = buildMiniZStory(5, code);
-  // Seed overlapping source bytes at 0x100: [11, 22, 33].
   story[0x100] = 11; story[0x101] = 22; story[0x102] = 33;
-  // Callee @ 0x300: 0 locals; load 0 -> g6 (0x16); store 0, 99; ret g6
   story.set([
-    0,                 // 0 locals
-    0x9e, 0x00, 0x16,  // load 0 -> g6
-    0x0d, 0x00, 99,    // store 0, 99 (must NOT overwrite caller's 0x1234!)
-    0xab, 0x16,        // ret g6 (0xab = 1OP var ret)
+    0,
+    0x9e, 0x00, 0x16,
+    0x0d, 0x00, 99,
+    0xab, 0x16,
   ], 0x300);
 
-  const adapter = createZmachineAdapter();
+  const adapter = createZmachineAdapter({ coreWasmBytes });
   assert.equal(adapter.load(story, { cartId: "zmachine/regression-ops" }).ok, true);
   assert.equal(adapter.runFrame().ok, true);
-  // Expected: callee peeked 0 (not 0x1234=4660), caller pulled 4660,
-  // shifts: 0, 0, -1 (0xffff), 0, copy_table size=-3 forward overlap byte[0x102] = 11 (Spec 1.1 §15).
   assert.equal(adapter.getTextOutput(), "0,4660,0,0,-1,0,11");
 });
 
 test("Z-machine copy_table with positive size preserves overlapping bytes (oracle: Z-Machine Spec 1.1 §15)", () => {
   const code = [
-    // copy_table 0x0100 -> 0x0101 size +3 (overlapping, must NOT corrupt): 0xfd, 0x03
     0xfd, 0x03, 0x01, 0x00, 0x01, 0x01, 0x00, 0x03,
-    // loadb 0x0102, 0 -> g0 (0x10)
     0xd0, 0x1f, 0x01, 0x02, 0, 0x10,
-    // print_num g0
     0xe6, 0xbf, 0x10,
-    0xba, // quit
+    0xba,
   ];
   const story = buildMiniZStory(5, code);
   story[0x100] = 11;
   story[0x101] = 22;
   story[0x102] = 33;
 
-  const adapter = createZmachineAdapter();
+  const adapter = createZmachineAdapter({ coreWasmBytes });
   assert.equal(adapter.load(story, { cartId: "zmachine/copy-table-pos" }).ok, true);
   assert.equal(adapter.runFrame().ok, true);
   assert.equal(adapter.getTextOutput(), "22");
 });
-
-

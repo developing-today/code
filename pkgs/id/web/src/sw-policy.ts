@@ -160,6 +160,7 @@ export function isCacheablePageResponse(response: Response): boolean {
 export function isCacheableBlobResponse(response: Response): boolean {
   if (response.status !== 200 || response.redirected) return false;
   if (response.type !== "basic" && response.type !== "default") return false;
+  // Set-Cookie is forbidden on browser fetch() responses; defense-in-depth alongside Cache-Control: private/no-store.
   if (response.headers.has("set-cookie")) return false;
   const cacheControl = (response.headers.get("cache-control") ?? "").toLowerCase();
   if (

@@ -19,16 +19,17 @@ import { fixture, note, object, proof, submit } from "./takedown-fixture.mjs";
 const app = `
   import { mountTakedownForm } from "./src/takedown-form.mjs";
   import { mountAccountReview } from "./src/account-review.mjs";
+  import { installPrivateReview } from "./src/private-account-review.mjs";
   const config = await window.hostConfig();
   const root = document.querySelector("main");
   const life = new AbortController();
   window.exitReview = () => life.abort();
   const host = {
     principal: () => config.principal,
-    topics: config.topics,
+    topics: config.topics, circleFollows: config.circles,
     reportTargets: config.reportTargets,
     sign: event => window.signEvent(event),
-    administration: config.administration,
+    administration: config.administration, caseDispositions: config.administration, stageMetrics: config.stageMetrics,
     peerNotices: true, deliveryPeers: config.deliveryPeers,
     signPolicy: event => window.signPolicy(event),
     submit: (path, packet) => window.sendForm(path, packet),
@@ -38,31 +39,19 @@ const app = `
       if (op === "contact") window.contactReturned = true;
       return result;
     },
-    open: async (item, signal) => {
-      const selected = await window.openRecord(item);
-      signal.throwIfAborted();
-      if (!config.circles) return;
-      const dialog = document.createElement("dialog");
-      dialog.setAttribute("aria-label", "Selected circle post");
-      const text = document.createElement("p");
-      text.textContent = selected.text;
-      const close = document.createElement("button");
-      close.type = "button";
-      close.textContent = "Close post";
-      close.onclick = () => dialog.close();
-      const remove = () => dialog.remove();
-      signal.addEventListener("abort", remove, { once: true });
-      dialog.onclose = () => {
-        signal.removeEventListener("abort", remove);
-        remove();
-      };
-      dialog.append(text, close);
-      root.append(dialog);
-      dialog.showModal();
-    },
+    open: item => window.openRecord(item),
+    readCircle: route => window.readCircle(route),
   };
   const { pathname, hostname } = location;
-  if (pathname === "/account")
+  if (config.accountTransport && pathname === "/account") {
+    const origins = { pm: "https://pm.test", id: "https://id.test" };
+    let allowed = true;
+    window.withdrawReview = () => { allowed = false; };
+    const options = { origins, host, signal: life.signal,
+      current: (app, p) => allowed && origins[app] === location.origin && p.actor === config.principal.actor };
+    window.reinstallReview = () => installPrivateReview(options);
+    window.reinstallReview();
+  } else if (pathname === "/account")
     await mountAccountReview(root, { app: hostname === "pm.test" ? "pm" : "id", host, signal: life.signal });
   else mountTakedownForm(root, pathname, host, life.signal);
 `;
@@ -92,7 +81,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     { kind: "thread", subject: proof(20), label: "Thread one" },
     { kind: "chatroom", subject: proof(21), label: "Music room" },
   ];
-  const reviewOps = new Set(["reportUser", "reviewUser", "accountReport", "notifications", "pending", "reports", "history", "notices",
+  const reviewOps = new Set(["circle-choices", "circle-topics", "circle-open", "reportUser", "reviewUser", "accountReport", "notifications", "pending", "reports", "history", "notices",
     "deliverPeerNotice", "contact", "moderate", "decide", "review", "reviews", "administration", "logReview", "peerNotices"]);
   const example = "Example Creator", address = "One Example Street";
   const statement = "My original work <img src=x>";
@@ -109,7 +98,8 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     page.on("pageerror", error => errors.push(error.message));
     const principal = { actor: user.actor, era: user.era, namespace: user.id };
     await page.exposeFunction("hostConfig", () => ({ principal, circles: !!activity,
-      reportTargets: kit?.reportTargets, deliveryPeers: kit?.deliveryPeers,
+      accountTransport: !!kit?.accountRequest,
+      reportTargets: kit?.reportTargets, deliveryPeers: kit?.deliveryPeers, stageMetrics: kit?.stageMetrics,
       topics: activity?.topics ?? (user === a ? topics : []),
       administration: user === (kit?.operator ?? operator) }));
     await page.exposeFunction("signPolicy", event => signOverridePolicy(user.keys.privateKey, event));
@@ -128,33 +118,59 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
       return { scope: "name", id: proof(8), namespace: user.id };
     });
     await page.exposeFunction("catalog", async (op, data) => {
+      assert.ok(!kit?.accountRequest, "Private clients must use the shared account handler");
       assert.ok(reviewOps.has(op));
       await beforeRead(op);
       return (kit?.send ?? activity?.send ?? send)(user, op, data);
     });
-    await page.exposeFunction("openRecord", item => activity ? activity.open(item) : opened.push(item));
+    await page.exposeFunction("openRecord", item => opened.push(item));
+    await page.exposeFunction("readCircle", route => activity.readCircle(route));
     const site = "https://" + app + ".test";
     const responses = new Map([
       [site + path, ["text/html", '<!doctype html><html lang="en"><meta charset="utf-8">' +
         '<meta name="viewport" content="width=device-width,initial-scale=1">' +
-        '<link rel="stylesheet" href="/review.css"><main data-account-ui></main>' +
+        '<link rel="stylesheet" href="/review.css"><body>' +
+        (app === "pm" ? '<header class="top"></header>' : '<header><div class="bar"></div></header>') +
+        '<main data-account-ui></main>' +
         '<script type="module" src="/view.mjs"></script></html>']],
       [site + "/review.css", ["text/css", css]],
       [site + "/view.mjs", ["text/javascript", outputFiles[0].text]],
     ]);
-    await page.route("**/*", route => {
-      const response = responses.get(route.request().url());
+    await page.route("**/*", async route => {
+      const req = route.request();
+      if (kit?.accountRequest && req.method() === "POST" && req.url() === site + "/private/takedowns") {
+        const headers = await req.allHeaders();
+        const result = await kit.accountRequest(user, req.url(), {
+          method: req.method(), body: req.postData(), headers: {
+            origin: headers.origin, "content-type": headers["content-type"],
+          },
+        });
+        return route.fulfill({ status: result.status, body: await result.text(), headers: {
+          "content-type": result.headers.get("content-type"), "cache-control": result.headers.get("cache-control"),
+        } });
+      }
+      const response = responses.get(req.url());
       if (!response || route.request().method() !== "GET") {
         errors.push("Unexpected network request");
         return route.abort();
       }
       const [contentType, body] = response;
       return route.fulfill({ contentType, body, headers: {
-        "content-security-policy": "default-src 'self'; connect-src 'none'; form-action 'none'; frame-ancestors 'none'",
+        "content-security-policy": "default-src 'self'; connect-src " +
+          (kit?.accountRequest ? "'self'" : "'none'") + "; form-action 'none'; frame-ancestors 'none'",
         "cache-control": "no-store", "referrer-policy": "no-referrer",
       } });
     });
     await page.goto(site + path);
+    if (kit?.accountRequest && path === "/account") {
+      const entry = button(page, "Review");
+      await entry.waitFor();
+      assert.equal(await page.locator(".account-review").count(), 0);
+      assert.equal(await entry.getAttribute("data-private-review"), app);
+      if (app === "id") await entry.tap();
+      else await entry.click();
+      await page.getByRole("dialog", { name: app === "pm" ? "PM review" : "ID review" }).waitFor();
+    }
     if (path === "/account") await ready(page);
     else await button(page, "Review report").waitFor();
     return page;
@@ -216,12 +232,29 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
 
   await t.test("follow all topic kinds, deduplicate, page and mark across two surfaces", async () => {
     const reader = await surface(a, "id", "/account", true);
+    const labels = page => page.getByLabel("Follow activity").locator("option").allTextContents();
+    const following = topics.map(({ kind, label }) => "Following · " + kind + " · " + label);
+    const inactive = topics.map(({ kind, label }) => "Not following · " + kind + " · " + label);
+    assert.deepEqual(await labels(reader), inactive);
+    assert.equal(await button(reader, "Unfollow").count(), 0);
     for (const [i] of topics.entries()) {
       await reader.getByLabel("Follow activity").selectOption(String(i));
       await button(reader, "Follow").tap();
       await ready(reader);
       await status(reader, "Following.");
+      assert.equal(await reader.getByLabel("Follow activity").inputValue(), String(i));
+      assert.equal(await button(reader, "Follow").count(), 0);
+      assert.equal(await button(reader, "Unfollow").count(), 1);
     }
+    await reader.reload();
+    await ready(reader);
+    assert.deepEqual(await labels(reader), following);
+    await send(operator, "unfollowable", topics[1].subject);
+    await button(reader, "Refresh").tap();
+    await ready(reader);
+    assert.deepEqual(await labels(reader), [following[0], following[2]]);
+    assert.equal((await reader.locator("main").textContent()).includes(topics[1].label), false);
+    await send(operator, "unfollowable", null);
     for (let n = 101; n < 118; n++) {
       const shared = n === 101;
       await send(operator, "source", { ref: proof(n), source: "community", actor: b.actor,
@@ -240,6 +273,8 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(reader, "Mark read").tap();
     await ready(reader);
     const pm = await surface(a, "pm", "/account");
+    assert.deepEqual(await labels(pm), following);
+    assert.equal(await button(pm, "Follow").count(), 0);
     await button(pm, "Older notifications").click();
     await button(card(pm, "New comment"), "Mark unread").waitFor();
     await assertFits(reader);
@@ -248,7 +283,20 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
       await button(reader, "Unfollow").tap();
       await ready(reader);
       assert.equal(await reader.getByRole("article").count(), i === 2 ? 0 : 1);
+      assert.equal(await button(reader, "Unfollow").count(), 0);
     }
+    await button(pm, "Refresh").click();
+    await ready(pm);
+    assert.deepEqual(await labels(pm), inactive);
+    await button(pm, "Follow").click();
+    await ready(pm);
+    assert.equal(await button(pm, "Unfollow").count(), 1);
+    await button(reader, "Refresh").tap();
+    await ready(reader);
+    assert.deepEqual(await labels(reader), [following[0], inactive[1], inactive[2]]);
+    await button(pm, "Unfollow").click();
+    await ready(pm);
+    assert.deepEqual(await labels(pm), inactive);
     await reader.close();
     await pm.close();
   });
@@ -413,6 +461,42 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await admin.waitForFunction(() => window.contactReturned && !document.querySelector(".account-review"));
     assert.equal(await admin.locator("main").innerText(), "");
     await admin.close();
+  });
+  await t.test("oracle: ID and PM show identical aggregate costs and discard withdrawn reports", async () => {
+    const before = signatures.length;
+    await send(operator, "admin:access", { role: "metrics" });
+    const plain = await surface(operator, "id", "/account");
+    assert.equal(await button(plain, "Stage metrics").count(), 0);
+    await plain.close();
+    const open = (app, mobile) => surface(operator, app, "/account", mobile, undefined, null, { stageMetrics: true });
+    const pm = await open("pm", false), id = await open("id", true);
+    for (const page of [pm, id]) {
+      await button(page, "Stage metrics").click();
+      await ready(page);
+      const panel = page.getByRole("region", { name: "Stage metrics", exact: true });
+      await panel.getByText("checklist · cold cache", { exact: true }).waitFor();
+      assert.match(await panel.innerText(), /One instance · Query pull/);
+      assert.match(await panel.innerText(), /dropped or overwritten/);
+      const costs = panel.getByRole("table", { name: "Stage costs", exact: true });
+      assert.deepEqual(await costs.locator("tbody tr > *").allTextContents(),
+        ["peer · sync", "3", "1", "5", "Too few", "Too few", "3", "170", "Missing", "Overflow"]);
+      await panel.getByText("Transfer percentiles", { exact: true }).click();
+      const transfer = panel.getByRole("table", { name: "Stage transfers · Transferred bytes", exact: true });
+      assert.deepEqual(await transfer.locator("tbody tr > *").allTextContents(),
+        ["peer · sync", "170", "3", "50", "Too few", "Too few"]);
+      await assertFits(page);
+    }
+    await button(id, "Back to inbox").tap();
+    await ready(id);
+    assert.equal(await id.getByText("checklist · cold cache").count(), 0);
+    await send(operator, "admin:access", { role: "runtime" });
+    await button(pm, "Refresh").click();
+    await status(pm, "Could not confirm");
+    assert.equal(await pm.locator("table").count(), 0);
+    assert.equal((await pm.locator("main").innerText()).includes("d3".padStart(64, "0")), false);
+    await send(operator, "admin:access", {});
+    assert.equal(signatures.length, before);
+    await Promise.all([pm.close(), id.close()]);
   });
   await t.test("PM and ID sign shared catalog edits and switch the active float policy", async () => {
     const release = await send(a, "admin:publish", { kind: "app", name: "Atlas" });
@@ -949,8 +1033,72 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     assert.ok((await pm.locator(".byline").innerText()).includes(filer.actor));
     await Promise.all([pm.close(), id.close()]);
   });
+  await t.test("ID and PM choose Circle follows without any preselected host topics", async t => {
+    const { a, b, send, circle, restart, client } = await fixture(t, { circles: true });
+    await circle(a, { op: "list" });
+    const room = await circle(b, { op: "create", name: "Photo walks" });
+    await circle(b, { op: "create", name: "Other members only" });
+    await circle(b, { op: "add", circle: room.id, member: a.actor });
+    const post = (text, replyTo) => circle(b, { op: "post", circle: room.id, text, replyTo, nonce: crypto.randomUUID() });
+    const original = await post("Private original");
+    const activity = {
+      send, topics: [],
+      readCircle: client(a).readCircle,
+    };
+    async function chooseThread(page) {
+      await button(page, "Circle follows").click();
+      await ready(page);
+      const rooms = await page.getByLabel("Choose a circle").locator("option").allTextContents();
+      assert.deepEqual(rooms, ["Photo walks · " + room.id.slice(-6)]);
+      await button(page, "Show discussions").click();
+      await ready(page);
+      const picker = page.getByLabel("Choose a discussion");
+      const option = picker.locator("option").filter({ hasText: original.id.slice(-8) });
+      await picker.selectOption(await option.getAttribute("value"));
+      assert.equal(await page.getByLabel("Follow activity").count(), 0);
+      await button(page, "Show follow options").click();
+      await ready(page);
+      assert.equal((await page.locator("main").textContent()).includes("Private original"), false);
+      const choices = page.getByLabel("Follow activity");
+      assert.equal(await choices.locator("option").count(), 3);
+      await choices.selectOption("1");
+      assert.match(await choices.locator("option:checked").textContent(), /thread · Replies to post/);
+    }
+    const id = await surface(a, "id", "/account", true, undefined, activity);
+    await chooseThread(id);
+    await button(id, "Follow").tap();
+    await ready(id);
+    await status(id, "Following.");
+    await assertFits(id);
+    await post("Unrelated activity");
+    await post("Selected thread reply", original.id);
+    await button(id, "Back to inbox").tap();
+    await ready(id);
+    assert.equal(await id.getByRole("article").count(), 1);
+    await restart();
+    const pm = await surface(a, "pm", "/account", false, undefined, activity);
+    await button(pm, "Open activity").click();
+    const selected = pm.getByRole("dialog", { name: "Selected circle post" });
+    await selected.waitFor();
+    assert.equal(await selected.locator("p").innerText(), "Selected thread reply");
+    await button(selected, "Close post").click();
+    await selected.waitFor({ state: "detached" });
+    await chooseThread(pm);
+    await button(pm, "Unfollow").click();
+    await ready(pm);
+    await status(pm, "Stopped following.");
+    await button(id, "Refresh").tap();
+    await ready(id);
+    assert.equal(await id.getByRole("article").count(), 0);
+    await circle(b, { op: "remove", circle: room.id, member: a.actor });
+    await button(pm, "Refresh").click();
+    await ready(pm);
+    assert.equal((await pm.locator("main").textContent()).includes("Photo walks"), false);
+    await pm.getByText("No available circles.", { exact: true }).waitFor();
+    await Promise.all([pm.close(), id.close()]);
+  });
   await t.test("real Circle activity crosses ID and PM once and closes on membership withdrawal", async t => {
-    const { a, b, send, circle, restart } = await fixture(t, { circles: true });
+    const { a, b, send, circle, restart, client } = await fixture(t, { circles: true });
     await circle(a, { op: "list" });
     const room = await circle(b, { op: "create", name: "Camera group" });
     await circle(b, { op: "add", circle: room.id, member: a.actor });
@@ -959,12 +1107,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     const owner = a.actor;
     const activity = {
       send, topics: await send(a, "circle-topics", { owner, circle: room.id, post: initial.id }),
-      async open(item) {
-        const route = await send(a, "circle-open", { owner, id: item.id });
-        if (route.refused) throw Error("No longer a member");
-        const { object } = await circle(a, route);
-        return { text: object.text };
-      },
+      readCircle: client(a).readCircle,
     };
     const id = await surface(a, "id", "/account", true, undefined, activity);
     for (const [i, topic] of activity.topics.entries()) {
@@ -994,13 +1137,33 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(selected, "Close post").click();
     await selected.waitFor({ state: "detached" });
     await assertFits(id);
-    await circle(b, { op: "remove", circle: room.id, member: owner });
+    // Deliver a previously readable response after the reader lost membership.
+    // Neither the stale response nor the generic opener may display the post.
+    let delayed = false;
+    const before = opened.length;
+    activity.readCircle = async route => {
+      const prior = await client(a).readCircle(route);
+      await circle(b, { op: "remove", circle: room.id, member: owner });
+      delayed = true;
+      return prior;
+    };
     await button(id, "Open activity").tap();
     await status(id, "Could not confirm");
     assert.equal(await id.getByRole("dialog").count(), 0);
+    assert.equal(delayed, true);
+    assert.equal(opened.length, before);
+    assert.equal((await id.locator("main").textContent()).includes(text), false);
     await button(pm, "Refresh").click();
     await ready(pm);
     assert.equal(await pm.getByRole("article").count(), 0);
+    for (const page of [id, pm]) {
+      assert.equal(await page.getByLabel("Follow activity").count(), 0);
+      assert.equal((await page.locator("main").textContent()).includes("Camera group"), false);
+    }
+    await pm.reload();
+    await ready(pm);
+    assert.equal(await pm.getByLabel("Follow activity").count(), 0);
+    assert.equal((await pm.locator("main").textContent()).includes("Camera group"), false);
     await Promise.all([pm.close(), id.close()]);
   });
   await t.test("reviewers see scoped peer decisions without a local enforcement control", async t => {
@@ -1346,6 +1509,64 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     assert.equal(await card(subject, "Account report").count(), 0);
     assert.equal(await button(subject, "Report an account").count(), 0);
     await Promise.all([pm.close(), id.close(), reporter.close(), subject.close()]);
+  });
+  await t.test("two private origins share a read mark, signed referral and independently signed case disposition", async t => {
+    // Oracle: both origins use their own direct account session and fetch
+    // through the authenticated handler. Only the approved public log fields
+    // may survive the independently signed PM disposition on mobile ID.
+    const kit = await fixture(t, { sharedReview: true });
+    const { a, b, operator, send, client } = kit;
+    const reviewer = await kit.login(operator.keys, "https://pm.test");
+    assert.equal(reviewer.actor, operator.actor);
+    assert.notEqual(reviewer.cookie, operator.cookie);
+    await send(b, "admin:person");
+    await client(a).submit("/takedown", { contact: null, signed: await submit(a, note(a, "T4")) });
+    const report = await client(a).call("reportUser", await submit(a, {
+      target: b.actor, reason: "Private statement", evidence: [{ kind: "support", id: proof(5) }],
+    }, { operation: "file-user-report" }));
+    const pm = await surface(reviewer, "pm", "/account", false, undefined, null, { ...kit, operator: reviewer });
+    const id = await surface(operator, "id", "/account", true, undefined, null, kit);
+    const account = page => card(page, "Account report");
+    await button(account(pm), "Mark read").click();
+    await status(pm, "Marked read.");
+    await button(id, "Refresh").tap();
+    await button(account(id), "Mark unread").waitFor();
+    await button(account(id), "Review report").tap();
+    await id.getByLabel("Account report decision").selectOption("refer");
+    await id.getByLabel("Review reason").fill("For review");
+    await button(id, "Sign account review").tap();
+    await status(id, "Account review recorded.");
+    await button(account(pm), "Review report").click();
+    await button(pm, "Review access for this case").click();
+    await pm.getByLabel("Profile visibility reason").fill("Internal profile observation");
+    await button(pm, "Sign profile hide").click();
+    await status(pm, "Choose a case rationale");
+    await pm.getByLabel("Case rationale").selectOption("impersonation");
+    await button(pm, "Sign profile hide").click();
+    await status(pm, "Profile hidden.");
+    await button(id, "Refresh").tap();
+    await button(card(id, "Content report"), "Review report").tap();
+    await button(id, "Review case log").tap();
+    const log = id.getByRole("region", { name: "Public log preview" });
+    await log.getByText("profile-hide · stands", { exact: true }).waitFor();
+    assert.ok((await log.innerText()).includes("target-user"));
+    for (const hidden of [a.actor, b.actor, report.id, "Private statement", "Internal profile observation"])
+      assert.ok(!(await log.innerText()).includes(hidden));
+    await assertFits(id);
+    await assert.rejects(pm.evaluate(() => window.reinstallReview()), /Private review unavailable/);
+    await button(id, "Close review").tap();
+    assert.equal(await id.locator(".account-review").count(), 0);
+    await button(id, "Review").tap();
+    await ready(id);
+    await button(account(id), "Mark unread").waitFor();
+    await id.evaluate(() => window.exitReview());
+    assert.equal(await id.locator("dialog, [data-private-review]").count(), 0);
+    await pm.keyboard.press("Escape");
+    await pm.locator("dialog").waitFor({ state: "detached" });
+    await pm.evaluate(() => window.withdrawReview());
+    await button(pm, "Review").click();
+    assert.equal(await pm.locator("dialog, [data-private-review]").count(), 0);
+    await Promise.all([pm.close(), id.close()]);
   });
   await t.test("operators navigate the authorized reports of a private case in mobile ID", async t => {
     const kit = await fixture(t);

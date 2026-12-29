@@ -3,9 +3,7 @@
 //! `FanoutCollector` deadline/timeout/completeness semantics, policy-exclusion
 //! scoping, and duplicate/unknown-peer error paths.
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use proptest::prelude::*;
 
 fn arb_hop_status() -> impl Strategy<Value = HopStatus> {
@@ -172,7 +170,11 @@ proptest! {
 #[test]
 fn collector_error_paths_unknown_duplicate_and_status_needs_response() {
     let mut collector = FanoutCollector::<u8>::new("origin".to_owned(), Vec::new(), 1_000, 2_000);
-    assert!(collector.plan("p1", vec!["origin".to_owned(), "p1".to_owned()]).is_ok());
+    assert!(
+        collector
+            .plan("p1", vec!["origin".to_owned(), "p1".to_owned()])
+            .is_ok()
+    );
     assert_eq!(
         collector.plan("p1", vec!["origin".to_owned(), "p1".to_owned()]),
         Err(FanoutError::DuplicatePeer("p1".to_owned()))
@@ -189,7 +191,11 @@ fn collector_error_paths_unknown_duplicate_and_status_needs_response() {
         collector.record_status("p1", HopStatus::Empty, 1_500),
         Err(FanoutError::StatusNeedsResponse(HopStatus::Empty))
     );
-    assert!(collector.record_status("p1", HopStatus::Refused, 1_500).is_ok());
+    assert!(
+        collector
+            .record_status("p1", HopStatus::Refused, 1_500)
+            .is_ok()
+    );
     assert_eq!(
         collector.record_status("p1", HopStatus::Timeout, 1_600),
         Err(FanoutError::AlreadyRecorded("p1".to_owned()))

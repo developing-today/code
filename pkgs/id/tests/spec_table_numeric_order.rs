@@ -52,7 +52,10 @@ fn numeric_order_type_first_kind_separation() {
     assert!(KIND_DECIMAL < KIND_BINARY_FLOAT);
 
     let chain: &[(&str, NumericValue)] = &[
-        ("large positive integer", NumericValue::integer(bi("1000000000000"))),
+        (
+            "large positive integer",
+            NumericValue::integer(bi("1000000000000")),
+        ),
         ("large negative decimal", dec("-1", "9")),
         ("large positive decimal", dec("1", "9")),
         ("large negative binary float", bin(true, "1", "100")),
@@ -121,9 +124,15 @@ fn numeric_order_integer_total_order_table() {
 fn numeric_order_decimal_canonical_and_huge_exponents_table() {
     // Canonical equivalences: trailing ten-factors strip, signed/exponent zeros collapse.
     assert_eq!(dec("1200", "-3"), dec("12", "-1"));
-    assert_eq!(compare(&dec("1200", "-3"), &dec("12", "-1")), Ok(Ordering::Equal));
+    assert_eq!(
+        compare(&dec("1200", "-3"), &dec("12", "-1")),
+        Ok(Ordering::Equal)
+    );
     assert_eq!(dec("-0", "7"), dec("0", "0"));
-    assert_eq!(compare(&dec("-0", "7"), &dec("0", "-99")), Ok(Ordering::Equal));
+    assert_eq!(
+        compare(&dec("-0", "7"), &dec("0", "-99")),
+        Ok(Ordering::Equal)
+    );
 
     let ascending: &[(&str, NumericValue)] = &[
         ("-1e1000000", dec("-1", "1000000")),

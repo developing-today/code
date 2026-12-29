@@ -47,3 +47,24 @@ include those contact fields.
 Email belongs to #32560. The [coexistence proposal](https://github.com/developing-today/code/pull/32705)
 requires separate review. This fixture never connects to a mailbox,
 provisions a recipient, changes delivery rules or accepts email as a claim.
+
+## Public decision log
+
+The isolated host mounts `intake.publicLogResponse(request)` at
+`GET https://id.test/takedowns/log`. The method returns JSON with
+`cases` and `after`. It needs no account session. Only a trusted host
+with current public target records should bind this method. The public
+Worker has no route to the isolated catalog.
+
+Use `caseId` for one case and `limit` for 1 to 64 decisions per page
+(default 32). Pass the last `after` value unchanged to continue, keeping
+the same case filter. Stop on an empty page. A cursor that has become
+private or belongs to another case returns the same empty page as an
+unknown cursor. Start a fresh read to reconcile visibility changes.
+Always honor `Cache-Control: no-store`.
+
+A filing alone creates no public entry. The catalog groups decisions by
+case, checks each target again on every read and omits withdrawn aliases.
+A case-wide anonymization remains visible while any target adjudicated
+before the action is still public. Anonymization removes usernames from
+earlier entries without rewriting the signed decisions.

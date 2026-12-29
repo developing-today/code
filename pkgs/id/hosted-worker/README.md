@@ -48,18 +48,27 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   `GET|HEAD /v1/capabilities` (`src/capabilities.ts`, #28660) alongside
   the dedicated internal rebind, tenancy, and migration-operator
   branches. After auth and registry checks, `/v1/publications/*` routes
-  to the jurisdiction's `PublicPlaneDO` (`src/public-plane-do.ts`,
-  #12807); otherwise the front door strips client-supplied internal
+  through the `PUBLIC_PLANE` Durable Object namespace binding to the
+  jurisdiction's `PublicPlaneDO` (`src/public-plane-do.ts`, #12807;
+  failing closed when unbound); otherwise the front door strips client-supplied internal
   headers (and the credential itself) and forwards to the per-tenant
   Durable Object.
-- For `/ws/graph/data` and `/ws/graph/control`, inspect
-  `bindings.graph_session_service` and `auth.graph_caller_context` in
-  `GET /v1/capabilities` alongside `auth.front_door_callers` and
-  `bindings.tenancy_db`. These redacted flags check configuration only.
-  A graph upgrade needs a callable service binding, a dedicated graph
-  context key of at least 32 UTF-8 bytes, an issuer and an audience.
-  World settings cannot substitute for graph settings. The diagnostic
-  never contacts the service. Live readiness still requires independent
+- For `/ws/graph/data` and `/ws/graph/control` (`src/graph-session.ts`,
+  #34282, #34301), inspect `bindings.graph_session_service` and
+  `auth.graph_caller_context` in `GET /v1/capabilities` alongside
+  `auth.front_door_callers` and `bindings.tenancy_db`. These redacted
+  flags check configuration only. A graph upgrade requires an active
+  tenant (`403 graph_tenant_unavailable` otherwise), a callable
+  `GRAPH_SESSION_SERVICE` binding, and dedicated graph context settings
+  (`GRAPH_CALLER_CONTEXT_SECRET` of at least 32 UTF-8 bytes,
+  `GRAPH_CALLER_CONTEXT_ISSUER`, and `GRAPH_CALLER_CONTEXT_AUDIENCE`).
+  Use a distinct signing key and audience for graph sessions. Sharing
+  the issuer is allowed. If either key bytes or audience match the
+  corresponding world setting, both upgrades return 503 and the
+  diagnostic reports `graph_caller_context_misconfigured`. The check
+  also applies during partial provisioning. Graph-only deployments do
+  not need world settings. The diagnostic never contacts the service.
+  Live readiness still requires independent
   checks of tenancy, membership, pairing and revocation on both upgrades.
 - `src/routing.ts` — the only module that touches the raw `USERS`
   namespace. Objects are named by the stable `binding_id` minted at
@@ -68,7 +77,7 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   `env.USERS.jurisdiction(jurisdiction)` restricted namespace. There is
   no unrestricted fallback: an unavailable restriction fails closed.
 - `src/user-do.ts` — `UserDO`: versioned SQLite schema (`SCHEMA_VERSION = 3`,
-  core KV/blob/meter tables, 17 `bridge_*` tables, and `sync_coord` /
+  core KV/blob/meter tables, 18 `bridge_*` tables (including `bridge_range_total`), and `sync_coord` /
   `sync_coord_heads` from `src/sync-coord.ts`, #30582) bootstrapped
   idempotently in `blockConcurrencyWhile` before serving; the first
   routed request binds the object immutably to its
@@ -122,8 +131,10 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   `x-hosted-registry-drop: 1`). `BlobHolderDO` serves `GET /v1/internal/blob-holders/state`
   and `POST /v1/internal/blob-holders/{admit,release,sweep,backfill,promote}`
   behind `x-blob-holder: 1`; ledgers start dry until a backfill and
-  two dry sweeps complete. Storage
-  metering and the per-user ceiling (`USER_CEILING_BYTES`) are
+  two dry sweeps complete, and setting `BLOB_HOLDER_GC = "live"` lets
+  the scheduled driver promote `BlobHolderDO` shards to delete (#29536). Storage
+  metering and the per-user ceiling (`USER_CEILING_BYTES`, plus
+  `TENANT_D1_CEILING_BYTES` for the D1 data plane in #15538) are
   implemented, not later steps. So is the per-binding request cap
   (#15485): with `USER_REQUEST_CEILING` set, requests past that many
   in a `USER_REQUEST_WINDOW_SECONDS` window (default one day) get a
@@ -142,7 +153,9 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   source never unfreezes, and a replayed freeze at an old epoch is
   refused.
 - Directory migration epochs (#3404, `planDirectoryTransition` and
-  `PersistentHostedAccountDirectory.transition`): an account record
+  `PersistentHostedAccountDirectory.transition`, backed by the optional
+  `HOSTED_DIRECTORY` transitional route-projection binding consulted
+  only for migration state): an account record
   moves stable, pending, frozen, verified, switched and back to stable
   by compare-and-set on the whole record it was read as. Begin and
   switch advance the routing epoch, abort advances it again, a retried
@@ -204,6 +217,11 @@ deterministic WFP script. Before an upload, TenantOps compares the trusted
 module digest with any active proof; it permits the same module on retry and
 refuses a changed module before the deterministic script is overwritten.
 Active code updates need versioned script names and a central route switch.
+Per-request tenant Worker execution limits are configured via the optional
+`TENANT_WORKER_LIMITS` JSON variable (`{ cpuMs?, subRequests? }`, `1..300000`
+ms CPU and `1..10000` subrequests, `src/tenant-worker-limits.ts`, #30975);
+absent or empty applies no override, while malformed values fail closed with
+`503 tenant_worker_limits_invalid`.
 No production deployment is part of this code-only change. See the [upload
 design and verification contract](../../../doc/2026-12-06T01-43-00Z_feature_tenant_worker_upload/2026-12-06T01-43-00Z_feature_tenant_worker_upload.md).
 
@@ -366,9 +384,13 @@ without that pinned key, the route stays closed.
   `/v1/tenant` and `/v1/tenant/*` calls to it (#15481), minting the
   owner actor from the authenticated binding and failing closed
   (`503 tenant_ops_unavailable`) when unconfigured (operator and
-  platform roles are never minted at the front door). The Turso
-  management API sits behind a provider seam; unconfigured, it
-  fails closed. It also serves the internal
+  platform roles are never minted at the front door). Cloudflare D1
+  tenant database provisioning (`src/d1-provider.ts`, #15538) sits behind
+  the `TENANT_DB_PROVIDER` seam (or builds from
+  `D1_PROVISIONING_ACCOUNT_ID` and `D1_PROVISIONING_API_TOKEN`);
+  unconfigured, it fails closed. Identity-link mutations under
+  `/v1/tenant/identity-links*` require `IDENTITY_LINK_PROOF_KEY` and
+  fail closed (`503`) when unset. It also serves the internal
   `GET /v1/tenant/registry-stamp` verification route (#30203) for
   tenant Workers, refusing front-door callers (`x-hosted-front-door: 1`)
   with `404 not_found` and unbound `TENANCY_DB` with

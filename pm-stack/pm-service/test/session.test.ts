@@ -164,4 +164,58 @@ describe("browser sessions (H3)", () => {
     expect(store.sessions.size).toBe(0);
     expect(events).toEqual(["logout"]);
   });
+
+  test("rejects duplicate or malformed session cookies, non-finite clocks/timeouts, and principal binding drift", async () => {
+    const store = new MemorySessions();
+    const setCookie = await createBrowserSession(PRINCIPAL, { store, now: () => NOW });
+    const cookie = setCookie.split(";")[0]!;
+
+    // Duplicate __Host-pm_session cookies fail closed.
+    expect(
+      await authenticateBrowserSession(request(`${cookie}; ${cookie}`), {
+        store,
+        now: () => NOW + 1_000,
+        resolveLivePrincipal: async () => PRINCIPAL,
+      }),
+    ).toEqual({ ok: false, reason: "missing_session" });
+
+    // Whitespace/control-character session cookie values fail closed.
+    expect(
+      await authenticateBrowserSession(request("__Host-pm_session=bad value"), {
+        store,
+        now: () => NOW + 1_000,
+        resolveLivePrincipal: async () => PRINCIPAL,
+      }),
+    ).toEqual({ ok: false, reason: "missing_session" });
+
+    // Non-finite clock or invalid idleTimeoutMs fails closed.
+    expect(
+      await authenticateBrowserSession(request(cookie), {
+        store,
+        now: () => Number.NaN,
+        resolveLivePrincipal: async () => PRINCIPAL,
+      }),
+    ).toEqual({ ok: false, reason: "expired_session" });
+    expect(
+      await authenticateBrowserSession(request(cookie), {
+        store,
+        now: () => NOW + 1_000,
+        idleTimeoutMs: 0,
+        resolveLivePrincipal: async () => PRINCIPAL,
+      }),
+    ).toEqual({ ok: false, reason: "expired_session" });
+
+    // Live principal accountId/bindingId mismatch revokes and deletes the session.
+    const events: string[] = [];
+    expect(
+      await authenticateBrowserSession(request(cookie), {
+        store,
+        now: () => NOW + 1_000,
+        resolveLivePrincipal: async () => ({ ...PRINCIPAL, bindingId: "bind-other" }),
+        audit: (event) => events.push(event.event),
+      }),
+    ).toEqual({ ok: false, reason: "revoked_session" });
+    expect(store.sessions.size).toBe(0);
+    expect(events).toEqual(["revoked"]);
+  });
 });

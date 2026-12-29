@@ -60,3 +60,33 @@ send("launch");
 send("clear");
 check("");
 console.log("Verified Launchpad selection, launch intent and catalog replacement");
+
+// The signed built-in preview runs outside the Store with no catalog.
+// Verify its actual guest save through a fresh Wasm instance.
+send("challenge");
+send("answer id/photo-vault");
+send("next");
+const challenge = app.snapshot();
+assert.ok(challenge.length > 0);
+assert.match(app.view(), /Round 2\/6/);
+const resumed = await WebWasmApp.instantiate(wasm);
+resumed.restore(challenge);
+assert.equal(resumed.snapshot(), challenge);
+assert.equal(resumed.view(), app.view());
+assert.deepEqual(resumed.records(), { app_id: "launchpad", selected: "", launch: "" });
+for (const command of ["guess Sketch", "next", "hint", "answer private-guess", "restart"]) {
+  send(command);
+  resumed.update(1, command);
+  const save = app.snapshot();
+  assert.ok(!save.includes("private-guess"));
+  assert.equal(resumed.snapshot(), save);
+  resumed.restore(save);
+  assert.equal(resumed.snapshot(), save);
+  assert.equal(resumed.view(), app.view());
+}
+for (const bad of [challenge + " launch", challenge + " next", "LP1 7 0 start id/sketch", "LP1 " + "9".repeat(300)]) {
+  resumed.restore(bad);
+  assert.equal(resumed.snapshot(), "");
+  assert.deepEqual(resumed.records(), { app_id: "launchpad", selected: "", launch: "" });
+}
+console.log("Verified catalog-free challenge restore, continuation and malformed saves");

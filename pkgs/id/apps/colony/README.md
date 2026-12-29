@@ -68,10 +68,10 @@ records a loss; `reset` preserves the seed (and frontier level).
 ## Host ABI & Platform Contracts
 
 - **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza guest ABI v1: `plaza_*`, `plaza_abi_version() -> 1`, compiled to `program/colony.wasm`), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser Web Wasm ABI v1: `web_*`), and [roc-stdio/README.md](../../examples/roc-stdio/README.md) (stdio host adapter).
-- **Capabilities (`wants`) protocol**: [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) — `wants` in [game/Game.roc](game/Game.roc) (`game/Game.roc:1605-1606`, `wants = |_model| "{}"`) returns `"{}"` unconditionally, matching `purity = "pure"` and `permissions = []` in [app.toml](app.toml).
+- **Program hooks & capabilities (`wants`) protocol**: [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) — [game/Game.roc](game/Game.roc) defines `layout` (`lines 1465-1466`), `records` (`lines 1560-1561`), `wants = |_model| "{}"` (`lines 1605-1606`, returning `"{}"` unconditionally, matching `purity = "pure"` and `permissions = []` in [app.toml](app.toml)), `snapshot` (`lines 1610-1611`), and `restore` (`lines 1658-1659`).
 - **Platform bindings**:
-  - [program/main.roc](program/main.roc) — binds `Game.program` to [roc-world/platform.roc](../../examples/roc-world/platform.roc).
-  - [web/main.roc](web/main.roc) — binds `Game.program` to [roc-web-wasm/platform.roc](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/colony-web.wasm"`).
-  - [stdio/main.roc](stdio/main.roc) — binds `{ init, update, view }` to [roc-stdio/platform.roc](../../examples/roc-stdio/platform.roc).
+  - [program/main.roc](program/main.roc) (`line 10`) — binds `Game.program` to [roc-world/platform.roc](../../examples/roc-world/platform.roc).
+  - [web/main.roc](web/main.roc) (`line 17`) — binds `Game.program` to [roc-web-wasm/platform.roc](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/colony-web.wasm"`).
+  - [stdio/main.roc](stdio/main.roc) (`line 12`) — binds `{ init, update, view }` to [roc-stdio/platform.roc](../../examples/roc-stdio/platform.roc) and [stdio_host.zig](../../examples/roc-stdio/host/src/stdio_host.zig).
 - **Manifest parity ([app.toml](app.toml))**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.

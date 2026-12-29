@@ -2944,6 +2944,11 @@ body[data-cabinet="play"][data-midway="asteroids"] #surface > .atlas-art {
 
 /* Direct games share the cabinet's stage without the surrounding hotel.
    Keep session tools one tap away without competing with the play field. */
+/* The shared shell is available in Options. Its z-index must not cover
+   the fixed game controls in the full-screen play view. */
+body[data-direct-game][data-cabinet="play"] > .id-shell {
+  display: none;
+}
 body[data-direct-game][data-cabinet="play"][data-state="ready"] {
   margin: 0;
   overflow: hidden;

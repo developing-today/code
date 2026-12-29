@@ -29,11 +29,14 @@ Declared in `app.toml` (`id = "binairo"`, `name = "Binairo"`, `version = "0.1.0"
 | `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/binairo-web.wasm` |
 | `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/binairo-stdio`  |
 
-All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text grid. Run unit tests with:
+All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text grid. Run unit tests, platform builds, and web host checks from the repository root:
 
 ```sh
-(source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/binairo/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/binairo/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/binairo/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/binairo/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/binairo/test-web.mjs
 ```
 
 ## Host ABI & Platform Contracts

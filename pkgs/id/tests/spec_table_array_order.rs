@@ -59,7 +59,11 @@ fn array_order_cmp_slot_null_vs_bytes_table() {
     ];
 
     for (i, (na, a)) in ascending.iter().enumerate() {
-        assert_eq!(cmp_slot(a.as_ref(), a.as_ref()), Ordering::Equal, "reflexive {na}");
+        assert_eq!(
+            cmp_slot(a.as_ref(), a.as_ref()),
+            Ordering::Equal,
+            "reflexive {na}"
+        );
         for (nb, b) in &ascending[i + 1..] {
             assert_eq!(
                 cmp_slot(a.as_ref(), b.as_ref()),
@@ -87,8 +91,14 @@ fn array_order_cmp_address_and_vec_ord_parity_table() {
         ("[Some([]), None]", vec![Some(vec![]), None]),
         ("[Some([0x01])]", vec![Some(vec![0x01])]),
         ("[Some([0x01]), None]", vec![Some(vec![0x01]), None]),
-        ("[Some([0x01]), Some([])]", vec![Some(vec![0x01]), Some(vec![])]),
-        ("[Some([0x01]), Some([0xff])]", vec![Some(vec![0x01]), Some(vec![0xff])]),
+        (
+            "[Some([0x01]), Some([])]",
+            vec![Some(vec![0x01]), Some(vec![])],
+        ),
+        (
+            "[Some([0x01]), Some([0xff])]",
+            vec![Some(vec![0x01]), Some(vec![0xff])],
+        ),
         ("[Some([0x02])]", vec![Some(vec![0x02])]),
     ];
 

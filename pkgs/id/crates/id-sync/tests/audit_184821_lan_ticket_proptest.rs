@@ -15,8 +15,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::SigningKey;
 use id_core::connectivity::ConnectionPathKind;
 use id_sync::lan_ticket::{
-    LanGameDirectory, LanTicketError, SHAPE2_TICKET_DOMAIN, SHAPE2_TICKET_URI_PREFIX,
-    Shape2Ticket, Shape2TicketPayload, endpoint_ticket_for_addr,
+    LanGameDirectory, LanTicketError, SHAPE2_TICKET_DOMAIN, SHAPE2_TICKET_URI_PREFIX, Shape2Ticket,
+    Shape2TicketPayload, endpoint_ticket_for_addr,
 };
 use iroh::{EndpointAddr, TransportAddr};
 use iroh_base::SecretKey;

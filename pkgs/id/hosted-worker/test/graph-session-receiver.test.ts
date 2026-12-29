@@ -66,8 +66,14 @@ test("one principal can join two authorities without crossing streams or exposin
     assert.equal((await join(a, "data")).status, 101);
     assert.equal(receiver.pending, 0);
     await assert.rejects(join(b, "control"), { status: 403 });
-    assert.deepEqual(first.calls.map((call) => call.channel), ["control", "data"]);
-    assert.deepEqual(second.calls.map((call) => call.channel), ["data", "control"]);
+    assert.deepEqual(
+      first.calls.map((call) => call.channel),
+      ["control", "data"],
+    );
+    assert.deepEqual(
+      second.calls.map((call) => call.channel),
+      ["data", "control"],
+    );
 
     first.host.abort();
     assert.throws(first.issue);
@@ -113,8 +119,8 @@ test("host and membership decisions must still hold when the second channel retu
       const pair = target.issue();
       await join(pair, "data");
       const open = target.grant.open;
-      target.grant.open = async (channel, signal) => {
-        const result = await open(channel, signal);
+      target.grant.open = async (channel, signal, retirePair) => {
+        const result = await open(channel, signal, retirePair);
         target.state[field] = false;
         return result;
       };
