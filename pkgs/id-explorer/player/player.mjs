@@ -384,6 +384,9 @@ function syncRetryEmphasis() {
 // A cabinet is a presentation choice, separate from the offline edition.
 // Keep normal links, invitations and explicit peer destinations untouched.
 const presentation = new URL(location.href).searchParams;
+const chip8Local = id==="chip8" && presentation.getAll("local").length===1 ? presentation.get("local") : "";
+const separateChip8 = /^chip8-recovery-[a-f0-9]{32}$/.test(chip8Local ?? "") ? chip8Local : "";
+const originalChip8Url = ()=>new URL(location.pathname+"?app=chip8",location.origin);
 function storePlayer() {
   try {
     return window.frameElement?.id==="session" && !!parent.document.querySelector("#player.immersive");
@@ -3137,15 +3140,16 @@ function manualStorage() {
     getItem(key) { return localStorage.getItem(manualPrefix+key); },
     setItem(key,value) {
       localStorage.setItem(manualPrefix+key,value);
-      globalThis.idSaveChanged?.("app",key);
+      if (!separateChip8) globalThis.idSaveChanged?.("app",key);
     },
     removeItem(key) {
       localStorage.removeItem(manualPrefix+key);
-      globalThis.idSaveChanged?.("app",key);
+      if (!separateChip8) globalThis.idSaveChanged?.("app",key);
     },
   };
 }
 async function chooseStorage() {
+  if (separateChip8) manualPrefix="id-owner/v1/"+separateChip8+"/";
   if (edition || hasOverride(new URL(location.href).searchParams) ||
       !document.body.hasAttribute("data-launchpad") || id==="launchpad") return;
   recoveryOwner=await progressOwner();
@@ -3320,8 +3324,19 @@ async function enableRecovery(instantiate,challenge) {
       throw error;
     }
   }
+  if (separateChip8) {
+    const banner=$("activity-separate-note"), back=$("activity-return-original");
+    banner.hidden=false;
+    back.href=originalChip8Url().href;
+  }
   activity=await connectActivity({
     id,key:id+(scope==="local"?"":"/"+scope),capture,install,active,forgetDrafts,
+    isolated:Boolean(separateChip8),
+    openSeparate:id==="chip8" && !edition && !directed ? ()=>{
+      const url=originalChip8Url();
+      url.searchParams.set("local","chip8-recovery-"+crypto.randomUUID().replaceAll("-",""));
+      location.assign(url.href);
+    } : undefined,
     committed(source) {
       if (id==="obsidian") confirmVaultSave(source);
       if (id==="checklist") confirmTaskSave(source);
