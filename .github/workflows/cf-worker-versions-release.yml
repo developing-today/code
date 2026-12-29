@@ -259,7 +259,7 @@ jobs:
               dir="pkgs/cf-container-hello"; build="python3 -m pip install -r ../lab-ops-hub/container/requirements.txt && npm test"
               health_url="https://cf-container-hello.developing-today.workers.dev/worker-marker"
               health_marker=""
-              version_url="https://cf-container-hello.developing-today.workers.dev/version" ;;
+              version_url="https://cf-container-hello.developing-today.workers.dev/version"; driver="cf" ;;
             developing-today-backup)
               dir="infra/github-backup/worker"; build="npm test"
               driver="cf"
