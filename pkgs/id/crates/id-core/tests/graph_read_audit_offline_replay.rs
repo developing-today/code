@@ -312,3 +312,39 @@ fn grant_and_holder_queries_isolate_distinct_principals() {
     assert_eq!(audit.for_holder(&HOLDER_A).count(), 1);
     assert_eq!(audit.forget_grant(&GRANT_A), 0);
 }
+
+
+// ---- fix-forward r11 content-compare union (published/offline-replay-graph-read-audit-20261225-131126z-v2) ----
+// Assertions unique to this generation, composed onto the generation
+// already on main; main's items above are untouched. Provenance:
+// run-2026-12-22-aggregate/compare_cc_r11.json + analyze_cc_r11.json.
+
+#[test]
+fn audited_source_deduplicates_lookups_and_records_journal_seq_cc11() {
+    let store = MockStore::new(42);
+    let mut audit = ReadAudit::default();
+    let req = PathSetRequest::new(vec![
+        GraphPath {
+            start: term("alice"),
+            hops: vec![term("follows"), term("name")],
+        },
+        GraphPath {
+            start: term("alice"),
+            hops: vec![term("follows")],
+        },
+    ])
+    .unwrap();
+
+    {
+        let audited = AuditedSource::new(&store, GRANT_A, HOLDER_A, "host-1", &mut audit);
+        let resp = resolve(&audited, &req);
+        assert_eq!(resp.journal_seq, 42);
+        // Distinct pairs: (alice, follows), (bob, name), (carol, name).
+        assert_eq!(resp.lookups, 3);
+    }
+
+    assert_eq!(audit.len(), 3);
+    assert_eq!(audit.evicted(), 0);
+    assert!(audit.entries().all(|e| e.journal_seq == 42 && e.host == "host-1"));
+    assert_eq!(audit.exercised(&GRANT_A).len(), 3);
+}
