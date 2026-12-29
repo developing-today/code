@@ -162,42 +162,6 @@ empty range, and does not play or rewrite the score.
   returns `Try({ up : U64, down : U64 }, Failure)` before hitting MIDI `0..=127`
   (`{ up: 127, down: 127 }` for a valid silent phrase).
 
-## Additional exported helpers, constants, and nominal types
-
-- **`Source`**: constants `max_bytes`, `max_tokens`, `min_bpm`, `max_bpm`;
-  helpers `remaining_bytes(text)`, `is_valid_bpm(bpm)`, `is_valid_source(text)`,
-  and `tempo_count(score)`. Exported nominal types: `Failure`
-  (`TooManyBytes`, `TooManyTokens`, `UnexpectedByte(U64)`, `BadLength(U64)`,
-  `BadOctave(U64)`, `BadAccidental(U64)`, `TrackError(Track.Failure)`),
-  `TempoFailure` (`SourceError(Failure)`, `InvalidInitialTempo`,
-  `BadTempo(U64)`, `TooManyTempos(U64)`, `BadTie(U64)`), and `Score`
-  (`{ timeline, tempos }`).
-- **`Track`**: helpers `duration_ticks(length)`, `is_empty(timeline)`,
-  `event_count(timeline)`, `active_ticks(timeline)`, `silence_ticks(timeline)`,
-  `midi_pitch(octave, pitch_class)`, and `pitch_range(timeline)` (returning
-  `Try({ low, high }, [Empty])`). Exported nominal types: `Length`
-  (`{ denominator, dotted }`), `Tone` (`{ octave, pitch_class, length }`),
-  `Token` (`Note(Tone)`, `Rest(Length)`), `NoteEvent`
-  (`{ start_tick, duration_ticks, midi }`), `Timeline`
-  (`{ events, length_ticks }`), and `Failure` (`TooManyTokens`,
-  `InvalidLength`, `InvalidPitch`).
-- **`Arrangement`**: helpers `max_repeats(timeline, gap)` (maximum valid repeat
-  count in `0..=128` fitting the 12,288-tick and 128-event bounds) and
-  `transpose_headroom(timeline)` (returns `Try({ up, down }, Failure)` for safe
-  semitone shifts within MIDI `0..=127`). Exported nominal types: `Failure`
-  (`InvalidCount`, `InvalidGap`, `InvalidPhrase`, `BadEvent(U64)`,
-  `OutputTooLong`, `TooManyEvents`), `Direction` (`Up`, `Down`),
-  `TransposeFailure`, `ClipFailure`, `StretchFailure`, `Score`, `TempoFailure`,
-  `ClipScoreFailure`, and `StretchScoreFailure`.
-- **`Midi`**: constants `ticks_per_quarter`, `header_size`; helpers
-  `microseconds_per_quarter(bpm)`, `vlq_len(delta)`, and
-  `track_data_size(bytes)`. Exported nominal type: `Failure` (`BadTempo`,
-  `BadTimeline`, `BadEvent(U64)`).
-- **`Tempo` and `TempoMap`**: `Tempo.Failure` (`InvalidTempo`,
-  `OutsideTrackLimit`, `ReversedSpan`); `TempoMap.Change` (`{ tick, bpm }`),
-  `TempoMap.Failure` (`InvalidMap`, `Outside`, `Reversed`), and
-  `TempoMap.Span` (`{ start, stop, bpm }`).
-
 ### Time a selection without editing the score
 
 Use `TempoMap.spans` to draw the tempo boundaries in a selection, and
@@ -218,8 +182,8 @@ boundaries are rounded before subtraction.
 
 ## Exported Module Surface
 
-- **`Track`** (types: `Length`, `Tone`, `Token`, `NoteEvent`, `Timeline`, `Failure`): `lower`, `duration_ticks`, `max_tokens`, `is_empty`, `event_count`, `active_ticks`, `silence_ticks`, `midi_pitch`, `pitch_range` (`Empty`), `note_at_tick` (`Silent`), `transpose_up` (`OutOfRange`), `transpose_down` (`OutOfRange`).
-- **`Tempo`** (type: `Failure`): `ticks_per_beat` (`16`), `max_tick` (`12_288`), `at`, `span`, `is_valid_bpm`, `micros_per_quarter`, `micros_per_tick`, `beats_to_ticks`, `beat_microseconds` (`U64 -> Try(U64, Failure)`), `measure_microseconds` (`U64, U64 -> Try(U64, Failure)`, returning `InvalidTempo` or `OutsideTrackLimit`).
+- **`Track`** (types: `Length`, `Tone`, `Token`, `NoteEvent`, `Timeline`, `Failure`): `lower`, `duration_ticks`, `empty`, `max_tokens`, `is_empty`, `event_count`, `active_ticks`, `silence_ticks`, `midi_pitch`, `pitch_range` (`Empty`), `end_tick`, `note_at_tick` (`Silent`), `transpose_up` (`OutOfRange`), `transpose_down` (`OutOfRange`).
+- **`Tempo`** (type: `Failure`): `min_bpm` (`20`), `max_bpm` (`400`), `ticks_per_beat` (`16`), `max_tick` (`12_288`), `at`, `span`, `is_valid_bpm`, `micros_per_quarter`, `micros_per_tick`, `beats_to_ticks`, `beat_microseconds` (`U64 -> Try(U64, Failure)`), `measure_microseconds` (`U64, U64 -> Try(U64, Failure)`, returning `InvalidTempo` or `OutsideTrackLimit`).
 - **`Source`** (types: `Failure`, `TempoFailure`, `Score`): `parse`, `parse_with_tempos`, `max_bytes`, `max_tokens`, `min_bpm`, `max_bpm`, `remaining_bytes`, `is_valid_bpm`, `is_valid_source`, `tempo_count`.
 - **`Midi`** (type: `Failure`): `encode`, `encode_with_tempos`, `ticks_per_quarter`, `header_size`, `max_ticks`, `max_events`, `is_valid_bpm`, `is_valid_smf`, `encoded_size`, `microseconds_per_quarter`, `vlq_len`, `track_data_size`.
 - **`TempoMap`** (types: `Change`, `Failure`, `Span`): `at`, `span`, `bpm_at`, `tick_at` (`Outside`), `spans`, `is_valid`, `change_count`, `constant`.
@@ -234,3 +198,10 @@ roc test pkgs/id/packages/id-audio-mml/tests/package.roc
 ```
 
 The test manifest runs `Consumer`, `ArrangementConsumer` and `TempoMap0110z`.
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).
