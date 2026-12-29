@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { activity, relations } from "../community/action-record.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
 import { peopleResponse } from "../src/people.mjs";
@@ -691,4 +693,114 @@ test("Atlas is live and opt-in, rechecks the grant and refuses unavailable or mi
   state.during = () => { authority.sql("DELETE FROM web_sessions WHERE publisher=?", alice); };
   await assert.rejects(lookup(alice), { code: "stale" });
   assert.deepEqual(state.reads, []);
+});
+
+async function interactionDirectory(t) {
+  const f = await directory(t);
+  const { trust, put, publish, weights, primary } = f;
+  const target = put("public target"), { entry } = await publish(alice, target);
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(`CREATE TABLE events(seq INTEGER PRIMARY KEY,id,actor,room,created,reply);
+    CREATE TABLE post_context(seq INTEGER PRIMARY KEY,target,category,quote_id,image);
+    CREATE TABLE publication_actions(seq INTEGER PRIMARY KEY,id,body,verb,edge);
+    CREATE TABLE publication_refs(ref,seq,PRIMARY KEY(ref,seq));
+    CREATE TABLE objects(id TEXT PRIMARY KEY,body);`);
+  const add = (key, file) => db.prepare("INSERT INTO objects VALUES(?,?)").run(key, JSON.stringify(file));
+  function publishEvent(seq, actor, fields) {
+    const file = { kind: "file", format: "text", label: "public", size: 1, hash: id(seq), sources: [] };
+    const source = descriptor(file);
+    const record = activity({ actor, room: "links", object: source, ...fields });
+    const edge = relations(source, record.value, record.id).at(-1);
+    add(source, file);
+    add(record.id, record.object);
+    add(edge.id, edge.object);
+    db.prepare("INSERT INTO events VALUES(?,?,?,?,?,?)").run(seq, source, actor, "links", seq * 1000, record.value.replyTo);
+    db.prepare("INSERT INTO post_context VALUES(?,?,NULL,?,NULL)").run(seq, record.value.target, record.value.quote);
+    db.prepare("INSERT INTO publication_actions VALUES(?,?,?,?,?)")
+      .run(seq, record.id, JSON.stringify(record.value), fields.verb, edge.id);
+    db.prepare("INSERT INTO publication_refs VALUES(?,?)").run(target, seq);
+    return record;
+  }
+  const first = publishEvent(1, alice, { verb: "comment", target, subject: target });
+  publishEvent(2, alice, { verb: "quote", quote: target });
+  publishEvent(3, bob, { verb: "reply", replyTo: target });
+  const state = { queries: 0, allowed: true, hidden: false };
+  trust.publicInteractions = {
+    db: {
+      prepare: sql => ({ bind: (...args) => {
+        assert.deepEqual(args, [target, 129]);
+        return () => db.prepare(sql).all(...args);
+      } }),
+      async batch(statements) {
+        state.queries++;
+        state.beforeRead?.();
+        return statements.map(statement => ({ success: true, results: statement() }));
+      },
+    },
+    permitted: (reader, scope) => state.allowed && reader === operator && scope.target === target &&
+      scope.classification === "public" && scope.namespace === primary && scope.binding === entry.binding &&
+      scope.name === query.name && scope.kind === query.kind,
+    visibility: (reader, scope, event) => event.actor === bob && state.hidden ? "private" : "public",
+  };
+  Object.assign(weights.values, { uniqueUsers: 1, comments: 1, links: 1 });
+  return { ...f, db, first, target, state };
+}
+
+test("session counts distinct public participants, comments and direct links after admission only", async t => {
+  const { lookup, state, first, primary, objects, target } = await interactionDirectory(t);
+  await lookup(operator, { ...query, namespace: primary });
+  await lookup(operator, { ...query, kind: "data" });
+  objects.get(target).status = "withdrawn";
+  assert.equal((await lookup(operator)).winner, null);
+  objects.get(target).status = "verified";
+  state.allowed = false;
+  assert.equal((await lookup(operator)).winner.score, 0);
+  assert.equal(state.queries, 0);
+  state.allowed = true;
+  const answer = await lookup(operator);
+  const facts = answer.winner.contributions.filter(row => row.source === "public-interactions");
+  assert.deepEqual(facts.map(row => [row.signal, row.value]), [["uniqueUsers", 44], ["comments", 91], ["links", 130]]);
+  assert.equal(state.queries, 2);
+  for (const secret of [alice, bob, operator, first.id, first.value.object, "firstSeen"])
+    assert.ok(!JSON.stringify(answer).includes(secret));
+  state.hidden = true;
+  assert.equal((await lookup(operator)).winner.score, 162);
+});
+
+test("a stale public action, visibility, permission or target cancels the live result", async t => {
+  const { lookup, trust, weights, state, db, objects, target } = await interactionDirectory(t);
+  weights.values.probe = 0;
+  trust.extensions = { probe() { state.hidden = true; return 0; } };
+  const stale = () => assert.rejects(lookup(operator), { code: "stale" });
+  await stale();
+  state.hidden = false;
+  trust.extensions.probe = () => { state.allowed = false; return 0; };
+  await stale();
+  state.allowed = true;
+  trust.extensions.probe = () => { db.exec("DELETE FROM publication_refs WHERE seq=1"); return 0; };
+  await stale();
+  trust.extensions.probe = () => 0;
+  state.queries = 0;
+  state.beforeRead = () => { if (state.queries === 2) objects.get(target).status = "withdrawn"; };
+  await stale();
+  objects.get(target).status = "verified";
+  db.prepare("UPDATE events SET actor=? WHERE seq=2").run(bob);
+  await stale();
+});
+
+test("an oversized public reference history never contributes a partial count", async t => {
+  const { lookup, db, target } = await interactionDirectory(t);
+  const ref = db.prepare("INSERT INTO publication_refs VALUES(?,?)");
+  const event = db.prepare("INSERT INTO events VALUES(?,?,?,?,?,NULL)");
+  for (let seq = 4; seq <= 129; seq++) {
+    event.run(seq, target, alice, "chat", 9000);
+    ref.run(target, seq);
+  }
+  const { winner } = await lookup(operator);
+  for (const signal of ["uniqueUsers", "comments", "links"]) {
+    const contribution = winner.contributions.find(row => row.signal === signal);
+    assert.equal(contribution.value, null);
+    assert.equal(contribution.points, 0);
+  }
 });

@@ -209,6 +209,21 @@ export function downloadLocalText(text, filename, mimeType) {
   download(new File([text], filename, { type: mimeType }));
 }
 
+// Keep the disposable guest's PDF handoff separate from normal UI records.
+export function readLocalPdf(record) {
+  if (record?.app_id !== "docs-viewer" || record.format !== "id.local-pdf/v1" ||
+      typeof record.pdf !== "string" || record.pdf.length > maxBytes ||
+      !record.pdf.startsWith("%PDF-1.4\n")) return null;
+  const bytes = utf8.encode(record.pdf);
+  if (record.pdf_bytes !== bytes.length || bytes.length > maxBytes) return null;
+  const xref = /\nstartxref\n([0-9]+)\n%%EOF\n?$/.exec(record.pdf);
+  if (!xref) return null;
+  const offset = Number(xref[1]);
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset + 5 >= bytes.length ||
+      new TextDecoder().decode(bytes.subarray(offset, offset + 5)) !== "xref\n") return null;
+  return record.pdf;
+}
+
 // The guest emits complete, already escaped vCard lines. Reject anything
 // outside the export response shape instead of guessing at status strings.
 export function contactsVCard(lines) {

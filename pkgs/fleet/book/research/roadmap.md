@@ -20,3 +20,7 @@ A discrepancy belongs on the owning issue with a source, a bounded change, its o
 Do not infer throughput from nominal slot counts. The three provider surfaces can share bottlenecks. Record first eligible time, dispatch acceptance, runner assignment, job start, completion and observation. A waiting submitter has no GitHub workflow time yet. A job that fails before its test process starts supplies no assertion verdict.
 
 Historical investigations and live dispositions are dated. Native dependency edges, body-level acceptance requirements, queue projections and human holds can change independently. An issue's priority is actionable only after those four records agree or their difference has an owner. [Fleet coordinator](https://github.com/developing-today/code/issues/13272) · [PM orchestration](https://github.com/developing-today/code/issues/9196) · [ID](https://github.com/developing-today/code/issues/13240) · [Atlas](https://github.com/developing-today/code/issues/13241)
+
+## See also
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical cross-surface inventory of scheduled fleet jobs, host timers, and GitHub Actions workflows that must be updated in the same pass when deliverables add or retire recurring automation.

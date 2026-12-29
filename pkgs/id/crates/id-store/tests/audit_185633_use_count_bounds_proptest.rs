@@ -125,6 +125,8 @@ proptest! {
             );
             prop_assert_eq!(enforcer.used, expected_next);
         }
+        let steps_u64 = u64::try_from(steps).unwrap_or(u64::MAX);
+        prop_assert_eq!(enforcer.used, (u64::MAX - offset).saturating_add(steps_u64));
     }
 
     #[test]
