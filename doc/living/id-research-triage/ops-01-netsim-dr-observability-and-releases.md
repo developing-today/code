@@ -7,7 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21492`, `#21527`, `#21542`, `#18847`, `#13744`, `#7572`, `#5685`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-
 > **Status update (`2026-12-27`, commit `c5f63cb7f5`)**: Portions of Packets O1-B and O1-C have landed on `main`: (1) `pkgs/id/crates/id-worlds/src/world_owner_report.rs` (`IDEA-0649`) implements capability pre-flight shortfall aggregation with distinct-participant small-cell suppression (`PreflightShortfallKind`, `PreflightShortfallSample`, `PreflightShortfallCell`, `PreflightShortfallError`, `PreflightShortfallAccumulator`, `aggregate_preflight_shortfalls`); and (2) `pkgs/id/crates/id-worlds/src/instance_persistence/mod.rs` (`IDEA-0648`, `#7572`) adds `set_write_lease_epoch` split-brain fencing alongside restore-drill cadence scheduling in `pkgs/id/crates/id-worlds/src/host_drill_schedule.rs` (`DrillCadence`, `DrillPlan`, `plan_drills`). Packet O1-A (`id-netsim`, `id world test-matrix`), OTLP/DAP export and 6-vector `QuotaCap` attribution in `world_owner_report.rs`, Packet O1-D (`IDEA-0055`), and Packet O1-E (`IDEA-0426`, `IDEA-0428`, `IDEA-0431`, `IDEA-0432`) remain open.
 
 ## 1. Entry Accounting Table (12 Entries)
