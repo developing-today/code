@@ -53,7 +53,12 @@ fn publish_rejects_empty_scope_and_classification_ceiling_violations_atomically(
         book.publish(
             &mut grants,
             share.clone(),
-            sample_request(BTreeMap::new(), DiscoveryMode::Listed, ClassLevel(1), ClassLevel(2)),
+            sample_request(
+                BTreeMap::new(),
+                DiscoveryMode::Listed,
+                ClassLevel(1),
+                ClassLevel(2)
+            ),
         ),
         Err(PublishError::EmptyScope)
     );
@@ -64,7 +69,12 @@ fn publish_rejects_empty_scope_and_classification_ceiling_violations_atomically(
         book.publish(
             &mut grants,
             share.clone(),
-            sample_request(scope.clone(), DiscoveryMode::Listed, ClassLevel(3), ClassLevel(2)),
+            sample_request(
+                scope.clone(),
+                DiscoveryMode::Listed,
+                ClassLevel(3),
+                ClassLevel(2)
+            ),
         ),
         Err(PublishError::CeilingAboveOwner)
     );
@@ -76,7 +86,9 @@ fn publish_rejects_empty_scope_and_classification_ceiling_violations_atomically(
             share.clone(),
             sample_request(scope, DiscoveryMode::Listed, ClassLevel(2), ClassLevel(4)),
         ),
-        Err(PublishError::AboveCeiling(Scope::Object("secret-doc".to_owned())))
+        Err(PublishError::AboveCeiling(Scope::Object(
+            "secret-doc".to_owned()
+        )))
     );
 
     assert_eq!(book.audit().count(), 0);
@@ -97,7 +109,12 @@ fn publish_resolve_listing_unpublish_and_purge_prevent_share_id_reuse() {
         .publish(
             &mut grants,
             listed_share.clone(),
-            sample_request(scope.clone(), DiscoveryMode::Listed, ClassLevel(2), ClassLevel(3)),
+            sample_request(
+                scope.clone(),
+                DiscoveryMode::Listed,
+                ClassLevel(2),
+                ClassLevel(3),
+            ),
         )
         .expect("publishes listed");
     assert!(record.may_emit(ClassLevel(2)));
@@ -108,7 +125,12 @@ fn publish_resolve_listing_unpublish_and_purge_prevent_share_id_reuse() {
     book.publish(
         &mut grants,
         unlisted_share.clone(),
-        sample_request(scope.clone(), DiscoveryMode::Unlisted, ClassLevel(2), ClassLevel(3)),
+        sample_request(
+            scope.clone(),
+            DiscoveryMode::Unlisted,
+            ClassLevel(2),
+            ClassLevel(3),
+        ),
     )
     .expect("publishes unlisted");
 
@@ -124,7 +146,10 @@ fn publish_resolve_listing_unpublish_and_purge_prevent_share_id_reuse() {
 
     assert!(book.unpublish(&mut grants, &listed_share, 1_700_000_020));
     assert!(!book.unpublish(&mut grants, &listed_share, 1_700_000_021));
-    assert!(book.resolve(&listed_share, &grants, 1_700_000_025).is_none());
+    assert!(
+        book.resolve(&listed_share, &grants, 1_700_000_025)
+            .is_none()
+    );
     assert!(book.listing(&grants, 1_700_000_025).is_empty());
 
     assert!(book.purge(&listed_share));

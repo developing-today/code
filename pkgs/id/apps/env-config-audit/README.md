@@ -62,7 +62,7 @@ values are clamped to reachable states.
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) (`wants` capability protocol).
 - **Platform bindings**:
   - `program/main.roc` — binds `App.program` to the `roc-world` platform.
   - `web/main.roc` — binds `App.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/env-config-audit-web.wasm"`).
@@ -70,4 +70,4 @@ values are clamped to reachable states.
 - **Manifest & capability parity (`app.toml` vs `core/App.roc`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
   - `purity = "pure"`, `permissions = []`.
-  - `wants` (`core/App.roc:108-109`) returns `"{}"` unconditionally (`wants = |_model| "{}"`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+  - `wants` (`core/App.roc:114-115`) returns `"{}"` unconditionally (`wants = |_model| "{}"`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.

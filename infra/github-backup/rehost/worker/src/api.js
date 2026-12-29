@@ -29,11 +29,16 @@ const DEFAULT_REFS_LIMIT = 100;
 const MAX_REFS_LIMIT = 500;
 const DEFAULT_PULLS_LIMIT = 50;
 const MAX_PULLS_LIMIT = 100;
+const DEFAULT_META_LIMIT = 50;
+const MAX_META_LIMIT = 100;
 const MAX_PREFIX_LENGTH = 512;
 const MAX_CURSOR_LENGTH = 2048;
 const VALID_PULL_STATES = new Set(["open", "closed", "all"]);
+const VALID_COMMENT_KINDS = new Set(["all", "issue", "review"]);
+const VALID_COMPLETENESS = new Set(["unavailable", "partial", "complete"]);
 const PULL_NUMBER_RE = /^[1-9]\d*$/;
 const STRICT_INT_RE = /^[1-9]\d*$/;
+const HEAD_SHA_RE = /^[0-9a-f]{7,40}$/i;
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
@@ -167,10 +172,28 @@ function compareRefEntries(a, b) {
   return (a.tombstoned ? 1 : 0) - (b.tombstoned ? 1 : 0);
 }
 
+function isPublicPull(raw) {
+  if (!raw || typeof raw !== "object") return false;
+  if (raw.visibility !== undefined && raw.visibility !== null && raw.visibility !== "public") {
+    return false;
+  }
+  if (raw.private === true || raw.head_repo_private === true || raw.is_private_fork === true) {
+    return false;
+  }
+  return true;
+}
+
 function normalizePull(raw) {
+  const body = typeof raw.body === "string" ? raw.body : null;
+  const visibility = typeof raw.visibility === "string" ? raw.visibility : null;
+  const bodyAvailable =
+    typeof raw.body_available === "boolean" ? raw.body_available : body !== null;
   return {
     number: Number(raw.number),
     title: typeof raw.title === "string" ? raw.title : "",
+    body,
+    body_available: bodyAvailable,
+    visibility,
     state: typeof raw.state === "string" ? raw.state : "open",
     draft: Boolean(raw.draft),
     merged: Boolean(raw.merged),
@@ -184,6 +207,119 @@ function normalizePull(raw) {
     author: typeof raw.author === "string" ? raw.author : null,
     html_url: typeof raw.html_url === "string" ? raw.html_url : null,
     gh_updated_at: typeof raw.gh_updated_at === "string" ? raw.gh_updated_at : null,
+  };
+}
+
+function encodeMetaCursor(sortKey, id) {
+  return encodeBase64Url(JSON.stringify({ s: sortKey, i: id }));
+}
+
+function decodeMetaCursor(raw) {
+  try {
+    const parsed = JSON.parse(decodeBase64Url(raw));
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      typeof parsed.s !== "string" ||
+      typeof parsed.i !== "string"
+    ) {
+      return null;
+    }
+    return { sortKey: parsed.s, id: parsed.i };
+  } catch {
+    return null;
+  }
+}
+
+function compareMetaItems(a, b) {
+  if (a.sortKey < b.sortKey) return -1;
+  if (a.sortKey > b.sortKey) return 1;
+  if (a.id < b.id) return -1;
+  if (a.id > b.id) return 1;
+  return 0;
+}
+
+function computeCompleteness(doc) {
+  if (typeof doc?.completeness === "string" && VALID_COMPLETENESS.has(doc.completeness)) {
+    return doc.completeness;
+  }
+  if (doc?.partial === true || doc?.truncated === true) {
+    return "partial";
+  }
+  return "complete";
+}
+
+function isDeletedItem(raw) {
+  return raw?.deleted === true || (typeof raw?.deleted_at === "string" && raw.deleted_at.length > 0);
+}
+
+function normalizeComment(raw) {
+  const kind = raw.kind === "review" ? "review" : "issue";
+  const createdAt = typeof raw.created_at === "string" ? raw.created_at : null;
+  const updatedAt = typeof raw.updated_at === "string" ? raw.updated_at : createdAt;
+  const edited =
+    typeof raw.edited === "boolean"
+      ? raw.edited
+      : Boolean(createdAt && updatedAt && updatedAt > createdAt);
+  const id = raw.id !== undefined && raw.id !== null ? raw.id : null;
+  const item = {
+    id,
+    kind,
+    body: typeof raw.body === "string" ? raw.body : null,
+    author: typeof raw.author === "string" ? raw.author : null,
+    html_url: typeof raw.html_url === "string" ? raw.html_url : null,
+    created_at: createdAt,
+    updated_at: updatedAt,
+    edited,
+  };
+  if (kind === "review") {
+    item.path = typeof raw.path === "string" ? raw.path : null;
+    item.line = typeof raw.line === "number" && Number.isFinite(raw.line) ? Math.trunc(raw.line) : null;
+    item.side = typeof raw.side === "string" ? raw.side : null;
+    item.commit_id = typeof raw.commit_id === "string" ? raw.commit_id : null;
+    item.in_reply_to_id =
+      raw.in_reply_to_id !== undefined && raw.in_reply_to_id !== null ? raw.in_reply_to_id : null;
+    item.thread_id = typeof raw.thread_id === "string" ? raw.thread_id : null;
+    item.thread_resolved =
+      typeof raw.thread_resolved === "boolean" ? raw.thread_resolved : null;
+  }
+  return item;
+}
+
+function normalizeReview(raw) {
+  const submittedAt = typeof raw.submitted_at === "string" ? raw.submitted_at : null;
+  const updatedAt = typeof raw.updated_at === "string" ? raw.updated_at : submittedAt;
+  const edited =
+    typeof raw.edited === "boolean"
+      ? raw.edited
+      : Boolean(submittedAt && updatedAt && updatedAt > submittedAt);
+  return {
+    id: raw.id !== undefined && raw.id !== null ? raw.id : null,
+    state: typeof raw.state === "string" ? raw.state.toUpperCase() : null,
+    body: typeof raw.body === "string" ? raw.body : null,
+    author: typeof raw.author === "string" ? raw.author : null,
+    commit_id: typeof raw.commit_id === "string" ? raw.commit_id : null,
+    html_url: typeof raw.html_url === "string" ? raw.html_url : null,
+    submitted_at: submittedAt,
+    dismissed_at: typeof raw.dismissed_at === "string" ? raw.dismissed_at : null,
+    edited,
+  };
+}
+
+function normalizeCheck(raw) {
+  return {
+    id: raw.id !== undefined && raw.id !== null ? String(raw.id) : null,
+    source: raw.source === "status" ? "status" : "check_run",
+    name: typeof raw.name === "string" ? raw.name : null,
+    app_slug: typeof raw.app_slug === "string" ? raw.app_slug : null,
+    status: typeof raw.status === "string" ? raw.status : null,
+    conclusion: typeof raw.conclusion === "string" ? raw.conclusion : null,
+    summary: typeof raw.summary === "string" ? raw.summary : null,
+    details_url: typeof raw.details_url === "string" ? raw.details_url : null,
+    started_at: typeof raw.started_at === "string" ? raw.started_at : null,
+    completed_at: typeof raw.completed_at === "string" ? raw.completed_at : null,
+    updated_at: typeof raw.updated_at === "string" ? raw.updated_at : null,
+    head_sha: typeof raw.head_sha === "string" ? raw.head_sha.toLowerCase() : null,
   };
 }
 
@@ -219,6 +355,26 @@ async function loadPullsDoc(env, owner, repo) {
   try {
     const doc = await obj.json();
     if (!doc || typeof doc !== "object" || Array.isArray(doc) || !Array.isArray(doc.pulls)) {
+      return null;
+    }
+    return doc;
+  } catch {
+    return null;
+  }
+}
+
+async function loadPullMetaDoc(env, owner, repo, number) {
+  if (!env?.REHOST?.get) return null;
+  let obj;
+  try {
+    obj = await env.REHOST.get(`${owner}/${repo}/pulls-meta/${number}.json`);
+  } catch {
+    return null;
+  }
+  if (!obj) return null;
+  try {
+    const doc = await obj.json();
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
       return null;
     }
     return doc;
@@ -458,7 +614,14 @@ export async function handleApiV1(request, url, parts, env, deps) {
     }
     const freshness = computeFreshness(pullsDoc, nowMs);
     const items = pullsDoc.pulls
-      .filter((p) => p && typeof p === "object" && Number.isSafeInteger(Number(p.number)) && Number(p.number) > 0)
+      .filter(
+        (p) =>
+          p &&
+          typeof p === "object" &&
+          Number.isSafeInteger(Number(p.number)) &&
+          Number(p.number) > 0 &&
+          isPublicPull(p),
+      )
       .map(normalizePull)
       .filter((p) => state === "all" || p.state === state)
       .sort((a, b) => b.number - a.number);
@@ -507,7 +670,7 @@ export async function handleApiV1(request, url, parts, env, deps) {
     const found = pullsDoc.pulls.find(
       (p) => p && typeof p === "object" && Number(p.number) === targetNum,
     );
-    if (!found) {
+    if (!found || !isPublicPull(found)) {
       return jsonError(
         {
           ok: false,
@@ -526,6 +689,230 @@ export async function handleApiV1(request, url, parts, env, deps) {
       stale: freshness.stale,
       generated_at: freshness.generated_at,
       source_provenance: freshness.source_provenance,
+    });
+  }
+
+  // GET /api/v1/<owner>/<repo>/pulls/<number>/{comments,reviews,checks}
+  if (parts.length === 7 && parts[4] === "pulls") {
+    const rawNum = parts[5];
+    const sub = parts[6];
+    if (sub !== "comments" && sub !== "reviews" && sub !== "checks") {
+      return jsonError({ ok: false, error: "not_found" }, 404);
+    }
+    if (!PULL_NUMBER_RE.test(rawNum)) {
+      return jsonError({ ok: false, error: "invalid_pull_number" }, 400);
+    }
+    const targetNum = Number(rawNum);
+    if (!Number.isSafeInteger(targetNum)) {
+      return jsonError({ ok: false, error: "invalid_pull_number" }, 400);
+    }
+    const limitResult = parseStrictLimit(
+      url.searchParams.get("limit"),
+      DEFAULT_META_LIMIT,
+      MAX_META_LIMIT,
+    );
+    if (!limitResult.ok) {
+      return jsonError({ ok: false, error: limitResult.error }, 400);
+    }
+    const cursorRaw = url.searchParams.get("cursor");
+    let after = null;
+    if (cursorRaw !== null && cursorRaw !== "") {
+      after = decodeMetaCursor(cursorRaw);
+      if (!after) {
+        return jsonError({ ok: false, error: "invalid_cursor" }, 400);
+      }
+    }
+
+    if (sub === "comments") {
+      const kind = url.searchParams.get("kind") ?? "all";
+      if (!VALID_COMMENT_KINDS.has(kind)) {
+        return jsonError({ ok: false, error: "invalid_kind" }, 400);
+      }
+      const metaDoc = await loadPullMetaDoc(env, owner, name, targetNum);
+      if (!metaDoc) {
+        return jsonOk({
+          ok: true,
+          repo,
+          number: targetNum,
+          kind,
+          completeness: "unavailable",
+          stale: true,
+          source: "unavailable",
+          generated_at: null,
+          comments: [],
+          next_cursor: null,
+        });
+      }
+      if (!isPublicPull(metaDoc)) {
+        return jsonError({ ok: false, error: "pull_not_found" }, 404);
+      }
+      const freshness = computeFreshness(metaDoc, nowMs);
+      const rawList = Array.isArray(metaDoc.comments) ? metaDoc.comments : [];
+      const items = rawList
+        .filter((c) => c && typeof c === "object" && !isDeletedItem(c))
+        .map(normalizeComment)
+        .filter((c) => kind === "all" || c.kind === kind)
+        .map((c) => ({
+          sortKey: c.created_at ?? "",
+          id: c.id !== null ? String(c.id) : "",
+          value: c,
+        }))
+        .sort(compareMetaItems);
+      const filtered = after ? items.filter((it) => compareMetaItems(it, after) > 0) : items;
+      const page = filtered.slice(0, limitResult.value);
+      const hasMore = filtered.length > limitResult.value;
+      const last = page.length > 0 ? page[page.length - 1] : null;
+      return jsonOk({
+        ok: true,
+        repo,
+        number: targetNum,
+        kind,
+        completeness: computeCompleteness(metaDoc),
+        stale: freshness.stale,
+        source: "pulls_meta_manifest",
+        generated_at: freshness.generated_at,
+        comments: page.map((it) => it.value),
+        next_cursor: hasMore && last ? encodeMetaCursor(last.sortKey, last.id) : null,
+      });
+    }
+
+    if (sub === "reviews") {
+      const metaDoc = await loadPullMetaDoc(env, owner, name, targetNum);
+      if (!metaDoc) {
+        return jsonOk({
+          ok: true,
+          repo,
+          number: targetNum,
+          completeness: "unavailable",
+          stale: true,
+          source: "unavailable",
+          generated_at: null,
+          reviews: [],
+          next_cursor: null,
+        });
+      }
+      if (!isPublicPull(metaDoc)) {
+        return jsonError({ ok: false, error: "pull_not_found" }, 404);
+      }
+      const freshness = computeFreshness(metaDoc, nowMs);
+      const rawList = Array.isArray(metaDoc.reviews) ? metaDoc.reviews : [];
+      const items = rawList
+        .filter((r) => r && typeof r === "object" && !isDeletedItem(r))
+        .map(normalizeReview)
+        .map((r) => ({
+          sortKey: r.submitted_at ?? "",
+          id: r.id !== null ? String(r.id) : "",
+          value: r,
+        }))
+        .sort(compareMetaItems);
+      const filtered = after ? items.filter((it) => compareMetaItems(it, after) > 0) : items;
+      const page = filtered.slice(0, limitResult.value);
+      const hasMore = filtered.length > limitResult.value;
+      const last = page.length > 0 ? page[page.length - 1] : null;
+      return jsonOk({
+        ok: true,
+        repo,
+        number: targetNum,
+        completeness: computeCompleteness(metaDoc),
+        stale: freshness.stale,
+        source: "pulls_meta_manifest",
+        generated_at: freshness.generated_at,
+        reviews: page.map((it) => it.value),
+        next_cursor: hasMore && last ? encodeMetaCursor(last.sortKey, last.id) : null,
+      });
+    }
+
+    // sub === "checks"
+    const rawHeadSha = url.searchParams.get("head_sha");
+    let requestedHeadSha = null;
+    if (rawHeadSha !== null && rawHeadSha !== "") {
+      if (!HEAD_SHA_RE.test(rawHeadSha)) {
+        return jsonError({ ok: false, error: "invalid_head_sha" }, 400);
+      }
+      requestedHeadSha = rawHeadSha.toLowerCase();
+    }
+    const metaDoc = await loadPullMetaDoc(env, owner, name, targetNum);
+    if (!metaDoc) {
+      return jsonOk({
+        ok: true,
+        repo,
+        number: targetNum,
+        head_sha: null,
+        requested_head_sha: requestedHeadSha,
+        head_sha_mismatch: false,
+        completeness: "unavailable",
+        stale: true,
+        source: "unavailable",
+        generated_at: null,
+        checks: [],
+        next_cursor: null,
+      });
+    }
+    if (!isPublicPull(metaDoc)) {
+      return jsonError({ ok: false, error: "pull_not_found" }, 404);
+    }
+    const freshness = computeFreshness(metaDoc, nowMs);
+    const mirroredHeadSha =
+      typeof metaDoc.head_sha === "string" && metaDoc.head_sha.length > 0
+        ? metaDoc.head_sha.toLowerCase()
+        : null;
+    const headShaMismatch =
+      requestedHeadSha !== null &&
+      (mirroredHeadSha === null ||
+        !(
+          mirroredHeadSha === requestedHeadSha ||
+          (requestedHeadSha.length < mirroredHeadSha.length &&
+            mirroredHeadSha.startsWith(requestedHeadSha))
+        ));
+    if (headShaMismatch) {
+      return jsonOk({
+        ok: true,
+        repo,
+        number: targetNum,
+        head_sha: mirroredHeadSha,
+        requested_head_sha: requestedHeadSha,
+        head_sha_mismatch: true,
+        completeness: computeCompleteness(metaDoc),
+        stale: freshness.stale,
+        source: "pulls_meta_manifest",
+        generated_at: freshness.generated_at,
+        checks: [],
+        next_cursor: null,
+      });
+    }
+    const rawList = Array.isArray(metaDoc.checks) ? metaDoc.checks : [];
+    const items = rawList
+      .filter((c) => {
+        if (!c || typeof c !== "object" || isDeletedItem(c)) return false;
+        if (mirroredHeadSha && typeof c.head_sha === "string") {
+          return c.head_sha.toLowerCase() === mirroredHeadSha;
+        }
+        return true;
+      })
+      .map(normalizeCheck)
+      .map((c) => ({
+        sortKey: `${c.source}:${c.name ?? ""}`,
+        id: c.id ?? "",
+        value: c,
+      }))
+      .sort(compareMetaItems);
+    const filtered = after ? items.filter((it) => compareMetaItems(it, after) > 0) : items;
+    const page = filtered.slice(0, limitResult.value);
+    const hasMore = filtered.length > limitResult.value;
+    const last = page.length > 0 ? page[page.length - 1] : null;
+    return jsonOk({
+      ok: true,
+      repo,
+      number: targetNum,
+      head_sha: mirroredHeadSha,
+      requested_head_sha: requestedHeadSha,
+      head_sha_mismatch: false,
+      completeness: computeCompleteness(metaDoc),
+      stale: freshness.stale,
+      source: "pulls_meta_manifest",
+      generated_at: freshness.generated_at,
+      checks: page.map((it) => it.value),
+      next_cursor: hasMore && last ? encodeMetaCursor(last.sortKey, last.id) : null,
     });
   }
 

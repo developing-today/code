@@ -854,10 +854,7 @@ export class ReferenceIndex {
   hasLiveReference(contentId: string): boolean {
     const cid = parseContentId(contentId);
     const row = this.sql
-      .exec(
-        "SELECT 1 AS found FROM reference_index_entry WHERE content_id = ? AND live = 1 LIMIT 1",
-        cid,
-      )
+      .exec("SELECT 1 AS found FROM reference_index_entry WHERE content_id = ? AND live = 1 LIMIT 1", cid)
       .toArray()[0];
     return row !== undefined;
   }
@@ -887,9 +884,7 @@ export class ReferenceIndex {
    * partition lag monitoring.
    */
   allCursors(): Map<string, number> {
-    const rows = this.sql
-      .exec("SELECT db_id, last_seq FROM reference_index_cursor ORDER BY db_id")
-      .toArray();
+    const rows = this.sql.exec("SELECT db_id, last_seq FROM reference_index_cursor ORDER BY db_id").toArray();
     const out = new Map<string, number>();
     for (const row of rows) {
       out.set(String(row.db_id), Number(row.last_seq));

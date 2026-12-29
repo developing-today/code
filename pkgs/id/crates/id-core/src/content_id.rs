@@ -252,7 +252,7 @@ pub fn parse_content_text(
     policy: ParsePolicy,
 ) -> Result<ContentId, ContentIdError> {
     match form {
-        ContentTextForm::Profiled => match Id::parse_text_with(text, &policy)? {
+        ContentTextForm::Profiled => match Id::parse_text_with(text, policy)? {
             Id::Content(id) => Ok(id),
             // A well-formed ID of another shape is not a content ID.
             other => Err(ContentIdError::Shape(IdShapeError::UnsupportedShape {

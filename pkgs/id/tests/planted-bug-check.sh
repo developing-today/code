@@ -77,7 +77,7 @@ cd "$ID_DIR" || exit 2
 SUITES_voiding_authority="cargo test --test voiding_scenarios --test voiding_properties"
 SUITES_delegation_voiding="cargo test --test delegation_voiding_scenarios"
 SUITES_frontier_mapping="cargo test -p id-core --lib membership::frontier && cargo test --test membership_properties --test membership_scenarios"
-SUITES_tag_fold_clear="cargo test --lib tag_claims && cargo test --test tag_claims --test tag_index"
+SUITES_tag_fold_clear="cargo test -p id-store --lib tag_claims && cargo test --test tag_claims --test tag_index"
 
 run_suites() {
   # $1 = space-separated suite commands joined by &&
@@ -87,6 +87,8 @@ run_suites() {
 echo "== baseline: all suites must pass unmutated =="
 if ! run_suites "$SUITES_voiding_authority && $SUITES_frontier_mapping && $SUITES_delegation_voiding && $SUITES_tag_fold_clear" /tmp/planted-bug-baseline.log; then
   echo "planted-bug-check: BASELINE RED — suites fail without any mutation; see /tmp/planted-bug-baseline.log" >&2
+  echo "--- tail -n 200 /tmp/planted-bug-baseline.log ---" >&2
+  tail -n 200 /tmp/planted-bug-baseline.log >&2
   exit 2
 fi
 echo "baseline green"
@@ -101,6 +103,8 @@ check_mutation() {
   fi
   if run_suites "$suites" "/tmp/planted-bug-$name.log"; then
     echo "planted-bug-check: SURVIVED — $name was NOT caught; the suites passed with the bug planted (see /tmp/planted-bug-$name.log)" >&2
+    echo "--- tail -n 200 /tmp/planted-bug-$name.log ---" >&2
+    tail -n 200 "/tmp/planted-bug-$name.log" >&2
     failed=1
   else
     echo "caught: $name makes the suites fail, as required"

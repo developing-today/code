@@ -175,3 +175,13 @@ and the IDSP1 snapshot (older patches restore with it off and variant 0;
 a present challenge must be a reachable state — hint cap, exact loss
 budget, payout-consistent score, and a live canvas no more painted than
 the moves spent — or the whole patch is rejected).
+
+## Related CI Schedules & Registry
+
+Nightly validation for `pkgs/id` (including the authored ID app transcript oracles
+in `guard` and the full `pkgs/id` flake check) runs via
+[`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+(`41 8 * * *` daily 08:41 UTC + `workflow_dispatch`, 10–360 min per-job timeout).
+The canonical inventory of repository and fleet schedules is maintained in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+(`#17379`).

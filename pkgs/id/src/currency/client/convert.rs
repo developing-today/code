@@ -24,6 +24,7 @@
 //! observed event set, not authorization for an external effect.
 
 use p2panda_core::Hash;
+use std::collections::HashSet;
 
 use super::{ClientError, GraphCurrencyClient, MutationResult};
 use crate::currency::fold::CurrencyFold;
@@ -273,14 +274,16 @@ impl GraphCurrencyClient {
         except: Option<&Hash>,
     ) -> Result<u128, ClientError> {
         let fold = self.fold();
-        let mut agreements: Vec<SwapAgreement> = Vec::new();
+        let mut agreements = Vec::new();
+        let mut seen = HashSet::new();
         for (_, agreement) in
             self.decoded::<SwapAgreement>(SWAP_AGREEMENT_KIND, None, SwapAgreement::from_body)
         {
-            if agreement.offer == *offer
-                && except != Some(&agreement.id()?)
-                && !agreements.contains(&agreement)
-            {
+            if agreement.offer != *offer {
+                continue;
+            }
+            let id = agreement.id()?;
+            if except != Some(&id) && seen.insert(id) {
                 agreements.push(agreement);
             }
         }
@@ -549,6 +552,29 @@ mod tests {
             .taker
             .propose_swap(market.offer, 30, later, later + 600)
             .unwrap();
+    }
+
+    #[test]
+    fn duplicate_agreement_signatures_reserve_the_cap_once() {
+        let mut market = market();
+        let agreement = market
+            .taker
+            .propose_swap(market.offer, 20, NOW, WINDOW_ENDS)
+            .unwrap();
+        share(&market.taker, &mut market.offerer);
+        market.offerer.accept_swap(&agreement, NOW).unwrap();
+        share(&market.offerer, &mut market.taker);
+
+        // Both parties signed the same canonical agreement ID. Its 20 units
+        // reserve half the cap, leaving room for one more 20-unit proposal.
+        assert_eq!(
+            market
+                .taker
+                .propose_swap(market.offer, 20, NOW, WINDOW_ENDS)
+                .unwrap()
+                .from_amount,
+            20
+        );
     }
 
     #[test]

@@ -76,7 +76,8 @@ broker's rich row for the task, plus the tail of its event timeline.
 Confirm the row is `claimed`, and note the worker and lane recorded on
 it. When the claim came from `fleet agent next`, expect the worker/lane
 pair `agent-next-05` / `agent-next-05` — the shared identity the agent
-ladder claims under. All scheduled lanes share related worker ids, which
+ladder claims under. All scheduled lanes (inventoried on Surface 2 of
+`doc/fleet-schedule-registry.md`) share related worker ids, which
 is exactly why the lane matters: it is what tells the broker whose claim
 a later verb acts on.
 

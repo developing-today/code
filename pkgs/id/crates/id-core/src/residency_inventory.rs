@@ -124,6 +124,7 @@ impl Inventory {
     }
 
     /// Record one deployment resource.
+    #[must_use]
     pub fn add_resource(mut self, id: &str, kind: ResourceKind) -> Self {
         self.resources.push(ResourceRecord {
             id: ResourceId(id.into()),
@@ -133,12 +134,14 @@ impl Inventory {
     }
 
     /// Bind placement evidence to the resource it names.
+    #[must_use]
     pub fn add_evidence(mut self, evidence: Evidence) -> Self {
         self.evidence.insert(evidence.resource.clone(), evidence);
         self
     }
 
     /// Declare that a resource class does not exist in this deployment.
+    #[must_use]
     pub fn declare_absent(mut self, kind: ResourceKind) -> Self {
         self.declared_absent.insert(kind);
         self

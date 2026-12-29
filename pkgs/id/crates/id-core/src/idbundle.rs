@@ -368,7 +368,7 @@ impl<W: std::io::Write> IdBundleV2Writer<W> {
 
         let mut remaining = length;
         let mut hasher = blake3::Hasher::new();
-        let mut buffer = [0_u8; 64 * 1024];
+        let mut buffer = vec![0_u8; 64 * 1024];
         while remaining > 0 {
             let limit = usize::try_from(remaining.min(buffer.len() as u64))
                 .map_err(|_| IdBundleError::DecodeError("entry chunk length overflow".into()))?;
@@ -643,7 +643,7 @@ pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
     let mut verified = Vec::with_capacity(index_entries.len());
     let mut names = std::collections::BTreeSet::new();
     let mut expected_offset = IDBUNDLE_V2_PREFIX.len() as u64;
-    let mut buffer = [0_u8; 64 * 1024];
+    let mut buffer = vec![0_u8; 64 * 1024];
     for entry in &index_entries {
         if !is_safe_entry_name(&entry.name) {
             return Err(IdBundleError::UnsafeEntryName(entry.name.clone()));
@@ -809,11 +809,10 @@ where
             .try_into()
             .map_err(|_| IdBundleError::DecodeError("entry name length".into()))?,
     ) as usize;
-    let media_type_len = u32::from_le_bytes(
-        lens[4..8]
-            .try_into()
-            .map_err(|_| IdBundleError::DecodeError("entry media type length".into()))?,
-    ) as u64;
+    let media_type_len =
+        u64::from(u32::from_le_bytes(lens[4..8].try_into().map_err(|_| {
+            IdBundleError::DecodeError("entry media type length".into())
+        })?));
     let framed_length = u64::from_le_bytes(
         lens[8..16]
             .try_into()
@@ -843,7 +842,7 @@ where
 
     let mut remaining = entry.length;
     let mut hasher = blake3::Hasher::new();
-    let mut buffer = [0_u8; 64 * 1024];
+    let mut buffer = vec![0_u8; 64 * 1024];
     while remaining > 0 {
         let limit = usize::try_from(remaining.min(buffer.len() as u64))
             .map_err(|_| IdBundleError::DecodeError("entry chunk length overflow".into()))?;
@@ -903,8 +902,10 @@ mod tests {
             .unwrap();
         let footer_start = encoded.len() - IDBUNDLE_V2_FOOTER_MAGIC.len();
         let index_len_start = footer_start - 8;
-        let index_len =
-            u64::from_le_bytes(encoded[index_len_start..footer_start].try_into().unwrap()) as usize;
+        let index_len = usize::try_from(u64::from_le_bytes(
+            encoded[index_len_start..footer_start].try_into().unwrap(),
+        ))
+        .unwrap();
         assert_eq!(index_start, footer_start - 8 - 32 - index_len);
         let index = &encoded[index_start..index_start + index_len];
         assert_eq!(u32::from_le_bytes(index[4..8].try_into().unwrap()), 1);

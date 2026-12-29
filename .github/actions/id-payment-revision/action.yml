@@ -1,0 +1,28 @@
+name: ID payment revision
+description: Replay one immutable revision and publish its reports even after a failure.
+inputs:
+  revision:
+    description: Full commit SHA from the payment push inventory
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ inputs.revision }}
+        path: revision-${{ inputs.revision }}
+        persist-credentials: false
+        sparse-checkout: |
+          pkgs/id-explorer
+          pkgs/id/packages/id-sprites/web
+    - name: Replay permanent corpus and check all generation budgets
+      shell: bash
+      env:
+        PAYMENT_FUZZ_COMMIT: ${{ inputs.revision }}
+      run: bash .github/scripts/id-payment-run.sh
+    - if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: payment-${{ inputs.revision }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/payment-${{ inputs.revision }}/payment-*
+        if-no-files-found: error

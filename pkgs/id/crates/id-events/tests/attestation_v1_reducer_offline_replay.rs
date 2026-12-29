@@ -232,14 +232,7 @@ fn witness_shopping_and_mislabeled_complete_evidence_are_ignored() -> Result<(),
     );
     // 2. Mislabeled Complete evidence naming the same claim twice.
     let dup_claim_decision = mk_complete_decision(
-        "dec-dup",
-        &agreement,
-        ag_hash,
-        WITNESS,
-        0,
-        &winner_a,
-        "claim-a",
-        "claim-a",
+        "dec-dup", &agreement, ag_hash, WITNESS, 0, &winner_a, "claim-a", "claim-a",
     );
     let decisions = vec![rogue_decision, dup_claim_decision];
 
@@ -416,14 +409,7 @@ fn transitive_fork_voiding_propagates_across_authors_and_issuer_fork_blocks_fina
         mk_claim("claim-b", ag_hash, PLAYER_B, &winner_a, "state-1"),
     ];
     let decisions = vec![mk_complete_decision(
-        "dec-w",
-        &agreement,
-        ag_hash,
-        WITNESS,
-        0,
-        &winner_a,
-        "claim-a",
-        "claim-b",
+        "dec-w", &agreement, ag_hash, WITNESS, 0, &winner_a, "claim-a", "claim-b",
     )];
     let positions = base_positions();
 
@@ -532,14 +518,7 @@ fn proven_closure_filters_late_and_unlodged_objections_while_offline_stays_witne
         mk_claim("claim-b", ag_hash, PLAYER_B, &winner_a, "state-1"),
     ];
     let decisions = vec![mk_complete_decision(
-        "dec-w",
-        &agreement,
-        ag_hash,
-        WITNESS,
-        0,
-        &winner_a,
-        "claim-a",
-        "claim-b",
+        "dec-w", &agreement, ag_hash, WITNESS, 0, &winner_a, "claim-a", "claim-b",
     )];
     let positions = base_positions();
 

@@ -266,3 +266,41 @@ main[data-run-viewer] {
 .overlay-status {
   font-variant-numeric: tabular-nums;
 }
+
+.replay-history {
+  display: grid;
+  min-width: 0;
+  gap: 0.65rem;
+  border: 1px solid var(--border, #314054);
+  border-radius: 8px;
+  padding: 0.8rem;
+  margin: 0;
+}
+
+.replay-history legend {
+  color: var(--accent, #80f1c6);
+}
+.replay-history [hidden],
+.replay-history > :empty {
+  display: none;
+}
+.replay-history input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.replay-history :is(input, button) {
+  min-height: 44px;
+  max-width: 100%;
+}
+.replay-history .history-surface {
+  min-width: 0;
+  max-height: 48vh;
+  overflow: auto;
+  background: var(--surface-2, #1b293c);
+  border-radius: 6px;
+}
+.history-sources {
+  margin: 0;
+  padding-inline-start: 1.4rem;
+  overflow-wrap: anywhere;
+}

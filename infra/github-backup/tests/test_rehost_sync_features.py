@@ -485,23 +485,39 @@ class RehostSyncFeatureTests(unittest.TestCase):
         )
         self.assertTrue(d2["incremental"])
         self.assertEqual(d2["delta_chain_length"], 1)
-        self.assertEqual(len(d2["packs"]), 2)
-        self.assertEqual(d2["packs"][0]["kind"], "base")
-        self.assertEqual(d2["packs"][1]["kind"], "delta")
+        self.assertEqual(len(d2["packs"]), 3)
+        self.assertEqual([p["kind"] for p in d2["packs"]], ["base", "full", "delta"])
         self.assertEqual(d2["pack"], d1["pack"])
         self.assertGreater(d2["delta_pack_bytes"], 0)
+        self.assertGreater(d2["full_fallback_pack_bytes"], 0)
         self.assertEqual(
-            d2["total_pack_bytes"], d2["base_pack_bytes"] + d2["delta_pack_bytes"]
+            d2["total_pack_bytes"],
+            d2["base_pack_bytes"]
+            + d2["full_fallback_pack_bytes"]
+            + d2["delta_pack_bytes"],
         )
 
         # Base + delta reconstruct both commits in a fresh scratch bare repo.
         scratch = os.path.join(self.root, "scratch-inc.git")
         pack_paths = [
-            os.path.join(self.bucket_dir, "owner/repo", p["key"]) for p in d2["packs"]
+            os.path.join(self.bucket_dir, "owner/repo", p["key"])
+            for p in d2["packs"]
+            if p["kind"] in ("base", "delta")
         ]
         load_packs_into_scratch(scratch, pack_paths)
         self.assertTrue(object_exists(scratch, c1))
         self.assertTrue(object_exists(scratch, c2))
+
+        # The Gen-N kind=full fallback pack alone also reconstructs every commit.
+        scratch_full = os.path.join(self.root, "scratch-full-fallback.git")
+        full_pack = next(p for p in d2["packs"] if p["kind"] == "full")
+        self.assertTrue({c1, c2}.issubset(set(full_pack["covers_oids"])))
+        load_packs_into_scratch(
+            scratch_full,
+            [os.path.join(self.bucket_dir, "owner/repo", full_pack["key"])],
+        )
+        self.assertTrue(object_exists(scratch_full, c1))
+        self.assertTrue(object_exists(scratch_full, c2))
 
         # Ref-only change (new branch at existing commit) reuses pack chain.
         git("branch", "alias", c2, cwd=src)
@@ -515,6 +531,96 @@ class RehostSyncFeatureTests(unittest.TestCase):
         self.assertTrue(
             os.path.isfile(os.path.join(self.bucket_dir, "owner/repo", d1["pack"]))
         )
+        self.assertTrue(
+            os.path.isfile(
+                os.path.join(self.bucket_dir, "owner/repo", full_pack["key"])
+            )
+        )
+
+    def test_incremental_summary_json_and_atomic_pointer_retention(self):
+        # Oracle: --summary-json emits full_fallback_pack_bytes, delta_pack_bytes,
+        # delta_chain_length, and publish_elapsed_seconds; a failed manifest upload
+        # leaves the previous generation refs.json untouched.
+        src, mirror = init_source_repo(self.root)
+        summary_path = os.path.join(self.root, "summary.json")
+        rc1 = rehost_publish.main(
+            [
+                "--repo",
+                "owner/repo",
+                "--root",
+                self.root,
+                "--bucket",
+                "test-bucket",
+                "--incremental",
+                "--summary-json",
+                summary_path,
+            ]
+        )
+        self.assertEqual(rc1, 0)
+        with open(summary_path, encoding="utf-8") as fh:
+            s1 = json.load(fh)
+        self.assertFalse(s1["incremental"])
+        self.assertEqual(s1["delta_chain_length"], 0)
+        self.assertEqual(s1["delta_pack_bytes"], 0)
+        self.assertGreater(s1["full_fallback_pack_bytes"], 0)
+        self.assertIsInstance(s1["publish_elapsed_seconds"], (int, float))
+        self.assertGreaterEqual(s1["publish_elapsed_seconds"], 0.0)
+
+        refs_json_path = os.path.join(self.bucket_dir, "owner/repo/refs.json")
+        with open(refs_json_path, encoding="utf-8") as fh:
+            gen1_doc = json.load(fh)
+
+        # Gen-2 succeeds incrementally and records non-zero delta + full fallback bytes.
+        make_commit(src, "m2b.txt", "gen2\n", "gen2")
+        sync_mirror(src, mirror)
+        rc2 = rehost_publish.main(
+            [
+                "--repo",
+                "owner/repo",
+                "--root",
+                self.root,
+                "--bucket",
+                "test-bucket",
+                "--incremental",
+                "--summary-json",
+                summary_path,
+            ]
+        )
+        self.assertEqual(rc2, 0)
+        with open(summary_path, encoding="utf-8") as fh:
+            s2 = json.load(fh)
+        self.assertTrue(s2["incremental"])
+        self.assertEqual(s2["delta_chain_length"], 1)
+        self.assertGreater(s2["delta_pack_bytes"], 0)
+        self.assertGreater(s2["full_fallback_pack_bytes"], 0)
+        self.assertIsInstance(s2["publish_elapsed_seconds"], (int, float))
+        self.assertGreaterEqual(s2["publish_elapsed_seconds"], 0.0)
+        with open(refs_json_path, encoding="utf-8") as fh:
+            gen2_doc = json.load(fh)
+        self.assertNotEqual(gen2_doc["generation_id"], gen1_doc["generation_id"])
+
+        # Gen-3 fails during generation-manifest upload -> refs.json stays at Gen-2.
+        make_commit(src, "m2b_fail.txt", "gen3\n", "gen3")
+        sync_mirror(src, mirror)
+        real_upload = rehost_publish._upload_and_verify_file
+
+        def fail_manifest(bucket, key, local_path, staging, label):
+            if label == "generation-manifest":
+                raise RuntimeError("simulated manifest upload failure")
+            return real_upload(bucket, key, local_path, staging, label)
+
+        with patch.object(
+            rehost_publish, "_upload_and_verify_file", side_effect=fail_manifest
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError, "simulated manifest upload failure"
+            ):
+                rehost_publish.publish_repo(
+                    "owner/repo", self.root, "test-bucket", incremental=True
+                )
+        with open(refs_json_path, encoding="utf-8") as fh:
+            after_fail_doc = json.load(fh)
+        self.assertEqual(after_fail_doc, gen2_doc)
 
     def test_incremental_fallbacks_chain_cap_ratio_cap_and_missing_base(self):
         # Oracle: exceeding max_delta_chain, exceeding max_delta_ratio, or

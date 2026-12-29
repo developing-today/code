@@ -192,16 +192,26 @@ public final class StorageQuotaTest {
         assertEquals("Offline: 4.2 MB (3 apps)  \u00b7  12.4 GB free", StorageQuota.formatHeaderSummary(multiple));
     }
 
-    @Test public void oracleUsableBytesForFallsBackCleanlyOnJvm() throws Exception {
-        // Oracle: on plain JVM (stubbed StatFs), usableBytesFor falls back to File.getUsableSpace()
-        // and resolves missing child directories via their existing ancestor.
-        File tempDir = Files.createTempDirectory("storage-quota-usable").toFile();
-        long expected = Math.max(0L, tempDir.getUsableSpace());
-        assertEquals(expected, StorageQuota.usableBytesFor(tempDir));
-
-        File missingChild = new File(tempDir, "nested/not-created-yet");
-        assertFalse(missingChild.exists());
+    @Test public void oracleUsableBytesForFallsBackCleanlyOnJvm() {
+        // StatFs is unavailable on the JVM. Use a fixed File fallback because
+        // other writes can change the runner's free space between observations.
+        final long expected = 63_267_004_416L;
+        File parent = new File("storage-quota-parent") {
+            @Override public boolean exists() { return true; }
+            @Override public long getUsableSpace() { return expected; }
+        };
+        File missingChild = new File(parent, "not-created-yet") {
+            @Override public boolean exists() { return false; }
+            @Override public File getParentFile() { return parent; }
+            @Override public long getUsableSpace() { throw new AssertionError("Used missing directory"); }
+        };
+        File unavailable = new File("storage-quota-unavailable") {
+            @Override public boolean exists() { return true; }
+            @Override public long getUsableSpace() { return -1L; }
+        };
+        assertEquals(expected, StorageQuota.usableBytesFor(parent));
         assertEquals(expected, StorageQuota.usableBytesFor(missingChild));
+        assertEquals(0L, StorageQuota.usableBytesFor(unavailable));
         assertEquals(0L, StorageQuota.usableBytesFor(null));
     }
 }

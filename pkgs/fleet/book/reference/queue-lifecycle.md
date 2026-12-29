@@ -633,3 +633,5 @@ combined with `--out`, the file remains the full JSON report.
 Exit codes: 0 success · 1 output write failure · 2 usage
 (including only one of `--from`/`--through`, or a `--days`
 below 1) · 3 broker path unavailable.
+
+Scheduled execution: the recurring daily report producer (`lane-share-daily.timer`, `OnCalendar=*-*-* 05:50:00`, `lane-share-daily.service`, Nix-configured / pending activation) is tracked in `doc/fleet-schedule-registry.md` (Surface 2b).

@@ -65,14 +65,37 @@ The view also shows a `GOAL` line (gate row, columns left, clock state/rate), a 
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/paper-comet-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.x > 0 and !over(m) and !m.paused, beat_ms(m))`, subscribing to `time.tick` only while airborne (`m.x > 0`), unpaused (`!m.paused`), and before the run ends — the clock is frozen on each pass's perch until the first move, then auto-glides (`d`) per beat. `beat_ms` tightens with progress: `max(750 - (pass - 1) × 100 - min(seed, 4) × 25, 400)` ms (seed 0: 750/650/550 across its 3 passes; seed 1's last pass: 425), replacing the old flat 650 ms. Crash relief adds 50 ms per retry (max +150 ms) on top.
+- **Host capability subscription (`wants`):** `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and calls `RocCap.beat_subscription(m.x > 0 and !over(m) and !m.paused, beat_ms(m))`, subscribing to `time.tick` only while airborne (`m.x > 0`), unpaused (`!m.paused`), and before the run ends — the clock is frozen on each pass's perch until the first move, then auto-glides (`d`) per beat. `beat_ms` tightens with progress: `max(750 - (pass - 1) × 100 - min(seed, 4) × 25, 400)` ms (seed 0: 750/650/550 across its 3 passes; seed 1's last pass: 425), replacing the old flat 650 ms. Crash relief adds 50 ms per retry (max +150 ms) on top.
+- **Living specifications:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (`time.tick` subscription matching `purity = "impure"` and `permissions = ["time.tick"]`); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`.
 
 Test and build each target from `pkgs/id`:
 
 ```sh
 # Run the 140 inline `expect` tests in game/Game.roc
 roc test apps/paper-comet/game/main.roc
+roc check apps/paper-comet/program/main.roc
+roc check apps/paper-comet/web/main.roc
+roc check apps/paper-comet/stdio/main.roc
+python3 -I scripts/roc_app_census.py --check --app paper-comet
 bash apps/paper-comet/program/build.sh
 bash apps/paper-comet/web/build.sh
 bash apps/paper-comet/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+`paper-comet` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/paper-comet"`, `wasm_bundle = "web/paper-comet-web.wasm"`):
+
+- **`roc-world`** (`program/main.roc` -> `Game.program` at `game/Game.roc:148-158`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for wasm32 host execution (`program/paper-comet.wasm`).
+- **`roc-web-wasm`** (`web/main.roc` -> `Game.program` at `game/Game.roc:148-158`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/paper-comet`.
+- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio(Game.program)` via `id-midway-kit`): Bridges the shared `Game.program` contract to the native `x64musl` line-mode stdio CLI (`stdio/paper-comet-stdio`).
+
+### Capabilities & Wants Contract
+
+- **Manifest declaration (`app.toml`)**: `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Runtime `wants` (`game/Game.roc:1111-1112`)**: `wants = |m| RocCap.beat_subscription(m.x > 0 and !over(m) and !m.paused, beat_ms(m))` subscribes to host `time.tick` beats only while airborne, unpaused, and active, conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
+- **Audit status**: Impure manifest declaration, `["time.tick"]` permission, and `beat_subscription` `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

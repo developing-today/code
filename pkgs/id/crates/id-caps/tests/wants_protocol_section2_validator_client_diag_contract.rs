@@ -47,8 +47,11 @@ fn validate_schedule_recurrence_diagnostic_precedence_and_exact_corners() -> Res
     assert!(validate_schedule_recurrence(None, None).is_ok());
     assert!(validate_schedule_recurrence(Some(1), Some(2)).is_ok());
     assert!(
-        validate_schedule_recurrence(Some(MAX_SCHEDULE_HORIZON_MS), Some(MAX_SCHEDULE_RECURRENCES))
-            .is_ok()
+        validate_schedule_recurrence(
+            Some(MAX_SCHEDULE_HORIZON_MS),
+            Some(MAX_SCHEDULE_RECURRENCES)
+        )
+        .is_ok()
     );
 
     // Pairing is checked before range bounds.

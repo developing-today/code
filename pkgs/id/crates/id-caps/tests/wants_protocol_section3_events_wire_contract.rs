@@ -87,8 +87,7 @@ fn subscription_refused_event_omits_or_includes_advisory_reason() -> Result<(), 
     );
     assert!(parsed_without.get("reason").is_none());
 
-    let with_reason =
-        subscription_refused_event("loc.watch:5000", &CapError::consent_required());
+    let with_reason = subscription_refused_event("loc.watch:5000", &CapError::consent_required());
     let parsed_with: Value =
         serde_json::from_str(&with_reason).map_err(|err| format!("invalid json: {err}"))?;
     assert_eq!(
@@ -144,8 +143,8 @@ fn loc_watch_reading_and_revocation_events_match_section3_wire_format() -> Resul
     }
 
     let revoked_raw = loc_watch_revocation_event();
-    let revoked: Value =
-        serde_json::from_str(&revoked_raw).map_err(|err| format!("invalid revocation json: {err}"))?;
+    let revoked: Value = serde_json::from_str(&revoked_raw)
+        .map_err(|err| format!("invalid revocation json: {err}"))?;
     assert_eq!(
         revoked,
         json!({

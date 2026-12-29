@@ -36,22 +36,22 @@ Buttons that could only warn in the current phase — Roll with all
 dice held or no re-rolls left, Hint/Auto once the assists are spent —
 are not offered.
 
-| Key / word | Action |
-| ---------- | ------ |
-| `x` / `roll` / `throw` / `reroll` | Roll all five dice, then re-roll the unheld dice |
-| `a` / `left`, `d` / `right` | Pick the previous / next die |
-| `z` / `hold` | Hold or release the picked die |
-| `1`–`5` | Hold or release that die directly |
-| `f` / `stand` / `pass` / `bank` | Stand and score the hand |
-| `hint` / `tip` | Spend an assist: hold the suggested dice (or be told to stand) |
-| `b` / `auto` | Spend an assist: play one decision for the current human |
-| `advance` / `Advance CPU` | Play every CPU seat in a row |
-| `c` / `step` | Play one decision for a CPU seat |
-| `u` / `humans` | Before the first roll, cycle 1–4 human seats (default 1) |
-| `v` / `level` | Before the first roll, cycle the CPU level (default Normal) |
-| `next` / `Next match` | After the match, same table, fresh dice |
-| `rematch` | After the match, fresh dice with the CPU level raised (capped at Hard) |
-| `reset` / `restart` | Abandon the match: same table, fresh dice |
+| Key / word                        | Action                                                                 |
+| --------------------------------- | ---------------------------------------------------------------------- |
+| `x` / `roll` / `throw` / `reroll` | Roll all five dice, then re-roll the unheld dice                       |
+| `a` / `left`, `d` / `right`       | Pick the previous / next die                                           |
+| `z` / `hold`                      | Hold or release the picked die                                         |
+| `1`–`5`                           | Hold or release that die directly                                      |
+| `f` / `stand` / `pass` / `bank`   | Stand and score the hand                                               |
+| `hint` / `tip`                    | Spend an assist: hold the suggested dice (or be told to stand)         |
+| `b` / `auto`                      | Spend an assist: play one decision for the current human               |
+| `advance` / `Advance CPU`         | Play every CPU seat in a row                                           |
+| `c` / `step`                      | Play one decision for a CPU seat                                       |
+| `u` / `humans`                    | Before the first roll, cycle 1–4 human seats (default 1)               |
+| `v` / `level`                     | Before the first roll, cycle the CPU level (default Normal)            |
+| `next` / `Next match`             | After the match, same table, fresh dice                                |
+| `rematch`                         | After the match, fresh dice with the CPU level raised (capped at Hard) |
+| `reset` / `restart`               | Abandon the match: same table, fresh dice                              |
 
 Capitalised button labels and single keys (`X`, `F`, …) work too.
 A known command in the wrong phase, and any unknown typed command,
@@ -80,6 +80,24 @@ correspond to reachable play falls back to a fresh game. The notice
 line is not stored: after a restore it resets to the last roll or
 stand report, while dice, holds, scores, turn and assists are
 preserved.
+
+## Manifest & Platforms
+
+Declared in `app.toml` and `game/Game.roc`:
+
+- **Identity & genres**: `id = "poker-dice"`, `name = "Poker Dice"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`
+- **Program & web interface**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/poker-dice"`), `wasm_bundle = "web/poker-dice-web.wasm"`
+- **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`)
+- **Purity, permissions & wants**: `purity = "pure"`, `permissions = []`; `game/Game.roc` returns `wants = |_m| "{}"`
+- **Entrypoints**: `program/main.roc` (`Game.program`), `web/main.roc` (`Game.program`), and `stdio/main.roc` (`midway.Inspect.stdio(Game.program)` via `id-midway-kit`), with `program/build.sh`, `stdio/build.sh`, and `web/build.sh`
+
+## Host ABI & Platform Contracts
+
+- **Plaza ABI v1 (`program/main.roc`, `roc-world`):** Targets [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`plaza_*`, v1: `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) via [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) with `program = Game.program`.
+- **Web Wasm ABI v1 (`web/main.roc`, `roc-web-wasm`):** Targets [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`web_*`, v1) via [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) with `program = Game.program`, producing `web/poker-dice-web.wasm` matching `app.toml` `wasm_bundle`.
+- **Native stdio (`stdio/main.roc`, `roc-stdio`):** Targets the native `x64musl` 3-callback stdio platform in [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`roc_init`, `roc_update`, `roc_view`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)) with `program = Inspect.stdio(Game.program)` via [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc).
+- **Capability & checkpoint contract:** Pure guest (`purity = "pure"`, `permissions = []` in `app.toml`); `wants = |_m| "{}"` at `game/Game.roc:590` issues no subscriptions or capability requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), and `snapshot`/`restore` (`game/Game.roc:620`–`624`) encode `utf8-text-v1` checkpoints (accepting legacy `P1` saves).
+- **Text-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "text"` and `line_mode = true`.
 
 ## Build and test
 

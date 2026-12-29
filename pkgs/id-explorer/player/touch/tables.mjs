@@ -226,6 +226,26 @@ export const tables = {
     };
   },
   "dragon-inn-door"({ r, text, state }) {
+    if (r.phase === "won" || r.phase === "lost") {
+      const won = r.phase === "won";
+      // End-of-run choices come from the guest. An exhausted assist
+      // must disappear even if a help or inventory panel is still open.
+      const allowed = command => Array.isArray(r.buttons) && r.buttons.includes(command);
+      return {
+        status: `${won ? "Victory" : "Game over"} · Day ${r.day} · Score ${r.score} · Grade ${r.grade}`,
+        shown: text.includes("--- COMMANDS ---") ? text.slice(text.indexOf("--- COMMANDS ---")) : undefined,
+        notes: [message(text)],
+        groups: [keys(
+          allowed("next") && key(won ? "Harder rematch" : "Try again", "next", { tone: "primary" }),
+          allowed("undo") && key("Undo last turn", "undo", { sub: "Costs 25 points" }),
+          allowed("reset") && key("Replay same seed", "reset"),
+          allowed("hint") && key("Hint", "hint", { sub: "Costs 25 points" }),
+          allowed("help") && key("Commands", "help"),
+        )],
+        guide: won ? "Choose a harder rematch to count this win and face a stronger dragon." :
+          "Try again with a new hero on day 1. Your wins and prestige carry over.",
+      };
+    }
     const place = find(text, /Day \d+ \| (.+?) \|/), fight = /^Actions: /m.test(text), bag = /--- INVENTORY/.test(text), panel = /^--- /m.test(text) && !fight, shop = { dagger: 40, short_sword: 90, long_sword: 180, dragon_bane: 360, leather: 45, chain: 110, plate: 260, tonic: 25 };
     const go = [["inn", "Inn"], ["forest", "Woods"], ["armory", "Armory"], ["bank", "Bank"], ["healer", "Healer"], ["master", "Yard"], ["dragon", "Dragon's lair"]], here = { inn: /Inn/, forest: /Woods/, armory: /Armory|Shop/, bank: /Bank/, healer: /Apothecary|Healer/, master: /Yard|Training/, dragon: /Lair/ };
     const at = go.find(([id]) => here[id].test(place))?.[0], amount = Math.min(state.amount ?? 50, 1000), worn = [...text.matchAll(/^ {2}- (\w+): /gm)].map(([, id]) => id).filter(id => id !== "tonic");

@@ -50,7 +50,7 @@
 //! too, not the rows already returned. Format-v2 offset cursors are
 //! refused.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 use super::cursor::{
@@ -319,6 +319,7 @@ pub fn encode_keyset_disambig_cursor(
 /// [`CursorError::Mismatch`] on malformed/wrong-query cursors or
 /// [`CursorError::Expired`] on stale frontier, generation, or scope.
 #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
+#[allow(clippy::type_complexity)] // single-site return pair, documented above - see #30153
 pub fn resume_keyset_maybe_disambig(
     cursor: &Cursor,
     frontier: Frontier,
@@ -585,10 +586,10 @@ impl Snapshot {
 
     /// Whether two graph-qualified assertions share one feed support id.
     pub(super) fn has_duplicate_supports(&self) -> bool {
-        let mut seen = HashMap::with_capacity(self.assertions.len());
+        let mut seen = HashSet::with_capacity(self.assertions.len());
         self.assertions.iter().any(|(_, assertion)| {
             let key = (*assertion.record.content_id().digest(), assertion.index);
-            seen.insert(key, ()).is_some()
+            !seen.insert(key)
         })
     }
 
@@ -633,6 +634,10 @@ impl Snapshot {
     }
 
     /// The graphs in this snapshot `policy` may read, ascending.
+    // Same name as the `TriplePatternSource` method below on purpose:
+    // this is the infallible inherent core, and the trait
+    // implementation is the fallible adapter that delegates to it.
+    #[allow(clippy::same_name_method)]
     pub(super) fn readable_graphs(&self, policy: &dyn GraphReadPolicy) -> Vec<[u8; 32]> {
         self.by_graph
             .keys()
@@ -680,6 +685,10 @@ impl Snapshot {
     /// digests. Equals [`Self::frontier`] byte-for-byte when `policy`
     /// may read every graph present in the snapshot, and is completely
     /// invariant to assertions in unreadable graphs.
+    // Same name as the `TriplePatternSource` method below on purpose:
+    // this is the infallible inherent core, and the trait
+    // implementation is the fallible adapter that delegates to it.
+    #[allow(clippy::same_name_method)]
     #[must_use]
     pub fn visible_frontier(&self, policy: &dyn GraphReadPolicy) -> Frontier {
         fold_frontiers(

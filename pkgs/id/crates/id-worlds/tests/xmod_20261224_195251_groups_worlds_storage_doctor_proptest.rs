@@ -72,7 +72,11 @@ fn arb_role() -> impl Strategy<Value = Role> {
 }
 
 fn arb_severity() -> impl Strategy<Value = Severity> {
-    prop_oneof![Just(Severity::Ok), Just(Severity::Warn), Just(Severity::Fail)]
+    prop_oneof![
+        Just(Severity::Ok),
+        Just(Severity::Warn),
+        Just(Severity::Fail)
+    ]
 }
 
 proptest! {

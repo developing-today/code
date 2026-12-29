@@ -772,6 +772,13 @@ mod tests {
     fn tagged_patch_decode_rejects_invalid_tag_sets() {
         use super::{decode_tagged_patch, encode_tagged_patch};
         use crate::world_presentation::{TaggedCellRun, TaggedScreenCell};
+        // Raw wire envelope for the decode-side check below, bypassing
+        // encode_tagged_patch's validation.
+        #[derive(serde::Serialize)]
+        struct RawEnvelope<'a> {
+            version: u8,
+            patch: &'a crate::world_presentation::ScreenPatchV2,
+        }
         // Hand-built patch bypassing TaggedScreenCell::new validation.
         let bad = crate::world_presentation::ScreenPatchV2 {
             version: 2,
@@ -794,13 +801,8 @@ mod tests {
             encode_tagged_patch(&bad),
             Err(ScreenCodecError::InvalidTags(_))
         ));
-        // The same shape arriving from the wire: serialize it raw
-        // (bypassing encode_tagged_patch's validation) and decode.
-        #[derive(serde::Serialize)]
-        struct RawEnvelope<'a> {
-            version: u8,
-            patch: &'a crate::world_presentation::ScreenPatchV2,
-        }
+        // The same shape arriving from the wire: serialize the raw
+        // envelope (defined at the top of this test) and decode.
         let raw = rmp_serde::to_vec_named(&RawEnvelope {
             version: 1,
             patch: &bad,

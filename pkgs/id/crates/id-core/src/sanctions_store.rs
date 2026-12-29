@@ -334,7 +334,11 @@ impl ListVersionStore {
     /// [`canonical_list_bytes`], then the entry-count delta
     /// against the previous version is recorded. A refusal
     /// leaves the version staged.
+    // The entry-count delta casts usize counts to i64: both counts are
+    // lengths of in-memory entry lists, so neither can approach
+    // i64::MAX and the subtraction cannot wrap.
     #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
+    #[allow(clippy::cast_possible_wrap)] // in-memory list lengths - see #30152
     pub fn validate(
         &mut self,
         id: &str,
@@ -798,7 +802,7 @@ mod serde_deny_unknown_fields_tests {
             .as_object_mut()
             .unwrap()
             .insert("extra_lists".to_owned(), serde_json::json!({}));
-        let store_err = serde_json::from_value::<ListVersionStore>(store_val).unwrap_err();
-        assert!(store_err.to_string().contains("unknown field"));
+        let store_value_err = serde_json::from_value::<ListVersionStore>(store_val).unwrap_err();
+        assert!(store_value_err.to_string().contains("unknown field"));
     }
 }

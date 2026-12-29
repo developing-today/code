@@ -22,7 +22,7 @@ test(oracleName("ORA-CLI-3352", "--help prints usage to stdout and exits 0 with 
   const res = runRunner(["--help"]);
   assert.equal(res.status, 0);
   assert.match(res.stdout, /Usage:/);
-  assert.match(res.stdout, /--tier <1\|2\|3\|4\|all>/);
+  assert.match(res.stdout, /--tier <1\|2\|3\|4\|5\|all>/);
   assert.equal(res.stderr, "");
 });
 
@@ -50,10 +50,10 @@ test(oracleName("ORA-CLI-3352", "rejects missing required --tier option with exi
   assert.match(res.stderr, /--tier/);
 });
 
-test(oracleName("ORA-CLI-3352", "rejects invalid --tier value (5) with exit 2"), () => {
-  const res = runRunner(["--tier", "5"]);
+test(oracleName("ORA-CLI-3352", "rejects invalid --tier value (6) with exit 2"), () => {
+  const res = runRunner(["--tier", "6"]);
   assert.equal(res.status, 2);
-  assert.match(res.stderr, /5/);
+  assert.match(res.stderr, /6/);
 });
 
 test(oracleName("ORA-CLI-3352", "rejects duplicate --tier option with exit 2"), () => {

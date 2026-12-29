@@ -183,7 +183,7 @@ done
 
 # --- (e) opencode-db success marker (completion evidence, code#10297) -------
 # opencode-db-backup.sh writes the epoch of its last fully successful
-# run (all three restic legs verified) to the marker; a stale, future,
+# run (both Restic legs verified) to the marker; a stale, future,
 # unreadable or missing marker names the job, exactly like the
 # dashboard run record in (a). Timer coverage comes from (b) above.
 OPENCODE_DB_MARKER="${LAPTOP_BACKUPS_OPENCODE_DB_MARKER:-$HOME/backups/restic/.opencode-db-last-success-epoch}"
@@ -212,7 +212,7 @@ fi
 # successful restic run must not mask a failed or stale zstd leg,
 # and vice versa.
 OPENCODE_DB_ZSTD_MARKER="${LAPTOP_BACKUPS_OPENCODE_DB_ZSTD_MARKER:-$HOME/backups/restic/.opencode-db-zstd-last-success-epoch}"
-if want_job opencode-db; then
+if want_job opencode-db && [ "${OPENCODE_DB_FULL_COPY:-0}" = "1" ]; then
   if [ ! -f "$OPENCODE_DB_ZSTD_MARKER" ]; then
     complain "opencode-db-backup zstd leg: no success marker at $OPENCODE_DB_ZSTD_MARKER"
   else

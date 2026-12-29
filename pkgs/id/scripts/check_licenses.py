@@ -38,7 +38,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_NOTICES_DIR = REPO_ROOT / "pkgs" / "id-explorer" / "platforms" / "notices"
@@ -68,6 +68,21 @@ ALLOWED_SPDX = frozenset(
 )
 
 ALLOWED_COPYLEFT_FAMILIES = frozenset({"none", "weak-mpl2", "weak-cc-by-sa"})
+ALLOWED_LICENSE_STATES = frozenset({"declared", "detected", "disagreement", "unknown"})
+SHIPPABLE_LICENSE_STATES = frozenset({"declared", "detected"})
+
+COMMIT_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+URL_SHA40_SEGMENT_RE = re.compile(r"/([0-9a-f]{40})(?:/|$)")
+GITHUB_COMMIT_PATH_RE = re.compile(
+    r"^/[^/]+/[^/]+/(?:tree|blob|commit)/([0-9a-f]{40})(?:/.*)?$"
+)
+RAW_GITHUB_COMMIT_PATH_RE = re.compile(
+    r"^/[^/]+/[^/]+/([0-9a-f]{40})/.+$"
+)
+FORBIDDEN_REF_PATH_RE = re.compile(
+    r"/(?:refs/(?:heads|tags)/|(?:tree|blob|raw|commits)/(?:main|master|HEAD)(?:/|$))",
+    re.IGNORECASE,
+)
 
 REQUIRED_FIELDS = (
     "schema",
@@ -108,13 +123,8 @@ def _check_forbidden_token(token: str) -> str | None:
     return None
 
 
-def parse_spdx_expression(expr: str) -> list[str]:
-    """Parse a compound SPDX expression (AND / OR / parens) and return leaf tokens.
-
-    Rejects empty expressions, unbalanced parentheses, dangling operators,
-    any forbidden NC/GPL/SSPL/BUSL/CommonsClause/proprietary/unknown token
-    anywhere in the expression, and any token outside ALLOWED_SPDX.
-    """
+def _parse_spdx_with_ast(expr: str) -> tuple[list[str], Any]:
+    """Parse an SPDX expression and return (leaf_tokens, canonical_ast)."""
     if not isinstance(expr, str) or not expr.strip():
         raise PolicyError("SPDX expression must be a non-empty string")
 
@@ -125,36 +135,50 @@ def parse_spdx_expression(expr: str) -> list[str]:
     leaves: list[str] = []
     pos = 0
 
-    def parse_or() -> None:
-        parse_and()
+    def _canonical_node(op: str, items: list[Any]) -> Any:
+        flattened: list[Any] = []
+        for item in items:
+            if isinstance(item, tuple) and item[0] == op:
+                flattened.extend(item[1])
+            else:
+                flattened.append(item)
+        unique_sorted = tuple(sorted(set(flattened)))
+        if len(unique_sorted) == 1:
+            return unique_sorted[0]
+        return (op, unique_sorted)
+
+    def parse_or() -> Any:
+        children = [parse_and()]
         nonlocal pos
         while pos < len(raw_tokens) and raw_tokens[pos].upper() == "OR":
             if raw_tokens[pos] != "OR":
                 raise PolicyError(f"SPDX operator must be uppercase 'OR', got {raw_tokens[pos]!r}")
             pos += 1
-            parse_and()
+            children.append(parse_and())
+        return _canonical_node("OR", children)
 
-    def parse_and() -> None:
-        parse_primary()
+    def parse_and() -> Any:
+        children = [parse_primary()]
         nonlocal pos
         while pos < len(raw_tokens) and raw_tokens[pos].upper() == "AND":
             if raw_tokens[pos] != "AND":
                 raise PolicyError(f"SPDX operator must be uppercase 'AND', got {raw_tokens[pos]!r}")
             pos += 1
-            parse_primary()
+            children.append(parse_primary())
+        return _canonical_node("AND", children)
 
-    def parse_primary() -> None:
+    def parse_primary() -> Any:
         nonlocal pos
         if pos >= len(raw_tokens):
             raise PolicyError(f"unexpected end of SPDX expression {expr!r}")
         tok = raw_tokens[pos]
         if tok == "(":
             pos += 1
-            parse_or()
+            node = parse_or()
             if pos >= len(raw_tokens) or raw_tokens[pos] != ")":
                 raise PolicyError(f"unbalanced '(' in SPDX expression {expr!r}")
             pos += 1
-            return
+            return node
         if tok in (")", "AND", "OR"):
             raise PolicyError(f"unexpected token {tok!r} in SPDX expression {expr!r}")
         pos += 1
@@ -168,6 +192,7 @@ def parse_spdx_expression(expr: str) -> list[str]:
                 f"SPDX identifier {tok!r} is not in the allowed commercial-safe list"
             )
         leaves.append(tok)
+        return ("LIC", tok)
 
     # First scan ALL tokens so even malformed compounds containing NC/GPL
     # report the forbidden family immediately.
@@ -180,18 +205,148 @@ def parse_spdx_expression(expr: str) -> list[str]:
                 f"forbidden license token {tok!r} ({forbidden}) in SPDX expression {expr!r}"
             )
 
-    parse_or()
+    ast = parse_or()
     if pos != len(raw_tokens):
         raise PolicyError(
             f"unexpected trailing token {raw_tokens[pos]!r} in SPDX expression {expr!r}"
         )
     if not leaves:
         raise PolicyError(f"SPDX expression {expr!r} contained no license identifiers")
+    return leaves, ast
+
+
+def parse_spdx_expression(expr: str) -> list[str]:
+    """Parse a compound SPDX expression (AND / OR / parens) and return leaf tokens.
+
+    Rejects empty expressions, unbalanced parentheses, dangling operators,
+    any forbidden NC/GPL/SSPL/BUSL/CommonsClause/proprietary/unknown token
+    anywhere in the expression, and any token outside ALLOWED_SPDX.
+    """
+    leaves, _ = _parse_spdx_with_ast(expr)
     return leaves
 
 
 def _is_nonempty_str(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
+
+
+def _normalize_optional_spdx(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise PolicyError(f"SPDX value must be a string or None, got {type(value).__name__}")
+    stripped = value.strip()
+    if not stripped or stripped.upper() == "NOASSERTION":
+        return None
+    return stripped
+
+
+def classify_license_state(declared_spdx: str | None, detected_spdx: str | None) -> str:
+    """Classify license ingest state per #22366/#22367.
+
+    Returns one of: 'declared', 'detected', 'disagreement', 'unknown'.
+    Raises PolicyError immediately if either input contains a forbidden or
+    non-allowlisted SPDX token.
+    """
+    declared = _normalize_optional_spdx(declared_spdx)
+    detected = _normalize_optional_spdx(detected_spdx)
+
+    if declared is None and detected is None:
+        return "unknown"
+
+    declared_ast = _parse_spdx_with_ast(declared)[1] if declared is not None else None
+    detected_ast = _parse_spdx_with_ast(detected)[1] if detected is not None else None
+
+    if declared_ast is not None and detected_ast is None:
+        return "declared"
+    if declared_ast is None and detected_ast is not None:
+        return "detected"
+
+    assert declared_ast is not None and detected_ast is not None
+    if declared_ast == detected_ast:
+        return "declared"
+    return "disagreement"
+
+
+def validate_commit_pinned_url(
+    url: str,
+    expected_sha: str | None,
+    field_name: str,
+    label: str,
+) -> str:
+    """Validate an http/https URL pinned to a 40-char lowercase hex commit SHA."""
+    if not _is_nonempty_str(url):
+        raise PolicyError(f"{label}: field {field_name!r} must be a non-empty string")
+    if CONTROL_CHAR_RE.search(url):
+        raise PolicyError(
+            f"{label}: field {field_name!r} must not contain newlines or control characters"
+        )
+    cleaned = url.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or not parsed.hostname:
+        raise PolicyError(
+            f"{label}: field {field_name!r} must be a valid http:// or https:// URL"
+        )
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise PolicyError(
+            f"{label}: field {field_name!r} must not contain userinfo ({cleaned!r})"
+        )
+    host = (parsed.hostname or "").lower()
+    if host.endswith("."):
+        raise PolicyError(
+            f"{label}: field {field_name!r} hostname must not end with a trailing dot ({cleaned!r})"
+        )
+    for seg in parsed.path.split("/"):
+        decoded = unquote(seg)
+        decoded_twice = unquote(decoded)
+        for candidate in (seg, decoded, decoded_twice):
+            if (
+                candidate in (".", "..")
+                or "/" in candidate
+                or "\\" in candidate
+                or any(ord(c) < 0x20 or ord(c) == 0x7F for c in candidate)
+            ):
+                raise PolicyError(
+                    f"{label}: field {field_name!r} must not contain dot or encoded separator path segments ({cleaned!r})"
+                )
+    if FORBIDDEN_REF_PATH_RE.search(parsed.path):
+        raise PolicyError(
+            f"{label}: field {field_name!r} must not reference a branch or tag ({parsed.path!r})"
+        )
+    if host in ("github.com", "www.github.com"):
+        gh_match = GITHUB_COMMIT_PATH_RE.fullmatch(parsed.path)
+        if not gh_match:
+            raise PolicyError(
+                f"{label}: field {field_name!r} GitHub URL must pin a 40-character lowercase "
+                f"hex commit SHA under /<owner>/<repo>/(tree|blob|commit)/<sha> ({parsed.path!r})"
+            )
+        embedded_sha = gh_match.group(1)
+    elif host == "raw.githubusercontent.com":
+        raw_match = RAW_GITHUB_COMMIT_PATH_RE.fullmatch(parsed.path)
+        if not raw_match:
+            raise PolicyError(
+                f"{label}: field {field_name!r} raw GitHub URL must pin a 40-character lowercase "
+                f"hex commit SHA under /<owner>/<repo>/<sha>/<path> ({parsed.path!r})"
+            )
+        embedded_sha = raw_match.group(1)
+    else:
+        sha_match = URL_SHA40_SEGMENT_RE.search(parsed.path)
+        if not sha_match:
+            raise PolicyError(
+                f"{label}: field {field_name!r} must embed a 40-character lowercase hex commit SHA"
+            )
+        embedded_sha = sha_match.group(1)
+    if expected_sha is not None:
+        if not isinstance(expected_sha, str) or not COMMIT_SHA40_RE.match(expected_sha):
+            raise PolicyError(
+                f"{label}: expected revision for {field_name!r} must be a 40-char lowercase hex SHA"
+            )
+        if embedded_sha != expected_sha:
+            raise PolicyError(
+                f"{label}: field {field_name!r} commit SHA {embedded_sha!r} does not match "
+                f"revision {expected_sha!r}"
+            )
+    return cleaned
 
 
 def resolve_license_text(entry: dict[str, Any], label: str, repo_root: Path) -> str:
@@ -252,7 +407,7 @@ def validate_notice(
         if not _is_nonempty_str(entry[str_field]):
             raise PolicyError(f"{label}: field {str_field!r} must be a non-empty string")
 
-    for header_field in ("systemId", "component", "spdx", "attribution"):
+    for header_field in ("systemId", "component", "spdx", "attribution", "upstreamUrl", "revision"):
         val = entry.get(header_field)
         if isinstance(val, str) and CONTROL_CHAR_RE.search(val):
             raise PolicyError(
@@ -322,6 +477,81 @@ def validate_notice(
                 "acknowledgment (non-empty 'shareAlikeNote' or CC-BY-SA mention in 'evidence')"
             )
 
+    explicit_license_state = None
+    license_state = "declared"
+    if "licenseState" in entry and entry["licenseState"] is not None:
+        raw_state = entry["licenseState"]
+        if not isinstance(raw_state, str) or raw_state not in ALLOWED_LICENSE_STATES:
+            raise PolicyError(
+                f"{label}: licenseState must be one of {sorted(ALLOWED_LICENSE_STATES)}, "
+                f"got {raw_state!r}"
+            )
+        if raw_state not in SHIPPABLE_LICENSE_STATES:
+            raise PolicyError(
+                f"{label}: licenseState {raw_state!r} is not shippable; resolve "
+                "disagreement/unknown before admitting to notices"
+            )
+        license_state = raw_state
+        explicit_license_state = raw_state
+
+    has_declared_or_detected = False
+    for opt_spdx_field in ("declaredSpdx", "detectedSpdx"):
+        if opt_spdx_field in entry and entry[opt_spdx_field] is not None:
+            has_declared_or_detected = True
+            raw_opt = entry[opt_spdx_field]
+            if not _is_nonempty_str(raw_opt) or CONTROL_CHAR_RE.search(raw_opt):
+                raise PolicyError(
+                    f"{label}: field {opt_spdx_field!r} must be a non-empty single-line string"
+                )
+            if raw_opt.strip().upper() != "NOASSERTION":
+                parse_spdx_expression(raw_opt.strip())
+
+    if has_declared_or_detected:
+        computed_state = classify_license_state(
+            entry.get("declaredSpdx"),
+            entry.get("detectedSpdx"),
+        )
+        if computed_state not in SHIPPABLE_LICENSE_STATES:
+            raise PolicyError(
+                f"{label}: classified licenseState {computed_state!r} from declaredSpdx/detectedSpdx "
+                "is not shippable; resolve disagreement/unknown before admitting to notices"
+            )
+        if explicit_license_state is not None and computed_state != explicit_license_state:
+            raise PolicyError(
+                f"{label}: licenseState {explicit_license_state!r} contradicts classified state "
+                f"{computed_state!r} from declaredSpdx/detectedSpdx"
+            )
+        license_state = computed_state
+
+    if "supersededDetections" in entry and entry["supersededDetections"] is not None:
+        superseded = entry["supersededDetections"]
+        if not isinstance(superseded, list) or not all(isinstance(item, dict) for item in superseded):
+            raise PolicyError(
+                f"{label}: field 'supersededDetections' must be a list of JSON objects"
+            )
+
+    vendor_rev = ""
+    if "vendorRevision" in entry and entry["vendorRevision"] is not None:
+        raw_vrev = entry["vendorRevision"]
+        if not isinstance(raw_vrev, str) or not COMMIT_SHA40_RE.match(raw_vrev.strip()):
+            raise PolicyError(
+                f"{label}: field 'vendorRevision' must be a 40-character lowercase hex commit SHA"
+            )
+        vendor_rev = raw_vrev.strip()
+
+    vendor_url = ""
+    if "vendorUrl" in entry and entry["vendorUrl"] is not None:
+        if not vendor_rev:
+            raise PolicyError(
+                f"{label}: field 'vendorUrl' requires a matching 40-character 'vendorRevision'"
+            )
+        vendor_url = validate_commit_pinned_url(
+            entry["vendorUrl"],
+            expected_sha=vendor_rev,
+            field_name="vendorUrl",
+            label=label,
+        )
+
     license_text = resolve_license_text(entry, label, repo_root)
 
     return {
@@ -329,8 +559,11 @@ def validate_notice(
         "systemId": entry["systemId"].strip(),
         "component": entry["component"].strip(),
         "spdx": spdx.strip(),
+        "licenseState": license_state,
         "upstreamUrl": entry["upstreamUrl"].strip(),
         "revision": entry["revision"].strip(),
+        "vendorUrl": vendor_url,
+        "vendorRevision": vendor_rev,
         "attribution": entry["attribution"].strip(),
         "evidence": entry["evidence"].strip(),
         "commercialUse": True,
@@ -417,6 +650,14 @@ def render_third_party_notices(records: list[dict[str, Any]]) -> str:
                 f"- **SPDX:** `{rec['spdx']}`",
                 f"- **Upstream:** {rec['upstreamUrl']}",
                 f"- **Revision:** `{rec['revision']}`",
+            ]
+        )
+        if rec.get("vendorUrl"):
+            lines.append(f"- **Vendor mirror:** {rec['vendorUrl']}")
+            if rec.get("vendorRevision"):
+                lines.append(f"- **Vendor revision:** `{rec['vendorRevision']}`")
+        lines.extend(
+            [
                 f"- **Attribution:** {rec['attribution']}",
                 f"- **Copyleft family:** `{rec['copyleftFamily']}`",
                 f"- **Evidence:** {rec['evidence']}",

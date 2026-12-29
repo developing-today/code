@@ -61,11 +61,7 @@ fn expect_bad_args_reason<T: std::fmt::Debug>(
 #[test]
 fn location_reading_validate_precedence_and_precision_ceiling_boundaries() -> Result<()> {
     // Inclusive corners (`lat = ±90`, `lon = ±180`, `accuracy_m = 0.0` / `-0.0`) pass.
-    for (lat, lon, accuracy_m) in [
-        (-90.0, -180.0, 0.0),
-        (90.0, 180.0, -0.0),
-        (0.0, 0.0, 12.5),
-    ] {
+    for (lat, lon, accuracy_m) in [(-90.0, -180.0, 0.0), (90.0, 180.0, -0.0), (0.0, 0.0, 12.5)] {
         let reading = LocationReading {
             lat,
             lon,
@@ -117,9 +113,9 @@ fn location_reading_validate_precedence_and_precision_ceiling_boundaries() -> Re
         fix_age_ms: 500,
         source: LocationSource::Gnss,
     };
-    reading.refuse_beyond_ceiling(25.0).map_err(|err| {
-        anyhow::anyhow!("exact precision ceiling should pass, got {err:?}")
-    })?;
+    reading
+        .refuse_beyond_ceiling(25.0)
+        .map_err(|err| anyhow::anyhow!("exact precision ceiling should pass, got {err:?}"))?;
     match reading.refuse_beyond_ceiling(24.999) {
         Ok(()) => bail!("accuracy_m > ceiling_m must be refused"),
         Err(err) => {

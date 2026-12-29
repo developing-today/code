@@ -10,25 +10,20 @@ use id_core::waiting::AuthorKey;
 use id_store::event_types::{
     BlockKind, BlockList, BlockLookup, BlockLookupFailure, Chain, StoreError,
 };
-use id_store::store_traits::{
-    EventStoreBackend, LogEntries, SharedEventStore, TraitStoreError,
-};
+use id_store::store_traits::{EventStoreBackend, LogEntries, SharedEventStore, TraitStoreError};
 
 /// The applied height of `author` under `backend`, composed from the public
 /// `EventStoreBackend::chain` surface (`next_seq - 1`, `None` when the author
 /// has no chain). This is exactly the composition of the production
 /// `applied_height` helper, which is private to `store_traits` and covered by
 /// that module's own unit tests.
-fn applied_height(
-    backend: &PropBackend,
-    author: &AuthorKey,
-) -> Result<Option<SeqNum>, StoreError> {
+fn applied_height(backend: &PropBackend, author: &AuthorKey) -> Result<Option<SeqNum>, StoreError> {
     Ok(backend
         .chain(author)?
         .and_then(|chain| chain.next_seq.checked_sub(1)))
 }
-use p2panda_core::{Hash, SeqNum};
 use futures_lite::StreamExt;
+use p2panda_core::{Hash, SeqNum};
 use proptest::prelude::*;
 
 #[derive(Debug, Default)]

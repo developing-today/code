@@ -8,8 +8,8 @@ use id_caps::session_synth::platforms::{
     BuiltinSurface, all_builtin_surface_declarations, default_surface_identity,
     platform_aliases_match, verify_all_builtin_surfaces_conformance,
 };
-use id_caps::world_caps::{PurityLevel, min_purity_level_for_known_provider};
 use id_caps::world_caps::PROVIDER_REGISTRY;
+use id_caps::world_caps::{PurityLevel, min_purity_level_for_known_provider};
 use proptest::prelude::*;
 
 const ALL_PURITY_LEVELS: [PurityLevel; 7] = [

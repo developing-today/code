@@ -121,3 +121,10 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/slipstream-sleds/stdio/build.s
 
 The nightly/manual `id roc game` workflow runs these checks; the commands
 above exercise all three advertised entrypoints.
+
+## Host ABI & Platform Contracts
+
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) wraps `Game.program` with `Inspect.stdio(Game.program)` from `id-midway-kit`.
+- **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:558-559` (`wants = |_m| "{}"`).
+- **Build scripts & outputs:** `program/build.sh` (`program/slipstream-sleds.wasm`), `web/build.sh` (`web/slipstream-sleds-web.wasm`, checked via `wasm_size_budget slipstream-sleds slipstream-sleds-web.wasm`), and `stdio/build.sh` (delegating to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh)) enforce a zero-argument interface and exit with status `2` on unexpected arguments.

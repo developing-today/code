@@ -31,8 +31,10 @@ proptest! {
             },
         ];
 
-        let restored_expelled = WorldCore::restore("w-gov", WorldLimits::default(), entries_expelled)
-            .expect("restore expelled subject with tag");
+        let restored_expelled = match WorldCore::restore("w-gov", WorldLimits::default(), entries_expelled) {
+            Ok(v) => v,
+            Err(err) => return Err(TestCaseError::fail(format!("restore expelled subject with tag: {err}"))),
+        };
         prop_assert!(restored_expelled.core.is_expelled(&subject));
         prop_assert!(restored_expelled.core.tags_of(&subject).contains(&tag));
 
@@ -65,8 +67,10 @@ proptest! {
             },
         ];
 
-        let restored_admitted = WorldCore::restore("w-gov", WorldLimits::default(), entries_admitted)
-            .expect("restore re-admitted subject");
+        let restored_admitted = match WorldCore::restore("w-gov", WorldLimits::default(), entries_admitted) {
+            Ok(v) => v,
+            Err(err) => return Err(TestCaseError::fail(format!("restore re-admitted subject: {err}"))),
+        };
         prop_assert!(!restored_admitted.core.is_expelled(&subject));
         prop_assert!(restored_admitted.core.tags_of(&subject).is_empty());
 
@@ -174,9 +178,14 @@ proptest! {
         ];
         for entry in &ckpt_entries {
             prop_assert!(journal_version_required_by(entry) >= JOURNAL_VERSION_CHECKPOINT_PARTS);
-            let encoded = serde_json::to_string(entry).expect("serialize checkpoint part");
-            let decoded: JournalEntry =
-                serde_json::from_str(&encoded).expect("deserialize checkpoint part");
+            let encoded = match serde_json::to_string(entry) {
+                Ok(v) => v,
+                Err(err) => return Err(TestCaseError::fail(format!("serialize checkpoint part: {err}"))),
+            };
+            let decoded: JournalEntry = match serde_json::from_str(&encoded) {
+                Ok(v) => v,
+                Err(err) => return Err(TestCaseError::fail(format!("deserialize checkpoint part: {err}"))),
+            };
             prop_assert_eq!(&decoded, entry);
         }
 
@@ -194,9 +203,14 @@ proptest! {
         ];
         for entry in &gov_entries {
             prop_assert!(journal_version_required_by(entry) >= JOURNAL_VERSION_MEMBERSHIP);
-            let encoded = serde_json::to_string(entry).expect("serialize governance entry");
-            let decoded: JournalEntry =
-                serde_json::from_str(&encoded).expect("deserialize governance entry");
+            let encoded = match serde_json::to_string(entry) {
+                Ok(v) => v,
+                Err(err) => return Err(TestCaseError::fail(format!("serialize governance entry: {err}"))),
+            };
+            let decoded: JournalEntry = match serde_json::from_str(&encoded) {
+                Ok(v) => v,
+                Err(err) => return Err(TestCaseError::fail(format!("deserialize governance entry: {err}"))),
+            };
             prop_assert_eq!(&decoded, entry);
         }
     }

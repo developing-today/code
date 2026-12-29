@@ -268,7 +268,17 @@ function snapshotBytes(input, maxCopyBytes) {
   }
 }
 
+const NativeBuffer = typeof Buffer !== "undefined" ? Buffer : null;
+const NativeBufferFrom = NativeBuffer ? NativeBuffer.from.bind(NativeBuffer) : null;
+const NativeBufferToString = NativeBuffer ? NativeBuffer.prototype.toString : null;
+
 function bytesToBase64(bytes) {
+  if (NativeBufferFrom && NativeBufferToString) {
+    return NativeBufferToString.call(
+      NativeBufferFrom(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      "base64"
+    );
+  }
   let binary = "";
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
@@ -277,12 +287,31 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
-function base64ToBytes(b64) {
-  if (typeof b64 !== "string" || !STRICT_BASE64_RE.test(b64)) {
+function isCanonicalBase64(b64) {
+  if (typeof b64 !== "string" || (b64.length & 3) !== 0) return false;
+  if (b64.length === 0) return true;
+  if (NativeBufferFrom && NativeBufferToString) {
+    return NativeBufferToString.call(NativeBufferFrom(b64, "base64"), "base64") === b64;
+  }
+  return STRICT_BASE64_RE.test(b64);
+}
+
+function base64ToBytes(b64, alreadyValidated = false) {
+  if (typeof b64 !== "string" || (b64.length & 3) !== 0) {
+    throw new Error("non-canonical base64");
+  }
+  if (NativeBufferFrom && NativeBufferToString) {
+    const buf = NativeBufferFrom(b64, "base64");
+    if (!alreadyValidated && NativeBufferToString.call(buf, "base64") !== b64) {
+      throw new Error("non-canonical base64");
+    }
+    return new NativeUint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  if (!alreadyValidated && !STRICT_BASE64_RE.test(b64)) {
     throw new Error("non-canonical base64");
   }
   const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
+  const out = new NativeUint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
     out[i] = binary.charCodeAt(i);
   }
@@ -1270,7 +1299,8 @@ export function createNesAdapter(options = {}) {
       }
       return res;
     },
-    load(bytes, meta = {}) {
+    load(bytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const t0 = performance.now();
       // Snapshot caller ROM bytes FIRST before reading ANY property on meta (eliminates TOCTOU).
       const romSnap = snapshotBytes(bytes, descriptor.limits.maxRomBytes);
@@ -1949,7 +1979,7 @@ export function createNesAdapter(options = {}) {
           reason: "save state/sram base64 exceeds expected length",
         };
       }
-      if (!STRICT_BASE64_RE.test(p.stateBase64) || !STRICT_BASE64_RE.test(p.sramBase64)) {
+      if (!isCanonicalBase64(p.stateBase64) || !isCanonicalBase64(p.sramBase64)) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "corrupt or non-canonical base64 in save payload" };
       }
@@ -1965,8 +1995,8 @@ export function createNesAdapter(options = {}) {
       let nextState;
       let nextSram;
       try {
-        nextState = base64ToBytes(p.stateBase64);
-        nextSram = base64ToBytes(p.sramBase64);
+        nextState = base64ToBytes(p.stateBase64, true);
+        nextSram = base64ToBytes(p.sramBase64, true);
       } catch {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "corrupt base64 in save payload" };
@@ -2180,6 +2210,103 @@ export function createNesAdapter(options = {}) {
       }
     },
     getRomInfo: () => romInfo,
+    getDebugState() {
+      if (!loaded || !core) {
+        return {
+          pc: 0,
+          sp: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: NES_FB_BYTES,
+          regions: [],
+        };
+      }
+      const ex = core.exports;
+      try {
+        const pc = ex.nes_get_pc() >>> 0;
+        const sp = ex.nes_get_sp() >>> 0;
+        const p = ex.nes_get_p() >>> 0;
+        const memSize =
+          core.memory && core.memory.buffer && !core.memory.buffer.detached
+            ? core.memory.buffer.byteLength
+            : 0;
+        return {
+          pc,
+          sp,
+          registers: {
+            A: ex.nes_get_a() >>> 0,
+            X: ex.nes_get_x() >>> 0,
+            Y: ex.nes_get_y() >>> 0,
+            SP: sp,
+            P: p,
+            scanline: ex.nes_get_scanline() >>> 0,
+            mapper: ex.nes_get_mapper() >>> 0,
+          },
+          flags: {
+            N: (p >> 7) & 1,
+            V: (p >> 6) & 1,
+            B: (p >> 4) & 1,
+            D: (p >> 3) & 1,
+            I: (p >> 2) & 1,
+            Z: (p >> 1) & 1,
+            C: p & 1,
+            halted: (ex.nes_get_halted() >>> 0) !== 0,
+          },
+          cycleCount: ex.nes_get_cycles() >>> 0,
+          frameCount: ex.nes_get_frame_count() >>> 0,
+          memorySize: memSize,
+          vramSize: NES_FB_BYTES,
+          regions: [
+            { name: "rom", offset: ex.nes_get_rom_ptr() >>> 0, size: ex.nes_get_rom_cap() >>> 0 },
+            { name: "sram", offset: ex.nes_get_sram_ptr() >>> 0, size: ex.nes_get_sram_len() >>> 0 },
+            { name: "framebuffer", offset: ex.nes_get_fb_ptr() >>> 0, size: ex.nes_get_fb_len() >>> 0 },
+            { name: "state_buf", offset: ex.nes_get_state_ptr() >>> 0, size: ex.nes_get_state_len() >>> 0 },
+          ],
+        };
+      } catch {
+        return {
+          pc: 0,
+          sp: 0,
+          registers: {},
+          flags: { halted: true },
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: NES_FB_BYTES,
+          regions: [],
+        };
+      }
+    },
+    readMemory(offset, length) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return new NativeUint8Array(0);
+      }
+      const totalSize = core.memory.buffer.byteLength;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new NativeUint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new NativeUint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      try {
+        return new NativeUint8Array(core.memory.buffer).slice(start, end);
+      } catch {
+        return new NativeUint8Array(0);
+      }
+    },
+    getVramSnapshot() {
+      return {
+        width: NES_WIDTH,
+        height: NES_HEIGHT,
+        pixels: loaded ? new NativeUint8Array(rgbaOut) : new NativeUint8Array(0),
+      };
+    },
   });
 }
 

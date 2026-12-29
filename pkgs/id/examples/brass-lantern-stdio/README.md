@@ -7,12 +7,15 @@ to resume. The player doesn't write save files. This examples directory
 does not register the game on Launchpad or deploy it.
 
 To check the full route and a restore against the native player, run
-`python3 -B smoke.py ./brass-lantern` after the build.
+`python3 -B smoke.py ./brass-lantern` after the build (prints
+`ID_BRASS_STDIO_OK`, `ID_BRASS_HARBOR_OK`, `ID_BRASS_WAYFINDING_OK`,
+`ID_BRASS_UNDO_OK`, `ID_BRASS_JOURNAL_OK`, and
+`ID_BRASS_FLOODGATE_NATIVE_OK`).
 
 After the signal bell rings, `next` opens the harbor rescue. The shed log points
 to the rescue channel; take the floating line and aim the tower beacon before
 throwing the line from the pier. `restart` resets the current episode. `save` and
-`restore` accept both original `BL1` tokens and harbor `BL2` tokens.
+`restore` accept original `BL1`, harbor `BL2`, and floodgate `BL3` tokens.
 
 Use `chapters` to see your current episode and when the next opens. `hint`
 gives the next useful clue for your location and inventory, without changing
@@ -49,6 +52,14 @@ Implemented in [`main.roc`](main.roc):
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
   (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
-- Distinct from the Wasm host contracts in
+- Distinct from the 8-callback Wasm host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1):
+  `roc-stdio` ships no `app.toml` manifest and omits `layout`, `records`,
+  `wants` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)),
+  `snapshot`, and `restore`.
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

@@ -27,7 +27,19 @@ move = |model, from, to| match Tower.play(model.state, from, to) {
     Err(Tower.Failure.Finished) => { ..model, reply: "Solved. Restart or choose 3, 4, or 5." }
     Err(Tower.Failure.TurnLimit) => { ..model, reply: "Turn limit reached. Restart to try again." }
     Err(Tower.Failure.SamePeg) => { ..model, reply: "Choose two different pegs." }
-    Ok(state) => { state, history: List.append(model.history, move_key(from, to)), reply: if Tower.solved(state) { "SOLVED" } else { "MOVED" } }
+    Ok(state) => { state, history: List.append(model.history, move_key(from, to)), reply: if Tower.solved(state) { solved_reply(state) } else { "MOVED" } }
+}
+
+## Quarter-test feedback: stars and score against the optimal target.
+solved_reply : Tower.State -> Str
+solved_reply = |state| {
+    target = Tower.target(state.size)
+    over = if state.turns > target { state.turns - target } else { 0 }
+    stars = if over == 0 { "***" } else if state.turns <= target + target / 2 { "**" } else { "*" }
+    base = Tower.disks(state.size) * 300
+    score = if base > over * 10 + 100 { base - over * 10 } else { 100 }
+    next = if Tower.disks(state.size) < 5 { " Type ${(Tower.disks(state.size) + 1).to_str()} for the next tower, or restart to chase ***." } else { " Restart to chase ***." }
+    "SOLVED ${stars} score=${score.to_str()} turns=${state.turns.to_str()}/${target.to_str()}.${next}"
 }
 
 update : Model, Str -> Model

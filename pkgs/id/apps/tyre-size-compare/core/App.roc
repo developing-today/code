@@ -784,7 +784,13 @@ decode_challenge = |text| {
     runs = num(Commands.arg(words, 22))
     spoiled = num(Commands.arg(words, 23))
     undos = num(Commands.arg(words, 24))
-    seed = num(Commands.arg(words, 25))
+    # This is a clock seed, not a six-digit calculator quantity.
+    seed_text = Commands.arg(words, 25)
+    seed = match U64.from_str(seed_text) {
+        Ok(n) => n
+        Err(_) => 0
+    }
+    seed_ok = seed.to_str() == seed_text
     legacy = List.len(words) == 11
     ts3 = List.len(words) == 21
     ts4 = List.len(words) == 26
@@ -819,7 +825,7 @@ decode_challenge = |text| {
         (legacy or (best <= 8 and hints <= 8 and banked <= 1 and can_undo <= 1 and
             undo_score != Portions.invalid and undo_streak <= 8 and undo_wins <= 8 and
             undo_lives <= 3 and undo_hinted <= 1)) and
-        (!ts4 or (variant <= 7 and runs <= 9999 and spoiled <= 1 and undos <= 1 and hints <= 3 and seed != Portions.invalid and eff_bank <= (runs + 1) * 4575)) and
+        (!ts4 or (variant <= 7 and runs <= 9999 and spoiled <= 1 and undos <= 1 and hints <= 3 and seed_ok and eff_bank <= (runs + 1) * 4575)) and
         (idle_ok or run_ok)
     if valid {
         Ok({
@@ -1669,4 +1675,10 @@ expect {
     forged_wins == init(0) and forged_score == init(0) and forged_ts3 == init(0) and
         legit_ts3.challenge.stage == 2 and legit_ts3.challenge.score == 100 and
         legit_ts3.challenge.variant == 0 and legit_ts3.message == "Round 2"
+}
+
+expect {
+    started = update(init(1766560007919), 1, "challenge")
+    saved = snapshot(started)
+    Str.starts_with(saved, "ts4") and restore(saved).seed == 1766560007919 and snapshot(restore(saved)) == saved
 }

@@ -12,7 +12,6 @@ nix develop
 just web
 # or:
 just web-assets
-just web-build
 
 # Build and run with web interface on port 3000
 just serve
@@ -78,12 +77,12 @@ The Nix dev shell provides all required tools:
 
 ```bash
 # Build for production (minified)
-# or: just web-assets
-just web-build
+just web
+# or:
+just web-assets
 
 # Watch mode for development
 just web-assets-dev
-just web-dev
 ```
 
 ### Project Structure
@@ -152,6 +151,13 @@ crates/id-web/src/
 
 e2e/
 ├── playwright.config.ts        # 3-mode config: local / nix sandbox / VM test
+├── checklist-locale.spec.ts           # Checklist locale E2E checks
+├── checklist-resize.spec.ts           # Checklist viewport resize E2E checks
+├── atlas-notes/                       # basic-html.spec.ts, browser.spec.ts
+├── meeting-planner/                   # handoffs.spec.ts, hosts.spec.ts
+├── signed-world/                      # release.spec.ts, window-reflow.spec.ts, world-surface.spec.ts
+├── signed-world-text/                 # plain-counter.spec.ts
+├── study/                             # hosts.spec.ts
 └── tests/
     ├── autosave.spec.ts               # 7 autosave tests
     ├── basic.spec.ts                  # 20 UI fundamental tests
@@ -171,8 +177,8 @@ e2e/
 ### Justfile Commands
 
 ```bash
-just web-build           # Build web assets with Bun
-just web-dev             # Watch mode for development
+just web-assets          # Build web assets with Bun (alias: just web)
+just web-assets-dev      # Watch mode for development
 just build               # Build Rust with embedded web UI
 just serve               # Build and run with web on port 3000
 just test-e2e            # Run Playwright tests (chromium + firefox)
@@ -297,8 +303,14 @@ Three DaisyUI terminal-inspired themes with `#000000` black backgrounds. Switch 
 
 ## API Routes
 
-The main router registers 54 paths with 58 method bindings; a second,
-program-only router (one listener pinned to one world) registers 10 more.
+The core router in `crates/id-web/src/routes.rs` (`create_router_inner`) registers
+46 direct paths (52 method bindings) and merges the world bridge (`world_routes_at`,
+18 paths / 22 method bindings), program gallery (8 paths), program registry (4 paths),
+and runs/sessions/presentation surface (9 paths) — 85 paths and 95 method bindings
+across the tables below, plus `default_home_routes()` (instance persistence/replay and backup API,
+hosting console, viewers, and app surfaces). The separate program-only router (`create_program_router`,
+one listener pinned to one world) registers 21 paths with 25 method bindings
+(`/`, `/sw.js`, `/assets/{*path}`, plus the 18-path `world_routes_at` surface).
 
 ### Pages
 
@@ -306,7 +318,6 @@ program-only router (one listener pinned to one world) registers 10 more.
 | ----------------------------------------- | --------- | ------------------------------------------------------- |
 | `/`                                       | GET       | Index / home: world list, tagged documents, global chat |
 | `/.well-known/id-transport-advertisement` | GET       | Transport advertisement document                        |
-| `/sw.js`                                  | GET       | Service worker script for offline support               |
 | `/files`                                  | GET       | File browser page                                       |
 | `/world`                                  | GET       | World page (the hosted world's adapter surface)         |
 | `/settings`                               | GET       | Settings page                                           |
@@ -322,80 +333,86 @@ program-only router (one listener pinned to one world) registers 10 more.
 
 ### HTTP API and partials
 
-| Route                      | Method    | Description                                               |
-| -------------------------- | --------- | --------------------------------------------------------- |
-| `/api/files`               | GET       | File list (HTML partial)                                  |
-| `/api/home/feed`           | GET       | Home feed partial                                         |
-| `/api/peers`               | GET       | Peers partial                                             |
-| `/api/blocks`              | GET, POST | List blocks / create a block                              |
-| `/api/blocks/remove`       | POST      | Remove a block                                            |
-| `/api/talk/threads`        | GET, POST | A group's thread lines / sign a step (#7849)              |
-| `/api/talk/threads/accept` | POST      | Accept a proposal (#7849)                                 |
-| `/api/talk/object`         | GET       | Fetch a talk object                                       |
-| `/api/talk/discussions`    | GET, POST | List / create linked discussions (16 KiB body limit)      |
-| `/api/talk/object`         | GET       | Talk-conversation lookup for `?object=<64-hex>` (#7849)   |
-| `/api/talk/discussions`    | GET, POST | Signed group discussions JSON API (16 KiB body limit)     |
-| `/api/talk/object`         | GET       | Fetch a talk object payload                               |
-| `/api/talk/discussions`    | GET, POST | List or create group discussions (16 KiB body limit)      |
-| `/api/save`                | POST      | Save file content                                         |
-| `/api/new`                 | POST      | Create new file                                           |
-| `/api/rename`              | POST      | Rename file (with optional archive)                       |
-| `/api/copy`                | POST      | Copy file to new name                                     |
-| `/api/files/send`          | POST      | Send file to another server (server-side transfer, #5346) |
-| `/api/download`            | POST      | Download file content                                     |
-| `/api/delete`              | POST      | Soft-delete file                                          |
-| `/api/restore`             | POST      | Restore deleted file (404 if missing, 409 if not deleted) |
-| `/api/hard-delete`         | POST      | Permanently delete file                                   |
-| `/api/upload`              | POST      | Image upload (multipart, route-scoped body limit)         |
+| Route                      | Method    | Description                                                     |
+| -------------------------- | --------- | --------------------------------------------------------------- |
+| `/api/files`               | GET       | File list (HTML partial)                                        |
+| `/api/home/feed`           | GET       | Home feed partial                                               |
+| `/api/peers`               | GET       | Peers partial                                                   |
+| `/api/blocks`              | GET, POST | List blocks / create a block                                    |
+| `/api/blocks/remove`       | POST      | Remove a block                                                  |
+| `/api/talk/threads`        | GET, POST | A group's thread lines / sign a step (#7849)                    |
+| `/api/talk/threads/accept` | POST      | Accept a proposal (#7849)                                       |
+| `/api/talk/object`         | GET       | Talk-conversation lookup for `?object=<64-hex>` (#7849)         |
+| `/api/talk/discussions`    | GET, POST | Signed group discussions JSON API (16 KiB body limit)           |
+| `/api/save`                | POST      | Save file content                                               |
+| `/api/new`                 | POST      | Create new file                                                 |
+| `/api/rename`              | POST      | Rename file (with optional archive)                             |
+| `/api/copy`                | POST      | Copy file to new name                                           |
+| `/api/files/send`          | POST      | Send file to another server (server-side transfer, #5346)       |
+| `/api/download`            | POST      | Download file content                                           |
+| `/api/delete`              | POST      | Soft-delete file                                                |
+| `/api/restore`             | POST      | Restore deleted file (404 if missing, 409 if not deleted)       |
+| `/api/hard-delete`         | POST      | Permanently delete file                                         |
+| `/api/upload`              | POST      | Image upload (multipart, route-scoped body limit)               |
 | `/api/blobs/upload`        | POST      | Streaming blob upload (`DefaultBodyLimit::disable()`, O(1) RAM) |
-| `/api/images`              | GET       | Image listing, paged                                      |
-| `/api/tags`                | GET       | Get tags for a file                                       |
-| `/api/tags`                | POST      | Set a tag                                                 |
-| `/api/tags`                | DELETE    | Delete a tag                                              |
-| `/api/tags/search`         | GET       | Search tags                                               |
-| `/api/identity/register`   | POST      | Register a web client identity                            |
-| `/api/identity/me`         | GET       | The current identity                                      |
-| `/api/identity/name`       | POST      | Update the identity display name                          |
-| `/api/seitan/invite`       | POST      | Seitan admission: create an invite                        |
-| `/api/seitan/admit`        | POST      | Seitan admission: admit with an invite                    |
-| `/sw.js`                   | GET       | Offline-shell service worker (#13918), root scope         |
-| `/assets/{*path}`          | GET       | Static assets                                             |
+| `/api/images`              | GET       | Image listing, paged                                            |
+| `/api/tags`                | GET       | Get tags for a file                                             |
+| `/api/tags`                | POST      | Set a tag                                                       |
+| `/api/tags`                | DELETE    | Delete a tag                                                    |
+| `/api/tags/search`         | GET       | Search tags                                                     |
+| `/api/identity/register`   | POST      | Register a web client identity                                  |
+| `/api/identity/me`         | GET       | The current identity                                            |
+| `/api/identity/name`       | POST      | Update the identity display name                                |
+| `/api/seitan/invite`       | POST      | Seitan admission: create an invite                              |
+| `/api/seitan/admit`        | POST      | Seitan admission: admit with an invite                          |
+| `/sw.js`                   | GET       | Offline-shell service worker (#13918), root scope               |
+| `/assets/{*path}`          | GET       | Static assets                                                   |
 
-### Backup API (`IDBUNDLE/2`)
+### Instance Persistence, Replay & Backup API (`IDBUNDLE/2`)
 
-Mounted by `crates/id-web/src/default_home_routes/persistence_backup/` (`verify` and `restore` cap raw `IDBUNDLE/2` HTTP uploads at 16 MiB):
+Mounted by `crates/id-web/src/default_home_routes/persistence_backup/` (16 paths / 17 method bindings; `autosave` and `replay/frame` cap payloads at `MAX_AUTOSAVE_PAYLOAD_BYTES + 256 KiB`, and `/api/backup/{verify,restore}` cap raw `IDBUNDLE/2` uploads at 16 MiB):
 
-| Route                            | Method | Description                                                                            |
-| -------------------------------- | ------ | -------------------------------------------------------------------------------------- |
-| `/api/backup/create`             | POST   | Create a verified `IDBUNDLE/2` backup archive                                          |
-| `/api/backup/list`               | GET    | List stored backup archives                                                            |
-| `/api/backup/{backup_id}/download` | GET  | Download a stored `IDBUNDLE/2` backup archive                                          |
-| `/api/backup/{backup_id}`        | DELETE | Delete a stored backup archive                                                         |
-| `/api/backup/verify`             | POST   | Verify an uploaded `IDBUNDLE/2` archive (optional `?store=1` to persist in catalog)    |
-| `/api/backup/restore`            | POST   | Atomically restore an `IDBUNDLE/2` archive (optional `?no_auto_pin=1` host sovereignty) |
+| Route                                 | Method    | Description                                                                             |
+| ------------------------------------- | --------- | --------------------------------------------------------------------------------------- |
+| `/api/instances`                      | GET, POST | List registered game/utility instances (`?summary=1`) or register a new instance        |
+| `/api/instances/{id}`                 | GET       | Fetch one instance's metadata and active persistence policy                             |
+| `/api/instances/{id}/policy`          | POST      | Transition an instance's persistence policy (requires `reason`)                         |
+| `/api/instances/{id}/autosave`        | POST      | Store an epoch-fenced auto-save checkpoint                                              |
+| `/api/instances/{id}/autosave/latest` | GET       | Fetch the latest verified auto-save checkpoint                                          |
+| `/api/instances/{id}/autosaves`       | GET       | List retained auto-save checkpoints for the instance                                    |
+| `/api/instances/{id}/replay/frame`    | POST      | Append a deterministic replay frame (with optional keyframe/segment seal)               |
+| `/api/instances/{id}/replay`          | GET       | Fetch the instance's replay tape metadata and frames                                    |
+| `/api/instances/{id}/replay/verify`   | GET       | Verify the full replay tape (header, frames, keyframes, and segment roots)              |
+| `/api/instances/{id}/replay/seek`     | GET       | Plan a deterministic seek using `?seq=N` or `?tick=T`                                   |
+| `/api/backup/create`                  | POST      | Create a verified `IDBUNDLE/2` backup archive                                           |
+| `/api/backup/list`                    | GET       | List stored backup archives                                                             |
+| `/api/backup/{backup_id}/download`    | GET       | Download a stored `IDBUNDLE/2` backup archive                                           |
+| `/api/backup/{backup_id}`             | DELETE    | Delete a stored backup archive                                                          |
+| `/api/backup/verify`                  | POST      | Verify an uploaded `IDBUNDLE/2` archive (optional `?store=1` to persist in catalog)     |
+| `/api/backup/restore`                 | POST      | Atomically restore an `IDBUNDLE/2` archive (optional `?no_auto_pin=1` host sovereignty) |
 
 ### World bridge
 
-| Route                  | Method    | Description                                              |
-| ---------------------- | --------- | -------------------------------------------------------- |
-| `/api/world/grant-page`                        | POST        | Map client baseline store to fixed-text grant page       |
-| `/api/world/invite`                            | POST        | Mint a world guest invite                                |
-| `/api/world/current-release`                   | GET         | Current world release metadata                           |
-| `/api/world/current-release/module`            | GET         | Current world release module bytes                       |
-| `/api/world/host-view`                         | GET         | Host view: snapshot, surface, and paged records          |
-| `/api/world/metrics`                           | GET         | World host metrics                                       |
-| `/api/world/directory`                         | GET, POST   | Directory read / signed directory write action           |
-| `/api/world/{world}/locks`                     | GET         | List world locks                                         |
-| `/api/world/{world}/locks/{verb}`              | PUT, DELETE | Set or clear a world lock for a verb                     |
-| `/api/world/{world}/locks/{verb}/test/{subject}` | GET       | Test whether a subject passes a world lock               |
-| `/api/world/{world}/tags/{subject}/{tag}`      | PUT, DELETE | Add or remove a world subject tag                        |
-| `/explore`                                     | GET         | Script-free HTML directory explorer (forms only)         |
-| `/explore/login`                               | POST        | Explorer login (admin token for the `id_explore` cookie) |
-| `/explore/act`                                 | POST        | Explorer directory action                                |
-| `/invite`                                      | GET         | Invite landing page                                      |
-| `/id/session/{id}`                             | POST, DELETE | HTTPS fallback carrier: batch client frames / close     |
-| `/id/session/{id}/stream`                      | GET         | HTTPS fallback carrier: SSE server-to-client frame stream |
-| `/ws/world`                                    | WS          | World session bridge (default socket path)               |
+| Route                                            | Method       | Description                                               |
+| ------------------------------------------------ | ------------ | --------------------------------------------------------- |
+| `/api/world/grant-page`                          | POST         | Map client baseline store to fixed-text grant page        |
+| `/api/world/invite`                              | POST         | Mint a world guest invite                                 |
+| `/api/world/current-release`                     | GET          | Current world release metadata                            |
+| `/api/world/current-release/module`              | GET          | Current world release module bytes                        |
+| `/api/world/host-view`                           | GET          | Host view: snapshot, surface, and paged records           |
+| `/api/world/metrics`                             | GET          | World host metrics                                        |
+| `/api/world/directory`                           | GET, POST    | Directory read / signed directory write action            |
+| `/api/world/{world}/locks`                       | GET          | List world locks                                          |
+| `/api/world/{world}/locks/{verb}`                | PUT, DELETE  | Set or clear a world lock for a verb                      |
+| `/api/world/{world}/locks/{verb}/test/{subject}` | GET          | Test whether a subject passes a world lock                |
+| `/api/world/{world}/tags/{subject}/{tag}`        | PUT, DELETE  | Add or remove a world subject tag                         |
+| `/explore`                                       | GET          | Script-free HTML directory explorer (forms only)          |
+| `/explore/login`                                 | POST         | Explorer login (admin token for the `id_explore` cookie)  |
+| `/explore/act`                                   | POST         | Explorer directory action                                 |
+| `/invite`                                        | GET          | Invite landing page                                       |
+| `/id/session/{id}`                               | POST, DELETE | HTTPS fallback carrier: batch client frames / close       |
+| `/id/session/{id}/stream`                        | GET          | HTTPS fallback carrier: SSE server-to-client frame stream |
+| `/ws/world`                                      | WS           | World session bridge (default socket path)                |
 
 ### Program gallery
 
@@ -419,12 +436,12 @@ Every registry route answers 404 unless the serving process wired signed
 registry lists in with `--registry-list` (optionally filtered with
 `--registry-key`).
 
-| Route                           | Method | Description                                            |
-| ------------------------------- | ------ | ------------------------------------------------------ |
-| `/api/registry/worlds`          | GET    | Browse and search worlds across loaded registry lists  |
-| `/api/registry/worlds/{world}`  | GET    | World detail with every loaded list's standing         |
-| `/api/registry/lists`           | GET    | Loaded signed registry lists and attribution order     |
-| `/api/registry/counters`        | GET    | Aggregate registry request counters                    |
+| Route                          | Method | Description                                           |
+| ------------------------------ | ------ | ----------------------------------------------------- |
+| `/api/registry/worlds`         | GET    | Browse and search worlds across loaded registry lists |
+| `/api/registry/worlds/{world}` | GET    | World detail with every loaded list's standing        |
+| `/api/registry/lists`          | GET    | Loaded signed registry lists and attribution order    |
+| `/api/registry/counters`       | GET    | Aggregate registry request counters                   |
 
 ### Runs
 
@@ -537,7 +554,7 @@ Browser paths are configured via environment variables for nix compatibility:
 Ensure web assets are built before compiling Rust:
 
 ```bash
-just web-build && cargo build --features web
+just web-assets && cargo build --features web
 ```
 
 ### WebSocket connection failed

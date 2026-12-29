@@ -287,7 +287,7 @@ const fn plane_name(plane: Plane) -> &'static str {
     }
 }
 
-const fn deny_reason_class(reason: &DenyReason) -> &'static str {
+const fn deny_reason_class(reason: DenyReason) -> &'static str {
     match reason {
         DenyReason::NoRequiredPlanes => "no_required_planes",
         DenyReason::PlaneUnknown(_) => "plane_unknown",
@@ -301,7 +301,7 @@ const fn deny_reason_class(reason: &DenyReason) -> &'static str {
     }
 }
 
-const fn assurance_reason_class(reason: &AssuranceDenyReason) -> &'static str {
+const fn assurance_reason_class(reason: AssuranceDenyReason) -> &'static str {
     match reason {
         AssuranceDenyReason::BelowAssuranceBar { .. } => "below_assurance_bar",
         AssuranceDenyReason::NoSubjectEvidence(_) => "no_subject_evidence",
@@ -429,11 +429,11 @@ pub fn check_surface(
     };
     let mut reasons: Vec<String> = placement
         .iter()
-        .map(|r| deny_reason_class(r).to_owned())
+        .map(|r| deny_reason_class(*r).to_owned())
         .chain(
             assurance
                 .iter()
-                .map(|r| assurance_reason_class(r).to_owned()),
+                .map(|r| assurance_reason_class(*r).to_owned()),
         )
         .collect();
     reasons.sort();

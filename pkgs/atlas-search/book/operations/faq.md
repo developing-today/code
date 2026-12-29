@@ -22,7 +22,7 @@ In the corpus stores, next to the chunks they describe — never in staging data
 
 ### Why did setting `HOT_CACHE_ENABLED` not change D1 behaviour?
 
-Because the D1 hot cache is not wired into the request path. The flag (only the literal `"true"` counts) plus the `HOT_CACHE` binding would construct the store — and then nothing would call it: the store's get / put / touch / evict primitives are exercised only by their own tests. Read-path integration is follow-on work (#13105), alongside freshness evaluation (#13101) and the eviction sweep (#13103). Hosted answers today are cached in the Durable Object cache, always. See [The service and the Worker](../concepts/service-and-worker.md).
+Because the D1 hot cache is not wired into the request path. The flag (only the literal `"true"` counts) plus the `HOT_CACHE` binding would construct the store — and then nothing would call it: the store's get / put / touch / evict primitives are exercised only by their own tests. The companion library modules — freshness evaluation (`src/freshness.ts`, #13101), admission and eviction (`src/admission.ts`, #13103), measurement (`src/measurement.ts`, #13107), and the read-path composition (`src/read_path.ts`, #13105) — are implemented and unit-tested in `pkgs/atlas-search/worker/src/`, but none of them is wired into the live `src/search.ts` request path yet. Hosted answers today are cached in the Durable Object cache, always. See [The service and the Worker](../concepts/service-and-worker.md).
 
 ### Is the corpus current?
 

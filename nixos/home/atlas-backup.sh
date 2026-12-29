@@ -15,29 +15,25 @@
 # deterministically (mtime 0, no stored name), and files the SAME bytes
 # to three destinations:
 #   1. Laptop: ~/backups/atlas/<DATE>/atlas-<DATE>.db.gz (+ manifest)
-#   2. R2:     bucket supabase-backups, key atlas/<DATE>/atlas-<DATE>.db.gz
+#   2. Backup Drive: R2 Migration (2026-12-21)/supabase-backups/atlas/<DATE>/
 #   3. Drive:  Cloud/cold-store/db-backups/local-atlas/ (via rclone "drive")
 # Every offsite copy is sha256-verified against the local archive.
 #
 # Dedupe is by content hash: if the gz sha256 equals the last filed
 # snapshot's (per ~/backups/atlas/backup-log.md), all legs are skipped
 # (UNCHANGED). Rotation touches only this routine's own artifacts:
-# newest 7 dates on laptop + R2, newest 4 archives on Drive (rclone
+# newest 7 dates on laptop, newest 4 archives on primary Drive (rclone
 # delete on the drive remote trashes, never hard-deletes).
 #
 # Every run appends one line to ~/backups/atlas/backup-log.md and prints
 # a verdict line:
-#   ATLAS-BACKUP <DATE> OK sha256=<hex> size=<n> laptop=ok r2=ok drive=ok ...
+#   ATLAS-BACKUP <DATE> OK sha256=<hex> size=<n> laptop=ok backupdrive=ok drive=ok ...
 #   ATLAS-BACKUP <DATE> UNCHANGED sha256=<hex>
 #   ATLAS-BACKUP <DATE> FAILED legs=<names> sha256=<hex> size=<n> ...
 #   ATLAS-BACKUP <DATE> FAILED early: <error>
 # Exit code 0 on OK/UNCHANGED, 1 if any leg failed.
 #
-# Credentials come from Bitwarden Secrets Manager at runtime, referenced
-# by key name only and never logged (the pm-dashboard-backup pattern):
-# cloudflare.r2-backups-access-key-id, cloudflare.r2-backups-secret-
-# access-key, cloudflare.r2-endpoint. The Drive leg uses the laptop's
-# existing rclone "drive" remote.
+# Uses the configured rclone backupdrive and drive remotes.
 
 DATE="$(date +%F)"
 SKIP_DEDUPE=0
@@ -66,10 +62,9 @@ DB="$HOME/atlas/turso-atlas/data/atlas.db"
 ROOT="$HOME/backups/atlas"
 OUTDIR="$ROOT/$DATE"
 LOG="$ROOT/backup-log.md"
-R2_BUCKET="supabase-backups"
-R2_PREFIX="atlas"
+BACKUP_DIR="R2 Migration (2026-12-21)/supabase-backups/atlas"
 DRIVE_DIR="Cloud/cold-store/db-backups/local-atlas"
-KEEP_LAPTOP_R2=7
+KEEP_LAPTOP=7
 KEEP_DRIVE=4
 
 log_line() { printf '%s | %s\n' "$DATE" "$1" >>"$LOG"; }
@@ -107,9 +102,7 @@ if ! flock -n 9; then
 fi
 
 # --- tools -----------------------------------------------------------------
-# rclone/bws may live outside the service PATH on this host (the
-# pm-dashboard-backup resolutions, kept): rclone from the newest
-# nix-store build, bws from ~/tools/bin.
+# rclone may live outside the service PATH on this host.
 if ! command -v rclone >/dev/null 2>&1; then
   RCLONE_BIN="$(ls -d /nix/store/*-rclone-[0-9]*/bin/rclone 2>/dev/null | sort -V | tail -1)"
   [ -n "$RCLONE_BIN" ] && [ -x "$RCLONE_BIN" ] || early_fail "rclone not found in PATH or nix store"
@@ -117,47 +110,8 @@ if ! command -v rclone >/dev/null 2>&1; then
   ln -sf "$RCLONE_BIN" "$ROOT/.bin/rclone"
   export PATH="$ROOT/.bin:$PATH"
 fi
-if ! command -v bws >/dev/null 2>&1 && [ -x "$HOME/tools/bin/bws" ]; then
-  export PATH="$HOME/tools/bin:$PATH"
-fi
-command -v bws >/dev/null 2>&1 || early_fail "bws not in PATH"
 command -v sqlite3 >/dev/null 2>&1 || early_fail "sqlite3 not in PATH"
 command -v python3 >/dev/null 2>&1 || early_fail "python3 not in PATH"
-[ -f "$DB" ] || early_fail "canonical atlas.db not found at $DB"
-
-# --- credentials from Bitwarden (names only in code/logs) ------------------
-if [ -z "${BWS_ACCESS_TOKEN:-}" ] && [ -r "$HOME/.config/bws/access-token" ]; then
-  BWS_ACCESS_TOKEN="$(cat "$HOME/.config/bws/access-token")"
-  export BWS_ACCESS_TOKEN
-fi
-BWS_LIST="$(bws secret list 2>/dev/null)" || early_fail "bws secret list failed"
-bws_get() {
-  printf '%s' "$BWS_LIST" | python3 -c 'import json,sys
-k = sys.argv[1]
-for s in json.load(sys.stdin):
-    if s.get("key") == k:
-        print(s.get("value", "")); break' "$1"
-}
-R2_ACCESS_KEY_ID="$(bws_get cloudflare.r2-backups-access-key-id)"
-R2_SECRET_ACCESS_KEY="$(bws_get cloudflare.r2-backups-secret-access-key)"
-R2_ENDPOINT="$(bws_get cloudflare.r2-endpoint)"
-[ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ] ||
-  early_fail "R2 credentials incomplete in Bitwarden"
-case "$R2_ENDPOINT" in
-http://* | https://*) ;;
-*) R2_ENDPOINT="https://$R2_ENDPOINT" ;;
-esac
-R2_ENDPOINT="${R2_ENDPOINT%/}"
-# An env-configured rclone remote for R2 (no rclone.conf edit needed).
-export RCLONE_CONFIG_R2BAK_TYPE="s3"
-export RCLONE_CONFIG_R2BAK_PROVIDER="Cloudflare"
-export RCLONE_CONFIG_R2BAK_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
-export RCLONE_CONFIG_R2BAK_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
-export RCLONE_CONFIG_R2BAK_ENDPOINT="$R2_ENDPOINT"
-export RCLONE_CONFIG_R2BAK_REGION="auto"
-# The r2-backups token cannot HeadBucket (403), so rclone must skip its
-# bucket check (the standing fleet rule for this remote).
-export RCLONE_CONFIG_R2BAK_NO_CHECK_BUCKET="true"
 
 # --- snapshot + probe -------------------------------------------------------
 FREE="$(python3 -c 'import shutil,sys; print(shutil.disk_usage(sys.argv[1]).free)' "$HOME/atlas/turso-atlas/data")"
@@ -254,7 +208,7 @@ if os.path.isfile(sys.argv[1]):
     for line in open(sys.argv[1]):
         parts = [p.strip() for p in line.split("|")]
         if len(parts) >= 3 and "sha256" in parts[1] and parts[2].upper().startswith("OK"):
-            sha = parts[1].split("=", 1)[-1] if "=" in parts[1] else parts[1].split()[-1]
+            sha = "" if parts[2] != "OK laptop/backupdrive/drive" else parts[1].split("=", 1)[-1] if "=" in parts[1] else parts[1].split()[-1]
             dates.append(parts[0])
 print(sha)
 print(" ".join(dates))
@@ -305,27 +259,31 @@ leg_laptop() {
 }
 if ! leg_laptop; then LEG_LAPTOP="FAIL: $(short_err "$LEG_ERR")"; fi
 
-LEG_R2="ok"
+LEG_BACKUP_DRIVE="ok"
 LEG_ERR=""
-leg_r2() {
-  local dest="r2bak:$R2_BUCKET/$R2_PREFIX/$DATE/atlas-$DATE.db.gz"
+leg_backup_drive() {
+  local dest="backupdrive:$BACKUP_DIR/$DATE/atlas-$DATE.db.gz"
   rclone copyto "$GZ" "$dest" 2>&1 || {
-    LEG_ERR="R2 upload failed"
+    LEG_ERR="Backup Drive upload failed"
     return 1
   }
   local got
   got="$(rclone cat "$dest" 2>/dev/null | sha256sum | cut -d' ' -f1)"
   [ "$got" = "$DIGEST" ] || {
-    LEG_ERR="R2 sha mismatch: got $got"
+    LEG_ERR="Backup Drive sha mismatch: got $got"
     return 1
   }
-  rclone copyto "$MANIFEST" "r2bak:$R2_BUCKET/$R2_PREFIX/$DATE/atlas-$DATE.manifest.json" 2>&1 ||
+  rclone copyto "$MANIFEST" "backupdrive:$BACKUP_DIR/$DATE/atlas-$DATE.manifest.json" 2>&1 ||
     {
-      LEG_ERR="R2 manifest upload failed"
+      LEG_ERR="Backup Drive manifest upload failed"
       return 1
     }
+  if ! rclone cat "backupdrive:$BACKUP_DIR/$DATE/atlas-$DATE.manifest.json" 2>/dev/null | cmp -s "$MANIFEST" -; then
+    LEG_ERR="Backup Drive manifest readback mismatch"
+    return 1
+  fi
 }
-if ! leg_r2; then LEG_R2="FAIL: $(short_err "$LEG_ERR")"; fi
+if ! leg_backup_drive; then LEG_BACKUP_DRIVE="FAIL: $(short_err "$LEG_ERR")"; fi
 
 LEG_DRIVE="ok"
 LEG_ERR=""
@@ -346,37 +304,32 @@ leg_drive() {
       LEG_ERR="Drive manifest upload failed"
       return 1
     }
+  if ! rclone cat "drive:$DRIVE_DIR/atlas-$DATE.manifest.json" 2>/dev/null | cmp -s "$MANIFEST" -; then
+    LEG_ERR="Drive manifest readback mismatch"
+    return 1
+  fi
 }
 if ! leg_drive; then LEG_DRIVE="FAIL: $(short_err "$LEG_ERR")"; fi
 
 # --- rotation (only this routine's own artifacts; warnings never fail) ------
 ALL_DATES="$(printf '%s\n%s\n' $FILED_DATES "$DATE" | sort -u)"
-KEEP_SET="$(printf '%s\n' "$ALL_DATES" | tail -n "$KEEP_LAPTOP_R2")"
+KEEP_SET="$(printf '%s\n' "$ALL_DATES" | tail -n "$KEEP_LAPTOP")"
 
 if [ "$LEG_LAPTOP" = "ok" ]; then
   for d in "$ROOT"/20??-??-??; do
     [ -d "$d" ] || continue
     day="$(basename "$d")"
     if ! printf '%s\n' "$KEEP_SET" | grep -qx "$day"; then
-      rm -rf "$d" || echo "atlas-backup: WARN laptop rotation failed for $day" >&2
+      # This DB-only fallback must never delete an extracts archive.
+      rm -f "$d/atlas-$day.db.gz" "$d/atlas-$day.manifest.json" ||
+        echo "atlas-backup: WARN laptop rotation failed for $day" >&2
+      rmdir "$d" 2>/dev/null || true
     fi
   done
 fi
 
-if [ "$LEG_R2" = "ok" ]; then
-  if subs="$(rclone lsf --dirs-only "r2bak:$R2_BUCKET/$R2_PREFIX" 2>/dev/null)"; then
-    for day in $subs; do
-      day="${day%/}"
-      if [[ $day =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]] &&
-        ! printf '%s\n' "$KEEP_SET" | grep -qx "$day"; then
-        rclone purge "r2bak:$R2_BUCKET/$R2_PREFIX/$day" >/dev/null 2>&1 ||
-          echo "atlas-backup: WARN R2 rotation failed for $day" >&2
-      fi
-    done
-  else
-    echo "atlas-backup: WARN R2 rotation listing failed" >&2
-  fi
-fi
+# The rollback runner never prunes the dedicated Drive copy; only the
+# primary Fleet runner has verified per-artifact Drive retention receipts.
 
 if [ "$LEG_DRIVE" = "ok" ]; then
   if files="$(rclone lsf "drive:$DRIVE_DIR" 2>/dev/null)"; then
@@ -400,16 +353,16 @@ if [ "$LEG_DRIVE" = "ok" ]; then
 fi
 
 # --- verdict ------------------------------------------------------------------
-LEG_STR="laptop=$LEG_LAPTOP r2=$LEG_R2 drive=$LEG_DRIVE"
+LEG_STR="laptop=$LEG_LAPTOP backupdrive=$LEG_BACKUP_DRIVE drive=$LEG_DRIVE"
 FAILED=""
 [ "$LEG_LAPTOP" = "ok" ] || FAILED="laptop"
-[ "$LEG_R2" = "ok" ] || FAILED="${FAILED:+$FAILED,}r2"
+[ "$LEG_BACKUP_DRIVE" = "ok" ] || FAILED="${FAILED:+$FAILED,}backupdrive"
 [ "$LEG_DRIVE" = "ok" ] || FAILED="${FAILED:+$FAILED,}drive"
 if [ -n "$FAILED" ]; then
   log_line "sha256=$DIGEST | PARTIAL $LEG_STR | size=$SIZE"
   verdict "FAILED legs=$FAILED sha256=$DIGEST size=$SIZE $LEG_STR counts=$COUNTS_CSV"
   exit 1
 fi
-log_line "sha256=$DIGEST | OK laptop/r2/drive | size=$SIZE | counts $COUNTS_CSV"
-verdict "OK sha256=$DIGEST size=$SIZE laptop=ok r2=ok drive=ok counts=$COUNTS_CSV"
+log_line "sha256=$DIGEST | OK laptop/backupdrive/drive | size=$SIZE | counts $COUNTS_CSV"
+verdict "OK sha256=$DIGEST size=$SIZE laptop=ok backupdrive=ok drive=ok counts=$COUNTS_CSV"
 exit 0

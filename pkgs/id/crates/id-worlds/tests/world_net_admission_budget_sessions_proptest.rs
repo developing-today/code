@@ -177,7 +177,11 @@ async fn world_net_admission_lock_lifecycle_over_loopback() -> anyhow::Result<()
 
     // Wrong admin token must be refused.
     let bad = client
-        .set_world_lock("wrong-token", "enter", &serde_json::json!({"not": {"tag": "muted"}}))
+        .set_world_lock(
+            "wrong-token",
+            "enter",
+            &serde_json::json!({"not": {"tag": "muted"}}),
+        )
         .await;
     assert!(bad.is_err());
 
@@ -209,7 +213,8 @@ async fn world_net_admission_lock_lifecycle_over_loopback() -> anyhow::Result<()
 }
 
 #[tokio::test]
-async fn world_net_records_query_empty_world_validates_through_records_budget() -> anyhow::Result<()> {
+async fn world_net_records_query_empty_world_validates_through_records_budget() -> anyhow::Result<()>
+{
     if !udp_loopback_available() {
         return Ok(());
     }

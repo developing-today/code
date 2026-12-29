@@ -24,18 +24,12 @@ Use `Catchment.minimum_capacity` with a positive ceiling (`1..=10^12`), fixed st
 same daily inputs to find the smallest positive capacity serving every
 day. It refuses scenarios that cannot meet demand within the ceiling
 (`Catchment.SizingFailure`: `Invalid(Failure)` or `CannotMeetDemand`, e.g. shortage before the first rain) instead of recommending a tank that
-(e.g. shortage before the first rain) instead of recommending a tank that
 still runs dry. An empty series returns the smallest tank that can hold
 the starting contents, with a minimum capacity of one unit. The result
 describes only that dated input series and daily event order.
 
 ## Exported API (`Catchment`)
 
-Use `Catchment.minimum_capacity` with a ceiling, fixed starting contents, and those
-For a storage estimate, give `Catchment.simulate` a capacity, starting contents and
-up to 366 daily inflow/demand pairs (`Catchment.Day`: `{ inflow, demand }`) in one shared volume unit. Each day
-`Catchment` provides zero-dependency metric catchment and storage arithmetic.
-`Catchment.capture(area, rainfall, excluded, efficiency)` converts area in tenths of square metres, rainfall and excluded
 - **Types**:
   - `Day := { inflow : U64, demand : U64 }`
   - `Balance := { stored : U64, delivered : U64, spilled : U64, unmet : U64 }`
@@ -45,5 +39,21 @@ up to 366 daily inflow/demand pairs (`Catchment.Day`: `{ inflow, demand }`) in o
   - `capture : U64, U64, U64, U64 -> Try(U64, Failure)` — computes floored tenths of a litre from area (tenths of m²), rainfall and excluded depth (tenths of mm), and efficiency (basis points).
   - `simulate : U64, U64, List(Day) -> Try(List(Balance), Failure)` — simulates daily inflow, overflow spill, and demand delivery for up to 366 days.
   - `minimum_capacity : U64, U64, List(Day) -> Try(U64, SizingFailure)` — finds the smallest positive capacity up to the ceiling that serves every supplied day.
-remaining water and unmet demand (`Catchment.Balance`: `{ stored, delivered, spilled, unmet }`). This explicit event order is a model,
-bounded at 10^12; invalid input returns `Catchment.Failure` (`InvalidArea`, `InvalidDepth`, `InvalidEfficiency`, `InvalidCapacity`, `InvalidVolume`, `TooManyDays`) and produces no partial result.
+
+## Testing
+
+Run with the repository-pinned Roc compiler:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-catchment/tests/package.roc
+```
+
+The [consumer test manifest](tests/package.roc) exposes `Consumer`.
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

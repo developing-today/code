@@ -123,7 +123,12 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: model.lines, message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${status_lines(model)}"
+layout = |m, _w, _h| {
+    data = panel(m)
+    extra = Panel.with_lines(data, List.concat(data.lines, status_rows(m)))
+    actions = List.map(action_tokens(m), |c| { id: c, action: c, label: c })
+    Panel.render(extra, actions)
+}
 
 stdio_view : Model -> Str
 stdio_view = |model| "${Panel.text(panel(model))}\n${status_lines(model)}"
@@ -146,8 +151,8 @@ paused = |model| model.game_phase == NoGame and model.round_started
 in_campaign : Model -> Bool
 in_campaign = |model| model.game_phase != NoGame or paused(model)
 
-status_lines : Model -> Str
-status_lines = |model| {
+status_rows : Model -> List(Str)
+status_rows = |model| {
     goal = match model.game_phase {
         Playing => "Goal: round ${(model.game_step + 1).to_str()}/3 lap ${(model.game_lap + 1).to_str()} - pass all ${List.len(model.suite).to_str()} suite cases with set-pattern, then run-suite."
         Won => if model.game_step == 2 { "Goal met: campaign complete. Grade ${grade_of(model.campaign_score)}. next starts a harder lap." } else { "Goal met: round ${(model.game_step + 1).to_str()}/3 won. next loads the harder round." }
@@ -160,26 +165,34 @@ status_lines = |model| {
         Lost => "Danger: no tries left; retrying costs 50 points (debt if unpaid) and used hints stay used."
         NoGame => if model.round_started { "Danger: paused round - tries, hints and debt are kept and tools stay locked; challenge resumes it." } else { "Danger: starting a round locks the suite, one-shot tools, presets and history until the campaign is banked." }
     }
-    buttons = match model.game_phase {
+    debt_note = if model.debt > 0 { ", debt ${model.debt.to_str()} taken from the next win" } else { "" }
+    [goal, danger, "Score: ${model.score.to_str()} (campaign ${model.campaign_score.to_str()}, grade ${grade_of(model.campaign_score)}${debt_note})"]
+}
+
+action_tokens : Model -> List(Str)
+action_tokens = |model| match model.game_phase {
         Playing => {
-            base = ["[run-suite]"]
-            with_hint = if model.hints_used < 2 and model.attempts_left > 1 { List.append(base, "[hint]") } else { base }
-            with_reset = if model.attempts_left > 1 { List.append(with_hint, "[reset]") } else { with_hint }
-            List.concat(with_reset, ["[quit]", "[help]"])
+            base = ["run-suite"]
+            with_hint = if model.hints_used < 2 and model.attempts_left > 1 { List.append(base, "hint") } else { base }
+            with_reset = if model.attempts_left > 1 { List.append(with_hint, "reset") } else { with_hint }
+            List.concat(with_reset, ["quit", "help"])
         }
-        Won => ["[next]", "[quit]", "[help]"]
-        Lost => ["[reset]", "[quit]", "[help]"]
+        Won => ["next", "quit", "help"]
+        Lost => ["reset", "quit", "help"]
         NoGame =>
             if model.round_started {
-                ["[challenge]", "[help]"]
+                ["challenge", "help"]
             } else if !List.is_empty(model.suite) and ((model.wb_kind == RegexPat and pattern_parses(model)) or (model.wb_kind == GlobPat and glob_parses(model))) {
-                ["[example]", "[challenge]", "[run-suite]", "[presets]", "[history]", "[help]", "[reset]"]
+                ["example", "challenge", "run-suite", "presets", "history", "help", "reset"]
             } else {
-                ["[example]", "[challenge]", "[presets]", "[history]", "[help]", "[reset]"]
+                ["example", "challenge", "presets", "history", "help", "reset"]
             }
     }
-    debt_note = if model.debt > 0 { ", debt ${model.debt.to_str()} taken from the next win" } else { "" }
-    "${goal}\n${danger}\nScore: ${model.score.to_str()} (campaign ${model.campaign_score.to_str()}, grade ${grade_of(model.campaign_score)}${debt_note})\nButtons: ${Str.join_with(buttons, " ")}"
+
+status_lines : Model -> Str
+status_lines = |m| {
+    labels = List.map(action_tokens(m), |token| "[${token}]")
+    Str.join_with(List.append(status_rows(m), "Buttons: ${Str.join_with(labels, " ")}"), "\n")
 }
 
 init : U64 -> Model
@@ -2269,6 +2282,19 @@ expect restore("glob *.roc main.roc main.rs") == update(init(0), 1, "glob *.roc 
 expect restore("explain a+") == update(init(0), 1, "explain a+")
 expect restore("") == init(0) and restore("find a") == init(0) and snapshot(init(0)) == ""
 expect view(restore("match a+ banana")) == view(update(init(0), 1, "match a+ banana"))
+semantic_document_ok : Model -> Bool
+semantic_document_ok = |m| {
+    rendered = view(m)
+    match RocJson.decode(rendered) {
+        Ok(doc) => RocJson.get_string_or(doc, "kind", "") == "semantic" and Str.contains(rendered, "Goal:") and Str.contains(rendered, "Danger:") and !Str.contains(rendered, "Buttons:")
+        Err(_) => Bool.False
+    }
+}
+
+expect semantic_document_ok(init(0))
+expect semantic_document_ok(example(init(0)))
+expect semantic_document_ok(update(init(0), 1, "challenge"))
+
 expect Str.contains(view(example(init(0))), "Regex & Glob Tester") and Str.contains(records(example(init(0))), "Group 2 at 4-8")
 
 # M4 Hardened Oracles: 160 B pattern cap (test-web.mjs:275) + long subject, workbench, replace, suite, Graph.plan, Dual-Mode snapshot.
@@ -2324,14 +2350,14 @@ expect {
     !starter.ok and solved.ok and solved2.ok and solved3.ok and
         Str.contains(c2.message, "Challenge 2/3") and
         Str.contains(c3.message, "Challenge 3/3") and
-        Str.contains(view(c1), "Buttons: [run-suite] [hint] [reset]") and
+        Str.contains(stdio_view(c1), "Buttons: [run-suite] [hint] [reset]") and
         restore(snapshot(c1)).wb_pattern == c1.wb_pattern and
         List.len(restore(snapshot(c1)).suite) == 4
 }
 
 # Second pass: buttons are lowercase commands, input is case-insensitive,
 # extra words never wipe, and unknown/empty input fails loudly.
-expect Str.contains(view(init(0)), "Buttons: [example] [challenge]") and Str.contains(view(init(0)), "Goal:") and Str.contains(view(init(0)), "Danger:")
+expect Str.contains(stdio_view(init(0)), "Buttons: [example] [challenge]") and Str.contains(view(init(0)), "Goal:") and Str.contains(view(init(0)), "Danger:")
 expect {
     c1 = update(init(0), 1, "CHALLENGE")
     wiped = update(c1, 1, "reset now")
@@ -2384,7 +2410,7 @@ expect {
     lost.game_phase == Lost and lost.attempts_left == 0 and Str.contains(lost.message, "Round lost") and
         !rerun.ok and !skipped.ok and retried.game_phase == Playing and retried.attempts_left == 6 and
         won.game_phase == Won and won.score == 175 and won.debt == 0 and retried.debt == 50 and !farmed.ok and farmed.score == 175 and
-        Str.contains(view(lost), "Buttons: [reset] [quit]") and Str.contains(view(won), "Buttons: [next]")
+        Str.contains(stdio_view(lost), "Buttons: [reset] [quit]") and Str.contains(stdio_view(won), "Buttons: [next]")
 }
 
 # Win to completion: grade S on a clean campaign, then next starts a
@@ -2428,7 +2454,7 @@ expect {
         !trial.ok and !update(paused_m, 1, "presets").ok and !update(paused_m, 1, "history").ok and
         !update(paused_m, 1, "reset").ok and !update(paused_m, 1, "example").ok and
         !update(paused_m, 1, "run-suite").ok and !update(paused_m, 1, "set-pattern ^\\w+@\\w+\\.com$").ok and
-        Str.contains(view(paused_m), "Buttons: [challenge] [help]") and
+        Str.contains(stdio_view(paused_m), "Buttons: [challenge] [help]") and
         resumed.attempts_left == 5 and resumed.hints_used == 1 and resumed.debt == 15 and
         won.game_phase == Won and won.score == 185 and won.debt == 0 and
         restore(snapshot(paused_m)) == paused_m
@@ -2443,7 +2469,7 @@ expect {
     banked = update(won, 1, "quit")
     !update(c1, 1, "presets").ok and !update(c1, 1, "history").ok and !update(c1, 1, "load sol").ok and
         !update(won, 1, "presets").ok and !update(won, 1, "match a+ banana").ok and !update(won, 1, "example").ok and
-        Str.contains(view(won), "Buttons: [next] [quit] [help]") and
+        Str.contains(stdio_view(won), "Buttons: [next] [quit] [help]") and
         update(banked, 1, "presets").ok and restore(snapshot(won)) == won
 }
 
@@ -2488,5 +2514,5 @@ expect {
 # starter pattern burns every try; the deck then offers only reset/quit.
 expect {
     lost = play_from(init(0), ["challenge", "run-suite", "run-suite", "run-suite", "run-suite", "run-suite", "run-suite"])
-    lost.game_phase == Lost and Str.contains(view(lost), "Buttons: [reset] [quit] [help]")
+    lost.game_phase == Lost and Str.contains(stdio_view(lost), "Buttons: [reset] [quit] [help]")
 }

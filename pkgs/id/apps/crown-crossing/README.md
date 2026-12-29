@@ -26,21 +26,18 @@ Plain level-1 play keeps the version 1 (`C1`) save format — cursor plus the le
 
 At seed 0 play `xsdxsdfxx` one letter at a time. **A** walks up the a- and b-files, captures from c1 to d2, then walks d3–d4 to crown on move five (score 162, grade A). The greedy line `xsdxx` instead lets **B** crown, so both endings are reachable at level 1.
 
-## Platforms and Build
+## Host ABI & Platform Contracts
 
-Declared in `app.toml` (`id = "crown-crossing"`, `name = "Crown Crossing"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/crown-crossing"`):
+`app.toml` declares `id = "crown-crossing"`, `name = "Crown Crossing"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/crown-crossing"`, and `[platforms]` supporting `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/crown-crossing-web.wasm"`, `purity = "pure"`, `permissions = []`).
 
-- **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & Input:** `default_surface = "text"`, `line_mode = true`
-- **Web Interface:** `mode = "adapter"`, `route = "/crown-crossing"`, `wasm_bundle = "web/crown-crossing-web.wasm"`
-- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_m| "{}"` in `game/Game.roc`)
-- **Tests:** 50 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`), covering a win and a loss to completion at each level, button-only and alias commands, hint cap/repeat and danger feedback, unearned-bonus and other exploit regressions, and legacy `C1` plus new `C2` snapshot round trips and forged-snapshot rejection
+- **Host ABI & WANTS Protocol**: `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), with `game/Game.roc:609` declaring `wants = |_m| "{}"` (matching `purity = "pure"`, `permissions = []`) and 50 inline `expect` tests covering a win and a loss to completion at each level, button-only and alias commands, hint cap/repeat and danger feedback, unearned-bonus and other exploit regressions, and legacy `C1` plus new `C2` snapshot round trips and forged-snapshot rejection.
+- **Adapter Bindings**: `program/main.roc` and `web/main.roc` both export `program = Game.program`, while `stdio/main.roc` exports `program = Inspect.stdio(Game.program)`. Each `build.sh` delegates to `pkgs/id/scripts/build-midway.sh`.
 
-Build and check from `pkgs/id/apps/crown-crossing/`:
+Run from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/crown-crossing/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/crown-crossing/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/crown-crossing/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/crown-crossing/stdio/build.sh
 ```

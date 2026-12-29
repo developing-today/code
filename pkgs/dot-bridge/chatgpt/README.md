@@ -31,8 +31,8 @@ This prototype has no tenant isolation, no retention scheduler and no automatic 
 
 ## Scheduled CI coverage
 
-Nightly regression testing for `pkgs/dot-bridge/chatgpt` runs via `.github/workflows/scripts-test.yml` and is tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+Nightly regression testing for `pkgs/dot-bridge/chatgpt` runs via [`.github/workflows/scripts-test.yml`](../../../.github/workflows/scripts-test.yml) and is tracked in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (Surface 4):
 
-- `.github/workflows/scripts-test.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix). It executes `python3 -I -m unittest discover -s pkgs/dot-bridge/chatgpt -p 'test_server.py' -v`.
+- [`.github/workflows/scripts-test.yml`](../../../.github/workflows/scripts-test.yml) runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix). It executes `python3 -I -m unittest discover -s pkgs/dot-bridge/chatgpt -p 'test_server.py' -v`.
 
-Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever this scheduled workflow cadence or test entrypoint changes.
+Update [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever this scheduled workflow cadence or test entrypoint changes.

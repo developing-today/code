@@ -317,11 +317,11 @@ Previews a saved preflight manifest for the CLI terminal (`BuiltinSurface::CliTe
 id world preflight --manifest <FILE> [--expect-manifest-digest <HEX>] [--json]
 ```
 
-| Flag | Argument | Default | Meaning |
-| --- | --- | --- | --- |
-| `--manifest` | file path | required | Local canonical JSON preflight manifest to validate (bounded by `MAX_PREFLIGHT_MANIFEST_BYTES`) and display. |
+| Flag                       | Argument      | Default  | Meaning                                                                                                                    |
+| -------------------------- | ------------- | -------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `--manifest`               | file path     | required | Local canonical JSON preflight manifest to validate (bounded by `MAX_PREFLIGHT_MANIFEST_BYTES`) and display.               |
 | `--expect-manifest-digest` | 64-hex string | — (none) | Expected lowercase 64-character hexadecimal BLAKE3 digest of the saved manifest; exits nonzero if malformed or mismatched. |
-| `--json` | flag | off | Emit one JSON report instead of the text parity card; no live checks are performed. |
+| `--json`                   | flag          | off      | Emit one JSON report instead of the text parity card; no live checks are performed.                                        |
 
 In text mode, the output starts with `Offline parity preview (no live host, release trust, or admission check)` followed by the rendered CLI terminal parity card. In `--json` mode, it prints one JSON object with `schema_version` (`1`), `world_id`, `manifest_digest`, `surface`, `verification` (`"local_manifest_integrity"`), `live_checks_performed` (`false`), and `parity_card`.
 

@@ -13,7 +13,12 @@ use id_worlds::world_template::{
 };
 use proptest::prelude::*;
 
-fn signed_bundle(key_byte: u8, name: &str, version: u64, payload: &[u8]) -> Result<ProgramBundle, String> {
+fn signed_bundle(
+    key_byte: u8,
+    name: &str,
+    version: u64,
+    payload: &[u8],
+) -> Result<ProgramBundle, String> {
     let key = SigningKey::from_bytes(&[key_byte; 32]);
     let spec = ProgramSpec {
         name,
@@ -38,10 +43,7 @@ fn secret_token() -> impl Strategy<Value = String> {
 fn unique_roles_strategy() -> impl Strategy<Value = Vec<SourcedRole>> {
     prop::collection::btree_map(
         non_empty_token(),
-        (
-            "[a-z ]{0,16}",
-            prop::collection::vec(secret_token(), 0..4),
-        ),
+        ("[a-z ]{0,16}", prop::collection::vec(secret_token(), 0..4)),
         0..5,
     )
     .prop_map(|map| {
@@ -360,7 +362,10 @@ fn export_rejects_empty_role_and_empty_program_hash() {
         grants: Vec::new(),
         state: BTreeMap::new(),
     };
-    assert_eq!(export_template(&bad_role), Err(TemplateError::EmptyRoleName));
+    assert_eq!(
+        export_template(&bad_role),
+        Err(TemplateError::EmptyRoleName)
+    );
 
     let bad_prog = TemplateSource {
         programs: vec![ProgramIdentity {
