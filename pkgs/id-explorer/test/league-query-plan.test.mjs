@@ -18,8 +18,11 @@ for (const cohort of ["b".repeat(64), "default", "all"]) {
         const query = (args) => ({
           async all() {
             if (/FROM runs_public\s+WHERE app_id=\?/.test(sql)) {
-              assert.deepEqual(args, cohort === "default" || cohort === "all" ? ["bricks"] : ["bricks", cohort]);
-              plans.push(...db.prepare("EXPLAIN QUERY PLAN " + sql).all(...args).map((row) => row.detail));
+              const scoreArgs = cohort === "default" || cohort === "all" ? ["bricks"] : ["bricks", cohort];
+              // The same statement reads scores and up to 128 custom board IDs.
+              // Both branches must bind the same app, without broadening the score cohort.
+              assert.deepEqual(args, [...scoreArgs, "bricks", 128]);
+              plans.push(db.prepare("EXPLAIN QUERY PLAN " + sql).all(...args).map((row) => row.detail));
             }
             return { results: db.prepare(sql).all(...args) };
           },
@@ -34,9 +37,17 @@ for (const cohort of ["b".repeat(64), "default", "all"]) {
     assert.equal(response.status, 200);
     assert.equal((await response.json()).sources.runsPublic, true);
     assert.equal(plans.length, 1, JSON.stringify(plans));
-    assert.match(plans[0], cohort === "default" || cohort === "all"
+    const [plan] = plans;
+    const union = plan.findIndex((detail) => detail === "UNION ALL");
+    assert.ok(union > 0, JSON.stringify(plan));
+    const scorePlan = plan.slice(0, union);
+    const scoreSearches = scorePlan.filter((detail) => /^(SCAN|SEARCH) runs_public\b/.test(detail));
+    assert.equal(scoreSearches.length, 1, JSON.stringify(scorePlan));
+    assert.match(scoreSearches[0], cohort === "default" || cohort === "all"
       ? /SEARCH runs_public USING INDEX runs_public_board_all_rank .*app_id=\?/
       : /SEARCH runs_public USING INDEX runs_public_board_rank .*app_id=\?.*settings_hash=\?/);
-    assert.ok(plans.every((plan) => !plan.includes("TEMP B-TREE")));
+    assert.ok(scorePlan.every((detail) => !detail.includes("TEMP B-TREE")), JSON.stringify(scorePlan));
+    assert.ok(plan.slice(union + 1).some((detail) =>
+      /^SEARCH runs_public .*app_id=\?/.test(detail)), JSON.stringify(plan));
   });
 }
