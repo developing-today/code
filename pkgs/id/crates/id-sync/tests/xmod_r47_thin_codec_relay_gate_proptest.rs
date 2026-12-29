@@ -176,7 +176,10 @@ proptest! {
         let mut gate = RelayGate::new(&relay_key, frontier.clone());
         let forwarded = match gate.decide(&msg, received_at) {
             GateDecision::Forward(out) => out,
-            GateDecision::Refuse(r) => prop_assert!(false, "unexpected refusal: {r}"),
+            GateDecision::Refuse(r) => {
+                prop_assert!(false, "unexpected refusal: {r}");
+                unreachable!("prop_assert! above returns on failure")
+            }
         };
         prop_assert_eq!(forwarded.hops.len(), 1);
         prop_assert_eq!(&forwarded.hops[0].relay, &gate.relay_id());
