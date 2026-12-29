@@ -249,7 +249,7 @@ jobs:
               dir="infra/github-backup/rehost/worker"; build="npm test"
               health_url="https://git.security.cab/"
               health_marker="fleet-git-rehost"
-              version_url="https://git.security.cab/version" ;;
+              version_url="https://git.security.cab/version"; driver="cf" ;;
             lab-ops-hub)
               dir="pkgs/lab-ops-hub"; build="npm test"
               health_url="https://lab-ops-hub.developing-today.workers.dev/api/health"
