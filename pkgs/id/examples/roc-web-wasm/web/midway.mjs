@@ -257,7 +257,7 @@ export const midway = new Map([
     [["a","←"],["s","Brake"],["d","→"],["x","Jump"]], ["time.tick"])],
   ["drift-salvage", game("Drift Salvage",
     "Tap a direction to thrust. Coast to save fuel. Collect four crates and stop on H. Watch the next rock positions marked +.",
-    [...arrows,["x","Stop"]], ["time.tick"])],
+    [...arrows,["x","Stop"],["c","Coast"],["hint","Hint"],["help","Help"],["tick","Tick"]], ["time.tick"])],
   ["faultline", game("Faultline",
     "Dig to M and bring all three miners home to H. Avoid O and +. Collect air at T. Wait to let a rock pass.",
     [...arrows,["x","Wait"]])],

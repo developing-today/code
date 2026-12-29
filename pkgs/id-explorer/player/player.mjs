@@ -1391,6 +1391,18 @@ function canRepeatInput() {
     !playControlsHidden(document.body) && document.body.dataset.state === "ready";
 }
 
+function syncDriftControls() {
+  $("step").hidden = true;
+  const tickButton = $("keys").querySelector('[data-key="tick"]');
+  if (tickButton) tickButton.hidden = !paused || !intervals.length;
+  const hint = $("keys").querySelector('[data-key="hint"]');
+  if (hint) {
+    const used = app.records().hints;
+    hint.textContent = `Hint ${used}/3 used, −25 pts`;
+    hint.disabled = used >= 3 || !intervals.length;
+  }
+}
+
 function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
@@ -1762,6 +1774,7 @@ function controls(kind) {
   }
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
   if (id==="domino-docks") syncDominoHint(app.view());
+  if (id==="drift-salvage") syncDriftControls();
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
   if (id==="pacifism") {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
@@ -2197,6 +2210,7 @@ function syncClocks() {
   if (id === "loomdeep" && !intervals.length) paused = false;
   const gameOver = (id === "pacifism" || id === "asteroids") && document.body.hasAttribute("data-flight-over");
   $("pause").hidden = $("step").hidden = intervals.length === 0;
+  if (id === "drift-salvage") syncDriftControls();
   $("pause").disabled = gameOver;
   $("step").disabled = gameOver;
   $("pause").textContent = gameOver ? "Game over" : paused ? (awaitingStart?"Start":"Resume") : "Pause";
