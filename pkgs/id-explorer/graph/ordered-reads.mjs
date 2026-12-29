@@ -104,7 +104,10 @@ export function orderedReads({
           // No name or authority can be inferred from these bytes.
           const objects = { get: async id => {
             if (!permitted({ ...item, args: { ref: id } })) return undefined;
-            return structuredClone(await store.get(id));
+            const value = await store.get(id);
+            // The scalar reader rejects oversized bytes before hashing or
+            // encoding. Do not clone a stream-sized object just to refuse it.
+            return value instanceof Uint8Array && value.length > MAX_ANSWER ? value : structuredClone(value);
           }, delete() {} };
           const value = await createGraphReader({ digest, descriptor, objects, upstreams: [] })(args);
           if (!permitted(item) || !permitted({ ...item, args: { ref: value.ref } })) return stop(denied);
@@ -119,7 +122,11 @@ export function orderedReads({
         const [row] = result.items;
         if (row.status !== "ok") return null;
         return deliver(row, "local", entry.journal, Boolean(args.name));
-      } catch { signal.throwIfAborted(); return null; }
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error?.code === "result_too_large") return stop("result_too_large");
+        return null;
+      }
     }
     if (args.ref) {
       // A retained media object stays under its boot lease. Never revive
@@ -245,11 +252,18 @@ export function orderedHttp({ id, endpoint, forward = false, transport = fetch }
     ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) &&
     !url.username && !url.password && !url.hash && !url.search && token(id) &&
     typeof forward === "boolean" && typeof transport === "function", "upstream");
-  return { id, forward, send: (batch, signal, path) => transport(url.href, {
-    method: "POST", headers: { "Content-Type": "application/json", Accept: "application/octet-stream" },
-    credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
-    signal, body: JSON.stringify({ batch, path }),
-  }) };
+  return { id, forward, async send(batch, signal, path) {
+    const reply = await transport(url.href, {
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/octet-stream" },
+      credentials: "omit", redirect: "manual", referrerPolicy: "no-referrer", cache: "no-store",
+      signal, body: JSON.stringify({ batch, path }),
+    });
+    if (reply.status !== 200 || reply.redirected || (reply.url && reply.url !== url.href)) {
+      void reply.body?.cancel().catch(() => {});
+      throw Error("peer unavailable");
+    }
+    return reply;
+  } };
 }
 
 // The launch host selects the exact demo and artifact descriptors from

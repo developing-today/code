@@ -8,6 +8,14 @@ are distinct. Two service entries have no browser module and are excluded.
 This measures a staged candidate. Public release verification belongs to
 [#32290](https://github.com/developing-today/code/issues/32290).
 
+**Correction to the weight column.** The original scanner could read
+vector operands as instructions. The weights below and in the TSV are
+historical readings from that version. Do not use them for current capacity
+decisions. Recompute from the exact module bytes with the corrected
+`functionWeight` in [#34667](https://github.com/developing-today/code/issues/34667).
+The recorded digests, byte sizes and interactive checks do not depend
+on the scanner's count.
+
 ## Module sizes
 
 | Bytes        |       Total |  Median |     p90 |     p95 |       p99 |
@@ -89,3 +97,20 @@ gate. The UTF-8 TSV has no header. Its fields are ID, version, SHA-256,
 raw bytes, gzip bytes and maximum function weight. Sort entire rows by
 byte value and end each with LF. The file's SHA-256 is
 `547ce7014446c79b6c686399bfca2f3b72a2de3abecad8ea8f0dbe9125f33e57`.
+
+### Check static metering coverage on a prepared release
+
+Run in Fleet from `pkgs/id-explorer` with the trusted player directory
+that holds the staged catalog and its modules.
+
+```sh
+ID_OWNED_PLAYER=built/try/player node test/browser-metering.mjs
+```
+
+The check matches each digest, passes the original bytes through the
+restricted instrumenter and validates the result without instantiating
+a guest. Refusals fail the run and identify affected entries. The size
+and compiler work ceilings still apply. This is separate from executing
+the reviewed app, checking its admission record and measuring actual fuel.
+An older public deployment can contain different builds under the same
+app version. Compare exact digests before reusing any measurements.

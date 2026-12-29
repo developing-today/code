@@ -17,13 +17,13 @@ For `developing-today/code`, the strategic takeaway is clear: **IPv6-native Sub-
 
 ### 2.1 RF & Regulatory Design
 
-| Parameter | Tweed by Thread Group (Sub-GHz) | Thread (`2.4 GHz`) |
-| --- | --- | --- |
-| **PHY Modulation & Rate** | **`100 kbps`** IEEE 802.15.4 O-QPSK (`1:8` spreading) | `250 kbps` IEEE 802.15.4 O-QPSK |
-| **ETSI (Europe)** | `+14 dBm` max TX; up to `10%` duty cycle (Border Routers), `2.8%` (nodes); `4` channels at `868 MHz` + `3` channels at `915 MHz` | Global `2.4 GHz` ISM |
-| **FCC (United States)** | **`+30 dBm`** max TX; **`100%` duty cycle** for all devices; **`21` channels at `915 MHz`** | Global `2.4 GHz` ISM |
-| **Network & Transport** | IPv6 / 6LoWPAN / Thread mesh / UDP (application-layer agnostic via Tweed Border Routers) | IPv6 / 6LoWPAN / Thread mesh / UDP |
-| **Dual-Band Requirement** | **None** (operates independently of `2.4 GHz` Thread) | Single-band `2.4 GHz` |
+| Parameter                     | Tweed by Thread Group (Sub-GHz)                                                                                                                                                                                   | Thread (`2.4 GHz`)                                         |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| **PHY Modulation & Rate**     | **`100 kbps`** IEEE 802.15.4 O-QPSK (`1:8` spreading)                                                                                                                                                             | `250 kbps` IEEE 802.15.4 O-QPSK                            |
+| **ETSI (Europe)**             | `+14 dBm` max TX; up to `10%` duty cycle (Border Routers), `2.8%` (nodes); `4` channels at `868 MHz` + `3` channels at `915 MHz`                                                                                  | Global `2.4 GHz` ISM                                       |
+| **FCC (United States)**       | **`+30 dBm`** max TX; **`100%` duty cycle** for all devices; **`21` channels at `915 MHz`**                                                                                                                       | Global `2.4 GHz` ISM                                       |
+| **Network & Transport**       | IPv6 / 6LoWPAN / Thread mesh / UDP (application-layer agnostic via Tweed Border Routers)                                                                                                                          | IPv6 / 6LoWPAN / Thread mesh / UDP                         |
+| **Dual-Band Requirement**     | **None** (operates independently of `2.4 GHz` Thread)                                                                                                                                                             | Single-band `2.4 GHz`                                      |
 | **Target Verticals & Status** | Commercial buildings, hospitals, lighting, industrial safety/security; **working draft (Dec 2026), certification targeted late 2027** ([Tweed Technical Page](https://www.threadgroup.org/tweed-by-thread-group)) | Smart homes, commercial interiors; shipping (`Thread 1.4`) |
 
 ### 2.2 Engineering Trade-Offs vs. `50 kbps` FSK & Zigbee Suzi
@@ -50,13 +50,13 @@ Silicon Labs' open-source **`wsbrd`** (`github.com/SiliconLabs/wisun-br-linux`) 
 
 ## 4. Sub-GHz Mesh Protocol Comparison Matrix (Late 2026)
 
-| Dimension | Tweed `1.0` (Thread Group) | Wi-SUN FAN `1.1` | Zigbee `4.0` Suzi | Meshtastic (`2.6`–`2.8` LoRa) |
-| --- | --- | --- | --- | --- |
-| **Native IPv6 / 6LoWPAN** | **Yes** (Thread IPv6 mesh) | **Yes** (6LoWPAN + RPL + DHCPv6) | **No** (Zigbee clusters; Matter requires bridge) | **No** (Protobuf over LoRa) |
-| **PHY & Max Data Rate** | `802.15.4` O-QPSK (`100 kbps`) | `802.15.4g` FSK / **OFDM (`50 kbps`–`2.4 Mbps`)** | `802.15.4` Sub-GHz (`100` EU / `500 kbit/s` NA) | LoRa CSS (`~0.3`–`22 kbps`) |
-| **Single-Hop Range** | Building/campus Sub-GHz (comparable to `50 kbps` FSK) | `0.5`–`1 mi` urban, **`6+ mi` outdoor** | `1 km+` CSA claim | `2`–`20+ km` LoS |
-| **Certification Status (Dec 2026)** | Working draft (**late 2027** target) | **Certified & shipping** (HP + LFN) | **Certified** (opened Sep 2, 2026) | Community open-source |
-| **End-to-End Object Security Fit** | Native **CoAP + OSCORE + EDHOC (`lakers`)** over UDP/IPv6 | Native **CoAP + OSCORE + EDHOC** + `802.1X`/`EAP-TLS` | Coordinator / Matter bridge trust boundary | X25519 PKI DMs / channel PSK |
+| Dimension                           | Tweed `1.0` (Thread Group)                                | Wi-SUN FAN `1.1`                                      | Zigbee `4.0` Suzi                                | Meshtastic (`2.6`–`2.8` LoRa) |
+| ----------------------------------- | --------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------ | ----------------------------- |
+| **Native IPv6 / 6LoWPAN**           | **Yes** (Thread IPv6 mesh)                                | **Yes** (6LoWPAN + RPL + DHCPv6)                      | **No** (Zigbee clusters; Matter requires bridge) | **No** (Protobuf over LoRa)   |
+| **PHY & Max Data Rate**             | `802.15.4` O-QPSK (`100 kbps`)                            | `802.15.4g` FSK / **OFDM (`50 kbps`–`2.4 Mbps`)**     | `802.15.4` Sub-GHz (`100` EU / `500 kbit/s` NA)  | LoRa CSS (`~0.3`–`22 kbps`)   |
+| **Single-Hop Range**                | Building/campus Sub-GHz (comparable to `50 kbps` FSK)     | `0.5`–`1 mi` urban, **`6+ mi` outdoor**               | `1 km+` CSA claim                                | `2`–`20+ km` LoS              |
+| **Certification Status (Dec 2026)** | Working draft (**late 2027** target)                      | **Certified & shipping** (HP + LFN)                   | **Certified** (opened Sep 2, 2026)               | Community open-source         |
+| **End-to-End Object Security Fit**  | Native **CoAP + OSCORE + EDHOC (`lakers`)** over UDP/IPv6 | Native **CoAP + OSCORE + EDHOC** + `802.1X`/`EAP-TLS` | Coordinator / Matter bridge trust boundary       | X25519 PKI DMs / channel PSK  |
 
 ## 5. Concrete Relevance to Homelab & `developing-today/code` (`id`, `fleet`)
 
@@ -75,14 +75,14 @@ Silicon Labs' open-source **`wsbrd`** (`github.com/SiliconLabs/wisun-br-linux`) 
 
 ## 7. Primary Sources
 
-| Source | Focus | URL |
-| --- | --- | --- |
-| Thread Group Press Release (Dec 15, 2026) | Introduction of Tweed (`100 kbps` O-QPSK Sub-GHz IPv6 mesh, ETSI/FCC, Tweed Border Routers) | https://www.threadgroup.org/newsroom/press-release/thread-group-introduces-tweed-to-bring-open-low-latency-ip-mesh-networking-to-sub-ghz |
-| Thread Group Technical Overview (Dec 25, 2026) | Tweed PHY (`1:8` spreading), ETSI `+14 dBm` / FCC `+30 dBm` channels & duty cycles, late-2027 cert target | https://www.threadgroup.org/tweed-by-thread-group |
-| Nordic Semiconductor (Dec 15, 2026) | Nordic Sub-GHz expansion & support for Tweed open standard | https://www.nordicsemi.com/Nordic-news/2026/12/Nordic-supports-Tweed-an-open-standard-that-brings-Threads-IP-based-mesh-networking-to-Sub-GHz |
-| Exegin Technologies News (2024–2025) | Wi-SUN FAN `1.1` PHY, High Performance (`2.4 Mbps` OFDM/FSK), and Low Energy (LFN) certifications | https://exegin.com/about/news/ |
-| Silicon Labs LFN Technical Blog | Wi-SUN FAN `1.1` Low Function Nodes, sampled listening, RPL Unaware Leaf (RUL) | https://www.silabs.com/blog/advantages-of-adding-lfn-nodes-to-wi-sun-networks |
-| Digi International (Nov 19, 2025) | Wi-SUN `802.15.4g` Sub-GHz mesh architecture, `0.5`–`6+ mile` range, `50 kbps`–`2.4 Mbps` | https://www.digi.com/blog/post/digis-end-to-end-wi-sun-solution |
-| Wi-SUN Alliance Technical Papers (2025–2026) | FAN `1.0`/`1.1` OFDM & multi-hop transmission reliability benchmarks | https://wi-sun.org/wi-sun-technical-papers/ |
-| Silicon Labs `wisun-br-linux` (`wsbrd`, GitHub) | Open-source Linux border router, Rust `wsbrd_cli`, Transparent IPv6 Proxy, CPCd DMP, LFN restart caveat | https://github.com/SiliconLabs/wisun-br-linux |
-| Silicon Labs Wi-SUN SDK `2.9.2` (Feb 18, 2026) | Explicit PHY channel mask, supplicant RAM/Flash reduction, RCP MAC traces | https://docs.silabs.com/sisdk-release-notes/2025.6.3/sisdk-wisun-release-notes/ |
+| Source                                          | Focus                                                                                                     | URL                                                                                                                                           |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Thread Group Press Release (Dec 15, 2026)       | Introduction of Tweed (`100 kbps` O-QPSK Sub-GHz IPv6 mesh, ETSI/FCC, Tweed Border Routers)               | https://www.threadgroup.org/newsroom/press-release/thread-group-introduces-tweed-to-bring-open-low-latency-ip-mesh-networking-to-sub-ghz      |
+| Thread Group Technical Overview (Dec 25, 2026)  | Tweed PHY (`1:8` spreading), ETSI `+14 dBm` / FCC `+30 dBm` channels & duty cycles, late-2027 cert target | https://www.threadgroup.org/tweed-by-thread-group                                                                                             |
+| Nordic Semiconductor (Dec 15, 2026)             | Nordic Sub-GHz expansion & support for Tweed open standard                                                | https://www.nordicsemi.com/Nordic-news/2026/12/Nordic-supports-Tweed-an-open-standard-that-brings-Threads-IP-based-mesh-networking-to-Sub-GHz |
+| Exegin Technologies News (2024–2025)            | Wi-SUN FAN `1.1` PHY, High Performance (`2.4 Mbps` OFDM/FSK), and Low Energy (LFN) certifications         | https://exegin.com/about/news/                                                                                                                |
+| Silicon Labs LFN Technical Blog                 | Wi-SUN FAN `1.1` Low Function Nodes, sampled listening, RPL Unaware Leaf (RUL)                            | https://www.silabs.com/blog/advantages-of-adding-lfn-nodes-to-wi-sun-networks                                                                 |
+| Digi International (Nov 19, 2025)               | Wi-SUN `802.15.4g` Sub-GHz mesh architecture, `0.5`–`6+ mile` range, `50 kbps`–`2.4 Mbps`                 | https://www.digi.com/blog/post/digis-end-to-end-wi-sun-solution                                                                               |
+| Wi-SUN Alliance Technical Papers (2025–2026)    | FAN `1.0`/`1.1` OFDM & multi-hop transmission reliability benchmarks                                      | https://wi-sun.org/wi-sun-technical-papers/                                                                                                   |
+| Silicon Labs `wisun-br-linux` (`wsbrd`, GitHub) | Open-source Linux border router, Rust `wsbrd_cli`, Transparent IPv6 Proxy, CPCd DMP, LFN restart caveat   | https://github.com/SiliconLabs/wisun-br-linux                                                                                                 |
+| Silicon Labs Wi-SUN SDK `2.9.2` (Feb 18, 2026)  | Explicit PHY channel mask, supplicant RAM/Flash reduction, RCP MAC traces                                 | https://docs.silabs.com/sisdk-release-notes/2025.6.3/sisdk-wisun-release-notes/                                                               |

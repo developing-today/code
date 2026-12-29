@@ -7,6 +7,11 @@ import lib.RocJson
 # the seed and rotates on every level-up, so no single memorised line
 # survives. Junk input sets the notice; snapshots carry it as a
 # trailing "!" so every reachable state round-trips exactly.
+#
+# ABI.md drift audit (20261228-052309, base `9cb51103d89b`, Refs #20792, Refs #20785):
+# Verified pure Roc game logic (imports only `lib.RocText`, `lib.RocJson`) with
+# zero hosted platform declarations or FFI/ABI shims; no drift against
+# `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
 Tug : {
     bow : U64,
     stern : U64,

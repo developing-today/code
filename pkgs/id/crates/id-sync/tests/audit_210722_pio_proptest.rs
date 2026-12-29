@@ -3,6 +3,11 @@
 //! Covers capability hashing, `bind_hash` domain separation, epoch-scoped
 //! `overlap` sorting and deduplication, `Fingerprint::EMPTY`, and exact
 //! symmetric-difference invariants of `reconcile`.
+//!
+//! ABI.md drift audit (20261228-031324, base `12400e873ebd`, Refs #20792, Refs #20785):
+//! Verified pure safe Rust with zero `unsafe` blocks, zero `extern "C"` or
+//! `#[no_mangle]` FFI exports, and zero Roc host ABI shims; no drift against
+//! `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

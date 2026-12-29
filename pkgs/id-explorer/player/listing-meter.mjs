@@ -1,15 +1,15 @@
 // Only the trusted host may mount this view, after admitting an exact
 // release. No app command, account ID or session token crosses the observer.
 import { demoMeterScope } from "./isolation/release-demo.mjs";
-import { createRunMeter, runObservation, runScope } from "./run-metering.mjs";
+import { createRunMeter, runObservation, runScope, trackVisibleFrames } from "./run-metering.mjs";
 import { showRunDashboard } from "./run-dashboard.mjs";
 
 const active = new WeakMap();
 
 export function listingMeter({ region, signal, allowed, record, budget, cache = "unknown",
-  windowMs = 900_000, settingsHash, sizes, publish }) {
+  windowMs = 900_000, settingsHash, sizes, publish, publishFrames }) {
   if (!region?.isConnected || !(signal instanceof AbortSignal) || typeof allowed !== "function" ||
-      (publish !== undefined && typeof publish !== "function")) throw Error("invalid listing meter");
+      [publish, publishFrames].some(fn => fn !== undefined && typeof fn !== "function")) throw Error("invalid listing meter");
   active.get(region)?.();
   const tags = runScope({ ...demoMeterScope(record, settingsHash), source: budget.source, cache });
   const { appId, buildSha256, source, variantHash } = tags;
@@ -59,6 +59,19 @@ export function listingMeter({ region, signal, allowed, record, budget, cache = 
       return refresh();
     } catch { return false; }
   }
+  // Measure only consecutive visible host frames while an interaction
+  // is in flight. Never include idle time between commands or a hidden tab.
+  let stopFrames;
+  function trackFrames() {
+    if (!current() || stopFrames) return;
+    stopFrames = trackVisibleFrames({
+      document: region.ownerDocument, signal: lifetime.signal, current,
+      observe: ms => meter.frame(ms),
+      publish: publishFrames && (batch => publishFrames(tags, batch, lifetime.signal)),
+      done: () => { stopFrames = undefined; },
+    });
+    return stopFrames;
+  }
   active.set(region, close);
   if (!current()) throw Error("listing meter unavailable");
   signal.addEventListener("abort", close, { once: true });
@@ -70,6 +83,6 @@ export function listingMeter({ region, signal, allowed, record, budget, cache = 
     close();
     throw error;
   }
-  return Object.freeze({ observe, report, refresh, close,
+  return Object.freeze({ observe, report, refresh, close, trackFrames,
     frame: ms => current() && meter.frame(ms) });
 }

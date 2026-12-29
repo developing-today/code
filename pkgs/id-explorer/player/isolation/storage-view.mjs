@@ -105,7 +105,7 @@ export function showStorageUsage(region, { client, current, signal, account, ope
   const status = add(panel, "p");
   status.setAttribute("role", "status");
   const results = add(panel, "div");
-  let ticket, selection = ["account", account];
+  let ticket, selection = ["account", account], publisher = account;
   function close() {
     ticket?.abort();
     doc.removeEventListener("visibilitychange", visibility);
@@ -230,7 +230,10 @@ export function showStorageUsage(region, { client, current, signal, account, ope
     if (!live(attempt)) return;
     status.textContent = change ? "Waiting for operator approval." : "Loading usage.";
     try {
-      check(kind === "account" ? principal(id) && (operator || account === id) : graph(id));
+      // A publisher can explicitly select a group. The authenticated
+      // service checks membership again for each read. Namespace results
+      // must belong to the last account actually opened by this viewer.
+      check(kind === "account" ? principal(id) && (operator || account === id || id.startsWith("group:")) : graph(id));
       if (change) {
         const saved = await client.configure(Object.freeze(change), attempt.signal);
         if (!live(attempt)) return;
@@ -238,7 +241,8 @@ export function showStorageUsage(region, { client, current, signal, account, ope
       }
       const raw = await client[kind](id);
       if (!live(attempt)) return;
-      const r = report(raw, kind, id, operator ? null : account);
+      const r = report(raw, kind, id, operator ? null : kind === "account" ? id : publisher);
+      if (kind === "account") publisher = r.account;
       selection = [kind, id];
       view(r);
       if (operator) {
@@ -260,7 +264,12 @@ export function showStorageUsage(region, { client, current, signal, account, ope
   if (operator) {
     const id = input(search, "Account or group ID", account);
     button(search, "View account", () => { void refresh(["account", id.value]); });
-  } else button(search, "View account", () => { void refresh(["account", account]); });
+  } else {
+    button(search, "View account", () => { void refresh(["account", account]); });
+    const group = input(search, "Publisher group ID");
+    button(search, "View group", () => { void refresh(["account", group.value]); });
+    add(search, "p", "Open a group you publish for to see its namespaces. View account returns to your own usage.");
+  }
   const id = input(search, "Namespace ID");
   button(search, "View namespace", () => { void refresh(["namespace", id.value]); });
   button(search, "Refresh usage", () => { void refresh(selection); });

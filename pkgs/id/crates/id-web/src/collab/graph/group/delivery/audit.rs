@@ -43,25 +43,46 @@ impl Packet {
     /// historical membership and clearance. The callback reconstructs
     /// eligibility at the pinned admission time, not current permissions.
     pub fn audit_history(
-        &self, evidence: Evidence<'_>, admission: Admission<'_>,
+        &self,
+        evidence: Evidence<'_>,
+        admission: Admission<'_>,
         cleared: impl Fn(&Key, &str) -> bool,
     ) -> Result<&Batch> {
         let (opening, batch) = self.audit_at(true, admission.position)?;
-        ensure!(opening == admission.opening && batch.authority == admission.authority,
-            "wrong historical authority or opening");
-        let Evidence { log, descriptor, group, verified, ceiling } = evidence;
+        ensure!(
+            opening == admission.opening && batch.authority == admission.authority,
+            "wrong historical authority or opening"
+        );
+        let Evidence {
+            log,
+            descriptor,
+            group,
+            verified,
+            ceiling,
+        } = evidence;
         let history = log.access_history(descriptor, ceiling)?;
         // Verify the complete retained feed before considering a prefix.
         // A missing later revocation must not validate a stale authority.
         rebuild(descriptor, group, verified, &history, ceiling)?;
-        let index = history.iter().position(|item| item.authority == admission.authority)
+        let index = history
+            .iter()
+            .position(|item| item.authority == admission.authority)
             .context("missing signed authority")?;
-        ensure!(history[index].at_ms <= admission.at_ms &&
-            history.get(index + 1).is_none_or(|next| admission.at_ms <= next.at_ms),
-            "authority outside admission time");
+        ensure!(
+            history[index].at_ms <= admission.at_ms
+                && history
+                    .get(index + 1)
+                    .is_none_or(|next| admission.at_ms <= next.at_ms),
+            "authority outside admission time"
+        );
         let prefix = &history[..=index];
-        let members = prefix.iter().filter(|r| matches!(r.op, AccessOp::Membership(_))).count();
-        let events = verified.get(..members).context("missing membership evidence")?;
+        let members = prefix
+            .iter()
+            .filter(|r| matches!(r.op, AccessOp::Membership(_)))
+            .count();
+        let events = verified
+            .get(..members)
+            .context("missing membership evidence")?;
         let past = rebuild(descriptor, group, events, prefix, ceiling)?;
         let scope = past.delivery(opening, admission.at_ms / 1000, cleared)?;
         ensure!(scope.encrypted(), "unrecorded encryption policy");

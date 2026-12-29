@@ -35,7 +35,14 @@ All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`.
 
 `mirror-market` targets three Roc platform bindings sharing `game/Game.roc` (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `route = "/mirror-market"`, `wasm_bundle = "web/mirror-market-web.wasm"`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []`):
 
-- **Server / multi-surface host (`program/main.roc` -> `Game.program`)**: implements the `roc-world` host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) for `roc-world`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
-- **Browser WebAssembly (`web/main.roc` -> `Game.program`)**: implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
-- **Line-oriented stdio (`stdio/main.roc` -> `Inspect.stdio(Game.program)`)**: exposes the `roc-stdio` interface backed by the same `game/Game.roc` state machine (plus the `records` inspection command).
+- **Server / multi-surface host (`program/main.roc` -> `Game.program` at `game/Game.roc:56`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and implements the `roc-world` host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) for `roc-world`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
+- **Browser WebAssembly (`web/main.roc` -> `Game.program` at `game/Game.roc:56`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
+- **Line-oriented stdio (`stdio/main.roc` -> `Inspect.stdio(Game.program)` via [`id-midway-kit`](../../packages/id-midway-kit/package.roc))**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) targeting the native `x64musl` 3-callback `roc-stdio` host (`roc_init`, `roc_update`, `roc_view`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md) and [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)), backed by the same `game/Game.roc` state machine (plus the `records` inspection command).
 - **Host subscriptions & capability requests**: `game/Game.roc:373-374` defines `wants = |_m| "{}"` (no host subscriptions or outbound requests), matching `purity = "pure"` and `permissions = []` in `app.toml` under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `mirror-market` Roc Plaza puzzle app (`pkgs/id/apps/mirror-market`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

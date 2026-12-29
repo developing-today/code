@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
-import { descriptor, digest } from "./pack.mjs";
+import { verifiedSelection } from "./ordered-cache.mjs";
 import { orderedKey } from "./ordered-reads.mjs";
 
 const exact = id => typeof id === "string" && /^content\/raw-blake3-256\.[a-f0-9]{64}$/.test(id);
@@ -87,23 +87,9 @@ export function nativePublicCache({ executable, path, bytes, scope }) {
       check(Array.isArray(ids) && ids.length > 0 && ids.length <= 256 && ids.every(exact));
       const selection = [...new Set(ids)];
       return schedule(async () => {
-        const keys = selection.map(keyOf);
-        const sizes = new Map(), files = [];
-        for (const id of selection) {
-          const value = decode(await send({ op: "get", key: keyOf(id) }));
-          if (value === undefined) throw Error("missing");
-          if (value instanceof Uint8Array) {
-            check(digest(value) === id);
-            sizes.set(id, value.length);
-          } else {
-            check(value?.file?.kind === "file" && descriptor(value.file) === id);
-            files.push(value.file);
-          }
-        }
-        // A descriptor cannot substitute for the bytes of a different
-        // descriptor, even when both are selected and independently valid.
-        for (const file of files) check(sizes.has(file.hash) && sizes.get(file.hash) === file.size);
-        await send({ op: "keep", keys });
+        const verified = await verifiedSelection(selection,
+          async id => decode(await send({ op: "get", key: keyOf(id) })));
+        await send({ op: "keep", keys: verified.map(keyOf) });
       });
     },
     remove(id) {

@@ -667,6 +667,11 @@ const frontDoor = {
       const lifecycleRefusal = tenantStateRefusal(binding.tenantState ?? null, req.method, url.pathname);
       if (lifecycleRefusal !== null) throw lifecycleRefusal;
       if (isGraphSessionPath(url.pathname)) {
+        // Both halves of an editing session require a provisioned tenant.
+        // The pre-tenant jurisdiction fallback only applies to other routes.
+        if (binding.tenantState !== "active" || binding.tenantJurisdiction !== caller.jurisdiction) {
+          throw new FailClosed(403, "graph_tenant_unavailable", "graph session requires an active tenant");
+        }
         return await graphSessionFetch(req, env, { ...caller, jurisdiction });
       }
       if (isWorldSessionPath(url.pathname)) {

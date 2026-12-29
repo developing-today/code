@@ -1,8 +1,10 @@
 # Preserve two missing historical OpenCode points on private Drive
 
 This is an operator plan and metadata fixture, **not a live copier, job, or
-deletion authority**. The scheduled OpenCode writer is a separate cutover. A
-new successful backup does not replace two uncopied historical points.
+deletion authority**. The scheduled OpenCode writer (`opencode-db-backup.timer`,
+inventoried on Surface 2 of [`../../doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md))
+is a separate cutover. A new successful backup does not replace two uncopied
+historical points.
 
 ## Preflight and credential boundaries
 

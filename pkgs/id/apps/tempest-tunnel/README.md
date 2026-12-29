@@ -36,17 +36,19 @@ Pure fixed-timestep geometric tunnel-web rim shooter built for `roc-world`, `roc
 
 - **App:** `id = "tempest-tunnel"`, `name = "Tempest Tunnel"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `kind = "roc-world"`, `source = "program/"`.
 - **Web interface:** `mode = "adapter"`, `route = "/tempest-tunnel"`, `wasm_bundle = "web/tempest-tunnel-web.wasm"`.
-- **Platforms & capabilities:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_m| "{}"` in `game/Game.roc`; 44 inline `expect` checks).
+- **Platforms & capabilities:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_m| "{}"` at `game/Game.roc:311`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); 44 inline `expect` checks).
 - **Adapters:** `game/Game.roc` + `game/main.roc` (pure core), `program/main.roc` (`roc-world`), `web/main.roc` + `web/build.sh` (`roc-web-wasm`), `stdio/main.roc` + `stdio/build.sh` (`roc-stdio`).
 
 ## Hosts and checks
 
+From the repository root (remote CI is the supported verification path):
+
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-node test-web.mjs
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/tempest-tunnel/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/tempest-tunnel/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/tempest-tunnel/web/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/tempest-tunnel/test-web.mjs
+nix develop ./pkgs/id --command bash pkgs/id/apps/tempest-tunnel/stdio/build.sh
 ```
 
 ## Host ABI & Platform Contracts
@@ -60,5 +62,5 @@ bash stdio/build.sh
 ### Capabilities & Wants Contract
 
 - **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`game/Game.roc:310-311`)**: `wants = |_m| "{}"` emits an empty capability request object on every state.
+- **Runtime `wants` (`game/Game.roc:310-311`)**: `wants = |_m| "{}"` emits an empty capability request object on every state per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

@@ -8,7 +8,7 @@ import { checkoutFixture, endpoint, origin } from "./checkout-fixture.mjs";
 import { marketFixture, shopURL } from "./market-fixture.mjs";
 import { buyGear } from "./market-through-host.mjs";
 
-export async function privateCheckoutBrowser(browser, { marketplace = false } = {}) {
+export async function privateCheckoutBrowser(browser, { marketplace = false, interrupted = false } = {}) {
   const cleanup = [];
   const context = await browser.newContext();
   try {
@@ -163,7 +163,7 @@ export async function privateCheckoutBrowser(browser, { marketplace = false } = 
       await buyGear(page, f, returned, async () => {
         market = f.shop();
         return { market, wallet: await open() };
-      }, id);
+      }, id, interrupted);
       assert.deepEqual(errors, []);
       return;
     }

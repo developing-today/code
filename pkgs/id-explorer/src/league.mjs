@@ -8,7 +8,7 @@ import { canonicalRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/
 // Local saves, match inputs, private names, other seats and block lists stay private.
 import { initializeVerifiedWake, replayBodyLimit, submitVerifiedWake, verifiedWake } from "./wake-verified.mjs";
 import { initializeWake, wakeBoard, submitWake, wakeStandings } from "./wake-league.mjs";
-import { hasSoloBoard, hasSuperBoard, validPoints } from "../player/club/app-services.mjs";
+import { hasSoloBoard, hasSuperBoard, isPacifismRuleset, pacifismLevel, validPoints } from "../player/club/app-services.mjs";
 import { midway } from "../../id/examples/roc-web-wasm/web/midway.mjs";
 import { defaultAlias, personID, trueColor } from "../player/club/identity.mjs";
 import { encodePortrait, portraitFor, validPortrait } from "../community/portraits.mjs";
@@ -46,6 +46,7 @@ function boardCacheKey(opts, env, release) {
   return [
     keyPart(opts.scope),
     keyPart(opts.cohort),
+    keyPart(opts.ruleset),
     keyPart(opts.trustFilter),
     keyPart(opts.includeOffline),
     keyPart(opts.mode),
@@ -664,6 +665,7 @@ function parseGeneralizedParams(params) {
     "offset",
     "cursor",
     "aroundViewer",
+    "ruleset",
   ]);
   for (const key of params.keys()) {
     check(allowed.has(key) && params.getAll(key).length === 1, "Unexpected league parameters.");
@@ -671,7 +673,11 @@ function parseGeneralizedParams(params) {
   const scope = params.get("scope");
   check(typeof scope === "string" && (SCOPE_RE.test(scope) || PAGE_SCOPE_RE.test(scope)), "Select a valid scope.");
   const cohortRaw = params.get("cohort");
-  const cohort = cohortRaw == null ? "default" : cohortRaw;
+  const rawRuleset = params.get("ruleset");
+  const ruleset = rawRuleset === null ? null : Number(rawRuleset);
+  if (ruleset !== null) check(scope === "pacifism" && /^[0-9]{2}$/.test(rawRuleset) &&
+    isPacifismRuleset(ruleset) && (cohortRaw === null || cohortRaw === "all"), "Invalid Pacifism ruleset.");
+  const cohort = cohortRaw == null ? (ruleset === null ? "default" : "all") : cohortRaw;
   check(cohort === "all" || (cohort !== "." && cohort !== ".." && COHORT_RE.test(cohort)), "Invalid cohort.");
   const filter = params.get("filter") ?? "global";
   check(FILTERS.has(filter), "Invalid filter.");
@@ -730,6 +736,7 @@ function parseGeneralizedParams(params) {
     scope,
     cohort,
     cohortProvided: cohortRaw != null,
+    ruleset,
     filter,
     includeOffline,
     mode,
@@ -1122,7 +1129,7 @@ export async function privateBoardRank(env, host, viewer, receipt) {
 }
 
 async function generalizedStandings(query, env, viewer, opts) {
-  const { scope, cohort, filter, includeOffline, trustFilter, mode, modeParam } = opts;
+  const { scope, cohort, filter, includeOffline, trustFilter, mode, modeParam, ruleset } = opts;
   const limit = filter === "global" ? GLOBAL_LIMIT : PRIVATE_LIMIT;
   const optout = loadOptout(query);
   const optoutWatermarks = loadOptoutWatermarks(query);
@@ -1146,7 +1153,15 @@ async function generalizedStandings(query, env, viewer, opts) {
   let legacyUsed = false;
 
   // Strictly disjoint bucket routing (zero shared mutable references; offline step-assisted never shadowed).
-  const insertClassified = (row) => {
+  const insertClassified = (row, declaredRuleset = null) => {
+    // A signed run derives membership from the verified receipt, not a
+    // submitted string or the D1 settings hash. Unknown historic rows
+    // remain available in all-results views, never in a specific ruleset.
+    if (ruleset !== null) {
+      const r = row.receipt;
+      const selected = r ? pacifismLevel({ initial: r.settings, mode: r.gameMode }) : declaredRuleset;
+      if (selected !== ruleset) return;
+    }
     if (opts.windowed) {
       const r = row.receipt;
       if (!r || (opts.build && r.buildSha256 !== opts.build) ||
@@ -1287,16 +1302,17 @@ async function generalizedStandings(query, env, viewer, opts) {
       ...(safeRunId ? { runId: safeRunId } : {}),
       updatedAt: normUpdatedAt(r.updated_at),
     };
-    insertClassified(row);
+    const declaredRuleset = /^2[1-8]$/.test(String(r.cohort)) ? Number(r.cohort) : null;
+    insertClassified(row, declaredRuleset);
   }
 
   // 3. Legacy DO `league_scores` (Midway / Pacifism / solo / super boards -> `self_reported`).
   if (scope === "pacifism" || hasSoloBoard(scope) || hasSuperBoard(scope) || midway.has(scope)) {
-    const filterDiff = cohort === "default"
+    const filterDiff = ruleset ?? (cohort === "default"
       ? (scope === "pacifism" ? null : 2)
       : cohort !== "all" && /^(0|[1-9]\d{0,4})$/.test(cohort)
         ? Number(cohort)
-        : null;
+        : null);
     const legacyRows = filterDiff !== null
       ? query("SELECT id, game, difficulty, score FROM league_scores WHERE game=? AND difficulty=?", scope, filterDiff)
       : cohort === "all"
@@ -1556,6 +1572,7 @@ async function generalizedStandings(query, env, viewer, opts) {
     format: "id.leaderboard/v1",
     scope,
     cohort,
+    ...(ruleset === null ? {} : { ruleset }),
     filter,
     includeOffline,
     trustFilter,
@@ -1759,6 +1776,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         ["verified_tier", "verified", "audited"].includes(opts.trustFilter) && !opts.includeOffline,
         "Select one verified board.");
       check(!write || !opts.windowed, "Release filters apply only to standings.");
+      check(opts.ruleset === null || (!write && !host), "Pacifism rulesets apply only to public standings reads.");
       if (opts.filter === "friends" || opts.filter === "mine") {
         check(viewer, "Sign in to see this leaderboard.", 401);
       }

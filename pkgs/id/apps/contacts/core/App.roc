@@ -884,6 +884,17 @@ layout = |model, _w, _h| {
         Ok(c) => [Ui.card(c.petname, List.map(detail_lines(model.contacts, c), Ui.text))]
         Err(_) => []
     }
+    # Keep data lines separate: Ui.text deliberately strips control
+    # characters, including embedded line endings.
+    result = if Str.starts_with(model.last_msg, "BEGIN:VCARD\n") {
+        [Ui.card("vCard export", List.map(Str.split_on(model.last_msg, "\n"), Ui.text))]
+    } else {
+        [Ui.text("Status: ${model.last_msg}")]
+    }
+    selected_export = match by_petname(model.contacts, model.selected) {
+        Ok(c) => [Ui.action("export_selected", "export ${c.petname}", "Export selected contact as vCard")]
+        Err(_) => []
+    }
     root = Ui.document([
         Ui.page("Contacts", List.concat(
             [
@@ -891,7 +902,7 @@ layout = |model, _w, _h| {
                 Ui.text("Your petnames always win; names others suggest are marked as theirs."),
                 Ui.card("Book", [Ui.list("unordered", items)]),
             ],
-            List.concat(challenge_card, List.concat(detail, [Ui.text("Status: ${model.last_msg}"), Ui.text(help_text)])),
+            List.concat(challenge_card, List.concat(detail, List.append(result, Ui.text(help_text)))),
         )),
     ])
     Ui.render_json(
@@ -903,7 +914,7 @@ layout = |model, _w, _h| {
                 Ui.action("reset", "reset", "Reset contacts"),
                 Ui.action("help", "help", "Show help"),
             ],
-            if model.challenge.phase == "off" {
+            List.concat(selected_export, if model.challenge.phase == "off" {
                 []
             } else {
                 [
@@ -913,7 +924,7 @@ layout = |model, _w, _h| {
                     Ui.action("next", "next", "Next round"),
                     Ui.action("quit", "quit", "Quit challenge"),
                 ]
-            },
+            }),
         )),
     )
 }
@@ -927,7 +938,16 @@ stdio_view = |model| {
     } else {
         [ch_status(model.challenge), ch_buttons]
     }
-    Line.format_lines(List.concat(List.concat([header], Str.split_on(model.last_msg, "\n")), challenge_lines))
+    body = Str.split_on(model.last_msg, "\n")
+    preview = if Str.starts_with(model.last_msg, "BEGIN:VCARD\n") {
+        List.concat(
+            ["vCard text only. Copy from the first BEGIN:VCARD through the last END:VCARD, or download a .vcf in Launchpad."],
+            body,
+        )
+    } else {
+        body
+    }
+    Line.format_lines(List.concat(List.concat([header], preview), challenge_lines))
 }
 
 ## ---- records, snapshot, restore ----------------------------------------------
@@ -1173,6 +1193,20 @@ expect Str.contains(stdio_view(run(["add ${alice} alice"])), "CONTACTS 1")
 expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect Str.contains(view(run(["add ${alice} alice", "show alice"])), "fingerprint k7x9-m2p4-q8r3-s6t1 unverified")
 expect !Line.has_escape(stdio_view(run(["add ${alice} alice", "note alice \u(001b)[31mred"])))
+
+expect {
+    selected = run(["add ${alice} alice", "add ${bob} bob", "export alice"])
+    book = run(["add ${alice} alice", "add ${bob} bob", "export all"])
+    failed = run(["export all"])
+    sv = stdio_view(selected)
+    bv = stdio_view(book)
+    Str.contains(sv, "vCard text only.")
+    and Str.contains(sv, selected.last_msg)
+    and !Str.contains(sv, "FN:bob")
+    and Str.contains(bv, book.last_msg)
+    and Str.contains(bv, "FN:bob")
+    and !Str.contains(stdio_view(failed), "vCard text only.")
+}
 expect Str.contains(records(run(["add ${alice} alice"])), "\"petname\":\"alice\"")
 
 ## UX conformance oracle: help/usage preserve state without leaking across mutations; reset/clear restore init(0); semantic view exposes help and reset.

@@ -38,12 +38,13 @@ function trade(r) {
 function listing(r) {
   trade(r);
   check(graph(r.era) && graph(r.terms) && text(r.title) && tiers.includes(r.classification) &&
-    ["gear", "platform-goods", "compute", "privileges", "other"].includes(r.purpose));
+    ["gear", "platform-goods", "compute", "privileges", "other", "currency"].includes(r.purpose));
   const input = r.objects;
   check(Array.isArray(input) && Object.getPrototypeOf(input) === Array.prototype && input.length <= 32 &&
     Reflect.ownKeys(input).length === input.length + 1);
   r.objects = Object.freeze(Array.from({ length: input.length }, (_, i) => field(input, i)));
   check(r.objects.every(graph) && new Set(r.objects).size === r.objects.length);
+  if (r.purpose === "currency") check(r.fulfilment === "instant-digital" && r.objects.length === 1);
   if (r.fulfilment === "off-graph") check(!r.objects.length && identifier(r.good));
   else check(["instant-digital", "digital-on-delivery"].includes(r.fulfilment) && r.good === null && r.objects.length);
   return Object.freeze(r);
@@ -118,10 +119,10 @@ export async function verifyMarketAcceptance(value, input, now = Date.now()) {
 }
 
 export class MarketListings {
-  #storage; #authority; #catalog; #registry; #read; #ceiling; #now; #policy; #commerce;
+  #storage; #authority; #catalog; #registry; #read; #ceiling; #now; #policy; #commerce; #currency;
   #cursors = new WeakMap();
 
-  constructor(storage, { authority, catalog, registry, readable, ceiling, provisional, commerce, now = Date.now }) {
+  constructor(storage, { authority, catalog, registry, readable, ceiling, provisional, commerce, currency, now = Date.now }) {
     check(authority?.sql && registry && typeof readable === "function" && typeof ceiling === "function" &&
       typeof now === "function");
     this.#storage = storage;
@@ -133,6 +134,7 @@ export class MarketListings {
     this.#now = now;
     this.#policy = provisional;
     this.#commerce = commerce;
+    this.#currency = currency;
     initializeControl(authority.sql);
     this.#sql(`CREATE TABLE IF NOT EXISTS market_records(
       seq INTEGER PRIMARY KEY,id TEXT UNIQUE NOT NULL,kind TEXT NOT NULL,actor TEXT NOT NULL,nonce TEXT NOT NULL,
@@ -221,6 +223,15 @@ export class MarketListings {
     if (reader !== r.seller) this.#visible(r, reader);
     const unit = this.#registry.resolve(r.unit);
     check(unit && graph(unit.head));
+    // An exchange sells the signed pair. The ordinary entitlement path
+    // cannot sell access to the bytes of the offer as a substitute.
+    if (r.purpose === "currency") {
+      const active = this.#currency?.(r.objects[0]);
+      check(!agreed && unit.kind !== "provisional" && active?.id === r.objects[0] &&
+        active.issuer === r.seller && active.record.action === "open" &&
+        active.record.take.unit === r.unit && active.record.take.amount === r.amount &&
+        active.record.at <= r.at && r.valid_until <= active.record.valid_until);
+    }
     if (unit.kind === "provisional") {
       const policy = this.#policy?.(r.unit);
       check(isProvisionalPolicy(policy) && unit.provisional_policy === policy.id &&
@@ -276,6 +287,19 @@ export class MarketListings {
     const value = await this.#load(id, "listing");
     this.#live(value, reader);
     return value;
+  }
+
+  // The exchange rechecks visibility, terms, seller and the active
+  // offer through both holds and the last reversible decision.
+  async currency(id, buyer) {
+    check(publicKey(buyer));
+    const listing = await this.#load(id, "listing");
+    const { record } = listing;
+    check(record.purpose === "currency" && record.seller !== buyer);
+    const head = this.#live(listing, buyer);
+    return Object.freeze({ listing, current: () => {
+      try { return this.#live(listing, buyer) === head; } catch { return false; }
+    } });
   }
 
   async object(id, reader = null) {

@@ -34,14 +34,26 @@ done
 cp "$id/apps/rain-harvest-calc/core/"*.roc "$app/core/"
 cp main.roc "$app/web/"
 
-(cd "$web/host"; "${ZIG:-zig}" build --release=small)
+(
+  cd "$web/host"
+  "${ZIG:-zig}" build --release=small
+)
 raw="$tree/rain.wasm"
 opt="$tree/rain-opt.wasm"
 final="$tree/rain-final.wasm"
-(cd "$app/web"; "$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory=8454144 --output="$raw")
+(
+  cd "$app/web"
+  "$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory=8454144 --output="$raw"
+)
 "$WASM_OPT" -Os --all-features "$raw" -o "$opt"
 "$WASM_TOOLS" strip "$opt" -o "$final"
 "$WASM_TOOLS" validate "$final"
 source ../../../examples/wasm-size-budget.sh
 wasm_size_budget rain-harvest-calc "$final"
+# A private source review needs the object actually linked above. Keep
+# it outside the player stage and key it by the exact validated module.
+if [[ ${ID_BUILTIN_SOURCES:-} == 1 ]]; then
+  checksum="$(sha256sum "$final")"
+  mv -- "$web/targets/wasm32/host.wasm" "$PWD/.review-host-${checksum%% *}.wasm"
+fi
 mv -- "$final" "$output"

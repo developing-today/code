@@ -1,16 +1,18 @@
 //! Independent expected document and signed positions (#32511).
+use super::super::audit::{Availability, Class, Gap, Reader, replay};
+use super::*;
 use ed25519_dalek::SigningKey as ReceiptKey;
 use id_store::collab_graph::SessionClose;
 use id_store::collab_graph::audit::{Pins, Recording};
 use id_store::talk_page::Checkpoint;
-use super::super::audit::{Availability, Class, Gap, Reader, replay};
-use super::*;
 
 struct Auditor(Policy);
 
 impl Auditor {
     fn new() -> Self {
-        Self(Policy::new(std::env::var_os("ID_GRAPH_EDITOR").map(PathBuf::from)))
+        Self(Policy::new(
+            std::env::var_os("ID_GRAPH_EDITOR").map(PathBuf::from),
+        ))
     }
 }
 
@@ -34,16 +36,30 @@ impl GraphHost for Auditor {
 }
 
 fn opening() -> Result<(Descriptor, Session)> {
-    let d = Descriptor::new(&hex(1), "namespace", &graph(2), "rich", &graph(3), "private")?;
+    let d = Descriptor::new(
+        &hex(1),
+        "namespace",
+        &graph(2),
+        "rich",
+        &graph(3),
+        "private",
+    )?;
     let session = Session {
-        doc: d.id()?, session: "recorded".into(), host: author(4), initial_head: d.origin.clone(),
+        doc: d.id()?,
+        session: "recorded".into(),
+        host: author(4),
+        initial_head: d.origin.clone(),
         initial_version: 0,
     };
     Ok((d, session))
 }
 
 fn reader() -> Reader {
-    Reader { viewer: VIEWER, served_by: [8; 32], owner: None }
+    Reader {
+        viewer: VIEWER,
+        served_by: [8; 32],
+        owner: None,
+    }
 }
 
 struct Source {
@@ -59,10 +75,19 @@ fn record() -> Result<Source> {
     let host = Arc::new(Auditor::new());
     let (d, session) = opening()?;
     let initial = GraphDocument::create(Arc::clone(&log), host.clone(), d, &initial("rich"))?;
-    let document = GraphDocument::open(Arc::clone(&log), host, session.clone(), &initial.head, "private")?;
+    let document = GraphDocument::open(
+        Arc::clone(&log),
+        host,
+        session.clone(),
+        &initial.head,
+        "private",
+    )?;
     let mut foreign = None;
     let mut through = None;
-    for (i, (actor, text)) in [(10, "!"), (11, "A"), (11, "B"), (10, "?")].into_iter().enumerate() {
+    for (i, (actor, text)) in [(10, "!"), (11, "A"), (11, "B"), (10, "?")]
+        .into_iter()
+        .enumerate()
+    {
         let n = u64::try_from(i)?;
         let frame = insert(n, 6 + n, text)?;
         if i == 1 {
@@ -74,13 +99,26 @@ fn record() -> Result<Source> {
     assert!(Recording::capture(&log, &session, "private", None).is_err());
     let participants = [10, 11].map(|n| *key(n).verifying_key().as_bytes());
     let close = SessionClose {
-        participants: &participants, expected_through: through.as_ref(), opened_at: 10, closed_at: 20,
-        ceiling: "private", expected_head: None,
+        participants: &participants,
+        expected_through: through.as_ref(),
+        opened_at: 10,
+        closed_at: 20,
+        ceiling: "private",
+        expected_head: None,
     };
-    let receipt = log.close_session(&session, &ReceiptKey::from_bytes(&[4; 32]), close,
-        |s, _, roster| *s == session && roster == participants)?;
+    let receipt = log.close_session(
+        &session,
+        &ReceiptKey::from_bytes(&[4; 32]),
+        close,
+        |s, _, roster| *s == session && roster == participants,
+    )?;
     let bytes = Recording::capture(&log, &session, "private", None)?.encode()?;
-    Ok(Source { bytes, initial, head: receipt.entry.checkpoint()?, foreign: foreign.context("foreign")? })
+    Ok(Source {
+        bytes,
+        initial,
+        head: receipt.entry.checkpoint()?,
+        foreign: foreign.context("foreign")?,
+    })
 }
 
 fn expected(text: &str) -> Result<Vec<u8>> {
@@ -93,7 +131,12 @@ fn expected(text: &str) -> Result<Vec<u8>> {
 fn closed_session_replays_offline_with_signed_custody_and_precise_gaps() -> Result<()> {
     let source = record()?; // Writer, database and directory have been dropped.
     let (_, session) = opening()?;
-    let pins = Pins { opening: &session, initial: &source.initial, head: source.head, ceiling: "private" };
+    let pins = Pins {
+        opening: &session,
+        initial: &source.initial,
+        head: source.head,
+        ceiling: "private",
+    };
     let host = Auditor::new();
     let mut evidence = Recording::decode(&source.bytes)?;
     let run = |e: &Recording, status| replay(&host, e, pins, reader(), |_| false, |_| status);
@@ -104,23 +147,40 @@ fn closed_session_replays_offline_with_signed_custody_and_precise_gaps() -> Resu
     assert_eq!(exact.report.host, author(4));
     assert_eq!(exact.report.served_by, hex(8));
     assert!(exact.report.gaps.is_empty());
-    assert_eq!(exact.report.batches.iter().map(|b| b.author.clone()).collect::<Vec<_>>(),
-        [author(10), author(11), author(11), author(10)]);
+    assert_eq!(
+        exact
+            .report
+            .batches
+            .iter()
+            .map(|b| b.author.clone())
+            .collect::<Vec<_>>(),
+        [author(10), author(11), author(11), author(10)]
+    );
     evidence.operations[1].frame = None;
     evidence.operations[2].frame = None;
     assert!(run(&evidence, None).is_err());
     let partial = run(&evidence, Some(Availability::Elsewhere))?;
     assert_eq!(partial.report.class, Class::Approximation);
-    assert_eq!(partial.report.gaps, [Gap {
-        author: author(11), first: 0, last: 1, start: 1, end: 2, availability: Availability::Elsewhere,
-    }]);
+    assert_eq!(
+        partial.report.gaps,
+        [Gap {
+            author: author(11),
+            first: 0,
+            last: 1,
+            start: 1,
+            end: 2,
+            availability: Availability::Elsewhere,
+        }]
+    );
     assert_eq!(partial.report.version, Some(1));
     assert_eq!(partial.bytes, Some(expected("hello!")?));
     let lost = run(&evidence, Some(Availability::Lost))?;
     assert_eq!(lost.report.class, Class::Unrepeatable);
     assert!(lost.bytes.is_none() && lost.report.version.is_none());
     evidence.operations[3].frame.as_mut().context("body")?[0] ^= 1;
-    let error = run(&evidence, Some(Availability::Elsewhere)).err().context("tampered suffix")?;
+    let error = run(&evidence, Some(Availability::Elsewhere))
+        .err()
+        .context("tampered suffix")?;
     assert!(error.to_string().contains("batch 3"));
     Ok(())
 }
@@ -129,12 +189,25 @@ fn closed_session_replays_offline_with_signed_custody_and_precise_gaps() -> Resu
 fn invalid_history_and_authority_cannot_become_an_approximation() -> Result<()> {
     let source = record()?;
     let (_, session) = opening()?;
-    let pins = Pins { opening: &session, initial: &source.initial, head: source.head, ceiling: "private" };
+    let pins = Pins {
+        opening: &session,
+        initial: &source.initial,
+        head: source.head,
+        ceiling: "private",
+    };
     let host = Auditor::new();
     let evidence = Recording::decode(&source.bytes)?;
     let rejected = |bad: &Recording, at: &str| -> Result<()> {
-        let error = replay(&host, bad, pins, reader(), |_| false, |_| Some(Availability::Elsewhere))
-            .err().context("invalid replay accepted")?;
+        let error = replay(
+            &host,
+            bad,
+            pins,
+            reader(),
+            |_| false,
+            |_| Some(Availability::Elsewhere),
+        )
+        .err()
+        .context("invalid replay accepted")?;
         assert!(error.to_string().contains(at), "unexpected error {error:#}");
         Ok(())
     };
@@ -159,9 +232,32 @@ fn invalid_history_and_authority_cannot_become_an_approximation() -> Result<()> 
     let mut bad = evidence.clone();
     bad.chain[0][0] ^= 1;
     assert!(bad.verify(pins, |_| false).is_err());
-    assert!(evidence.verify(Pins { ceiling: "public", ..pins }, |_| false).is_err());
-    let wrong = Checkpoint { seq: 42, ..source.head };
-    assert!(evidence.verify(Pins { head: wrong, ..pins }, |_| false).is_err());
+    assert!(
+        evidence
+            .verify(
+                Pins {
+                    ceiling: "public",
+                    ..pins
+                },
+                |_| false
+            )
+            .is_err()
+    );
+    let wrong = Checkpoint {
+        seq: 42,
+        ..source.head
+    };
+    assert!(
+        evidence
+            .verify(
+                Pins {
+                    head: wrong,
+                    ..pins
+                },
+                |_| false
+            )
+            .is_err()
+    );
     host.0.historical.store(false, SeqCst);
     rejected(&evidence, "batch 0: historical authority missing")?;
     host.0.historical.store(true, SeqCst);
@@ -188,7 +284,10 @@ fn independently_pinned_reader_checks_recorded_objects_only() -> Result<()> {
         let source = record()?;
         if let Some(path) = std::env::var_os("ID_GRAPH_AUDIT_WRITE") {
             fs::write(&path, &source.bytes)?;
-            fs::write(PathBuf::from(path).with_extension("head"), id_core::hex::hex_encode(source.head.hash.digest()))?;
+            fs::write(
+                PathBuf::from(path).with_extension("head"),
+                id_core::hex::hex_encode(source.head.hash.digest()),
+            )?;
         }
         (source.bytes, source.head)
     };
@@ -196,9 +295,21 @@ fn independently_pinned_reader_checks_recorded_objects_only() -> Result<()> {
     let reader_store = DocumentLog::open(dir.path().join("reader.redb"))?;
     // Independent fixture pins. No session batches or source database.
     let start = reader_store.create(&d, &initial("rich"))?;
-    let pins = Pins { opening: &session, initial: &start, head, ceiling: "private" };
+    let pins = Pins {
+        opening: &session,
+        initial: &start,
+        head,
+        ceiling: "private",
+    };
     let recording = Recording::decode(&bytes)?;
-    let report = replay(&Auditor::new(), &recording, pins, reader(), |_| false, |_| None)?;
+    let report = replay(
+        &Auditor::new(),
+        &recording,
+        pins,
+        reader(),
+        |_| false,
+        |_| None,
+    )?;
     assert_eq!(report.report.class, Class::Deterministic);
     assert_eq!(report.bytes, Some(expected("hello!AB?")?));
     assert!(reader_store.batches(&session, "private")?.is_empty());
@@ -208,7 +319,8 @@ fn independently_pinned_reader_checks_recorded_objects_only() -> Result<()> {
 #[test]
 fn dropped_summary_still_needs_a_later_signed_tombstone() -> Result<()> {
     use id_store::talk_page::{
-        ChangeKind, ChangelogEntry, EntryDraft, Redaction, RedactionReason, RedactionTarget, SignedEntry,
+        ChangeKind, ChangelogEntry, EntryDraft, Redaction, RedactionReason, RedactionTarget,
+        SignedEntry,
     };
     let source = record()?;
     let (_, session) = opening()?;
@@ -216,24 +328,43 @@ fn dropped_summary_still_needs_a_later_signed_tombstone() -> Result<()> {
     let first = ChangelogEntry::from_canonical_bytes(&recording.chain[0])?;
     let key = ReceiptKey::from_bytes(&[4; 32]);
     let note = SignedEntry::sign(
-        EntryDraft::after(&first, ChangeKind::Mark, 21)?.with_summary("private review"), &key,
-    )?.receive(21);
+        EntryDraft::after(&first, ChangeKind::Mark, 21)?.with_summary("private review"),
+        &key,
+    )?
+    .receive(21);
     let target = RedactionTarget::Entry(note.entry_hash()?);
     let removed = SignedEntry::sign(
-        EntryDraft::after(&note, ChangeKind::Redact, 22)?
-            .with_redaction(Redaction { target, reason: RedactionReason::Privacy }), &key,
-    )?.receive(22);
+        EntryDraft::after(&note, ChangeKind::Redact, 22)?.with_redaction(Redaction {
+            target,
+            reason: RedactionReason::Privacy,
+        }),
+        &key,
+    )?
+    .receive(22);
     let stub = note.summary_redacted(&removed)?;
     assert_eq!(stub.entry_hash()?, note.entry_hash()?);
     assert!(stub.signed().summary().is_none());
     recording.chain.push(stub.canonical_bytes()?);
     let pins = Pins {
-        opening: &session, initial: &source.initial, head: note.checkpoint()?, ceiling: "private",
+        opening: &session,
+        initial: &source.initial,
+        head: note.checkpoint()?,
+        ceiling: "private",
     };
     assert!(recording.verify(pins, |_| false).is_err());
     recording.chain.push(removed.canonical_bytes()?);
-    let anchors = Pins { head: removed.checkpoint()?, ..pins };
-    let result = replay(&Auditor::new(), &recording, anchors, reader(), |_| false, |_| None)?;
+    let anchors = Pins {
+        head: removed.checkpoint()?,
+        ..pins
+    };
+    let result = replay(
+        &Auditor::new(),
+        &recording,
+        anchors,
+        reader(),
+        |_| false,
+        |_| None,
+    )?;
     assert_eq!(result.report.class, Class::Deterministic);
     assert_eq!(result.bytes, Some(expected("hello!AB?")?));
     Ok(())

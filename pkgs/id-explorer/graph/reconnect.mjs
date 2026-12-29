@@ -198,6 +198,7 @@ async function descriptions(ctx, host, targets, counters) {
     items: targets.map((ref, i) => ({ id: "item-" + i, priority: "boot", args: { ref } })),
     policy: ctx.scope.policy, budget: batchBudget, signal: ctx.signal, store: new Map(),
     authorize: row => ctx.gate("download", row.args.ref),
+    get networkMeter() { return host.networkMeter; },
     send: async (body, signal) => {
       for (const { args } of body.items) await ctx.gate("download", args.ref);
       return host.send({ ...body, scope: ctx.scope }, signal);

@@ -231,6 +231,54 @@ fn branch(
     Ok(MergeBranch { tip, batches })
 }
 
+mod history;
+pub use history::{DocumentHistory, RecordedRevision};
+
+struct VerifiedPaths {
+    heads: BTreeSet<String>,
+    spans: BTreeMap<String, Vec<(MergeBatch, u64)>>,
+}
+
+fn authenticated(
+    rows: &impl ReadableTable<&'static str, &'static [u8]>,
+    d: &Descriptor,
+    dag: &Dag,
+    owner: [u8; 32],
+    mut authorized: impl FnMut(&Batch) -> bool,
+) -> Result<VerifiedPaths> {
+    let mut seed = NoteCheckpoints::new();
+    let mut history = Vec::new();
+    let mut spans = BTreeMap::new();
+    let mut budget = Budget {
+        batches: 512,
+        bytes: 4 * MAX_BYTES,
+    };
+    let signer = hex::encode(owner);
+    for s in dag.values() {
+        let event = admitted(rows, d, s, owner)?;
+        if let NoteOp::Create { content } = &event.op {
+            seed.create_with_access(event.id, owner, content.clone(), scoped())?;
+        }
+        history.push(event);
+        let span = budget.span(rows, dag, s, &signer, &mut authorized)?;
+        spans.insert(s.head.clone(), span);
+    }
+    let notes = NoteCheckpoints::from_events_with_policies(history, seed.policies()?)?;
+    let origin = hash(&d.origin)?;
+    ensure!(
+        notes.recorded_access(origin) == Some((owner, scoped()))
+            && notes.may_read(origin, owner, &GroupRoles::none()),
+        "unauthorized or invalid fork"
+    );
+
+    let heads = notes
+        .heads(origin)?
+        .into_iter()
+        .map(|id| id.to_hex())
+        .collect();
+    Ok(VerifiedPaths { heads, spans })
+}
+
 impl DocumentLog {
     /// Read two ordered, incomparable pins and their unique merge base in one
     /// database view. The host supplies the namespace owner, trusted editor
@@ -242,7 +290,7 @@ impl DocumentLog {
         owner: [u8; 32],
         ceiling: &str,
         build: &str,
-        mut authorized: impl FnMut(&Batch) -> bool,
+        authorized: impl FnMut(&Batch) -> bool,
     ) -> Result<Divergence> {
         let tx = self.db.begin_read()?;
         let rows = tx.open_table(RECORDS)?;
@@ -256,29 +304,9 @@ impl DocumentLog {
             "expected divergent pins"
         );
 
-        let mut seed = NoteCheckpoints::new();
-        let mut history = Vec::new();
-        let mut spans = BTreeMap::new();
-        let mut budget = Budget {
-            batches: 512,
-            bytes: 4 * MAX_BYTES,
-        };
-        let signer = hex::encode(owner);
-        for s in dag.values() {
-            let event = admitted(&rows, &d, s, owner)?;
-            if let NoteOp::Create { content } = &event.op {
-                seed.create_with_access(event.id, owner, content.clone(), scoped())?;
-            }
-            history.push(event);
-            let span = budget.span(&rows, &dag, s, &signer, &mut authorized)?;
-            spans.insert(s.head.clone(), span);
-        }
-        let notes = NoteCheckpoints::from_events_with_policies(history, seed.policies()?)?;
-        let origin = hash(&d.origin)?;
+        let VerifiedPaths { heads, mut spans } = authenticated(&rows, &d, &dag, owner, authorized)?;
         ensure!(
-            notes.recorded_access(origin) == Some((owner, scoped()))
-                && notes.may_read(origin, owner, &GroupRoles::none())
-                && notes.heads(origin)?.len() == 2,
+            heads.len() == 2 && parents.iter().all(|id| heads.contains(*id)),
             "unauthorized or invalid fork"
         );
 

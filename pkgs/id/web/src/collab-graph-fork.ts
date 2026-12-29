@@ -49,6 +49,104 @@ function same(bytes: Uint8Array, pm: unknown) {
   return bytes.length === expected.length && bytes.every((value, i) => value === expected[i]);
 }
 
+// These rows must come from the native authenticated document history,
+// never the guest or a catalog decision. A merge has two valid identities:
+// its retained publication and the same signed checkpoint registered anew.
+type HistoryRow = {
+  parents: string[];
+  snapshot: string;
+  bytes: number;
+  object: string;
+  checkpointObject: string;
+  merge: null | { receipt: { base: string; objects: string[]; target: string } };
+};
+type History = { doc: string; revisions: Record<string, HistoryRow> };
+
+export function historyRevision(doc: string, tip: GraphDivergence["base"], row: HistoryRow, selected?: string) {
+  const checkpoint = graphDocumentRevision(doc, tip);
+  requireGraph(
+    row &&
+      row.checkpointObject === checkpoint.id &&
+      row.snapshot === checkpoint.file.hash &&
+      row.bytes === checkpoint.bytes.length,
+    "history checkpoint",
+  );
+  let published = checkpoint;
+  if (row.merge !== null) {
+    const { receipt } = row.merge;
+    const [base, left, right] = receipt.objects;
+    requireGraph(
+      receipt.objects.length === 3 &&
+        new Set(receipt.objects).size === 3 &&
+        row.parents.length === 2 &&
+        row.parents[0] !== row.parents[1] &&
+        receipt.target === row.object,
+      "history parents",
+    );
+    const source = graphRecord({
+      schema: "id.collab.merge-parents/v1",
+      doc,
+      base,
+      left,
+      right,
+      baseHead: receipt.base,
+      parents: row.parents,
+    }).id;
+    published = fileFor(tip.pm, source);
+  }
+  requireGraph(published.id === row.object, "history object");
+  if (selected === checkpoint.id) return checkpoint;
+  requireGraph(selected === undefined || selected === published.id, "history selection");
+  return published;
+}
+
+// Owner-local divergence. The host reloads an authenticated native
+// projection on every catalog operation. A snapshot or a matching document
+// label alone cannot authorize the creation of a new fork relationship.
+export function graphDocumentBranches(
+  load: (actor: string) => GraphDivergence,
+  classification: string,
+  history?: (actor: string) => History,
+) {
+  function read(actor: string) {
+    const path = load(actor);
+    const current = history?.(actor);
+    if (history) requireGraph(current?.doc === path.doc && classification === "private", "history document");
+    const revision = (tip: GraphDivergence["base"]) => ({
+      ...(current ? historyRevision(path.doc, tip, current.revisions[tip.head]) : graphDocumentRevision(path.doc, tip)),
+      document: path.doc,
+      classification,
+    });
+    const base = revision(path.base),
+      left = revision(path.left),
+      right = revision(path.right);
+    return { path, base, left, right };
+  }
+  const documentMerge = graphDocumentMerge((_pins, actor) => {
+    const { base, left, right, path } = read(actor);
+    return { path, objects: [base.id, left.id, right.id] };
+  });
+  type Input = { base: Revision; output: Omit<Revision, "document">; classification: string };
+  function documentRevision(input: Input, actor: string) {
+    const { path, base, left, right } = read(actor);
+    const { output } = input;
+    if (
+      input.base.document !== path.doc ||
+      input.classification !== classification ||
+      input.base.id !== base.id ||
+      !same(input.base.bytes, path.base.pm)
+    )
+      return false;
+    // Prove that both authenticated step paths fold from this exact base.
+    mergeGraphDocument(path);
+    return (
+      (output.id === left.id && same(output.bytes, path.left.pm)) ||
+      (output.id === right.id && same(output.bytes, path.right.pm))
+    );
+  }
+  return { read, documentRevision, documentMerge };
+}
+
 export function graphDocumentMerge(resolve: Resolve) {
   return ({ base, left, right, resolutions }: Request, actor: string) => {
     const pins = { doc: base.document, base: base.id, left: left.id, right: right.id };

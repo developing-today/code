@@ -25,7 +25,9 @@
 ## 1. Architecture & 2025–2026 Evolution
 
 ### 1.1 Flame on Flutter `3.47` (Dart `3.13`)
+
 Flame is a modular, code-first 2D game engine layered directly on top of Flutter's `RenderObject` / `Canvas` pipeline:
+
 - **Hybrid App + Game Loop**: Because a Flame game is an ordinary Flutter widget (`GameWidget`), menus, settings, accessibility overlays, purchases, and navigation reuse standard Flutter widgets without building a bespoke in-engine UI toolkit.
 - **Impeller Everywhere Native (Flutter `3.47`, Aug 2026)**:
   - **Mobile**: Default on iOS (Metal) and Android API 29+ (Vulkan, default since `3.27`, OpenGL ES fallback below API 29). Flutter `3.27+` handles Android 16 KB page alignment for the engine itself, though third-party native FFI plugins still require 16 KB ELF audits.
@@ -34,7 +36,9 @@ Flame is a modular, code-first 2D game engine layered directly on top of Flutter
 - **WebAssembly (`skwasm` + WasmGC)**: Flutter Web builds via `flutter build web --wasm` emit both a WasmGC binary (`skwasm` slim Skia renderer) and a JS fallback for non-WasmGC browsers, while blocking packages that still depend on legacy `dart:html` (must use `package:web` and `dart:js_interop`).
 
 ### 1.2 Solar2D (`2025.3721` → `2026.3739`)
+
 Forked open-source (MIT) from Corona SDK in 2020 and maintained via community sponsorships:
+
 - **Fast Lua 2D Core**: Pairs Lua scripting with an integrated Box2D physics engine (including `#858` in `2025.3726` fixing a Box2D joint use-after-free crash on world deletion), instant desktop simulator live-reload, and a directory of GitHub-hosted native plugins (`com.solar2d` / `com.coronalabs`).
 - **2025–2026 Maintenance Reality**: Active builds reached `2026.3739` (Nov 26, 2026), focused primarily on keeping iOS/tvOS/macOS and Android (API 35 + 16 KB page alignment) store-compliant rather than rewriting the renderer for Vulkan/WebGPU.
 
@@ -42,15 +46,15 @@ Forked open-source (MIT) from Corona SDK in 2020 and maintained via community sp
 
 ## 2. Comparative Matrix: Flame (`3.47`) vs. Solar2D (`2026.3739`) vs. Godot `4.8`, Defold `1.14` & LÖVE `12`
 
-| Dimension | Flame (Flutter `3.47` / Dart `3.13`) | Solar2D (`2026.3739`, Nov 2026) | Godot `4.8` (Dec 2026) | Defold `1.14` (2026) | LÖVE `12` (2025–2026) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **License** | **MIT** (Flame) + BSD-3 (Flutter) | **MIT** | **MIT** | Defold License (source-available, \$0) | **zlib** |
-| **Language** | Dart (`3.13`, AOT native + WasmGC) | Lua | GDScript / C# / GDExtension | Lua / Native Extensions | Lua / LuaJIT |
-| **Visual Editor** | None (code-first; Tiled/Rive plugins) | Simulator only (no scene editor) | Full 2D/3D scene & tile editor | Full 2D/3D editor | None (code-first) |
-| **Native Renderer** | **Impeller** (Vulkan/Metal/DX on mobile & desktop) | Legacy OpenGL / Metal | Vulkan, DX12, Metal, GLES3 | Vulkan, OpenGL, WebGPU | Vulkan, Metal, OpenGL |
-| **Web / Wasm** | **`skwasm` (WasmGC) + JS fallback** (Skia; no HTML renderer) | **Beta HTML5/Wasm** (known focus/audio/OOB issues) | Wasm + SIMD | **~1.06 MB Wasm + WebGPU** | Web port community-maintained |
-| **Android 16 KB** | Engine aligned (`3.27+`); audit native plugins | Core aligned (`2025.3721+`); 3P `.so` plugins break | Production aligned | Production aligned | Manual NDK packaging |
-| **Best-Fit Niche** | 2D casual/arcade games embedded inside Flutter apps | Legacy Corona/Lua mobile 2D apps | General indie 2D/3D & tools | Ultra-small Web + mobile 2D | Rapid Lua 2D prototypes |
+| Dimension           | Flame (Flutter `3.47` / Dart `3.13`)                         | Solar2D (`2026.3739`, Nov 2026)                     | Godot `4.8` (Dec 2026)         | Defold `1.14` (2026)                   | LÖVE `12` (2025–2026)         |
+| :------------------ | :----------------------------------------------------------- | :-------------------------------------------------- | :----------------------------- | :------------------------------------- | :---------------------------- |
+| **License**         | **MIT** (Flame) + BSD-3 (Flutter)                            | **MIT**                                             | **MIT**                        | Defold License (source-available, \$0) | **zlib**                      |
+| **Language**        | Dart (`3.13`, AOT native + WasmGC)                           | Lua                                                 | GDScript / C# / GDExtension    | Lua / Native Extensions                | Lua / LuaJIT                  |
+| **Visual Editor**   | None (code-first; Tiled/Rive plugins)                        | Simulator only (no scene editor)                    | Full 2D/3D scene & tile editor | Full 2D/3D editor                      | None (code-first)             |
+| **Native Renderer** | **Impeller** (Vulkan/Metal/DX on mobile & desktop)           | Legacy OpenGL / Metal                               | Vulkan, DX12, Metal, GLES3     | Vulkan, OpenGL, WebGPU                 | Vulkan, Metal, OpenGL         |
+| **Web / Wasm**      | **`skwasm` (WasmGC) + JS fallback** (Skia; no HTML renderer) | **Beta HTML5/Wasm** (known focus/audio/OOB issues)  | Wasm + SIMD                    | **~1.06 MB Wasm + WebGPU**             | Web port community-maintained |
+| **Android 16 KB**   | Engine aligned (`3.27+`); audit native plugins               | Core aligned (`2025.3721+`); 3P `.so` plugins break | Production aligned             | Production aligned                     | Manual NDK packaging          |
+| **Best-Fit Niche**  | 2D casual/arcade games embedded inside Flutter apps          | Legacy Corona/Lua mobile 2D apps                    | General indie 2D/3D & tools    | Ultra-small Web + mobile 2D            | Rapid Lua 2D prototypes       |
 
 ---
 
@@ -69,14 +73,15 @@ Forked open-source (MIT) from Corona SDK in 2020 and maintained via community sp
 2. **Plugin / Native `.so` 16 KB CI Gate (from Solar2D & Flutter)**: Both ecosystems demonstrate that engine-level 16 KB alignment is insufficient—our Android CI gate (`android-16kb-alignment-ci-gate`) must inspect **every bundled `.so`** (including third-party audio, physics, or crypto libraries) inside the final APK/AAB before release.
 3. **WebGPU vs. Skia-Wasm Footprint**: Flutter Web's lack of Impeller/WebGPU and Solar2D's beta HTML5 constraints reinforce why ROC Arcade's browser target should stay on a lean **Rust/`wgpu` or Defold-class WebGPU/Wasm** runtime rather than pulling in a full UI framework's Skia-Wasm bundle.
 4. **Distinguishing Verified Facts vs. Community Claims**:
-   - *Verified facts*: Flutter `3.47.6` / Dart `3.13` (Oct 2026), Impeller desktop default in `3.47`, Flutter `3.29` HTML renderer removal, `skwasm` WasmGC + JS fallback, `flame_3d` `0.3.2`, Solar2D `2025.3721`/`2025.3726` (`#858`, `#860`, `#862`) and `2026.3739` (Nov 26, 2026) releases, and Solar2D Play Console 16 KB third-party plugin failures.
-   - *Practitioner estimates*: Mid-tier Android Impeller `saveLayer` cost (~2–4 ms) and generic "40–50% faster delivery" Flutter marketing claims.
+   - _Verified facts_: Flutter `3.47.6` / Dart `3.13` (Oct 2026), Impeller desktop default in `3.47`, Flutter `3.29` HTML renderer removal, `skwasm` WasmGC + JS fallback, `flame_3d` `0.3.2`, Solar2D `2025.3721`/`2025.3726` (`#858`, `#860`, `#862`) and `2026.3739` (Nov 26, 2026) releases, and Solar2D Play Console 16 KB third-party plugin failures.
+   - _Practitioner estimates_: Mid-tier Android Impeller `saveLayer` cost (~2–4 ms) and generic "40–50% faster delivery" Flutter marketing claims.
 
 ---
 
 ## 5. Cross-Linked Catalog & Primary Sources
 
 ### Related Catalog Entries
+
 - [Godot 4.8 (Dec 2026) — Docks, Embedded 2D Edit, Texture Streaming & Android SDK Refresh](./godot-48-dec-2026-docks-embedded-2d-edit-texture-streaming-and-android-sdk-refresh.md)
 - [Defold 1.12 — 1.06 MB Wasm HTML5 Builds, WebGPU Backend & Engine Throttling](./defold-112-2026-106mb-wasm-html5-builds-webgpu-backend-engine-throttling-font-collections-and-mdns-debugging-2026.md)
 - [LÖVE 12.0 Milestone — Vulkan/Metal, Compute Shaders & HiDPI Mobile Gaps](./love-12-0-milestone-2025-2026-vulkan-metal-compute-shaders-nightly-commercial-use-and-hidpi-mobile-gaps-2026.md)
@@ -85,6 +90,7 @@ Forked open-source (MIT) from Corona SDK in 2020 and maintained via community sp
 - [DragonRuby GTK & Heaps.io — 2D Arcade Engines (2026)](./dragonruby-gtk-and-heaps-io-2d-arcade-engines-2026.md)
 
 ### Primary References
+
 - Open-Source Game Engines Compared (Nov 15, 2026 — Flame, Godot, Bevy, Defold): https://futigo.io/insights/open-source-game-engines-compared-2026
 - Top Flutter Development Trends 2026 (Oct 4, 2026 — Flutter `3.47.6`, Dart `3.13`, Impeller Desktop, Flame `2.0`): https://www.monterail.com/blog/flutter-development-trends
 - Flutter Performance Deep Dive — Skia, Impeller, `skwasm` & 16 KB Alignment (May 4, 2026): https://medium.com/@m.m.shahmeh/flutter-performance-deep-dive-skia-impeller-and-the-frame-pipeline-e1b82fd1d3a5

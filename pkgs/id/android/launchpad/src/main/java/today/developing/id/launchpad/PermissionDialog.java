@@ -37,26 +37,22 @@ final class PermissionDialog implements AutoCloseable {
     };
     private final Activity activity;
     private final WebView view;
-    private final String app, publisher, build, page;
+    private final PermissionAdmission.Session session;
+    private final String app, publisher, build;
     private final WebMessagePort port;
     private AlertDialog dialog;
     private PermissionSheet pending;
     private boolean closed;
-    private final Runnable expire = () -> {
-        if (pending != null) finish(pending, null);
-    };
+    private Runnable expire;
 
-    PermissionDialog(Activity owner, WebView trusted, String app, String publisher, String build) {
+    PermissionDialog(Activity owner, WebView trusted, PermissionAdmission.Session session) {
         this.activity = owner;
         this.view = trusted;
-        this.app = app;
-        this.publisher = publisher;
-        this.build = build;
-        page = OfflineAssets.page(app);
-        if (page == null || !publisher.matches("[A-Za-z0-9._-]{1,128}") ||
-                !build.matches("[0-9a-f]{64}") || !current()) {
-            throw new IllegalArgumentException("Admitted player required");
-        }
+        this.session = session;
+        app = session.request.app;
+        publisher = session.request.publisher;
+        build = session.request.build;
+        if (!current()) throw new IllegalArgumentException("Admitted player required");
         WebMessagePort[] pair = trusted.createWebMessageChannel();
         port = pair[0];
         try {
@@ -70,7 +66,8 @@ final class PermissionDialog implements AutoCloseable {
                     }
                 }
             });
-            trusted.postWebMessage(new WebMessage(PermissionSheet.PROTOCOL, new WebMessagePort[]{pair[1]}),
+            if (!current()) throw new IllegalStateException("Binding withdrawn");
+            trusted.postWebMessage(new WebMessage(session.request.protocol(), new WebMessagePort[]{pair[1]}),
                     Uri.parse("https://appassets.androidplatform.net"));
         } catch (RuntimeException unavailable) {
             close();
@@ -80,7 +77,7 @@ final class PermissionDialog implements AutoCloseable {
 
     private boolean current() {
         return !closed && !activity.isFinishing() && !activity.isDestroyed() && view.isAttachedToWindow()
-                && page.equals(view.getUrl());
+                && session.current();
     }
 
     private void receive(String data) throws JSONException {
@@ -91,7 +88,12 @@ final class PermissionDialog implements AutoCloseable {
             return;
         }
         PermissionSheet.require(pending == null && activity.hasWindowFocus());
-        pending = new PermissionSheet(data, app, publisher, build, System.currentTimeMillis());
+        try {
+            pending = new PermissionSheet(data, app, publisher, build, System.currentTimeMillis());
+        } catch (PermissionSheet.Expired stale) {
+            reply(stale.id, null);
+            return;
+        }
         show(pending);
     }
 
@@ -104,10 +106,13 @@ final class PermissionDialog implements AutoCloseable {
         return label;
     }
 
-    private EditText number(LinearLayout box, String name, String value) {
+    private EditText number(LinearLayout box, String name, String value, int digits) {
         EditText input = new EditText(activity);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER);
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16)});
+        // Ask for the number keyboard without a digit-stripping key listener.
+        // Keep one excess character so an oversized paste stays invalid.
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setRawInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(digits + 1)});
         input.setHint(name);
         input.setContentDescription(name);
         input.setText(value);
@@ -118,11 +123,12 @@ final class PermissionDialog implements AutoCloseable {
     private final class Row {
         final PermissionSheet.Ask ask;
         final Spinner choice;
-        final EditText uses, seconds;
+        final EditText uses, seconds, per, total;
 
         Row(LinearLayout box, PermissionSheet.Ask ask, boolean standing) {
             this.ask = ask;
             text(box, ask.title, true);
+            if (ask.currency != null) text(box, ask.currency.terms, false);
             if (ask.warning) text(box, "This exceeds the app’s declared permissions.", true);
             text(box, "Up to " + ask.maxUses + " uses, until " + new Date(ask.expires), false);
             if (!ask.reason.isEmpty() || !ask.context.isEmpty()) {
@@ -137,13 +143,24 @@ final class PermissionDialog implements AutoCloseable {
             choice.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item,
                     Arrays.copyOf(OPTIONS, standing ? 5 : 4)));
             box.addView(choice);
-            uses = number(box, "Maximum uses", Long.toString(ask.maxUses));
-            seconds = number(box, "Optional shorter duration in seconds", "");
+            text(box, "Maximum uses", true);
+            uses = number(box, "Maximum uses", Long.toString(ask.maxUses), 16);
+            text(box, "Optional shorter duration in seconds", true);
+            seconds = number(box, "Optional shorter duration in seconds", "", 16);
+            if (ask.currency != null && ask.currency.per != null) {
+                text(box, "Limit per charge in minor units", true);
+                per = number(box, "Limit per charge", ask.currency.per.toString(), 39);
+                text(box, "Total charge limit in minor units", true);
+                total = number(box, "Total charge limit", ask.currency.total.toString(), 39);
+            } else {
+                per = total = null;
+            }
         }
 
         JSONObject read(long now) throws JSONException {
             return ask.answer(ACTIONS[choice.getSelectedItemPosition()],
-                    uses.getText().toString(), seconds.getText().toString(), now);
+                    uses.getText().toString(), seconds.getText().toString(), now,
+                    per == null ? null : per.getText().toString(), total == null ? null : total.getText().toString());
         }
     }
 
@@ -170,22 +187,25 @@ final class PermissionDialog implements AutoCloseable {
                 .setOnCancelListener(d -> finish(sheet, null))
                 .create();
         dialog.show();
-        long remaining = 300000;
-        for (PermissionSheet.Ask ask : sheet.asks) {
-            remaining = Math.min(remaining, ask.expires - System.currentTimeMillis());
+        long remaining = Math.min(300000L, sheet.expires - System.currentTimeMillis());
+        expire = () -> finish(sheet, null);
+        if (remaining <= 0 || !view.postDelayed(expire, remaining)) {
+            finish(sheet, null);
+            return;
         }
-        view.postDelayed(expire, Math.max(0, remaining));
         View apply = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
         apply.setFilterTouchesWhenObscured(true);
         apply.setOnClickListener(v -> {
-            if (pending != sheet || !current()) { close(); return; }
+            if (pending != sheet) return;
+            if (!current()) { close(); return; }
             try {
                 long now = System.currentTimeMillis();
+                if (sheet.expired(now)) { finish(sheet, null); return; }
                 JSONArray choices = new JSONArray();
                 for (Row row : rows) choices.put(row.read(now));
                 finish(sheet, choices);
             } catch (JSONException invalid) {
-                error.setText("Check the use limits and expiry, or deny access.");
+                error.setText("Check the use limits, charge limits and expiry, or deny access.");
                 scroll.fullScroll(View.FOCUS_DOWN);
             }
         });
@@ -195,9 +215,13 @@ final class PermissionDialog implements AutoCloseable {
     private void finish(PermissionSheet sheet, JSONArray choices) {
         if (pending != sheet) return;
         dismiss();
+        reply(sheet.id, sheet.expired(System.currentTimeMillis()) ? null : choices);
+    }
+
+    private void reply(String id, JSONArray choices) {
         if (!current()) { close(); return; }
         try {
-            JSONObject reply = new JSONObject().put("id", sheet.id)
+            JSONObject reply = new JSONObject().put("id", id)
                     .put("choices", choices == null ? JSONObject.NULL : choices);
             port.postMessage(new WebMessage(reply.toString()));
         } catch (JSONException | RuntimeException failure) {
@@ -206,7 +230,8 @@ final class PermissionDialog implements AutoCloseable {
     }
 
     private void dismiss() {
-        view.removeCallbacks(expire);
+        if (expire != null) view.removeCallbacks(expire);
+        expire = null;
         pending = null;
         AlertDialog active = dialog;
         dialog = null;
@@ -219,5 +244,6 @@ final class PermissionDialog implements AutoCloseable {
         dismiss();
         try { port.postMessage(new WebMessage("{\"closed\":true}")); } catch (RuntimeException ignored) {}
         try { port.close(); } catch (RuntimeException ignored) {}
+        session.close();
     }
 }

@@ -2,12 +2,20 @@
 //! on-disk format. No web server, remote fallback or ambient data store.
 use std::process::Command;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ed25519_dalek::SigningKey;
 use id::graph::{GraphStore, document::LOG_FILE};
 use id_core::portable_graph::cid;
 use id_store::collab_graph::{Descriptor, DocumentLog, snapshot_bytes, witness::NoteWitness};
 use serde_json::json;
+
+#[expect(clippy::expect_used)]
+fn id_command() -> Command {
+    let executable = std::env::var_os("CARGO_BIN_EXE_id")
+        .or_else(|| option_env!("CARGO_BIN_EXE_id").map(Into::into))
+        .expect("Cargo or the test runner must provide CARGO_BIN_EXE_id");
+    Command::new(executable)
+}
 
 #[test]
 fn cat_by_descriptor_and_signed_name() -> Result<()> {
@@ -41,7 +49,7 @@ fn cat_by_descriptor_and_signed_name() -> Result<()> {
             .owner
     };
     let cat = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_id"))
+        id_command()
             .args(["cat", "--document-store"])
             .arg(root)
             .args(["--document-key", &principal])
@@ -73,8 +81,12 @@ fn cat_reads_verified_editor_revision() -> Result<()> {
     let root = std::path::PathBuf::from(std::env::var("ID_GRAPH_COLLECTION")?);
     let receipt: serde_json::Value =
         serde_json::from_slice(&std::fs::read(std::env::var("ID_GRAPH_EDITOR_READ")?)?)?;
-    let id = receipt["initial"]["doc"].as_str().unwrap();
-    let head = receipt["checkpoint"]["head"].as_str().unwrap();
+    let id = receipt["initial"]["doc"]
+        .as_str()
+        .context("receipt missing initial.doc string")?;
+    let head = receipt["checkpoint"]["head"]
+        .as_str()
+        .context("receipt missing checkpoint.head string")?;
     let key = *p2panda_core::SigningKey::from_bytes(&[10; 32])
         .verifying_key()
         .as_bytes();
@@ -99,7 +111,7 @@ fn cat_reads_verified_editor_revision() -> Result<()> {
             .owner
     };
     let cat = |key: &str, args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_id"))
+        id_command()
             .args(["cat", "--document-store"])
             .arg(&root)
             .args(["--document-key", key])

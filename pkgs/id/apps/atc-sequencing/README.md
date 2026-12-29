@@ -83,9 +83,13 @@ Commands are canonicalised before anything is recorded: case-insensitive, surrou
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app atc-sequencing
 ```
 
 ## Host ABI & Platform Contracts
@@ -113,3 +117,11 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/stdio/build.sh
   `outcome == "in_progress"` and unpaused (`1000` ms on wave 1, `800` ms on
   wave 2, `600` ms on wave 3, stepping `-50` ms per endless wave down to a
   `300` ms floor at `wave >= 9`), and `"{}"` when paused, won, or lost.
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

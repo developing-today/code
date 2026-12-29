@@ -1,7 +1,9 @@
 // Private wallet adapter (#32571, #32793). An authenticated decision can
 // suppress a future prompt. Nothing loaded here can authorize an effect.
 import { descriptor, digest } from "../../graph/pack.mjs";
+import { paymentOp, paymentScope } from "./currency-scope.mjs";
 import { keyOf } from "./scopes.mjs";
+import { verifyPermission } from "./escalation-capability.mjs";
 import { escalationState } from "./escalation.mjs";
 import { verifyDecision } from "./launch.mjs";
 
@@ -18,6 +20,7 @@ function check(value) {
 }
 
 function scopeKey(scope) {
+  if (paymentOp(scope?.op)) return keyOf(paymentScope(scope));
   if (exact(scope, ["op"]) && scope.op === "time.tick") return scope.op;
   check(exact(scope, ["op", "ref"]) && scope.op === "graph.get" && ref(scope.ref));
   return scope.ref;
@@ -38,7 +41,8 @@ export async function readEscalation(item, publicKey) {
   const proof = { record, signature: Uint8Array.from(signature.match(/../g), pair => parseInt(pair, 16)) };
   check(await verifyDecision(publicKey, proof));
   const event = JSON.parse(record);
-  check(exact(event, ["schema", "actor", "appKey", "app", "publisher", "buildSha256", "admission",
+  const delegated = Object.hasOwn(event, "delegation");
+  check(exact(event, [...(delegated ? ["delegation"] : []), "schema", "actor", "appKey", "app", "publisher", "buildSha256", "admission",
     "session", "at", "nonce", "scope", "requested", "outOfCeiling", "decision", "grant"]) &&
     record === JSON.stringify(event) && event.schema === schema && hex(event.appKey) && hex(event.buildSha256) &&
     ref(event.admission) && token(event.session) && positive(event.at) && typeof event.nonce === "string" &&
@@ -47,6 +51,7 @@ export async function readEscalation(item, publicKey) {
     positive(event.requested.expires) && positive(event.requested.maxUses) &&
     (event.decision === "grant" ? !!event.grant :
       (event.decision === "never" || event.decision === "deny") && event.grant === null));
+  if (delegated) await verifyPermission(event, publicKey);
   return { item: { id, file, bytes }, event, key: scopeKey(event.scope) };
 }
 

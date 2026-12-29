@@ -85,6 +85,48 @@
   flex: 1 1 14rem;
   margin: 0;
 }
+[data-account-ui] section[aria-label="Storage usage"] dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 0.8rem;
+}
+[data-account-ui] section[aria-label="Storage usage"] dl > div {
+  background: var(--tint);
+  padding: 0.85rem;
+  border-radius: var(--corner);
+}
+[data-account-ui] section[aria-label="Storage usage"] dt {
+  font-weight: 650;
+}
+[data-account-ui] section[aria-label="Storage usage"] dd {
+  margin: 0.3rem 0 0;
+}
+[data-account-ui] section[aria-label="Storage usage"] button {
+  display: inline-block;
+  margin: 0.25rem 0.4rem 0.25rem 0;
+  max-width: 100%;
+  white-space: normal;
+}
+[data-account-ui] .stage-scroll {
+  overflow-x: auto;
+}
+[data-account-ui] .stage-scroll table {
+  border-collapse: collapse;
+  white-space: nowrap;
+  width: 100%;
+}
+[data-account-ui] .stage-scroll :is(th, td) {
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+[data-account-ui] .stage-scroll th:first-child {
+  text-align: left;
+}
+[data-account-ui] .stage-scroll thead {
+  background: var(--tint);
+}
 [data-account-ui] .review-columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
@@ -196,4 +238,21 @@
   [data-account-ui] .actions button {
     flex: 1 1 auto;
   }
+}
+
+/* The authenticated host opens this page over its existing shell. */
+button[data-private-review] {
+  min-height: 44px;
+}
+dialog.private-review-page[data-account-ui] {
+  box-sizing: border-box;
+  width: min(70rem, 100% - 1rem);
+  max-height: calc(100dvh - 1rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--corner);
+}
+dialog.private-review-page::backdrop {
+  background: rgb(6 23 30 / 60%);
 }

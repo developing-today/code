@@ -60,7 +60,7 @@ never included.
 
 ## Manifest contract (`app.toml`)
 
-- **App:** `id = "sudoku"`, `name = "Sudoku"`, `version = "0.1.0"`
+- **App:** `id = "sudoku"`, `name = "Sudoku"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/sudoku"`
 - **Platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
@@ -72,7 +72,7 @@ never included.
 From the repository root (remote CI is the supported verification path):
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/sudoku/game/main.roc  # 32 inline expects in game/Game.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/sudoku/game/main.roc  # 34 inline expects in game/Game.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/sudoku/stdio/build.sh
@@ -90,14 +90,14 @@ and a three-mistake loss to completion.
 
 ## Host ABI & Platform Contracts
 
-`sudoku` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/sudoku"`, `wasm_bundle = "web/sudoku-web.wasm"`):
+`sudoku` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in [`app.toml`](app.toml) (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/sudoku"`, `wasm_bundle = "web/sudoku-web.wasm"`):
 
-- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
-- **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/sudoku`.
-- **`roc-stdio`** (`stdio/main.roc` -> `Game.stdio_program`): Exposes the line-mode stdio entrypoint directly from `Game.stdio_program`.
+- **`roc-world`** (`program/main.roc` -> `Game.program` at `game/Game.roc:48-58`): Binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) targeting the Wasm32 8-callback Plaza guest ABI v1 (`plaza_*`, `plaza_abi_version() -> 1`) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md), built via `program/build.sh` (`--target=wasm32 --wasm-memory=8454144`) to `program/sudoku.wasm` for Plaza host execution and text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- **`roc-web-wasm`** (`web/main.roc` -> `Game.program` at `game/Game.roc:48-58`): Binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) targeting the 8-callback Web Wasm ABI v1 (`web_*`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), built via `web/build.sh` (`--target=wasm32 --wasm-memory=8454144`) to `web/sudoku-web.wasm` for browser WASM adapter delivery at `/sudoku`.
+- **`roc-stdio`** (`stdio/main.roc` -> `Game.stdio_program` at `game/Game.roc:59-64`): Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) targeting the native `x64musl` 3-callback stdio host (`roc_init`, `roc_update`, `roc_view`), built via `stdio/build.sh` (`--target=x64musl`) to `stdio/sudoku-stdio` and driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 
 ### Capabilities & Wants Contract
 
-- **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`game/Game.roc:795-796`)**: `wants = |_model| "{}"` emits an empty capability request object on every state.
+- **Manifest declaration (`app.toml:22-23`)**: `purity = "pure"`, `permissions = []`.
+- **Runtime `wants` (`game/Game.roc:822-823`)**: `wants = |_model| "{}"` emits an empty capability request object on every state under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

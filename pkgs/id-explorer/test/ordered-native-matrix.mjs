@@ -8,14 +8,14 @@ import test from "node:test";
 import { nativePublicCache } from "../graph/native-ordered-cache.mjs";
 import { orderedCache } from "../graph/ordered-reads.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
-import { expectations, probe } from "./ordered-read-fixture.mjs";
+import { capacity, expectations, probe } from "./ordered-read-fixture.mjs";
 
 async function setup(t, bytes) {
   const dir = await mkdtemp(join(tmpdir(), "graph-read-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  return async job => {
+  return async (job, budget = bytes) => {
     const cache = nativePublicCache({ executable: process.env.ID_ORDERED_CACHE,
-      path: join(dir, "host.redb"), bytes, scope: "anonymous-v1" });
+      path: join(dir, "host.redb"), bytes: budget, scope: "anonymous-v1" });
     try {
       return await job(cache, orderedCache(cache, "anonymous-v1", "public"));
     } finally {
@@ -27,7 +27,7 @@ async function setup(t, bytes) {
 test("same ordered read matrix after each native host exits", async t => {
   const run = await setup(t, 256 * 1024);
   for (const [phase, expected] of Object.entries(expectations)) {
-    assert.deepEqual(await run(cache => probe(cache, phase)), expected, phase);
+    assert.deepEqual(await run(cache => probe(cache, phase), capacity(phase)), expected, phase);
   }
 });
 

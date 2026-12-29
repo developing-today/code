@@ -57,9 +57,13 @@ Declared in [`app.toml`](app.toml) and implemented in [`core/App.roc`](core/App.
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/core/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app holdem
 ```
 
 ## Host ABI & Platform Contracts
@@ -88,4 +92,4 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/stdio/build.sh
 Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
-- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `10`–`360` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`60` min).

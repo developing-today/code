@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { tag, cost } from "./backend/fixture.mjs";
-import { caller, request, version, worlds } from "./backend/world-fixture.mjs";
+import { caller, request, version, worldPolicy, worlds } from "./backend/world-fixture.mjs";
 
-async function setup(t) {
-  const host = await worlds(t, [version(1), version(8, { backend: "grove", artifact: tag(93) })]);
+async function setup(t, config = worldPolicy()) {
+  const host = await worlds(t, [version(1), version(8, { backend: "grove", artifact: tag(93) })], config);
   await host.install(1);
   await host.install(1, null, 0, { instance: "a2" });
   await host.install(8, null, 0, { instance: "b1" });
@@ -66,4 +66,28 @@ test("workerd: identical scoped calls on edge and operator placements preserve o
   assert.equal(east.checkpoint, west.checkpoint);
   assert.equal(east.turns, 2);
   assert.equal(west.turns, 2);
+});
+
+test("regional backend calls pin both deployments independently of shard names and recheck on return", async t => {
+  const config = worldPolicy();
+  config.slots[0].region = "north-zone";
+  config.slots[2].region = "south-zone";
+  const { turn, inspect, restart } = await setup(t, config);
+  const who = caller();
+  const invoke = fault => turn("call", request(1), 0, { ...who, fault });
+  assert.equal(await invoke(), "refused");
+  who.link.target.region = "north-zone";
+  assert.equal(await invoke(), "refused");
+  who.link.source.region = "north-zone";
+  assert.equal(await invoke(), "refused");
+  who.link.source.region = "south-zone";
+  who.link.target.region = "south-zone";
+  assert.equal(await invoke(), "refused");
+  who.link.target.region = "north-zone";
+  assert.equal(await invoke("move-source"), "refused");
+  assert.equal((await inspect()).turns, 0);
+  await restart();
+  assert.equal((await invoke()).status, "call");
+  assert.equal((await invoke()).status, "duplicate");
+  assert.equal((await inspect()).turns, 1);
 });

@@ -15,15 +15,18 @@ async function fixture(t) {
   const authority = new NamespaceAuthority(storage);
   await authority.primary(alice);
   await authority.primary(bob);
-  const state = { winner: left, policy: id(4), active: true, hidden: null, calls: 0, key: "c".repeat(64) };
+  const state = { winner: left, policy: id(4), active: true, hidden: null, calls: 0, pins: 0, key: "c".repeat(64) };
   const trust = { active: () => state.active, canRead: id => id !== state.hidden, key: () => state.key };
   const forks = { async resolve(base, actor, options) {
     if (parent !== base || ![alice, bob].includes(actor)) return null;
     const target = options.pin ?? state.winner;
     if (![left, right].includes(target) || target === state.hidden) return null;
     const revision = { id: target === left ? id(5) : id(6) };
-    if (options.pin) return { target, revision, rule: "pin-exact",
-      trace: { target, revision: revision.id, via: "pin-exact" } };
+    if (options.pin) {
+      state.pins++;
+      if (state.onPin) await state.onPin();
+      return { target, revision, rule: "pin-exact", trace: { target, revision: revision.id, via: "pin-exact" } };
+    }
     state.calls++;
     return { target, revision, rule: "float-ranked", trace: { target, via: "ranked", mode: "live",
       policy: state.policy, weights: id(7), winner: target === left ? id(8) : id(9), asOf: Date.now() } };
@@ -61,6 +64,87 @@ test("private signed choices survive restart and replay never consults a fresh r
   await assert.rejects(fresh.replay(second));
 });
 
+test("browser replay binds the receipt to this reader, parent and original signed child proof", async t => {
+  const { open, state, host, choose } = await fixture(t);
+  const saved = await choose(), ledger = await host.remember(saved);
+  state.policy = id(12);
+  state.winner = right;
+  await host.remember(await choose());
+  const reader = open(), calls = state.calls;
+  assert.deepEqual(await reader.replayChoice(parent, ledger), { ...saved, ledger, revision: id(5) });
+  await assert.rejects(reader.replayChoice(right, ledger));
+  await assert.rejects(reader.replayChoice(parent, "invalid"));
+  await assert.rejects(open(bob).replayChoice(parent, ledger));
+  assert.equal((await reader.currentChoices(parent)).ranked.target, right);
+  state.onPin = () => { state.hidden = left; };
+  assert.equal(await reader.replayChoice(parent, ledger), null);
+  state.hidden = null;
+  state.onPin = () => { state.active = false; };
+  await assert.rejects(reader.replayChoice(parent, ledger));
+  assert.equal(state.calls, calls);
+});
+
+test("current receipts match independent pin and rank histories beyond the last 32 entries", async t => {
+  const { open, state, host, choose } = await fixture(t);
+  const pins = [], ranks = [], history = [];
+  // The oracle reduces each rule independently over the entire append-only log.
+  for (const [pinned, count] of [[true, 1], [false, 34], [true, 34]]) {
+    for (let i = 0; i < count; i++) {
+      state.winner = i % 2 ? right : left;
+      const ledger = await host.remember(await choose(pinned ? { pin: state.winner } : { query }));
+      history.push(ledger);
+      (pinned ? pins : ranks).push(ledger);
+      if (![0, 1, 30, 31, 32, 33].includes(i)) continue;
+      const fresh = open(), calls = state.calls, before = state.pins;
+      const { pin, ranked, previous } = await fresh.currentChoices(parent);
+      assert.deepEqual([pin?.ledger, ranked?.ledger, previous?.ledger], [pins.at(-1), ranks.at(-1), ranks.at(-2)]);
+      assert.ok(state.pins - before <= 3);
+      assert.equal(state.calls, calls);
+    }
+  }
+  assert.deepEqual((await host.choices(parent)).map(item => item.ledger), history.slice(-32));
+  assert.equal((await host.replay(pins[0])).target, left);
+  assert.equal((await host.replay(ranks[0])).target, left);
+  assert.equal((await host.replayChoice(parent, ranks[0])).target, left);
+});
+
+test("withdrawal hides current choices without promoting older readable receipts", async t => {
+  const { open, state, host, choose } = await fixture(t);
+  const pin = await host.remember(await choose({ pin: left }));
+  const earlier = await host.remember(await choose());
+  state.winner = right;
+  const fixed = await host.remember(await choose({ pin: right }));
+  const winner = await host.remember(await choose());
+  const empty = { pin: null, ranked: null, previous: null };
+  assert.deepEqual(await open(bob).currentChoices(parent), empty);
+  assert.deepEqual(await host.currentChoices(left), empty);
+  state.hidden = right;
+  assert.deepEqual((await host.choices(parent)).map(item => item.ledger), [pin, earlier]);
+  assert.deepEqual(await open().currentChoices(parent), empty);
+  state.hidden = left;
+  assert.deepEqual(await open().currentChoices(parent), {
+    pin: await host.replay(fixed), ranked: await host.replay(winner), previous: null,
+  });
+  state.hidden = null;
+  assert.deepEqual((await open().currentChoices(parent)).previous, await host.replay(earlier));
+  state.active = false;
+  await assert.rejects(host.currentChoices(parent));
+});
+
+test("a new receipt during verification invalidates the older current snapshot", async t => {
+  const { open, state, host, choose } = await fixture(t);
+  const original = await host.remember(await choose({ pin: left }));
+  const next = await choose({ pin: right });
+  state.onPin = () => {
+    state.onPin = null;
+    return host.remember(next);
+  };
+  const reader = open();
+  await assert.rejects(reader.currentChoices(parent), /Fork selection unavailable/);
+  assert.equal((await reader.currentChoices(parent)).pin.target, right);
+  assert.equal((await reader.replay(original)).target, left);
+});
+
 test("changed winner, changed policy, forged trace, stale UI and switched actor fail closed", async t => {
   const { host, choose, state, sql } = await fixture(t);
   const first = await choose();
@@ -89,4 +173,5 @@ test("a damaged restore cannot return a wrong winner under an authentic ledger I
   sql("UPDATE fork_selections SET record=replace(record,?,?)", left, right);
   await assert.rejects(host.replay(ledger));
   await assert.rejects(host.choices(parent));
+  await assert.rejects(host.currentChoices(parent));
 });

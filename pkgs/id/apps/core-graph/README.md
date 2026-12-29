@@ -120,11 +120,13 @@ quit
 
 ## Build and test
 
+From the repository root:
+
 ```sh
-roc test core/main.roc  # 23 inline expects in core/App.roc
-bash program/build.sh   # roc-world module (program/core-graph.wasm)
-bash web/build.sh       # standalone roc-web-wasm module (web/core-graph-web.wasm)
-bash stdio/build.sh     # native x64musl roc-stdio binary (stdio/core-graph-stdio)
+nix develop ./pkgs/id --command roc test pkgs/id/apps/core-graph/core/main.roc  # 21 inline expects in core/App.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/core-graph/program/build.sh   # roc-world module (program/core-graph.wasm)
+nix develop ./pkgs/id --command bash pkgs/id/apps/core-graph/web/build.sh       # standalone roc-web-wasm module (web/core-graph-web.wasm)
+nix develop ./pkgs/id --command bash pkgs/id/apps/core-graph/stdio/build.sh     # native x64musl roc-stdio binary (stdio/core-graph-stdio)
 ```
 
 ## Host ABI & Platform Contracts

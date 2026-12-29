@@ -112,28 +112,87 @@ test("oracle: fixed vector immediates cannot hide a loop or authorize other SIMD
     0x41,0, 0x41,0, 0xfd,0x09,2,0xa8,0x1f, // load32_splat offset=4008
     0xfd,0x58,0,0xff,0x12,3, // store8_lane offset=2431, lane byte resembles loop
   ];
-  const run = await runIsolated(await fixture(body(...copy)), host());
-  assert.equal(run.ok, true, run.reason);
-  await refused("fuel", await fixture(body(...copy, 3,0x40,0x0c,0,0x0b)),
+  // Each form consumes its own exact operands. Compare the fuel delta
+  // to the number of opcodes, independent of immediate or LEB width.
+  const v = [0x20,1];
+  const pairs = [0x23,0x24,0x25,0x28,0x2c,0x37,0x38,0x3b,0x4f,0x51,0x66,0x79,0x86,0xb1,0xb5,0xce,0xd1,0xd5,0xd6,0xd7,0xd8,0xd9];
+  const unary = [0x4d,0x53,0x64,0x83,0x84,0x89,0xa3,0xa4,0xa7,0xa9,0xc7,0xc9];
+  const shifts = [0x6b,0x6c,0x6d,0x8b,0x8c,0x8d,0xac,0xcb,0xcc,0xcd];
+  const code = op => op < 128 ? [0xfd,op] : [0xfd,op,1];
+  const forms = [
+    [3, [0x41,1, 0xfd,0x0f, 0x1a]],
+    [3, [0x41,0, ...v, 0xfd,0x5b,3,0x80,1,1]],
+    [3, [0x41,1, 0xfd,0x10, 0x1a]],
+    [3, [0x41,0, 0xfd,0x07,0,0x8c,1, 0x1a]],
+    // Bomber Arena emits load64_splat. Both the alignment and last
+    // offset byte resemble loop opcodes, but neither consumes fuel.
+    [3, [0x41,0, 0xfd,0x0a,3,0x83,3, 0x1a]],
+    [4, [...v, 0x41,1, 0xfd,0x1a,3, 0x1a]],
+    [4, [0x41,0, ...v, 0xfd,0x54,0,0x80,1,0x0c, 0x1a]],
+    [4, [0x41,0, ...v, 0xfd,0x57,3,0x80,1,1, 0x1a]],
+    [3, [0x41,0, ...v, 0xfd,0x59,1,0x80,1,3]],
+    ...pairs.map(op => [4, [...v, ...v, ...code(op), 0x1a]]),
+    ...unary.map(op => [3, [...v, ...code(op), 0x1a]]),
+    ...shifts.map(op => [4, [...v, 0x41,1, ...code(op), 0x1a]]),
+  ];
+  const extra = forms.flatMap(([, bytes]) => bytes);
+  const base = await runIsolated(await fixture(body(...copy)), host());
+  assert.ok(base.ok, base.reason);
+  const run = await runIsolated(await fixture(body(...copy, ...extra)), host());
+  assert.ok(run.ok, run.reason);
+  assert.equal(run.metering.fuel - base.metering.fuel, forms.reduce((n, [cost]) => n + cost, 0));
+  await refused("fuel", await fixture(body(...copy, ...extra, 3,0x40,0x0c,0,0x0b)),
     host({}, { budget: { fuel: 1000 } }));
-  await refused("profile", await fixture(body(0x20,1, 0xfd,0x4d, 0x1a))); // v128.not
+  // Adjacent load16_splat and i32x4.lt_u remain outside this profile.
+  await refused("profile", await fixture(body(0x41,0, 0xfd,0x08,1,0, 0x1a)));
+  await refused("profile", await fixture(body(...v, ...v, ...code(0x3a), 0x1a)));
+  // v128.not is emitted by a shipped module. Keep the negative
+  // boundary on unobserved, well-typed integer and float operations.
+  for (const op of [0x60, 0xe0]) // i8x16.abs, f32x4.abs
+    await refused("profile", await fixture(body(...v, ...code(op), 0x1a)));
 });
 
 test("oracle: the compiler weight limit includes every generated control block", () => {
-  // 4096 declared i32 locals. Each nop ends a metered block, as does the final end.
+  // Exactly 4096 locals. Independent block count includes the injected
+  // grow check. Nops and bulk debits must not add any control frames.
   const limit = Math.floor(12_000_000 / 4097);
-  const body = (nops, ...ops) => buildSyntheticRocWasmBytes({}, {
-    initBody: [1,0x80,0x20,0x7f, ...Array(nops).fill(1), ...ops, 0x41,1,0x0b],
+  const body = (blocks, ...ops) => buildSyntheticRocWasmBytes({}, {
+    initBody: [1,0x80,0x20,0x7f, ...Array(blocks).fill([2,0x40,0x0b]).flat(),
+      ...Array(limit + 1).fill(1), ...ops, 0x41,1,0x0b],
   });
-  for (const [blocks, ops] of [
+  for (const [extra, ops] of [
     [0, []],
-    [2, [0x41,0,0x41,0,0x41,0,0xfc,11,0]], // memory.fill
-    [3, [0x41,0,0x40,0,0x1a]], // memory.grow and drop
+    [0, [0x41,0,0x41,0,0x41,0,0xfc,11,0]], // memory.fill
+    [1, [0x41,0,0x40,0,0x1a]], // memory.grow and drop
+    [2, [0x41,0,0x40,0,0x1a, 0x41,0,0x40,0,0x1a]],
   ]) {
-    const nops = limit - blocks - 1;
-    assert.doesNotThrow(() => instrument(body(nops, ...ops), 1));
-    assert.throws(() => instrument(body(nops + 1, ...ops), 1), { code: "size" });
+    const blocks = limit - extra;
+    assert.ok(WebAssembly.validate(instrument(body(blocks, ...ops), 1)));
+    assert.throws(() => instrument(body(blocks + 1, ...ops), 1), { code: "size" });
   }
+});
+
+test("oracle: fuel reaches zero exactly and an unpaid bulk write never executes", async () => {
+  // Pay four instructions plus three bytes, then const and end.
+  const wasm = buildSyntheticRocWasmBytes({}, {
+    initBody: [0, 0x41,0,0x41,37,0x41,3,0xfc,11,0, 0x41,1,0x0b],
+  });
+  const { instance: { exports: ex } } = await WebAssembly.instantiate(instrument(wasm, 1));
+  const target = new Uint8Array(ex.memory.buffer, 0, 3);
+  target.fill(19);
+  ex._id_fuel.value = 6n;
+  assert.throws(() => ex.web_init(0n), WebAssembly.RuntimeError);
+  assert.equal(ex._id_fuel.value, -1n);
+  assert.deepEqual([...target], [19,19,19]);
+  ex._id_fuel.value = 9n;
+  assert.equal(ex.web_init(0n), 1);
+  assert.equal(ex._id_fuel.value, 0n);
+  assert.deepEqual([...target], [37,37,37]);
+  // A trap authored by the guest with ample fuel remains a guest fault.
+  const guest = await fixture(buildSyntheticRocWasmBytes({}, {
+    initBody: [0,0x41,1,0x41,0,0x6e,0x0b],
+  }));
+  await refused("guest", guest);
 });
 
 test("oracle: guest loop pays each back edge and the watchdog works independently of fuel", async () => {
@@ -373,6 +432,25 @@ test("oracle: a Roc Worker consumes exact verified frames, including after inter
   const forged = await refused("replay", { ...request, replay: corrupt }, policy(retained));
   assert.equal(forged.metering.inputBytes, 0);
   t.diagnostic(JSON.stringify({ payload: content.length, frames: expected.length, ...m }));
+});
+
+test("oracle: dropping the entire range journal and the effect step cannot satisfy a retained pin", async t => {
+  const { input, policy, ref } = await rangeFixture();
+  const request = await input([{ ref, start: 1, end: 4 }]);
+  const live = await runIsolated(request, policy());
+  assert.ok(live.ok && live.journalRef && live.events.length === 1);
+  const pull = t.mock.fn(assert.fail), resolve = t.mock.fn(assert.fail);
+  const truncated = { ...request, actions: [{ op: "records" }], replay: [] };
+  const pinned = { pull, resolve, replayRef: live.journalRef };
+  const result = await refused("replay", truncated, policy(pinned));
+  assert.equal(result.metering.bandwidthBytes, 0);
+  // Preflight refusals happen before a worker reports transfer counters.
+  const openPermissions = t.mock.fn(assert.fail);
+  await refused("replay", request, policy(pinned, {}, { openPermissions }));
+  await refused("replay", truncated, policy({ ...pinned, replayRef: "bad-pin" }));
+  assert.equal(openPermissions.mock.callCount(), 0);
+  assert.equal(pull.mock.callCount(), 0);
+  assert.equal(resolve.mock.callCount(), 0);
 });
 
 test("oracle: a short range never releases a bad fragment or reads outside the grant", async () => {
@@ -757,6 +835,9 @@ test("isolated pages pin ordered public results and recheck every ID on offline 
     assert.equal(live.metering.bandwidthBytes, entry.bytes.length);
     const offline = { ...input, replay: live.events };
     const pin = { replayRef: live.journalRef };
+    assert.equal((await run(input, pin)).reason, "replay");
+    const truncated = await run({ ...input, actions: [], replay: [] }, pin, { bandwidthBytes: 0 });
+    assert.equal(truncated.reason, "replay");
     const again = await run(offline, pin, { bandwidthBytes: 0 });
     assert.equal(again.ok, true, again.reason);
     assert.equal(again.metering.bandwidthBytes, 0);
@@ -775,4 +856,33 @@ test("isolated pages pin ordered public results and recheck every ID on offline 
     grants.clear();
     assert.equal((await run(offline, pin)).reason, "capability");
   }
+});
+
+test("recorded first-party ticks need current, explicit clock authority on every pass", async () => {
+  const release = await fixture(original, { route: "first-party", approval: hash });
+  const policy = host({}, { recordedDemoClock: true });
+  const beat = { op: "tick", interval: 50, now: 50 };
+  const tape = { seed: "0", clock: "recorded", actions: [beat] };
+  const { object, summary } = await captureDemo(release, policy, tape);
+  assert.ok(summary.replayed && summary.restored);
+  assert.equal(summary.touchCommands, 0);
+  const proof = await verifyDemo(release, policy, object.id, object.bytes);
+  assert.equal(proof.object.id, object.id);
+  assert.ok(proof.metering.every(r => r.bandwidthBytes === 0));
+  assert.throws(() => captureDemo(release, policy, { ...tape, clock: undefined }), /demo-input/);
+  for (const change of [{ interval: -1 }, { now: 51 }, { participant: 0 }, { op: "effects" }])
+    assert.throws(() => captureDemo(release, policy, { ...tape, actions: [{ ...beat, ...change }] }), /demo-input/);
+  await assert.rejects(captureDemo(release, policy, {
+    ...tape, actions: [{ op: "tick", interval: 10, now: 10 }],
+  }), /capability/);
+  await assert.rejects(captureDemo(release, { ...policy, budget: { effects: 0 } }, tape), /effects/);
+  await assert.rejects(captureDemo(await fixture(), policy, tape), /capability/);
+  const notAsked = await fixture(original, { route: "first-party", approval: hash,
+    priv: { askedFor: [], canAskFor: [tick], noAdditional: false } });
+  await assert.rejects(captureDemo(notAsked, policy, tape), /capability/);
+  for (const h of [host(), { ...policy, grants: new Set() }])
+    await assert.rejects(verifyDemo(release, h, object.id, object.bytes), /capability/);
+  const grants = new Set(["time.tick"]);
+  const withdrawn = { ...policy, grants, observe() { grants.clear(); } };
+  await assert.rejects(verifyDemo(release, withdrawn, object.id, object.bytes), /capability|revoked/);
 });

@@ -26,9 +26,11 @@ mod world_ssh_props {
         fn json_string_escaping_roundtrips_arbitrary_form_values(
             text in "[\\x20-\\x7e\\r\\n\\t\"\\\\]{0,64}",
         ) {
-            let encoded = serde_json::to_string(&text).expect("encode JSON string");
-            prop_assert!(encoded.starts_with("\"") && encoded.ends_with("\""));
-            let decoded: String = serde_json::from_str(&encoded).expect("decode JSON string");
+            let encoded = serde_json::to_string(&text)
+                .map_err(|e| TestCaseError::fail(e.to_string()))?;
+            prop_assert!(encoded.starts_with('"') && encoded.ends_with('"'));
+            let decoded: String = serde_json::from_str(&encoded)
+                .map_err(|e| TestCaseError::fail(e.to_string()))?;
             prop_assert_eq!(decoded, text);
         }
     }

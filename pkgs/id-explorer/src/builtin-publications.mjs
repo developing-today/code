@@ -55,7 +55,7 @@ export function builtInPublications(storage) {
     // Trusted release host only. Never take the candidate approval from the
     // player catalog. The host matches the exact selection to its independent
     // review and the completed catalog gate for this source revision.
-    async promoteStaged(release, host, { revision, entry, bytes, previous }) {
+    async checkStaged(release, host, { revision, entry, bytes, previous }) {
       const key = subject(release, host);
       const { id, service, version, wasmSha256 } = entry;
       check(typeof revision === "string" && /^[a-f0-9]{40}$/.test(revision) &&
@@ -70,6 +70,15 @@ export function builtInPublications(storage) {
         namespace, name, binding, manifest, artifact, app, publisher, source, platform: release.builtIn.platform });
       const approved = () => host.approveStage(selection) === true && release.current() &&
         host.store.scope === key[0];
+      check(approved(), "builtin-gate");
+      const at = head(key)?.binding ?? null;
+      check(at === previous || at === binding, "builtin-conflict");
+      return Object.freeze({ selection, approved });
+    },
+    async promoteStaged(release, host, candidate) {
+      const { selection, approved } = await index.checkStaged(release, host, candidate);
+      const { binding, manifest, previous } = selection;
+      const key = subject(release, host);
       check(approved(), "builtin-gate");
       const guarded = { ...host, current: policy => approved() && host.current(policy) === true };
       // A retry after an uncertain response checks the same retained closure.
@@ -98,6 +107,33 @@ export function builtInPublications(storage) {
           VALUES(?,?,?,?,?,?)`, ...key, binding, manifest, proof.id);
         return Object.freeze({ binding, manifest, evidence: proof.id });
       });
+    },
+    // Only the release host can opt individual dependencies into storage.
+    // An existing build-only permission never extends to the full closure.
+    async storageResolver(release, host, allow, { dependencies = [] } = {}) {
+      check(typeof allow === "function" && Array.isArray(dependencies) && dependencies.length <= 256,
+        "builtin-authority");
+      const { namespace, binding, artifact } = release;
+      const approved = [artifact, ...dependencies];
+      check(approved.every(graphId) && new Set(approved).size === approved.length, "builtin-dependency");
+      const proof = await index.open(release, host);
+      // Keep only descriptors. Each must independently reopen from this
+      // retained closure even if another app uses the same immutable file.
+      const files = new Map();
+      for (const object of approved) {
+        const { file } = await proof.read(object);
+        check(proof.current(), "builtin-stale");
+        files.set(object, structuredClone(file));
+      }
+      return (actor, publication, action, dependency = null) => {
+        if (publication !== binding || !["store", "serve", "pin", "replica"].includes(action)) return null;
+        if (dependency !== null && (dependency === artifact || !files.has(dependency))) return null;
+        const object = dependency ?? artifact;
+        const scope = Object.freeze({ actor, action, namespace, binding, object });
+        const current = () => allow(scope) === true && proof.current();
+        if (!current()) return null;
+        return Object.freeze({ binding, namespace, object, file: structuredClone(files.get(object)), current });
+      };
     },
     async open(release, host, { pinned = false } = {}) {
       const key = subject(release, host);
