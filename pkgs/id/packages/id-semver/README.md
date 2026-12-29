@@ -75,8 +75,9 @@ synthesize versions that are absent from the list.
 Run the package inline tests and consumer suite from the repository root:
 
 ```sh
-roc test pkgs/id/packages/id-semver/package.roc
-roc test pkgs/id/packages/id-semver/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-semver/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-semver/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-semver/tests/package.roc
 ```
 
 The [test manifest](tests/package.roc) runs [Consumer](tests/Consumer.roc) (22 `expect` assertions),
@@ -205,6 +206,7 @@ excluded }`).
 Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-semver/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-semver/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-semver/tests/package.roc
 ```
