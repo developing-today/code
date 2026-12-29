@@ -129,3 +129,41 @@ Storing the same file twice in one namespace consumes two upload starts
 and one file's worth of storage. Pin, replica and delivery operations use
 the same account limits across the build and all approved dependencies.
 A storage operation never promotes a release or replaces its archive.
+
+### Anonymous delivery of an approved public file
+
+Before enabling anonymous reads, the private operator supplies two
+independent decisions. `resolvePublished(binding, object)` returns a
+current grant for the exact binding, descriptor, object and namespace.
+`authorizePublic(scope)` must synchronously approve the public projection
+of that object for the current owner and era, including takedown status.
+It receives a null user and the action `serve`. Never substitute a
+publisher's session or infer public consent from a file ID.
+
+```js
+const lookup = await index.storageResolver(release, publicationHost, allow, {
+  dependencies: [approvedArtId],
+});
+const files = privateStorage(fileStorage, {
+  ...settings,
+  resolvePublished(binding, object) {
+    return lookup(null, binding, "serve", object === release.artifact ? null : object);
+  },
+  authorizePublic,
+});
+```
+
+If separately mounted, `files.fetchPublished(request)` handles only
+`GET /published/{binding}/{object}` on the configured origin. Both IDs
+include their literal `content/` prefix. Send with credentials omitted.
+The ordinary private handler does not expose this method. No Worker
+route is installed. Cookies, authorization headers, query strings and
+ranges are refused. An unavailable, unapproved or over-budget file gives
+the same empty 404 before delivery. A failed stream invalidates the read.
+
+The namespace, stored copy and current classification must all be public.
+The reader pins the exact generation through the last pull. Signed rate
+and egress limits, including active reservations, are shared with the
+publisher's authenticated operations. Aborting a transfer reconciles
+the delivered bytes. Responses are uncached attachments. Verify their
+graph IDs before use. Retrieval grants no execution or mutation rights.

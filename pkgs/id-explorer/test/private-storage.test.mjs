@@ -459,3 +459,94 @@ if (process.env.ID_OWNED_PLAYER) test("signed limits govern the staged Checklist
   assert.ok(f.state.bytes >= total);
   t.diagnostic(JSON.stringify({ sha, ...report.usage }));
 });
+
+test("published files have anonymous read-only metering, with a separate grant for each member", async t => {
+  const { builtIn } = await import("./builtin-fixture.mjs");
+  const b = await builtIn(t);
+  const f = await storageFixture(t, b.db);
+  const user = await session(f, false, b.first.publisher), admin = await session(f, true);
+  const { id: account, namespace } = user;
+  const { binding } = b.first;
+  await b.index.promote(b.first, b.host, null);
+  let live = true;
+  const lookup = await b.index.storageResolver(b.first, b.host,
+    scope => live && scope.actor === null && scope.action === "serve", { dependencies: [b.art.id] });
+  const resolvePublished = (id, object) => lookup(null, id, "serve", object === b.wasm.id ? null : object);
+  const reviewed = new Set([b.art.id]);
+  const authorizePublic = scope => scope.user === null && scope.action === "serve" &&
+    scope.account === account && scope.namespace === namespace &&
+    scope.binding === binding && reviewed.has(scope.object);
+  const service = f.open(null, { resolvePublished, authorizePublic });
+  const get = (item, init, server = service, pin = binding) =>
+    server.fetchPublished(new Request(origin + "/published/" + pin + "/" + item.id, init));
+  const persist = item => user.data.store(namespace, { object: item.id, file: item.file, bytes: item.bytes });
+  persist(b.source);
+  f.state.classification = "public";
+  persist(b.wasm);
+  persist(b.art);
+  const report = () => user.call("namespace", namespace);
+  for (const server of [f.host, f.open(null, { resolvePublished }), f.open(null, { authorizePublic })])
+    assert.equal((await get(b.art, {}, server)).status, 404);
+  for (const init of [{ method: "POST" }, { headers: { range: "bytes=0-1" } },
+    { headers: { cookie: user.request(null).headers.get("cookie") } }, { headers: { authorization: "invalid" } }])
+    assert.equal((await get(b.art, init)).status, 404);
+  assert.equal((await get(b.art, {}, service, b.wasm.id)).status, 404);
+  assert.equal((await get(b.wasm)).status, 404);
+  assert.equal((await get(b.source)).status, 404);
+  f.state.classification = "private";
+  assert.equal((await get(b.art)).status, 404);
+  f.state.classification = "public";
+  assert.equal((await report()).usage.egressBytes, 0);
+  const delivered = await get(b.art);
+  assert.equal(delivered.status, 200);
+  assert.equal(delivered.headers.get("cache-control"), "private, no-store");
+  assert.equal(delivered.headers.get("content-disposition"), "attachment");
+  assert.deepEqual(new Uint8Array(await delivered.arrayBuffer()), b.art.bytes);
+  const before = await report();
+  assert.equal(before.usage.egressBytes, f.state.bytes);
+  assert.ok(f.state.bytes >= b.art.bytes.length);
+  // The authenticated reader and the anonymous projection share the
+  // publisher's actual balance and the same signed policy revision.
+  const updated = await admin.call("configure", { account, namespace, version: before.version,
+    limits: { ...defaults, egressBytes: f.state.bytes }, previous: null });
+  assert.equal((await get(b.art)).status, 404);
+  await assert.rejects(user.data.serve(namespace, b.wasm.id));
+  assert.deepEqual((await report()).usage, before.usage);
+  await admin.call("configure", { account, namespace, version: updated, limits: null, previous: updated });
+  reviewed.add(b.wasm.id);
+  f.state.onBytes = () => { live = false; };
+  assert.equal((await get(b.wasm)).status, 404);
+  assert.ok(f.state.bytes > before.usage.egressBytes);
+  assert.equal((await report()).usage.egressBytes, f.state.bytes);
+  live = true;
+  const next = await b.issue("3");
+  await b.index.promote(next, b.host, binding);
+  assert.equal((await get(b.art)).status, 404);
+});
+
+test("published chunk delivery checks the grant on each pull and never resumes a replaced holding", async t => {
+  const f = await storageFixture(t), a = await session(f);
+  f.state.classification = "public";
+  const { id, bytes, file, parts } = await chunkFixture(290000);
+  const store = async () => a.data.storeChunks(a.namespace, id, file, parts());
+  await store();
+  const binding = digest(Uint8Array.of(231));
+  let allowed = true;
+  const grant = { binding, object: id, namespace: a.namespace, file, current: () => allowed };
+  const service = f.open(null, { resolvePublished: () => grant, authorizePublic: () => true });
+  const read = (pin = binding) => service.fetchPublished(new Request(origin + "/published/" + pin + "/" + id));
+  assert.equal((await read(id)).status, 404);
+  const reader = (await read()).body.getReader();
+  const part = await reader.read();
+  assert.ok(part.value.length > 0 && part.value.length < bytes.length);
+  allowed = false;
+  await assert.rejects(reader.read(), /storage-unavailable/);
+  allowed = true;
+  const delayed = (await read()).body.getReader();
+  a.data.drop(a.namespace, id);
+  await store();
+  await assert.rejects(delayed.read(), /storage-unavailable/);
+  const report = await a.call("account", a.id);
+  assert.equal(report.usage.egressBytes, part.value.length);
+  assert.equal(report.usage.storedBytes, bytes.length);
+});

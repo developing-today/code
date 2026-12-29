@@ -82,14 +82,40 @@ export async function publicationTransfer(request, { origin, resolveFile, sessio
       host.store(session, namespace, { object, file, bytes });
     }
   } else if (action === "serve") {
-    if (chunked) {
-      const stream = host.readChunks(session, namespace, object, { signal });
-      return new Response(deliver(stream, current), { headers });
-    }
-    const { bytes } = await host.serve(session, namespace, object, { signal });
-    current();
-    return new Response(bytes, { headers });
+    return download(host, session, namespace, object, chunked, current, signal);
   } else host.request(session, namespace, object, action);
   current();
   return new Response(null, { status: 204, headers });
+}
+
+async function download(host, session, namespace, object, chunked, current, signal) {
+  if (chunked) {
+    const stream = host.readChunks(session, namespace, object, { signal });
+    return new Response(deliver(stream, current), { headers });
+  }
+  const { bytes } = await host.serve(session, namespace, object, { signal });
+  current();
+  return new Response(bytes, { headers });
+}
+
+// Opt-in read adapter for an independently approved public projection.
+// The path commits to both IDs. No fallback to latest, cookies or unmetered
+// caches. The caller supplies neither a scope nor an admission decision.
+export async function publishedTransfer(request, { origin, host, resolvePublished }) {
+  const prefix = origin + "/published/";
+  check(request.method === "GET" && request.body === null && request.url.startsWith(prefix) &&
+    !["authorization", "cookie", "range", "x-id-publication", "x-id-dependency"]
+      .some(name => request.headers.has(name)));
+  const path = request.url.slice(prefix.length).split("/");
+  check(path.length === 4);
+  const binding = path.slice(0, 2).join("/"), object = path.slice(2).join("/");
+  check(stableId.test(binding) && stableId.test(object));
+  request.signal.throwIfAborted();
+  const grant = await resolvePublished(binding, object);
+  request.signal.throwIfAborted();
+  check(grant?.binding === binding && grant.object === object && grant.file?.kind === "file" && descriptor(grant.file) === object);
+  const { namespace, file } = grant;
+  const { session, checkCurrent } = host.publicReader({ binding, namespace, object,
+    current: () => !request.signal.aborted && grant.current() === true });
+  return download(host, session, namespace, object, file.label === "id.chunked/v1", checkCurrent, request.signal);
 }
