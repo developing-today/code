@@ -78,3 +78,23 @@ reserve, this reports the same limiting indices as `fit_with_limits`.
 - **`Stock`** (`Stock.roc`)
   - Types: `Ingredient := { per_batch : U64, available : U64 }`, `Plan := { batches : U64, remaining : List(U64) }`, `ExplainedPlan := { plan : Plan, limiting_indices : List(U64) }`, `ReservedIngredient := { per_batch : U64, available : U64, reserved : U64 }`, `Failure := [TooManyParts, NoRequirement]`, `ShortageFailure := [TooManyParts, NoRequirement, Overflow]`, `ConsumeFailure := [TooManyParts, NoRequirement, InsufficientStock]`, `ReserveFailure := [TooManyParts, NoRequirement, ReserveExceedsStock]`, and `ReservedConsumeFailure := [TooManyParts, NoRequirement, ReserveExceedsStock, InsufficientStock]`.
   - Functions: `fit`, `fit_with_limits`, `shortages`, `consume`, `fit_reserving`, `fit_reserving_with_limits`, `consume_reserving`, and `shortages_reserving`.
+
+## Testing
+
+Run both the package and consumer test suites from the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ratio-recipe/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ratio-recipe/tests/package.roc
+```
+
+- [package.roc](package.roc) exports `[Batch, Stock]` with zero package dependencies (18 inline `expect` assertions in [Batch.roc](Batch.roc); 0 in [Stock.roc](Stock.roc)).
+- [tests/package.roc](tests/package.roc) imports this package via the `ratios` alias (`package [Consumer] { ratios: "../package.roc" }`).
+- [tests/Consumer.roc](tests/Consumer.roc) exercises `Batch` and `Stock` with 27 `expect` assertions (45 `expect` assertions total across package and consumer tests).
+
+## Scheduled CI & Fleet Registry
+
+Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
+
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.

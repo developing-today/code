@@ -690,4 +690,42 @@ describe("pm-service worker Access JWT integration", () => {
     expect(denied.status).toBe(302);
     expect(denied.headers.get("location")).toBe("/login?next=%2Fagent-credentials");
   });
+
+  test("serves /settings/mcpx-clients and /api/mcpx/clients to Access-verified owner without PM_MCPX_OWNER_* vars", async () => {
+    const key = await generateRsaKey("kid-mcpx-access");
+    const { fetchImpl } = jwksFetch({ keys: [key.publicJwk] });
+    const jwt = await signJwt(key.pair.privateKey, { alg: "RS256", kid: "kid-mcpx-access", typ: "JWT" }, validClaims());
+    const tenancy = new FakeTenancyDb();
+    const env = baseEnv(tenancy, {
+      PM_MCPX_MANAGEMENT: "enabled",
+      PM_BROWSER_BINDING_ID: OWNER_BINDING,
+      PM_MCPX_OWNER_ACCOUNT: undefined,
+      PM_MCPX_OWNER_BINDING: undefined,
+      PM_MCPX_OWNER_SUB: undefined,
+    });
+    const oauthOpts = { fetchImpl, now: () => NOW_MS };
+
+    const pageRes = await handlePmServiceFetch(
+      new Request(`${ORIGIN}/settings/mcpx-clients`, { headers: { "cf-access-jwt-assertion": jwt } }),
+      env,
+      oauthOpts,
+    );
+    expect(pageRes.status).toBe(200);
+    expect(await pageRes.text()).toContain("Private MCPX clients");
+
+    const listRes = await handlePmServiceFetch(
+      new Request(`${ORIGIN}/api/mcpx/clients`, { headers: { "cf-access-jwt-assertion": jwt } }),
+      env,
+      oauthOpts,
+    );
+    expect(listRes.status).toBe(200);
+
+    // Wrong pinned binding fails closed with 404.
+    const wrongBinding = await handlePmServiceFetch(
+      new Request(`${ORIGIN}/settings/mcpx-clients`, { headers: { "cf-access-jwt-assertion": jwt } }),
+      { ...env, PM_BROWSER_BINDING_ID: "other-binding" },
+      oauthOpts,
+    );
+    expect(wrongBinding.status).toBe(404);
+  });
 });

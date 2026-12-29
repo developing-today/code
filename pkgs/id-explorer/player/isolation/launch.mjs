@@ -12,6 +12,12 @@ import { checkJournal } from "./standing-journal.mjs";
 
 const policies = new WeakSet();
 const approvals = new WeakMap();
+// Single-effect handles never cross the Worker port. The private library
+// still verifies the signed decision against the connected wallet's key.
+const payments = new WeakMap();
+export function launchPayment(ticket, user, publisher, app, key) {
+  return payments.get(ticket)?.(user, publisher, app, key);
+}
 // Private library query. No caller can promote a cached list entry, one-off
 // run, expired receipt or stale displayed decision to an active approval.
 export function livePaymentApproval(policy, publisher, app, key) {
@@ -120,6 +126,7 @@ function model(claim, declared, prior, reason, windowMs, explanation, walletLife
       .map(key => [key, Object.freeze({ ...declared.bounds[key],
         ...(!differs(key) && prior?.limited?.[key]) })]))),
     app: claim.app, publisher: claim.publisher, buildSha256: claim.buildSha256, reason, windowMs,
+    previousOnce: prior?.once === true,
     added: Object.freeze(eligible.filter(key => !previous.includes(key) || differs(key))),
     removed: Object.freeze(previous.filter(key => !eligible.includes(key) || differs(key))),
     retained: Object.freeze(previous.filter(key => eligible.includes(key) && !differs(key))),
@@ -359,6 +366,24 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
       // Privileged opt-in belongs to the authenticated launch host. Keep
       // the full host ceiling separate from the initial user selection.
       const extra = host.escalation;
+      async function pay({ key, cap, args, signal: effectSignal, valid }) {
+        const scope = declared.bounds?.[key];
+        const liveEffect = () => valid() && active.get(id) === lease && authorized() &&
+          grant?.selected.includes(key) && source?.authorized(grant.id) && grant.proof &&
+          paymentOp(scope?.op) && now() < scope.expires && now() < claim.expires;
+        check(liveEffect(), "capability");
+        const ticket = Object.freeze({});
+        payments.set(ticket, (actor, issuer, name, requested) =>
+          actor === user && issuer === publisher && name === app && requested === key && liveEffect() ?
+            structuredClone({ decision: grant.id, proof: grant.proof, admission: grant.admission,
+              expires: grant.expires, scope: { ...scope, ...grant.limited?.[key] } }) : null);
+        try {
+          const result = await extra.currency({ cap, args, launch: ticket, signal: effectSignal,
+            valid: () => payments.has(ticket) && liveEffect() });
+          check(liveEffect(), "capability");
+          return result;
+        } finally { payments.delete(ticket); }
+      }
       run.openPermissions = extra ? (starting, abort) => permissionChannel(snapshot, {
         actor: user, keys, now, rideAlong, appKey: extra.appKey, state: extra.state,
         kept: journal && extra.kept?.(abort),
@@ -366,6 +391,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
         requestLimits: extra.requestLimits,
         permissionScope: key => claim.priv.askedFor.concat(claim.priv.canAskFor).find(s => keyOf(s) === key) ?? null,
         currency: claim.libraries.some(item => item.id === "id.currency") ? extra.currency : undefined,
+        launchCurrency: pay,
         retain: extra.retain, pause: extra.pause, prompt: extra.prompt, classify: extra.classify,
         timeoutMs: extra.timeoutMs, cooldownMs: extra.cooldownMs, maxRequests: extra.maxRequests,
         windowMs: extra.windowMs, authority: run.authority, pins: run.pins, status: run.status,
@@ -406,23 +432,35 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
   }
 
   function display({ publisher, app, declared, limited, selected, expires, uses, lastUsed, id, usage }, at) {
-    return { publisher, app, selected: [...selected], expires, uses, lastUsed, id,
-      ...(declared.bounds && { limits: labels(declared, limited) }),
-      ...(usage && { capability: usage.capability, lastRecord: usage.id, scopeUses: { ...usage.totals } }),
+    // Scope deadlines can precede the signed decision's expiry, including
+    // when that decision is open-ended. Project live access without editing
+    // the selection used for revocation, audit or the next launch diff.
+    const end = key => declared.bounds?.[key]?.expires ?? Infinity;
+    const current = selected.filter(key => at < end(key));
+    if (!current.length) return null;
+    const deadlines = current.map(end);
+    const first = Math.min(...deadlines), last = Math.max(...deadlines);
+    const visible = values => Object.fromEntries(current.filter(key => Object.hasOwn(values, key))
+      .map(key => [key, values[key]]));
+    return { publisher, app, selected: current, expires, uses, lastUsed, id,
+      ...(first < (expires ?? Infinity) && { refreshInMs: first - at }),
+      ...(last < (expires ?? Infinity) && { activeUntil: last }),
+      ...(declared.bounds && { limits: visible(labels(declared, limited)) }),
+      ...(usage && { capability: usage.capability, lastRecord: usage.id, scopeUses: visible(usage.totals) }),
       noAdditional: declared.noAdditional, expiresInMs: expires === null ? null : expires - at };
   }
 
   function list() {
     const at = now();
     return [...standing.values()].filter(grant => !grant.once && grant.selected.length && live(grant, at) &&
-      (!grant.source || grant.source.authorized(grant.id))).map(grant => display(grant, at));
+      (!grant.source || grant.source.authorized(grant.id))).map(grant => display(grant, at)).filter(Boolean);
   }
 
   async function saved(cursor) {
     const { grants, next } = await journal.saved(cursor, now);
     const at = now(), visible = new Set(list().map(grant => grant.id));
     return { next, grants: grants.filter(grant => !visible.has(grant.id) && live(grant, at))
-      .map(grant => display(grant, at)) };
+      .map(grant => display(grant, at)).filter(Boolean) };
   }
 
   async function revokeSaved(publisher, app, expectedId) {

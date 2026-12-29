@@ -35,12 +35,12 @@ Two architectural pillars from Holepunch stand out as directly transferable with
 
 `Bare` (`holepunchto/bare`) is a minimal embeddable JS runtime (`libjs` abstracting V8/JSC/QuickJS over `libuv` with 40+ modular `bare-*` packages) engineered specifically for mobile OS backgrounding constraints:
 
-| Lifecycle Hook | Trigger Context | Required Runtime Behavior |
-| :--- | :--- | :--- |
+| Lifecycle Hook                          | Trigger Context                                                                           | Required Runtime Behavior                                                                                                          |
+| :-------------------------------------- | :---------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------- |
 | **`Bare.suspend()` / `bare_suspend()`** | OS signals app backgrounding (Android `onStop`/Doze, iOS `applicationDidEnterBackground`) | Flush pending state, pause active timers/background loops, quiesce P2P sockets cleanly before the OS freezes or kills the process. |
-| **`Bare.wake()`** | Transient background work (push notification, scheduled sync, IPC ping) | Briefly resume event loop to process bounded work, then return to suspended state without full UI thaw. |
-| **`Bare.resume()`** | App returns to foreground (`onStart`/`onResume`) | Re-establish P2P swarm connections, refresh NAT mappings/relays, and resume normal scheduling. |
-| **`Bare.Addon.seal()`** | Runtime startup complete | Lock native addon loading so dynamic native modules cannot be injected after initialization. |
+| **`Bare.wake()`**                       | Transient background work (push notification, scheduled sync, IPC ping)                   | Briefly resume event loop to process bounded work, then return to suspended state without full UI thaw.                            |
+| **`Bare.resume()`**                     | App returns to foreground (`onStart`/`onResume`)                                          | Re-establish P2P swarm connections, refresh NAT mappings/relays, and resume normal scheduling.                                     |
+| **`Bare.Addon.seal()`**                 | Runtime startup complete                                                                  | Lock native addon loading so dynamic native modules cannot be injected after initialization.                                       |
 
 `bare-kit` (`react-native-bare-kit`, `bare-kit-golang`) isolates the `Bare` runtime in a dedicated worklet thread bridged to the mobile UI over a framed IPC pipe, preventing P2P crypto/storage work from blocking the Android/iOS main thread.
 
@@ -48,13 +48,13 @@ Two architectural pillars from Holepunch stand out as directly transferable with
 
 ### P2P Delta Delivery (`Pear` / `iroh-blobs` Comparison)
 
-| Dimension | `Pear` (`Hypercore 10` / `Hyperdrive`) | `Launchpad` Equivalent (`iroh-blobs` + Content-Addressed Manifests) |
-| :--- | :--- | :--- |
-| **Transport & Discovery** | `Hyperswarm` DHT + UDX (UDP) | `Iroh` QUIC + relay fallback + PKARR/DNS discovery |
-| **Delta Granularity** | Block-level Merkle log appends (`Hypercore` chunks) | Chunked BLAKE3 Bao-verified blobs (`iroh-blobs` collections) |
-| **Multi-Writer Coordination** | `Autobase` causal linearization across writer cores | Signed release manifests / append-only `id` catalog logs |
-| **Cold-Swarm Failure Mode** | Zero online seeders stalls installs/updates | Mitigated by always-on `Fleet`/`Launchpad` HTTP/Iroh origin seeders |
-| **Disk Bloat Mitigation** | `Corestore` `startMarking()` / `sweep()` GC | Reference-counted blob pinning + epoch GC for unreferenced app versions |
+| Dimension                     | `Pear` (`Hypercore 10` / `Hyperdrive`)              | `Launchpad` Equivalent (`iroh-blobs` + Content-Addressed Manifests)     |
+| :---------------------------- | :-------------------------------------------------- | :---------------------------------------------------------------------- |
+| **Transport & Discovery**     | `Hyperswarm` DHT + UDX (UDP)                        | `Iroh` QUIC + relay fallback + PKARR/DNS discovery                      |
+| **Delta Granularity**         | Block-level Merkle log appends (`Hypercore` chunks) | Chunked BLAKE3 Bao-verified blobs (`iroh-blobs` collections)            |
+| **Multi-Writer Coordination** | `Autobase` causal linearization across writer cores | Signed release manifests / append-only `id` catalog logs                |
+| **Cold-Swarm Failure Mode**   | Zero online seeders stalls installs/updates         | Mitigated by always-on `Fleet`/`Launchpad` HTTP/Iroh origin seeders     |
+| **Disk Bloat Mitigation**     | `Corestore` `startMarking()` / `sweep()` GC         | Reference-counted blob pinning + epoch GC for unreferenced app versions |
 
 ### Failure Modes to Engineer Against
 

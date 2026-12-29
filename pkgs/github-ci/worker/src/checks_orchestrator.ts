@@ -149,12 +149,13 @@ export function getEnrolledCheckRepos(env: CheckOrchestratorEnv): Set<string> {
   );
 }
 
-export function selectRunner(repo: string, requested?: string | null): RunnerProvider {
-  const norm = (requested ?? "").trim().toLowerCase();
-  if (norm === "blacksmith" || norm === "github") return norm;
-  if (repo.startsWith("developing-today/") || repo.startsWith("developing-today-forks/")) {
-    return "blacksmith";
-  }
+export function selectRunner(_repo: string, _requested?: string | null): RunnerProvider {
+  // Keep accepting older callers while fleet-check-orchestrator.yml exposes
+  // only auto/github. Historical Blacksmith records still reconcile below.
+  // Disabled Blacksmith selection (#34917):
+  // const norm = (requested ?? "").trim().toLowerCase();
+  // if (norm === "blacksmith" || norm === "github") return norm;
+  // if (repo.startsWith("developing-today/") || repo.startsWith("developing-today-forks/")) return "blacksmith";
   return "github";
 }
 
@@ -340,25 +341,20 @@ export async function orchestrateCheckDispatch(
   const repoToken =
     repoOwner === workflowOwner ? workflowToken : await getInstallationTokenForOwner(config, repoOwner, fetchFn, nowMs);
   if (repoToken) {
-    const { status, body } = await ghJson(
-      repoToken,
-      `https://api.github.com/repos/${input.repo}/check-runs`,
-      fetchFn,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          name: `fleet-ci / ${profile}`,
-          head_sha: input.headSha,
-          external_id: dispatchId,
-          status: "queued",
-          started_at: nowIso,
-          output: {
-            title: `Queued on ${runnerLabel(runner)}`,
-            summary: `Triggered by \`${input.triggerSource}\` for \`${input.repo}@${input.headSha.slice(0, 7)}\` (dispatch \`${dispatchId}\`).`,
-          },
-        }),
-      },
-    );
+    const { status, body } = await ghJson(repoToken, `https://api.github.com/repos/${input.repo}/check-runs`, fetchFn, {
+      method: "POST",
+      body: JSON.stringify({
+        name: `fleet-ci / ${profile}`,
+        head_sha: input.headSha,
+        external_id: dispatchId,
+        status: "queued",
+        started_at: nowIso,
+        output: {
+          title: `Queued on ${runnerLabel(runner)}`,
+          summary: `Triggered by \`${input.triggerSource}\` for \`${input.repo}@${input.headSha.slice(0, 7)}\` (dispatch \`${dispatchId}\`).`,
+        },
+      }),
+    });
     if (status === 201 && body && typeof (body as { id?: unknown }).id === "number") {
       checkRunId = (body as { id: number }).id;
     } else if (status === 403) {
@@ -470,12 +466,10 @@ async function patchCheckRun(
   checkRunId: number,
   payload: Record<string, unknown>,
 ): Promise<boolean> {
-  const { status } = await ghJson(
-    repoToken,
-    `https://api.github.com/repos/${repo}/check-runs/${checkRunId}`,
-    fetchFn,
-    { method: "PATCH", body: JSON.stringify(payload) },
-  );
+  const { status } = await ghJson(repoToken, `https://api.github.com/repos/${repo}/check-runs/${checkRunId}`, fetchFn, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
   return status >= 200 && status < 300;
 }
 
@@ -511,9 +505,7 @@ async function triggerFallback(
       status: dispatched.ok ? "in_progress" : "completed",
       ...(dispatched.ok ? {} : { conclusion: "failure", completed_at: nowIso }),
       output: {
-        title: dispatched.ok
-          ? "Falling back from Blacksmith to ubuntu-24.04"
-          : "Blacksmith fallback dispatch failed",
+        title: dispatched.ok ? "Falling back from Blacksmith to ubuntu-24.04" : "Blacksmith fallback dispatch failed",
         summary: `${reason}\n\nRe-dispatched on \`ubuntu-24.04\` (dispatch \`${rec.dispatch_id}\`).`,
       },
     });
@@ -544,7 +536,8 @@ async function completeRecordFromRun(
   nowIso: string,
 ): Promise<void> {
   const mapped = mapConclusion(run.conclusion);
-  let title = mapped === "success" ? `Passed on ${runnerLabel(rec.runner)}` : `Failed (${mapped}) on ${runnerLabel(rec.runner)}`;
+  let title =
+    mapped === "success" ? `Passed on ${runnerLabel(rec.runner)}` : `Failed (${mapped}) on ${runnerLabel(rec.runner)}`;
   let summary =
     mapped === "success"
       ? `All checks in profile \`${rec.profile}\` passed on \`${runnerLabel(rec.runner)}\`${rec.fallback_used ? " (after automatic fallback)" : ""}.`
@@ -557,7 +550,7 @@ async function completeRecordFromRun(
       fetchFn,
     );
     if (status === 200) {
-      const jobs = Array.isArray((body as { jobs?: unknown })?.jobs) ? ((body as { jobs: RunJob[] }).jobs) : [];
+      const jobs = Array.isArray((body as { jobs?: unknown })?.jobs) ? (body as { jobs: RunJob[] }).jobs : [];
       const failInfo = summarizeFailures(jobs);
       title = `${failInfo.failedCount || 1} failure(s) on ${runnerLabel(rec.runner)}`;
       summary = `${summary}\n\n${failInfo.markdown}`;
@@ -675,7 +668,15 @@ export async function reconcileCheckOnWorkflowRun(
     return { handled: true, action: "fallback", dispatchId: rec.dispatch_id };
   }
 
-  await completeRecordFromRun(env, rec, { id: runId, conclusion, html_url: htmlUrl }, workflowToken, repoToken, fetchFn, nowIso);
+  await completeRecordFromRun(
+    env,
+    rec,
+    { id: runId, conclusion, html_url: htmlUrl },
+    workflowToken,
+    repoToken,
+    fetchFn,
+    nowIso,
+  );
   return { handled: true, action: "completed", dispatchId: rec.dispatch_id };
 }
 
@@ -706,9 +707,7 @@ export async function runCheckReconcilerSweep(
   const res = await q.execute(
     `SELECT ${SELECT_CHECK_COLS} FROM github_app_check_runs WHERE status IN ('queued', 'in_progress') ORDER BY dispatched_at`,
   );
-  const active = (res.response?.result?.rows ?? [])
-    .map(rowToRecord)
-    .filter((r): r is CheckRunRecord => r !== null);
+  const active = (res.response?.result?.rows ?? []).map(rowToRecord).filter((r): r is CheckRunRecord => r !== null);
   if (active.length === 0) return summary;
 
   const workflowOwner = CHECK_ORCHESTRATOR_WORKFLOW_REPO.split("/")[0] ?? "";
@@ -722,7 +721,7 @@ export async function runCheckReconcilerSweep(
   );
   const recentRuns =
     listStatus === 200 && Array.isArray((listBody as { workflow_runs?: unknown })?.workflow_runs)
-      ? ((listBody as { workflow_runs: Record<string, unknown>[] }).workflow_runs)
+      ? (listBody as { workflow_runs: Record<string, unknown>[] }).workflow_runs
       : [];
 
   for (const rec of active) {
@@ -736,11 +735,12 @@ export async function runCheckReconcilerSweep(
 
       let matched =
         rec.workflow_run_id !== null
-          ? recentRuns.find((r) => r.id === rec.workflow_run_id) ?? null
-          : recentRuns.find((r) => {
-              const title = typeof r.display_title === "string" ? r.display_title : typeof r.name === "string" ? r.name : "";
+          ? (recentRuns.find((r) => r.id === rec.workflow_run_id) ?? null)
+          : (recentRuns.find((r) => {
+              const title =
+                typeof r.display_title === "string" ? r.display_title : typeof r.name === "string" ? r.name : "";
               return title.includes(rec.dispatch_id);
-            }) ?? null;
+            }) ?? null);
 
       if (matched && rec.workflow_run_id === null && typeof matched.id === "number") {
         rec.workflow_run_id = matched.id;
@@ -763,7 +763,15 @@ export async function runCheckReconcilerSweep(
           );
           summary.fallbacks++;
         } else {
-          await completeRecordFromRun(env, rec, { id: matched.id, conclusion, html_url: htmlUrl }, workflowToken, repoToken, fetchFn, nowIso);
+          await completeRecordFromRun(
+            env,
+            rec,
+            { id: matched.id, conclusion, html_url: htmlUrl },
+            workflowToken,
+            repoToken,
+            fetchFn,
+            nowIso,
+          );
           summary.completed++;
         }
         continue;
@@ -834,7 +842,9 @@ export async function reportManualCheckRun(
 
   if (typeof input.checkRunId === "number" && input.checkRunId > 0) {
     const ok = await patchCheckRun(token, fetchFn, input.repo, input.checkRunId, payload);
-    return ok ? { ok: true, checkRunId: input.checkRunId } : { ok: false, checkRunId: input.checkRunId, error: "patch_failed" };
+    return ok
+      ? { ok: true, checkRunId: input.checkRunId }
+      : { ok: false, checkRunId: input.checkRunId, error: "patch_failed" };
   }
   const { status, body } = await ghJson(token, `https://api.github.com/repos/${input.repo}/check-runs`, fetchFn, {
     method: "POST",

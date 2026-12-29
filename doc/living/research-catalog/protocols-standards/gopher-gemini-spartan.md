@@ -24,18 +24,18 @@ Gopher (1991, RFC 1436), Gemini (2019, Project Gemini), and Spartan (2022) form 
 
 All three protocols follow a stateless, one-request-per-TCP-connection model with line-delimited framing and no HTTP-style header negotiation, persistent keep-alive pipelining, or built-in compression.
 
-| Dimension | Gopher (RFC 1436) | Gemini | Spartan |
-| :--- | :--- | :--- | :--- |
-| **Default Port & Transport** | TCP 70, plaintext | TCP 1965, mandatory TLS 1.2+ (SNI required) | TCP 300, plaintext |
-| **Request Format** | `<selector>\r\n` (or `<selector>\t<query>\r\n` for type `7`) | `<URL>\r\n` (`<= 1024` UTF-8 bytes) | `<host> <path> <content-length>\r\n[body]` |
-| **Response Header** | None (type inferred from referring menu item) | `<STATUS> <META>\r\n` (2-digit status, `<= 1024` bytes) | `<CODE> <META>\r\n` (1-digit code: `2`, `3`, `4`, `5`) |
-| **Document / Menu Format** | Tab-delimited menu lines (`<type><display>\t<selector>\t<host>\t<port>\r\n`), `.\r\n` text terminator | `text/gemini` (`#`, `=>`, `*`, `>`, triple-backtick preformatted blocks) or arbitrary MIME | `text/gemini` (plus `=:` input prompt link extension) or arbitrary MIME |
-| **Interactive Input** | Type `7` index-search query string | Status `10` (input) / `11` (sensitive input) re-issued as URL query | Inline upload body with explicit byte length (`=:` prompt links) |
-| **Authentication / Identity** | None in core RFC 1436 | Self-signed TLS client certificates (`60`/`61`/`62` status codes) | None in core spec (relies on transport layer) |
+| Dimension                     | Gopher (RFC 1436)                                                                                     | Gemini                                                                                     | Spartan                                                                 |
+| :---------------------------- | :---------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------- | :---------------------------------------------------------------------- |
+| **Default Port & Transport**  | TCP 70, plaintext                                                                                     | TCP 1965, mandatory TLS 1.2+ (SNI required)                                                | TCP 300, plaintext                                                      |
+| **Request Format**            | `<selector>\r\n` (or `<selector>\t<query>\r\n` for type `7`)                                          | `<URL>\r\n` (`<= 1024` UTF-8 bytes)                                                        | `<host> <path> <content-length>\r\n[body]`                              |
+| **Response Header**           | None (type inferred from referring menu item)                                                         | `<STATUS> <META>\r\n` (2-digit status, `<= 1024` bytes)                                    | `<CODE> <META>\r\n` (1-digit code: `2`, `3`, `4`, `5`)                  |
+| **Document / Menu Format**    | Tab-delimited menu lines (`<type><display>\t<selector>\t<host>\t<port>\r\n`), `.\r\n` text terminator | `text/gemini` (`#`, `=>`, `*`, `>`, triple-backtick preformatted blocks) or arbitrary MIME | `text/gemini` (plus `=:` input prompt link extension) or arbitrary MIME |
+| **Interactive Input**         | Type `7` index-search query string                                                                    | Status `10` (input) / `11` (sensitive input) re-issued as URL query                        | Inline upload body with explicit byte length (`=:` prompt links)        |
+| **Authentication / Identity** | None in core RFC 1436                                                                                 | Self-signed TLS client certificates (`60`/`61`/`62` status codes)                          | None in core spec (relies on transport layer)                           |
 
 ### Key Protocol Semantics
 
-1. **Gopher Item Typing:** Because RFC 1436 carries no response headers or MIME types, the *client* must know the expected content type before issuing the request based on the single-character prefix (`0` plain text, `1` directory menu, `7` full-text search, `9` binary, `i` informational line, `h` HTML/URL redirect) in the parent menu.
+1. **Gopher Item Typing:** Because RFC 1436 carries no response headers or MIME types, the _client_ must know the expected content type before issuing the request based on the single-character prefix (`0` plain text, `1` directory menu, `7` full-text search, `9` binary, `i` informational line, `h` HTML/URL redirect) in the parent menu.
 2. **Gemini Connection Lifecycle:** Every request opens a fresh TLS handshake (or TLS session resumption), sends a single absolute URL (`gemini://...`), receives a two-digit status (`1x` input, `2x` success, `3x` redirect, `4x` temporary failure, `5x` permanent failure, `6x` client certificate required), reads the response body until TLS `close_notify`, and closes the socket.
 3. **Spartan Upload Framing:** Spartan replaces Gemini's URL-encoded `1x` input round-trip with an ASCII request line carrying an explicit byte count followed immediately by raw upload bytes, allowing multi-line text or small binary submissions without percent-encoding limits or TLS certificate ceremonies.
 
@@ -68,7 +68,7 @@ All three protocols follow a stateless, one-request-per-TCP-connection model wit
 - Gopher is specified by RFC 1436 on TCP port 70 with single-line CRLF selectors and tab-delimited menu entries (`0`/`1`/`7`/`9`/`i`/`h`).
 - Gemini runs on TCP port 1965 over mandatory TLS 1.2+ with URL requests capped at 1024 bytes, `<STATUS> <META>\r\n` responses (`1x`–`6x`), and `text/gemini` line-prefix markup.
 - Spartan runs on TCP port 300 in plaintext with `<host> <path> <length>\r\n` requests supporting inline upload payloads and `<CODE> <META>\r\n` responses rendering `text/gemini`.
-- In `developing-today/code`, minimal-protocol viewers live under `pkgs/id/apps/gopher-viewer/` and `pkgs/id/apps/gemini-viewer/`, and `319/379` apps in `pkgs/id/apps/*/app.toml` declare `roc-gopher` / `roc-gemini` targets (verified in `r2`).
+- In `developing-today/code`, minimal-protocol viewers live under `pkgs/id/apps/gopher-viewer/` and `pkgs/id/apps/gemini-viewer/`, and `319/382` apps in `pkgs/id/apps/*/app.toml` declare `roc-gopher` / `roc-gemini` targets.
 
 ### Vendor / Author Claims
 
@@ -83,7 +83,7 @@ All three protocols follow a stateless, one-request-per-TCP-connection model wit
 ## 6. Relevance to `developing-today/code` (`id`, `Roc`, `Launchpad`, `Super`, `Fleet`)
 
 - **`id`:** Provides the native viewers (`pkgs/id/apps/gopher-viewer/`, `pkgs/id/apps/gemini-viewer/`) and semantic text rendering pipeline. Standardizing a shared gemtext/menu AST in `id` avoids duplicate parsers across Gopher, Gemini, Spartan, and `roc-stdio` surfaces, while tunneling plaintext Gopher/Spartan over `id`'s Iroh transport eliminates TOFU friction without sacrificing encryption.
-- **`Roc`:** With `319/379` apps in `pkgs/id/apps/*/app.toml` already declaring `roc-gopher` and `roc-gemini` targets, the Roc platform layer benefits directly from a canonical request/response state machine that maps Roc app views cleanly to Gopher menus, gemtext documents, and Gemini `1x` input prompts (or Spartan inline forms) without per-app protocol boilerplate.
+- **`Roc`:** With `319/382` apps in `pkgs/id/apps/*/app.toml` already declaring `roc-gopher` and `roc-gemini` targets, the Roc platform layer benefits directly from a canonical request/response state machine that maps Roc app views cleanly to Gopher menus, gemtext documents, and Gemini `1x` input prompts (or Spartan inline forms) without per-app protocol boilerplate.
 - **`Launchpad`:** Minimal hypertext menus offer a zero-JavaScript, ultra-lightweight fallback catalog and discovery index for `Launchpad` app listings—enabling CLI, terminal, and low-bandwidth clients to browse and inspect packages over Gopher/Gemini or an Iroh-tunneled Spartan endpoint.
 - **`Super` & `Fleet`:** Read-only diagnostic status pages, cluster health indices, and operator runbooks exposed by `Super` or `Fleet` nodes over an authenticated overlay (WireGuard/Iroh) fit Spartan or Gopher's zero-dependency model well, avoiding full HTTP/TLS reverse-proxy stacks for internal telemetry inspection.
 

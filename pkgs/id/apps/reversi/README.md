@@ -71,22 +71,21 @@ capability-request contracts. `stdio/main.roc` wraps `Game.program` via
 `Inspect.stdio_turns(Game.program, "reversi", summary, seat)` (`READY`/`OK`/`ERR:`/`RESET`/`BYE`
 line protocol with `records`/`state`, `reset`, and `quit`), and `web/build.sh` enforces
 a zero-argument guard (`exit 2`) and `wasm_size_budget`. `game/Game.roc` contains 47 `expect` tests and
-`stdio/main.roc` contains 6 `expect` tests (53 total). Run from
-`pkgs/id/apps/reversi/` inside `nix develop ./pkgs/id`:
+`stdio/main.roc` contains 6 `expect` tests (53 total). Run from the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
 # Unit tests (47 expects in game/Game.roc + 6 expects in stdio/main.roc)
-roc test game/main.roc
-roc test stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/reversi/game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/reversi/stdio/main.roc
 
 # roc-world module (program/reversi.wasm)
-bash program/build.sh
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reversi && bash program/build.sh'
 
 # roc-web-wasm bundle (web/reversi-web.wasm)
-bash web/build.sh
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reversi && bash web/build.sh'
 
 # native roc-stdio binary (stdio/reversi-stdio)
-bash stdio/build.sh
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reversi && bash stdio/build.sh'
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
@@ -104,9 +103,9 @@ id world join HOST_NODE --capability TOKEN       # then: /input 3233  (plays row
 
 `reversi` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/reversi"`, `wasm_bundle = "web/reversi-web.wasm"`):
 
-- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for wasm32 host execution (`program/reversi.wasm`) and text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 - **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/reversi`.
-- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio_turns(Game.program, "reversi", summary, seat)` via `id-midway-kit`): Bridges the shared `Game.program` contract to line-mode stdio inspection and CLI play.
+- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio_turns(Game.program, "reversi", summary, seat)` via `id-midway-kit`): Bridges the shared `Game.program` contract to the native `x64musl` line-mode stdio CLI (`stdio/reversi-stdio`).
 
 ### Capabilities & Wants Contract
 

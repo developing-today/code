@@ -39,14 +39,14 @@ Over 17 months (Spring 2025 through Summer 2026), the FalkorDB team re-expressed
 
 ## 3. Comparative Matrix: FalkorDB vs. LadybugDB vs. `id-store` SQLite Edge Indexes
 
-| Dimension | FalkorDB (`6.x` Rust + Valkey) | LadybugDB (`v0.24`, KuzuDB Successor) | `id-store` (SQLite Edge Indexes) |
-| :--- | :--- | :--- | :--- |
-| **Deployment Model** | In-memory server module (Valkey/Redis; RESP + Bolt) | In-process embeddable library (~20 MB C++ / Rust `lbug` / Wasm) | In-process embedded SQLite |
-| **Core Storage / Execution** | RAM-resident CSC sparse matrices (GraphBLAS) + MVCC COW + RDB/AOF persistence | Disk-backed columnar CSR + vectorized/factorized joins + ART/hash indexes | B-tree edge tables + covering indexes |
-| **Super-Node Multi-Hop** | **Excellent** (parallel sparse matrix multiply avoids pointer-chasing) | Strong (factorized CSR avoids intermediate explosion) | Degrades on unconstrained multi-hop fan-out without strict LIMIT/CTE pruning |
-| **Multi-Tenancy** | Native thousands of isolated `<graph_id>` keys per Valkey instance | One database directory/file per tenant | One SQLite file per workspace/tenant |
-| **License** | Dual **SSPLv1 / AGPLv3** (copyleft / source-available) | **MIT** | **Public Domain** (SQLite) |
-| **Wasm / Android Embeddability** | Server-only (requires Valkey/Redis process) | Embeddable (Wasm, iOS, Android, Rust) | Native everywhere (Rust, Android, Wasm) |
+| Dimension                        | FalkorDB (`6.x` Rust + Valkey)                                                | LadybugDB (`v0.24`, KuzuDB Successor)                                     | `id-store` (SQLite Edge Indexes)                                             |
+| :------------------------------- | :---------------------------------------------------------------------------- | :------------------------------------------------------------------------ | :--------------------------------------------------------------------------- |
+| **Deployment Model**             | In-memory server module (Valkey/Redis; RESP + Bolt)                           | In-process embeddable library (~20 MB C++ / Rust `lbug` / Wasm)           | In-process embedded SQLite                                                   |
+| **Core Storage / Execution**     | RAM-resident CSC sparse matrices (GraphBLAS) + MVCC COW + RDB/AOF persistence | Disk-backed columnar CSR + vectorized/factorized joins + ART/hash indexes | B-tree edge tables + covering indexes                                        |
+| **Super-Node Multi-Hop**         | **Excellent** (parallel sparse matrix multiply avoids pointer-chasing)        | Strong (factorized CSR avoids intermediate explosion)                     | Degrades on unconstrained multi-hop fan-out without strict LIMIT/CTE pruning |
+| **Multi-Tenancy**                | Native thousands of isolated `<graph_id>` keys per Valkey instance            | One database directory/file per tenant                                    | One SQLite file per workspace/tenant                                         |
+| **License**                      | Dual **SSPLv1 / AGPLv3** (copyleft / source-available)                        | **MIT**                                                                   | **Public Domain** (SQLite)                                                   |
+| **Wasm / Android Embeddability** | Server-only (requires Valkey/Redis process)                                   | Embeddable (Wasm, iOS, Android, Rust)                                     | Native everywhere (Rust, Android, Wasm)                                      |
 
 ## 4. Benchmarks, Trade-Offs & Failure Modes
 

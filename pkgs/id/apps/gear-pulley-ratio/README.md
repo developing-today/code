@@ -12,14 +12,14 @@ Tooth counts run from 1 to 10000, diameters and centre distances from 0.1 to 999
 
 `app.toml` (`id = "gear-pulley-ratio"`, `name = "Gear & Pulley Ratio"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/gear-pulley-ratio`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/gear-pulley-ratio-web.wasm"` (`core/App.roc` returns `wants = |_model| "{}"` and includes 59 inline `expect` tests).
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/gear-pulley-ratio/core/main.roc  # 59 inline expect checks in core/App.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/gear-pulley-ratio && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/gear-pulley-ratio && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/gear-pulley-ratio && bash stdio/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/gear-pulley-ratio && node test-web.mjs'
 ```
 
 ## Host ABI & Platform Contract
@@ -30,3 +30,10 @@ node test-web.mjs
 - **`roc-web-wasm` browser host (`web/main.roc` -> `App.program`):** exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **`roc-stdio` line host (`stdio/main.roc` -> `App.stdio_program`):** binds to the newline-delimited stdin/stdout host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **`wants` capability contract (`core/App.roc:32-33`):** returns `"{}"` (no host subscriptions or capability requests per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching `purity = "pure"` and `permissions = []` in `app.toml`.
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `gear-pulley-ratio` Roc Plaza calculator app (`pkgs/id/apps/gear-pulley-ratio`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

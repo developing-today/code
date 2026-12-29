@@ -60,3 +60,7 @@ options are usage errors (exit 2).
 The command is implemented by `fleet-orgs`; see [The crates](../library/crates.md#fleet-orgs)
 for the storage model and sync details. The binary must include the `orgs`
 capability for these verbs to be available.
+
+## Related documentation
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.

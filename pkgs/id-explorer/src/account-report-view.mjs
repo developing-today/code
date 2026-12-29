@@ -72,10 +72,21 @@ function relatedGraphReports(host, id, caseId) {
   return section;
 }
 
-export async function showAccountReport(host, id, after = null) {
+export async function showAccountReport(host, id, after = null, source = null) {
   const { detail, element, labelled, select, button, call, commit, actor } = host;
   const { report, ruling, related } = await call("accountReport", { id, ...(after && { after }) });
   if (report.id !== id) throw Error("Wrong account report");
+  if (source) {
+    // Resolving the account report already verified both signatures.
+    // Check that this exact graph filing still offers the same link
+    // before rendering any personal data, including after a grant change.
+    if (!related?.graphCase || related.caseId !== source.caseId) throw Error("Case unavailable");
+    const page = await call("reports", { id: source.caseId,
+      page: { after: source.seq - 1, limit: 1, includeAccounts: true } });
+    const current = page.reports[0];
+    if (page.caseId !== source.caseId || current?.id !== source.id || current.accountReview !== id)
+      throw Error("Report unavailable");
+  }
   const { actor: reporter, data: { target, reason, evidence } } = report.signed.event;
   const heading = element("h2", "Account report");
   heading.tabIndex = -1;
@@ -113,6 +124,10 @@ export async function showAccountReport(host, id, after = null) {
     if (data.report !== id) throw Error("Wrong review");
     detail.append(element("h3", data.decision === "refer" ? "Referred for account action" : "Dismissed"),
       element("p", data.reason), element("p", "Reviewed by " + reviewer, "hash"));
+    if (host.manage && data.decision === "refer" && related?.graphCase && actor !== reporter && actor !== target)
+      detail.append(button("Review access for this case", () => host.manage({
+        caseId: related.caseId, report: id, ruling: ruling.id, target,
+      })));
     return;
   }
   if (actor === reporter || actor === target) {

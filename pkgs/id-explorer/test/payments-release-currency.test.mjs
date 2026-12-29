@@ -1,5 +1,6 @@
 import { openApp, publisherApp } from "./payments-private-app-fixture.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
+import { conditionWallet } from "../player/isolation/condition-wallet.mjs";
 import { paymentScope } from "../player/isolation/currency-scope.mjs";
 import { escalationState } from "../player/isolation/escalation.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
@@ -9,6 +10,7 @@ import { appGenesis } from "../src/payments/app-admission.mjs";
 import { verifies } from "../src/payments/signing.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import { fixture } from "./connected-listing-fixture.mjs";
 import { identityFixture } from "./release-identity-fixture.mjs";
 import { owner } from "./release-fixture.mjs";
@@ -474,3 +476,169 @@ test("#32571 a session permitting two uses still obeys its signed charge rate", 
   assert.deepEqual(link.grant.conditions, [rate]);
   assert.equal(await f.balance(), "27");
 });
+
+async function walletPlayer(t, { display, read = false, later = false, duration = "once",
+  fail, selected = [read ? balanceKey : spendKey] } = {}) {
+  const op = read ? "currency.balance.read" : "currency.charge";
+  const requests = [{ id: "do", cap: op, args: read ? { unit } : { ...charge("worker-launch"), purpose: "gear" } }];
+  if (later) requests.unshift({ id: "ask", cap: "permission.request",
+    args: { scope: { op, currency: unit }, maxUses: 1, expires: Date.now() + 45_000 } });
+  const bytes = buildSyntheticRocWasmBytes({}, { wants: "{}", wantsAfterSteps: 2,
+    afterUpdateWants: JSON.stringify({ requests }) });
+  const f = await setup(t, { bytes, pins: [["id.currency", pin]], privileges(ids) {
+    const { priv, libraries } = requested(ids, "standing", "gear");
+    return { libraries, priv: later ? { askedFor: [], canAskFor: priv.askedFor, noAdditional: false } : priv };
+  } });
+  const publicKey = await crypto.subtle.importKey("raw", Buffer.from(f.user.id, "hex"), "Ed25519", false, ["verify"]);
+  const prompts = [], asks = [], records = [], signed = [];
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const wallet = await conditionWallet({ user: owner, keys: { publicKey, privateKey: f.user.key },
+    signal: stop.signal,
+    store: { read: () => undefined },
+    denialStore: { read: () => null, append: (key, item) => item.id },
+    standing: { storage: f.db, provider: "issuer", active: actor => actor === owner },
+    append(item) { signed.push(JSON.parse(item.record)); return true; },
+    prompt(model) {
+      prompts.push(model);
+      return { selected: later ? [] : selected, duration, ...(!later && selected.includes(spendKey) &&
+        { uses: { [spendKey]: { per_tx: "3", total: "5" } } }) };
+    },
+  });
+  const currency = { ...f.host, capability: () => assert.fail("alternate grant"), permissions: {
+    privateKey: fail === "key" ? f.operator.key : f.user.key,
+    retain(item) {
+      records.push(item);
+      if (fail === "switch") f.wallet.account = f.operator.id;
+      return fail === "storage" ? null : item.id;
+    },
+  } };
+  let admitted;
+  const app = await publisherApp(t, f, { currency, harness(reader, identity) {
+    admitted = identity;
+    return { wallet, runtime: { ...f.runtime, grants: new Set([balanceKey, spendKey]),
+      escalation: { pause: () => () => {}, ...(display ? { display } :
+        { prompt(model) { asks.push(model); return [{ action: "once" }]; } }), retain: item => item.id } } };
+  } });
+  const player = await app.openPlayer(f.request);
+  t.after(player.disconnect);
+  const step = { op: "touch", participant: 1, text: "shop" };
+  const run = overrides => player.run({ actions: [step, step, { op: "effects" }, { op: "records" }], ...overrides });
+  return { ...f, bytes, run, prompts, signed, asks, records, admitted, balance: async () => (await f.ledger.account(f.user.id)).available };
+}
+
+test("#32570 one-run approvals pay through the private Worker without another permission prompt", async t => {
+  const f = await walletPlayer(t);
+  const result = await f.run();
+  assert.ok(result.ok, result.reason);
+  assert.equal(result.grant, "once");
+  assert.equal(result.metering.effects, 1);
+  assert.equal(await f.balance(), "27");
+  assert.deepEqual(f.asks, []);
+  assert.equal(f.prompts.length, 1);
+  const { link } = JSON.parse(new TextDecoder().decode(f.records[0].bytes));
+  assert.equal(await verifies(f.user.id, link.signature, "grant", link.grant), true);
+  assert.equal(link.grant.per_tx, "3");
+  assert.equal(link.grant.total, "5");
+  assert.deepEqual(link.grant.conditions, [{ require: { field: "purpose", is: "gear" } }]);
+  assert.equal(f.signed[0].user, owner);
+  assert.equal(f.signed[0].once, true);
+  assert.equal((await f.run({ replay: [] })).ok, false);
+  assert.equal(await f.balance(), "27");
+});
+
+test("#32570 a launch balance read works independently and an unchanged grant carries on reopen", async t => {
+  const f = await walletPlayer(t, { read: true, duration: "default" });
+  for (let i = 0; i < 2; i++) {
+    const result = await f.run();
+    assert.ok(result.ok, result.reason);
+    assert.equal(result.grant, "standing");
+    assert.equal(await f.balance(), "30");
+  }
+  assert.deepEqual(f.asks, []);
+  assert.equal(f.prompts.length, 1);
+  assert.equal(f.records.length, 2);
+  assert.deepEqual(f.records[1].bytes, f.records[0].bytes);
+  const { link } = JSON.parse(new TextDecoder().decode(f.records[0].bytes));
+  assert.deepEqual(link.grant.kinds, ["balance.read"]);
+  assert.equal(link.grant.per_tx, undefined);
+});
+
+test("#32570 only the selected launch scope, active account and trusted signer can pay", async t => {
+  for (const options of [{ selected: [] }, { selected: [balanceKey] }, { fail: "storage" },
+    { fail: "switch" }, { fail: "key" }]) {
+    const f = await walletPlayer(t, options);
+    assert.equal((await f.run()).ok, false, JSON.stringify(options));
+    assert.deepEqual(f.asks, []);
+    assert.equal(await f.balance(), "30");
+  }
+});
+
+test("#32571 a connected reader can issue a mid-run receipt for its separately identified wallet", async t => {
+  const f = await walletPlayer(t, { later: true });
+  const result = await f.run();
+  assert.ok(result.ok, result.reason);
+  assert.equal(f.asks.length, 1);
+  assert.equal(result.metering.effects, 2);
+  assert.equal(await f.balance(), "27");
+});
+
+for (const cap of ["3", "2"]) {
+  test(`#32571 Android reader honors a ${cap}-unit cap on a three-unit charge`, { timeout: 15000 }, async t => {
+    const win = new EventTarget();
+    win.top = win;
+    win.location = new URL("https://appassets.androidplatform.net/try/player/?app=arcade&offline=1");
+    const surface = { ownerDocument: { defaultView: win, body: { contains: el => el === surface } },
+      style: { opacity: "1" }, inert: false, isConnected: true };
+    let attached, shown, reply;
+    const control = new MessageChannel();
+    const display = { kind: "android", surface, admissionPort: control.port1 };
+    t.after(() => control.port2.close());
+    control.port2.onmessage = ({ data }) => {
+      if (data === "cancel") return;
+      const ticket = JSON.parse(data);
+      attached = ticket;
+      const { port1, port2 } = new MessageChannel();
+      t.after(() => port2.close());
+      port2.onmessage = event => {
+        shown = JSON.parse(event.data);
+        const compiled = process.env.ID_ANDROID_READER_CLASSPATH;
+        // The optional Fleet run uses the same Java admission and prompt
+        // classes Gradle just built. Only the WebView and touch are simulated.
+        reply = compiled ? JSON.parse(execFileSync("java", ["-cp", compiled,
+          "today.developing.id.launchpad.ReaderWire"], { timeout: 5000, encoding: "utf8",
+          input: JSON.stringify({ ticket: data, page: win.location.href, marker: "id.permissions/v1/" + ticket.nonce,
+            app: f.admitted.app, publisher: f.admitted.publisher, build: f.admitted.buildSha256,
+            wasm: Buffer.from(f.bytes).toString("base64"), wire: event.data, cap }) })) :
+          { id: shown.id, choices: [{ action: "once", maxUses: 1, expires: shown.requests[0].expires,
+            caps: { per_tx: cap, total: cap } }] };
+        port2.postMessage(JSON.stringify(reply));
+      };
+      win.receiver({ data: "id.permissions/v1/" + ticket.nonce, ports: [port1], source: null, isTrusted: true });
+    };
+    win.addEventListener = (name, listener, options) => {
+      if (name === "message") win.receiver = listener;
+      else EventTarget.prototype.addEventListener.call(win, name, listener, options);
+    };
+    const f = await walletPlayer(t, { later: true, display });
+    assert.equal(attached, undefined);
+    const result = await f.run();
+    assert.equal(result.ok, cap === "3", result.reason);
+    assert.equal(attached.slug, "arcade");
+    assert.deepEqual(attached, { ...f.admitted, slug: "arcade", nonce: attached.nonce });
+    assert.equal(shown.app, attached.app);
+    assert.equal(shown.publisher, attached.publisher);
+    assert.equal(shown.buildSha256, attached.buildSha256);
+    assert.equal(shown.requests.length, 1);
+    assert.equal(shown.later[0].payment.op, "currency.charge");
+    assert.equal(reply.id, shown.id);
+    assert.deepEqual(reply.choices[0].caps, { per_tx: cap, total: cap });
+    assert.equal(await f.balance(), cap === "3" ? "27" : "30");
+    assert.equal(f.records.length, 1);
+    const { link } = JSON.parse(new TextDecoder().decode(f.records[0].bytes));
+    assert.equal(await verifies(f.user.id, link.signature, "grant", link.grant), true);
+    assert.equal(link.grant.per_tx, cap);
+    assert.equal(link.grant.total, cap);
+    assert.equal(surface.inert, false);
+  });
+}

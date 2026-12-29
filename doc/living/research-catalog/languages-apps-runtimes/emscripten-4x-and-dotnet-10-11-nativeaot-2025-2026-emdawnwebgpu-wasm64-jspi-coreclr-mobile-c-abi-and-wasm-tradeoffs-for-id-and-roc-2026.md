@@ -28,12 +28,14 @@ Across 2025–2026, **Emscripten (`4.0.10` → `5.0.6`)** and **Microsoft `.NET 
 Emscripten (dual-licensed **MIT** and **University of Illinois / NCSA**) compiles C/C++ via LLVM/Clang and Binaryen (`wasm-opt`) into WebAssembly paired with a JavaScript runtime glue layer.
 
 ### 1.1 `emdawnwebgpu` Replaces `-sUSE_WEBGPU`
+
 - **Why the break happened**: Emscripten's built-in `-sUSE_WEBGPU` bindings lagged the evolving `webgpu.h` C header and tied WebGPU API churn directly to Emscripten releases ([emscripten#23432](https://github.com/emscripten-core/emscripten/issues/23432)).
 - **The `4.0.10+` Remote Port Model**: Dawn now maintains **`emdawnwebgpu`**, and Emscripten `4.0.10+` vendors a remote port (`--use-port=emdawnwebgpu` at both compile and link time) that downloads a pinned Dawn package implementing `<webgpu/webgpu.h>` (stabilized September 2025) and Dawn's `<webgpu/webgpu_cpp.h>` (still unstable) ([emdawnwebgpu.py](https://github.com/emscripten-core/emscripten/blob/main/tools/ports/emdawnwebgpu.py)).
 - **Code-Size Mandate**: Dawn's port documentation explicitly warns to enable Closure Compiler (`--closure 1`) in release builds to shrink JS binding glue.
 - **Ecosystem Floor**: Dear ImGui's `imgui_impl_wgpu.cpp` migrated to `--use-port=emdawnwebgpu` in October 2025 and removed support for Emscripten `< 4.0.10` on March 9, 2026 (`#9281`) ([Skia/ImGui backend](https://skia.googlesource.com/external/github.com/ocornut/imgui/+/docking/backends/imgui_impl_wgpu.cpp)).
 
 ### 1.2 JSPI, Wasm64, `wasm2js` Deprecation & POSIX Edge Cases
+
 - **JSPI (`WebAssembly.promising`)**: Replaces heavy Asyncify whole-program instrumentation for synchronous-looking C++ calls into async WebGPU/browser APIs, though misconfigured builds still hit runtime traps when suspending outside `WebAssembly.promising` ([emscripten#24302](https://github.com/emscripten-core/emscripten/issues/24302)).
 - **Wasm64 (`-sMEMORY64=1`)**: Allows C/C++ codebases exceeding 4 GiB linear memory (e.g., scientific/CAD/VTK `9.7` builds — [VTK 9.7 notes](https://docs.vtk.org/en/v9.7.0/release_details/9.7.html)) to target 64-bit pointers, at the cost of larger address instructions and JS `BigInt` boundary conversions.
 - **Retiring `wasm2js` (`-sWASM=2`)**: In August 2026 (`emscripten#27608`), Emscripten opened formal deprecation/removal tracking for `wasm2js` after finding near-zero active GitHub CI usage and following Rust's February 2026 removal of `asmjs-unknown-emscripten` ([emscripten#27608](https://github.com/emscripten-core/emscripten/issues/27608)).
@@ -46,11 +48,13 @@ Emscripten (dual-licensed **MIT** and **University of Illinois / NCSA**) compile
 With **`.NET 8` and `.NET 9` reaching End of Support on November 10, 2026**, production `.NET` teams now choose between **`.NET 10` LTS** (3-year support) and **`.NET 11` STS** (released November 10, 2026 with `C# 15`).
 
 ### 2.1 Runtime Consolidation: CoreCLR Replaces Mono on Mobile
+
 - **The Shift**: In `.NET 11` Preview 4 → Preview 6 → GA, Microsoft removed the separate Mono runtime path for `.NET MAUI` on **Android, iOS, Mac Catalyst, and tvOS**, unifying mobile onto **CoreCLR** ([.NET MAUI CoreCLR blog](https://devblogs.microsoft.com/dotnet/dotnet-maui-moves-to-coreclr-in-dotnet-11/), [Mono timeline blog](https://devblogs.microsoft.com/dotnet/coreclr-progress-and-mono-timeline-dotnet-maui/)).
 - **Performance & Diagnostics**: Microsoft reported iOS/Mac Catalyst generally faster than Mono and Android within ~10% of Mono on startup and app size during preview validation, while unlocking tiered JIT, R2R, PGO, `dotnet-trace`, and `dotnet-counters` on mobile devices.
 - **Dropped Legacy Targets**: CoreCLR mobile drops Android `x86` and Android API `23` and lower, and changes GC object lifetimes relative to Mono (triggering real-world migration bugs in frameworks like Uno Platform — [uno#982](https://github.com/unoplatform/uno/issues/982)).
 
 ### 2.2 NativeAOT, C-ABI Interop (`[UnmanagedCallersOnly]`) & CoreCLR-WASI
+
 - **NativeAOT CLI & Testing**: `.NET 11` turns on a **NativeAOT `dotnet` CLI host** by default for fast commands (`--version`, `--info`, tool resolution) alongside a warm **MSBuild Server**, and pairs **MSTest source generation** with NativeAOT so tests run under the exact same trimmed AOT binary model as production ([VS Magazine](https://visualstudiomagazine.com/articles/2026/08/19/net-11-preview-7-turns-on-nativeaot-cli-and-msbuild-server-by-default.aspx)).
 - **CoreCLR on WebAssembly / WASI**: While Blazor WebAssembly still ships on **Mono** in `.NET 11`, **CoreCLR-on-WebAssembly** (with RyuJIT, R2R codegen, CoreCLR-WASI host, and `cDAC` stack-walking) passed the full `.NET` libraries test suite end-to-end in `.NET 11` Preview 7.
 - **NativeAOT C-ABI & Platform Failure Modes**:
@@ -62,14 +66,14 @@ With **`.NET 8` and `.NET 9` reaching End of Support on November 10, 2026**, pro
 
 ## 3. Comparative Matrix: Emscripten `4.x`/`5.x` vs. `.NET 10`/`11` NativeAOT vs. Rust/Zig
 
-| Dimension | Emscripten `4.0.10`–`5.0.6` | `.NET 10` LTS / `.NET 11` NativeAOT | Rust (`wasm32` / `cargo-ndk`) + Zig |
-| :--- | :--- | :--- | :--- |
-| **Primary Target** | C/C++ → Browser Wasm + JS glue | C#/F# → Native DLL/EXE, Mobile CoreCLR, Mono/CoreCLR Wasm | Native + `wasm32-unknown-unknown` / `wasip2` + Android JNI |
-| **WebGPU Story** | **`--use-port=emdawnwebgpu`** (`webgpu.h` stable Sep 2025) | Indirect via JS interop or native C shim (`>8` arg fix in `.NET 11`) | Direct **`wgpu`** (native + WebGPU) with zero JS-port lag |
-| **C-ABI / DLL Export** | Native C/C++ symbols + Embind/cwrap | `[UnmanagedCallersOnly]` static/shared libs (watch `IL1005` / GC bridge) | `extern "C"` zero-GC `.so`/`.dll`/`.dylib` verified by `abi-cafe` |
-| **Android Packaging** | N/A (browser/Node) | CoreCLR replaces Mono in `.NET 11`; NativeAOT GC bridge & R8 caveats | `cargo-ndk` + NDK `r28`/`r29` (16 KB page alignment ready) |
-| **Wasm Binary / Runtime Weight** | Medium–heavy (JS glue + libc/POSIX + Closure required) | Heavy (GC + BCL runtime; Mono Wasm in `.NET 11`) | Smallest (`wasm-opt`, `no_std`, zero GC, no JS POSIX layer) |
-| **Nix / Hermetic CI** | Moderate (remote port downloads need Nix pinning) | Moderate–heavy (NuGet + workload packs + ILC) | Strong (`crane`/`naersk`/`zig` hermetic toolchains) |
+| Dimension                        | Emscripten `4.0.10`–`5.0.6`                                | `.NET 10` LTS / `.NET 11` NativeAOT                                      | Rust (`wasm32` / `cargo-ndk`) + Zig                               |
+| :------------------------------- | :--------------------------------------------------------- | :----------------------------------------------------------------------- | :---------------------------------------------------------------- |
+| **Primary Target**               | C/C++ → Browser Wasm + JS glue                             | C#/F# → Native DLL/EXE, Mobile CoreCLR, Mono/CoreCLR Wasm                | Native + `wasm32-unknown-unknown` / `wasip2` + Android JNI        |
+| **WebGPU Story**                 | **`--use-port=emdawnwebgpu`** (`webgpu.h` stable Sep 2025) | Indirect via JS interop or native C shim (`>8` arg fix in `.NET 11`)     | Direct **`wgpu`** (native + WebGPU) with zero JS-port lag         |
+| **C-ABI / DLL Export**           | Native C/C++ symbols + Embind/cwrap                        | `[UnmanagedCallersOnly]` static/shared libs (watch `IL1005` / GC bridge) | `extern "C"` zero-GC `.so`/`.dll`/`.dylib` verified by `abi-cafe` |
+| **Android Packaging**            | N/A (browser/Node)                                         | CoreCLR replaces Mono in `.NET 11`; NativeAOT GC bridge & R8 caveats     | `cargo-ndk` + NDK `r28`/`r29` (16 KB page alignment ready)        |
+| **Wasm Binary / Runtime Weight** | Medium–heavy (JS glue + libc/POSIX + Closure required)     | Heavy (GC + BCL runtime; Mono Wasm in `.NET 11`)                         | Smallest (`wasm-opt`, `no_std`, zero GC, no JS POSIX layer)       |
+| **Nix / Hermetic CI**            | Moderate (remote port downloads need Nix pinning)          | Moderate–heavy (NuGet + workload packs + ILC)                            | Strong (`crane`/`naersk`/`zig` hermetic toolchains)               |
 
 ---
 
@@ -82,14 +86,15 @@ With **`.NET 8` and `.NET 9` reaching End of Support on November 10, 2026**, pro
    - `.NET 11`'s `dotnet/runtime#109338` (`> 8` argument Wasm ABI bug) and `dotnet/android#10567` (managed-to-native GC bridge flakiness) reinforce our existing discipline in `developing-today/code`: keep **Roc ↔ Rust ↔ Kotlin/Android** FFI boundaries flat (small POD structs / opaque handles, `<= 6` parameters, explicit arena/release callbacks, zero cross-GC object graphs), and gate ABI drift with `abi-cafe` / `libabigail`.
    - Mirror `.NET 11`'s **MSTest + NativeAOT** lesson: always run integration and smoke tests against the **exact stripped/trimmed/AOT release artifact** (especially Android 16 KB `.so` + R8 full-mode APKs and `wasm-opt -Oz` bundles), not just debug JIT/unstripped builds.
 3. **Distinguishing Verified Facts vs. Vendor Claims**:
-   - *Verified facts*: Emscripten `4.0.10+` `--use-port=emdawnwebgpu` requirement, Dear ImGui `< 4.0.10` removal (`#9281`), `wasm2js` deprecation (`#27608`), `emsdk 5.0.6` `ftruncate` issue (`#26709`), `.NET 8`/`9` Nov 10, 2026 EOL, `.NET 11` Nov 10, 2026 release, CoreCLR replacing Mono on `.NET MAUI` mobile, NativeAOT CLI + MSBuild Server defaults, `dotnet/runtime#109338`, `dotnet/android#10567`, `dotnet/android#11672`.
-   - *Vendor claims*: Microsoft's preview-stage comparison that CoreCLR mobile is "generally faster than Mono" on iOS and "within 10%" on Android startup/size (device- and app-dependent).
+   - _Verified facts_: Emscripten `4.0.10+` `--use-port=emdawnwebgpu` requirement, Dear ImGui `< 4.0.10` removal (`#9281`), `wasm2js` deprecation (`#27608`), `emsdk 5.0.6` `ftruncate` issue (`#26709`), `.NET 8`/`9` Nov 10, 2026 EOL, `.NET 11` Nov 10, 2026 release, CoreCLR replacing Mono on `.NET MAUI` mobile, NativeAOT CLI + MSBuild Server defaults, `dotnet/runtime#109338`, `dotnet/android#10567`, `dotnet/android#11672`.
+   - _Vendor claims_: Microsoft's preview-stage comparison that CoreCLR mobile is "generally faster than Mono" on iOS and "within 10%" on Android startup/size (device- and app-dependent).
 
 ---
 
 ## 5. Cross-Linked Catalog & Primary Sources
 
 ### Related Catalog Entries
+
 - [Binaryen `wasm-opt` 125–134a — Wasm 3.0 Stack Switching, Wide Arithmetic, FP16 SIMD & `wasm-split`](./binaryen-wasm-opt-version-125-to-134a-wasm-30-stack-switching-wide-arithmetic-fp16-simd-and-wasm-split-2026.md)
 - [Cloudflare `workers-rs` 0.8–0.9 & `wasm-bindgen` — Panic Unwind/Abort, Emscripten & `workerd` ABI](./cloudflare-workers-rs-08-to-09-and-wasm-bindgen-2026-panic-unwind-abort-recovery-emscripten-and-workerd-abi-2026.md)
 - [`abi-cafe` & `libabigail` (`abidiff`) — Cross-Compiler C-ABI Verification for Rust, Zig & Roc DLLs](./abi-cafe-and-libabigail-abidiff-cross-compiler-c-abi-verification-for-rust-zig-and-roc-dll-boundaries-2026.md)
@@ -98,6 +103,7 @@ With **`.NET 8` and `.NET 9` reaching End of Support on November 10, 2026**, pro
 - [`cargo-zigbuild` 0.20–0.25 — Rust Cross-Compilation, glibc Pinning, Zig 0.15–0.16 & macOS Universal2](./cargo-zigbuild-020-to-025-rust-cross-compilation-glibc-pinning-zig-015-016-and-macos-universal2-2026.md)
 
 ### Primary References
+
 - Emscripten `emdawnwebgpu` Remote Port (`4.0.10+`): https://github.com/emscripten-core/emscripten/blob/main/tools/ports/emdawnwebgpu.py
 - Emscripten `webgpu.h` / Dawn Transition Issue (`#23432`): https://github.com/emscripten-core/emscripten/issues/23432
 - Emscripten `wasm2js` (`-sWASM=2`) Deprecation & Removal (`#27608`, Aug 2026): https://github.com/emscripten-core/emscripten/issues/27608

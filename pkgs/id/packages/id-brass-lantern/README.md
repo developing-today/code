@@ -2,8 +2,9 @@
 
 Zero-dependency pure Roc interactive-fiction chapters (`package [Episode,
 Checkpoint, Harbor, Floodgate, FloodgateCheckpoint] {}`). None of the modules
-use a clock, random state, I/O, host registration, or deploy; host wiring and
-save persistence are separate work.
+use a clock, random state, I/O, host registration, or deploy; the companion
+`roc-stdio` terminal host lives in
+[`../../examples/brass-lantern-stdio/README.md`](../../examples/brass-lantern-stdio/README.md).
 
 ## Chapters and commands
 
@@ -58,46 +59,15 @@ goal states (`UnreachableState`):
 
 ## Testing
 
-From `pkgs/id` with the pinned Roc toolchain:
-
-`Harbor` is the second pure chapter (`Harbor.start`, `Harbor.command`).
-Recover a fogbound pilot boat across the Pier (`P`), Shed (`S`), and Tower (`T`).
-`Harbor.snapshot` and `Harbor.restore` exchange an eight-byte `BL2:` save
-(room `P`/`S`/`T` followed by `rope`, `beam`, and `won` binary flags; a fresh
-run saves as `BL2:P000`), returning `BadFormat` or `UnreachableState` for
-invalid inputs.
-`Floodgate` (The Floodgate Watch) is the third pure chapter. Restore the pump,
-lower the water, open the gate and escort the keeper. The rules guard each
-step, including repeat collection of the valve wheel. Host support for this
-episode is separate work.
-Pure three-room interactive-fiction chapters exposing `Episode`, `Checkpoint`,
-`Harbor`, `Floodgate`, and `FloodgateCheckpoint`. In `Episode` (Chapter 1),
-restore a harbor signal bell through exploration and inventory. The pure engine
-accepts normalized lowercase command lines, returns new state and text, and
-supports `look`, `inventory`, `hint`, and `help` without changing the run.
-`Floodgate` (The Floodgate Watch) is the third pure chapter, a
-four-room episode (`Quay`, `Store`, `Pump`, `Gate`). Restore the pump,
-lower the water, open the gate and escort the keeper. The rules guard
-each step, including repeat collection of the valve wheel. Host
-integration for this episode remains separate work.
-`FloodgateCheckpoint` uses `BL3:`, a ten-byte local save: room
-`Q`/`S`/`P`/`G` then five binary flags for carried wheel, fitted pump,
-drained race, raised gate and rescued keeper (starting at `BL3:Q00000`).
-The validator rejects steps that skip prerequisites or claim a rescue
-away from the gate. `BL1` and `BL2` formats are unchanged.
-`Harbor` is the second pure chapter, a three-room rescue episode
-(`Pier`, `Shed`, `Tower`) to recover a fogbound pilot boat using the
-rescue line and steerable tower beacon. `Harbor.snapshot` and
-`Harbor.restore` exchange a canonical eight-byte `BL2:` save: room
-`P`/`S`/`T` then three binary flags (`rope`, `beam`, `won`), starting
-at `BL2:P000`.
+From the repository root with the pinned Roc toolchain:
 
 ```sh
-roc test packages/id-brass-lantern/tests/package.roc
+roc test pkgs/id/packages/id-brass-lantern/tests/package.roc
 ```
 
-The target host and replay format remain separate work; this package now exports three pure chapters (`Episode`, `Harbor`, and `Floodgate`) plus their local checkpoints (`Checkpoint` for `BL1`, `Harbor.snapshot`/`Harbor.restore` for `BL2`, and `FloodgateCheckpoint` for `BL3`).
-The target host and replay format are separate work.
+The [package manifest](package.roc) has 0 inline `expect` checks, and the [consumer test manifest](tests/package.roc) (`brass: "../package.roc"`) exposes three test modules totaling 28 `expect`s: [`tests/Consumer.roc`](tests/Consumer.roc) (15 `expect`s), [`tests/FloodgateConsumer.roc`](tests/FloodgateConsumer.roc) (7 `expect`s), and [`tests/FloodgateCheckpointConsumer.roc`](tests/FloodgateCheckpointConsumer.roc) (6 `expect`s).
+
+This package exports three pure chapters (`Episode`, `Harbor`, and `Floodgate`) plus their local checkpoints (`Checkpoint` for `BL1`, `Harbor.snapshot`/`Harbor.restore` for `BL2`, and `FloodgateCheckpoint` for `BL3`); see [`../../examples/brass-lantern-stdio/README.md`](../../examples/brass-lantern-stdio/README.md) for the companion `roc-stdio` host.
 
 ## Scheduled CI & Fleet Registry
 

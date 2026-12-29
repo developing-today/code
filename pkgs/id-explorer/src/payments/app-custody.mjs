@@ -58,11 +58,13 @@ function permits(binding, domain, body, at) {
   if (!positive(body.valid_until) || body.valid_until <= at || !identifier(body.unit) ||
       !Array.isArray(body.ops) || !body.ops.length || body.ops.length > 64) return false;
   return body.ops.every(op => {
-    if (domain === "proposal") return ["transfer", "purchase"].includes(op?.kind) && matches(op.proposal);
+    const purchase = op?.kind === "purchase" || (op?.kind === "marketplace-order" &&
+      graph(op.order_id) && graph(op.listing_id) && same(op.path, path));
+    if (domain === "proposal") return (op?.kind === "transfer" || purchase) && matches(op.proposal);
     if (op?.actor?.signer !== key || op.actor.principal !== op.from || !same(op.path, path)) return false;
     if (op.kind === "grant") return op.actor.mode === "app-self" && op.from === key;
     return op.actor.mode === "delegated" && publicKey(op.from) && op.from !== key &&
-      (op.kind === "charge" ? op.to === key : op.kind === "purchase" && matches(op.proposal));
+      (op.kind === "charge" ? op.to === key : purchase && matches(op.proposal));
   });
 }
 

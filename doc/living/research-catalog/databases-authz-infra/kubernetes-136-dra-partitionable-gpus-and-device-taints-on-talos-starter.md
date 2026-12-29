@@ -47,12 +47,12 @@ Because Talos Linux ships an immutable, API-managed root filesystem with no SSH 
 
 ## 3. Comparative Matrix: GPU Isolation & Sharing Modes on Talos + K8s `v1.36`
 
-| Strategy | Mechanism | Isolation Level | Hardware Support | Best Homelab / `fleet` Use Case |
-| :--- | :--- | :--- | :--- | :--- |
-| **DRA Partitionable Devices (MIG)** | Dynamic logical `ResourceSlice` carving | Hardware memory & SM fault isolation | Datacenter MIG-capable GPUs (A100/H100/B200/RTX Pro) | Multi-tenant inference + CI sharing on MIG-capable cards |
-| **DRA + MPS (`GpuConfig`)** | Shared single allocation across consumer Pods | Shared GPU context / soft compute quota | Consumer & workstation GPUs (RTX 30/40/50, L4) | Co-locating light ComfyUI / LLM workers on consumer homelab GPUs |
-| **DRA Device Taints (`DeviceTaintRule`)** | Per-GPU taint + Pod toleration | Exclusive per-card scheduling gate | Any DRA-managed NVIDIA/AMD/Tenstorrent device | Isolating ComfyUI/interactive inference from batch CI jobs on one multi-GPU node, or quarantining a faulty GPU |
-| **Legacy Device Plugin + Node Taints** | Opaque integer count + whole-Node taint | Coarse node-wide lockout | All GPUs | Legacy fallback only; strands healthy sibling GPUs when one card fails |
+| Strategy                                  | Mechanism                                     | Isolation Level                         | Hardware Support                                     | Best Homelab / `fleet` Use Case                                                                                |
+| :---------------------------------------- | :-------------------------------------------- | :-------------------------------------- | :--------------------------------------------------- | :------------------------------------------------------------------------------------------------------------- |
+| **DRA Partitionable Devices (MIG)**       | Dynamic logical `ResourceSlice` carving       | Hardware memory & SM fault isolation    | Datacenter MIG-capable GPUs (A100/H100/B200/RTX Pro) | Multi-tenant inference + CI sharing on MIG-capable cards                                                       |
+| **DRA + MPS (`GpuConfig`)**               | Shared single allocation across consumer Pods | Shared GPU context / soft compute quota | Consumer & workstation GPUs (RTX 30/40/50, L4)       | Co-locating light ComfyUI / LLM workers on consumer homelab GPUs                                               |
+| **DRA Device Taints (`DeviceTaintRule`)** | Per-GPU taint + Pod toleration                | Exclusive per-card scheduling gate      | Any DRA-managed NVIDIA/AMD/Tenstorrent device        | Isolating ComfyUI/interactive inference from batch CI jobs on one multi-GPU node, or quarantining a faulty GPU |
+| **Legacy Device Plugin + Node Taints**    | Opaque integer count + whole-Node taint       | Coarse node-wide lockout                | All GPUs                                             | Legacy fallback only; strands healthy sibling GPUs when one card fails                                         |
 
 ## 4. Operational Gotchas & Failure Modes
 

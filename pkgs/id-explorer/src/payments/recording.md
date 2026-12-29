@@ -51,6 +51,12 @@ checks to pass. It allows honestly reported unsigned parties and approved
 withholding. A valid recording can still be contested. Read `contested`
 and each party's `receipts` entry separately.
 
+For public transfers, charges, grants and instant orders, both publication
+and verification reconcile each gross debit, net credit and fee in order.
+A mismatch marks `amounts` broken even when the output signature verifies.
+A rotated app can retain its original treasury address. Checking that
+identity link still requires historical app binding evidence.
+
 The immutable recording names the signed output digest that later evidence
 binds. Each result signature, contestation and appeal is an independent
 signed journal event. Per-leg `legs` labels distinguish both-signed,

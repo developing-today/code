@@ -1,7 +1,7 @@
 // Private issuance adapter. The signed wallet decision authorizes this
 // exact app identity. Only the host library receives the signed chain.
 import { readEscalation } from "../../player/isolation/denial-store.mjs";
-import { livePaymentApproval, verifyDecision } from "../../player/isolation/launch.mjs";
+import { launchPayment, livePaymentApproval, verifyDecision } from "../../player/isolation/launch.mjs";
 import { narrower, paymentKey } from "../../player/isolation/currency-scope.mjs";
 import { descriptor, digest } from "../../graph/pack.mjs";
 import { digest as sha256 } from "../run-evidence.mjs";
@@ -14,7 +14,7 @@ function check(value) {
   if (!value) throw Error("Payment permission unavailable");
 }
 
-export async function issueWalletGrants(permissions, binding, owner, record, current, effect) {
+export async function issueWalletGrants(permissions, binding, owner, record, current, effect, reader) {
   const { policy, privateKey, retain } = permissions;
   const { app, world, path } = binding;
   const claim = JSON.parse(record);
@@ -23,10 +23,12 @@ export async function issueWalletGrants(permissions, binding, owner, record, cur
   check((effect || policy?.owns(owner)) && typeof retain === "function" && privateKey?.type === "private" &&
     claim.libraries.some(row => row.id === "id.currency"));
   let temporary;
-  if (effect) {
+  if (effect && !effect.launch) {
     const { event, key, item } = await readEscalation(effect.receipt, publicKey);
     const { grant, scope } = event;
-    check(effect.valid() && event.actor === owner && event.decision === "grant" &&
+    // An authenticated reader can have a distinct account ID. Its
+    // decision must still verify under that wallet's actual signing key.
+    check(effect.valid() && (event.actor === owner || event.actor === reader) && event.decision === "grant" &&
       event.appKey === binding.key && event.publisher === claim.publisher && event.app === claim.app &&
       event.buildSha256 === claim.buildSha256 && event.admission === digest(encode(record)) &&
       same(grant.scope, scope) && grant.expires <= scope.expires && grant.expires <= event.requested.expires &&
@@ -44,14 +46,18 @@ export async function issueWalletGrants(permissions, binding, owner, record, cur
     check(request.app === app && request.world === world && account === owner &&
       (kind === "charge" || kind === "balance.read"));
     const key = paymentKey({ op: "currency." + kind, currency: unit });
-    const live = () => temporary ? (temporary.key === key && effect.valid() ? temporary.selection : null) :
-      livePaymentApproval(policy, claim.publisher, claim.app, key);
+    function live() {
+      if (temporary) return temporary.key === key && effect.valid() ? temporary.selection : null;
+      if (effect) return launchPayment(effect.launch, reader, claim.publisher, claim.app, key) ??
+        launchPayment(effect.launch, owner, claim.publisher, claim.app, key);
+      return livePaymentApproval(policy, claim.publisher, claim.app, key);
+    }
     await current();
     const selected = live();
     check(selected && selected.admission === packet && selected.scope.app === app &&
       selected.scope.world === world && same(selected.scope.path, path));
     const { scope, proof, decision, expires } = selected;
-    check(scope.currency === unit && scope.op === "currency." + kind);
+    check(scope.currency === unit && scope.op === "currency." + kind && Number.isSafeInteger(expires));
     if (!temporary) check(
       await verifyDecision(publicKey, { record: proof.record, signature: unhex(proof.signature) }) &&
       await sha256(encode(proof.record)) === decision);

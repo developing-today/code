@@ -19,9 +19,12 @@ export and restore drill; active production backup wiring now lives in
 2. **Export.** `export_d1.py` writes a SQL dump + manifest. The dump is
    verified standalone (fresh load, identical schema fingerprint and
    per-table counts) before it is written anywhere.
-3. **D1 copy.** The dump is loaded into the D1 database. D1 is SQLite;
-   a dump that loads into vanilla SQLite with matching counts is the
-   fidelity bar, and the manifest is the record of what was loaded.
+3. **D1 copy (local drill stand-in).** In the local drill, `restore_drill.py`
+   loads the dump into a temporary SQLite database representing the D1 copy
+   and verifies counts and schema against the manifest. D1 is SQLite; a dump
+   that loads into vanilla SQLite with matching counts is the fidelity bar
+   (the historic production `fleet-queue-backup` D1 database is frozen; active
+   production backups are verified Drive SQL archives).
 4. **Restore (local drill).** The dump is loaded into a scratch SQLite
    file; the drill verifies counts and schema against the manifest and
    proves a claim against the restored store. Active production recovery
@@ -42,17 +45,19 @@ python3 infra/queue-backup/bin/restore_drill.py \
   --out restored-scratch.db
 ```
 
-The drill fails non-zero, naming the check, when: the dump's SHA-256
-differs from the manifest; the D1 copy's counts or schema differ from
-the manifest; the restored store's counts or schema differ; or no
-claimable task can be claimed exactly once (pass `--allow-empty` only
-for a store that legitimately holds no claimable task — the report then
-records that the claim step was vacuous).
+`restore_drill.py` also accepts `--worker ID` (default `restore-drill`) and
+refuses to overwrite an existing `--out` path. The drill fails non-zero,
+naming the check, when: `--out` already exists; the dump's SHA-256 differs
+from the manifest; the D1 copy's counts or schema differ from the manifest;
+the restored store's counts or schema differ; or no claimable task can be
+claimed exactly once (pass `--allow-empty` only for a store that
+legitimately holds no claimable task — the report then records that the
+claim step was vacuous).
 
 What the local drill does not prove: a broker-mediated claim. Its claim
 check runs the claim's conditional-UPDATE core (queued branch) directly
-against the restored file. The broker form is step 4 of the production
-drill below.
+against the restored file. For active production recovery and verification,
+see `infra/fleet-queue-backup/docs/RUNBOOK.md` and `DRIVE-SNAPSHOT.md`.
 
 ## Production wiring (superseded by `infra/fleet-queue-backup/`)
 

@@ -707,3 +707,10 @@ Collections containing properties or undirected links require v2 readers and use
 Limits are 8 MiB of header and 4 GiB total payload per full transfer. A reference can describe a file of up to 2^53 − 1 bytes, the largest size every implementation reads exactly. JSON and native record projection allow 1 MiB per input, 100,000 base triples per view, 32 JSON levels and 10,000 values per document. Larger files still transfer within pack limits. Search allows 10,000 documents and 32 MiB of text.
 
 Remote verification commands are `python3 -m unittest discover -v` in this directory after installing requirements and `cargo test --locked -p id-core --bin id-graph-export` from `pkgs/id`. The tests use temporary collections, a real Atlas Notes SQLite projection with a stand-in service, and separate Rust signature and Python projection oracles.
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the portable ID graph collection scripts (`pkgs/id/scripts/graph`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

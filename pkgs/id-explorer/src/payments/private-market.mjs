@@ -69,8 +69,9 @@ export function privateMarket({ env, market, listings, accounts, origin, walletF
     check(await orders.verify(id));
     const listing = await listings.history(order.listing_id, buyer);
     check(orders.current(order) && listing.id === order.listing_id);
-    return { order: id, listing: listing.id, state: order.state, tx_id: order.settlement,
-      objects: order.objects };
+    const tx_id = ["open", "funded", "delivered"].includes(order.state) ?
+      market.posted(order) : order.settlement;
+    return { order: id, listing: listing.id, state: order.state, tx_id, objects: order.objects };
   }
 
   async function fetch(request) {
@@ -91,6 +92,16 @@ export function privateMarket({ env, market, listings, accounts, origin, walletF
           break;
         }
         case "receipt": result = await receipt(input, buyer); break;
+        case "recover": {
+          fields(input, ["order", "tx_id"]);
+          const { order, tx_id } = input;
+          const prior = await receipt(order, buyer);
+          check(graphId(tx_id) && prior.tx_id === tx_id && current());
+          await market.recover(order, tx_id, current);
+          result = await receipt(order, buyer);
+          check(result.state === "completed" && result.tx_id === tx_id);
+          break;
+        }
         case "access": {
           fields(input, ["order", "object"]);
           const order = owned(input.order, buyer);

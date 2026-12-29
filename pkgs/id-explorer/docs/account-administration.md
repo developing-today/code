@@ -21,6 +21,8 @@ must match the direct active identity. The host supplies these bindings.
   its own pinned administrator key and classification.
 - The web host supplies `administration`, `signPolicy` and an authenticated
   `administration` command adapter, alongside the existing review signer.
+  The [shared account handler](account-takedown-host.md#share-administration-with-the-review-panel)
+  can serve this command and the review inbox on both private origins.
   Abort the view on account, role or surface changes.
 
 Featured and hide/show edits use `Catalog.write` and commit a signed audit
@@ -87,7 +89,16 @@ argument to `PublisherAccounts.handle`. The source is checked at entry,
 and source and verified account are checked again immediately before
 granting a session. A missing or malformed source fails closed in this host.
 The fixture uses two synthetic sources and the real ID sign-in flow.
-No public caller opts in. This gate covers new sign-ins only. It leaves
+The public Launchpad sign-in endpoint checks committed **user** decisions
+in the same account catalog after authentication and before issuing a
+web or paired Android session. A catalog with no administration journal
+continues to accept ordinary sign-ins. The endpoint creates no tables or
+administration grants and returns only the generic sign-in failure.
+An explicit signed restoration permits a new sign-in immediately.
+
+The public edge has a rotating rate-limit bucket. It cannot identify the
+stable network subject required for an IP block. Only hosts with a trusted
+source binding apply the separate network gate. The sign-in gates leave
 existing sessions, account visibility and appeals unchanged.
 
 ## Connected execution
@@ -165,7 +176,9 @@ operator approval callback. The binding returns only a receipt ID,
 after verifying the stored decision, signer, role, scope, namespace era
 and current request. The operator signs just the transaction-specific
 visibility record. Both the decision and the transfer are checked again
-after signing. This proof is for private verification only. The public
+after signing. A changed authority signature invalidates the review even
+if the output body is unchanged. Publication during approval also ends
+the review. This proof is for private verification only. The public
 journal and lookup do not consume it.
 
 Each request contains exactly `kind` (`transfer`), `unit`, `operator`,
@@ -182,6 +195,9 @@ as the separate operator signature in the [recording format](../src/payments/rec
 No review changes a ledger output, creates a redacted lookup, enables
 the withheld format or alters the default visibility. The in-memory
 ledger test checks the same signed outputs before and after a review.
+The isolated browser test uses two registered-currency transfers, signs
+opposite decisions in PM and ID, and verifies both public graph recordings
+against the operator namespace after checkpoint publication.
 
 ## Operator notice outbox
 
@@ -252,3 +268,74 @@ Restrictions apply to responses by the signer or on behalf of a restricted
 owner. Reading a delivered notice, revoking a representative, reporting
 abuse and signing in remain independent. Login restrictions do not impose
 this restriction. All controls use the same private SQLite catalog.
+
+## Stage metrics in private PM and ID
+
+Set `host.stageMetrics` to true in an authenticated review mount to
+offer **Stage metrics**. This page uses the existing same-origin
+administration POST. The request carries only `op` set to `stages`
+and `owner` set to the current account. Keep the response uncached.
+Abort the mount on account, role, assignment or surface changes.
+
+The service requires the direct operator, private clearance and a
+separate `metrics` permission before collecting and again at delivery.
+A runtime editor or PM site operator has no metrics access by default.
+The metrics role grants no edits. The trusted `stagePlan(actor)` binding
+returns the options for one [approved comparison](run-admin-stages.md).
+The service must fix membership, filters, retention, read cadence and
+the access signal. Every partition and the administrator must still
+authorize the read. A denied refresh clears the previous result.
+
+Both apps display the same redacted stage costs, transfer percentiles,
+window and loss warning. Site selection identifies the scope of the
+comparison without exposing deployment or instance IDs. Browsers have
+no controls over the measured group or cutoff. The private fixture
+uses a fixed clock and two synthetic contributions. No public route,
+live assignment or PM offline cache is configured.
+
+For Fleet verification, run the following from `pkgs/id-explorer`
+with Chromium available.
+
+```sh
+node --experimental-transform-types --test test/account-administration.test.mjs test/run-admin-stages.test.mjs
+node --experimental-transform-types test/account-review-browser.mjs
+node test/run-dashboard-browser.mjs
+```
+
+## Link an access decision to a mixed case
+
+An operator can open a signed **Referred for account action** report
+and choose **Review access for this case**. The PM and ID views offer
+the same separate controls for sign-in, profile visibility and responses.
+The operator chooses a rationale class and signs the exact target,
+case, report, referral, prior decision and private reason. Filing or
+referring a report alone has no effect on access. An ordinary access
+change outside this view carries no case link.
+
+In the same trusted catalog, set the administration trust callback
+`prepareAccountDisposition` to the function of the same name returned
+by `createTakedownHost`. Enable `host.caseDispositions` on the shared
+review panel when both services are connected. Each linked action requires
+an existing graph case matching the attested matter. The catalog verifies
+both report signatures and home receipts, current private review rights
+and the corresponding administrator role. A restoration must reference
+the same case item. A failed case write rolls back the access change.
+
+- The intake service requires a synchronous
+  `reportConnection({ actor, account, caseId, report, connection })`
+  for network decisions. Return the stable graph proof of the exact
+  connection assignment at review and commit. No request header or raw
+  address supplies that proof.
+- Public visibility requires an internal case and an explicit
+  `publicAccountDecision({ caseId, scope, id, account, event, action })` projection
+  both at decision and on each read. Return those exact fields plus
+  `classification: "public"` and the current eligible account alias as
+  `username`. The ID is a scoped commitment to the private report and
+  subject. Network events omit all aliases. Current case anonymization
+  and alias changes suppress user names. The projection excludes IPs,
+  connection tokens, account IDs, private reports and operator notes.
+  These events cannot authorize a peer notice or graph suspension.
+
+Run the account report, administration and case review tests alongside
+the shared Chromium review exercise. The fixtures use temporary account
+catalogs and synthetic network projections.

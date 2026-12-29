@@ -9,6 +9,11 @@ invalidates a request issued for the previous one.
 - `follow` takes a `kind` of `user`, `thread` or `chatroom`, its stable
   `subject` ID and a Boolean `enabled`. The host checks current visibility.
   A user uses an ID account key. Threads and chatrooms use graph IDs.
+- `follow-state` takes up to 64 `topics` containing only `kind` and
+  `subject`. Each position returns a Boolean for this account's current
+  follow state or `null` when the topic is unavailable. The catalog checks
+  current access before looking up each subscription. It never lists
+  stored subjects, labels or follow times.
 - `inbox` returns a page in descending delivery order. Pass the last
   visible item ID as `before` for another page. The maximum page size is 64.
 - `priority` pages through retained delivery receipts with the same cursor
@@ -42,10 +47,63 @@ Takedown intake records content, namespace, regular copyright and official
 DMCA form notifications in the filing transaction. Held reports enter
 screening. The same notification opens the case once approved. Existing
 account reviews use the user category. Retained DMCA receipts use the
-priority destination. The isolated fixture uses synthetic delivery receipts.
-The #32560 coexistence proposal remains under review. This integration
-does not consume mail, send notifications outside the catalog or mount a
-public route. The shared admin interface is tracked in #32553.
+priority destination. The [private mail importer](../mail-private/README.md)
+delivers a receipt for each retained email, including malformed mail.
+The importer requires its own private deployment. The public HTTP handler
+refuses receipt writes. Neither the importer nor the inbox initiates a
+takedown or sends a message to the sender.
+
+## Authenticated account host
+
+The [account handler](account-takedown-host.md) connects the existing
+signed forms and account reports to the same inbox as the review panel.
+Use `takedownTransport` for the account commands. The active session
+and current grants determine whose inbox, priority list and read state
+the caller can see.
+
+For existing private delivery receipts, supply
+`trust.notificationSource(ref)` and `trust.canReadReview(actor, ref)`.
+Only the owning server calls `host.recordSource(ref)` after retention.
+The resolver must return the exact opaque reference, source, class, kind
+and timestamp. A retry of the identical receipt yields the same card.
+The browser has no command for inserting receipts or posts.
+
+For the private importer, bind `mailSource(accounts)` from
+`src/mail/account.mjs` as the retained-delivery resolver on that same
+catalog. Preserve any existing resolvers for other notification kinds.
+Pass the private `Mailbox` namespace as `mailboxes` on the account host
+and provide `trust.canReadMail(actor, ref)` in addition to the normal
+review checks. The mailbox independently checks its roster and records
+each access. Keep that binding off the public front end.
+
+On either authorized top-level panel, supply `mailEvidence: true` and
+`downloadMail` from the current session's `takedownTransport`. Opening
+a priority email shows only extraction status, sizes and review warnings.
+An explicit action downloads the original or a selected part as an opaque
+binary file. Hosts without the option retain their own `open` handler.
+
+Private ID and PM panels can use `readCircle` from
+`takedownTransport(principal)` alongside its `call` method. Both requests
+must reach the same authenticated catalog. The panel checks the current
+notice route before and after loading the selected post. The reader
+sends only a same-origin object read. The panel shows the post as plain
+text in a dismissible dialog and discards it on sign-out. Hosts without
+the reader retain their own authorized `open` handler.
+
+Set `circleFollows: true` on the catalog host and in the panel to use
+Circles for community activity. Supply `trust.canFollow` and
+`trust.canReadActivity` alongside the current ceiling. Pass
+`host.indexCirclePost` as the sixth argument to the existing
+`circleResponse` on the same SQLite catalog. This makes post creation
+and inbox indexing atomic. The account handler provides `circle-choices`,
+`circle-topics` and `circle-open`. For an activity link, call
+`circle-open` with the current `owner` and notification `id` and pass the
+returned object command to the authorized Circles reader. The reader
+rechecks membership before returning content.
+
+Run `test/account-host-notifications.test.mjs` in Fleet for the combined
+account path. It exercises actual posts, signed filings and a synthetic
+retained receipt, without accepting or delivering mail.
 
 ## Private web harness
 
@@ -66,6 +124,9 @@ route or production credentials are needed.
   alone cannot dispose of a review or change any enforcement decision.
 - The host supplies the current principal, a private signer, permitted
   follow topics, and adapters for authorized catalog and filing requests.
+  ID and PM check follow state on mount, inbox refresh and each change.
+  Only accessible options appear, each with its current state and one
+  action for the selected topic. Labels stay on the host.
   Abort the mount when the account, authorization or view changes. Keep
   documents private and uncached and prevent embedding. Opening an
   activity, account review or retained delivery requires a host that
@@ -133,6 +194,14 @@ chooses which accounts and evidence the reporter may reference.
   through the existing `reports` route. That route independently rechecks
   the operator and the current case classification. No account details
   or account counts enter a graph receipt or its public projection.
+- To navigate from graph review back to personal reports, the private
+  operator page requests `reports` with `includeAccounts: true`. With
+  private clearance and current review grants on both filings, the
+  response can include a separate `accountReview` reference to the first
+  accessible account report for this case. The default page omits it.
+  Opening the link verifies the account report and checks the exact graph
+  filing again before displaying identities or evidence. A stale link
+  cannot silently select a different account report.
 - An independent operator can sign a referral or dismissal with a
   reason. A second decision cannot replace it. Reading a notice leaves
   the report pending. Any change to sign-in, response access or profile
@@ -157,7 +226,15 @@ state. The public Worker still uses its original notification callback.
    `indexPost(inbox)` as the sixth argument to `circleResponse`.
    Indexing runs synchronously inside the post transaction. A failure
    rolls it back, and retrying the same nonce creates no duplicate.
-3. Resolve follow options with `topics(request, { owner, circle, post })`.
+3. To let readers choose topics directly in ID and PM, opt into
+   `host.circleFollows = true` on the private review host. Map
+   `circle-choices` to `choices(request, { owner, circle, before })` and
+   `circle-topics` to `topics(request, { owner, circle, post })`.
+   With only the owner, choices lists available rooms. With a room it
+   pages through 16 readable post references at a time. Match the short
+   ID and time shown in Circles. The picker receives no message text,
+   attachments or member list. It can start without preselected topics.
+   Resolve follow options with `topics(request, { owner, circle, post })`.
    A room matches new posts in that circle. A thread matches direct
    replies, as in the existing Circles timeline. Following an author
    matches their posts and comments only in accessible circles. No

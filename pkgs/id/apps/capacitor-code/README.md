@@ -38,19 +38,35 @@ Run these commands in the pinned ID build environment on a Fleet runner, startin
 
 ```sh
 roc test core/main.roc
+roc check program/main.roc
+roc check web/main.roc
+roc check stdio/main.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
+python3 -I ../../scripts/roc_app_census.py --check --app capacitor-code
 ```
 
 ## Host ABI & Platform Contracts
 
-- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = App.program`, targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md). `wants = |_model| "{}"` at `core/App.roc:31-32` (per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) matches `app.toml` `purity = "pure"` and `permissions = []`. Built by standalone `program/build.sh` to `program/capacitor-code.wasm`.
-- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = App.program`, targeting the Web Wasm ABI v1 (`web_*`, v1) in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md). Built by standalone `web/build.sh` to `web/capacitor-code-web.wasm`, matching `app.toml` `wasm_bundle`.
-- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = App.stdio_program` (`core/App.roc:24`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/capacitor-code-stdio`.
+- **`program/main.roc` (`roc-world`):** Binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) with `program = App.program` (`core/App.roc:7-17`), targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md). `wants = |_model| "{}"` at `core/App.roc:31-32` (per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)) matches [`app.toml`](app.toml) lines 22–23 (`purity = "pure"`, `permissions = []`). Built by standalone `program/build.sh` to `program/capacitor-code.wasm`.
+- **`web/main.roc` (`roc-web-wasm`):** Binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) with `program = App.program` (`core/App.roc:7-17`), targeting the Web Wasm ABI v1 (`web_*`, v1) in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md). Built by standalone `web/build.sh` to `web/capacitor-code-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) with `program = App.stdio_program` (`core/App.roc:19-28`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/capacitor-code-stdio`.
 - **Semantic-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "semantic"` and `line_mode = true`.
 - **Repo-root verification commands (`27` inline `expect` checks in `core/App.roc`):**
   - `nix develop ./pkgs/id --command roc test pkgs/id/apps/capacitor-code/core/main.roc`
+  - `nix develop ./pkgs/id --command roc check pkgs/id/apps/capacitor-code/program/main.roc`
+  - `nix develop ./pkgs/id --command roc check pkgs/id/apps/capacitor-code/web/main.roc`
+  - `nix develop ./pkgs/id --command roc check pkgs/id/apps/capacitor-code/stdio/main.roc`
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/capacitor-code/program/build.sh`
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/capacitor-code/web/build.sh`
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/capacitor-code/stdio/build.sh`
+  - `python3 -I pkgs/id/scripts/roc_app_census.py --check --app capacitor-code`
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

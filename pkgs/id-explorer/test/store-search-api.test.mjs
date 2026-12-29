@@ -272,6 +272,56 @@ test("oracle: /try/store/api/atlas enforces session auth, ignores spoofed launch
   assert.equal(postOk.status, 200);
   assert.equal(capturedReq.body.launchpad_user, validActor.id);
   assert.equal(capturedReq.body.perSource, 3);
+  assert.deepEqual(Object.keys(okBody).sort(), ["results", "source"]);
+  assert.deepEqual(await postOk.json(), okBody);
+
+  // Native clients can require an expected actor and the verified upstream echo.
+  const native = (user = validActor.id, query = "project") =>
+    new Request("https://launchpad.test/try/store/api/atlas", {
+      method: "POST",
+      headers: {
+        origin: "https://launchpad.test",
+        "content-type": "application/json",
+        accept: "application/vnd.launchpad.atlas+json",
+      },
+      body: JSON.stringify({ query, launchpad_user: user, perSource: 8 }),
+    });
+  const scoped = await atlasSearchResponse(native(), doorEnv, validActor, { fetch: mockFetchOk });
+  assert.equal(scoped.status, 200);
+  assert.equal(scoped.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await scoped.json(), {
+    launchpadUser: validActor.id,
+    groups: [{ source: "atlas-live", status: "ok", results: okBody.results }],
+  });
+  assert.equal(capturedReq.body.launchpad_user, validActor.id);
+  assert.equal(capturedReq.body.perSource, 8);
+
+  const other = "u-" + "b".repeat(64);
+  for (const [request, actor, status] of [
+    [native(), guestActor, 401],
+    [native(other), validActor, 409],
+    [native(null), validActor, 409],
+    [native(validActor.id, " "), validActor, 400],
+  ]) {
+    const refused = await atlasSearchResponse(request, doorEnv, actor, { fetch: failIfCalled });
+    assert.equal(refused.status, status);
+    assert.deepEqual((await refused.json()).results, []);
+  }
+  assert.equal(upstreamCalls, 0);
+  for (const [launchpadUser, results, status] of [
+    [undefined, [{ title: "Wrong scope" }], 502],
+    [other, [{ title: "Wrong user" }], 502],
+    [validActor.id, undefined, 502],
+    [validActor.id, [], 200],
+  ]) {
+    const groups = [{ source: "atlas-live", status: "ok", results }];
+    const response = await atlasSearchResponse(native(), doorEnv, validActor, {
+      fetch: async () => Response.json({ launchpadUser, groups }),
+    });
+    assert.equal(response.status, status);
+    if (status === 200) assert.deepEqual(await response.json(), { launchpadUser, groups });
+    else assert.deepEqual((await response.json()).results, []);
+  }
 
   // Cross-origin POST -> 403
   const crossPost = await atlasSearchResponse(

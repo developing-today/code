@@ -7,7 +7,7 @@ import { scenario } from "./closure-fixture.mjs";
 import { encode, file, key } from "./release-fixture.mjs";
 
 export async function builtIn(t, owned) {
-  const f = await scenario(t, undefined, "first-party", owned);
+  const f = await scenario(t, owned?.bucket, "first-party", owned);
   const platform = file("examples/roc-web-wasm/platform.roc",
     new Uint8Array(await readFile("../id/examples/roc-web-wasm/platform.roc")), "text");
   const art = owned?.art ?? file("shared/icon.svg", encode('<svg xmlns="http://www.w3.org/2000/svg"><circle r="8"/></svg>'), "text");
@@ -29,7 +29,8 @@ export async function builtIn(t, owned) {
   const authorize = () => "public";
   const read = hash => [...f.graph.values()].find(x => x.file.hash === hash)?.bytes;
   const pack = await prepareBootRelease({ ...f.payload, host: f.namesHost, builtIn: details,
-    release: { ...f.status.packet, bytes: f.wasm.bytes }, signer, authorize, read,
+    release: { ...f.status.packet, bytes: f.wasm.bytes, seed: BigInt(owned?.seed ?? 0) },
+    signer, authorize, read,
     authorRefs: [art.id], resolve: id => f.graph.get(id)?.file });
   const wire = file("bundle", pack.bundle.bytes);
   const spec = file("boot", encode(JSON.stringify(["id.boot/v1", pack.plan])), "record");

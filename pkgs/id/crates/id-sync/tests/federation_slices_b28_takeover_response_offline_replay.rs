@@ -1,5 +1,11 @@
 //! Defensive offline-replay verification tests for
 //! `id_sync::federation::slices::b28_takeover_response` (#10232).
+//! ABI.md drift audit (2026-12-28, base 2f2f8f70af26):
+//! Audited against pkgs/id/examples/roc-world/ABI.md and
+//! pkgs/id/examples/roc-web-wasm/ABI.md.
+//! Pure safe Rust offline-replay tests for b28_takeover_response;
+//! zero unsafe, FFI exports, or Roc host ABI shims.
+//! Status: zero ABI drift (Refs #20792, Refs #20785).
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 #[path = "../src/federation/slices/b01_key_lifecycle.rs"]

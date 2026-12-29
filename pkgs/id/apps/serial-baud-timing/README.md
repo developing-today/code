@@ -102,3 +102,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/serial-baud-timing/stdio/build
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & Callbacks (`core/App.roc`)**: declares `wants = |_model| "{}"`
+  (`core/App.roc:71-72`), matching `purity = "pure"` and `permissions = []`
+  in `app.toml` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol);
+  exports `program` (`L27`), `stdio_program` (`L34`), `layout` (`L132`),
+  `records` (`L138`), `snapshot` (`L284`), and `restore` (`L296`).

@@ -15,7 +15,7 @@ route = sys.argv[2].split("?")[0]
 def stamp(n):
     return f"2026-01-01T00:00:0{n}Z"
 def record(n, key, thread):
-    return {"id":n, "user":{"login":"fixture"}, "body":"fixture",
+    return {"id":n, "user":{"login":f"Author-{n}"}, "body":"author: wrong",
             "created_at":stamp(n), "submitted_at":stamp(n), "updated_at":stamp(n),
             key:f"https://api.github.com/repos/developing-today/atlas-fixture/issues/{thread}"}
 if route.endswith("/issues"):
@@ -106,6 +106,11 @@ def exercise(directory, cli):
     assert json.loads(state.read_text())["reviews"][REPO] == BASE
     subprocess.run(cmd, env=env, check=True)
     assert ids() == [5, 3, 4, 2]
+    for line in output.read_text().splitlines():
+        record = json.loads(line)
+        login = f"Author-{record['comment_id']}"
+        assert record["author"] == login
+        assert record["generic_labels"] == {"owner": [login]}
     subprocess.run(cmd, env=env, check=True)
     assert ids() == [5, 3, 4, 2]
 

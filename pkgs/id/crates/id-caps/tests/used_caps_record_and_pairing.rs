@@ -1,3 +1,15 @@
+//! Integration tests for `id_caps::used_caps::UsedCaps` record round-trips
+//! and declared-capability pairing (`Refs #20792`, `Refs #20785`).
+//!
+//! ABI drift audit note: this suite exercises host-side capability analysis
+//! in `pkgs/id/crates/id-caps/src/used_caps.rs` (`UsedCaps::new`,
+//! `to_record_string`, `parse_record`, `pair_with_declared`). It runs strictly
+//! on the Rust host layer above the Wasm32 guest ABI defined in
+//! `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`, and
+//! `pkgs/id/crates/id-worlds/src/sandbox.rs`, with no guest FFI or Roc
+//! platform binding drift.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeSet;

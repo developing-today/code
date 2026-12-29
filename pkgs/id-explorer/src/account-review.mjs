@@ -9,6 +9,7 @@ import { mountPrivateStorage } from "../player/isolation/private-storage.mjs";
 import { showAccountReport, showReportForm } from "./account-report-view.mjs";
 import { caseReview } from "./account-case-review.mjs";
 import { showOutbox } from "./account-notice-outbox.mjs";
+import { showStageMetrics } from "./account-stage-metrics.mjs";
 import { showCounters } from "./account-counter-review.mjs";
 
 const names = {
@@ -150,6 +151,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     } catch {
       clearDetail();
       list.replaceChildren();
+      clearFollows();
       status.textContent = "Could not confirm this action. Refresh to check your account and access.";
     } finally { shell.inert = false; }
   }
@@ -168,7 +170,7 @@ export function mountAccountReview(root, { app, host, signal }) {
   async function pages(op, id, accept) {
     let after = 0;
     for (;;) {
-      const page = { limit: 16, after };
+      const page = { limit: 16, after, ...(op === "reports" && { includeAccounts: true }) };
       const data = await call(op, id ? { id, page } : { ...page, pending: op === "notices" });
       const rows = data.reports ?? data.decisions ?? data.reviews ?? data;
       for (const item of rows) if (accept(item)) return item;
@@ -179,11 +181,63 @@ export function mountAccountReview(root, { app, host, signal }) {
     }
   }
 
+  async function showMail(item) {
+    const { id, ref } = item;
+    const { bytes, parts, extraction, ambiguous } = await call("mail-summary", { id });
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || !Number.isSafeInteger(parts) || parts < 0 || parts > 32 ||
+        !["complete", "manual"].includes(extraction) || typeof ambiguous !== "boolean" ||
+        host.mailEvidence !== true) throw Error("Invalid delivery");
+    const heading = element("h2", "Retained email");
+    heading.tabIndex = -1;
+    detail.append(heading, element("p", bytes + " bytes · " + parts + " extracted " + (parts === 1 ? "part" : "parts")));
+    if (ambiguous) detail.append(element("p", "Mailbox history changed. Check for an earlier copy before acting."));
+    if (extraction === "manual") detail.append(element("p", "Extraction incomplete. Review the original email manually."));
+    detail.append(element("p", "This email is awaiting review. It does not establish a complete claim."),
+      element("p", "Parts may include message text or attachments. Open downloaded files only in an isolated viewer."));
+    const actions = element("div", undefined, "actions");
+    detail.append(actions);
+
+    async function checkAccess() {
+      const active = await notify({ op: "resolve", id });
+      if (host.mailEvidence !== true || !detail.contains(actions) || active.id !== id ||
+          active.ref !== ref || active.kind !== "dmca-email" || active.destination !== "priority")
+        throw Error("Delivery unavailable");
+    }
+    async function save(part) {
+      await checkAccess();
+      const file = await host.downloadMail(id, part, signal);
+      live();
+      if (!(file instanceof Blob) || file.type !== "application/octet-stream" ||
+          (part === null && file.size !== bytes)) throw Error("Invalid evidence");
+      await checkAccess();
+      live();
+      const link = element("a");
+      const url = URL.createObjectURL(file);
+      link.href = url;
+      link.download = part === null ? "original-email.bin" : "email-part-" + (part + 1) + ".bin";
+      const revoke = () => {
+        URL.revokeObjectURL(url);
+        signal.removeEventListener("abort", revoke);
+      };
+      signal.addEventListener("abort", revoke, { once: true });
+      setTimeout(revoke, 1000);
+      link.click();
+      return "Download requested.";
+    }
+    actions.append(button("Download original email", () => save(null)));
+    for (let i = 0; i < parts; i++)
+      actions.append(button("Download part " + (i + 1), () => save(i)));
+    heading.focus();
+    return "Showing the retained delivery.";
+  }
+
   function receiptHost(item) {
     const receipts = host.transactions?.receipts;
     if (wallet && item.destination === "transaction" && item.outcome === "settled" &&
         typeof item.tx_id === "string" && receipts?.unit === item.unit) return receipts;
   }
+  const manage = host.administration === true && host.caseDispositions === true ?
+    link => display("admin", link) : null;
   async function review(item, receipts) {
     clearDetail();
     const held = item.destination === "screening";
@@ -211,7 +265,7 @@ export function mountAccountReview(root, { app, host, signal }) {
         return;
       }
       if (active.destination === "account-review") {
-        await showAccountReport({ detail, element, labelled, select, button, call, commit, actor, review }, active.ref);
+        await showAccountReport({ detail, element, labelled, select, button, call, commit, actor, review, manage }, active.ref);
         return "Showing the verified private report.";
       }
       if (active.destination === "takedown-owner") {
@@ -231,6 +285,32 @@ export function mountAccountReview(root, { app, host, signal }) {
         heading.focus();
         return "Showing your current namespace notice.";
       }
+      if (active.destination === "activity" && host.circleFollows === true && host.readCircle) {
+        const resolve = () => call("circle-open", { owner: actor, id: active.id });
+        const { viewer, op, circle, id } = await resolve();
+        if (viewer !== actor || op !== "object" || typeof circle !== "string" || typeof id !== "string")
+          throw Error("Invalid circle post");
+        const post = await host.readCircle({ viewer, op, circle, id }, signal);
+        live();
+        // Permission or membership may have changed while the text was in flight.
+        const latest = await resolve();
+        live();
+        if (latest.viewer !== actor || latest.op !== op || latest.circle !== circle || latest.id !== id ||
+            post?.viewer !== actor || post.circle !== circle || post.id !== id || typeof post.text !== "string")
+          throw Error("Post unavailable");
+        const dialog = element("dialog");
+        dialog.setAttribute("aria-label", "Selected circle post");
+        const close = element("button", "Close post");
+        close.type = "button";
+        close.addEventListener("click", () => dialog.close());
+        dialog.addEventListener("close", () => dialog.remove(), { once: true });
+        dialog.append(element("h2", "Circle post"), element("p", post.text, "report-text"), close);
+        detail.append(dialog);
+        dialog.showModal();
+        return "Showing the selected circle post.";
+      }
+      if (host.mailEvidence === true && active.kind === "dmca-email" && active.destination === "priority")
+        return showMail(active);
       await host.open(active, signal);
       live();
       return "Opened the selected record.";
@@ -255,6 +335,14 @@ export function mountAccountReview(root, { app, host, signal }) {
       ladder.append(entry);
     }
     detail.append(ladder);
+    if (!held && row.accountReview) {
+      detail.append(button("View account reports in this case", async () => {
+        const source = { caseId: item.caseId, id: row.id, seq: row.seq };
+        await showAccountReport({ detail, element, labelled, select, button, call, commit, actor, review, manage },
+          row.accountReview, null, source);
+        return "Showing the verified private report.";
+      }));
+    }
     if (row.signed.event.data.evidence.length) {
       const references = element("details");
       references.append(element("summary", "Evidence references"));
@@ -380,6 +468,7 @@ export function mountAccountReview(root, { app, host, signal }) {
 
   let cursor = null;
   async function refresh(before = null) {
+    clearFollows();
     list.replaceChildren();
     clearDetail();
     const priority = view === "priority";
@@ -440,14 +529,20 @@ export function mountAccountReview(root, { app, host, signal }) {
     }
     if (page.length > rows.length) list.append(button("Older notifications", () => refresh(rows.at(-1).id)));
     if (before) list.append(button("Newest notifications", () => refresh()));
+    if (!priority && host.topics?.length) await showFollows();
   }
 
   let releaseId, context, subjectId, runtimeId, recordingId;
-  async function administration() {
+  async function administration(link = null) {
     list.replaceChildren();
     detail.replaceChildren();
     const send = data => call("administration", { owner: actor, ...data });
-    const { releases, policies, subjects = [], runs = [], recordings = [] } = await send({ op: "overview" });
+    const { releases, policies, subjects: allowed = [], runs = [], recordings = [] } = await send({ op: "overview" });
+    const subjects = link ? allowed.filter(row => row.kind === "ip" || row.id === link.target) : allowed;
+    if (link) {
+      if (!subjects.length) throw Error("No eligible access controls");
+      subjectId = link.target;
+    }
     const reason = () => {
       const input = element("input");
       input.maxLength = 512;
@@ -485,23 +580,34 @@ export function mountAccountReview(root, { app, host, signal }) {
       editRelease();
     } else list.append(element("p", "No releases available to manage."));
     if (subjects.length) {
-      const choices = select(subjects.map(row => [row.id, (row.kind === "ip" ? "IP" : "User") + " · " + row.label]));
+      const choices = select([...(link ? [["", "Choose a subject"]] : []),
+        ...subjects.map(row => [row.id, (row.kind === "ip" ? "IP" : "User") + " · " + row.label])]);
       if (subjects.some(row => row.id === subjectId)) choices.value = subjectId;
       const area = element("div");
       function editAccess() {
         const row = subjects.find(entry => entry.id === choices.value);
+        if (!row) return area.replaceChildren();
         subjectId = row.id;
         const state = row.blocked ? (row.until ? "Blocked until " + new Date(row.until).toLocaleString() :
           "Blocked until restored") : "Sign-in permitted";
         const why = reason();
         area.replaceChildren(element("p", state), element("p", row.id, "hash"));
+        const rationale = select([["", "Choose a public reason"], ...reasons.filter(([key]) => key !== "not-substantiated")]);
+        const context = () => link ? { disposition: { caseId: link.caseId, report: link.report,
+          ruling: link.ruling, rationale: rationale.value } } : {};
+        if (link) area.append(element("p", "Linked case · " + link.caseId, "hash"),
+          element("p", "Reported account · " + link.target, "hash"),
+          element("p", "The selected reason may appear in the public log. Written notes stay private."),
+          labelled("Case rationale", rationale));
         if (row.profile) {
           const note = reason(), { hidden, prior } = row.profile;
           area.append(element("p", hidden ? "Profile hidden from others" : "Profile visible to others"),
             labelled("Profile visibility reason", note),
             button(hidden ? "Sign profile restoration" : "Sign profile hide", async () => {
               if (!note.value.trim()) return "Give a reason for changing profile visibility.";
+              if (link && !rationale.value) return "Choose a case rationale.";
               await commit("administration", "set-profile-visibility", {
+                ...context(),
                 id: row.id, kind: "user", hidden: !hidden, prior, reason: note.value.trim(),
               });
               await administration();
@@ -514,7 +620,9 @@ export function mountAccountReview(root, { app, host, signal }) {
             labelled("Response restriction reason", note),
             button(blocked ? "Sign response restoration" : "Sign response restriction", async () => {
               if (!note.value.trim()) return "Give a reason for changing response access.";
+              if (link && !rationale.value) return "Choose a case rationale.";
               await commit("administration", "set-response-access", {
+                ...context(),
                 id: row.id, kind: "user", blocked: !blocked, prior, reason: note.value.trim(),
               });
               await administration();
@@ -545,7 +653,8 @@ export function mountAccountReview(root, { app, host, signal }) {
               if (count < 1 || !Number.isSafeInteger(count) || !Number.isSafeInteger(until) ||
                 !Number.isFinite(new Date(until).valueOf())) return "Enter a valid number of minutes.";
             }
-            await commit("administration", "set-login-access", { id: row.id, kind: row.kind,
+            if (link && !rationale.value) return "Choose a case rationale.";
+            await commit("administration", "set-login-access", { ...context(), id: row.id, kind: row.kind,
               prior: row.prior, blocked: !row.blocked, until, reason: why.value.trim() });
             await administration();
             return row.blocked ? "Sign-in restored." : "Sign-in blocked.";
@@ -704,9 +813,11 @@ export function mountAccountReview(root, { app, host, signal }) {
     .map(({ id, label }) => ({ id, label }));
   const views = new Map([
     ["inbox", "Notifications"], ["owner", "Owner notices"],
+    ...(host.circleFollows === true ? [["circles", "Circle follows"]] : []),
     ...(candidates.length ? [["report", "Report an account"]] : []),
     ...(preferences ? [["transactions", "Transaction settings"]] : []),
     ...(host.storage === true ? [["storage", "Storage"]] : []),
+    ...(host.stageMetrics === true ? [["stages", "Stage metrics"]] : []),
     ...(host.administration === true ? [
       ...(host.peerNotices === true ? [["peers", "Peer notices"]] : []),
       ["priority", "Priority review"], ["outbox", "Notice outbox"], ["operator", "Counter review"], ["admin", "Administration"],
@@ -724,13 +835,20 @@ export function mountAccountReview(root, { app, host, signal }) {
     const admin = name === "admin";
     list.setAttribute("aria-label", admin ? "Catalog" : views.get(name));
     detail.setAttribute("aria-label", admin ? "Version selection" : "Review");
-    if (followControls) followControls.hidden = name !== "inbox";
+    clearFollows();
     if (name === "report") {
       showReportForm({ list, detail, candidates, element, labelled, select, button, commit, display });
     } else if (name === "transactions") {
       list.replaceChildren();
       detail.replaceChildren();
       settingsPanel = showTransactionNotifications(list, { ...host.transactions, user: wallet, store, signal });
+    } else if (name === "stages") {
+      list.replaceChildren();
+      if (host.stageMetrics !== true) throw Error("Metrics unavailable");
+      const report = await call("administration", { owner: actor, op: "stages" });
+      live();
+      if (host.stageMetrics !== true || view !== name) throw Error("Metrics unavailable");
+      showStageMetrics(list, report, element);
     } else if (name === "storage") {
       list.replaceChildren();
       detail.replaceChildren();
@@ -744,8 +862,9 @@ export function mountAccountReview(root, { app, host, signal }) {
         },
       });
       await settingsPanel.ready;
-    } else if (admin) await administration();
+    } else if (admin) await administration(decision);
     else if (name === "inbox" || name === "priority") await refresh();
+    else if (name === "circles") await showCircles();
     else if (name === "peers") await showPeerNotices();
     else if (name === "outbox") await showOutbox({ list, detail, element, labelled, button, call, commit });
     else await showCounters(name === "operator", {
@@ -759,20 +878,78 @@ export function mountAccountReview(root, { app, host, signal }) {
     navigation.set(key, control);
     bar.append(control);
   }
-  let followControls;
-  if (host.topics?.length) {
-    const topics = host.topics.map(({ kind, subject, label }) => ({ kind, subject, label }));
-    const choices = select(topics.map(({ kind, label }, index) => [String(index), kind + " · " + label]));
-    const controls = element("div", undefined, "actions");
-    controls.append(labelled("Follow activity", choices));
-    for (const enabled of [true, false]) controls.append(button(enabled ? "Follow" : "Unfollow", async () => {
-      const { kind, subject } = topics[Number(choices.value)];
+  const followControls = element("div", undefined, "actions");
+  let selectedTopic;
+  function clearFollows() {
+    followControls.replaceChildren();
+    followControls.remove();
+  }
+  async function showCircles(room = null, before = null) {
+    clearFollows();
+    clearDetail();
+    list.replaceChildren();
+    const read = input => call("circle-choices", { owner: actor, ...input });
+    if (!room) {
+      const { rooms } = await read({});
+      if (!rooms.length) {
+        list.append(element("p", "No available circles."));
+        return;
+      }
+      const choices = select(rooms.map(({ name, id }, i) => [String(i), name + " · " + id.slice(-6)]));
+      list.append(labelled("Choose a circle", choices),
+        button("Show discussions", () => showCircles(rooms[choices.selectedIndex])));
+      return;
+    }
+    const { posts, next } = await read({ circle: room.id, before });
+    const discussion = select([["", "Room activity only"], ...posts.map(({ id, created }, i) =>
+      [String(i), id.slice(-8) + " · " + new Date(created).toLocaleString()])]);
+    async function loadTopics() {
+      clearFollows();
+      const post = discussion.value ? posts[Number(discussion.value)].id : null;
+      const topics = await call("circle-topics", { owner: actor, circle: room.id, post });
+      await showFollows(topics, detail, loadTopics);
+    }
+    discussion.addEventListener("change", clearFollows);
+    list.append(element("h2", room.name), element("p", "Match the post ID shown beside its time in Circles."),
+      labelled("Choose a discussion", discussion), button("Show follow options", loadTopics));
+    if (next) list.append(button("Older discussions", () => showCircles(room, next)));
+    if (before) list.append(button("Newest discussions", () => showCircles(room)));
+    list.append(button("Other circles", () => showCircles()));
+    await loadTopics();
+  }
+  async function showFollows(supplied = host.topics, container = bar, reload = () => refresh()) {
+    const topics = supplied.map(({ kind, subject, label }) => ({ kind, subject, label }));
+    const visible = [];
+    for (let start = 0; start < topics.length; start += 64) {
+      const batch = topics.slice(start, start + 64);
+      const states = await notify({ op: "follow-state", topics: batch.map(({ kind, subject }) => ({ kind, subject })) });
+      if (!Array.isArray(states) || states.length !== batch.length) throw Error("Missing follow state");
+      for (const [i, enabled] of states.entries())
+        if (typeof enabled === "boolean") visible.push({ ...batch[i], enabled });
+    }
+    const selected = visible.findIndex(row => row.kind === selectedTopic?.kind && row.subject === selectedTopic?.subject);
+    selectedTopic = undefined;
+    if (!visible.length) return;
+    const choices = select(visible.map(({ kind, label, enabled }, i) =>
+      [String(i), (enabled ? "Following" : "Not following") + " · " + kind + " · " + label]));
+    choices.selectedIndex = Math.max(0, selected);
+    const toggle = button("", async () => {
+      const { kind, subject, enabled: wasFollowing } = visible[choices.selectedIndex];
+      const enabled = !wasFollowing;
+      clearFollows();
       await notify({ op: "follow", kind, subject, enabled });
-      await refresh();
-      return enabled ? "Following." : "Stopped following.";
-    }));
-    followControls = controls;
-    bar.append(controls);
+      await reload();
+      if (selectedTopic?.kind === kind && selectedTopic.subject === subject && selectedTopic.enabled === enabled)
+        return enabled ? "Following." : "Stopped following.";
+    });
+    function update() {
+      selectedTopic = visible[choices.selectedIndex];
+      toggle.textContent = selectedTopic.enabled ? "Unfollow" : "Follow";
+    }
+    choices.addEventListener("change", update);
+    update();
+    followControls.append(labelled("Follow activity", choices), toggle);
+    container.append(followControls);
   }
   return run(() => refresh());
 }

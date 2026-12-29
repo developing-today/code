@@ -154,6 +154,7 @@ All environment variables read by `pkgs/fleet/crates/fleet-search`:
 | `ATLAS_BACKUP_RCLONE`         | resolved from `PATH`                                                                               | Override path to the `rclone` binary (`backup.rs`).                                                                   |
 | `ATLAS_BACKUP_BWS`            | resolved from `PATH`                                                                               | Override path to the Bitwarden Secrets Manager (`bws`) binary (`backup.rs`).                                          |
 | `BWS_ACCESS_TOKEN`            | `~/.config/bws/access-token`                                                                       | Bitwarden Secrets Manager access token used to fetch R2 credentials (`backup.rs`).                                    |
+
 ## Schedule-registry cross-reference
 
 Operational cadences for `fleet search backup` and the daily Atlas refresh pipeline are tracked in `doc/fleet-schedule-registry.md` (update that registry in the same pass whenever any timer or cron changes):

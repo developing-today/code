@@ -75,7 +75,15 @@ effects. A normal Checklist build requests no clock input. A signed
 profile that asks for clock input gets a host permission prompt before
 the worker starts. Supply the authenticated wallet's signing pair and
 an `append` which returns true only after accepting a signed decision.
-Choices last for this connection. See [host launch decisions](launch-privileges.md).
+The authenticated Store installation keeps fresh standing choices in
+memory across player closes and changes of selection. Returning to the
+same approved listing lets the reader review successful launches and
+revoke a standing grant without reconnecting or starting the app.
+Each open still establishes a new port and checks the signed release.
+One-run access never carries over. Replacing the installation or receiving
+a live expiry or withdrawal notice discards these choices.
+This private view has no durable wallet journal. See
+[host launch decisions](launch-privileges.md).
 
 A trusted click calls `connect(signal)` for a fresh private MessagePort.
 The peer runs [serveRelease](../src/release-service.mjs) with the original
@@ -118,6 +126,20 @@ callback checks eligibility for the admitted app, build, variant and
 budget source before display and collection. A page with no measurement
 permission can run with the observer omitted.
 
+Pass a trusted `settingsHash` when settings affect the variant. Use the
+same SHA-256 in `demoMeterScope(record, settingsHash)` on the private
+collector. A different setting receives a different variant partition.
+Omitting the hash preserves the default variant.
+
+To show sizes alongside the timings, pass the result of
+`measureReleaseSizes({ appId, buildSha256, bytes, sourceLengths })`
+from `player/release-sizes.mjs` as `sizes`. Compute it in the same host
+module instance for the exact admitted app and build. Include only source
+lengths the reader may see, or omit those lengths entirely. The dashboard
+checks the measured object against both identifiers and keeps compiled
+and gzip bytes separate from observed transfer costs. The host never
+sends the module or source contents to the measurement collector.
+
 This view measures warm interactions with the already verified module.
 It reports worker outcomes and first interactivity for this session. The
 startup download belongs to the boot report. The local window defaults
@@ -153,3 +175,32 @@ command, verifies the same intervals in a fresh actor read and withdraws
 measurement permission while Checklist continues running. The test
 intentionally holds a worker response across frames. Treat these results
 as wiring and counting checks, never a performance benchmark.
+
+### Private Store for additional approved releases
+
+On a separately provisioned top-level Store, use only
+`data-private-approved` on the initial body. Bundle
+`store/private-release.mjs` with the same Store instance. Call
+`installPrivateRelease` with the account signal, reader, publisher, Store
+UUID, home, authority, budget, wallet, connection and optional metrics
+defined above. The trusted release host must additionally supply
+
+- The Store `name` and exact signed `query` for `apps/<name>`, version,
+  binding and target.
+- The admitted `route` of `reviewed` or `service-roc`, the exact module
+  `buildSha256` and the graph `admissionId` computed with `digest` on
+  the UTF-8 bytes of the independently verified admission record.
+- A `Set` of host permission ceilings in `grants` and a `Map` of exact
+  library digests in `pins`. These are snapshotted on installation.
+  The signed policy and interactive wallet still govern each launch.
+
+Provision the selection independently of the catalog. Discard it on
+account change or admission renewal. Detach before installing another
+selection. The original Checklist-only stage stays separate. Neither
+private entry ships in the public Store. A catalog field or URL cannot
+enable either stage.
+
+Run the same Fleet browser exercise with the `reviewed` and `service-roc`
+arguments separately. These tests use the owned Checklist module and
+temporary signing authorities. The service fixture tests the signed
+archive protocol. The supervisor suite exercises the isolated compiler.

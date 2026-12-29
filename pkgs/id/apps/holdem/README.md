@@ -57,27 +57,37 @@ Declared in [`app.toml`](app.toml) and implemented in [`core/App.roc`](core/App.
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/core/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/holdem/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app holdem
 ```
 
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`App.program`, `core/App.roc:73-83`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+  ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program`, `core/App.roc:73-83`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program`, `core/App.roc:85-94`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: [`core/App.roc`](core/App.roc) lines 158–159
+  implement `wants = |_model| "{}"` (no host subscriptions or requests under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`).
 
 ## Solo play (2026-12-24)
 
@@ -88,4 +98,4 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/stdio/build.sh
 Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
-- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `10`–`360` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`60` min).

@@ -25,13 +25,13 @@ Debt is subtracted from the score (never below zero), caps the grade, and surviv
 
 `app.toml` registers `id = "particle-playground"` (`version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`) and declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/particle-playground` (`mode = "adapter"`) with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/particle-playground-web.wasm"`. `game/Game.roc` delegates `wants` to `RocCap.beat_subscription(m.running and m.phase == "in_progress", 150)` (subscribing to `time.tick:150` while active and empty otherwise) and carries 42 inline `expect` checks.
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc        # 42 expect checks in game/Game.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/particle-playground/game/main.roc  # 42 expect checks in game/Game.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/particle-playground && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/particle-playground && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/particle-playground && bash stdio/build.sh'
 ```
 
 ## Host ABI & Platform Contracts

@@ -72,7 +72,12 @@ fn make_grant(world: &str, allowed_tools: BTreeSet<String>) -> RoleGrant {
 
 fn make_session(grant: RoleGrant, key_byte: u8) -> PolicySession {
     let bridge = BridgeSession::start(&v1_tool_definitions()).unwrap();
-    PolicySession::new(grant, bridge, SigningKey::from_bytes(&[key_byte; 32]), TEST_NOW)
+    PolicySession::new(
+        grant,
+        bridge,
+        SigningKey::from_bytes(&[key_byte; 32]),
+        TEST_NOW,
+    )
 }
 
 proptest! {

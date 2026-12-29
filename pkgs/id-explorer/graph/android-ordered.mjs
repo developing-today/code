@@ -14,9 +14,31 @@ function installed() {
 
 export function androidObjects({ bytes = MAX_PACK } = {}) {
   if (!installed()) throw Error("offline-player-required");
-  const cache = publicOrderedCache({ store: browserObjects(), scope, bytes, current: installed });
+  const options = { store: browserObjects(), scope, bytes };
+  const cache = publicOrderedCache({ ...options, current: installed });
   return Object.freeze({
     ...cache,
+    // Host-only operation. Once the installed player loses the foreground,
+    // returning to it cannot resume a partially authorized import.
+    async importPack(input, selection) {
+      if (!installed()) throw Error("offline-player-required");
+      const page = location.href;
+      let active = true;
+      const retire = () => { active = false; };
+      const current = () => active && installed() && location.href === page &&
+        document.visibilityState === "visible" && document.hasFocus();
+      if (!current()) throw Error("foreground-player-required");
+      document.addEventListener("visibilitychange", retire);
+      globalThis.addEventListener("blur", retire);
+      globalThis.addEventListener("pagehide", retire);
+      try {
+        return await publicOrderedCache({ ...options, current }).importPack(input, selection);
+      } finally {
+        document.removeEventListener("visibilitychange", retire);
+        globalThis.removeEventListener("blur", retire);
+        globalThis.removeEventListener("pagehide", retire);
+      }
+    },
     async get(key) {
       const value = await cache.get(key);
       // A full pack may hold media larger than a single scalar effect.

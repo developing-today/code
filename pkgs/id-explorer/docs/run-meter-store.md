@@ -27,6 +27,11 @@ through the trusted host. Check the boolean write result separately. A lost
 receipt never changes the runner's decision. Never include paths, free text,
 arguments, payloads, identity labels or trace baggage.
 
+The collector and dashboard share a fixed set of outcomes. A rejected
+limit still counts under a valid budget source. An invalid source cannot
+supply a receipt. Unknown reasons never enter the report. The dashboard
+displays only the corresponding host labels.
+
 Every valid sample is stored at full precision. The default window is 15
 minutes with 512 receipts and 4,096 frame intervals. Hard limits are one day,
 4,096 receipts and 65,536 intervals. Windows exclude their lower bound.

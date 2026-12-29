@@ -828,10 +828,17 @@ defineSuperCase(
       await moveBrowserToward(page, 0, 0, 7000);
       ctx.assert.equal(await readHint(page), "X · Tube");
       await page.keyboard.press("KeyX");
-      await page.locator(".freight").waitFor({ state: "visible" });
-      const formHidden = await page.locator(".freight form").isHidden();
-      ctx.assert.equal(formHidden, true);
-      const quickRows = await page.locator(".freight nav button").allTextContents();
+      const freight = page.locator(".freight");
+      await freight.waitFor({ state: "visible" });
+      ctx.assert.equal(await page.locator("#title").textContent(), "TUBE  /  0,0");
+      // The compact tube keeps its coordinate dial without opening the map.
+      ctx.assert.equal(await freight.locator("form").isVisible(), true);
+      ctx.assert.equal(await freight.getByLabel("X", { exact: true }).inputValue(), "0");
+      ctx.assert.equal(await freight.getByLabel("Y", { exact: true }).inputValue(), "0");
+      ctx.assert.equal(await freight.locator('input[type="search"]').isHidden(), true);
+      ctx.assert.equal(await freight.locator("canvas").count(), 0);
+      ctx.assert.equal(await freight.locator('button[aria-label="Bookmark"]').isHidden(), true);
+      const quickRows = await freight.locator("nav button").allTextContents();
       const goRow = quickRows.find((r) => r.includes("Go") && /\d+\. \d+\./.test(r)) ?? "";
       ctx.assert.equal(goRow.length > 0, true);
       const irisMatch = /(\d+\. \d+\.)/.exec(goRow);
@@ -858,15 +865,13 @@ defineSuperCase(
     const actor = await ensureWalkedActor(target, "wh-t06-01-auto", WAYPOINTS_WAREHOUSE_ORIGIN);
     await withActorContext(target, actor, async (page) => {
       await openMapAtOrigin(page);
-      const titleText = (await page.locator("#title").textContent()) ?? "";
-      const originIris = /(\d+\. \d+\.)/.exec(titleText)?.[1] ?? "";
+      ctx.assertOracle("ORA-WAREHOUSE-TUBE", { mapAtOrigin: await observeMapAtOrigin(page) });
       await page.locator('.freight input[aria-label="X"]').fill("1");
       await page.locator('.freight input[aria-label="Y"]').fill("0");
       await page.locator('.freight form button:has-text("Go")').click();
       await page.locator("#panel").waitFor({ state: "hidden" });
       // The next drawn frame publishes the motion.
       await page.locator('#world[data-motion="riding"]').waitFor();
-      ctx.assertOracle("ORA-WAREHOUSE-TUBE", { irisLabel: originIris });
     });
   },
 );
@@ -1250,17 +1255,27 @@ defineSuperCase(
   },
   async (ctx) => {
     const target = await getTarget();
-    const actor = await ensureWalkedActor(target, "wh-ui", WAYPOINTS_WAREHOUSE_ORIGIN);
+    const actor = await ensureWalkedActor(target, "wh-t08-02-labels", WAYPOINTS_WAREHOUSE_ORIGIN);
     await withActorContext(target, actor, async (page) => {
       await openMapAtOrigin(page);
-      const labels = await page.locator(".freight nav button").allTextContents();
-      const extracted = [];
-      for (const row of labels) {
-        const m = /(\d+\. \d+\.)/.exec(row);
-        if (m) extracted.push(m[1]);
+      const freight = page.locator(".freight");
+      const bookmark = freight.getByRole("button", { name: "Bookmark", exact: true });
+      const directory = freight.locator("nav");
+      // Catalogue cabinet rows may address numbered outlets, not Irises.
+      // Create three known Iris entries through the production bookmark UI.
+      const points = [[0, 0], [1, 0], [2, 1]];
+      for (const [x, y] of points) {
+        await freight.getByLabel("X", { exact: true }).fill(String(x));
+        await freight.getByLabel("Y", { exact: true }).fill(String(y));
+        await bookmark.click();
       }
-      ctx.assert.equal(extracted.length >= 3, true);
-      ctx.assertOracle("ORA-FLOORPLAN-TOPO", { irisLabels: extracted });
+      const irisLabels = [];
+      for (const [x, y] of points) {
+        const row = directory.getByRole("button", { name: ["★", x + ".", y + "."].join(" "), exact: true });
+        await row.waitFor({ state: "visible" });
+        irisLabels.push((await row.textContent()).trim().replace(/^★\s+/, ""));
+      }
+      ctx.assertOracle("ORA-FLOORPLAN-TOPO", { irisLabels });
     });
   },
 );

@@ -31,11 +31,23 @@ Use `rpg: "../package.roc"` in a sibling consumer such as
 
 ## Test
 
+From the repository root with the pinned Roc toolchain:
+
 ```sh
-roc test tests/package.roc
+roc test pkgs/id/packages/id-rpg-core/package.roc
+roc test pkgs/id/packages/id-rpg-core/tests/package.roc
 ```
+
+The [package manifest](package.roc) includes 7 inline `expect` checks across the library modules (4 in [`Health.roc`](Health.roc) and 3 in [`Inventory.roc`](Inventory.roc)), and the [consumer test manifest](tests/package.roc) runs [`tests/Consumer.roc`](tests/Consumer.roc) (15 `expect`s, 22 total).
 
 ## Package export boundary and test entry list
 
-- **Exposed package modules (`package.roc`)**: `package [Health, Inventory, Npc, Quest, Combat] { foundation: "../id-foundation/package.roc" }` (all five modules import `foundation.Sat`; `Combat.roc` also imports `Health`).
-- **Test entry list (`tests/package.roc`)**: `package [Consumer] { rpg: "../package.roc" }`.
+- **Exposed package modules ([`package.roc`](package.roc))**: `package [Health, Inventory, Npc, Quest, Combat] { foundation: "../id-foundation/package.roc" }` (all five modules import `foundation.Sat`; [`Combat.roc`](Combat.roc) also imports `Health`).
+- **Test entry list ([`tests/package.roc`](tests/package.roc))**: `package [Consumer] { rpg: "../package.roc" }` ([`tests/Consumer.roc`](tests/Consumer.roc)).
+
+## Scheduled CI & Fleet Registry
+
+Recurring CI checks for `pkgs/id` packages are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch`.
+- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch`.
