@@ -86,6 +86,8 @@ export async function exerciseOwner(browser, files, storage, f, { alice, bob, qu
           return {
             query, resolve: (parent, options) => call("resolve", { parent, options }),
             remember: record => call("remember", record), currentChoices: parent => call("currentChoices", parent),
+            choices: parent => call("choices", parent),
+            replayChoice: (parent, ledger) => call("replayChoice", { parent, ledger }),
             commit: ({ operation, data, output }) => call("commit", { operation, data,
               output: { ...output, bytes: [...output.bytes] } }),
             view: () => { throw Error("owner must never replace the authenticated reader"); },
@@ -107,6 +109,17 @@ export async function exerciseOwner(browser, files, storage, f, { alice, bob, qu
     const choices = await f.selection().currentChoices(f.base.id);
     assert.equal(choices.pin.target, f.left.id);
     assert.equal(choices.ranked.target, f.right.id);
+    const rankings = f.state.rankings;
+    await click("Review decisions");
+    await page.getByLabel("Recent decision").selectOption(choices.pin.ledger);
+    await click("Replay decision");
+    await wait("Recorded pin");
+    await click("Open recorded child");
+    await button("Back").waitFor();
+    await click("Back");
+    await button("Open ranked").waitFor();
+    assert.deepEqual(await f.selection().currentChoices(f.base.id), choices);
+    assert.equal(f.state.rankings, rankings);
     async function review(text) {
       await click("Create update");
       await page.getByLabel("Revision text").fill(text);
