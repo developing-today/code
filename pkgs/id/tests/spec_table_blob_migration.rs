@@ -98,7 +98,12 @@ fn spec_table_blob_migration_residency_lattice_matrix() {
     let us_ap = scoped(&["us-east", "ap-south"]);
     let ap = scoped(&["ap-south"]);
 
-    let cases: [(&BlobResidencyScope, &BlobResidencyScope, ResidencyRelation, bool); 8] = [
+    let cases: [(
+        &BlobResidencyScope,
+        &BlobResidencyScope,
+        ResidencyRelation,
+        bool,
+    ); 8] = [
         (&unscoped, &unscoped, ResidencyRelation::Equal, false),
         (&eu, &eu, ResidencyRelation::Equal, false),
         (&unscoped, &eu, ResidencyRelation::StrictlyTighter, false),
@@ -164,7 +169,10 @@ fn spec_table_blob_migration_transition_policy_rules() {
         &unscoped,
     )
     .unwrap_err();
-    assert!(matches!(downgrade, BlobMigrationError::ConfidentialityDowngrade { .. }));
+    assert!(matches!(
+        downgrade,
+        BlobMigrationError::ConfidentialityDowngrade { .. }
+    ));
     assert_eq!(downgrade.class(), "policy");
 
     // Epoch regression rejected
@@ -257,7 +265,12 @@ fn spec_table_blob_migration_seal_open_reencrypt_and_coaf_isolation() {
 
     // Zero plan_nonce rejected
     let zn = seal_blob_payload(plaintext, &k1, &ctx1, &[0u8; 16]).unwrap_err();
-    assert_eq!(zn, BlobMigrationError::ZeroNonce { field: "plan_nonce" });
+    assert_eq!(
+        zn,
+        BlobMigrationError::ZeroNonce {
+            field: "plan_nonce"
+        }
+    );
     assert_eq!(zn.class(), "malformed");
 
     // Deterministic subkey, nonce, and sealed ciphertext
@@ -272,7 +285,10 @@ fn spec_table_blob_migration_seal_open_reencrypt_and_coaf_isolation() {
     assert_eq!(&sealed[0..4], &SEALED_BLOB_MAGIC);
     assert_eq!(sealed[4], SEALED_BLOB_VERSION);
     assert_eq!(sealed[5], SEALED_CIPHER_XCHACHA20_POLY1305);
-    assert_eq!(sealed.len(), SEALED_HEADER_LEN + plaintext.len() + POLY1305_TAG_LEN);
+    assert_eq!(
+        sealed.len(),
+        SEALED_HEADER_LEN + plaintext.len() + POLY1305_TAG_LEN
+    );
     assert_eq!(open_blob_payload(&sealed, &k1, &ctx1).unwrap(), plaintext);
 
     // Tampered ciphertext rejected
@@ -288,7 +304,10 @@ fn spec_table_blob_migration_seal_open_reencrypt_and_coaf_isolation() {
     assert_eq!(reenc.plaintext_byte_len, plaintext.len() as u64);
     assert_eq!(reenc.plaintext_content_id, raw_content_id(plaintext));
     assert_ne!(reenc.target_content_id, raw_content_id(&sealed));
-    assert_eq!(open_blob_payload(&reenc.target_payload, &k1_ep2, &ctx2).unwrap(), plaintext);
+    assert_eq!(
+        open_blob_payload(&reenc.target_payload, &k1_ep2, &ctx2).unwrap(),
+        plaintext
+    );
 
     // COAF locator isolation across tenants and epochs even with identical raw key bytes
     let pt_cid = raw_content_id(plaintext);

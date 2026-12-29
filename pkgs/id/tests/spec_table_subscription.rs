@@ -114,8 +114,8 @@ fn subscription_delta_insert_update_retract_and_live_view_sync() {
     let q = query_objects_for_pred(g1, "tag");
 
     let s0 = Snapshot::new(vec![assertion(1, 0, g1, "doc1", "tag", "rust")]);
-    let mut sub = Subscription::register(q, &s0, &policy, &Profile::INITIAL, SubConfig::INITIAL)
-        .unwrap();
+    let mut sub =
+        Subscription::register(q, &s0, &policy, &Profile::INITIAL, SubConfig::INITIAL).unwrap();
     let mut view = LiveView::new(sub.query_digest());
 
     let ev0 = sub.poll();
@@ -136,10 +136,9 @@ fn subscription_delta_insert_update_retract_and_live_view_sync() {
     let SubEvent::Delta(ref batch1) = ev1[0] else {
         panic!("expected delta batch");
     };
-    assert!(batch1
-        .ops
-        .iter()
-        .any(|op| matches!(op, DeltaOp::Insert { values, .. } if values == &vec![typed(1, "cbor")])));
+    assert!(batch1.ops.iter().any(
+        |op| matches!(op, DeltaOp::Insert { values, .. } if values == &vec![typed(1, "cbor")])
+    ));
     assert!(batch1
         .ops
         .iter()
@@ -158,10 +157,9 @@ fn subscription_delta_insert_update_retract_and_live_view_sync() {
     let SubEvent::Delta(ref batch2) = ev2[0] else {
         panic!("expected retract delta");
     };
-    assert!(batch2
-        .ops
-        .iter()
-        .any(|op| matches!(op, DeltaOp::Retract { values, .. } if values == &vec![typed(1, "cbor")])));
+    assert!(batch2.ops.iter().any(
+        |op| matches!(op, DeltaOp::Retract { values, .. } if values == &vec![typed(1, "cbor")])
+    ));
     view.apply(&ev2[0]).unwrap();
     assert_eq!(view.rows(), sub.rows());
     assert_eq!(view.watermark(), Some(sub.watermark()));

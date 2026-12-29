@@ -10,9 +10,7 @@
 use std::collections::BTreeSet;
 
 use anyhow::Result;
-use id_caps::world_caps::{
-    CapLedger, LocationReading, LocationSource, loc_watch_reading_event,
-};
+use id_caps::world_caps::{CapLedger, LocationReading, LocationSource, loc_watch_reading_event};
 
 fn set_of(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|&s| s.to_owned()).collect()

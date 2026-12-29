@@ -128,14 +128,23 @@ fn query_error_class_and_cursor_error_conversion_table() {
         (QueryError::UnauthorizedGraph, "unauthorized_graph"),
         (QueryError::CursorExpired, "cursor_expired"),
         (QueryError::CursorMismatch, "cursor_mismatch"),
-        (QueryError::BudgetExceeded { scanned: 42 }, "budget_exceeded"),
+        (
+            QueryError::BudgetExceeded { scanned: 42 },
+            "budget_exceeded",
+        ),
     ];
     for (err, expected) in cases {
         assert_eq!(err.class(), expected);
         assert!(!err.to_string().is_empty());
     }
-    assert_eq!(QueryError::from(CursorError::Expired), QueryError::CursorExpired);
-    assert_eq!(QueryError::from(CursorError::Mismatch), QueryError::CursorMismatch);
+    assert_eq!(
+        QueryError::from(CursorError::Expired),
+        QueryError::CursorExpired
+    );
+    assert_eq!(
+        QueryError::from(CursorError::Mismatch),
+        QueryError::CursorMismatch
+    );
 }
 
 #[test]
@@ -235,7 +244,10 @@ fn query_join_projection_and_keyset_pagination_determinism() {
     assert_eq!(page1.rows.len(), 1);
     assert!(!page1.complete);
     let cursor = page1.next_cursor.clone().expect("expected keyset cursor");
-    assert_eq!(page1.rows[0].values, vec![typed(1, "bob"), typed(1, "admin")]);
+    assert_eq!(
+        page1.rows[0].values,
+        vec![typed(1, "bob"), typed(1, "admin")]
+    );
     assert_eq!(page1.rows[0].matched.len(), 2);
     assert_eq!(page1.rows[0].matched[0].source_record, src);
 

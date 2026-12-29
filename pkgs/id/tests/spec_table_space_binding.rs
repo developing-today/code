@@ -36,7 +36,10 @@ fn space_binding_constants_and_error_class_table() {
         (SpaceError::WrongPosition, "malformed"),
         (SpaceError::InvalidKey, "malformed"),
         (SpaceError::UnsupportedKeyType(999), "unsupported"),
-        (SpaceError::UnsupportedProfile("v2".to_owned()), "unsupported"),
+        (
+            SpaceError::UnsupportedProfile("v2".to_owned()),
+            "unsupported",
+        ),
         (SpaceError::WrongDomain("other".to_owned()), "wrong_domain"),
         (SpaceError::WrongSigner, "wrong_signer"),
         (SpaceError::SelfRedirect, "invalid_redirect"),
@@ -57,7 +60,10 @@ fn space_address_round_trip_and_malformed_rejection_table() {
     assert_eq!(SpaceAddress::from_bytes(&addr.to_bytes()).unwrap(), addr);
 
     // Weak all-zero public key must be rejected.
-    assert_eq!(SpaceAddress::for_key([0u8; 32]).unwrap_err(), SpaceError::InvalidKey);
+    assert_eq!(
+        SpaceAddress::for_key([0u8; 32]).unwrap_err(),
+        SpaceError::InvalidKey
+    );
 
     // Wrong slot position: [Some(bytes), None] instead of [None, Some(key)].
     let wrong_pos = ArrayId::new(vec![Some(vec![1u8; 4]), None]).unwrap();
@@ -137,7 +143,13 @@ fn space_redirect_sign_verify_self_redirect_and_wrong_signer() {
 
     let env = sign_redirect(&old_key, &to, "old").unwrap();
     let redirect = verify_redirect(&env, &dispatch).unwrap();
-    assert_eq!(redirect, SpaceRedirect { from: from.clone(), to: to.clone() });
+    assert_eq!(
+        redirect,
+        SpaceRedirect {
+            from: from.clone(),
+            to: to.clone()
+        }
+    );
 
     // Redirect from `from` to `to` signed by `new_key` instead of `old_key` must fail.
     let payload = encode_canonical(&Value::Array(vec![

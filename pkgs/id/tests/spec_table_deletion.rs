@@ -43,8 +43,12 @@ fn request_queue_hide_clear_hide_lifecycle_and_evidence_verification() {
     assert_eq!(sm.state(), &DeletionState::Available);
 
     assert_eq!(
-        sm.apply("author", DeletionAction::Request { request_id: 10 }, &mod_key)
-            .unwrap(),
+        sm.apply(
+            "author",
+            DeletionAction::Request { request_id: 10 },
+            &mod_key
+        )
+        .unwrap(),
         TransitionOutcome::Applied
     );
     assert_eq!(
@@ -54,8 +58,12 @@ fn request_queue_hide_clear_hide_lifecycle_and_evidence_verification() {
 
     // Repeating same Request is idempotent
     assert_eq!(
-        sm.apply("author", DeletionAction::Request { request_id: 10 }, &mod_key)
-            .unwrap(),
+        sm.apply(
+            "author",
+            DeletionAction::Request { request_id: 10 },
+            &mod_key
+        )
+        .unwrap(),
         TransitionOutcome::Idempotent
     );
 
@@ -91,12 +99,8 @@ fn request_queue_hide_clear_hide_lifecycle_and_evidence_verification() {
     ));
 
     assert_eq!(
-        sm.apply(
-            "mod",
-            DeletionAction::ClearHide { ticket_id: 99 },
-            &mod_key,
-        )
-        .unwrap(),
+        sm.apply("mod", DeletionAction::ClearHide { ticket_id: 99 }, &mod_key,)
+            .unwrap(),
         TransitionOutcome::Applied
     );
     assert_eq!(
@@ -126,8 +130,8 @@ fn reasoned_request_authority_authentication_grant_and_decline_table() {
     let rogue_vk = rogue_key.verifying_key();
 
     let delivered_to = vec![*authority_vk.as_bytes()];
-    let sig = sign_request_delivery(obj, 50, "privacy request", &delivered_to, &delivery_key)
-        .unwrap();
+    let sig =
+        sign_request_delivery(obj, 50, "privacy request", &delivered_to, &delivery_key).unwrap();
 
     // Decline path
     let mut sm_decline = DeletionStateMachine::with_delivery_authority(obj, &delivery_vk);
@@ -216,7 +220,11 @@ fn reasoned_request_authority_authentication_grant_and_decline_table() {
 
     // Terminal state refuses subsequent Request
     assert_eq!(
-        sm_grant.apply("author", DeletionAction::Request { request_id: 51 }, &authority_key),
+        sm_grant.apply(
+            "author",
+            DeletionAction::Request { request_id: 51 },
+            &authority_key
+        ),
         Err(DeletionError::AlreadyDeleted)
     );
 }
