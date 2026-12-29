@@ -35,7 +35,10 @@ fn byte_range_to_chunks_handles_empty_aligned_and_tail_ranges() {
         (ByteRange::new(0, 1024), (0, 1)),
         (ByteRange::new(0, 1025), (0, 2)),
         (ByteRange::new(0, CHUNK_GROUP_BYTES), (0, 16)),
-        (ByteRange::new(CHUNK_GROUP_BYTES, 2 * CHUNK_GROUP_BYTES + 1), (16, 33)),
+        (
+            ByteRange::new(CHUNK_GROUP_BYTES, 2 * CHUNK_GROUP_BYTES + 1),
+            (16, 33),
+        ),
     ];
     for (range, expected) in cases {
         assert_eq!(byte_range_to_chunks(range), expected, "range={range:?}");
@@ -76,21 +79,26 @@ async fn drive_with_accounting_recovers_from_bad_group_and_counts_duplicates() {
         ],
     );
 
-    let (stats, provenance) = drive_with_accounting(&mut sched, blob_size, |holder, range| async move {
-        let len = range.end - range.start;
-        if holder == 0 {
-            (FetchOutcome::BadGroup, len)
-        } else {
-            (FetchOutcome::Verified, len)
-        }
-    })
-    .await;
+    let (stats, provenance) =
+        drive_with_accounting(&mut sched, blob_size, |holder, range| async move {
+            let len = range.end - range.start;
+            if holder == 0 {
+                (FetchOutcome::BadGroup, len)
+            } else {
+                (FetchOutcome::Verified, len)
+            }
+        })
+        .await;
 
     assert!(stats.complete);
     assert_eq!(stats.verified_groups, 2);
     assert_eq!(provenance.len(), 2);
     assert!(stats.duplicated_bytes > 0);
-    assert!(provenance.iter().all(|line| line.contains("holder healthy")));
+    assert!(
+        provenance
+            .iter()
+            .all(|line| line.contains("holder healthy"))
+    );
 }
 
 #[tokio::test]
@@ -120,10 +128,7 @@ async fn drive_with_accounting_fails_over_on_unavailable_and_stalls_on_uncovered
     assert_eq!(stats_ok.duplicated_bytes, 0);
 
     // Case 2: all holders report Unavailable -> stops incomplete with uncovered range.
-    let mut sched_stall = Scheduler::new(
-        blob_size,
-        vec![("gone".to_owned(), HeldRanges::Unknown)],
-    );
+    let mut sched_stall = Scheduler::new(blob_size, vec![("gone".to_owned(), HeldRanges::Unknown)]);
     let (stats_stall, prov_stall) =
         drive_with_accounting(&mut sched_stall, blob_size, |_holder, _range| async {
             (FetchOutcome::Unavailable, 0)

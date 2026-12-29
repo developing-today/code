@@ -51,7 +51,7 @@ function leg(op, visible, unit, legacy = false) {
   }
   if (op.proposal !== undefined) {
     const { app, world, key } = op.proposal;
-    check(kind === "transfer" && graphId(app) && graphId(world) && publicKey(key));
+    check(["transfer", "marketplace-order"].includes(kind) && graphId(app) && graphId(world) && publicKey(key));
     item.proposal = { app, world, key };
   }
   if (kind === "transfer") item.recipient = actorOf({ mode: "direct", signer: to, principal: to });
@@ -284,7 +284,8 @@ export async function createRecording({ tx, proposal, settlement, checkpoint, se
   } else {
     const required = new Set(ops.flatMap(op => bundled || op.kind === "transfer" ?
       [op.actor.signer, op.to] : [op.actor.signer]));
-    const payers = new Set(ops.filter(op => op.kind === "charge" && op.actor.mode === "delegated")
+    const payers = new Set(ops.filter(op => ["charge", "marketplace-order"].includes(op.kind) &&
+      op.actor.mode === "delegated")
       .map(op => op.actor.principal).filter(account => !required.has(account)));
     check(Array.isArray(signatures) && signatures.length >= required.size &&
       signatures.length <= required.size + payers.size);
@@ -294,7 +295,7 @@ export async function createRecording({ tx, proposal, settlement, checkpoint, se
     }
     check(required.size === 0);
   }
-  // App evidence for a proposed transfer is distinct from both parties'
+  // App evidence for transfers and purchases is distinct from the payer's
   // authorization. Never import an app proof into the intent signer set.
   const applications = new Set(ops.filter(op => op.proposal).map(op => op.proposal.key));
   const proposals = snapshot.proposal.proposals ?? [];

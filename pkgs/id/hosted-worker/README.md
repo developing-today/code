@@ -48,8 +48,9 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   `GET|HEAD /v1/capabilities` (`src/capabilities.ts`, #28660) alongside
   the dedicated internal rebind, tenancy, and migration-operator
   branches. After auth and registry checks, `/v1/publications/*` routes
-  to the jurisdiction's `PublicPlaneDO` (`src/public-plane-do.ts`,
-  #12807); otherwise the front door strips client-supplied internal
+  through the `PUBLIC_PLANE` Durable Object namespace binding to the
+  jurisdiction's `PublicPlaneDO` (`src/public-plane-do.ts`, #12807;
+  failing closed when unbound); otherwise the front door strips client-supplied internal
   headers (and the credential itself) and forwards to the per-tenant
   Durable Object.
 - For `/ws/graph/data` and `/ws/graph/control` (`src/graph-session.ts`,
@@ -61,8 +62,13 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   `GRAPH_SESSION_SERVICE` binding, and dedicated graph context settings
   (`GRAPH_CALLER_CONTEXT_SECRET` of at least 32 UTF-8 bytes,
   `GRAPH_CALLER_CONTEXT_ISSUER`, and `GRAPH_CALLER_CONTEXT_AUDIENCE`).
-  World settings cannot substitute for graph settings. The diagnostic
-  never contacts the service. Live readiness still requires independent
+  Use a distinct signing key and audience for graph sessions. Sharing
+  the issuer is allowed. If either key bytes or audience match the
+  corresponding world setting, both upgrades return 503 and the
+  diagnostic reports `graph_caller_context_misconfigured`. The check
+  also applies during partial provisioning. Graph-only deployments do
+  not need world settings. The diagnostic never contacts the service.
+  Live readiness still requires independent
   checks of tenancy, membership, pairing and revocation on both upgrades.
 - `src/routing.ts` — the only module that touches the raw `USERS`
   namespace. Objects are named by the stable `binding_id` minted at
@@ -125,7 +131,8 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   `x-hosted-registry-drop: 1`). `BlobHolderDO` serves `GET /v1/internal/blob-holders/state`
   and `POST /v1/internal/blob-holders/{admit,release,sweep,backfill,promote}`
   behind `x-blob-holder: 1`; ledgers start dry until a backfill and
-  two dry sweeps complete. Storage
+  two dry sweeps complete, and setting `BLOB_HOLDER_GC = "live"` lets
+  the scheduled driver promote `BlobHolderDO` shards to delete (#29536). Storage
   metering and the per-user ceiling (`USER_CEILING_BYTES`, plus
   `TENANT_D1_CEILING_BYTES` for the D1 data plane in #15538) are
   implemented, not later steps. So is the per-binding request cap
@@ -146,7 +153,9 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   source never unfreezes, and a replayed freeze at an old epoch is
   refused.
 - Directory migration epochs (#3404, `planDirectoryTransition` and
-  `PersistentHostedAccountDirectory.transition`): an account record
+  `PersistentHostedAccountDirectory.transition`, backed by the optional
+  `HOSTED_DIRECTORY` transitional route-projection binding consulted
+  only for migration state): an account record
   moves stable, pending, frozen, verified, switched and back to stable
   by compare-and-set on the whole record it was read as. Begin and
   switch advance the routing epoch, abort advances it again, a retried

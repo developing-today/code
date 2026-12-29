@@ -116,13 +116,8 @@ fn observations_from_selected_response_rejects_mismatched_order_and_ungranted_va
     let mut extra_local = BTreeMap::new();
     extra_local.insert("doc-z".to_owned(), json!(3));
     assert!(
-        observations_from_selected_response(
-            &request,
-            &valid_selection,
-            &valid_live,
-            &extra_local
-        )
-        .is_err()
+        observations_from_selected_response(&request, &valid_selection, &valid_live, &extra_local)
+            .is_err()
     );
 }
 
@@ -188,7 +183,10 @@ fn plan_offline_mode_downgrades_local_records_and_rejects_duplicate_ids() -> Res
     ];
 
     let offline = plan(&request, &observations, true)?;
-    assert_eq!(offline.status_for("alpha"), Some(&Status::OfflineUnverified));
+    assert_eq!(
+        offline.status_for("alpha"),
+        Some(&Status::OfflineUnverified)
+    );
     assert_eq!(offline.status_for("beta"), Some(&Status::Missing));
     assert_eq!(offline.ready_objects, 0);
     assert_eq!(offline.ready_bytes, 0);

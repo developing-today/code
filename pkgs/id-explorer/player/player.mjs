@@ -1,8 +1,10 @@
+import { stageResistorActivity } from "./saves.mjs";
 // Only entries in the build-time catalog can be loaded. The module path, host
 // services, navigation targets and player IDs are all chosen by this host.
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
+import { readLocalPdf } from "./saves.mjs";
 import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
 import { loadChecklistLocalization } from "./checklist-localization.mjs";
 import { renderVault, confirmVaultSave, forgetVaultDrafts } from "./vault.mjs";
@@ -29,7 +31,7 @@ import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
-import { installSaves, portable, stageCopy, stageSubnetActivity } from "./saves.mjs";
+import { installSaves, portable, stageCopy, stageChip8Activity, stageSubnetActivity, contactsVCard, downloadLocalText } from "./saves.mjs";
 import { installProgress, progressOwner, deviceOwner, gameBackupEnabled, signedInDevice } from "./progress.mjs";
 import * as runtimeApi from "./runtime.mjs";
 import * as rendererApi from "./renderer.mjs";
@@ -40,7 +42,10 @@ import {
   createLocalRunStore,
   createRunSyncClient,
   isPoolExcludedId,
+  localGraphFields,
+  localReplayBundle,
   mountReplayPanel,
+  resolveGraphRead,
   readRunConsent,
 } from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
@@ -54,7 +59,7 @@ import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
-import { createToolForm } from "./touch/tool-form.mjs";
+import { createToolForm, legacyLedFormCommand } from "./touch/tool-form.mjs";
 import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
 import { installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, playControlsHidden, textBoxWanted } from "./default-controls.mjs";
 
@@ -381,6 +386,12 @@ function syncRetryEmphasis() {
 // A cabinet is a presentation choice, separate from the offline edition.
 // Keep normal links, invitations and explicit peer destinations untouched.
 const presentation = new URL(location.href).searchParams;
+const recoveryApps = new Set(["chip8","resistor-code","ohms-led-divider"]);
+const recoveryPrefix = recoveryApps.has(id) ? id+"-recovery-" : "";
+const localToken = presentation.getAll("local").length===1 ? presentation.get("local") ?? "" : "";
+const separateRecovery = recoveryPrefix && localToken.startsWith(recoveryPrefix) &&
+  /^[a-f0-9]{32}$/.test(localToken.slice(recoveryPrefix.length)) ? localToken : "";
+const originalRecoveryUrl = ()=>new URL(location.pathname+"?app="+encodeURIComponent(id), location.origin);
 function storePlayer() {
   try {
     return window.frameElement?.id==="session" && !!parent.document.querySelector("#player.immersive");
@@ -511,6 +522,7 @@ function activeRunConsent() {
 async function persistLocalRun(finalized = false) {
   if (!runStore || !runSession || pair?.live) return;
   const bundle = runSession.exportBundle();
+  const graphFields = localGraphFields(runSession);
   const runId = bundle.header.runId;
   await trackLocalWrite(runId, async () => {
     const READ_FAILED = Symbol("read-failed");
@@ -540,6 +552,7 @@ async function persistLocalRun(finalized = false) {
       header: bundle.header,
       frames: bundle.frames,
       summary: bundle.summary,
+      ...graphFields,
     };
     if (verifyDone) record.verifyDone = true;
     if (verifyAttempts > 0 || prev?.verifyAttempts !== undefined) record.verifyAttempts = verifyAttempts;
@@ -917,6 +930,7 @@ function archiveDetachedSession(prevSession, reason) {
     try { prevSession.end({ reason, seat: player }); } catch {}
   }
   const bundle = prevSession.exportBundle();
+  const graphFields = localGraphFields(prevSession);
   const prevAcked = runAckedSeq;
   const prevStarted = runStartedRemote;
   if (runStore && bundle.frames.length) {
@@ -949,6 +963,7 @@ function archiveDetachedSession(prevSession, reason) {
         header: bundle.header,
         frames: bundle.frames,
         summary: bundle.summary,
+        ...graphFields,
       };
       if (verifyDone) record.verifyDone = true;
       if (verifyAttempts > 0 || prev?.verifyAttempts !== undefined) record.verifyAttempts = verifyAttempts;
@@ -2165,13 +2180,13 @@ function schedule(id,at) {
 // The hashing module loads only for an app that reads the graph.
 let graphReader;
 const graphAnswers = [];
-function askGraph(args) {
+function askGraph(args, onBinding) {
   // The installed player has an APK-only HTTPS origin. Do not try a
   // hosted graph endpoint when its local adapter or a dependency is absent.
   graphReader ??= location.origin === "https://appassets.androidplatform.net"
     ? import(new URL("../graph/android-ordered.mjs", location.href).href).then(m => m.androidGraphReader())
     : import("../graph/browser-ordered.mjs").then(m => m.browserGraphReader({ offline: Boolean(edition) }));
-  return graphReader.then(read => read(args));
+  return graphReader.then(read => read(args, onBinding));
 }
 // Hand each request to the graph and carry on. The recorder keeps the exact
 // answer with the run, so replaying or checking it needs no graph at all.
@@ -2183,8 +2198,10 @@ function readGraph() {
     Object.keys(r).every(k => ["cap", "id", "args"].includes(k)) && left-- > 0);
   for (const call of calls) {
     const { args } = call.request;
-    void (validGraphRequest(args) ? askGraph(args) : Promise.reject({ code: "bad_args" })).then(
-      value => ({ value }), error => ({ error: typeof error?.code === "string" ? error.code : "failed" }),
+    let binding;
+    const ask = validGraphRequest(args) ? askGraph(args, row => { binding = row; }) : Promise.reject({ code: "bad_args" });
+    void ask.then(
+      value => ({ value, binding }), error => ({ error: typeof error?.code === "string" ? error.code : "failed" }),
     ).then(answer => {
       graphAnswers.push({ session, call, ...answer });
       deliverGraph();
@@ -2194,7 +2211,7 @@ function readGraph() {
 function deliverGraph() {
   // Hold answers while a replay or an older save is on screen.
   if (replayActive || restoring) return;
-  for (const { session, call, value, error } of graphAnswers.splice(0)) {
+  for (const { session, call, value, binding, error } of graphAnswers.splice(0)) {
     // The app may have restarted or withdrawn its request since it asked.
     if (session !== runSession || !session.recordsGuest(app) || !call.waiting()) continue;
     if (!canDeliverGraph(meta.permissions, call.request, app.wants().requests,
@@ -2203,7 +2220,7 @@ function deliverGraph() {
       const before = suppressAppHook;
       suppressAppHook = true;
       try {
-        if (value) call.resolve(value);
+        if (value) resolveGraphRead(session, call, value, binding, liveSessionApi);
         else call.reject({ error });
       } finally {
         suppressAppHook = before;
@@ -2612,6 +2629,63 @@ function paint(preserve = false, steering = false) {
       wireCalculator(surface,wireDraft);
       wireDraft=undefined;
     }
+    if (id === "docs-viewer") {
+      const preview = [...surface.querySelectorAll(".sem-alert")].find(
+        el => /^Deterministic PDF 1[.]4 ready [(]/.test(el.textContent.trim()));
+      if (preview && !preview.querySelector("[data-pdf-download]")) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.pdfDownload = "";
+        button.textContent = "Download PDF";
+        const feedback = document.createElement("span");
+        feedback.setAttribute("role", "status");
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          feedback.textContent = "";
+          let failure = "The current document could not be copied exactly.";
+          try {
+            const instance = app;
+            const snapshot = instance.snapshot();
+            const bytes = currentWasmBytes, seed = currentSeed, seat = player;
+            const copy = await stageCopy(snapshot, () => WebWasmApp.instantiate(bytes, seed));
+            copy.update(seat, "download_pdf_artifact");
+            const artifact = copy.records();
+            failure = "The app did not provide a valid PDF.";
+            const pdf = readLocalPdf(artifact);
+            if (pdf === null) throw new Error("Invalid PDF");
+            failure = "The document changed. Export it again before downloading.";
+            if (app !== instance || app.snapshot() !== snapshot) throw new Error("Document changed");
+            failure = "This browser could not save the PDF file.";
+            downloadLocalText(pdf, "document.pdf", "application/pdf");
+          } catch {
+            feedback.textContent = failure;
+          } finally {
+            button.disabled = false;
+          }
+        });
+        preview.append(button, feedback);
+      }
+    }
+    if (id === "contacts") {
+      const card = [...surface.querySelectorAll(".sem-card")].find(
+        el => el.querySelector(":scope > .sem-card-title")?.textContent === "vCard export");
+      if (card && !card.querySelector("[data-vcard-download]")) {
+        const paragraphs = [...card.querySelectorAll(":scope > .sem-text")];
+        const bytes = contactsVCard(paragraphs.map(el => el.textContent));
+        if (bytes !== null) {
+          const copy = document.createElement("pre");
+          copy.className = "plain-pre";
+          copy.textContent = bytes;
+          const save = document.createElement("button");
+          save.type = "button";
+          save.dataset.vcardDownload = "";
+          save.textContent = "Download .vcf";
+          save.addEventListener("click", () => downloadLocalText(bytes, "contacts.vcf", "text/vcard;charset=utf-8"));
+          for (const paragraph of paragraphs) paragraph.remove();
+          card.append(save, copy);
+        }
+      }
+    }
     if (id === "pastebin" && pasteFormOpen) mountPastebinComposer(false);
   }
   if (id === "chip8") {
@@ -2735,7 +2809,9 @@ function paint(preserve = false, steering = false) {
       }
     }
   }
-  $("records").textContent = app.recordsRaw();
+  const raw = app.recordsRaw();
+  // The internal one-shot artifact response is never a visible record.
+  $("records").textContent = id === "docs-viewer" && app.records()?.format === "id.local-pdf/v1" ? "{}" : raw;
   try {
     const graphRecords = app.records()?.graph_records;
     if (typeof graphRecords === "string" && graphRecords.length > 0) {
@@ -3128,15 +3204,16 @@ function manualStorage() {
     getItem(key) { return localStorage.getItem(manualPrefix+key); },
     setItem(key,value) {
       localStorage.setItem(manualPrefix+key,value);
-      globalThis.idSaveChanged?.("app",key);
+      if (!separateRecovery) globalThis.idSaveChanged?.("app",key);
     },
     removeItem(key) {
       localStorage.removeItem(manualPrefix+key);
-      globalThis.idSaveChanged?.("app",key);
+      if (!separateRecovery) globalThis.idSaveChanged?.("app",key);
     },
   };
 }
 async function chooseStorage() {
+  if (separateRecovery) manualPrefix="id-owner/v1/"+separateRecovery+"/";
   if (edition || hasOverride(new URL(location.href).searchParams) ||
       !document.body.hasAttribute("data-launchpad") || id==="launchpad") return;
   recoveryOwner=await progressOwner();
@@ -3243,8 +3320,12 @@ async function enableRecovery(instantiate,challenge) {
       command=commands[0];
       next=await instantiate();
       if (command) next.update(value.player,command);
+    } else if (id==="resistor-code" && value.version==="0.1.0") {
+      ({candidate:next,legacyCommand:legacyToolCommand}=await stageResistorActivity(value.state,instantiate));
     } else if (id==="subnet-cidr" && value.version==="0.1.0") {
       ({candidate:next,legacyCommand:legacyToolCommand}=await stageSubnetActivity(value.state,instantiate));
+    } else if (id==="chip8" && value.version==="0.1.0") {
+      next=await stageChip8Activity(value.state,instantiate);
     } else {
       next=await stageCopy(value.state,instantiate);
     }
@@ -3309,8 +3390,19 @@ async function enableRecovery(instantiate,challenge) {
       throw error;
     }
   }
+  if (separateRecovery) {
+    const banner=$("activity-separate-note"), back=$("activity-return-original");
+    banner.hidden=false;
+    back.href=originalRecoveryUrl().href;
+  }
   activity=await connectActivity({
     id,key:id+(scope==="local"?"":"/"+scope),capture,install,active,forgetDrafts,
+    isolated:Boolean(separateRecovery),
+    openSeparate:recoveryPrefix && !separateRecovery && !edition && !directed ? ()=>{
+      const url=originalRecoveryUrl();
+      url.searchParams.set("local",recoveryPrefix+crypto.randomUUID().replaceAll("-",""));
+      location.assign(url.href);
+    } : undefined,
     committed(source) {
       if (id==="obsidian") confirmVaultSave(source);
       if (id==="checklist") confirmTaskSave(source);
@@ -3539,7 +3631,7 @@ async function start() {
     catalog = edition.catalog;
     window.addEventListener("hashchange",()=>location.reload());
   } else {
-    const response = await fetch("./catalog.json");
+    const response = await fetch("./catalog.json", { cache: "no-cache" });
     if (!response.ok) throw new Error("Could not read the bundled catalog.");
     catalog = (await response.json()).filter(entry=>knownId(entry.id));
   }
@@ -3581,7 +3673,7 @@ async function start() {
   const seed = replay?.seed ?? (challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now()));
   const url = "./apps/"+id+"-web.wasm";
   // Keep the bytes for an isolated candidate when reopening a save.
-  let bytes;
+  let bytes, hostedDigest;
   if (edition) {
     const encoded = Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0));
     // Decode only the selected guest. Hashing and save/replay pins use the
@@ -3593,9 +3685,20 @@ async function start() {
       bytes = encoded;
     }
   } else {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("Could not load the app.");
-    bytes = await response.arrayBuffer();
+    // A mutable path can still serve the prior build during rollout.
+    // Retry once, keeping the original catalog decision fixed.
+    const pinned = Object.hasOwn(meta, "wasmSha256");
+    if (pinned && (typeof meta.wasmSha256 !== "string" || !/^[a-f0-9]{64}$/.test(meta.wasmSha256)))
+      throw new Error("The app catalog has an invalid build identifier.");
+    for (const cache of ["no-cache", "reload"]) {
+      const response = await fetch(url, { cache });
+      if (!response.ok) throw new Error("Could not load the app.");
+      bytes = await response.arrayBuffer();
+      hostedDigest = await computeWasmSha256(bytes);
+      if (!pinned || hostedDigest === meta.wasmSha256) break;
+      if (!hostedDigest) throw new Error("This browser cannot verify the app build.");
+      if (cache === "reload") throw new Error("The app does not match the catalog. Try again after the update.");
+    }
   }
   if (!edition && !document.querySelector('link[href="./replay.css"]')) {
     const link = document.createElement("link");
@@ -3606,7 +3709,7 @@ async function start() {
   const instantiate = (customSeed = seed) => WebWasmApp.instantiate(bytes, customSeed);
   currentWasmBytes = bytes;
   currentSeed = BigInt.asUintN(64, seed);
-  currentBuildSha256 = (await computeWasmSha256(bytes)) ?? "unpinned";
+  currentBuildSha256 = (edition ? await computeWasmSha256(bytes) : hostedDigest) ?? "unpinned";
   app = instrumentApp(await instantiate(seed));
   await chooseStorage();
   if (id==="pacifism") {
@@ -3857,6 +3960,7 @@ async function start() {
       try {
         const snapshot=app.snapshot();
         const value=JSON.parse(snapshot);
+        if (id==="ohms-led-divider") return legacyLedFormCommand(value);
         return value?.app_id===id && typeof value.command==="string" ? value.command : "";
       } catch {
         try { return toolRestoreApps.has(id) ? app.snapshot() : ""; }
@@ -4071,8 +4175,9 @@ async function start() {
         if (appId!==id || !owner || owner!==current()) return false;
         const record=await runStore.getRun(runId);
         if (owner!==current() || !cabinetHistoryRow(record,id,owner)?.replayable) return false;
+        const bundle = localReplayBundle(record, liveSessionApi);
         replayPanel.details.open=true;
-        await replayPanel.openBundle({format:"id.run/v1",header:record.header,frames:record.frames,summary:record.summary});
+        await replayPanel.openBundle(bundle);
         return replayPanel.isReplaying();
       },
     };
@@ -4098,7 +4203,7 @@ async function start() {
     void (async () => {
       try {
         const local = await runStore.getRun(replayParam);
-        if (local) return await replayPanel.openBundle({ format: local.format || "id.run/v1", header: local.header, frames: local.frames, summary: local.summary });
+        if (local) return await replayPanel.openBundle(localReplayBundle(local, liveSessionApi));
         if (isRunHosted()) {
           const remote = await runSync.fetchRun(replayParam);
           await replayPanel.openBundle(remote);
@@ -4331,7 +4436,11 @@ $("leave").onclick = () => {
 };
 // Send one typed command, whether from the command box or a tool's form.
 function typed(text) {
-  if (id === "jira" && /^create\s+\S/i.test(text)) {
+  if (id === "hex-tactics" || id === "cart-runner") {
+    // These forms accept guest commands, not just Midway key aliases.
+    // Keep coordinates and the Cart Runner's bracketed labels intact.
+    if (text.trim()) sendCommands([text]);
+  } else if (id === "jira" && /^create\s+\S/i.test(text)) {
     const issues = app.records().issues;
     const next = issues.reduce((n,issue)=>Math.max(n,Number(issue.id)||0),0)+1;
     input(JSON.stringify({kind:"Create",id:next,title:text.replace(/^create\s+/i,"")}));

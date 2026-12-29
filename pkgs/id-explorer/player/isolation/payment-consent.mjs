@@ -18,7 +18,7 @@ async function validate(account, intent, context) {
     op.actor.mode === "delegated" && op.actor.signer === op.to &&
     id(op.actor.chain_hash) && identifier(op.actor.capability_id);
   const proposal = context.proposal;
-  if (op.kind === "purchase") {
+  if (op.kind === "purchase" || op.kind === "marketplace-order") {
     const { actor } = op;
     const direct = actor.mode === "direct" && actor.signer === account && Object.keys(actor).length === 3;
     const delegated = actor.mode === "delegated" && actor.signer === context.appKey &&
@@ -26,7 +26,8 @@ async function validate(account, intent, context) {
     // Match the trusted host binding before displaying the proposal.
     return context.role === "payer" && account === op.from && (direct || delegated) &&
       publicKey(context.appKey) && context.appKey !== account &&
-      id(op.listing_id) && id(op.quote_id) && !Object.hasOwn(op, "fee") &&
+      id(op.listing_id) && (op.kind === "purchase" ? id(op.quote_id) && !Object.hasOwn(op, "fee") :
+        id(op.order_id) && !Object.hasOwn(op, "quote_id") && Object.hasOwn(op, "fee")) &&
       Array.isArray(context.path) && Array.isArray(op.path) && context.path.length === op.path.length &&
       context.path.every((part, i) => identifier(part) && part === op.path[i] && part !== "." && part !== "..") &&
       op.proposal?.app === context.app && op.proposal.world === context.world &&
@@ -41,7 +42,7 @@ async function validate(account, intent, context) {
 
 function modal(doc, intent, context) {
   const op = intent.ops[0], dialog = doc.createElement("dialog");
-  const purchase = op.kind === "purchase";
+  const purchase = op.kind === "purchase" || op.kind === "marketplace-order";
   const title = purchase ? "Approve purchase" : context.role === "recipient" ? "Accept transfer" :
     context.role === "sender" ? "Send transfer" : "Approve charge";
   dialog.setAttribute("aria-label", title);
@@ -62,7 +63,9 @@ function modal(doc, intent, context) {
     ["Currency", intent.unit],
     ...(purchase ? [
       ["You pay", op.amount], ["Seller", op.to], ["Buyer", op.from], ["Listing", op.listing_id],
-      ["Quote", op.quote_id], ["Authorization", op.actor.mode === "direct" ? "Direct" : "Delegated with confirmation"],
+      ...(op.kind === "marketplace-order" ? [["Order", op.order_id], ["Fee", fee],
+        ["Seller gets", String(BigInt(op.amount) - BigInt(fee))]] : [["Quote", op.quote_id]]),
+      ["Authorization", op.actor.mode === "direct" ? "Direct" : "Delegated with confirmation"],
       ...(op.actor.mode === "delegated" ? [["Grant", op.actor.capability_id]] : []),
       ["App path", "/" + op.path.join("/")],
     ] : [

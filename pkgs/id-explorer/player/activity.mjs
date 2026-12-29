@@ -124,7 +124,7 @@ export function downloadActivity(id, data) {
   setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }
 
-export async function connectActivity({id,key,capture,install,committed,active,forgetDrafts}) {
+export async function connectActivity({id,key,capture,install,committed,active,forgetDrafts,openSeparate,isolated=false}) {
   const slot=deviceSlot(key);
   const el=document.getElementById("activity");
   const retry=document.getElementById("activity-retry");
@@ -211,7 +211,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
       try { slot.current(); } catch { status(conflict().message,true); }
     }
   });
-  status("Caching locally · syncs when signed in");
+  status(isolated ? "Separate session · this browser only" : "Caching locally · syncs when signed in");
   try {
     const data=await slot.read();
     if (data!==null) {
@@ -229,6 +229,11 @@ export async function connectActivity({id,key,capture,install,committed,active,f
       const get=document.getElementById("activity-original");
       get.hidden=false;
       get.onclick=()=>downloadActivity(id,damaged);
+      const separate=document.getElementById("activity-separate");
+      if (separate && openSeparate) {
+        separate.hidden=false;
+        separate.onclick=()=>{if (active()) openSeparate();};
+      }
     }
   }
   async function forget() {

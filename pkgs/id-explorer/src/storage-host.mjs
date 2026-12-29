@@ -42,7 +42,7 @@ function uploadFile(input, chunked = false) {
 // and permissions. authorize() includes the existing content withdrawal
 // check. No volume decision files, removes or decides a takedown.
 export function storageHost(storage, { authority, operator, access, actor, authorize, classification,
-  ceiling, member, meter, transfer, now = Date.now, maxChunkBytes = 64 << 20, retentionMs }) {
+  ceiling, member, meter, transfer, authorizePublic, now = Date.now, maxChunkBytes = 64 << 20, retentionMs }) {
   const sql = (statement, ...args) => storage.sql.exec(statement, ...args).toArray();
   initializeControl(authority.sql);
   const root = namespace => {
@@ -67,13 +67,23 @@ export function storageHost(storage, { authority, operator, access, actor, autho
     DELETE FROM graph_holdings WHERE namespace=OLD.namespace AND object=OLD.object;
   END`);
 
+  // Only the server can open a public delivery. A missing or expired
+  // authenticated session must never be converted to an anonymous read.
+  const readers = new WeakMap();
   function inspect(session, namespace, object, action) {
     check(graph(object));
-    const user = actor(session);
-    check(validPersonID(user) && activeAccount(authority.sql, user));
+    const grant = readers.get(session);
+    const user = grant ? null : actor(session);
+    if (!grant) check(validPersonID(user) && activeAccount(authority.sql, user));
     const { owner: account, era, classification: level } = root(namespace);
     const tier = classification(namespace, object);
     const scope = Object.freeze({ account, namespace, era, object, action, classification: tier, user });
+    if (grant) {
+      check(action === "serve" && grant.namespace === namespace && grant.object === object &&
+        level === "public" && tier === "public" && grant.current() === true &&
+        authorizePublic(Object.freeze({ ...scope, binding: grant.binding })) === true);
+      return scope;
+    }
     check(canReadNamespace(level, tier) && canReadNamespace(tier, ceiling(session)));
     if (action !== "serve") check(user === account ||
       (account.startsWith("group:") && member?.(session, account, action) === true));
@@ -106,6 +116,8 @@ export function storageHost(storage, { authority, operator, access, actor, autho
     check(bytes instanceof Uint8Array && bytes.byteLength <= MAX_PACK);
     const data = new Uint8Array(bytes);
     const file = uploadFile(field(input, "file"));
+    // An interrupted stream holds account-wide capacity across aliases.
+    streams.pruneUploads();
     const id = newId();
     const result = usage.store({ id, namespace, object, bytes: data, file }, event => {
       current(session, scope);
@@ -211,8 +223,17 @@ export function storageHost(storage, { authority, operator, access, actor, autho
     }
   }
 
-  const streams = chunkStorage({ storage, sql, inspect, current, holding, now, usage, allowances,
+  const { openRead, ...streams } = chunkStorage({ storage, sql, inspect, current, holding, now, usage, allowances,
     newId, sink, uploadFile, maxBytes: maxChunkBytes });
   streams.pruneUploads();
-  return Object.freeze({ allowances, store, drop, request, serve, ...streams });
+  function publicReader({ binding, namespace, object, current: live }, signal) {
+    check(graph(binding) && typeof live === "function" && typeof authorizePublic === "function");
+    const session = Object.freeze({});
+    readers.set(session, { binding, namespace, object, current: live });
+    return openRead(session, namespace, object, { signal }, (generation, file) => {
+      check(file.size <= MAX_PACK);
+      return source(generation, file);
+    });
+  }
+  return Object.freeze({ allowances, store, drop, request, serve, ...streams, publicReader });
 }

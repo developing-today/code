@@ -4,6 +4,8 @@
 //! client/server registration and login flows, `IdKeyUnwrapper::unwrap_id_key`,
 //! and indistinguishable `OpaqueError::Protocol` failures.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use ed25519_dalek::SigningKey;
 use id_core::login_binding::AuthAccount;
 use id_core::opaque_login::{
@@ -48,7 +50,9 @@ fn register_login_and_unwrap_id_key_roundtrip() {
     let upload = pending_reg
         .finish(PASSWORD, &reg_resp, &id_key)
         .expect("client reg finish");
-    let record = server.finish_registration(&upload).expect("server reg finish");
+    let record = server
+        .finish_registration(&upload)
+        .expect("server reg finish");
 
     // Successful login and ID key unwrap.
     let (login_req, pending_client) = client_login_start(PASSWORD).expect("login start");
@@ -91,7 +95,9 @@ fn wrong_password_and_unknown_account_both_fail_with_protocol_error() {
     let upload = pending_reg
         .finish(PASSWORD, &reg_resp, &id_key)
         .expect("client reg finish");
-    let record = server.finish_registration(&upload).expect("server reg finish");
+    let record = server
+        .finish_registration(&upload)
+        .expect("server reg finish");
 
     // Wrong password for existing account.
     let (req_bad_pw, client_bad_pw) = client_login_start(b"wrong password").expect("start");
@@ -99,7 +105,9 @@ fn wrong_password_and_unknown_account_both_fail_with_protocol_error() {
         .login_response(&alice, Some(&record), &req_bad_pw)
         .expect("server resp");
     assert_eq!(
-        client_bad_pw.finish(b"wrong password", &resp_bad_pw).unwrap_err(),
+        client_bad_pw
+            .finish(b"wrong password", &resp_bad_pw)
+            .unwrap_err(),
         OpaqueError::Protocol
     );
 

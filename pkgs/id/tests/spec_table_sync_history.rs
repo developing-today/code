@@ -38,7 +38,12 @@ const TOPIC_B: Id32 = [0x22; 32];
 const PEER_1: Id32 = [0x01; 32];
 const PEER_2: Id32 = [0x02; 32];
 
-const fn make_session(completed_ms: u64, sent: u64, received: u64, method: SyncMethod) -> CompletedSession {
+const fn make_session(
+    completed_ms: u64,
+    sent: u64,
+    received: u64,
+    method: SyncMethod,
+) -> CompletedSession {
     CompletedSession {
         completed_ms,
         sent,
@@ -57,13 +62,19 @@ fn unknown_peer_defaults_to_log_sync_and_no_difference() {
     assert!(history.is_empty());
     assert_eq!(history.len(), 0);
     assert!(history.record(&TOPIC_A, &PEER_1).is_none());
-    assert_eq!(history.estimated_difference(&TOPIC_A, &PEER_1, 10_000), None);
+    assert_eq!(
+        history.estimated_difference(&TOPIC_A, &PEER_1, 10_000),
+        None
+    );
 
     let est = history.estimate(&TOPIC_A, &PEER_1, 1_000, 10_000);
     assert_eq!(est.chains, 1_000);
     assert_eq!(est.difference, u64::MAX);
     assert_eq!(est.last_completed_sync_ms, None);
-    assert_eq!(history.choose(&TOPIC_A, &PEER_1, 1_000, 10_000), SyncMethod::Log);
+    assert_eq!(
+        history.choose(&TOPIC_A, &PEER_1, 1_000, 10_000),
+        SyncMethod::Log
+    );
 }
 
 #[test]
@@ -78,36 +89,73 @@ fn ewma_rate_and_ceiling_estimation_table() {
     assert_eq!(rec1.rate_per_hour_scaled, None);
     assert_eq!(rec1.local_since, 0);
     assert_eq!(rec1.last_method, SyncMethod::Log);
-    assert_eq!(history.estimated_difference(&TOPIC_A, &PEER_1, 500), Some(40));
+    assert_eq!(
+        history.estimated_difference(&TOPIC_A, &PEER_1, 500),
+        Some(40)
+    );
 
     // Second session after 1 hour with 20 exchanged -> exact rate = 20 * RATE_SCALE.
-    history.complete(&TOPIC_A, &PEER_1, make_session(HOUR_MS, 12, 8, SyncMethod::Range));
+    history.complete(
+        &TOPIC_A,
+        &PEER_1,
+        make_session(HOUR_MS, 12, 8, SyncMethod::Range),
+    );
     let rec2 = history.record(&TOPIC_A, &PEER_1).unwrap();
     assert_eq!(rec2.rate_per_hour_scaled, Some(20 * RATE_SCALE));
     assert_eq!(rec2.last_method, SyncMethod::Range);
-    assert_eq!(history.estimated_difference(&TOPIC_A, &PEER_1, HOUR_MS), Some(0));
-    assert_eq!(history.estimated_difference(&TOPIC_A, &PEER_1, HOUR_MS + 1), Some(1));
-    assert_eq!(history.estimated_difference(&TOPIC_A, &PEER_1, HOUR_MS * 4), Some(60));
+    assert_eq!(
+        history.estimated_difference(&TOPIC_A, &PEER_1, HOUR_MS),
+        Some(0)
+    );
+    assert_eq!(
+        history.estimated_difference(&TOPIC_A, &PEER_1, HOUR_MS + 1),
+        Some(1)
+    );
+    assert_eq!(
+        history.estimated_difference(&TOPIC_A, &PEER_1, HOUR_MS * 4),
+        Some(60)
+    );
 
     // Zero-interval completion preserves the existing rate.
-    history.complete(&TOPIC_A, &PEER_1, make_session(HOUR_MS, 5, 5, SyncMethod::Range));
+    history.complete(
+        &TOPIC_A,
+        &PEER_1,
+        make_session(HOUR_MS, 5, 5, SyncMethod::Range),
+    );
     assert_eq!(
-        history.record(&TOPIC_A, &PEER_1).unwrap().rate_per_hour_scaled,
+        history
+            .record(&TOPIC_A, &PEER_1)
+            .unwrap()
+            .rate_per_hour_scaled,
         Some(20 * RATE_SCALE)
     );
 
     // Third session after another hour with 0 exchanged blends with 300/1000 weight.
-    history.complete(&TOPIC_A, &PEER_1, make_session(HOUR_MS * 2, 0, 0, SyncMethod::Range));
+    history.complete(
+        &TOPIC_A,
+        &PEER_1,
+        make_session(HOUR_MS * 2, 0, 0, SyncMethod::Range),
+    );
     let expected_blended = (20 * RATE_SCALE * (1_000 - RATE_WEIGHT_PER_THOUSAND)) / 1_000;
     assert_eq!(
-        history.record(&TOPIC_A, &PEER_1).unwrap().rate_per_hour_scaled,
+        history
+            .record(&TOPIC_A, &PEER_1)
+            .unwrap()
+            .rate_per_hour_scaled,
         Some(expected_blended)
     );
 
     // Backwards timestamp yields None rate without panicking.
-    history.complete(&TOPIC_A, &PEER_1, make_session(HOUR_MS, 3, 2, SyncMethod::Log));
+    history.complete(
+        &TOPIC_A,
+        &PEER_1,
+        make_session(HOUR_MS, 3, 2, SyncMethod::Log),
+    );
     assert_eq!(
-        history.record(&TOPIC_A, &PEER_1).unwrap().rate_per_hour_scaled,
+        history
+            .record(&TOPIC_A, &PEER_1)
+            .unwrap()
+            .rate_per_hour_scaled,
         None
     );
 }
@@ -116,21 +164,46 @@ fn ewma_rate_and_ceiling_estimation_table() {
 fn local_writes_isolate_by_topic_and_reset_on_completion() {
     let mut history = SyncHistory::new();
     history.complete(&TOPIC_A, &PEER_1, make_session(0, 0, 0, SyncMethod::Log));
-    history.complete(&TOPIC_A, &PEER_1, make_session(HOUR_MS, 0, 0, SyncMethod::Range));
+    history.complete(
+        &TOPIC_A,
+        &PEER_1,
+        make_session(HOUR_MS, 0, 0, SyncMethod::Range),
+    );
     history.complete(&TOPIC_A, &PEER_2, make_session(0, 0, 0, SyncMethod::Log));
-    history.complete(&TOPIC_A, &PEER_2, make_session(HOUR_MS, 0, 0, SyncMethod::Range));
+    history.complete(
+        &TOPIC_A,
+        &PEER_2,
+        make_session(HOUR_MS, 0, 0, SyncMethod::Range),
+    );
     history.complete(&TOPIC_B, &PEER_1, make_session(0, 0, 0, SyncMethod::Log));
-    history.complete(&TOPIC_B, &PEER_1, make_session(HOUR_MS, 0, 0, SyncMethod::Range));
+    history.complete(
+        &TOPIC_B,
+        &PEER_1,
+        make_session(HOUR_MS, 0, 0, SyncMethod::Range),
+    );
 
     history.note_local_writes(&TOPIC_A, 9);
     history.note_local_writes(&TOPIC_B, 3);
 
-    assert_eq!(history.estimated_difference(&TOPIC_A, &PEER_1, HOUR_MS * 3), Some(9));
-    assert_eq!(history.estimated_difference(&TOPIC_A, &PEER_2, HOUR_MS * 3), Some(9));
-    assert_eq!(history.estimated_difference(&TOPIC_B, &PEER_1, HOUR_MS * 3), Some(3));
+    assert_eq!(
+        history.estimated_difference(&TOPIC_A, &PEER_1, HOUR_MS * 3),
+        Some(9)
+    );
+    assert_eq!(
+        history.estimated_difference(&TOPIC_A, &PEER_2, HOUR_MS * 3),
+        Some(9)
+    );
+    assert_eq!(
+        history.estimated_difference(&TOPIC_B, &PEER_1, HOUR_MS * 3),
+        Some(3)
+    );
 
     // Completing sync with PEER_1 on TOPIC_A resets only that peer's local_since.
-    history.complete(&TOPIC_A, &PEER_1, make_session(HOUR_MS * 2, 9, 0, SyncMethod::Range));
+    history.complete(
+        &TOPIC_A,
+        &PEER_1,
+        make_session(HOUR_MS * 2, 9, 0, SyncMethod::Range),
+    );
     assert_eq!(history.record(&TOPIC_A, &PEER_1).unwrap().local_since, 0);
     assert_eq!(history.record(&TOPIC_A, &PEER_2).unwrap().local_since, 9);
     assert_eq!(history.record(&TOPIC_B, &PEER_1).unwrap().local_since, 3);
@@ -140,7 +213,11 @@ fn local_writes_isolate_by_topic_and_reset_on_completion() {
 fn choose_switches_between_range_and_log_across_crossover() {
     let mut history = SyncHistory::new();
     history.complete(&TOPIC_A, &PEER_1, make_session(0, 0, 0, SyncMethod::Log));
-    history.complete(&TOPIC_A, &PEER_1, make_session(HOUR_MS, 5, 5, SyncMethod::Log));
+    history.complete(
+        &TOPIC_A,
+        &PEER_1,
+        make_session(HOUR_MS, 5, 5, SyncMethod::Log),
+    );
 
     // 10 events/hour over 1,000 chains: 1 hour -> diff 10 (Range), 5 hours -> diff 50 (Log).
     assert_eq!(
@@ -185,7 +262,10 @@ fn eviction_bound_and_postcard_persistence_round_trip() {
     assert_eq!(restored, history);
 
     // Empty bytes and trailing bytes -> Malformed.
-    assert_eq!(SyncHistory::from_bytes(&[]), Err(SyncHistoryError::Malformed));
+    assert_eq!(
+        SyncHistory::from_bytes(&[]),
+        Err(SyncHistoryError::Malformed)
+    );
     let mut trailing = bytes.clone();
     trailing.push(0x00);
     assert_eq!(

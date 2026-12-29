@@ -66,13 +66,13 @@ Ships are the carrier (5), battleship (4), cruiser (3), submarine (3) and destro
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From the repository root:
 
 ```sh
-roc test apps/battleship/core/main.roc
-bash apps/battleship/program/build.sh
-bash apps/battleship/web/build.sh
-bash apps/battleship/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/battleship/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/battleship/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/battleship/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/battleship/stdio/build.sh
 ```
 
 The standalone build scripts emit `program/battleship.wasm` and

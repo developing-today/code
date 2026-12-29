@@ -12,13 +12,13 @@ Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset 
 
 `app.toml` (`id = "power-cost"`, `name = "Power Cost"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/power-cost"`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/power-cost-web.wasm"`. In `core/App.roc:87-88`, `wants = |_model| "{}"` (no runtime capability subscriptions or requests) and defines 49 inline `expect` checks (`core/App.roc:1141-1511`).
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/power-cost/core/main.roc  # 49 inline expect checks in core/App.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/power-cost && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/power-cost && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/power-cost && bash stdio/build.sh'
 ```
 
 ## Challenge mode

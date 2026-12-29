@@ -1627,7 +1627,10 @@ mod placement_coord_tests {
                 std::thread::spawn(move || handle_conn(sock, db_conn));
             }
         });
-        (TursoBackend::new(base, "test".to_string(), ureq::agent()), db)
+        (
+            TursoBackend::new(base, "test".to_string(), ureq::agent()),
+            db,
+        )
     }
 
     fn handle_conn(mut sock: std::net::TcpStream, db: Arc<Mutex<rusqlite::Connection>>) {

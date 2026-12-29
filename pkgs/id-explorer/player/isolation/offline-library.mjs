@@ -1,6 +1,6 @@
 // Optional private host only. Catalog fields, guest messages and room
 // state cannot select a trust root, authorize a pin or grant execution.
-import { installedBootIds } from "../../graph/boot-cache.mjs";
+import { installedBootIds,reviewPartialInstall } from "../../graph/boot-cache.mjs";
 import { acquireOfflineSet, previewOfflineSet, lastInstallation, offlineInstallation, offlinePlan, removeInstallation } from "../../src/offline-install.mjs";
 import { monitorOfflineAccess } from "../../src/offline-revalidation.mjs";
 import { appendReleasePlayer } from "./release-player.mjs";
@@ -50,6 +50,8 @@ export function createOfflineLibrary(runtime) {
     for (const panel of panels) panel.textContent = notice;
   }
 
+  runtime.watchSync?.(syncState);
+
   function mount(root,listing) {
     const doc = requireListingRegion(root);
     const stop = new AbortController();
@@ -84,6 +86,7 @@ export function createOfflineLibrary(runtime) {
     async function catalog(id) {
       const row = await lookup(id,lifetime);
       if (!present()) throw Error("closed");
+      if (row==null) throw Object.assign(Error("Missing catalog"),{ code:"offline-incomplete" });
       const record = offlinePlan(row);
       if (record.id!==id) throw Error("offline-plan");
       return { record, title:typeof row.title==="string" ? row.title.slice(0,160) : record.variant.appId };
@@ -148,6 +151,35 @@ export function createOfflineLibrary(runtime) {
       }
     }
 
+    async function offerPartial(id,turn) {
+      const review = await reviewPartialInstall(cache,id,lifetime);
+      if (!review || !present() || generation!==turn) return;
+      button(view,"Remove incomplete download",()=>{
+        if (!present() || generation!==turn) return;
+        const confirm = ++generation;
+        view.replaceChildren();
+        status.textContent = "Remove this incomplete download? Your saves and other copies will stay.";
+        button(view,"Cancel",refresh);
+        button(view,"Remove this download",async()=>{
+          if (!present() || generation!==confirm) return;
+          view.replaceChildren();
+          try {
+            // A reconnected catalog may now offer inspection or resume.
+            let absent = false;
+            try { absent = (await lookup(id,lifetime))==null; }
+            catch (error) { absent = runtime.history && error?.code==="offline-incomplete"; }
+            if (!absent) return refresh();
+            const result = await review.remove();
+            if (!result.cleanupPending) return refresh();
+            status.textContent = "Download removed. Some encrypted files still need cleanup.";
+          } catch {
+            status.textContent = "Storage changed or is unavailable. Check your downloads again.";
+          }
+          if (present()) button(view,"All offline apps",refresh);
+        });
+      });
+    }
+
     async function refresh(showStore=false) {
       const turn = ++generation;
       clearCard?.();
@@ -170,7 +202,11 @@ export function createOfflineLibrary(runtime) {
           try {
             row = await catalog(id);
             last = await lastInstallation(cache,row.record.query);
-          } catch { unavailable++; continue; }
+          } catch (error) {
+            unavailable++;
+            if (error?.code==="offline-incomplete") await offerPartial(id,turn);
+            continue;
+          }
           if (!present() || generation!==turn) return;
           const line = make("div");
           const label = runtime.authorized(row.record)===true ?
@@ -404,7 +440,8 @@ export function createOfflineLibrary(runtime) {
               "This release is no longer available.";
             action("Inspect storage",inspect);
           },{ once:true,signal:alive });
-          appendReleasePlayer(player,release,interactive??{},()=>current() && release.current(),release.signal);
+          const progress = runtime.progressFor?.(record.id);
+          appendReleasePlayer(player,release,{ ...interactive,progress },()=>current() && release.current(),release.signal);
         });
       }
       monitor.watch(record.id,result=>{

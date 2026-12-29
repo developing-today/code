@@ -78,6 +78,7 @@ export interface FrontDoorCallerCacheStats {
 }
 
 const TEXT_ENCODER = new TextEncoder();
+const INVALID_TOKEN_RE = /\s|[\x00-\x1f\x7f]/;
 
 /** Byte-wise comparison over pre-encoded UTF-8 bytes without short-circuiting on mismatch. */
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -127,6 +128,10 @@ export class StaticFrontDoorCallerDirectory implements FrontDoorCallerDirectory 
 
   resolve(token: string): FrontDoorCaller | undefined {
     this.#lookups++;
+    if (token === "" || INVALID_TOKEN_RE.test(token)) {
+      this.#misses++;
+      return undefined;
+    }
     const presented = TEXT_ENCODER.encode(token);
     let found: FrontDoorCaller | undefined;
     for (const entry of this.#callers) {
@@ -173,12 +178,14 @@ export function frontDoorCallersFromEnv(raw: string | undefined): FrontDoorCalle
   const seenTokens = new Set<string>();
   const callers: Array<{ token: string; caller: FrontDoorCaller }> = [];
   for (const entry of parsed) {
-    if (typeof entry !== "object" || entry === null) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
       throw misconfigured("FRONT_DOOR_CALLERS entries must be objects; failing closed");
     }
     const { token, bindingId, jurisdiction, irohId, clientSideEncryption } = entry as Record<string, unknown>;
-    if (typeof token !== "string" || token === "") {
-      throw misconfigured("every FRONT_DOOR_CALLERS entry needs a non-empty token; failing closed");
+    if (typeof token !== "string" || token === "" || INVALID_TOKEN_RE.test(token)) {
+      throw misconfigured(
+        "every FRONT_DOOR_CALLERS entry needs a non-empty token without whitespace or control characters; failing closed",
+      );
     }
     if (seenTokens.has(token)) {
       throw misconfigured("FRONT_DOOR_CALLERS names the same token twice; failing closed");

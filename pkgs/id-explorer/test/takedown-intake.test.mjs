@@ -472,6 +472,76 @@ test("workerd: decision log groups adjudicated items and redacts names, private 
   assert.deepEqual(await send(null, "log", { caseId }), empty);
 });
 
+test("workerd: anonymous log pages follow the visible decision sequence after each policy change", async t => {
+  const { a, b, operator, send, publicLog, restart } = await fixture(t);
+  const empty = { cases: [], after: null };
+  async function read(query, status = 200, method = "GET") {
+    const response = await publicLog(query, method);
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+    const result = await response.json();
+    if (status !== 200) assert.deepEqual(result, { refused: true });
+    return result;
+  }
+  for (const query of [{ limit: 0 }, { limit: 65 }, { limit: "01" }, { limit: "1e1" },
+    { caseId: "" }, { after: "1" }, { classification: "private" }, { username: a.actor },
+    [["after", proof(1)], ["after", proof(2)]], [["limit", 1], ["limit", 2]]])
+    await read(query, 400);
+  await read({}, 405, "POST");
+  const other = { ...object, id: proof(77) }, target = named(a)[1];
+  const report = async (actor, item) => (await send(actor, "file", await submit(actor, note(actor, "T4", [item])))).id;
+  const decide = async id => (await send(operator, "decide", await decision(operator, id, 0))).id;
+  const first = await report(a, object), next = await report(b, target), separate = await report(a, other);
+  assert.deepEqual(await read(), empty);
+  const d1 = await decide(first), d2 = await decide(next), d3 = await decide(separate);
+  const initial = await read({ limit: 64 });
+  const [{ caseId, entries }, secondCase] = initial.cases;
+  assert.deepEqual(entries.map(row => row.hash), [object.id, target.id]);
+  assert.equal(secondCase.entries[0].hash, other.id);
+  assert.equal(entries[0].username, "target-account");
+  for (const hidden of [a.actor, b.actor, operator.actor, "private", "evidence", "accuser"])
+    assert.equal(JSON.stringify(initial).includes(hidden), false);
+  assert.deepEqual(await read({ caseId: secondCase.caseId, after: d1 }), empty);
+  assert.deepEqual(await read({ after: proof(99) }), empty);
+
+  // Oracle: page boundaries are positions in the currently visible
+  // sequence of signed decisions, independent of the database sequence.
+  for (const sealed of [null, object.id, target.id, other.id]) {
+    await send(operator, "seal", sealed);
+    const model = [[object.id, d1], [target.id, d2], [other.id, d3]]
+      .filter(([id]) => id !== sealed).map(([, id]) => id);
+    let after;
+    for (const provenance of model) {
+      const page = await read(after ? { limit: 1, after } : { limit: 1 });
+      assert.equal(page.cases.length, 1);
+      assert.deepEqual(page.cases[0].entries.map(row => row.provenance), [provenance]);
+      assert.equal(page.after, provenance);
+      after = page.after;
+    }
+    assert.deepEqual(await read({ after }), empty);
+    for (const id of [d1, d2, d3]) if (!model.includes(id)) assert.deepEqual(await read({ after: id }), empty);
+  }
+  await send(operator, "seal", null);
+  await send(operator, "rename", true);
+  for (const item of (await read()).cases.flatMap(row => row.entries)) assert.equal("username" in item, false);
+  await send(operator, "rename", false);
+  const change = await send(operator, "moderate", await moderate(operator,
+    "set-takedown-publicity", { caseId, mode: "anonymize", prior: d2 }));
+  assert.ok(change.id);
+  await restart();
+  await send(operator, "seal", object.id);
+  const visible = (await read({ caseId })).cases[0].entries;
+  assert.deepEqual(visible.map(row => row.provenance), [d2, change.id]);
+  assert.deepEqual(visible.map(row => row.action), ["suspended", "anonymize"]);
+  assert.equal(visible.some(row => "username" in row), false);
+  assert.equal(JSON.stringify(visible).includes(object.id), false);
+  await report(b, { ...object, id: proof(7) });
+  assert.deepEqual(await read({ caseId }), empty);
+  assert.deepEqual(await read({ after: d2 }), empty);
+  assert.deepEqual((await read()).cases, [secondCase]);
+});
+
 test("workerd: findings silence interim annotations and then require an operator screen before opening", async t => {
   const { a, operator, send, restart } = await fixture(t);
   const denied = { refused: true };

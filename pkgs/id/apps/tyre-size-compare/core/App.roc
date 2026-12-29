@@ -433,37 +433,10 @@ handle_preset = |model, words| {
 }
 
 handle_presets : Model, List(Str) -> Model
-handle_presets = |model, words| {
-    if List.len(words) != 1 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use presets with no arguments." }
-    } else {
-        saved = Workspace.list_presets(model.workspace)
-        if List.is_empty(saved) {
-            { ..model, ok: Bool.True, extra_lines: ["No saved presets."], message: "Use preset save <name> to save the current comparison." }
-        } else {
-            rows = List.map(saved, |p| "${p.name}: ${p.input} -> ${p.summary}")
-            { ..model, ok: Bool.True, extra_lines: rows, message: "${U64.to_str(List.len(saved))} saved preset(s)." }
-        }
-    }
-}
+handle_presets = |model, words| WorkspaceCommands.presets_with_empty_hint(model, words, "Use preset save <name> to save the current comparison.")
 
 handle_history : Model, List(Str) -> Model
-handle_history = |model, words| {
-    if List.len(words) == 1 {
-        recent = Workspace.recent_entries(model.workspace)
-        if List.is_empty(recent) {
-            { ..model, ok: Bool.True, extra_lines: ["No history entries."], message: "Run a comparison to record history." }
-        } else {
-            rows = List.map(recent, |e| "#${U64.to_str(e.seq)} ${e.input} -> ${e.summary}")
-            { ..model, ok: Bool.True, extra_lines: rows, message: "${U64.to_str(List.len(recent))} history entry(ies), newest first." }
-        }
-    } else if List.len(words) == 2 and Commands.arg(words, 1) == "clear" {
-        workspace = Workspace.clear_history(model.workspace)
-        { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared history." }
-    } else {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use history or history clear." }
-    }
-}
+handle_history = |model, words| WorkspaceCommands.history_with_empty_hint(model, words, "Run a comparison to record history.")
 
 active_entry : Model, Str, Str -> Workspace.Entry
 active_entry = |model, current, summary| Workspace.current_entry(model.workspace, current, summary)
@@ -1681,4 +1654,15 @@ expect {
     started = update(init(1766560007919), 1, "challenge")
     saved = snapshot(started)
     Str.starts_with(saved, "ts4") and restore(saved).seed == 1766560007919 and snapshot(restore(saved)) == saved
+}
+
+expect {
+    empty = init(0)
+    history = handle_history(empty, ["history"])
+    presets = handle_presets(empty, ["presets"])
+    history.ok and presets.ok and
+        history.extra_lines == ["No history entries."] and
+        presets.extra_lines == ["No saved presets."] and
+        history.message == "Run a comparison to record history." and
+        presets.message == "Use preset save <name> to save the current comparison."
 }
