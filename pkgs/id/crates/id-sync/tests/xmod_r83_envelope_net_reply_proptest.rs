@@ -62,8 +62,8 @@ proptest! {
         let unknown = serde_json::json!({ "status": bad_status }).to_string();
         prop_assert!(serde_json::from_str::<Reply>(&unknown).is_err());
 
-        prop_assert!(serde_json::from_str::<Reply>(r#"{"status":"refused"}"#).is_err());
-        prop_assert!(serde_json::from_str::<Reply>(r#"{"status":"retry"}"#).is_err());
+        prop_assert!(serde_json::from_str::<Reply>(r#"{"status":"refused"}"#).is_err(), "expected the asserted condition to hold");
+        prop_assert!(serde_json::from_str::<Reply>(r#"{"status":"retry"}"#).is_err(), "expected the asserted condition to hold");
     }
 
     /// `Debug` formatting of every `Reply` variant is non-empty and names the

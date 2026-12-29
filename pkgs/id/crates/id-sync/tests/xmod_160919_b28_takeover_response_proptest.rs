@@ -394,7 +394,7 @@ proptest! {
                 return Err(TestCaseError::fail("missing prior exposure"));
             };
             prop_assert_eq!(exp.window, Window::Prior);
-            prop_assert!(matches!(exp.status, RecordStatus::Flagged { .. }));
+            prop_assert!(matches!(exp.status, RecordStatus::Flagged { .. }), "expected RecordStatus::Flagged");
             prop_assert_eq!(resp.historical_validity(id), Some(HistoricalValidity::Indeterminate));
         }
         for id in &suspect_ids {
@@ -402,7 +402,7 @@ proptest! {
                 return Err(TestCaseError::fail("missing suspect exposure"));
             };
             prop_assert_eq!(exp.window, Window::Suspect);
-            prop_assert!(matches!(exp.status, RecordStatus::Quarantined { .. }));
+            prop_assert!(matches!(exp.status, RecordStatus::Quarantined { .. }), "expected RecordStatus::Quarantined");
             prop_assert_eq!(resp.historical_validity(id), Some(HistoricalValidity::Indeterminate));
         }
 

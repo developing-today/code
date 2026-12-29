@@ -71,43 +71,43 @@ proptest! {
         prop_assert!(matches!(
             expect_ok(MetaResponse::Put { success: flag }),
             Ok(MetaResponse::Put { success }) if success == flag
-        ));
+        ), "expected Ok");
         prop_assert!(matches!(
             expect_ok(MetaResponse::Get { hash }),
             Ok(MetaResponse::Get { hash: got }) if got == hash
-        ));
+        ), "expected Ok");
         prop_assert!(matches!(
             expect_ok(MetaResponse::Delete { success: flag }),
             Ok(MetaResponse::Delete { success }) if success == flag
-        ));
+        ), "expected Ok");
         prop_assert!(matches!(
             expect_ok(MetaResponse::Rename { success: flag }),
             Ok(MetaResponse::Rename { success }) if success == flag
-        ));
+        ), "expected Ok");
         prop_assert!(matches!(
             expect_ok(MetaResponse::Copy { success: flag }),
             Ok(MetaResponse::Copy { success }) if success == flag
-        ));
+        ), "expected Ok");
         prop_assert!(matches!(
             expect_ok(MetaResponse::SetTag { success: flag }),
             Ok(MetaResponse::SetTag { success }) if success == flag
-        ));
+        ), "expected Ok");
         prop_assert!(matches!(
             expect_ok(MetaResponse::DelTag { success: flag, deleted }),
             Ok(MetaResponse::DelTag { success, deleted: d }) if success == flag && d == deleted
-        ));
+        ), "expected deleted");
         prop_assert!(matches!(
             expect_ok(MetaResponse::MigrateTags { migrated }),
             Ok(MetaResponse::MigrateTags { migrated: m }) if m == migrated
-        ));
+        ), "expected Ok");
         prop_assert!(matches!(
             expect_ok(MetaResponse::Published { warning: warning.clone() }),
             Ok(MetaResponse::Published { warning: w }) if w == warning
-        ));
+        ), "expected Ok");
         prop_assert!(matches!(
             expect_ok(MetaResponse::Unpublished { success: flag }),
             Ok(MetaResponse::Unpublished { success }) if success == flag
-        ));
+        ), "expected Ok");
 
         let find_resp = MetaResponse::Find {
             matches: vec![FindMatch {
@@ -120,7 +120,7 @@ proptest! {
         prop_assert!(matches!(
             expect_ok(find_resp),
             Ok(MetaResponse::Find { matches }) if matches.len() == 1 && matches[0].name == item_name
-        ));
+        ), "expected Ok");
 
         let list_resp = MetaResponse::List {
             items: vec![ListEntry {
@@ -133,7 +133,7 @@ proptest! {
         prop_assert!(matches!(
             expect_ok(list_resp),
             Ok(MetaResponse::List { items }) if items.len() == 1 && items[0].name == item_name
-        ));
+        ), "expected Ok");
     }
 
     #[test]
@@ -166,7 +166,7 @@ proptest! {
         };
 
         let res = rt.block_on(async { requester.request(req).await });
-        prop_assert!(matches!(res, Ok(MetaResponse::Put { success: s }) if s == success));
+        prop_assert!(matches!(res, Ok(MetaResponse::Put { success: s }) if s == success), "expected Ok");
 
         let Ok(decoded_req) = decode_meta_exact::<MetaRequest>(&requester.last_wire_req) else {
             return Err(TestCaseError::fail("recorded wire request must decode cleanly"));

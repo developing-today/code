@@ -364,11 +364,11 @@ proptest! {
         prop_assert!(store.audit().contains(&AuditEntry::Held {
             object_id: obj,
             event_id: ev_child,
-        }));
+        }), "expected the asserted condition to hold");
         prop_assert!(store.audit().contains(&AuditEntry::Recorded {
             object_id: obj,
             event_id: ev_child,
-        }));
+        }), "expected the asserted condition to hold");
     }
 
     #[test]

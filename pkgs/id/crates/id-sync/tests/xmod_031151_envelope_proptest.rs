@@ -377,7 +377,7 @@ proptest! {
         prop_assert!(matches!(
             ok_res,
             FriendEnvelopeAdmissionOutcome::Committed { result: 42u32, .. }
-        ));
+        ), "expected FriendEnvelopeAdmissionOutcome::Committed");
 
         // Fresh durable adapter over the same directory recognizes the replay.
         let durable2 = FriendEnvelopeAdmission::durable(
@@ -391,6 +391,6 @@ proptest! {
         prop_assert!(matches!(
             replay_res,
             FriendEnvelopeAdmissionOutcome::AlreadyCommitted { .. }
-        ));
+        ), "expected FriendEnvelopeAdmissionOutcome::AlreadyCommitted");
     }
 }

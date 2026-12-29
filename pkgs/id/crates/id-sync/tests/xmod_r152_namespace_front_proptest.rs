@@ -90,7 +90,7 @@ proptest! {
         // At due, leader refreshes ahead while still serving the current value.
         prop_assert_eq!(front.lookup(&key, due), Lookup::Fetch { serve: Some(value) });
         let second = front.lookup(&key, due);
-        prop_assert!(matches!(second, Lookup::Wait { serve: Some(v), .. } if v == value));
+        prop_assert!(matches!(second, Lookup::Wait { serve: Some(v), .. } if v == value), "expected Lookup::Wait");
 
         // Landing Unavailable inside the lease serves Offline(WithinLease).
         let during_lease = front.complete(&key, Fetched::Unavailable, due);

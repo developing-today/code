@@ -424,6 +424,6 @@ proptest! {
         prop_assert!(matches!(
             finding_statement(&oversized),
             Err(CommitmentError::StatementTooLarge { len }) if len > MAX_STATEMENT_BYTES
-        ));
+        ), "expected Err");
     }
 }

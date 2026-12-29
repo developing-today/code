@@ -245,13 +245,13 @@ proptest! {
         let key_b = key_from_byte(reg_b_byte).verifying_key().to_bytes();
         if let Some(hist_a) = world_sig.history.iter().find(|h| h.registry_key == key_a) {
             prop_assert!(hist_a.relisted());
-            prop_assert!(matches!(hist_a.current(), Some(HistoryState::Listed { .. })));
+            prop_assert!(matches!(hist_a.current(), Some(HistoryState::Listed { .. })), "expected Some");
         } else {
             prop_assert!(false, "registry A history must be present");
         }
         if let Some(hist_b) = world_sig.history.iter().find(|h| h.registry_key == key_b) {
             prop_assert!(!hist_b.relisted());
-            prop_assert!(matches!(hist_b.current(), Some(HistoryState::Delisted { .. })));
+            prop_assert!(matches!(hist_b.current(), Some(HistoryState::Delisted { .. })), "expected Some");
         } else {
             prop_assert!(false, "registry B history must be present");
         }

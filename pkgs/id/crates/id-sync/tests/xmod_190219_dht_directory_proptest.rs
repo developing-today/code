@@ -65,10 +65,10 @@ proptest! {
         prop_assert!(validate(&valid).is_ok());
 
         // Empty name, missing colon, overlong (>64) name, uppercase chars.
-        prop_assert!(validate(&format!("{kind}:")).is_err());
+        prop_assert!(validate(&format!("{kind}:")).is_err(), "expected the asserted condition to hold");
         prop_assert!(validate(&name).is_err());
-        prop_assert!(validate(&format!("{kind}:{overlong_tail}")).is_err());
-        prop_assert!(validate(&format!("{kind}:{upper}")).is_err());
+        prop_assert!(validate(&format!("{kind}:{overlong_tail}")).is_err(), "expected the asserted condition to hold");
+        prop_assert!(validate(&format!("{kind}:{upper}")).is_err(), "expected the asserted condition to hold");
 
         // Forbidden separators and whitespace.
         for bad_char in [':', '/', '?', '@', ' ', '\n', '\t', '.'] {
@@ -83,7 +83,7 @@ proptest! {
             bad_kind.as_str(),
             "room" | "server" | "peer" | "presence" | "board" | "replay"
         ) {
-            prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err());
+            prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err(), "expected the asserted condition to hold");
         }
     }
 
