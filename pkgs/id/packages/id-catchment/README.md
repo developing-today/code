@@ -30,6 +30,8 @@ describes only that dated input series and daily event order.
 
 ## Exported API (`Catchment`)
 
+Exported by [`package.roc`](package.roc) (`package [Catchment] {}`) from [`Catchment.roc`](Catchment.roc):
+
 - **Types**:
   - `Day := { inflow : U64, demand : U64 }`
   - `Balance := { stored : U64, delivered : U64, spilled : U64, unmet : U64 }`
@@ -45,10 +47,11 @@ describes only that dated input series and daily event order.
 Run with the repository-pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-catchment/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-catchment/tests/package.roc
 ```
 
-The [consumer test manifest](tests/package.roc) exposes `Consumer`.
+The [package manifest](package.roc) has 0 inline `expect` checks in [`Catchment.roc`](Catchment.roc), and the [consumer test manifest](tests/package.roc) (`catchment: "../package.roc"`) exposes [`tests/Consumer.roc`](tests/Consumer.roc) (11 `expect`s, 11 total).
 
 ## Scheduled CI & Fleet Registry
 

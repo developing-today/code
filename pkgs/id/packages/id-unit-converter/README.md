@@ -72,15 +72,17 @@ ounces. For example, `1 ft2 -> in2` returns `144 in2`, and
 
 ## Testing
 
-Run the consumer test suite from the repository root:
+Run both the package and consumer test suites from the repository root:
 
 ```sh
-roc test pkgs/id/packages/id-unit-converter/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-unit-converter/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-unit-converter/tests/package.roc
 ```
 
+- [package.roc](package.roc) exports `[Conversion, ConversionText]` with 59 inline `expect` assertions (42 in [Conversion.roc](Conversion.roc) and 17 in [ConversionText.roc](ConversionText.roc)).
 - [tests/package.roc](tests/package.roc) imports this package via the `units` alias (`package [Consumer, TemperatureConsumer] { units: "../package.roc" }`).
 - [tests/Consumer.roc](tests/Consumer.roc) exercises text and typed conversions with 73 `expect` assertions.
-- [tests/TemperatureConsumer.roc](tests/TemperatureConsumer.roc) covers typed temperature conversions with 1 `expect` assertion.
+- [tests/TemperatureConsumer.roc](tests/TemperatureConsumer.roc) covers typed temperature conversions with 1 `expect` assertion (133 `expect` assertions total across package and consumer tests).
 
 ## Scheduled CI & Fleet Registry
 

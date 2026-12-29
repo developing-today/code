@@ -98,7 +98,7 @@ export const midway = new Map([
     [["x","Start"],["a","Previous"],["d","Next"],["b","Block"],["u","Build"],["g","Dig"],["f","Float"]], ["time.tick"])],
   ["domino-docks", playhouse("boards","Domino Docks",
     "Cover two neighboring squares to load cargo. Match colors for bonuses. When no domino fits, most points wins.",
-    [["a","Previous"],["d","Next"],["w","Back 8"],["s","Skip 8"],["x","Play"]])],
+    [["a","Previous"],["d","Next"],["w","Back 8"],["s","Skip 8"],["x","Play"],["hint","Hint −2"]])],
   ["ice-crown", playhouse("boards","Ice Crown",
     "Slide across the ice in one of eight directions. The tile you leave falls away. Trap your rivals to be the last skater moving.",
     [["a","Previous"],["d","Next"],["x","Play"]])],
@@ -167,7 +167,7 @@ export const midway = new Map([
     [["a","Prev"],["d","Next"],["x","Cross"]])],
   ["crown-crossing", clubGame("boards","Solo","Crown Crossing",
     "Move A up the court against the CPU. Walk straight or capture diagonally. Reach the far rank or block every rival pawn to win, then choose Next for a harder court.",
-    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Walk"],["z","Take L"],["f","Take R"],["hint","Hint −15"],["next","Next"]])],
+    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Walk"],["z","Take L"],["f","Take R"],["hint","Hint −15"],["help","Help"],["next","Next"]])],
   ["orchard-eights", clubGame("cards","Solo","Orchard Eights",
     "Match the centre card by rank or active suit. Choose the next suit before playing a wild eight. Draw or pass only when blocked.",
     [["a","Left"],["d","Right"],["w","Suit"],["x","Play"],["z","Draw"]])],
@@ -217,8 +217,9 @@ export const midway = new Map([
     "Each pass starts on your first move, then glides automatically. Glide down one, dive down two or fold up one. A thermal lifts you two rows and a perch restores one fold. Reach each flag.",
     [["w","Fold"],["d","Glide"],["s","Dive"]], ["time.tick"])],
   ["crank-castle", clubGame("console","Simultaneous","Crank Castle",
-    "A and D wind for Amber, J and L for Blue. Queue X or M to catch your color's ring after the floor moves. Catch both to climb, and clear five floors before beat 45 ends.",
-    [["a","A Left"],["d","A Right"],["x","A Hook"],["j","B Left"],["l","B Right"],["m","B Hook"]], ["time.tick"])],
+    "A and D wind for Amber, J and L for Blue. Brake with S or K, use a coil with W or I. Queue X or M to catch your color's ring after the floor moves. Catch both to climb, and clear five floors before beat 45 ends.",
+    [["a","A Left"],["d","A Right"],["s","A Brake"],["x","A Hook"],["w","A Coil"],
+     ["j","B Left"],["l","B Right"],["k","B Brake"],["m","B Hook"],["i","B Coil"]], ["time.tick"])],
   ["glimmer-otter", clubGame("console","Solo","Glimmer Otter",
     "Bring three pearls to H in each of three rivers. Brace against currents. Press Z to dive under logs and Z again to surface. Rest on land to refill air.",
     [["w","North"],["a","West"],["s","South"],["d","East"],["x","Brace"],["z","Dive"],["wait","Wait"],["h","Hint −25"],["u","Undo"],["n","Next"]])],
@@ -256,7 +257,7 @@ export const midway = new Map([
     [["a","←"],["s","Brake"],["d","→"],["x","Jump"]], ["time.tick"])],
   ["drift-salvage", game("Drift Salvage",
     "Tap a direction to thrust. Coast to save fuel. Collect four crates and stop on H. Watch the next rock positions marked +.",
-    [...arrows,["x","Stop"]], ["time.tick"])],
+    [...arrows,["x","Stop"],["c","Coast"],["hint","Hint"],["help","Help"],["tick","Tick"]], ["time.tick"])],
   ["faultline", game("Faultline",
     "Dig to M and bring all three miners home to H. Avoid O and +. Collect air at T. Wait to let a rock pass.",
     [...arrows,["x","Wait"]])],
@@ -310,7 +311,7 @@ export function gameKey(key) {
   if (arrow >= 0) return arrows[arrow][0];
   // Word commands that a touch button sends as is. No keyboard event's key is
   // spelled in lower case like these, so they never shadow a typed key.
-  if (["reset","tick","end","bot","jump","slide","next","hint","wait"].includes(key)) return key;
+  if (["reset","tick","end","bot","jump","slide","next","hint","help","wait"].includes(key)) return key;
   return /^[a-z]$/i.test(key) ? key.toLowerCase() : null;
 }
 

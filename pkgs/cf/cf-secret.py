@@ -125,9 +125,7 @@ def main() -> int:
         ]
         if dry_run:
             args.append("--dry-run")
-        r = subprocess.run(
-            args, env=env, capture_output=True, text=True, timeout=180
-        )
+        r = subprocess.run(args, env=env, capture_output=True, text=True, timeout=180)
         print(r.stdout[-400:])
         print(r.stderr[-400:], file=sys.stderr)
         return r.returncode

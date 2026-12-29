@@ -29,6 +29,7 @@ in
       Unit = {
         Description = "Cloudflare quota exporter — code#1048";
         After = [ "network-online.target" ];
+        Wants = [ "network-online.target" ];
       };
       Service = {
         Type = "oneshot";

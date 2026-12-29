@@ -28,27 +28,39 @@ Plain legacy snapshots (for example `screen 1280 720 15.60 50`) remain accepted 
 
 ## Platforms and build
 
-Declared in `app.toml` (`id = "screen-dpi-aspect"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`, `[program]` `kind = "roc-world"`, `source = "program/"`):
+Declared in [`app.toml`](app.toml) (`id = "screen-dpi-aspect"`, `name = "Screen DPI and Aspect Ratio"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`, `[program]` `kind = "roc-world"`, `source = "program/"`):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Web interface**: `mode = "adapter"`, `route = "/screen-dpi-aspect"`, `wasm_bundle = "web/screen-dpi-aspect-web.wasm"`
 - **Surface**: `default_surface = "semantic"`, `line_mode = true`
 - **Capabilities & tests**: `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` and 52 inline `expect` checks in `core/App.roc`
 
-Build and test commands:
+From the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/screen-dpi-aspect/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/screen-dpi-aspect/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/screen-dpi-aspect/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/screen-dpi-aspect/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/screen-dpi-aspect/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/screen-dpi-aspect/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/screen-dpi-aspect/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/screen-dpi-aspect/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/screen-dpi-aspect/stdio/build.sh
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app screen-dpi-aspect
 ```
 
 ## Host ABI & Platform Contracts
 
 This app targets the three canonical Roc platform bindings documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
 
-- **World platform (`program/main.roc`)**: exports `App.program` via `Panel.keep_status` for the `roc-world` host contract (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `default_surface = "semantic"`, `line_mode = true`).
-- **Web WASM adapter (`web/main.roc`)**: exports `App.program` for `roc-web-wasm` (`route = "/screen-dpi-aspect"`, `mode = "adapter"`, `wasm_bundle = "web/screen-dpi-aspect-web.wasm"`).
-- **Stdio host (`stdio/main.roc`)**: exports `App.stdio_program` for `roc-stdio` line-mode terminals (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same semantic surface).
-- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc` (`wants = |_model| "{{}}"`; no host capability requests).
+- **World platform (`program/main.roc`)**: exports `App.program` (`core/App.roc:23`, via `Panel.keep_status`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) for the `roc-world` host contract (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `default_surface = "semantic"`, `line_mode = true`).
+- **Web WASM adapter (`web/main.roc`)**: exports `App.program` against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) for `roc-web-wasm` (`route = "/screen-dpi-aspect"`, `mode = "adapter"`, `wasm_bundle = "web/screen-dpi-aspect-web.wasm"`).
+- **Stdio host (`stdio/main.roc`)**: exports `App.stdio_program` (`core/App.roc:30`) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) targeting [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) for `roc-stdio` line-mode terminals ([`roc-stdio/README.md`](../../examples/roc-stdio/README.md); `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same semantic surface).
+- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc:37-38` (`wants = |_model| "{}"`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol); no host capability requests).
+
+## Fleet Schedule & CI Governance
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

@@ -43,15 +43,15 @@ puzzle ends when all disks reach peg `C` or after `256` accepted moves. The
 
 ## Testing
 
-Run with the repository-pinned Roc compiler on Fleet:
+Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
-roc test pkgs/id/packages/id-tower-shift/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-tower-shift/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-tower-shift/tests/package.roc
 ```
 
-The [test manifest](tests/package.roc) aliases `tower: "../package.roc"` and runs
-[Consumer](tests/Consumer.roc) (14 `expect` assertions covering legal moves,
-hints, replay, and refusal paths).
+- [package.roc](package.roc) exports `[Tower]` with zero package dependencies (`0` inline `expect` assertions in [Tower.roc](Tower.roc)).
+- The [test manifest](tests/package.roc) aliases `tower: "../package.roc"` and runs [Consumer](tests/Consumer.roc) (`14` `expect` assertions covering legal moves, hints, replay, and refusal paths).
 
 ## Scheduled CI & Fleet Registry
 

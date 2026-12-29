@@ -26,18 +26,28 @@ Declared in `app.toml`:
 
 ## Host ABI & Platform Contracts
 
-- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
-- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) wraps `Game.program` with `Inspect.stdio(Game.program)` from `id-midway-kit`.
-- **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:374-375` (`wants = |_m| "{}"`).
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) ([capability protocol](../../examples/roc-world/ABI.md#capability-protocol)), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), the [`roc-stdio` host guide](../../examples/roc-stdio/README.md) ([`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` ([`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)) and `web/main.roc` ([`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)) expose `Game.program` (`game/Game.roc:35-45`); `stdio/main.roc` ([`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)) wraps `Game.program` with `Inspect.stdio(Game.program)` from [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc).
+- **Capability declarations:** `app.toml:22-23` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:374-375` (`wants = |_m| "{}"`).
 - **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` enforce a zero-argument interface (exiting with status `2` on unexpected arguments) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
 ## Tests and builds
 
-Run in the pinned ID build environment from `pkgs/id/apps/prism-quay/` (each build script delegates to `scripts/build-midway.sh`):
+Run from the repository root inside the pinned `pkgs/id` Nix shell (each build script delegates to `scripts/build-midway.sh`):
 
 ```sh
-roc test game/main.roc        # 80 expect checks in game/Game.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-quay/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/prism-quay/game/main.roc  # 80 expect checks in game/Game.roc
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app prism-quay
+nix develop ./pkgs/id --command bash pkgs/id/apps/prism-quay/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/prism-quay/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/prism-quay/stdio/build.sh
 ```
+
+## Scheduled CI coverage
+
+Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml), and governed by [`../../../../doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).
