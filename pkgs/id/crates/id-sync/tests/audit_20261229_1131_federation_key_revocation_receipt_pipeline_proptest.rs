@@ -108,7 +108,7 @@ proptest! {
         prop_assert!(matches!(
             verify_receipt(&empty_registry, &rcpt_member, NOW),
             Err(ReceiptError::Binding(BindingError::UnboundKey { .. }))
-        ));
+        ), "expected UnboundKey binding error for empty registry");
         let verified_member = verify_receipt(&bindings, &rcpt_member, NOW).expect("verify member");
         let verified_outsider = verify_receipt(&bindings, &rcpt_outsider, NOW).expect("verify outsider");
 
