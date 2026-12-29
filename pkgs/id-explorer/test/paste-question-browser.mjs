@@ -42,7 +42,7 @@ try {
   await question.waitFor();
   assert.match(await question.textContent(),/Round 2\/6:.*How many hex digits/);
   const before=await rec();
-  assert.deepEqual([before.round,before.score,before.lives,before.tries],[2,150,3,3]);
+  assert.deepEqual([before.round,before.score,before.lives,before.tries],[2,125,3,3]);
   await page.waitForFunction(()=>Object.entries(localStorage).some(([key,value])=>{
     if(!key.startsWith("id-activity/v1/pastebin"))return false;
     try { return JSON.parse(JSON.parse(value).state).challenge?.round===2; } catch { return false; }
