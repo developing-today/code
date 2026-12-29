@@ -185,3 +185,38 @@ proptest! {
         );
     }
 }
+
+
+// ---- fix-forward r11 content-compare union (published/id-caps-constitution-platctx-proptest-20261225-130819z-v3) ----
+// Assertions unique to this generation, composed onto the generation
+// already on main; main's items above are untouched. Provenance:
+// run-2026-12-22-aggregate/compare_cc_r11.json + analyze_cc_r11.json.
+
+#[test]
+fn constitution_all_powers_have_valid_authority_partition_cc11() {
+    assert_eq!(Power::ALL.len(), 18);
+    let charter = Charter::default();
+    assert!(charter.validate().is_ok());
+
+    let unanimous = Tally {
+        eligible: 100,
+        approve: 100,
+        reject: 0,
+    };
+    let now = charter.notice_ms.saturating_add(1_000);
+    for power in Power::ALL {
+        let amended = (power == Power::AmendCharter).then(|| Charter::default());
+        let proposal = Proposal {
+            power,
+            opened_at_ms: 0,
+            amended,
+        };
+        let outcome = ratify(&charter, &proposal, unanimous, now).unwrap();
+        match power.authority() {
+            Authority::Invariant => assert_eq!(outcome, Outcome::Forbidden),
+            Authority::Host => assert_eq!(outcome, Outcome::HostOnly),
+            Authority::Reserved => assert_eq!(outcome, Outcome::AwaitsAdmin),
+            Authority::World => assert!(matches!(outcome, Outcome::Effective { .. })),
+        }
+    }
+}
