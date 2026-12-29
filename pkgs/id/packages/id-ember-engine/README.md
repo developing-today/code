@@ -29,7 +29,9 @@ how the player obtained that state.
 From the repository root with the pinned Roc toolchain:
 
 ```sh
-roc test pkgs/id/packages/id-ember-engine/tests/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-ember-engine/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ember-engine/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ember-engine/tests/package.roc
 ```
 
 ## Fleet Schedule & CI References
