@@ -285,7 +285,7 @@ jobs:
               dir="pm-stack/notify-relay"; build="bun test && bun run typecheck"
               health_url="https://pm-notify.developing-today.workers.dev/status"
               health_marker='"pendingNotify"'
-              version_url="https://pm-notify.developing-today.workers.dev/version" ;;
+              version_url="https://pm-notify.developing-today.workers.dev/version"; driver="cf" ;;
             pm-search-door)
               dir="pkgs/pm-search/worker"; build="bun test && npm run deploy -- --dry-run"
               health_url="https://pm-search-door.developing-today.workers.dev/health"
