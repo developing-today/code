@@ -83,9 +83,13 @@ Commands are canonicalised before anything is recorded: case-insensitive, surrou
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app atc-sequencing
 ```
 
 ## Host ABI & Platform Contracts
