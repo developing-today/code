@@ -5,6 +5,7 @@ import { checkBundleSet } from "../graph/bundle.mjs";
 import { serveBootPack } from "../graph/boot.mjs";
 import { descriptor,digest } from "../graph/pack.mjs";
 import { graphId } from "../graph/read-pull.mjs";
+import { validProgress,maxBytes } from "../player/saves.mjs";
 import { admit } from "../player/isolation/sandbox.mjs";
 import { readBoundedJson } from "./bounded-body.mjs";
 import { releaseManifest,releaseNames } from "./named-release.mjs";
@@ -37,7 +38,26 @@ function includeBundle(delivery,hash,size) {
   delivery.include(hash,descriptor({ format:"bytes",hash,kind:"file",label:"id.bundle/v1",size,sources:[] }));
 }
 
-export function privateOfflineService({ storage,accounts,home,authority,signingKey,archive,policy,entry,collection,pack }) {
+// Supply separate durable private storage. A lost reply is replayable only
+// for the same proposed revision. Newer edits and other accounts are untouched.
+export function privateProgressCommit(storage) {
+  const { sql } = storage;
+  sql.exec(`CREATE TABLE IF NOT EXISTS offline_progress (
+    owner TEXT, installation TEXT, head TEXT NOT NULL, payload TEXT NOT NULL,
+    PRIMARY KEY(owner,installation))`);
+  return ({ owner,installation,head,base,payload },signal)=>storage.transactionSync(()=>{
+    signal.throwIfAborted();
+    const [row] = sql.exec("SELECT head FROM offline_progress WHERE owner=? AND installation=?",
+      owner,installation).toArray();
+    const current = row?.head??null;
+    if (current===head) return { ok:true,head };
+    if (current!==base) return { ok:false,head:current };
+    sql.exec("INSERT OR REPLACE INTO offline_progress VALUES (?,?,?,?)",owner,installation,head,payload);
+    return { ok:true,head };
+  });
+}
+
+export function privateOfflineService({ storage,accounts,home,authority,signingKey,archive,policy,entry,collection,pack,commitProgress }) {
   const catalog = storeCatalog(storage);
   const delegates = new NamespaceDelegates(accounts.namespaces,{});
   const local = new TakedownPolicy(accounts.namespaces);
@@ -94,7 +114,7 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
         request.headers.get("origin")!==url.origin ||
         request.headers.get("content-type")?.split(";")[0]!=="application/json") return refuse(403);
     let body;
-    try { body = await readBoundedJson(request,96<<10); } catch { return refuse(400); }
+    try { body = await readBoundedJson(request,commitProgress ? 2*maxBytes+1024 : 96<<10); } catch { return refuse(400); }
     const { op,epoch,session,approval } = body??{};
     const common = ["op","epoch","session","approval"];
     if (grouped && op!=="catalog") {
@@ -104,7 +124,11 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
     if (typeof epoch!=="string" || !/^[0-9a-f-]{36}$/.test(epoch) ||
         !(op==="catalog" ? fields(body,["op","epoch"]) :
           graphId(session) && graphId(approval) &&
-          (op==="status" ? fields(body,common) : op==="pack" && fields(body,[...common,"id","members"]) &&
+          (op==="status" ? fields(body,common) :
+            op==="progress" ? fields(body,[...common,"job","base","payload"]) &&
+              typeof body.job==="string" && /^[0-9a-f-]{36}$/.test(body.job) &&
+              (body.base===null || graphId(body.base)) && typeof body.payload==="string" :
+            op==="pack" && fields(body,[...common,"id","members"]) &&
             graphId(body.id) && Array.isArray(body.members) && body.members.length>0 &&
             body.members.length<=1000 && body.members.every(graphId)))) return refuse(400);
     const signal = request.signal;
@@ -157,7 +181,8 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
       const { record,signature } = packet;
       requireAccess(typeof record==="string" && record.length<=65536);
       release = JSON.parse(record);
-      revisionPin = hash([plan.id,revision,record,permit]);
+      const progress = permit.progress===true && typeof commitProgress==="function";
+      revisionPin = hash([plan.id,revision,record,permit,...(progress ? ["private-progress/v1"] : [])]);
       if ((op!=="catalog" && approval!==revisionPin) || !current()) return refuse(410);
       requireAccess(["reviewed","first-party"].includes(release.route) &&
         release.priv.noAdditional && !release.priv.askedFor.length && !release.priv.canAskFor.length &&
@@ -192,9 +217,25 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
         const grant = { schema:"id.offline-permit/v1",origin:url.origin,epoch,owner:reader,
           session:identityPin,approval:revisionPin,issued:Date.now(),
           expires:Math.min(permit.expires,who.expires,release.expires),home,plan,
-          publisher:release.publisher,admission:hash(record),policy };
+          publisher:release.publisher,admission:hash(record),policy,...(progress && { progress:true }) };
         return { grant,title,current,confirm,release:{ plans,binding:{ id,signed,receipt,chain },artifact,
           manifest:{ file:canonical.file,bytes:[...canonical.bytes] },record,signature:[...signature] } };
+      } else if (op==="progress") {
+        if (!progress) return refuse(403);
+        const { job,base,payload } = body;
+        if (!validProgress(app,payload) || Object.keys(JSON.parse(payload)).length!==1) return refuse(400);
+        // The host supplies a private atomic compare-and-swap store. Bind
+        // each proposed revision to this owner, installation and exact edit.
+        const head = hash(["id.offline-progress/v1",reader,plan.id,job,base,payload]);
+        if (!await confirm()) return refuse(410);
+        if (!await stillCurrent()) return refuse(401);
+        if (!current()) return refuse(410);
+        const result = await commitProgress({ owner:reader,installation:plan.id,job,base,head,payload },signal);
+        if (result?.ok===false && graphId(result.head) && result.head!==base)
+          response = Response.json({ head:result.head },{ status:409,headers });
+        else if (result?.ok===true && result.head===head)
+          response = Response.json({ head },{ headers });
+        else return refuse(503);
       } else if (op==="pack") {
         const source = available(await pack(reader,body.id,signal,true));
         requireAccess(source.scope===undefined);

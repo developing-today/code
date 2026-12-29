@@ -8,6 +8,7 @@ import { digest } from "../../graph/pack.mjs";
 import { graphId } from "../../graph/read-pull.mjs";
 import { offlinePlan } from "../../src/offline-install.mjs";
 import { devicePermit,deviceSession } from "./offline-device.mjs";
+import { startOfflineProgress,syncNotices } from "./offline-progress.mjs";
 import { prepareOfflineShell } from "./offline-home.mjs";
 import { createOfflineLibrary } from "./offline-library.mjs";
 
@@ -96,6 +97,17 @@ function releaseAccess({ grant,data },context) {
   }
   return {
     status,
+    async progress(key,account,observe) {
+      if (!grant.progress || !permitted()) return;
+      return startOfflineProgress({ owner,account,key,plan,signal:releaseSignal,observe,
+        async submit(edit,abort,enabled) {
+          if (await status(plan.boot,abort)!=="current" || !permitted() || !enabled())
+            throw Error("Permission unavailable");
+          const result = await post(device,{ op:"progress",...auth,...edit },abort);
+          if (result.status===410) await withdraw();
+          return result;
+        } });
+    },
     pack(id) {
       requireAccess(keys.includes(id));
       if (!permitted()) throw Object.assign(Error("Offline permission expired"),{ code:"revoked" });
@@ -147,12 +159,15 @@ async function runtime({ signal:parent,decodeBrotli,createWorker,roots },reader)
     const account = ()=>device.active() ? owner : null;
     const policy = resolveCachePolicy(rows.values().next().value.grant.policy);
     const members = new Map(), keys = new Set();
+    const notices = syncNotices();
     for (const [id,row] of rows) {
       const access = releaseAccess(row,{ device,grouped,permit,authority,issuer,decodeBrotli,createWorker });
       members.set(id,access);
       const { boot,late } = row.grant.plan;
       for (const key of [boot,...late]) keys.add(key);
       if (!live) requireAccess(await access.status(boot)!=="not-held");
+      try { access.session = await access.progress(stored.key,account,result=>notices.observe(id,result)); }
+      catch { notices.observe(id,{ state:"blocked" }); }
     }
     check();
     const cache = createBootCache({ owner,account,policy,key:stored.key,objects:browserObjects(),
@@ -168,6 +183,8 @@ async function runtime({ signal:parent,decodeBrotli,createWorker,roots },reader)
       owner,signal,account,cache,keepHistory:!!live,
       authorized:row=>device.active() && rows.has(row.id),
       forInstallation:id=>members.get(id),
+      progressFor:id=>members.get(id)?.session?.(),
+      watchSync:notices.attach,
       forListing(row) {
         const found = matching(row).filter(plan=>!row.version || row.version===plan.query.version);
         return found.length===1 ? found[0].id : null;

@@ -50,6 +50,8 @@ export function createOfflineLibrary(runtime) {
     for (const panel of panels) panel.textContent = notice;
   }
 
+  runtime.watchSync?.(syncState);
+
   function mount(root,listing) {
     const doc = requireListingRegion(root);
     const stop = new AbortController();
@@ -404,7 +406,8 @@ export function createOfflineLibrary(runtime) {
               "This release is no longer available.";
             action("Inspect storage",inspect);
           },{ once:true,signal:alive });
-          appendReleasePlayer(player,release,interactive??{},()=>current() && release.current(),release.signal);
+          const progress = runtime.progressFor?.(record.id);
+          appendReleasePlayer(player,release,{ ...interactive,progress },()=>current() && release.current(),release.signal);
         });
       }
       monitor.watch(record.id,result=>{
