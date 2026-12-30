@@ -65,5 +65,5 @@ unknown command`).
 
 - **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
 - **Scheduled `pkgs/id` workflows:**
-  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
-  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC + manual `workflow_dispatch`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC + manual `workflow_dispatch`)

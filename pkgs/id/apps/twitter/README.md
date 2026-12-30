@@ -81,7 +81,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app twitter
 
 ## Host ABI & Platform Contracts
 
-`twitter` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`roc-stdio/README.md`](../../examples/roc-stdio/README.md) (host [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) across three thin Roc entrypoints backed by `core/App.roc`:
+`twitter` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) (16 `plaza_*` exports + `memory`, `plaza_abi_version() -> 1`, paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`, and [`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional diagnostic exports), and [`roc-stdio/README.md`](../../examples/roc-stdio/README.md) (3 `roc_*` callbacks: `roc_init`, `roc_update`, `roc_view`, driven by host [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)) across three thin Roc entrypoints backed by `core/App.roc`:
 
 | Target         | Entrypoint         | Platform                                      | Program Export                               |
 | -------------- | ------------------ | --------------------------------------------- | -------------------------------------------- |
