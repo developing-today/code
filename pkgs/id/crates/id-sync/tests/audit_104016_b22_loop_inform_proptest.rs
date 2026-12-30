@@ -83,7 +83,7 @@ proptest! {
             kind: NoticeKind::Loop,
             ..n_direct
         };
-        prop_assert_ne!(n_loop.preimage(), pre_direct);
+        prop_assert_ne!(n_loop.preimage(), &pre_direct);
     }
 
     #[test]
@@ -105,12 +105,12 @@ proptest! {
 
         // Direct arrival not addressed to this peer is refused with no notice.
         let unaddressed = informer.arrive(&query, &[], false, t0);
-        prop_assert_eq!(unaddressed, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(&unaddressed, &Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(unaddressed.notice().is_none());
 
         // First addressed arrival runs locally.
         let first = informer.arrive(&query, &[], true, t0);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(&first, &Arrival::Run);
         prop_assert!(first.should_run());
 
         // Second arrival while in flight produces a verified DuplicateInFlight notice.

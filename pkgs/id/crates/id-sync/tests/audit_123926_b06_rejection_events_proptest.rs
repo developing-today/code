@@ -189,7 +189,7 @@ proptest! {
 
         let snap = gate.snapshot();
         let total = events.len() as u64;
-        prop_assert_eq!(snap.total_rejections, total);
+        prop_assert_eq!(snap.total_rejections, usize::try_from(total).unwrap_or(usize::MAX));
         prop_assert_eq!(snap.head_digest, gate.log().head());
         prop_assert_ne!(snap.head_digest, GENESIS);
         prop_assert_eq!(snap.counts_by_class.len(), REASON_CLASSES.len());
@@ -302,8 +302,8 @@ proptest! {
         prop_assert!(gate.admit(path, &bad_env1, 100).is_err());
         prop_assert_eq!(gate.log().len(), 1);
         prop_assert_eq!(
-            gate.log().events()[0].key_status,
-            KeyStatus::BoundTo("alice".to_owned())
+            &gate.log().events()[0].key_status,
+            &KeyStatus::BoundTo("alice".to_owned())
         );
 
         gate.disable_export();

@@ -55,8 +55,8 @@ proptest! {
     fn prop_outcome_completed_session_preserves_counts_timestamp_and_method(
         method in sync_method_strategy(),
         received in tally_strategy(),
-        sent_operations in 0usize..1_000_000usize,
-        received_operations in 0usize..1_000_000usize,
+        sent_operations in 0u32..1_000_000u32,
+        received_operations in 0u32..1_000_000u32,
         completed_ms in any::<u64>(),
     ) {
         let metrics = LogSyncMetrics {

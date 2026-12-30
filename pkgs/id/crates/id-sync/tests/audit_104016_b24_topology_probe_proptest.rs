@@ -94,7 +94,7 @@ proptest! {
         };
         let resp_pre = resp.preimage();
         prop_assert!(resp_pre.starts_with(RESPONSE_DOMAIN));
-        prop_assert_ne!(resp_pre, pre);
+        prop_assert_ne!(&resp_pre, &pre);
     }
 
     #[test]
