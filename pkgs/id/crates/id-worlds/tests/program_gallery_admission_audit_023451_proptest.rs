@@ -350,7 +350,11 @@ fn oversized_note_rejected_by_admission_and_tombstone_sign() {
         ReasonClass::Policy,
         Some(too_long_note),
     );
-    assert!(matches!(sign_res, Err(TombstoneError::Invalid(_))));
+    // An oversize note is its own error variant on current production:
+    // check_tombstone_fields returns TombstoneError::Note for
+    // note.len() > MAX_NOTE_BYTES (program_gallery_admission.rs:948-949),
+    // not Invalid.
+    assert!(matches!(sign_res, Err(TombstoneError::Note)));
 }
 
 #[test]

@@ -156,8 +156,8 @@ proptest! {
         prop_assert_eq!(view.generated_at_ms, now_ms);
         prop_assert_eq!(view.grouping, grouping);
         prop_assert_eq!(
-            view.announcements,
-            Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
+            &view.announcements,
+            &Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
         );
         prop_assert!(view.announcements.value().is_none());
 
