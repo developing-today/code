@@ -202,20 +202,11 @@ proptest! {
         // Receipt-time refusal: the same extension hand-encoded into a
         // header (Header::builder applies no ChainExt check) and signed
         // directly, then presented to both verify paths.
-        let header = p2panda_core::Header::<ChainExt> {
-            version: 1,
-            public_key: key.verifying_key(),
-            signature: None,
-            payload_size: u64::try_from(input.len()).unwrap_or(u64::MAX),
-            payload_hash: Some(p2panda_core::Hash::new(&input)),
-            seq_num: 0,
-            backlink: None,
-            previous: Vec::new(),
-            extensions: Some(ext),
-        };
-        let mut header = header;
-        header.sign(&key);
-        let forged_bytes = header.to_bytes();
+        let forged_bytes = p2panda_core::Header::<ChainExt>::builder()
+            .seq_num(0)
+            .body(&input)
+            .build(&key, ext)
+            .encode();
 
         let chain = MoveChain::new();
         prop_assert!(chain.verify(&forged_bytes, &world_id, &input, &author).is_err());
