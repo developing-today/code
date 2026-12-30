@@ -30,6 +30,8 @@ A /31 has two usable addresses and no broadcast, as RFC 3021 allows on point-to-
 - **Build & test:** From the repository root:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/subnet-cidr/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/subnet-cidr/core/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/subnet-cidr/core/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/subnet-cidr/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/subnet-cidr/web/main.roc
@@ -90,3 +92,4 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

@@ -47,6 +47,7 @@ Exported by [`package.roc`](package.roc) (`package [Catchment] {}`) from [`Catch
 Run with the repository-pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-catchment/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-catchment/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-catchment/tests/package.roc
 ```

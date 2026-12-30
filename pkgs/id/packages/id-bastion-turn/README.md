@@ -71,6 +71,8 @@ Exported by [`package.roc`](package.roc) (`package [Bastion] {}`) from [`Bastion
 Run with the repository-pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-bastion-turn/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-bastion-turn/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-bastion-turn/tests/package.roc
 ```
 
