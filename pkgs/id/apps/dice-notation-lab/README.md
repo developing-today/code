@@ -42,12 +42,12 @@ The table comes from counting, not sampling: the app places dice on faces from t
 `app.toml` declares `id = "dice-notation-lab"`, `name = "Dice Notation & Probability Lab"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "calculator"]`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/dice-notation-lab` (`mode = "adapter"`):
 
 - **Supported platforms (8):** `roc-world` (`program/main.roc` -> `program/dice-notation-lab.wasm`), `roc-web-wasm` (`web/main.roc` -> `web/dice-notation-lab-web.wasm`), `roc-stdio` (`stdio/main.roc` -> `stdio/dice-notation-lab-stdio`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & execution:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc:35` implements `wants = |_model| "{}"`)
+- **Surface & execution:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc:35-36` implements `wants = |_model| "{}"`)
 - **Snapshots:** Semicolon-delimited canonical command strings. A plain lab session keeps the compact form it always had (for example `seed 42; dice 4d6kh3; roll 2`), and old lab snapshots restore exactly as before (an old challenge history replays the same commands, but its rolls now come from the shifted challenge generator). Once a challenge begins, the snapshot is its canonical history (for example `seed 42; challenge; dice 4d6kh3; roll; next; ...`), with aliases and notation spellings normalized (`play`, `4D6KH3` and `r` save as `challenge`, `dice 4d6kh3` and `roll`); lab commands after leaving a challenge keep appending to that history. A plain lab/first-run snapshot is byte-identical to the legacy form; once debt, tier or run count carry state, an additive `; check N` token seals the history, so deleting a `hint`/`again` part or altering the token makes `restore` fall back to `init(0)` instead of forging a cleaner state (legacy snapshots without the token still replay as before). `restore` replays the parts and falls back to `init(0)` on invalid input; a snapshot carries no score field, so replaying one cannot forge a result
 
 ## Build and test
 
-From the repository root (remote CI / Fleet runner inside `nix develop ./pkgs/id` is the supported verification path; `core/App.roc` contains 132 inline `expect` checks):
+From the repository root (remote CI / Fleet runner inside `nix develop ./pkgs/id` is the supported verification path; `core/App.roc` contains 139 inline `expect` checks):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/dice-notation-lab/core/main.roc
@@ -73,7 +73,7 @@ node pkgs/id/apps/dice-notation-lab/test-web.mjs
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities & `wants` protocol (`core/App.roc:34-35`)**: defines
+- **Capabilities & `wants` protocol (`core/App.roc:35-36`)**: defines
   `wants = |_model| "{}"` under
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   (no host subscriptions or capability requests), matching `purity = "pure"`
