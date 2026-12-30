@@ -69,9 +69,9 @@ impl AuditItem {
     fn new(seed: u8, kind_idx: u8, class_idx: u8, suffix: u16, observed_at: u64) -> Self {
         let content = ContentId::of_bytes(PROFILE, &[seed; 16]).unwrap();
         let locator = match kind_idx % 3 {
-            0 => format!("r2/audit-bucket/obj-{suffix:04x}"),
+            0 => format!("r2/audit/acct-bucket/obj-{suffix:04x}"),
             1 => format!("laptop/dev-audit/file-{suffix:04x}"),
-            _ => format!("drive/audit-vol/item-{suffix:04x}"),
+            _ => format!("drive/audit/item-{suffix:04x}/https://example.invalid/item-{suffix:04x}"),
         };
         let access_class = match class_idx % 3 {
             0 => "public".to_owned(),

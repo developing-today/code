@@ -181,13 +181,12 @@ proptest! {
                 .unwrap();
 
         // threads_for_object addresses the note node by its bare hex id —
-        // the form production's note_id() builds (note_navigation.rs:441);
-        // the "note:"-prefixed id used above belongs to graph.node() lookups
-        // in the sibling assertions, not to navigation requests.
-        let n10 = NodeId::new(hash_u8(10).to_hex());
+        // the form production's note_id() builds (note_navigation.rs:441).
+        // (The graph.node() lookups in the sibling test above use the
+        // "note:"-prefixed form; navigation requests do not.)
         let threads = threads_for_object(
             &graph,
-            &Request::new(n10, 10),
+            &Request::new(NodeId::new(hash_u8(10).to_hex()), 10),
             &|_| true,
             &Bounds::default(),
         )
