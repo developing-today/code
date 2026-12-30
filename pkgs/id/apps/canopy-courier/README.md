@@ -47,3 +47,12 @@ nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --c
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
 - [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
+
+## Manifest Drift & Census Verification
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) and platform entrypoints confirms zero manifest/source drift:
+
+- **Identity & routing:** `id = "canopy-courier"`, `name = "Canopy Courier"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "physics"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/canopy-courier"`.
+- **Platforms, purity & accessibility:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/canopy-courier-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`, and `[accessibility]` (`input_modalities = ["keypad", "pointer"]`, `timing_pressure = "adjustable"`, `colour_dependence = "none"`, `text_alternatives = "full"`).
+- **Source anchors:** `Game.program` (`game/Game.roc:32-42`), `layout` (`389-390`), `records` (`392-393`), `wants` emitting `time.tick` (`450-453`), `snapshot` (`456-457`), `restore` (`462-463`), and `26` inline `expect` checks.
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app canopy-courier` alongside the `roc check` and `roc test` commands above.

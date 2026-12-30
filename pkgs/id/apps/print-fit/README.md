@@ -55,3 +55,8 @@ bash stdio/build.sh
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md);
   `app.toml` declares `purity = "pure"` and `permissions = []`, matching
   `wants = |_model| "{}"` at `core/App.roc:34-35` (32 inline `expect` checks total).
+
+## Manifest Drift & Census Verification
+
+- **Manifest & source alignment:** Audited line-by-line against [`app.toml`](app.toml) (`id = "print-fit"`, `name = "Print Fit"`, `version = "0.1.0"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/print-fit-web.wasm"`, `purity = "pure"`, `permissions = []`), `core/App.roc` (`program` at `L10-20`, `stdio_program` at `L22-27`, `wants = |_model| "{}"` at `L34-35`, `layout` at `L59-60`, `records` at `L65-66`, `snapshot` at `L351-352`, `restore` at `L373-374`, and 32 inline `expect` checks), and `program/` / `web/` / `stdio/` build scripts.
+- **Census & scheduled CI:** Verify with `python3 pkgs/id/scripts/roc_app_census.py` (see [`roc_app_census.py`](../../scripts/roc_app_census.py)) inside `nix develop ./pkgs/id`; scheduled CI coverage runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (see [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)).

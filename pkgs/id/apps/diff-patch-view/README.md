@@ -67,3 +67,8 @@ node pkgs/id/apps/diff-patch-view/test-web.mjs
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   (no host subscriptions or capability requests), matching `purity = "pure"`
   and `permissions = []` in `app.toml`.
+
+## Manifest Drift & Census Verification
+
+- **Manifest & source alignment:** Audited line-by-line against [`app.toml`](app.toml) (`id = "diff-patch-view"`, `name = "Diff & Patch Hunk Viewer"`, `version = "0.1.0"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/diff-patch-view-web.wasm"`, `purity = "pure"`, `permissions = []`), `core/App.roc` (`program` at `L12-22`, `stdio_program` at `L24-29`, `wants = |_model| "{}"` at `L36-37`, `layout` at `L45-46`, `snapshot` at `L1234-1235`, `restore` at `L1382-1383`, `records` at `L1440-1441`, and 65 inline `expect` checks), `test-web.mjs`, and `program/` / `web/` / `stdio/` build scripts.
+- **Census & scheduled CI:** Verify with `python3 pkgs/id/scripts/roc_app_census.py` (see [`roc_app_census.py`](../../scripts/roc_app_census.py)) inside `nix develop ./pkgs/id`; scheduled CI coverage runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (see [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)).
