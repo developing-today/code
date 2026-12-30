@@ -32,6 +32,7 @@ side's paddle without reading a host clock.
 Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-pong/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pong/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pong/tests/package.roc
 ```
@@ -42,5 +43,6 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-pong/tests/package.
 ## Schedule & CI Governance
 
 - Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`, daily `08:41 UTC` + `workflow_dispatch`)
+- Roc game CI workflow: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`, daily `07:17 UTC` + `workflow_dispatch`)
 - Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

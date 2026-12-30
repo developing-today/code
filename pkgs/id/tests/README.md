@@ -31,8 +31,8 @@ in the
 - `regressions/`: checked-in failing cases. See its [README](regressions/README.md).
 - `e2e_multiplatform/`: zero-dependency Node 22 multi-platform opaque-box E2E harness. See its [README](e2e_multiplatform/README.md).
 - `operation-path-inventory.md`: operation-path gating inventory for admission/bypass coverage.
-- **Major integration test families (`902` top-level `*.rs` suites total):**
-  - `spec_table_*.rs` (`168`): spec-table contract tests across `id-core`, `id-store`, `id-caps`, `id-sync`, `id-events`, and `id-worlds`.
+- **Major integration test families (`911` top-level `*.rs` suites total):**
+  - `spec_table_*.rs` (`177`): spec-table contract tests across `id-core`, `id-store`, `id-caps`, `id-sync`, `id-events`, and `id-worlds`.
   - `events_*.rs` (`137`): event-store admission, batch, body, and shared-pipeline suites.
   - `admission_*.rs` (`102`): admission gate, policy epoch, durable ledger, prepare/outbox hook, and rebind/reauth suites.
   - `backup_*.rs` (`70`): backup and delete admission, durable outbox, and replay suites.

@@ -79,6 +79,8 @@ Use Fleet with Node 24, Python 3.11+, and ID's pinned Roc, Zig, Binaryen and was
 node --test web/*.test.mjs tools/kenney/test-import-zip.mjs
 python3 -m unittest discover -s tools/kenney
 bash ensure-gallery.sh
+nix develop ../.. --command roc check package.roc
+nix develop ../.. --command roc check tests/package.roc
 nix develop ../.. --command roc test package.roc
 nix develop ../.. --command roc test tests/package.roc
 ```

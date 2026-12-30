@@ -47,6 +47,7 @@ Use `econ: "../package.roc"` ([`package.roc`](package.roc)) in a sibling consume
 From the repository root:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-economy/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-economy/tests/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-economy/package.roc
 ```
@@ -59,3 +60,4 @@ Tracked in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-reg
 
 - [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC), plus `workflow_dispatch`.
 - [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC), plus `workflow_dispatch`.
+- [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff contract for producer patch series.

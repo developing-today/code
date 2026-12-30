@@ -19,7 +19,7 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 - **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/pinwheel-pier"`, `wasm_bundle = "web/pinwheel-pier-web.wasm"`
 - **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & I/O:** `default_surface = "text"`, `line_mode = true`
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:317-318` `wants = |m|` returns `"{}"` while inactive/idle and `{"v":1,"subscribe":["time.tick:<tempo>"],"requests":[]}` while active, with 430/360/300 ms tempo by beat)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:317-320` `wants = |m|` returns `"{}"` while inactive/idle and `{"v":1,"subscribe":["time.tick:<tempo>"],"requests":[]}` while active, with 430/360/300 ms tempo by beat)
 
 Run unit tests and host builds from the repository root inside the pinned `pkgs/id` Nix shell:
 
@@ -48,5 +48,6 @@ Arcade pass 3 (lane WZ tranche FV): state-aware Buttons rows (no dead Next while
 ## Fleet Schedule & CI Governance
 
 - Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`)
+- Roc game app workflow: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`)
 - Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

@@ -11,7 +11,7 @@ Use the seeded uniform population and a second start with all positions folded i
 From this directory run
 
 ```sh
-cargo run --locked --release --features live,cpu -- --live --workers 4 --ticks 256 --plan ../flock-roc/migration.flock
+nix develop ../../ --command cargo run --locked --release --features live,cpu -- --live --workers 4 --ticks 256 --plan ../flock-roc/migration.flock
 ```
 
 Press 1 for Bevy, 2 for hecs, 3 for the serial packed reference or 4 for parallel packed arrays. The worker setting accepts 1, 2 and 4. For the actual Roc guest follow [the Wasm build instructions](README.md) and use `--features roc,cpu -- --live --workers 4 --wasm ../flock-roc/web/flock.wasm`. Omitting `--workers` keeps the original engine path. The live option sizes the pools. CPU affinity is applied only by the Linux measurement script.
@@ -19,7 +19,7 @@ Press 1 for Bevy, 2 for hecs, 3 for the serial packed reference or 4 for paralle
 ## Reproduce the experiment
 
 ```sh
-cargo build --locked --release --features cpu
+nix develop ../../ --command cargo build --locked --release --features cpu
 python3 -I matched.py > /tmp/flock.ndjson
 ```
 
@@ -65,3 +65,32 @@ Verified against `src/hosts/matched.rs` and `matched.py`:
   Each row strips raw `ticks_ns` and records `scene`, `birds`, `ticks`, `cpus`, `store`,
   `repeat`, `state_sha256`, `switch_ns`, `cache_ns`, `peak_kib`, `first_ns`,
   `switch_to_first_ns`, `p50_ns`, `p95_ns`, `p99_ns`, `sum_ns`, and `updates_s`.
+
+## Host ABI & Platform Contract
+
+- **Pure native CPU mode (`--features cpu`)**: `id-flock --sample` runs as a
+  standalone native Rust multi-threaded benchmark (`bevy_ecs = "=0.19.1"`,
+  `bevy_tasks = "=0.19.1"`, `hecs = "=0.11.2"`, `rayon = "1.11"`) with zero
+  Wasm guest invocations.
+- **Live Roc guest mode (`--features roc,cpu`)**: [`src/pilot.rs`](src/pilot.rs)
+  enforces a `16 MiB` `.wasm` cap (`LIMIT = 16 * 1024 * 1024`) and drives
+  `../flock-roc/web/flock.wasm` via `id_roc_web_guest::Guest`
+  ([`../roc-egui/src/guest.rs`](../roc-egui/src/guest.rs)) on the 14-export
+  [`roc-web-wasm` ABI v1](../roc-web-wasm/ABI.md) (`web_abi_version`,
+  `web_init`, `web_view`, `web_records`, `web_alloc`, `web_update`,
+  `web_free`), leaving `web_wants`, `web_layout`, `web_snapshot`,
+  `web_restore`, `web_error_ptr`, and `web_error_len` unused (no capability
+  negotiation under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  or [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
+- Distinct from the 16-export Plaza ABI v1
+  ([`../roc-world/ABI.md`](../roc-world/ABI.md)) and the 3-callback native
+  `x64musl` stdio platform ([`../roc-stdio/platform.roc`](../roc-stdio/platform.roc)).
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) —
+  authoritative inventory of scheduled CI workflows and cron cadences.
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) —
+  repository CI workflow covering `pkgs/id` checks.
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) —
+  flat `r3` Drive patch-series publication and verification protocol.

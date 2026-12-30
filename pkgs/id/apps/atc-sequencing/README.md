@@ -83,6 +83,8 @@ Commands are canonicalised before anything is recorded: case-insensitive, surrou
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/stdio/main.roc
@@ -97,12 +99,17 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app atc-sequencing
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
   (`Game.program`, 8-field record at `game/Game.roc:37-47`) targeting the
-  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports + `memory`,
+  `plaza_abi_version() -> 1`, plus paired profile getters
+  `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`) specified in
   [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
   ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`, `game/Game.roc:37-47`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program`, `game/Game.roc:37-47`) targeting the Web Wasm ABI v1
+  (14 `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required + 2 optional
+  diagnostic exports) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -127,3 +134,4 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

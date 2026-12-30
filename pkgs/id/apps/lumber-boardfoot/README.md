@@ -15,10 +15,16 @@ From [`app.toml`](./app.toml):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/lumber-boardfoot/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/lumber-boardfoot/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/lumber-boardfoot/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/lumber-boardfoot/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/lumber-boardfoot/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/lumber-boardfoot/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/lumber-boardfoot/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lumber-boardfoot/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lumber-boardfoot/stdio/build.sh
 node pkgs/id/apps/lumber-boardfoot/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app lumber-boardfoot
 ```
 
 ([`program/build.sh`](./program/build.sh) emits `program/lumber-boardfoot.wasm`, [`web/build.sh`](./web/build.sh) emits `web/lumber-boardfoot-web.wasm`, [`stdio/build.sh`](./stdio/build.sh) emits `stdio/lumber-boardfoot-stdio`, and [`test-web.mjs`](./test-web.mjs) exercises the web bundle.)
@@ -28,8 +34,8 @@ node pkgs/id/apps/lumber-boardfoot/test-web.mjs
 - **Shared Roc core ([`core/App.roc`](./core/App.roc))**: Defines `State : Model` (line 7), exports `program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })` (lines 9–19) and `stdio_program = { init, update, view: stdio_view }` (lines 21–30), implements `wants = |_model| "{}"` (lines 33–34), and includes 47 inline `expect` tests (lines 911–1134).
 - **World host adapter ([`program/main.roc`](./program/main.roc))**: Binds `program = App.program` against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) under [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md). [`program/build.sh`](./program/build.sh) is a zero-argument standalone `wasm32` build (`--wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip` and `validate`) emitting `program/lumber-boardfoot.wasm`.
 - **Web WASM adapter ([`web/main.roc`](./web/main.roc))**: Binds `program = App.program` against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) under [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md). [`web/build.sh`](./web/build.sh) is a zero-argument standalone `wasm32` pipeline (`wasm-opt`, `wasm-tools`, plus `wasm_size_budget lumber-boardfoot lumber-boardfoot-web.wasm` via [`../../examples/wasm-size-budget.sh`](../../examples/wasm-size-budget.sh)) emitting `web/lumber-boardfoot-web.wasm`.
-- **Stdio adapter ([`stdio/main.roc`](./stdio/main.roc))**: Binds `program = App.stdio_program` against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)); [`stdio/build.sh`](./stdio/build.sh) is a zero-argument standalone `x64musl` native build emitting `stdio/lumber-boardfoot-stdio`.
-- **Capabilities & wants ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**: `wants` returns `"{}"` with no capability requests, matching `purity = "pure"` and `permissions = []` in [`app.toml`](./app.toml).
+- **Stdio adapter ([`stdio/main.roc`](./stdio/main.roc))**: Binds `program = App.stdio_program` against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig); see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)); [`stdio/build.sh`](./stdio/build.sh) is a zero-argument standalone `x64musl` native build emitting `stdio/lumber-boardfoot-stdio`.
+- **Capabilities & wants ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**: `wants` returns `"{}"` with no capability requests, matching `purity = "pure"` and `permissions = []` in [`app.toml`](./app.toml) (`app.toml:22-23`) per [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
 
 ## Commands & Input Limits
 
@@ -69,3 +75,4 @@ Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule regi
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`60` min).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
