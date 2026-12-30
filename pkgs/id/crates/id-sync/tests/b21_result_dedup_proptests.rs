@@ -88,7 +88,7 @@ proptest! {
 
         // First observation creates NewWork.
         let first = coord.observe(req_id, res_primary, 500, 100);
-        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: res_primary });
+        prop_assert_eq!(&first, &ShortCircuit::NewWork { reservation: res_primary });
         prop_assert!(first.requires_execution());
         prop_assert!(!first.is_short_circuited());
         prop_assert_eq!(coord.in_flight_count(), 1);
@@ -96,8 +96,8 @@ proptest! {
         // Duplicate observation while in-flight attaches and reuses original reservation.
         let attach_1 = coord.observe(req_id, res_other, 500, 110);
         prop_assert_eq!(
-            attach_1,
-            ShortCircuit::Attached {
+            &attach_1,
+            &ShortCircuit::Attached {
                 reservation: res_primary,
                 attachments: 1,
             }

@@ -208,7 +208,7 @@ proptest! {
         prop_assert!(matches!(
             verify(&empty_registry, &receipt, 150),
             Err(ReceiptError::Binding(BindingError::UnknownIdentity(_) | BindingError::UnboundKey { .. }))
-        ));
+        , "expected a binding refusal");
 
         // Key bound to a different identity fails with IdentityMismatch.
         let mut wrong_registry = BindingRegistry::new();

@@ -10,9 +10,9 @@ use proptest::prelude::*;
 
 fn make_query(
     origin_key: &SigningKey,
-    nonce: [u8; 16],
+    nonce: [u8; 32],
     query_digest: [u8; 32],
-    scope: String,
+    scope: Vec<u8>,
     issued_at: u64,
     expires_at: u64,
     max_hops: u8,
@@ -34,12 +34,12 @@ proptest! {
     fn direct_arrival_run_duplicate_in_flight_completed_and_rollback_switch(
         origin_seed in any::<[u8; 32]>(),
         peer_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         outcome in any::<[u8; 32]>(),
         issued_at in 10u64..100_000u64,
         ttl in 20u64..10_000u64,
-        scope in "[a-z0-9._-]{1,16}",
+        scope in "[a-z0-9._-]{1,16}".prop_map(|s: String| s.into_bytes()),
     ) {
         prop_assume!(origin_seed != peer_seed);
         let origin_key = SigningKey::from_bytes(&origin_seed);
@@ -52,12 +52,12 @@ proptest! {
 
         // Unaddressed direct arrival is refused with no notice.
         let unaddressed = informer.arrive(&query, &[], false, issued_at);
-        prop_assert_eq!(unaddressed, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(&unaddressed, &Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(unaddressed.notice().is_none());
 
         // First addressed direct arrival runs.
         let first = informer.arrive(&query, &[], true, issued_at);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(&first, &Arrival::Run);
         prop_assert!(first.should_run());
 
         // Second arrival while in-flight emits a verified DuplicateInFlight notice.
@@ -109,8 +109,8 @@ proptest! {
         origin_seed in any::<[u8; 32]>(),
         peer_a_seed in any::<[u8; 32]>(),
         peer_b_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
-        other_nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
+        other_nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         sig_flip_idx in 0usize..64usize,
     ) {
@@ -166,7 +166,7 @@ proptest! {
         origin_seed in any::<[u8; 32]>(),
         peer_a_seed in any::<[u8; 32]>(),
         peer_b_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
     ) {
         prop_assume!(origin_seed != peer_a_seed && peer_a_seed != peer_b_seed && origin_seed != peer_b_seed);

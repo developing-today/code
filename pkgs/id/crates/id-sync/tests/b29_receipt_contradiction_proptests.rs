@@ -494,13 +494,13 @@ proptest! {
         let stmt_1 = finding_statement(&f_a);
         let stmt_2 = finding_statement(&f_a);
         prop_assert!(stmt_1.is_ok());
-        prop_assert_eq!(stmt_1, stmt_2);
+        prop_assert_eq!(&stmt_1, &stmt_2);
 
         let oversized = make_finding(tx_a, &"x".repeat(MAX_STATEMENT_BYTES + 1), expires);
         prop_assert!(matches!(
             finding_statement(&oversized),
             Err(CommitmentError::StatementTooLarge { .. })
-        ));
+        ), "expected the statement to be refused as too large");
 
         // Public-log integration via publish_finding.
         let mut log = ClaimLog::new();

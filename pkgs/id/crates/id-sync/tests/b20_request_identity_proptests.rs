@@ -7,7 +7,7 @@ use proptest::prelude::*;
 
 fn make_binding(
     query_digest: [u8; 32],
-    scope: String,
+    scope: Vec<u8>,
     issued_at: u64,
     expires_at: u64,
     initial_max_hops: u8,
@@ -27,9 +27,9 @@ proptest! {
     #[test]
     fn request_id_derivation_is_deterministic_and_input_sensitive(
         origin in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
-        scope in "[a-z0-9._/-]{1,24}",
+        scope in "[a-z0-9._/-]{1,24}".prop_map(|s: String| s.into_bytes()),
         issued_at in 0u64..1_000_000u64,
         ttl in 1u64..100_000u64,
         max_hops in any::<u8>(),
@@ -65,12 +65,12 @@ proptest! {
     #[test]
     fn ledger_observe_lifecycle_in_flight_completed_and_expired(
         origin in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         outcome in any::<[u8; 32]>(),
         issued_at in 0u64..500_000u64,
         ttl in 2u64..50_000u64,
-        scope in "[a-z0-9._-]{1,16}",
+        scope in "[a-z0-9._-]{1,16}".prop_map(|s: String| s.into_bytes()),
     ) {
         let expires_at = issued_at.saturating_add(ttl);
         let req = RequestIdentity::new(
@@ -101,7 +101,7 @@ proptest! {
     #[test]
     fn ledger_replay_binding_conflict_and_cycle_detection(
         origin in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         digest_a in any::<[u8; 32]>(),
         digest_b in any::<[u8; 32]>(),
         local_peer in any::<[u8; 32]>(),
@@ -113,12 +113,12 @@ proptest! {
         let req_a = RequestIdentity::new(
             origin,
             nonce,
-            make_binding(digest_a, String::from("scope.a"), 100, 500, 3),
+            make_binding(digest_a, b"scope.a".to_vec(), 100, 500, 3),
         );
         let req_b = RequestIdentity::new(
             origin,
             nonce,
-            make_binding(digest_b, String::from("scope.b"), 100, 500, 3),
+            make_binding(digest_b, b"scope.b".to_vec(), 100, 500, 3),
         );
 
         let mut ledger = DedupLedger::new(8, 30);
@@ -150,7 +150,7 @@ proptest! {
     #[test]
     fn ledger_complete_error_paths_and_idempotency(
         origin in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         outcome_a in any::<[u8; 32]>(),
         outcome_b in any::<[u8; 32]>(),

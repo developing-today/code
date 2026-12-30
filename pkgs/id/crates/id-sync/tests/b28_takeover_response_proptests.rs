@@ -118,7 +118,7 @@ proptest! {
             },
             now.saturating_add(5),
         );
-        prop_assert_eq!(reval, Ok(RevalidationMethod::Reattested));
+        prop_assert_eq!(reval, Ok(RevalidationMethod::Reattestation));
     }
 
     #[test]
@@ -234,7 +234,7 @@ proptest! {
                 },
                 now.saturating_add(20),
             ),
-            Ok(RevalidationMethod::Reattested)
+            Ok(RevalidationMethod::Reattestation)
         );
     }
 

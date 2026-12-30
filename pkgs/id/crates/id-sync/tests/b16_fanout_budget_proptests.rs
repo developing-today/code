@@ -39,7 +39,7 @@ proptest! {
     #[test]
     fn scoped_ledger_conservation_retry_use_and_close_invariants(
         res_id in any::<ReservationId>(),
-        req_id in any::<RequestId>(),
+        req_id in any::<[u8; 32]>().prop_map(RequestId),
         cap_work in 20_u64..=10_000,
         cap_bytes in 20_u64..=50_000,
         want_work in 1_u64..=20,
@@ -290,7 +290,7 @@ proptest! {
 
     #[test]
     fn child_allocator_partition_hops_breadth_and_error_paths(
-        req_id in any::<RequestId>(),
+        req_id in any::<[u8; 32]>().prop_map(RequestId),
         parent_hops in 1_u64..=8,
         total_slots in 2_u64..=30,
         total_work in 10_u64..=1_000,
