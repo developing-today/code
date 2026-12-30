@@ -41,6 +41,12 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-reversi/tests/packa
 - [tests/Consumer.roc](tests/Consumer.roc) covers the exported API with `7` `expect` assertions (`39` total across package and consumer tests).
 - Companion consumer app: [reversi](../../apps/reversi/README.md).
 
+## Host ABI & Platform Contract
+
+- **Pure Roc library package:** [`package.roc`](./package.roc) declares `package [Reversi, ReversiText] {}` with zero package dependencies, no `app.toml` manifest, and no direct host effects.
+- **Host ABI boundary:** Runtime host entrypoints and memory/ABI contracts are owned by embedding apps and platforms documented in [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Capability & wants protocol:** Any runtime capability requests (`wants`) are negotiated by host applications under [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), never directly by this pure package.
+
 ## Scheduled CI & Fleet Registry
 
 Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
