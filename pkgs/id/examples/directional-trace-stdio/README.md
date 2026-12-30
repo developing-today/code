@@ -52,18 +52,24 @@ unknown command`).
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
-  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)). `init : U64 -> Model`
-  ignores the host `U64` seed/mode code.
-- Distinct from the Wasm host contracts in
-  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1): the
-  3-callback `roc-stdio` platform omits `layout`, `records`, `wants` (see
+  with strict `ID_DISPLAY` validation (`auto` | `alternate` | `primary` | `text`)
+  and escape-free stdout framing (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+  `init : U64 -> Model` ignores the host `U64` seed/mode code.
+- Distinct from the 8-callback Wasm host contracts in
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1: 16 `plaza_*`
+  exports + `memory`, `plaza_abi_version() -> 1`) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1: 14
+  `web_*` exports + `memory`, `web_abi_version() -> 1`): the 3-callback
+  `roc-stdio` platform omits `layout`, `records`, `wants` (see
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
   `snapshot`, and `restore`.
+- Type-check the guest with the pinned Roc compiler (`../roc-toolchain.sh` /
+  `../../nix/roc-version`) via `roc check main.roc` before running
+  `bash build.sh` and `python3 -B smoke.py ./directional-trace`.
 
 ## Scheduled CI & Fleet Registry
 
 - **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
 - **Scheduled `pkgs/id` workflows:**
-  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
-  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC + manual `workflow_dispatch`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC + manual `workflow_dispatch`)

@@ -31,7 +31,12 @@ six-argument form (`id-flock-churn flecs <1000|10000> <0|1|10> <2|8|32>
 Invalid arguments print usage to stderr and exit with code 2. The sampler pins
 each process to one available logical CPU. It rotates four independent trials
 per case, so every store runs first once. A failed process invalidates the run.
-Reject a truncated file (one header and 288 samples expected).
+Reject a truncated file (one header and 288 samples expected). The harness in
+[`src/main.rs`](src/main.rs) fixes `GROUPS = 8`, `TICKS = 120`, and
+`CHECKPOINT = 20`, and includes 10 unit tests (`#[test]`) covering dense slot
+export ordering and validation, slot reuse, 100-tick checkpoint replay, missing
+tick and duplicate generation rejection, and Flecs query lifetime/cache parity
+against the sorted-map oracle.
 
 ## What changes
 
@@ -226,5 +231,5 @@ peak_kib`.
 ## Schedule & CI Governance
 
 - Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts)
 - Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)

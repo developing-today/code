@@ -122,10 +122,12 @@ In GitHub Actions, [`.github/workflows/id-check.yml`](../../../.github/workflows
 no `push` or `pull_request` triggers). It executes `guard`, `world-snapshot-arm64`
 (native arm64 snapshot determinism test on scheduled runs), `no-world`, `preflight`,
 and parallel Nix flake checks ([`pkgs/id/flake.nix`](../flake.nix)) covering all 47
-checks in `.github/scripts/id-pr-checks.txt` across `lint-and-static` (15 fast checks)
-and `check-matrix` (29 checks), aggregated by `full-flake-check` (the 7 heavy checks
-`test-e2e`, `planted-bug-check`, `nixos-serve`, `nixos-world-host`, `nixos-e2e`,
-`nixos-playwright-e2e`, and `nixos-integration` run in `.github/workflows/id-e2e-nightly.yml`),
+checks in `.github/scripts/id-pr-checks.txt` across `lint-and-static` (18 fast lint,
+static, and web checks) and `check-matrix` (26 checks, with the 3 duplicate
+`crash-gate-{sweep,control,ingest}` aliases deduplicated into `crash-gate-sampled`),
+aggregated by `full-flake-check` (the 8 heavy checks `test-e2e`, `planted-bug-check`,
+`nixos-serve`, `nixos-world-host`, `nixos-e2e`, `nixos-playwright-e2e-chromium`,
+`nixos-playwright-e2e-firefox`, and `nixos-integration` run in `.github/workflows/id-e2e-nightly.yml`),
 plus `source-contracts` (10 min, Sprite Studio node tests, CHIP-8 /
 fantasy-console / license / Roc UX / Roc package module checks, and
 `test_collab_graph_schema.py`). On `workflow_dispatch`, it also runs four

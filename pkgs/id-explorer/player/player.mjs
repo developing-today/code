@@ -448,6 +448,9 @@ const pad = id === "glass-orchard" ? {
   ...game,
   hint: "Solo races the CPU. Launch starts two-player. A uses WASD and X, B uses IJKL and M.",
   keys: [...game.keys, ...dockyardActions],
+} : id === "wildfire-spread" ? {
+  ...game,
+  keys: [...game.keys, ["h","Hint −50"], ["help","Help"], ["next","Next"]],
 } : game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta, scorebook, cpuTimer, table, checklistLocalization, playerAudio, rhythmView, gridCanvas, touch;
@@ -1364,6 +1367,14 @@ function syncOrchardControls(view) {
   }
 }
 
+function syncWildfireControls(view) {
+  const row = view.match(/^Buttons: (.*)$/m)?.[1] ?? "";
+  for (const [key,label] of pad.keys) {
+    const button = keyPad.querySelector(`[data-key="${key}"]`);
+    if (button) button.hidden = !row.includes(`[${key === "h" ? "Hint" : label}]`);
+  }
+}
+
 function syncDockyardControls(view) {
   // Follow the guest after a reset, rematch or restored race.
   const row = view.split("\n").find(line => line.includes("Buttons:")) ?? "";
@@ -1582,7 +1593,7 @@ function controls(kind) {
     if (id === "connect-four" && !isAddedReset && /^[0-6]$/.test(key)) {
       b.setAttribute("aria-label", "Column " + (Number(key) + 1));
     }
-    if (game?.family && !isAddedReset && !(id === "crown-crossing" && key === "help") && !(id === "crank-castle" && Object.hasOwn(castleActions,key))) b.dataset.bind=key.toUpperCase();
+    if (game?.family && !isAddedReset && !(id === "wildfire-spread" && key.length > 1) && !(id === "crown-crossing" && key === "help") && !(id === "crank-castle" && Object.hasOwn(castleActions,key))) b.dataset.bind=key.toUpperCase();
     const shortcut = key === " " ? "Space" : key;
     if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
@@ -1661,6 +1672,7 @@ function controls(kind) {
   }
   $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
   if (id === "dockyard-dash") syncDockyardControls(viewText);
+  if (id === "wildfire-spread") syncWildfireControls(viewText);
   if (id === "glass-orchard") syncOrchardControls(viewText);
   pilot?.mount();
   quakeTerminal?.destroy(); quakeTerminal = undefined;
@@ -2694,6 +2706,7 @@ function paint(preserve = false, steering = false) {
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
   if (id === "dockyard-dash") syncDockyardControls(view);
+  if (id === "wildfire-spread") syncWildfireControls(view);
   if (id === "glass-orchard") syncOrchardControls(view);
   if (id === "crank-castle") syncCastleControls(view);
   if (id==="domino-docks") syncDominoHint(view);

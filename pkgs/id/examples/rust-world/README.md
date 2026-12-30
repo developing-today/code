@@ -33,9 +33,10 @@ additional playable Rust guest crates in `pkgs/id/examples/` also depend on
 ## Tests
 
 Run `cargo test` in `pkgs/id/examples/rust-world` (also covered by
-`just test-rust-examples` from `pkgs/id`) to execute the unit tests and three
-contract integration suites: `tests/cap_contract.rs`,
-`tests/grid_screen_contract.rs`, and `tests/json_text_contract.rs`.
+`just test-rust-examples` from `pkgs/id`) to execute 12 unit tests (`#[test]`
+in `src/`) and 6 contract integration tests across three suites:
+`tests/cap_contract.rs` (2), `tests/grid_screen_contract.rs` (2), and
+`tests/json_text_contract.rs` (2).
 
 ## Component model / WIT
 
@@ -45,3 +46,12 @@ decision is **not** taken here: it is a user-owned direction for #1065
 ABI v1 module contract so the Rust SDK is usable today. Nothing in the
 SDK's helper APIs depends on the raw module boundary, so a future
 component-model binding can sit under the same `World` trait.
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` (including the Rust Plaza guest SDK and
+examples) is tracked in the
+[Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs
+via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+(`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with
+`5`–`60` minute per-job timeouts).

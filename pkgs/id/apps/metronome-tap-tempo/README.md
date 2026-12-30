@@ -52,7 +52,7 @@ seed 0) — including legacy challenge runs of up to nine taps.
 
 ## Manifest and capabilities
 
-In `app.toml`, `metronome-tap-tempo` (`name = "Metronome & Tap Tempo"`, `version = "0.1.0"`, `[program]` `kind = "roc-world"`, `source = "program/"`)
+In [`app.toml`](app.toml), `metronome-tap-tempo` (`name = "Metronome & Tap Tempo"`, `version = "0.1.0"`, `[program]` `kind = "roc-world"`, `source = "program/"`)
 declares `primary_genre = "calculator"`,
 `genres = ["calculator", "everyday-tool"]`, `route = "/metronome-tap-tempo"`
 (`mode = "adapter"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio",
@@ -96,4 +96,4 @@ The build scripts emit `program/metronome-tap-tempo.wasm`,
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts), and follows [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`, invoking [`roc_app_census.py`](../../scripts/roc_app_census.py)), and follows [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).

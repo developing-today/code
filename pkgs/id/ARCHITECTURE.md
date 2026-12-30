@@ -169,15 +169,17 @@ Feature-gated behind `--features web`. Embeds a full browser UI in the binary.
 
 ### Backend (`crates/id-web/src/`)
 
-| Module            | Purpose                                            |
-| ----------------- | -------------------------------------------------- |
-| `routes.rs`       | Axum HTTP handlers: file CRUD, rename, copy, tags  |
-| `templates.rs`    | Server-side HTML rendering (no template engine)    |
-| `collab.rs`       | WebSocket server for collaborative editing         |
-| `tags_ws.rs`      | WebSocket broadcast for tag change events          |
-| `assets.rs`       | Static asset serving via rust-embed                |
-| `content_mode.rs` | Content type detection and rendering mode          |
-| `markdown.rs`     | Markdown → HTML rendering with syntax highlighting |
+`crates/id-web/src/` contains 37 top-level modules and submodules organized around these subsystems:
+
+| Module(s)                                                                                  | Purpose                                                                     |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| `routes.rs`, `routes/`, `home.rs`, `default_home/`, `default_home_routes/`                 | Axum HTTP router, file CRUD, rename/copy, tags, and default home routes     |
+| `templates.rs`, `presentation.rs`, `content_mode.rs`, `markdown.rs`, `markdown/`, `assets.rs` | Server-side HTML rendering, content-mode detection, markdown, rust-embed |
+| `collab.rs`, `collab/`, `collab_steps.rs`, `tags_ws.rs`                                    | Collaborative editing WebSocket + graph carrier, step validation, tag WS    |
+| `world_ws.rs`, `world_ws_profile.rs`, `world_locks.rs`, `app_interface.rs`, `runs.rs`      | World WebSocket bridge, per-world locks, shell contract, and run endpoints  |
+| `identity.rs`, `login_http.rs`, `sessions.rs`, `seitan.rs`, `sender_constrained.rs`        | Web identity, login/session tokens, Seitan auth, and sender constraints     |
+| `remote_access.rs`, `wss_https.rs`, `transport_ad.rs`, `security.rs`, `admission.rs`       | Remote access, WSS/HTTPS checks, transport ads, security headers, admission |
+| `explore.rs`, `gallery.rs`, `groups.rs`, `registry.rs`, `idempotency.rs`, `problem.rs`     | Explorer, gallery, groups, registry, idempotency keys, and RFC 9457 errors  |
 
 ### Frontend (`web/src/`)
 
@@ -198,6 +200,9 @@ TypeScript bundled with Bun, producing a single JS file and CSS file embedded in
 | `indent.ts`       | Tab indentation (2-space)                       |
 | `active-line.ts`  | Active line highlight plugin                    |
 | `wrap.ts`         | Word wrap toggle (Alt+Z)                        |
+| `auto-save.ts`, `documents.ts`, `image-browser.ts` | Auto-save/drafts, file browser/batch ops, and image browser/upload |
+| `home.ts`, `navigation.ts`, `identity-session.ts` | Home view, SPA navigation/server switching, and identity/grants UI |
+| `world.ts`, `world-*.ts`, `repl-panel.ts`, `sw.ts` | World surface/bridge client, shell-contract REPL panel, and service worker |
 
 ### Collaboration Protocol
 
