@@ -15,7 +15,7 @@ printf 'service_id,date,exception_type\nholiday,20240704,1\n' > "$d/calendar_dat
 printf 'route_id,service_id,trip_id,trip_headsign\nr1,holiday,night-bus,Holiday Special\n' > "$d/trips.txt"
 printf 'trip_id,arrival_time,departure_time,stop_id,stop_sequence\nnight-bus,25:10:00,25:10:00,stop-a,1\n' > "$d/stop_times.txt"
 
-cargo build --locked -p id-core --example gtfs_stop_board
+nix develop . --command cargo build --locked -p id-core --example gtfs_stop_board
 board="${CARGO_TARGET_DIR:-target}/debug/examples/gtfs_stop_board"
 "$board" --find-stop "Central" "$d" > "$d/matches.json"
 cat "$d/matches.json"

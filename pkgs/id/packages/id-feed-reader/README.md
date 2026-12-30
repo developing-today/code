@@ -22,7 +22,7 @@ Alias `package.roc` as `feed` in a consumer manifest, then use
 Run the [public-package consumer suite](tests/package.roc) (exposing `Consumer`) with the pinned Roc compiler:
 
 ```sh
-cd pkgs/id && roc test packages/id-feed-reader/tests/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-feed-reader/tests/package.roc
 ```
 
 The legacy `main.roc` entry still works for existing test commands.
@@ -50,6 +50,7 @@ Run both the package and consumer test suites from the repository root with the 
 
 ```sh
 nix develop ./pkgs/id --command roc check pkgs/id/packages/id-feed-reader/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-feed-reader/tests/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-feed-reader/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-feed-reader/tests/package.roc
 ```
@@ -67,5 +68,6 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-feed-reader/tests/p
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
-- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
-- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) and on `workflow_dispatch`.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) and on `workflow_dispatch`.
+- [Patch-Series Exchange Protocol](../../../../doc/living/patch-series-exchange.md) — governs producer/consumer patch bundles for `pkgs/id/` changes.
