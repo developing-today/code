@@ -313,6 +313,25 @@ export function createToolForm(id, send, options = {}) {
   let submitSeq = 0;
   let fieldNodes = [];
 
+  // Only the first job of these viewers mirrors a guest parameter.
+  // Keep other jobs (including Markdown drafts) independent of navigation.
+  let committed;
+  if (id === "decks" || id === "graph-explorer") {
+    root.syncViewer = (records, preserve = false) => {
+      if (records?.app_id !== id) return;
+      const slide = id === "decks";
+      const value = slide ? records.clamped_index : records.radius;
+      if (!Number.isSafeInteger(value) || (slide ? value < 0 : value < 1 || value > 4)) return;
+      if (preserve && committed === String(value)) return;
+      committed = String(value);
+      filled[0][0] = committed;
+      if (current === 0) {
+        fieldNodes[0].value = committed;
+        setError("");
+      }
+    };
+  }
+
   function show(index) {
     submitSeq++;
     current = index;
@@ -362,6 +381,7 @@ export function createToolForm(id, send, options = {}) {
     reset.addEventListener("click", () => {
       submitSeq++;
       filled[current] = job.fields.map(field => field.start);
+      if (current === 0 && committed !== undefined) filled[0][0] = committed;
       setError("");
       setOutput(options?.initialOutput ?? "");
       show(current);
@@ -416,6 +436,7 @@ export function createToolForm(id, send, options = {}) {
     const invalid = validateJob(resolved.id, job, filled[current]);
     if (invalid) {
       submitSeq++;
+      if (current === 0 && committed !== undefined) fieldNodes[0].value = filled[0][0] = committed;
       setError(invalid.message, fieldNodes[invalid.index]);
       return;
     }

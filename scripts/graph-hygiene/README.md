@@ -111,3 +111,11 @@ Verified read-only against live `developing-today/code` GraphQL state on `2026-1
 - **Remaining Class [B] eligible mutations:** `238` (`p0_blockers`: `6`, `p1_edges`: `84`, `p3_hierarchy`: `148`), ready for capped `--apply` execution from a write-scoped seat.
 - **Class [C] non-mutating audit ledger:** `91` entries (`class_c_ledger.json`).
 - **Active hard safety-stop issues:** `35` (`user/escalated`: `29`, `user/owned`: `6`, `held`: `0`, `do-not-merge`: `0`, `do-not-auto-edit`: `0`).
+
+## Fleet Schedule & CI References
+
+Automated fleet delivery and GitHub CLI test schedules covering repository issue-graph tooling are tracked in the central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [fleet-delivery.yml](../../.github/workflows/fleet-delivery.yml) — scheduled every 30 minutes at `7,37 * * * *` (UTC).
+- [gh-fleet-tests.yml](../../.github/workflows/gh-fleet-tests.yml) — scheduled daily at `47 7 * * *` (UTC).

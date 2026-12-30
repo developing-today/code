@@ -72,6 +72,7 @@ board, returning `BadFormat` or `BadBoard` on invalid input.
 Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-prism-match/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-prism-match/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-prism-match/tests/package.roc
 ```
@@ -85,5 +86,6 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-prism-match/tests/p
 
 Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
 
-- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
-- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC, plus `workflow_dispatch`.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC, plus `workflow_dispatch`.
+- [doc/living/patch-series-exchange.md](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

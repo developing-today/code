@@ -16,9 +16,9 @@ Run this optional Cargo workspace from `pkgs/id/examples/flock-churn` on
 x86-64 Linux, with the ID Rust toolchain, a C compiler and Python 3.10+.
 
 ```sh
-cargo test --release --locked
-cargo build --release --locked
-cargo run --release --locked -- shipyard 1000 10 8
+nix develop ../../ --command cargo test --release --locked
+nix develop ../../ --command cargo build --release --locked
+nix develop ../../ --command cargo run --release --locked -- shipyard 1000 10 8
 python3 -I measure.py > samples.ndjson
 python3 -I summarize.py < samples.ndjson
 ```
@@ -207,6 +207,22 @@ Verified against `Cargo.toml` (`id-flock-churn`, Rust edition 2024),
   prints columns `population replace groups lifetime cache build setup warmup
 create apply update query export_sorted export_dense destroy tick tick_p95
 peak_kib`.
+
+## Host ABI & Platform Contract
+
+- Standalone native Rust (`id-flock-churn`, Rust edition 2024;
+  [`Cargo.toml`](Cargo.toml), [`src/main.rs`](src/main.rs)) benchmark with
+  native Rust/C FFI bindings to `flecs_ecs = "=0.2.2"` alongside pure-Rust
+  `bevy_ecs = "=0.19.1"` and `shipyard = "=0.11.5"`.
+- Binds no Roc platform and invokes zero Wasm guest ABI exports — distinct
+  from the 14-export [`roc-web-wasm` ABI v1](../roc-web-wasm/ABI.md),
+  the 16-export Plaza ABI v1 ([`../roc-world/ABI.md`](../roc-world/ABI.md)),
+  and the 3-callback native `x64musl` stdio platform
+  ([`../roc-stdio/platform.roc`](../roc-stdio/platform.roc)), and
+  participates in no capability `wants` negotiation
+  ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) /
+  [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
+
 ## Schedule & CI Governance
 
 - Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)

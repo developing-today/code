@@ -19,3 +19,11 @@
 `results.jsonl` is the raw matrix record with all 500 RTT samples per carrier; `join-summary.txt` preserves the exact join and RTT summary lines. The full benchmark log and compare report remain in the linked Actions artifact. The in-process cell is intentionally unsupported for this transport-only workload.
 
 These are loopback measurements on a CI runner, not a fleet-laptop reference baseline or a two-machine WAN run. The committed `baseline.jsonl` remains the fleet-laptop reference class; the two-machine criterion on #18619 remains open.
+
+## Fleet Schedule & CI References
+
+Automated benchmark and verification schedules for `pkgs/id` are tracked in the central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-bench.yml](../../../../../.github/workflows/id-bench.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
