@@ -29,3 +29,10 @@ The browser test opens two isolated profiles with Chicago and Tokyo clocks. It c
 - **Constants**: `maxGuests` (`32`), `maxSlots` (`5`), and `durations` (`[30, 60, 90, 120, 180]` minutes).
 - **Encoding & validation**: `localSlot(text)` parses `YYYY-MM-DDTHH:MM` in `2000..2099` and rejects spring DST gaps; `proposal(value)` validates `{ id, title, dock, minutes, times }` (`32`-hex `id`, `title` `<= 60` NFC chars, `dock` in `0..lastDock`, unique minute-aligned timestamps); `invitation(call)` / `openInvite(hash)` encode and decode `#crew1.` base64url UTF-8 JSON (`<= 1,200` chars); `replyCode(call, vote)` encodes `rsvp1.` replies (`name` `<= 24` chars, `votes` values `0` = No, `1` = Maybe, `2` = Yes).
 - **Merging, persistence & export**: `mergeReplies(call, existing, raw)` accepts up to `40,000` chars / `32` lines matching the exact invitation and returns `{ next, changed }`; `openSaved(text)` validates saved JSON (`<= 16,000` chars); `rank(call, guests)` sorts by `yes` desc, `maybe` desc, then `time` asc; `calendar(data, index, origin, now)` emits RFC 5545 `.ics` text folded at 75 octets with optional `LOCATION` and `URL` for `/try/haven/?dock=<N>`.
+
+## Automation & Schedule Registry
+
+Recurring CI and delivery schedules covering `pkgs/id-explorer/`—including
+`.github/workflows/id-check.yml` (`41 8 * * *`, daily 08:41 UTC) and
+`.github/workflows/fleet-delivery.yml` (`7,37 * * * *`, every 30 min UTC)—are
+tracked in the central [Fleet Schedule Registry](../../../doc/fleet-schedule-registry.md).
