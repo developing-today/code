@@ -2589,6 +2589,7 @@ function socialControls() {
     }
   }
 }
+let toolForm;
 function paint(preserve = false, steering = false) {
   if (replayActive) return surface.dataset.kind || "text";
   trail?.sourceChanged(app);
@@ -2698,6 +2699,7 @@ function paint(preserve = false, steering = false) {
   if (id==="domino-docks") syncDominoHint(view);
   if (id==="fleet-five") syncFleetControls(view);
   syncDeclaredDeck(view);
+  toolForm?.syncViewer?.(app.records(), preserve);
   quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
   if (id === "basalt-borough") {
@@ -4057,7 +4059,7 @@ async function start() {
   // Shared starting links open a fresh isolated run. Never autosave over
   // the player’s normal ongoing game, or resume it instead of these inputs.
   if (!replay && !cabinet) await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
-  const toolForm = createToolForm(id, async list=>{
+  toolForm = createToolForm(id, async list=>{
     if (replayActive) return;
     const previousToolCommand=lastToolCommand;
     if (toolRestoreApps.has(id) && list.length === 1) lastToolCommand=list[0];
