@@ -5,7 +5,7 @@ Run on Linux, once per fresh process:
 ```sh
 set -euo pipefail
 cd pkgs/id
-cargo build -p id-worlds --example compaction_rss
+nix develop . --command cargo build --locked -p id-worlds --example compaction_rss
 binary="${CARGO_TARGET_DIR:-target}/debug/examples/compaction_rss"
 for old in 2000 100000; do
   for replacement in 64 100000; do
