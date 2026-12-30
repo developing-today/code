@@ -28,10 +28,16 @@ Debt is subtracted from the score (never below zero), caps the grade, and surviv
 From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/particle-playground/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/particle-playground/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/particle-playground/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/particle-playground/stdio/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/particle-playground/web/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/particle-playground/game/main.roc  # 42 expect checks in game/Game.roc
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/particle-playground && bash program/build.sh'
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/particle-playground && bash web/build.sh'
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/particle-playground && bash stdio/build.sh'
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app particle-playground
 ```
 
 ## Host ABI & Platform Contracts
@@ -44,3 +50,12 @@ nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/particle-playground && 
   - [stdio/main.roc](stdio/main.roc) — binds `Inspect.stdio(Game.program)` to [roc-stdio/platform.roc](../../examples/roc-stdio/platform.roc).
 - **Manifest parity ([app.toml](app.toml))**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`.
+
+## Manifest Drift & Census Verification
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) and platform entrypoints confirms zero manifest/source drift:
+
+- **Identity & routing:** `id = "particle-playground"`, `name = "Particle Playground"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/particle-playground"`.
+- **Platforms & purity:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/particle-playground-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Source anchors:** `Game.program` (`game/Game.roc:56-66`), `wants` via `RocCap.beat_subscription` (`509-510`), `layout` (`655-656`), `records` (`658-659`), `snapshot` (`693-694`), `restore` (`696-697`), and `42` inline `expect` checks.
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app particle-playground` alongside the `roc check` and `roc test` commands above.
