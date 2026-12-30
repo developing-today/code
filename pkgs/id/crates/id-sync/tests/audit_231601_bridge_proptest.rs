@@ -248,7 +248,7 @@ proptest! {
             message: String::from("denied"),
         };
         { let session_msg = format!("{err_session}"); prop_assert!(session_msg.contains("auth_failed")); }
-        prop_assert!(format!("{}", BridgeError::Closed).contains("closed"));
+        { let closed_msg = format!("{}", BridgeError::Closed); prop_assert!(closed_msg.contains("closed")); }
         let err_tag = BridgeError::UnexpectedTag {
             expected: expected_tag,
             got: got_tag,

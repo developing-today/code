@@ -115,7 +115,7 @@ proptest! {
         let verified = verify_bound_signature(&reg, &id_owner, &pk, &preimage, &sig);
         match verified {
             Ok(v) => {
-                prop_assert_eq!(v.identity, id_owner);
+                prop_assert_eq!(&v.identity, &id_owner);
                 prop_assert_eq!(v.key_fingerprint, key_fingerprint(&pk));
             }
             Err(err) => {

@@ -20,9 +20,12 @@ fn is_zero_id(id: &[u8; 32]) -> bool {
 }
 
 fn bumped_id(mut id: [u8; 32], bump: u8) -> [u8; 32] {
+    // The all-zero check reads `id` before the mutable borrow of its
+    // first byte begins (the in-borrow comparison was E0502).
+    let bumped = id.first().copied().unwrap_or(0).wrapping_add(bump);
     if let Some(first) = id.first_mut() {
-        *first = first.wrapping_add(bump);
-        if id == [0u8; 32] {
+        *first = bumped;
+        if bumped == 0 && id[1..].iter().all(|byte| *byte == 0) {
             *first = 1;
         }
     }

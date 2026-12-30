@@ -257,8 +257,10 @@ proptest! {
         let r2 = registry_list([2u8; 32], vec![a_hi]);
 
         // registry_offer returns Announcement for present world and Absent for unknown world.
-        prop_assert!(matches!(registry_offer(&r2, &SigningKey::from_bytes(&seed_a).verifying_key().to_bytes()), Offer::Announcement(_)));
-        prop_assert_eq!(registry_offer(&r2, &SigningKey::from_bytes(&seed_b).verifying_key().to_bytes()), Offer::Absent);
+        let key_a_bytes = SigningKey::from_bytes(&seed_a).verifying_key().to_bytes();
+        prop_assert!(matches!(registry_offer(&r2, &key_a_bytes), Offer::Announcement(_)));
+        let key_b_bytes = SigningKey::from_bytes(&seed_b).verifying_key().to_bytes();
+        prop_assert_eq!(registry_offer(&r2, &key_b_bytes), Offer::Absent);
 
         let rows = search(&[r1, r2], "", NOW);
         prop_assert_eq!(rows.len(), 2);

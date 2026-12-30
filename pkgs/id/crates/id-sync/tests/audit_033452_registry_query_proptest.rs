@@ -84,7 +84,8 @@ proptest! {
         let la = publish_list(reg_a_seed, vec![wa], NOW - 10);
         let lb = publish_list(reg_b_seed, vec![wb], NOW - 10);
 
-        let rows = attributed_search(&[la, lb], "", None, NOW);
+        let lists_ab = [la, lb];
+        let rows = attributed_search(&lists_ab, "", None, NOW);
         prop_assert_eq!(rows.len(), 1);
         let row = &rows[0];
         prop_assert_eq!(row.shown.announcement.announcement.seq, seq_a.max(seq_b));
@@ -115,12 +116,13 @@ proptest! {
         let lb = publish_list(reg_b_seed, vec![w], NOW - 10);
         let lc = publish_list(reg_c_seed, vec![], NOW - 10);
 
-        let rows = attributed_search(&[la.clone(), lb, lc.clone()], "beacon", None, NOW);
+        let lists_abc = [la.clone(), lb, lc.clone()];
+        let rows = attributed_search(&lists_abc, "beacon", None, NOW);
         prop_assert_eq!(rows.len(), 1);
         let row = &rows[0];
         prop_assert!(matches!(&row.attribution[0].1, Standing::Delisted { reason: r, .. } if r == &reason), "expected the asserted variant");
         prop_assert!(matches!(row.attribution[1].1, Standing::Listed { .. }), "expected the asserted variant");
-        prop_assert_eq!(row.attribution[2].1, Standing::Silent);
+        prop_assert_eq!(&row.attribution[2].1, &Standing::Silent);
         prop_assert_eq!(row.listed_by(), vec![reg_key(reg_b_seed)]);
 
         // Without registry B, delisted + silent yields no rows.
