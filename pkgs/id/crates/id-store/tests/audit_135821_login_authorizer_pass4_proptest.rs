@@ -155,7 +155,7 @@ proptest! {
         // Duplicate enrolment for already-bound account must fail (#5885 invariant 2).
         prop_assert!(auth
             .dispatch(LoginRequest::Enrol { session, signed }, t0)
-            .is_err());
+            .is_err(), "expected duplicate enrolment to fail");
 
         // Read returns the enrolled binding.
         let read_resp = auth
@@ -195,7 +195,7 @@ proptest! {
         // Replaying the same challenge response must fail (single-use consumption).
         prop_assert!(auth
             .dispatch(LoginRequest::VerifyChallenge { response: answer }, t0 + 1)
-            .is_err());
+            .is_err(), "expected the replayed challenge response to fail");
 
         // Wrong-key challenge answer must fail and consume the challenge.
         let ch_resp2 = auth
@@ -218,6 +218,6 @@ proptest! {
                 },
                 t0 + 2,
             )
-            .is_err());
+            .is_err(), "expected the wrong-key challenge answer to fail");
     }
 }
