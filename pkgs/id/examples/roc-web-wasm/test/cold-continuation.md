@@ -21,3 +21,16 @@ Each game runs 4,096 commands against an uninterrupted [roc-web-wasm ABI v1](../
 The JSON rows report update time separately from instantiation plus restore. The latter starts with bytes already in Node memory and can benefit from engine caching. Times are observations on one runner. Linear memory is the maximum sampled length of the active guest memory in bytes. It excludes the reference instance, Node, the browser and any host process overhead. The save limit is the existing Midway sample budget of fewer than 2,048 bytes.
 
 These are fresh Wasm instances in a single process. The host supplies ordered participant IDs and ticks. The [multi-room experiment](room-continuation.md) adds a separate SQLite process, lost acknowledgements and deduplication. Device restarts, production admission, network partitions and authority transfer still need separate trials.
+
+## Host ABI & Platform Contract
+
+- **Cross-ABI equivalence surface:** Compares the 14-export [`roc-web-wasm` ABI v1](../ABI.md) (`web_abi_version() -> 1`, `web_snapshot`/`web_restore`, `web_view`, `web_records`, `web_wants`) against the 16-export [Plaza ABI v1](../../roc-world/ABI.md) (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`, `plaza_snapshot`/`plaza_restore`).
+- **Capability & wants governance:** Subscription and capability payloads checked across cuts conform to [`WANTS_PROTOCOL.md`](../../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../roc-world/ABI.md#capability-protocol).
+- **Peer stdio contract:** Distinct from the 3-callback native `x64musl` stdio platform ([`../../roc-stdio/platform.roc`](../../roc-stdio/platform.roc)), which does not emit browser records or Wasm snapshots.
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [ID Workspace Checks](../../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (`08:41 UTC`) plus `workflow_dispatch`.
+- [ID Roc Game Checks](../../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (`07:17 UTC`) plus `workflow_dispatch`.
+- [Patch-Series Exchange Contract](../../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification contract.

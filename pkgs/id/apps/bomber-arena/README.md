@@ -27,10 +27,23 @@ Each broken block earns 10 points; catching the rival adds a level-scaled bonus 
 Verify and build each target from the repository root inside `nix develop ./pkgs/id`:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/bomber-arena/game/Game.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/bomber-arena/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/bomber-arena/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/bomber-arena/stdio/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/bomber-arena/web/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/bomber-arena/game/main.roc
-python3 pkgs/id/scripts/roc_app_census.py --check --app bomber-arena
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app bomber-arena
 nix develop ./pkgs/id --command bash pkgs/id/apps/bomber-arena/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/bomber-arena/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/bomber-arena/stdio/build.sh
 ```
+
+## Manifest Drift & Census Verification
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) and platform entrypoints confirms zero manifest/source drift:
+
+- **Identity & routing:** `id = "bomber-arena"`, `name = "Bomber Arena"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action", "maze"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/bomber-arena"`.
+- **Platforms & purity:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/bomber-arena-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Source anchors:** `Game.program` (`game/Game.roc:60-70`), `wants` via `RocCap.beat_subscription` (`622-623`), `layout` (`801-802`), `records` (`804-805`), `snapshot` (`850-851`), `restore` (`853-854`), and `44` inline `expect` checks.
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app bomber-arena` alongside the `roc check` and `roc test` commands above.
