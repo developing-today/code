@@ -219,7 +219,7 @@ proptest! {
         prop_assert!(matches!(
             verify(&wrong_registry, &receipt, 150),
             Err(ReceiptError::Binding(BindingError::IdentityMismatch { .. }))
-        ));
+        ), "expected an identity-mismatch binding refusal");
 
         // Bound key with corrupted signature fails with BadSignature.
         let registry = bound_registry("node-signer", &issuer)?;
