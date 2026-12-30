@@ -288,8 +288,13 @@ proptest! {
             prop_assert!(false, "small seq must be valid");
             return Ok(());
         };
-        prop_assert!(!StoreError::Occupied { seq }.to_string().is_empty());
-        prop_assert!(!StoreError::MissingBody { id: Hash::from_bytes(id_bytes) }.to_string().is_empty());
+        // Hoisted out of prop_assert!: struct-variant braces in the
+        // stringified condition are parsed as a format string.
+        // Variants: event_types.rs:63 (Occupied), :70 (MissingBody).
+        let occupied = StoreError::Occupied { seq }.to_string();
+        let missing = StoreError::MissingBody { id: Hash::from_bytes(id_bytes) }.to_string();
+        prop_assert!(!occupied.is_empty());
+        prop_assert!(!missing.is_empty());
         prop_assert!(!StoreError::Unusable.to_string().is_empty());
         prop_assert!(!StoreError::NotMember.to_string().is_empty());
     }

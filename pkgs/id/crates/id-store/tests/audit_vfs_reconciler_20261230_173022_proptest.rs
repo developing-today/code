@@ -43,7 +43,10 @@ proptest! {
         };
         prop_assert_eq!(custom.seal_threshold, threshold);
         prop_assert_eq!(custom, ReconcileConfig { seal_threshold: threshold });
-        prop_assert!(!format!("{custom:?}").is_empty());
+        // Hoisted out of prop_assert!: format capture cannot expand
+        // inside the macro. Debug derive: vfs_reconciler.rs:65-66.
+        let custom_debug = format!("{custom:?}");
+        prop_assert!(!custom_debug.is_empty());
     }
 
     #[test]
@@ -179,7 +182,10 @@ proptest! {
         let err = ReconcileError::BrokenChain { head_generation };
         let rendered = err.to_string();
         prop_assert!(rendered.contains(&head_generation.to_string()));
-        prop_assert!(!format!("{err:?}").is_empty());
+        // Hoisted out of prop_assert!: format capture cannot expand
+        // inside the macro. Debug derive: vfs_reconciler.rs:125-126.
+        let err_debug = format!("{err:?}");
+        prop_assert!(!err_debug.is_empty());
         prop_assert_eq!(err.clone(), ReconcileError::BrokenChain { head_generation });
         let err_ref: &dyn std::error::Error = &err;
         prop_assert_eq!(err_ref.to_string(), rendered);
