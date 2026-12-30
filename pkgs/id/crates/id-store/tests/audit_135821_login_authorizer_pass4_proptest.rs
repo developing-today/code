@@ -150,7 +150,7 @@ proptest! {
                 t0,
             )
             .map_err(err_case)?;
-        prop_assert!(matches!(enrol_resp, LoginResponse::Binding(_)));
+        prop_assert!(matches!(enrol_resp, LoginResponse::Binding(_)), "expected a Binding response");
 
         // Duplicate enrolment for already-bound account must fail (#5885 invariant 2).
         prop_assert!(auth
@@ -190,7 +190,7 @@ proptest! {
                 t0 + 1,
             )
             .map_err(err_case)?;
-        prop_assert!(matches!(verified, LoginResponse::Verified(_)));
+        prop_assert!(matches!(verified, LoginResponse::Verified(_)), "expected a Verified response");
 
         // Replaying the same challenge response must fail (single-use consumption).
         prop_assert!(auth
