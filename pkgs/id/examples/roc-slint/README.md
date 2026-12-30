@@ -95,6 +95,23 @@ This is the software-rendered Slint comparison slice for
 claim accessibility, IME, device support, performance, or promotion over
 the existing egui/Iced presenters. No benchmark or ranking is included.
 
+## Host ABI & Platform Contract
+
+- Runs import-free `wasm32` guests via [`../roc-egui/src/guest.rs`](../roc-egui/src/guest.rs)
+  (`id_roc_web_guest`), binding 9 exports from [Web Wasm ABI v1](../roc-web-wasm/ABI.md)
+  (`memory`, `web_abi_version() -> 1`, `web_init`, `web_alloc`, `web_free`, `web_update`,
+  `web_records`, `web_view`, and `web_out_len`) out of the 14 `web_*` exports + `memory`,
+  with 64 MiB linear memory, 500M fuel per call group, 256 KiB input, and 1 MiB output caps.
+- Leaves `web_layout`, `web_wants` (governed by
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)),
+  `web_snapshot`, `web_restore`, `web_error_ptr`, and `web_error_len` unused,
+  matching [`apps/study/app.toml`](../../apps/study/app.toml) (`purity = "pure"`,
+  `permissions = []`).
+- Distinct from the 8-callback [Plaza ABI v1](../roc-world/ABI.md) (16 `plaza_*`
+  exports + `memory`, `plaza_abi_version() -> 1`) and the native `x64musl` 3-callback
+  stdio platform in [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
+
 ## Scheduled CI coverage
 
 Scheduled validation for `pkgs/id` (including this Slint comparison slice) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), governed for producer patch exchanges by [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md), and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
