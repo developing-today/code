@@ -48,14 +48,14 @@ proptest! {
         prop_assert!(matches!(
             verify_rebuild(&tampered, &snap1.digest, &namespace, head, &rows),
             Err(NamespaceSnapshotError::DigestMismatch { .. })
-        ));
+        ), "expected the asserted variant");
 
         // Mismatched namespace triggers RebuildMismatch.
         let other_ns = format!("{namespace}-other");
         prop_assert!(matches!(
             verify_rebuild(&snap1.bytes, &snap1.digest, &other_ns, head, &rows),
             Err(NamespaceSnapshotError::RebuildMismatch { journal_head }) if journal_head == head
-        ));
+        ), "expected the asserted variant");
     }
 
     /// `export` rejects duplicate keys (`DuplicateKey`), rows with `last_seq > journal_head`
@@ -72,7 +72,7 @@ proptest! {
         prop_assert!(matches!(
             export("ns", head, &[r1, r2]),
             Err(NamespaceSnapshotError::DuplicateKey(k)) if k == key
-        ));
+        ), "expected the asserted variant");
 
         // Row written after journal_head rejected.
         let late_seq = head + late_delta;
@@ -81,14 +81,14 @@ proptest! {
             export("ns", head, &[late]),
             Err(NamespaceSnapshotError::AfterHead { last_seq, journal_head, .. })
                 if last_seq == late_seq && journal_head == head
-        ));
+        ), "expected the asserted variant");
 
         // journal_head > i64::MAX rejected with TooLarge.
         let too_big = (i64::MAX as u64) + 1;
         prop_assert!(matches!(
             export("ns", too_big, &[]),
             Err(NamespaceSnapshotError::TooLarge("journal_head"))
-        ));
+        ), "expected the asserted variant");
 
         // Empty snapshot reads back as None and verifies against empty rebuild.
         let empty = export("ns", head, &[]).unwrap();

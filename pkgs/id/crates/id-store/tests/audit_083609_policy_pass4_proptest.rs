@@ -62,7 +62,7 @@ proptest! {
         prop_assert_eq!(copied, a);
         prop_assert_eq!(cloned, a);
         prop_assert_eq!(a == b, b == a);
-        prop_assert!(!format!("{a:?}").is_empty());
+        { let a_debug = format!("{a:?}"); prop_assert!(!a_debug.is_empty()); }
     }
 
     #[test]

@@ -57,7 +57,7 @@ proptest! {
         }
 
         let baseline = fold_rotation_chain(&root_id, &currency, None, &entries);
-        prop_assert_eq!(baseline.status, ChainStatus::Settled);
+        prop_assert_eq!(&baseline.status, &ChainStatus::Settled);
         prop_assert_eq!(baseline.active_generation(), steps as u64);
         prop_assert_eq!(baseline.active_key(), &issuer_id(&keys[steps]));
         prop_assert!(baseline.is_active_key(&issuer_id(&keys[steps])));
@@ -129,7 +129,7 @@ proptest! {
         prop_assert!(matches!(
             conflicted.status,
             ChainStatus::Conflicted { generation: 1, ref candidates } if candidates.len() == 2
-        ));
+        ), "expected the asserted variant");
         prop_assert_eq!(conflicted.active_generation(), 0);
 
         let mut rec_rot = IssuerRotation::unsigned(
@@ -191,7 +191,7 @@ proptest! {
         prop_assert!(matches!(
             sign_rotation(&k0, 0, None, &self_rot, vec![]),
             Err(SignError::Rotation(RotationError::RoutineSuccessorIsAuthor))
-        ));
+        ), "expected the asserted variant");
 
         // Routine rotation with asserted_compromise_from is refused.
         let mut bad_comp = IssuerRotation::unsigned(
@@ -223,7 +223,7 @@ proptest! {
         prop_assert!(matches!(
             check_rotation(&bad_kind, &valid),
             Err(RotationError::KindMismatch { .. })
-        ));
+        ), "expected the asserted variant");
         prop_assert!(references_rotation(&[h(seed + 5), h(seed + 6)], &h(seed + 6)));
         prop_assert!(!references_rotation(&[h(seed + 5)], &h(seed + 6)));
 

@@ -55,7 +55,7 @@ proptest! {
         let ns = NamespaceId::new([ns_byte; 32]);
         let res = SubscriberContext::new(scope.clone(), ns);
         if scope.is_empty() || scope.len() > MAX_LABEL_BYTES {
-            prop_assert!(matches!(res, Err(SubscribeError::Malformed { .. })));
+            prop_assert!(matches!(res, Err(SubscribeError::Malformed { .. })), "expected the asserted variant");
         } else {
             let ctx = res.unwrap();
             prop_assert_eq!(ctx.tenant_scope(), scope.as_slice());
@@ -82,7 +82,7 @@ proptest! {
         prop_assert!(matches!(
             StreamSubscription::subscribe(&lifecycle, &[], 0, ctx.clone(), false),
             Err(SubscribeError::Unauthorized)
-        ));
+        ), "expected the asserted variant");
 
         // Wrong namespace fails with ScopeMismatch.
         let wrong_ns = NamespaceId::new([ns_byte.wrapping_add(1); 32]);
@@ -90,7 +90,7 @@ proptest! {
         prop_assert!(matches!(
             StreamSubscription::subscribe(&lifecycle, &[], 0, wrong_ctx, true),
             Err(SubscribeError::ScopeMismatch { .. })
-        ));
+        ), "expected the asserted variant");
 
         let mut sub = StreamSubscription::subscribe(&lifecycle, &[], 0, ctx, true).unwrap();
         prop_assert_eq!(sub.head(), 0);
@@ -98,11 +98,11 @@ proptest! {
         prop_assert!(sub.is_caught_up());
 
         // Unauthorized poll and max_items == 0 both fail closed without advancing terminal state.
-        prop_assert!(matches!(sub.poll(max_items, false), Err(SubscribeError::Unauthorized)));
-        prop_assert!(matches!(sub.poll(0, true), Err(SubscribeError::InvalidMaxItems)));
+        prop_assert!(matches!(sub.poll(max_items, false), Err(SubscribeError::Unauthorized)), "expected the asserted variant");
+        prop_assert!(matches!(sub.poll(0, true), Err(SubscribeError::InvalidMaxItems)), "expected the asserted variant");
 
         // Resolve target re-checks authorization and reports Live at genesis.
-        prop_assert!(matches!(sub.resolve_target(false), Err(SubscribeError::Unauthorized)));
+        prop_assert!(matches!(sub.resolve_target(false), Err(SubscribeError::Unauthorized)), "expected the asserted variant");
         let view = sub.resolve_target(true).unwrap();
         prop_assert_eq!(
             view,
@@ -134,6 +134,6 @@ proptest! {
         prop_assert!(matches!(
             sub.poll(max_items, true),
             Err(SubscribeError::AlreadyTerminal)
-        ));
+        ), "expected the asserted variant");
     }
 }

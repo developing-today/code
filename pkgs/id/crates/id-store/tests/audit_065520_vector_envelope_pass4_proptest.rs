@@ -161,12 +161,12 @@ proptest! {
         prop_assert!(matches!(
             consumer.complete(&job_key, &artifact),
             Err(VectorJobError::InvalidSignature)
-        ));
+        ), "expected the asserted variant");
 
         // Registering allows completion to succeed.
         prop_assert!(consumer.register_envelope(env));
         prop_assert_eq!(consumer.registered_envelope_count(), 1);
         let outcome = consumer.complete(&job_key, &artifact).unwrap();
-        prop_assert!(matches!(outcome, IndexOutcome::Indexed { .. }));
+        prop_assert!(matches!(outcome, IndexOutcome::Indexed { .. }), "expected the asserted variant");
     }
 }

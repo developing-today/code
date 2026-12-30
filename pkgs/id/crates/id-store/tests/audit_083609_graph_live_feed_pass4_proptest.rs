@@ -9,6 +9,7 @@ use id_core::graph::live_query::SubQuerySpec;
 use id_core::graph::live_sub::{HostConfig, SubError, SubId, VisKey};
 use id_core::graph::live_sub_wire::{ClientFrame, HostFrame, Refusal};
 use id_store::graph_index::GraphIndex;
+use id_store::graph_index::{SubId, VisKey};
 use id_store::graph_live_feed::{
     AuthorizedSubscription, CommitDispatch, GraphIndexLiveAdapter, LiveFeedError,
     LiveSubAuthorizer, SessionHandle,
@@ -48,7 +49,7 @@ proptest! {
             ring_cap,
         });
         prop_assert_eq!(adapter.driver().feed_count(), 0);
-        prop_assert!(!format!("{adapter:?}").is_empty());
+        { let adapter_debug = format!("{adapter:?}"); prop_assert!(!adapter_debug.is_empty()); }
 
         let mut handles = Vec::with_capacity(count);
         for expected in 1..=count {
