@@ -387,7 +387,7 @@ proptest! {
             policy: alt_policy,
             ..grant
         };
-        let mut replay_guest = ScalarGuest::new(alt_req_id, descriptor_id);
+        let mut replay_guest = ScalarGuest::new(alt_req_id, descriptor_id.clone());
         prop_assert!(journal.replay(&mut replay_guest, &alt_grant).is_err());
         prop_assert!(replay_guest.events.is_empty());
     }
