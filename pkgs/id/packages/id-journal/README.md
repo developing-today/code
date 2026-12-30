@@ -33,6 +33,7 @@ Run with the [pinned compiler](../../nix/roc-version):
 
 ```sh
 nix develop ./pkgs/id --command roc check pkgs/id/packages/id-journal/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-journal/tests/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-journal/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-journal/tests/package.roc
 ```
@@ -92,5 +93,6 @@ head (`Err(UnexpectedHead)` on mismatch, returning no prefix handle):
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
-- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
-- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) and on `workflow_dispatch`.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) and on `workflow_dispatch`.
+- [Patch-Series Exchange Protocol](../../../../doc/living/patch-series-exchange.md) — governs producer/consumer patch bundles for `pkgs/id/` changes.
