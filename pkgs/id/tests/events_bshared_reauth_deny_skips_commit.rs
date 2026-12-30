@@ -1,4 +1,11 @@
 //! Reauthorization denial commit-skip oracle for `EventsAdmission::admit_batch_shared` (P-WR-02, issue #10192).
+//!
+//! ABI boundary note (Refs #20792, Refs #20785): This host-side integration
+//! test executes strictly above the Roc guest ABI boundaries documented in
+//! `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`),
+//! `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`),
+//! and `pkgs/id/examples/roc-stdio/platform.roc`; it defines no `extern "C"`,
+//! `roc_fx_*`, or `#[no_mangle]` FFI exports.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
