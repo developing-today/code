@@ -134,4 +134,9 @@ ramp, a lane bonus, a bumper, the flippers, multiball, whole bot games won
 and lost button-only, the weak-plunge return, tilt and grades, escalation,
 snapshots (current, forged and legacy) and input. `test-web.mjs` runs the
 web build against an independent fixed-point model, renderer and bot.
-- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 27 `expect` checks in `game/Game.roc`
+
+## Manifest Drift Audit (`app.toml`)
+
+- **Audited against `origin/main` (`d938d447943d`) on `2026-12-30T17:56:04Z`:**
+  - [`app.toml`](app.toml) parses cleanly: `id = "pinball-table"`, `name = "Pinball Table"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/pinball-table"`, `wasm_bundle = "web/pinball-table-web.wasm"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`.
+  - [`game/Game.roc`](game/Game.roc) exports `program` (`game/Game.roc:71-81`) and `stdio_program` (`game/Game.roc:82-87`), subscribes to `time.tick:50` via `wants` while `m.phase == "play"` and `{}` otherwise (`game/Game.roc:810-811`), and contains `34` inline `expect` assertions (`game/Game.roc:997-1320`; stale duplicate `27` bullet removed).
