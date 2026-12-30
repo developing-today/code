@@ -29,7 +29,8 @@ rop_assert!(reg
                 reason: RevocationReason::KeyCompromise,
                 recorded_at: 0,
             })
-            .is_ok(), "expected the asserted outcome")rop_assert!(reg
+            .is_ok(), "expected the asserted outcome");
+        prop_assert!(reg
             .admit(String::from("r4"), k2, String::from("p2"), t0, 1, None, vec![4])
             .is_ok());
 

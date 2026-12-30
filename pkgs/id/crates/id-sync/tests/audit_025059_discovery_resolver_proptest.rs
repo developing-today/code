@@ -262,7 +262,8 @@ proptest! {
         let key_b_bytes = SigningKey::from_bytes(&seed_b).verifying_key().to_bytes();
         prop_assert_eq!(registry_offer(&r2, &key_b_bytes), Offer::Absent);
 
-        let rows = search(&[r1, r2], "", NOW);
+        let regs = [r1, r2];
+        let rows = search(&regs, "", NOW);
         prop_assert_eq!(rows.len(), 2);
         prop_assert_eq!(rows[0].announcement.announcement.name.as_str(), "Anchor");
         prop_assert_eq!(rows[1].announcement.announcement.name.as_str(), "Zephyr");
