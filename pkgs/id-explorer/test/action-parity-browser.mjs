@@ -35,6 +35,7 @@ async function run(page,app,width,fault=false) {
   const button = name => keys.getByRole("button",{name,exact:true});
   const records = async () => JSON.parse(await page.textContent("#records"));
   const ready = () => page.waitForSelector("body[data-state=ready]");
+  if (app === "wildfire-spread") await page.clock.setFixedTime(new Date(1797646291436));
   await page.goto(base+"?app="+app);
   await ready();
   await page.evaluate(() => document.fonts.ready.then(() => true));
@@ -51,6 +52,11 @@ async function run(page,app,width,fault=false) {
     const mismatch = effect(state,expected);
     const observed = Object.fromEntries(mismatch.map(field=>[field,state[field]]));
     console.log(JSON.stringify({app,width,context,...report,mismatch,observed}));
+    if (app === "wildfire-spread") {
+      assert.deepEqual(report.findings,[]);
+      assert.deepEqual(report.unknown,[]);
+      assert.deepEqual(mismatch,[]);
+    }
     return {report,mismatch};
   }
   async function activate(key,context,expected) {
@@ -75,7 +81,30 @@ async function run(page,app,width,fault=false) {
     });
     return inspect(context,expected);
   }
-  if (fault) {
+  if (app === "wildfire-spread") {
+    const surface = page.locator("#surface");
+    const level = keys.locator('[data-key="v"]:visible');
+    await inspect("initial",{ticks:0});
+    assert.equal(await level.count(),1);
+    await activate("n","step",{ticks:1});
+    const {score,saved} = await records();
+    assert.equal(await level.count(),0);
+    await page.reload();
+    await ready();
+    await inspect("reload",{ticks:1,score,saved});
+    assert.equal(await level.count(),0);
+    const paid = {ticks:1,score:score-50,saved};
+    if (width === 1280) {
+      await surface.press("h");
+      await inspect("keyboard-hint",paid);
+    } else {
+      await activate("h","hint",paid);
+    }
+    assert.match(await surface.textContent(),/nearest legal ring square/);
+    await activate("help","help",paid);
+    assert.match(await surface.textContent(),/Cut downwind first/);
+    assert.equal(await keys.locator('[data-key="h"]:visible').count(),0);
+  } else if (fault) {
     const launch = button("Launch");
     await launch.evaluate(node => { node.hidden = true; });
     assert.ok((await inspect("negative-hidden",{})).report.findings.includes("missing:launch"));
@@ -127,11 +156,12 @@ try {
     await page.close();
     await checkDockyard(await open(360),base);
   } else {
+    const focused = process.argv.includes("--wildfire");
     for (const width of [360,390,1280]) {
-      for (const app of ["dockyard-dash","crank-castle","drift-salvage"]) {
+      for (const app of focused ? ["wildfire-spread"] : ["dockyard-dash","crank-castle","drift-salvage","wildfire-spread"]) {
         const page = await open(width);
         try { await run(page,app,width); }
-        catch (error) { console.log(JSON.stringify({app,width,unsupported:error.message.split("\n")[0]})); }
+        catch (error) { if (focused) throw error; console.log(JSON.stringify({app,width,unsupported:error.message.split("\n")[0]})); }
         finally { await page.close(); }
       }
     }
