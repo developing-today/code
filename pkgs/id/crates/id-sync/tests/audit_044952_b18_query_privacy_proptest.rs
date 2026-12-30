@@ -4,6 +4,14 @@
 //! invariants for `PrivacyPolicy`, `release`, `Disclosure`, `ReleaseSummary`,
 //! and `Gate` enforcement/pruning.
 //! Refs #10264, Refs #4406, Refs #25105.
+//!
+//! ## ABI.md Boundary Note
+//! Federation B18 query-privacy property tests in `id-sync` validate pure-Rust disclosure/gate invariants and do not touch Roc platform FFI bindings.
+//! Canonical Roc host ABI specifications and platform bindings live in:
+//! - `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`)
+//! - `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`)
+//! - `pkgs/id/examples/roc-stdio/platform.roc`
+//! Verified zero FFI/binding drift at commit `3e085b864d676c8e4fef87a3905f38c7b256ea49` (Refs #20792, Refs #20785).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

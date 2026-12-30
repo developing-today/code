@@ -56,9 +56,12 @@ bank entry`.
   `init : U64 -> Model` ignores the host `U64` seed/mode code and always opens UTC day `0`.
 - Distinct from the 8-callback Wasm host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1: 16 `plaza_*`
-  exports + `memory`, `plaza_abi_version() -> 1`) and
+  exports + `memory`, `plaza_abi_version() -> 1`, plus paired startup profile
+  getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1: 14
-  `web_*` exports + `memory`, `web_abi_version() -> 1`): the 3-callback
+  `web_*` exports + `memory`, `web_abi_version() -> 1`, 12 required exports
+  plus 2 optional diagnostic exports `web_error_ptr`/`web_error_len`): the 3-callback
   `roc-stdio` platform omits `layout`, `records`, `wants` (see
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
   `snapshot`, and `restore`.
