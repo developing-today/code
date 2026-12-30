@@ -189,11 +189,16 @@ proptest! {
         rt.block_on(async {
             let state = state_with(journal(1), &BTreeSet::new(), true);
             let (left, right) = tokio::io::duplex(1 << 16);
-            let (_left_recv, mut left_send) = tokio::io::split(left);
+            let (left_recv, mut left_send) = tokio::io::split(left);
             let (mut right_recv, mut right_send) = tokio::io::split(right);
 
             write_frame_to(&mut left_send, &payload).await.unwrap();
             drop(left_send);
+            // The peer side must be FULLY dropped for EOF to reach the
+            // answerer (split halves share one DuplexStream) — holding
+            // left_recv open hangs read_turn forever (the same defect
+            // class as the r174/083416 gossip tests in rounds 4 and 7).
+            drop(left_recv);
 
             let outcome = answer_exchange(&state, &mut right_recv, &mut right_send).await;
             assert!(outcome.is_err());
