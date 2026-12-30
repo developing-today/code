@@ -102,4 +102,4 @@ qualification, including another independent component consumer.
 
 Scheduled validation for `pkgs/id` workspace crates is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
 
-Related living workflow and handoff contracts: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`) and the [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) (`r3` flat Drive patch-series handoff).
+Related living workflow and handoff contracts: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`, with `5`–`180` minute per-job timeouts) and the [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) (`r3` flat Drive patch-series handoff).
