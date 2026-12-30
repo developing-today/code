@@ -53,3 +53,13 @@ set `id serve` loads by default or the counts host tests assert.
   (matching `purity = "pure"` and `permissions = []` in `app.toml`), governed
   by [`WANTS_PROTOCOL.md`](../../../crates/id-caps/WANTS_PROTOCOL.md) and
   [`ABI.md#capability-protocol`](../../roc-world/ABI.md#capability-protocol).
+
+## Private export
+
+In Launchpad, choose **Export notes**, then **Download notes.json**.
+The browser saves a UTF-8 JSON array of the pinned strings, oldest first,
+without session metadata or an upload. An empty wall offers no file.
+Export again after edits or reload. Clear does not delete downloaded files.
+The pure guest only signals the request. Native, stdio and protocol hosts
+show the notes inline for copying. The sidecar's native folder is a design
+example and no guest filesystem permission is required.

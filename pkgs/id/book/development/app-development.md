@@ -455,7 +455,7 @@ kind = "local-fs-access"
 divergence = "feature-extended"
 summary = "The export action writes the pinned notes into a dedicated per-world folder on the local machine."
 affects_other_platforms = false
-other_platform_behavior = "Web, terminal, HTTP and Gemini clients see the same notes inline; export only records the request and writes no file."
+other_platform_behavior = "Launchpad offers a local JSON download. Terminal, HTTP and Gemini show notes inline only."
 requires_capabilities = ["fs.sandbox.write"]
 ```
 
@@ -476,7 +476,7 @@ The validator then prints the pre-flight card each platform's client would be sh
 
 ```text
 [roc-web-wasm] world notes-wall — feature-extended
-  only on roc-world: local-export-folder. Here: Web, terminal, HTTP and Gemini clients see the same notes inline; export only records the request and writes no file.
+  only on roc-world: local-export-folder. Here: Launchpad offers a local JSON download. Terminal, HTTP and Gemini show notes inline only.
 ```
 
 The `roc-world` card lists the entry as active, with `needs: fs.sandbox.write`. Under the Track D severity scale, `feature-extended` means an explicit pre-connect notice and a single-click proceed. It never blocks the connection; only `rules-divergent` does.
