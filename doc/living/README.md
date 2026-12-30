@@ -102,3 +102,10 @@ Data files that are appended mechanically (e.g. dataset tables) may live beside 
 - r8 (2026-12-20): Added `program-status-tracker/` and `research-catalog/` living hubs (Wave 1, PR #28462 census verification).
 - r9 (2026-12-24): Indexed 25 existing living documents in `doc/living/` so the README index matches the folder contents.
 - r10 (2026-12-28): Indexed 21 existing living directories in `doc/living/` (`id-abi-evidence/` through `spec-gen/`) so the README index matches the folder contents.
+
+## Automation & Schedule Registry
+
+Scheduled workflows covering this area are indexed in the [Fleet Schedule Registry](../fleet-schedule-registry.md):
+
+- [`fleet-docs.yml`](../../.github/workflows/fleet-docs.yml) (`17 7 * * *`, daily at 07:17 UTC): Runs scheduled documentation maintenance and registry checks.
+- [`fleet-delivery.yml`](../../.github/workflows/fleet-delivery.yml) (`7,37 * * * *`, every 30 minutes at :07 and :37 UTC): Drives scheduled fleet delivery and automation dispatch.

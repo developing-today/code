@@ -170,3 +170,9 @@ world.leave     {}                         → ToolAction::Close; no charge
 ```
 
 After the tenth charged tool call, the next chargeable action is refused with `RefusedQuota` and the agent is parked with the `agent_parked` / `quota_exhausted` world event.
+## Canonical living specifications and CI
+
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) is the normative specification for declared capability wants, ceilings, and provider contracts enforced alongside `mcp_policy.rs`.
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary underlying world sessions targeted by the MCP bridge.
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.
