@@ -156,6 +156,12 @@ proptest! {
 
     /// A `world.move` event carrying extraneous `ChainExt` fields (such as a
     /// `tag`) is rejected by both `MoveChain::verify` and `verify_journaled`.
+    /// On current production the refusal happens even earlier than receipt:
+    /// `chain::sign` itself validates the extension (ChainExt::check,
+    /// id-store chain.rs:371-378 — a non-tag kind carrying a tag operation
+    /// is refused at construction), so the sign call is the first
+    /// assertion; a hand-forged encoding of the same extension (built
+    /// without chain::sign's check) is then refused by both verify paths.
     #[test]
     fn extraneous_chain_extensions_are_rejected(
         seed in any::<u8>(),
@@ -165,12 +171,7 @@ proptest! {
     ) {
         let key = make_key(seed);
         let author = author_bytes(&key);
-        let event = chain::sign(
-            &key,
-            0,
-            None,
-            Some(&input),
-            ChainExt {
+        let ext = ChainExt {
                 kind: MOVE_KIND.to_owned(),
                 group: Some(world_group(&world_id)),
                 after: Vec::new(),
@@ -192,12 +193,32 @@ proptest! {
                 chat: None,
                 anchor: None,
                 thread: None,
-            },
-        )
-        .map_err(|err| TestCaseError::fail(format!("chain::sign: {err}")))?;
+        };
+
+        // Construction-time refusal: chain::sign validates the extension
+        // first (chain.rs:593 ext.validate()).
+        prop_assert!(chain::sign(&key, 0, None, Some(&input), ext.clone()).is_err());
+
+        // Receipt-time refusal: the same extension hand-encoded into a
+        // header (Header::builder applies no ChainExt check) and signed
+        // directly, then presented to both verify paths.
+        let header = p2panda_core::Header::<ChainExt> {
+            version: 1,
+            public_key: key.verifying_key(),
+            signature: None,
+            payload_size: u64::try_from(input.len()).unwrap_or(u64::MAX),
+            payload_hash: Some(p2panda_core::Hash::new(&input)),
+            seq_num: 0,
+            backlink: None,
+            previous: Vec::new(),
+            extensions: Some(ext),
+        };
+        let mut header = header;
+        header.sign(&key);
+        let forged_bytes = header.to_bytes();
 
         let chain = MoveChain::new();
-        prop_assert!(chain.verify(&event.bytes, &world_id, &input, &author).is_err());
-        prop_assert!(chain.verify_journaled(&event.bytes, &world_id, &author).is_err());
+        prop_assert!(chain.verify(&forged_bytes, &world_id, &input, &author).is_err());
+        prop_assert!(chain.verify_journaled(&forged_bytes, &world_id, &author).is_err());
     }
 }
