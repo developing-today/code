@@ -123,10 +123,11 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app orb-merge
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capability protocol (`game/Game.roc:1175`)**: `wants = |_m| "{}"` declares
+- **Capability protocol (`game/Game.roc:1174-1175`)**: `wants = |_m| "{}"` declares
   zero subscriptions or host capability requests under
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
-  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (lines 22–23).
 ## Fleet Schedule & CI References
 
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:

@@ -54,3 +54,11 @@ The [load driver](../test/reach-load.mjs) runs against disposable workerd and SQ
 - **`live/session.mjs`**: Re-exports the two-seat session runtime from `../../id/examples/roc-web-wasm/web/live-session.mjs`.
 - **`live/races/course.mjs`**: Exports the 4 race course definitions in `events` (`summit-circuit`, `powder-gates`, `windward`, `skyline-roll`) alongside `clip(a, l, h)`, `race(id, stage = 1)`, `bend(s, z)`, `result(s)`, and `step(s, dt, axis, action, brake)`.
 - **`live/stage.sh`**: Enforces `Usage: bash live/stage.sh ./starter-stage.<id>/try` (exiting `2` on invalid arguments), stages `live/races/*`, `live/live.mjs`, `live/live.css`, `live/run-replay.mjs`, `live/session.mjs`, and `live/controls.mjs`, builds `live/driftline.wasm` with `--wasm-memory=8454144`, and emits `driftline.download` via `roc_kit_build.live_page`.
+
+## Fleet Schedule & CI References
+
+Automated verification and fleet delivery schedules for `pkgs/id-explorer` are tracked in the central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [fleet-delivery.yml](../../../.github/workflows/fleet-delivery.yml) — scheduled twice hourly at `7,37 * * * *` (UTC).

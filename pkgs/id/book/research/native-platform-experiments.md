@@ -89,9 +89,9 @@ Use a checkout that includes the [Roc migration trace](https://github.com/develo
 ```sh
 cd pkgs/id/examples/flock-lab
 plan=../flock-roc/migration.flock
-cargo run --locked --release -- --backend compare --birds 10000 --ticks 256 --plan "$plan"
-cargo run --locked --release -- --backend bevy --birds 10000 --ticks 256 --plan "$plan" --record flight.bin
-cargo run --locked --release --features live -- --live --backend bevy --birds 10000 --ticks 256 --plan "$plan"
+nix develop ../../ --command cargo run --locked --release -- --backend compare --birds 10000 --ticks 256 --plan "$plan"
+nix develop ../../ --command cargo run --locked --release -- --backend bevy --birds 10000 --ticks 256 --plan "$plan" --record flight.bin
+nix develop ../../ --command cargo run --locked --release --features live -- --live --backend bevy --birds 10000 --ticks 256 --plan "$plan"
 ```
 
 Choose an unused output path for each capture. Open `pkgs/id/examples/flock-view/index.html` and load `flight.bin` from the lab directory. Inspect a single bird before and after the flock converges. The initial synthetic preview is separate from the exported data. The live command runs the simulation again and requires `--live` first. Both paths use the same policy file. Omitting `--plan` selects the host's default rules.
