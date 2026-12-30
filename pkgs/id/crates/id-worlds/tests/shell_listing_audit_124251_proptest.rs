@@ -249,13 +249,15 @@ proptest! {
             prop_assert_eq!(result.compatibility, Compatibility::Matches);
         }
 
+        // By reference: EvidenceStanding is not Copy, and result is
+        // borrowed again by shows_current_compatibility() below.
         if report_passed {
             prop_assert_eq!(
-                result.evidence,
-                EvidenceStanding::Passed(EvidenceBasis::SelfReported)
+                &result.evidence,
+                &EvidenceStanding::Passed(EvidenceBasis::SelfReported)
             );
         } else {
-            prop_assert!(matches!(result.evidence, EvidenceStanding::Mismatch(_)));
+            prop_assert!(matches!(&result.evidence, EvidenceStanding::Mismatch(_)));
         }
 
         let expected_compat =

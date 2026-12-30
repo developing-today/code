@@ -11,7 +11,9 @@ use id_worlds::safety_appeal::{
     MAX_APPEAL_DETAIL_BYTES, QueueDecided, SignedAppeal,
 };
 use id_worlds::safety_report::MAX_FUTURE_SKEW_MS;
-use id_worlds::safety_transparency::{TransparencyEntry, TransparencyView};
+use id_worlds::safety_transparency::{
+    TRANSPARENCY_SCHEMA_VERSION, TransparencyEntry, TransparencyView, ViewSection,
+};
 use id_worlds::world_session::encode_hex;
 use proptest::prelude::*;
 
@@ -164,7 +166,19 @@ proptest! {
     ) {
         let key = SigningKey::from_bytes(&key_seed);
         let action_hash = encode_hex(&action_bytes);
-        let view = TransparencyView::default();
+        // TransparencyView has no Default (safety_transparency.rs:212
+        // derives Clone/Debug/PartialEq/Eq/Serialize only); its fields
+        // are pub (safety_transparency.rs:213) and ViewSection is
+        // Default (safety_transparency.rs:185), so an empty view is
+        // built directly, as in safety_appeal_b80.rs.
+        let view = TransparencyView {
+            schema_version: TRANSPARENCY_SCHEMA_VERSION,
+            world_id: String::new(),
+            world_actions: ViewSection::default(),
+            report_closures: ViewSection::default(),
+            appeal_decisions: ViewSection::default(),
+            journal_torn_tail: false,
+        };
         let mut log = AppealLog::new();
 
         let future_ts = now_ms
@@ -175,7 +189,10 @@ proptest! {
             unreachable!();
         };
         let res = log.file(future_appeal, &view, &AllowAllStanding, &NoneDecided, now_ms, None);
-        prop_assert!(matches!(res, Err(AppealError::FromTheFuture { .. })));
+        // Hoisted: struct-pattern braces break prop_assert!'s
+        // format-string stringification.
+        let from_future = matches!(res, Err(AppealError::FromTheFuture { .. }));
+        prop_assert!(from_future);
         prop_assert!(log.is_empty());
 
         let Ok(valid_time_appeal) = SignedAppeal::sign(&action_hash, "missing action", now_ms, &key)

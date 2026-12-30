@@ -157,26 +157,32 @@ proptest! {
 
         // Unsupported version 0 and > MAX_JOURNAL_VERSION must fail without mutating builder.
         let zero_ver = header_line("bad-zero", 0);
-        prop_assert!(matches!(
+        // Hoisted: prop_assert! stringifies its condition as a format
+        // string, so a struct pattern's braces break it.
+        let zero_ver_rejected = matches!(
             builder.add_world("bad-zero", Cursor::new(zero_ver.as_bytes())),
             Err(GrowthError::UnsupportedJournalVersion { version: 0, .. })
-        ));
+        );
+        prop_assert!(zero_ver_rejected);
         let high_ver_num = MAX_JOURNAL_VERSION.saturating_add(bad_version_offset);
         let high_ver = header_line("bad-high", high_ver_num);
-        prop_assert!(matches!(
+        let high_ver_rejected = matches!(
             builder.add_world("bad-high", Cursor::new(high_ver.as_bytes())),
             Err(GrowthError::UnsupportedJournalVersion { version, .. }) if version == high_ver_num
-        ));
+        );
+        prop_assert!(high_ver_rejected);
 
         // Empty and torn-tail-only journals must fail with MissingHeader.
-        prop_assert!(matches!(
-            builder.add_world("empty-world", Cursor::new(b"" as &[u8])),
+        let empty_rejected = matches!(
+            builder.add_world("empty-world", Cursor::new(b"".as_slice())),
             Err(GrowthError::MissingHeader { .. })
-        ));
-        prop_assert!(matches!(
-            builder.add_world("torn-only", Cursor::new(b"{\"entry\":\"created\"" as &[u8])),
+        );
+        prop_assert!(empty_rejected);
+        let torn_rejected = matches!(
+            builder.add_world("torn-only", Cursor::new(b"{\"entry\":\"created\"".as_slice())),
             Err(GrowthError::MissingHeader { .. })
-        ));
+        );
+        prop_assert!(torn_rejected);
 
         // Malformed line reports exact 1-based line number including blank lines.
         let mut bad_lines = header_line("malformed-world", 1);
@@ -186,10 +192,11 @@ proptest! {
         bad_lines.push_str("not-valid-json\n");
         let expected_line = u64::try_from(leading_blanks.saturating_add(2))
             .map_err(|e| TestCaseError::fail(format!("line conversion: {e}")))?;
-        prop_assert!(matches!(
+        let malformed_rejected = matches!(
             builder.add_world("malformed-world", Cursor::new(bad_lines.as_bytes())),
             Err(GrowthError::Malformed { line, .. }) if line == expected_line
-        ));
+        );
+        prop_assert!(malformed_rejected);
 
         // Finished view contains only the valid worlds in ascending lexicographical order.
         let growth = builder.finish();

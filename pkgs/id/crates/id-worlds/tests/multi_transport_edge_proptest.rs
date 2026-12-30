@@ -71,8 +71,11 @@ proptest! {
             };
             prop_assert_eq!(validate_res.clone(), Err(expected.clone()));
             let rendered = expected.to_string();
-            prop_assert!(rendered.contains(&format!("{min_carrier:?}")));
-            prop_assert!(rendered.contains(&format!("{read_carrier:?}")));
+            // Hoisted: format captures cannot expand inside prop_assert!.
+            let min_name = format!("{min_carrier:?}");
+            let read_name = format!("{read_carrier:?}");
+            prop_assert!(rendered.contains(&min_name));
+            prop_assert!(rendered.contains(&read_name));
         } else if write_carrier.security_tier() < min_tier {
             let expected = TransportError::CarrierDowngrade {
                 required: min_carrier,
@@ -101,10 +104,13 @@ proptest! {
             let msg = TransportError::ReadOnlyCarrier(CarrierKind::Gopher).to_string();
             prop_assert!(msg.contains("Gopher"));
             if min_tier > 0 {
-                prop_assert!(matches!(
+                // Hoisted: struct-pattern braces break prop_assert!'s
+                // format-string stringification.
+                let downgrade = matches!(
                     validate_res,
                     Err(TransportError::CarrierDowngrade { .. })
-                ));
+                );
+                prop_assert!(downgrade);
             }
         }
     }
@@ -302,7 +308,9 @@ proptest! {
         prop_assert!(m_json.contains("\"thread_id\":\"\""));
         let m_rt: ExternalChatMessage = serde_json::from_str(&m_json)
             .map_err(|e| TestCaseError::fail(format!("de msg: {e}")))?;
-        prop_assert_eq!(m_rt, msg_empty_thread);
+        // By reference: ExternalChatMessage is not Copy and m_rt is
+        // borrowed again below.
+        prop_assert_eq!(&m_rt, &msg_empty_thread);
 
         let mut m_val = serde_json::to_value(&m_rt)
             .map_err(|e| TestCaseError::fail(format!("to_value msg: {e}")))?;
