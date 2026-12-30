@@ -221,7 +221,7 @@ proptest! {
                     // At Started stage, entity is still routed at source (in_transit_status is None).
                     prop_assert!(coord.in_transit_status(&entity, t0).is_none());
 
-                    prop_assert!(coord.mark_export_dispatched(&hid, t0 + 10).is_ok());
+                    prop_assert!(coord.mark_export_dispatched(&hid).is_ok());
                     prop_assert!(coord.in_transit_status(&entity, t0 + 10).is_none());
 
                     let exp = make_export_receipt(
@@ -337,7 +337,7 @@ proptest! {
         ));
 
         if dispatched {
-            prop_assert!(coord.mark_export_dispatched("hid-1", 110).is_ok());
+            prop_assert!(coord.mark_export_dispatched("hid-1").is_ok());
             prop_assert!(matches!(
                 coord.cancel("hid-1", "late-cancel", false),
                 Err(CoordinatorError::ExportAlreadyCommitted)

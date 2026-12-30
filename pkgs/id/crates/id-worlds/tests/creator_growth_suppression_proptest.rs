@@ -155,7 +155,7 @@ proptest! {
             prop_assert!(matches!(
                 builder.add_world(&other_world, Cursor::new(valid_journal.as_bytes())),
                 Err(GrowthError::WrongWorld { .. })
-            ));
+            ), "expected WrongWorld");
         }
     }
 }

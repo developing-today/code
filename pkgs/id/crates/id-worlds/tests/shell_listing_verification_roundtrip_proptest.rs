@@ -142,7 +142,7 @@ proptest! {
             payload,
             ProgramSpec {
                 name: "regular-program",
-                version,
+                version: u64::from(version),
                 licence: None,
                 description: None,
                 categories: &[],

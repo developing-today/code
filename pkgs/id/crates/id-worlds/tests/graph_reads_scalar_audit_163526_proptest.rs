@@ -167,8 +167,8 @@ proptest! {
                             prop_assert_eq!(data.as_bytes(), payload.as_slice());
                         } else {
                             prop_assert_eq!(encoding, "base64");
-                            let decoded = STANDARD.decode(data);
-                            prop_assert_eq!(decoded.ok().as_deref(), Some(payload.as_slice()));
+                            let decoded = STANDARD.decode(data).ok();
+                            prop_assert_eq!(decoded.as_deref(), Some(payload.as_slice()));
                         }
                     }
 
