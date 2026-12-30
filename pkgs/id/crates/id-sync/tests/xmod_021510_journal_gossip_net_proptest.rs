@@ -302,8 +302,8 @@ proptest! {
 
         prop_assert!(opened.turns <= MAX_TURNS);
         prop_assert!(answered.turns <= MAX_TURNS);
-        prop_assert_eq!(opened.admitted, seqs_b.difference(&seqs_a).count() as u64);
-        prop_assert_eq!(answered.admitted, seqs_a.difference(&seqs_b).count() as u64);
+        prop_assert_eq!(opened.admitted, seqs_b.difference(&seqs_a).count());
+        prop_assert_eq!(answered.admitted, seqs_a.difference(&seqs_b).count());
 
         let Ok(guard_a) = a.lock() else {
             return Err(TestCaseError::fail("mutex A poisoned"));
