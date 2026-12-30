@@ -89,8 +89,9 @@ proptest! {
         prop_assert_eq!(out_b.metadata, PutOutcome::Inserted);
         prop_assert!(!out_b.newly_stored_bytes);
 
+        let verified_a = store.get_verified_bytes(&a.blob.content_id).unwrap();
         prop_assert_eq!(
-            store.get_verified_bytes(&a.blob.content_id).unwrap().as_deref(),
+            verified_a.as_deref(),
             Some(payload.as_slice()),
         );
 
@@ -157,7 +158,7 @@ proptest! {
         prop_assert!(matches!(
             store.delete_unpinned_blob(&obj.id),
             Err(BlobObjectStoreError::BlobPinned { .. })
-        ));
+        ), "expected the blob to be refused as pinned");
 
         // Unpin is idempotent and re-enables deletion.
         prop_assert!(store.unpin_content(&cid, &reason).unwrap());
