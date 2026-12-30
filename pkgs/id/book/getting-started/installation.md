@@ -11,10 +11,16 @@ All commands below run inside `pkgs/id/`.
 ## Enter the development shell (Nix route)
 
 ```bash
+# Inside pkgs/id/
 nix develop
+
+# Or from the repository root for one-off commands (used by CI and Fleet):
+nix develop ./pkgs/id --command cargo build --manifest-path pkgs/id/Cargo.toml
 ```
 
-The dev shell provides the full tool set the README lists: Rust 1.99.1,
+The dev shell provides the full tool set the README lists: Rust 1.99.1
+(pinned in `pkgs/id/rust-toolchain.toml`; `pkgs/id/Cargo.toml` sets
+`rust-version = "1.96"` and `edition = "2024"`),
 clippy, rustfmt, cargo-llvm-cov, cargo-audit, cargo-machete, `just`, Bun,
 TypeScript, Chromium, and Firefox. The Cargo route below needs only Rust
 for the library build, and Rust plus Bun for the web build.
@@ -32,8 +38,10 @@ just build
 `just build-lib` runs the `lib` variant of `scripts/build.sh`;
 `just build` runs the `web` variant, which builds the TypeScript frontend
 in `pkgs/id/web/` first and embeds the result in the binary. The matching
-serve recipes are `just serve-lib` (which runs
-`cargo run -- serve`) and `just serve` (which runs
+serve recipes in `pkgs/id/justfile` are `just serve-lib` (which runs
+`cargo run -- serve`), `just serve` (which builds frontend assets via the
+`web` recipe first and then invokes `serve-web`), and `just serve-web`
+(which skips asset building and runs
 `cargo run --features web -- serve --web`).
 
 The two Nix packages in `pkgs/id/flake.nix` install the same single `id`
@@ -193,6 +201,15 @@ even has an `id id` command that prints the node's identity — and a
 system `id` on the `PATH` prints user and group IDs instead of the two
 lines above. If `id --version` does not print both lines, the binary on
 your `PATH` is not the one this chapter built.
+
+## Scheduled CI & Fleet Registry
+
+Automated `pkgs/id` build and check schedules are tracked in the repository's
+central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC), plus `workflow_dispatch`.
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
 
 Next: [Quickstart](quickstart.md) runs one complete
 store, fetch, tag, and find pass against a fresh data directory.
