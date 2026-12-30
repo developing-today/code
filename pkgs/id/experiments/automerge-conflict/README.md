@@ -13,3 +13,11 @@ lifecycle scripts disabled, then run `bun verify.mjs`. Success emits
 `AUTOMERGE_CONFLICT_OK`. This does not claim that ID should adopt Automerge,
 that its merge order is an application policy, or that it provides
 authorization, production integration, interoperability or performance.
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are cataloged in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).
