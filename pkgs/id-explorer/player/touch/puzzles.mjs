@@ -10,7 +10,7 @@ function marks(r, { n, clue, look, status, guide }) {
     status, guide, notes: [r.message],
     cells: { columns: n, items: range(n * n).map(i => {
       const number = clue(i), mark = r.cells[i];
-      return number ? { t: number, tone: "given" }
+      return number ? { t: number, tone: "given", name: `${spotName(i, n)}: clue ${number}` }
         : { t: look[mark]?.[0] ?? "", tone: look[mark]?.[1], do: spotName(i, n).toLowerCase(), off: r.won,
           name: `${spotName(i, n)}: ${look[mark]?.[2] ?? "blank"}` };
     }) },
@@ -105,9 +105,9 @@ export const puzzles = {
     });
   },
   nurikabe: ({ r }) => marks(r, {
-    n: 7, clue: i => /\d/.test(r.cells[i]) ? r.cells[i] : "", look: { "#": ["", "shade", "sea"], o: ["•", "", "island"] },
+    n: 7, clue: i => /\d/.test(r.cells[i]) ? r.cells[i] : "", look: { "#": ["≈", "shade", "sea"], "*": ["●", "", "island"] },
     status: r.won ? "Solved!" : `Sea ${r.sea}${r.sea_parts > 1 ? ` · in ${r.sea_parts} pieces` : ""}${r.pools ? " · " + plural(r.pools, "pool") : ""}`,
-    guide: "Tap to paint the sea, tap again to mark an island. Each number is an island of that many squares, the sea is one piece, and no 2×2 block is all sea.",
+    guide: "Tap for sea (≈), again for island (●), and again to clear. Each number is an island of that many squares, the sea is one piece, and no 2×2 block is all sea.",
   }),
   slitherlink({ r }) {
     const next = { ".": "line", "#": "cross", x: "clear" };
