@@ -85,6 +85,7 @@ Run both the package and consumer test suites from the repository root:
 
 ```sh
 nix develop ./pkgs/id --command roc check pkgs/id/packages/id-ratio-recipe/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-ratio-recipe/tests/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ratio-recipe/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ratio-recipe/tests/package.roc
 ```
@@ -97,5 +98,6 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ratio-recipe/tests/
 
 Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
 
-- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC.
-- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC.
+- [.github/workflows/id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` UTC and on `workflow_dispatch`.
+- [.github/workflows/id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` UTC and on `workflow_dispatch`.
+- [Patch-Series Exchange Protocol](../../../../doc/living/patch-series-exchange.md) — governs producer/consumer patch bundles for `pkgs/id/` changes.

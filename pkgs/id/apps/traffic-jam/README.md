@@ -85,6 +85,8 @@ Declared in `app.toml`:
 From the repository root (remote CI is the supported verification path):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/traffic-jam/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/traffic-jam/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/traffic-jam/game/main.roc   # 40 expect checks in game/Game.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/traffic-jam/program/build.sh   # builds program/traffic-jam.wasm
 nix develop ./pkgs/id --command bash pkgs/id/apps/traffic-jam/web/build.sh       # builds web/traffic-jam-web.wasm
@@ -107,3 +109,10 @@ All game rules live in `game/Game.roc`; the three entrypoints only expose it.
 - **Manifest declaration ([`app.toml`](app.toml))**: `purity = "pure"`, `permissions = []`.
 - **Runtime `wants` ([`game/Game.roc`](game/Game.roc) lines 710–711)**: `wants = |_model| "{}"` emits an empty capability request object on every state, conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `traffic-jam` Roc Plaza puzzle app (`pkgs/id/apps/traffic-jam`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (patch-series handoff follows the [Patch-Series Exchange Contract (`r3`)](../../../../doc/living/patch-series-exchange.md#r3)):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
