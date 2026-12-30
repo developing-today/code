@@ -112,16 +112,16 @@ proptest! {
         )?;
 
         let reg_res = verify_listing(&announcement, None, ListingSource::Registry, now);
-        prop_assert_eq!(reg_res, Err(ListingRefusal::UnlistedInRegistry));
+        prop_assert_eq!(&reg_res, &Err(ListingRefusal::UnlistedInRegistry));
         if let Err(refusal) = reg_res {
             prop_assert_eq!(refusal.code(), "listing.unlisted_in_registry");
         }
 
         let direct = verify_listing(&announcement, None, ListingSource::Direct, now)
             .map_err(|err| TestCaseError::fail(format!("direct verify failed: {err}")))?;
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct.facts, &ListingFacts::Unbound);
         prop_assert_eq!(direct.operator(), None);
-        prop_assert_eq!(direct.subject, ListingSubject::World { node_id });
+        prop_assert_eq!(&direct.subject, &ListingSubject::World { node_id });
     }
 
     #[test]
@@ -211,8 +211,8 @@ proptest! {
         for source in [ListingSource::Registry, ListingSource::Direct] {
             let listing = verify_listing(&announcement, None, source, now)
                 .map_err(|err| TestCaseError::fail(format!("app verify failed: {err}")))?;
-            prop_assert_eq!(listing.subject, ListingSubject::App { content_hash });
-            prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+            prop_assert_eq!(&listing.subject, &ListingSubject::App { content_hash });
+            prop_assert_eq!(&listing.facts, &ListingFacts::Unbound);
             prop_assert_eq!(listing.operator(), None);
             prop_assert_eq!(listing.world_id(), world_key.verifying_key().to_bytes());
         }

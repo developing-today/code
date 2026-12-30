@@ -254,8 +254,8 @@ proptest! {
         let outcome = search.outcome();
         prop_assert_eq!(outcome.stopped, Some(StopReason::Deadline));
         prop_assert_eq!(outcome.pending, None);
-        prop_assert_eq!(outcome.failed_at, vec![order[0].clone()]);
-        prop_assert_eq!(outcome.not_asked, order[1..].to_vec());
+        prop_assert_eq!(&outcome.failed_at, &vec![order[0].clone()]);
+        prop_assert_eq!(&outcome.not_asked, &order[1..].to_vec());
         prop_assert!(outcome.has_gaps());
     }
 
@@ -285,7 +285,7 @@ proptest! {
         prop_assert!(outcome.is_stopped());
         prop_assert!(!outcome.has_gaps());
         prop_assert!(outcome.local_not_found);
-        prop_assert_eq!(outcome.absent_at, order);
+        prop_assert_eq!(&outcome.absent_at, &order);
         prop_assert!(outcome.failed_at.is_empty());
         prop_assert!(outcome.not_asked.is_empty());
         prop_assert_eq!(outcome.result_count(), 0);

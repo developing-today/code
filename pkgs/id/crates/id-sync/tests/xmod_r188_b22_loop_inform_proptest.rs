@@ -23,7 +23,7 @@ proptest! {
     fn direct_arrival_runs_once_then_emits_verifiable_duplicate_notices_and_respects_rollback(
         origin_seed in any::<[u8; 32]>(),
         peer_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         outcome_id in any::<[u8; 32]>(),
         now in 100u64..1_000_000,
@@ -85,7 +85,7 @@ proptest! {
     fn loop_arrival_emits_verifiable_loop_notice_with_chain_evidence(
         origin_seed in any::<[u8; 32]>(),
         peer_a_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         now in 100u64..1_000_000,
     ) {
@@ -149,7 +149,7 @@ proptest! {
     fn unaddressed_and_self_grant_arrivals_are_refused_without_notice(
         origin_seed in any::<[u8; 32]>(),
         peer_a_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         now in 100u64..1_000_000,
     ) {
@@ -188,7 +188,7 @@ proptest! {
     fn replay_with_same_nonce_and_different_binding_is_refused(
         origin_seed in any::<[u8; 32]>(),
         peer_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         digest_a in any::<[u8; 32]>(),
         now in 100u64..1_000_000,
     ) {

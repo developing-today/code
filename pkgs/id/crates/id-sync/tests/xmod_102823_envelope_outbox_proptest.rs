@@ -226,7 +226,7 @@ proptest! {
             return Err(TestCaseError::fail("missing refused entry"));
         };
         prop_assert_eq!(ok_entry.finish, Some(Finish::Delivered));
-        prop_assert_eq!(ok_entry.last_error, None);
+        prop_assert_eq!(&ok_entry.last_error, &None);
         prop_assert_eq!(ref_entry.finish, Some(Finish::Refused));
         prop_assert_eq!(ref_entry.last_error.as_deref(), Some(reason.as_str()));
     }

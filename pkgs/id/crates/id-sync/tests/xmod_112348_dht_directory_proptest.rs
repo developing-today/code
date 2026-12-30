@@ -96,7 +96,7 @@ proptest! {
 
         // Announcements default guard is constructible and Debug-formattable.
         let ann = Announcements::default();
-        prop_assert!(format!("{ann:?}").contains("Announcements"));
+        { let ann_debug = format!("{ann:?}"); prop_assert!(ann_debug.contains("Announcements")); }
 
         // >32 entries are rejected even if all entries are identical valid selectors.
         let mut too_many = Vec::with_capacity(32 + overflow_extra);
