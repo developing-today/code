@@ -7,7 +7,7 @@ Run one [Roc steering policy](../flock-roc/README.md) on Bevy ECS, hecs, packed 
 Use stable Rust with the committed lockfile. Start in this directory. Linux windowed runs require an X11 display, keyboard support (libxkbcommon) and OpenGL. The comparison runner needs none of these.
 
 ```sh
-cargo run --locked --release --features live -- --live --birds 10000 --ticks 256 --plan ../flock-roc/migration.flock
+nix develop ../../ --command cargo run --locked --release --features live -- --live --birds 10000 --ticks 256 --plan ../flock-roc/migration.flock
 ```
 
 Press **1** for Bevy, **2** for hecs, **3** for packed or **4** for parallel. **Space** pauses. **Right** steps once while paused. **R** returns to the seed. **Esc** closes the window. It aims for 30 logical ticks per second, catches up at most four at a time, and loops the selected policy. Resizing and redraws leave the simulation clock independent. To bound drawing costs the window renders at most 24,000 stable IDs. The simulator moves every bird.
@@ -23,7 +23,7 @@ The optional path estimates extra space as 4 MiB plus 192 bytes per bird and com
 To compare the paths in a window after building the Wasm guest, run the following once each with `sync` and `prepared` at 10000, 100000 and 1000000 birds.
 
 ```sh
-ID_FLOCK_TRACE=1 ID_FLOCK_HANDOFF=prepared cargo run --release --locked --features roc,cpu -- --live --workers 4 --backend packed --birds 10000 --wasm ../flock-roc/web/flock.wasm
+ID_FLOCK_TRACE=1 ID_FLOCK_HANDOFF=prepared nix develop ../../ --command cargo run --release --locked --features roc,cpu -- --live --workers 4 --backend packed --birds 10000 --wasm ../flock-roc/web/flock.wasm
 ```
 
 The trace requests each of the twelve directed changes once. It exercises button coordinates, pauses, resizes and issues steering presets with feedback enabled. Each unpaused frame advances one tick to keep the scripts comparable. Times run to the next Macroquad frame return, including render and swap. Input times start at the frame that issues a preset. A switch frame is the interval ending with the new owner. Request latency includes intervening frames. Physical input delivery and display scan-out need separate tests. Peak Linux RSS is sampled before replaying every command on a serial reference and comparing every position and velocity.
@@ -34,7 +34,7 @@ For live steering, build the [same browser module](../flock-roc/web/main.roc) wi
 
 ```sh
 bash ../flock-roc/verify.sh
-cargo run --release --locked --features roc -- --live --birds 10000 --wasm ../flock-roc/web/flock.wasm
+nix develop ../../ --command cargo run --release --locked --features roc -- --live --birds 10000 --wasm ../flock-roc/web/flock.wasm
 ```
 
 Press **S** to scatter, **C** to regroup, **G** to glide or **M** to migrate. The guest emits tick zero before it takes input. Later selections replace the pending command until the next logical step. A paused display can queue a command. Use **Right** to consume it on a single step. The new mode persists across storage switches. **R** rebuilds the guest and the flock from their initial state. Use a window at least 720 × 600 for the full key legend.
@@ -67,9 +67,9 @@ same checked integer reduction and exercises the transfer boundary.
 ## Compare and replay
 
 ```sh
-cargo test --locked
-cargo run --locked --release -- --birds 100000 --ticks 256 --plan ../flock-roc/migration.flock
-cargo run --locked --release -- --backend bevy --switch 60:hecs --birds 10000 --ticks 120 --plan ../flock-roc/migration.flock --record /tmp/demo.flock
+nix develop ../../ --command cargo test --locked
+nix develop ../../ --command cargo run --locked --release -- --birds 100000 --ticks 256 --plan ../flock-roc/migration.flock
+nix develop ../../ --command cargo run --locked --release -- --backend bevy --switch 60:hecs --birds 10000 --ticks 120 --plan ../flock-roc/migration.flock --record /tmp/demo.flock
 ```
 
 The comparator checks every final position and velocity, ordered by stable ID. A fingerprint helps locate the right log. Tests additionally compare every tick through all 16 handoff pairs. A switch rebuilds the target store after 60 completed ticks in the example. It preserves the seed-derived trajectory. The time to copy and spawn is reported separately as `switch_us`. Large worlds may visibly pause.
@@ -79,7 +79,7 @@ Open [the viewer](../flock-view/index.html) from disk and select the new file. E
 The checked-in [migration trace](../flock-roc/migration.flock) works without a Roc installation. To author another flight, build `flock-stdio` as described in the policy directory and stream four decisions. The guest emits tick zero at startup and advances for each input line. The host validates the entire plan before stepping.
 
 ```sh
-printf 'scatter\nstep\nregroup\nglide\n' | ../flock-roc/flock-stdio | cargo run --locked --release -- --ticks 5 --plan -
+printf 'scatter\nstep\nregroup\nglide\n' | ../flock-roc/flock-stdio | nix develop ../../ --command cargo run --locked --release -- --ticks 5 --plan -
 ```
 
 ## How the comparison works
@@ -95,7 +95,7 @@ The lab owns a transient projection. One possible durable representation is a se
 For equal CPU budgets and the optional live worker setting see [the matched comparison](MATCHED.md).
 
 ```sh
-cargo build --release --locked
+nix develop ../../ --command cargo build --release --locked
 RAYON_NUM_THREADS=4 python3 -I measure.py
 ```
 
