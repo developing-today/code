@@ -130,6 +130,6 @@ Offline, WrongCommitKind}`. Hard bounds: `MAX_RECORD_BYTES = 4096`,
 Automated verification and fleet dispatch schedules for `pkgs/id` examples are tracked in the central schedule registry and GitHub Actions workflows:
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
-- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC), plus `workflow_dispatch`.
-- [fleet-delivery.yml](../../../../.github/workflows/fleet-delivery.yml) — scheduled twice hourly at `7,37 * * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (per-job timeouts `5`–`60` min).
+- [fleet-delivery.yml](../../../../.github/workflows/fleet-delivery.yml) — scheduled twice hourly at `:07` and `:37` UTC (`7,37 * * * *`), plus `workflow_dispatch` (per-job timeouts `5`–`60` min).
 - [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

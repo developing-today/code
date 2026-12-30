@@ -710,7 +710,7 @@ Remote verification commands are `python3 -m unittest discover -v` in this direc
 
 ## Scheduled Checks & Fleet Registry
 
-Recurring CI verification covering the portable ID graph collection scripts (`pkgs/id/scripts/graph`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+Recurring CI verification covering the portable ID graph collection scripts (`pkgs/id/scripts/graph`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (with producer patch exchanges governed by [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)):
 
-- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
-- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`, per-job timeouts `5`–`180` min)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`, per-job timeouts `5`–`60` min)
