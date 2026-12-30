@@ -108,7 +108,7 @@ Additional protocol constants in `id_caps::world_caps`:
 - `CLIENT_PROVIDER_NAMESPACE = "client."`: reserved prefix for
   `ProviderSide::Client` providers.
 
-### 2.2 Provider-Specific Limits (`id_caps::world_caps` and `world_caps::client`)
+### 2.2 Provider-Specific Limits (`id_caps::world_caps`, `world_caps::client`, `http_request`, and `ws_connect`)
 
 | Provider family    | Constant                           |        Value | Meaning                                                                                   |
 | ------------------ | ---------------------------------- | -----------: | ----------------------------------------------------------------------------------------- |
@@ -144,6 +144,22 @@ Additional protocol constants in `id_caps::world_caps`:
 | `device.info`      | `DEVICE_MANIFEST_VERSION`          |          `1` | Supported `device.info` manifest version (`manifest.v`)                                   |
 | `client.file.read` | `MAX_CLIENT_FILE_READ_BYTES`       |      `32768` | Maximum single `client.file.read` response size (32 KiB)                                  |
 | `client.notify`    | `MAX_CLIENT_NOTIFY_RESPONSE_BYTES` |       `1024` | Maximum `client.notify` acknowledgment response size (1 KiB)                              |
+| `http.request`     | `MAX_HTTP_REQUEST_HEADERS`             |         `16` | Maximum request headers set by a program on one `http.request` (`http_request.rs`)        |
+| `http.request`     | `MAX_HTTP_REQUEST_HEADER_VALUE_BYTES`  |       `1024` | Maximum single `http.request` header value length (bytes)                                 |
+| `http.request`     | `MAX_HTTP_REQUEST_BODY_BYTES`          |       `4096` | Maximum `http.request` body length (`MAX_ARGS_BYTES / 2`, 4 KiB)                          |
+| `http.request`     | `MAX_HTTP_REQUEST_RESPONSE_BYTES`      |      `32768` | Maximum `http.request` response body size (`MAX_HTTP_FETCH_RESPONSE_BYTES`, 32 KiB)       |
+| `http.request`     | `MAX_HTTP_RESPONSE_HEADERS`            |         `32` | Maximum allowlisted response headers returned to a program                                |
+| `http.request`     | `MAX_HTTP_RESPONSE_HEADER_VALUE_BYTES` |       `2048` | Maximum single returned `http.request` response header value (bytes)                      |
+| `http.request`     | `MAX_HOST_HEADER_BINDINGS`             |         `64` | Maximum operator-bound host credential header entries (`HostHeaderBinding`)               |
+| `http.request`     | `MAX_SECRET_NAME_BYTES`                |         `64` | Maximum secret name length on a `HostHeaderBinding` (bytes)                               |
+| `ws.connect`       | `MAX_WS_CONNECT_PROTOCOLS`             |          `8` | Maximum WebSocket subprotocol entries per `ws.connect` (`ws_connect.rs`)                  |
+| `ws.connect`       | `MAX_WS_PROTOCOL_BYTES`                |         `64` | Maximum single WebSocket subprotocol token length (bytes)                                 |
+| `ws.connect`       | `MAX_WS_CLIENT_MESSAGE_BYTES`          |    `1048576` | Maximum configurable WebSocket message size ceiling (1 MiB; default `65536`)              |
+| `ws.connect`       | `MIN_WS_IDLE_TIMEOUT_MS`               |       `1000` | Minimum configurable WebSocket idle timeout (ms)                                          |
+| `ws.connect`       | `MAX_WS_IDLE_TIMEOUT_MS`               |     `300000` | Maximum configurable WebSocket idle timeout (ms; default `DEFAULT_WS_IDLE_TIMEOUT_MS` `60000`) |
+| `ws.*` / `net.*`   | `MAX_OUTBOUND_SOCKETS_PER_WORLD`       |          `8` | Maximum concurrent outbound WebSocket / raw network sockets per world                     |
+| `net.send`         | `MAX_NET_SEND_BYTES`                   |      `65536` | Maximum single `net.send` payload size (64 KiB)                                           |
+| `net.*`            | `MAX_NET_READ_CHUNK_BYTES`             |      `16384` | Maximum chunk size read from a raw socket per delivery event (16 KiB)                     |
 
 Note: the world actor (`id-worlds`) also bounds its in-memory
 `handled_requests` deduplication set at `4096` entries; when exceeded, ids not
@@ -197,6 +213,11 @@ plus runtime dispatch (`id-worlds` stale pre-restart refusal):
 | `CapError::precision_ceiling()`                               | `outside_ceiling` | `precision_ceiling`            |
 | `CapError::no_fix()`                                          | `failed`          | `no_fix`                       |
 | Stale pre-restart request (`id-worlds` `stale_wants_at_open`) | `actor_denied`    | `restarted`                    |
+
+Provider-specific advisory `"reason"` values emitted via `CapError::bad_args_with` / `CapError::failed_with`:
+
+- `id_caps::http_request` (`http.request`, #21545): `bad_args` reasons `method_not_allowed`, `malformed_args`, `malformed_url`, `body_not_allowed`, `body_too_large`, `too_many_headers`, `header_not_allowed`, `header_value_invalid`, `duplicate_header`; `failed` reason `response_too_large`.
+- `id_caps::ws_connect` (`ws.connect`, `ws.send`, `net.connect`, `net.send`, #21547): `bad_args` reasons `malformed_args`, `malformed_url`, `too_many_protocols`, `protocol_invalid`, `duplicate_protocol`, `message_cap_out_of_range`, `idle_timeout_out_of_range`, `port_invalid`, `protocol_not_allowed`, `host_invalid`, `message_too_large`, `one_of_text_or_data`; `failed` reason `protocol_not_offered`.
 
 Additional host-to-guest subscription events (`id_caps::world_caps`):
 
