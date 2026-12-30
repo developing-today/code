@@ -191,10 +191,12 @@ proptest! {
         let hops = [
             Hop {
                 plane: Plane::Processing,
+                resource: proc_ev.resource.clone(),
                 evidence: Some(&proc_ev),
             },
             Hop {
                 plane: Plane::Storage,
+                resource: stor_ev.resource.clone(),
                 evidence: Some(&stor_ev),
             },
         ];
@@ -274,10 +276,12 @@ proptest! {
         let hops = [
             Hop {
                 plane: Plane::Processing,
+                resource: proc_ev.resource.clone(),
                 evidence: Some(&proc_ev),
             },
             Hop {
                 plane: Plane::Storage,
+                resource: stor_ev.resource.clone(),
                 evidence: Some(&stor_ev),
             },
         ];

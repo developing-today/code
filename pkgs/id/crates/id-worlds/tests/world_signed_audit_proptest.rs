@@ -7,6 +7,7 @@
 
 #![allow(missing_docs)]
 
+use id_store::tag_claims::TagOp;
 use id_worlds::chain::{self, ChainError, ChainExt};
 use id_worlds::world::signed::{MOVE_KIND, MoveChain, sign_move, world_group};
 use p2panda_core::{Hash, SigningKey};
@@ -17,7 +18,7 @@ fn make_key(seed: u8) -> SigningKey {
 }
 
 fn author_bytes(key: &SigningKey) -> [u8; 32] {
-    *key.public_key().as_bytes()
+    *key.verifying_key().as_bytes()
 }
 
 fn arb_world_id() -> impl Strategy<Value = String> {
@@ -113,7 +114,7 @@ proptest! {
                 .map_err(|err| TestCaseError::fail(format!("verify_journaled seq {seq}: {err}")))?;
             prop_assert_eq!(replayed.id, event.id);
             replay.accept(&replayed);
-            prop_assert_eq!(replay, live);
+            prop_assert_eq!(&replay, &live);
 
             backlink = Some(event.id);
         }
@@ -173,7 +174,15 @@ proptest! {
                 kind: MOVE_KIND.to_owned(),
                 group: Some(world_group(&world_id)),
                 after: Vec::new(),
-                tag: Some(tag),
+                // ChainExt.tag is Option<TagOp> on current production
+                // (id-store chain.rs:128); the extraneous extension this
+                // test exercises is a tag SET claim carrying the drawn
+                // name (subject/value are not what the rejection keys on).
+                tag: Some(TagOp::Set {
+                    subject: Hash::from([0_u8; 32]),
+                    name: tag,
+                    value: None,
+                }),
                 document: None,
                 removes: None,
                 note: None,
