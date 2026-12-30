@@ -94,6 +94,12 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ratio-recipe/tests/
 - [tests/package.roc](tests/package.roc) imports this package via the `ratios` alias (`package [Consumer] { ratios: "../package.roc" }`).
 - [tests/Consumer.roc](tests/Consumer.roc) exercises `Batch` and `Stock` with 27 `expect` assertions (45 `expect` assertions total across package and consumer tests).
 
+## Host ABI & Platform Contract
+
+- **Pure Roc library package:** [`package.roc`](./package.roc) declares `package [Batch, Stock] {}` with zero package dependencies, no `app.toml` manifest, and no direct host effects.
+- **Host ABI boundary:** Runtime host entrypoints and memory/ABI contracts are owned by embedding apps and platforms documented in [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Capability & wants protocol:** Any runtime capability requests (`wants`) are negotiated by host applications under [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), never directly by this pure package.
+
 ## Scheduled CI & Fleet Registry
 
 Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):

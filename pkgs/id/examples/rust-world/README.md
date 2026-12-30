@@ -4,7 +4,10 @@ The Rust half of F12.8 (#1065): a guest SDK for `wasm32-unknown-unknown`
 with `screen`, `json`, `grid`, `cap` (and `text`) helpers equal to the
 Roc platform libraries in `../roc-world`, plus the export plumbing that
 turns a pure Rust program into an import-free Plaza ABI v1 world
-module (the contract in `../roc-world/ABI.md`).
+module (the contract in [`../roc-world/ABI.md`](../roc-world/ABI.md),
+with `cap` / `wants` / `plaza_wants` governed by
+[`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+[`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
 
 A guest is a `cdylib` crate that implements `plaza_sdk::World`
 (`init` / `update` / `view`, with optional `layout` / `records` /
