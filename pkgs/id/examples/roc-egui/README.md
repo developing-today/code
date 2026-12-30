@@ -73,9 +73,9 @@ sha256sum ../../apps/study/web/study-web.wasm
 export STUDY_ORACLE="$(mktemp)"
 trap 'rm -f "$STUDY_ORACLE"' EXIT
 node browser-oracle.mjs > "$STUDY_ORACLE"
-cargo check --locked --no-default-features --lib
-cargo build --locked
-cargo test --locked -- --ignored --nocapture
+nix develop ../../ --command cargo check --locked --no-default-features --lib
+nix develop ../../ --command cargo build --locked
+nix develop ../../ --command cargo test --locked -- --ignored --nocapture
 ```
 
 The explicit integration test needs the compiled guest and generated oracle.

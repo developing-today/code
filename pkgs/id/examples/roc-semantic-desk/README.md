@@ -62,8 +62,8 @@ cd pkgs/id/examples/roc-semantic-desk
 export SEMANTIC_ORACLE="$(mktemp)"
 trap 'rm -f "$SEMANTIC_ORACLE"' EXIT
 node browser-oracle.mjs > "$SEMANTIC_ORACLE"
-cargo build --locked
-cargo test --locked -- --include-ignored --nocapture
+nix develop ../../ --command cargo build --locked
+nix develop ../../ --command cargo test --locked -- --include-ignored --nocapture
 sha256sum ../../apps/{study/web/study,checklist/web/checklist}-web.wasm target/debug/id-semantic-desk
 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 960x960x24" \
   python3 smoke-window.py target/debug/id-semantic-desk
