@@ -100,8 +100,8 @@ proptest! {
         let mut reg = BindingRegistry::new();
         let unbound = verify_bound_signature(&reg, &bound_id, &vk, &preimage, &sig);
         prop_assert_eq!(
-            unbound,
-            Err(BindingError::UnboundKey {
+            &unbound,
+            &Err(BindingError::UnboundKey {
                 key_fingerprint: fp.clone(),
             })
         );
@@ -114,8 +114,8 @@ proptest! {
         prop_assert_eq!(reg.bind(&bound_id, vk), Ok(()));
         let mismatch = verify_bound_signature(&reg, &impostor_id, &vk, &preimage, &sig);
         prop_assert_eq!(
-            mismatch,
-            Err(BindingError::IdentityMismatch {
+            &mismatch,
+            &Err(BindingError::IdentityMismatch {
                 claimed: impostor_id,
                 bound_to: bound_id.clone(),
                 key_fingerprint: fp.clone(),
@@ -139,7 +139,7 @@ proptest! {
         let mut bad_sig = sig;
         bad_sig[flip_byte] ^= 0xFF;
         let bad = verify_bound_signature(&reg, &bound_id, &vk, &preimage, &bad_sig);
-        prop_assert_eq!(bad, Err(BindingError::BadSignature));
+        prop_assert_eq!(&bad, &Err(BindingError::BadSignature));
         if let Err(ref e) = bad {
             prop_assert!(!e.is_identity_failure());
             prop_assert_eq!(e.label(), "bad_signature");
