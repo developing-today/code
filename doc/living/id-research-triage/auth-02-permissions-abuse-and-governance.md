@@ -7,12 +7,13 @@
 - **Dedupe evidence**: Checked live GitHub issues (`#21488`, `#21495`, `#21527`, `#21470`, `#21550`, `#2723`, `#1067`, `#1063`) and `pkgs/id/crates/id-cli/src/cli/groups.rs:75`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27, `main` at `c5d3918d04`):** Three governance/moderation entries triaged at `84deec1545da` now have landed crate modules in `pkgs/id/`:
+> **Status update (2026-12-30, `main` at `d350f4c338`):** Packet **A2-B** has landed in `pkgs/id/book/research/idea-inventory.toml` alongside the three governance/moderation crate modules:
 >
-> - **`IDEA-0548` (`#21488`):** `pkgs/id/crates/id-caps/src/admission_lock.rs` (`LockExpr`, `LockRef`, `Verb`, `LockError`) and `pkgs/id/crates/id-caps/src/world_powers.rs` (`WorldPowers`, `power_to_change_tag`).
-> - **`IDEA-0554` (`#21495`):** `pkgs/id/crates/id-caps/src/parcel.rs` (`ParcelPolicy`, `ParcelRecord`, `ParcelMap`), `pkgs/id/crates/id-caps/src/constitution.rs` (`Charter`, `Authority`, `Power`, `Threshold`, `Proposal`, `Outcome`), and `pkgs/id/crates/id-caps/src/constitution_workflow.rs`.
-> - **`IDEA-0598` (`#21550`):** `pkgs/id/crates/id-core/src/graph/moderation_label.rs` (`Label`, `LabelFields`, `LabelAction`, signed `id.label/1` verification) and `pkgs/id/crates/id-core/src/graph/moderation_mute_list.rs`.
-> - **Confirmed still open:** `IDEA-0096` (`id group join` remains marked unavailable at `pkgs/id/crates/id-cli/src/cli/groups.rs:75`), Packets A2-B, A2-C, and A2-D, and `#2723` / `#21527`.
+> - **Packet A2-B (`IDEA-0091`, `IDEA-0097`, `IDEA-0116` — `landed`):** Comms abuse controls (`IDEA-0091`, `#22146`, typed refusals, message-count limits, and rolling-window byte budgets in `pkgs/id/crates/id-core/src/abuse.rs`, 2,318 lines), guest-burn admission and per-account quotas (`IDEA-0097`, `#22152` / `#1067` / `#1063`), and waiting-pool total caps against Sybil floods (`IDEA-0116`, `#22173`) are now `status = "landed"` in `idea-inventory.toml`.
+> - **`IDEA-0548` (`#21488`):** `pkgs/id/crates/id-caps/src/admission_lock.rs` (1,176 lines; `LockExpr`, `LockRef`, `Verb`, `LockError`) and `pkgs/id/crates/id-caps/src/world_powers.rs` (340 lines; `WorldPowers`, `power_to_change_tag`).
+> - **`IDEA-0554` (`#21495`):** `pkgs/id/crates/id-caps/src/parcel.rs` (897 lines; `ParcelPolicy`, `ParcelRecord`, `ParcelMap`), `pkgs/id/crates/id-caps/src/constitution.rs` (731 lines; `Charter`, `Authority`, `Power`, `Threshold`, `Proposal`, `Outcome`), and `pkgs/id/crates/id-caps/src/constitution_workflow.rs` (645 lines).
+> - **`IDEA-0598` (`#21550`):** `pkgs/id/crates/id-core/src/graph/moderation_label.rs` (557 lines; `Label`, `LabelFields`, `LabelAction`, signed `id.label/1` verification) and `pkgs/id/crates/id-core/src/graph/moderation_mute_list.rs` (271 lines).
+> - **Confirmed still open:** `IDEA-0096` (`id group join` at `pkgs/id/crates/id-cli/src/cli/groups.rs`, 141 lines), Packets A2-C (`IDEA-0102`, `IDEA-0103`, `IDEA-0108`, `IDEA-0109`) and A2-D (`IDEA-0113`), and `#2723` / `#21527`.
 
 ## 1. Entry Accounting Table (14 Entries)
 

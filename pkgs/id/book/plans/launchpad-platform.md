@@ -40,3 +40,11 @@ Music and sound effects share a declarative contract from Roc / Rust core surfac
 
 - **Completed in Waves 11–26**: Per-actor `/try/community/stream` DO sharding (`#27937`), Worker/DO red-team security hardening ([#28161](https://github.com/developing-today/code/issues/28161) closed across `#28152`, `#28155`, `#28160`, `#28226`, `#28230`), Android `id.iroh/v1` JNI wrapper & headless-Chromium relay/PWA/outbox E2E suite (`#29333`, [#27713](https://github.com/developing-today/code/issues/27713) closed), and flagship app graph sync & conflict reconciliation (`#29363`, [#27712](https://github.com/developing-today/code/issues/27712) closed).
 - **Future R&D**: Bundle compiled `libid_android_remote.so` ABI binaries in release APKs, add Bao chunk-tree streaming sidecars for `createVerifiedStream()`, and evaluate further `catalog` DO sharding under sustained load.
+
+## Plaza, Web Wasm, and Stdio ABI Cross-References
+
+Launchpad ID/Roc app platforms execute guest modules against the pinned platform ABI contracts (separate from the 20 non-Roc cartridge machine adapters with `rocAppPlatform: false`):
+
+- **Plaza Wasm ABI (`roc-world`):** [`examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) specifies exported linear `memory` and the 16 `plaza_*` host/guest symbols implemented across [`examples/roc-world/host/src/host.zig`](../../examples/roc-world/host/src/host.zig), [`examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc), and [`crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI (`roc-web-wasm`):** [`examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) specifies exported linear `memory` and the 14 `web_*` exports implemented across [`examples/roc-web-wasm/host/src/host.zig`](../../examples/roc-web-wasm/host/src/host.zig) and [`examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc).
+- **Stdio platform (`roc-stdio`):** [`examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) exposes the 3 pure guest entrypoints (`roc_init`, `roc_update`, `roc_view`) used for line-oriented CLI/TUI execution.

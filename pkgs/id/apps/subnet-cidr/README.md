@@ -93,3 +93,12 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) + `workflow_dispatch`.
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) + `workflow_dispatch`.
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
+
+## Manifest Drift & Census Verification
+
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) and platform entrypoints confirms zero manifest/source drift:
+
+- **Identity & routing:** `id = "subnet-cidr"`, `name = "Subnet Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `topics = ["networking", "dev"]`, `tags = ["ipv4", "ipv6", "cidr", "subnets"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/subnet-cidr"`.
+- **Platforms & purity:** `supported` lists all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/subnet-cidr-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Source anchors:** `App.program` (`core/App.roc:23-33`), `App.stdio_program` (`35-40`), `wants = |_model| "{}"` (`66-67`), `layout` (`75-76`), `snapshot` (`1182-1183`), `restore` (`1306-1307`), `records` (`1344-1345`), and `56` inline `expect` checks.
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app subnet-cidr` alongside the `roc check` and `roc test` commands above.

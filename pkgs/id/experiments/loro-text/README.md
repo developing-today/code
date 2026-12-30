@@ -16,9 +16,15 @@ This does not evaluate tree moves, Yrs interoperability, Automerge conflict
 history, performance, authority or remote replication. It is not an adoption
 decision.
 
+## Verification harness (`verify.mjs`) & experiment boundary
+
+- **Assertions exercised:** seeds `"Inbox\n"` in text container `"note"` on peer `"1"`, forks concurrent inserts `"Alpha\n"` (peer `"2"`) and `"Beta\n"` (peer `"3"`) at offset `baseText.length`, and checks `opposite-delivery-order` (`[alice, bob]` vs `[bob, alice]` convergence without loss or duplication), `duplicate-delivery` (re-importing both updates is idempotent), and `snapshot-reopen` (`LoroDoc.fromSnapshot` preserves the exact visible text).
+- **Success output:** prints `LORO_TEXT_OK` followed by JSON `{ "version": "1.13.3", "cases": ["opposite-delivery-order", "duplicate-delivery", "snapshot-reopen"], "visibleText": ... }`.
+- **Host ABI & capability boundary:** Standalone Node/Bun experiment with no `app.toml` manifest, no [`plaza_*`](../../examples/roc-world/ABI.md) or [`web_*`](../../examples/roc-web-wasm/ABI.md) Wasm exports, and no [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability declarations.
+
 ## Scheduled Checks & Fleet Registry
 
 Recurring CI verification covering the `loro-text` CRDT conflict experiment (`pkgs/id/experiments/loro-text`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
 
-- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
-- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`, `5`–`60` minute per-job timeouts)

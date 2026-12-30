@@ -39,7 +39,7 @@ Declared in `app.toml` (`id = "reading-pace"`, `version = "0.1.0"`, `primary_gen
 - **Build & test:** From the repository root (remote CI is the supported verification path):
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/reading-pace/core/main.roc  # 24 inline expect checks in core/App.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/reading-pace/core/main.roc  # 27 inline expect checks in core/App.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/reading-pace/program/build.sh   # outputs program/reading-pace.wasm
 nix develop ./pkgs/id --command bash pkgs/id/apps/reading-pace/web/build.sh       # outputs web/reading-pace-web.wasm
 nix develop ./pkgs/id --command bash pkgs/id/apps/reading-pace/stdio/build.sh     # outputs stdio/reading-pace-stdio

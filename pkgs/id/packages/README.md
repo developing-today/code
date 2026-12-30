@@ -402,3 +402,11 @@ at 07:17 UTC, plus `workflow_dispatch`; tracked in #17379 and catalogued in
 witness exports such as `sort_hand :` in `pkgs/id/packages/id-cards/Cards.roc`
 and `commit_checked_all :` in
 `pkgs/id/packages/id-hidden-view/HiddenView.roc`.
+
+## Plaza, Web Wasm, and Stdio ABI Cross-References
+
+Pure Roc packages in `pkgs/id/packages/` remain platform-agnostic; apps that import them compile against one of the pinned host ABIs:
+
+- **Plaza Wasm ABI (`roc-world`):** [`examples/roc-world/ABI.md`](../examples/roc-world/ABI.md) specifies exported linear `memory` and the 16 `plaza_*` host/guest symbols implemented across [`examples/roc-world/host/src/host.zig`](../examples/roc-world/host/src/host.zig), [`examples/roc-world/platform.roc`](../examples/roc-world/platform.roc), and [`crates/id-worlds/src/sandbox.rs`](../crates/id-worlds/src/sandbox.rs).
+- **Web Wasm ABI (`roc-web-wasm`):** [`examples/roc-web-wasm/ABI.md`](../examples/roc-web-wasm/ABI.md) specifies exported linear `memory` and the 14 `web_*` exports implemented across [`examples/roc-web-wasm/host/src/host.zig`](../examples/roc-web-wasm/host/src/host.zig) and [`examples/roc-web-wasm/platform.roc`](../examples/roc-web-wasm/platform.roc).
+- **Stdio platform (`roc-stdio`):** [`examples/roc-stdio/platform.roc`](../examples/roc-stdio/platform.roc) exposes the 3 pure guest entrypoints (`roc_init`, `roc_update`, `roc_view`).

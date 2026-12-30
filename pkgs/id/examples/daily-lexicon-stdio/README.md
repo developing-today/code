@@ -72,4 +72,5 @@ Recurring `pkgs/id` verification schedules are tracked in the repository
 [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
 
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC) plus manual `workflow_dispatch`.
-- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC) plus manual `workflow_dispatch`.
+- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC) plus manual `workflow_dispatch` (`5`–`60` minute per-job timeouts).
+- [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md): flat `r3` Drive patch-series publication and verification contract.
