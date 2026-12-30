@@ -32,3 +32,16 @@ The first level runs one Loomdeep duel. Subsequent levels split rooms equally be
 - `inputCommitMs` compares the client send and the return of SQLite's committing statement on the same Linux monotonic clock. `playerAckMs` includes the reply and state digest. Clock acknowledgements and the parent's notification of intentionally lost replies are separate. Reconnection starts just before killing the previous process and ends at each player's first correct screen, including process startup, loads and roster lookup.
 - `durableUpdates` counts committed game row changes. Roster setup is excluded. The 250 ms idle sample must add zero rows. These are logical changes. Physical writes can differ. The database measure samples the file plus WAL, excluding shared memory. Peak child RSS includes the Node runtime. `tcpBytes` sums client socket counters, excluding packet headers, unread kernel buffers and the observer IPC channel.
 - A paused reader tests isolation. Its buffers may absorb the entire trace. The experiment does not establish the point of TCP backpressure. These guests expose one shared screen per room. Private per-seat content, wide-area connections, Iroh route changes, host power failure and the production World service each require separate trials.
+
+## Host ABI & Platform Contract
+
+- **Parent/child ABI parity:** Pairs a continuous 14-export [`roc-web-wasm` ABI v1](../ABI.md) parent guest (`web_abi_version() -> 1`, `web_snapshot`, `web_view`, `web_records`, `web_wants`) with a SQLite-backed 16-export [Plaza ABI v1](../../roc-world/ABI.md) child guest (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`, `plaza_snapshot`/`plaza_restore`).
+- **Capability & wants governance:** Subscription outputs verified across SIGKILL recovery cuts conform to [`WANTS_PROTOCOL.md`](../../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../roc-world/ABI.md#capability-protocol).
+- **Peer stdio contract:** Distinct from the 3-callback native `x64musl` stdio platform ([`../../roc-stdio/platform.roc`](../../roc-stdio/platform.roc)), which does not emit browser records or Wasm snapshots.
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [ID Workspace Checks](../../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (`08:41 UTC`) plus `workflow_dispatch`.
+- [ID Roc Game Checks](../../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (`07:17 UTC`) plus `workflow_dispatch`.
+- [Patch-Series Exchange Contract](../../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification contract.
