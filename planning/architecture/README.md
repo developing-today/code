@@ -379,3 +379,10 @@ and is linked back from the ADR index.
 - A new ADR gets one line in the [ADR index](adr/README.md).
 - Links in this file must resolve to files in the repository; that is
   the acceptance check for changes here.
+
+## Automation & Schedule Registry
+
+Recurring repository automation and fleet delivery schedules—including
+`.github/workflows/fleet-delivery.yml` (`7,37 * * * *`, every 30 min UTC) and
+`.github/workflows/nix-ci.yml` (`17 8 * * *`, daily 08:17 UTC)—are tracked in
+the central [Fleet Schedule Registry](../../doc/fleet-schedule-registry.md).
