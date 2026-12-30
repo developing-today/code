@@ -46,3 +46,8 @@ Recurring CI verification covering the `mirror-market` Roc Plaza puzzle app (`pk
 
 - [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
 - [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+
+## Manifest Drift & Census Verification
+
+- **Manifest & source alignment:** Audited line-by-line against [`app.toml`](app.toml) (`id = "mirror-market"`, `name = "Mirror Market"`, `version = "0.2.0"`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/mirror-market-web.wasm"`, `purity = "pure"`, `permissions = []`), `game/Game.roc` (`program` at `game/Game.roc:46-56`, `wants = |_m| "{}"` at `L373-374`, `layout` at `L505-506`, `records` at `L508-509`, `snapshot` at `L529-530`, `restore` at `L532-533`, and 59 inline `expect` checks), and `program/` / `web/` / `stdio/` midway build wrappers (`pkgs/id/scripts/build-midway.sh`).
+- **Census & exchange contract:** Verify with `python3 pkgs/id/scripts/roc_app_census.py` (see [`roc_app_census.py`](../../scripts/roc_app_census.py)) inside `nix develop ./pkgs/id`; patch-series coordination follows [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md).
