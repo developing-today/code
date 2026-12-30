@@ -54,15 +54,21 @@ grant `time.tick` (via `--world-cap time.tick` or `id world caps --grant time.ti
   preserving pending requests), specified in
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   and [`../roc-world/ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol).
-- Distinct from the Web Wasm contract in
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (14 `web_*` exports plus `memory`, with `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports) and the
+- Distinct from the capability-free sibling platform
+  [`../roc-world/platform-pure.roc`](../roc-world/platform-pure.roc) (7 callbacks,
+  15 `plaza_*` exports omitting `plaza_wants`, while retaining all three v1 startup getters),
+  the Web Wasm contract in
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (14 `web_*` exports plus `memory`, with `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports), and the
   native `x64musl` 3-callback stdio platform in
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
+- Type-check the guest with the pinned Roc compiler (`../roc-toolchain.sh` /
+  `../../nix/roc-version`) via `roc check main.roc` before running `./build.sh`.
 
 ## Scheduled CI & Fleet Registry
 
 Recurring `pkgs/id` verification schedules are tracked in the repository
 [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
 
-- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
-- [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).
+- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC) plus manual `workflow_dispatch`.
+- [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC) plus manual `workflow_dispatch`.
+- [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md): flat `r3` Drive patch-series publication and verification contract.
