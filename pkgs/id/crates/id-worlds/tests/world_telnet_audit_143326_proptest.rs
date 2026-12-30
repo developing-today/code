@@ -112,7 +112,12 @@ proptest! {
 
         let nvt = format_telnet_view(&raw, true);
         prop_assert!(!nvt.contains('\x1b'));
-        prop_assert!(!nvt.contains('\u{009b}'));
+        // Hoisted out of prop_assert!: the '\u{009b}' brace escape is parsed
+        // as a format capture by prop_assert!'s concat-based message.
+        // Production: format_telnet_view strips controls in line mode via
+        // strip_ansi_and_controls (world_telnet.rs:303-312).
+        let has_csi = nvt.contains('\u{009b}');
+        prop_assert!(!has_csi);
         prop_assert!(nvt.contains(&line_a));
         prop_assert!(nvt.contains(&line_b));
         for ch in nvt.chars() {
