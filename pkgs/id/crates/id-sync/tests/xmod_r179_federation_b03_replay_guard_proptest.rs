@@ -189,8 +189,8 @@ proptest! {
         };
         let err = guard.admit(second, now_low);
         prop_assert_eq!(
-            err,
-            Err(ReplayError::ClockRegressed {
+            &err,
+            &Err(ReplayError::ClockRegressed {
                 highest_now: now_high,
                 now: now_low,
             })
@@ -236,7 +236,7 @@ proptest! {
             issued_at: t0,
         };
         let sat = guard.admit(overflow_evt, t0);
-        prop_assert_eq!(sat, Err(ReplayError::LedgerSaturated { capacity }));
+        prop_assert_eq!(&sat, &Err(ReplayError::LedgerSaturated { capacity }));
         if let Err(e) = sat {
             prop_assert!(e.is_capacity_or_clock_fault());
             prop_assert_eq!(e.as_str(), "ledger_saturated");

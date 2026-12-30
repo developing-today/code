@@ -314,7 +314,7 @@ proptest! {
         prop_assert_eq!(guard_a.log().summary(&j), guard_b.log().summary(&j));
         prop_assert_eq!(
             guard_a.log().summary(&j).count,
-            seqs_a.union(&seqs_b).count()
+            seqs_a.union(&seqs_b).count() as u64
         );
     }
 }

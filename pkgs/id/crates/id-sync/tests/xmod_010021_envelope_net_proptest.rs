@@ -364,22 +364,22 @@ proptest! {
         let mut ingress = TransportIngress::new(carrier_name, 0, 8, RecordingConsumer::default());
 
         let r1 = reply_for_id_env_ingress(&mut ingress, &unit1, VALID_NOW_MS, |_| false);
-        prop_assert!(matches!(r1, Reply::Applied));
+        prop_assert!(matches!(r1, Reply::Applied), "expected the asserted reply variant");;
         prop_assert_eq!(ingress.consumer().0.as_slice(), &[(id1, Admitted::Fresh)]);
 
         let r1_dup = reply_for_id_env_ingress(&mut ingress, &unit1, VALID_NOW_MS, |_| false);
-        prop_assert!(matches!(r1_dup, Reply::Duplicate));
+        prop_assert!(matches!(r1_dup, Reply::Duplicate), "expected the asserted reply variant");;
         prop_assert_eq!(
             ingress.consumer().0.as_slice(),
             &[(id1, Admitted::Fresh), (id1, Admitted::Duplicate)]
         );
 
         let r2 = reply_for_id_env_ingress(&mut ingress, &unit2, VALID_NOW_MS, |_| false);
-        prop_assert!(matches!(r2, Reply::Applied));
+        prop_assert!(matches!(r2, Reply::Applied), "expected the asserted reply variant");;
         prop_assert_eq!(ingress.consumer().0.len(), 3);
 
         let r_regressed = reply_for_id_env_ingress(&mut ingress, &unit_regressed, VALID_NOW_MS, |_| false);
-        prop_assert!(matches!(r_regressed, Reply::Refused { .. }));
+        prop_assert!(matches!(r_regressed, Reply::Refused { .. }), "expected the asserted reply variant");;
         prop_assert_eq!(ingress.consumer().0.len(), 3);
     }
 
@@ -442,7 +442,7 @@ proptest! {
         prop_assert!(ingress.consumer().0.is_empty());
 
         let r0 = reply_for_id_env_ingress(&mut ingress, &u0, VALID_NOW_MS, |_| false);
-        prop_assert!(matches!(r0, Reply::Applied));
+        prop_assert!(matches!(r0, Reply::Applied), "expected the asserted reply variant");;
         prop_assert_eq!(
             ingress.consumer().0.as_slice(),
             &[
@@ -453,7 +453,7 @@ proptest! {
         );
 
         let r1_dup = reply_for_id_env_ingress(&mut ingress, &u1, VALID_NOW_MS, |_| false);
-        prop_assert!(matches!(r1_dup, Reply::Duplicate));
+        prop_assert!(matches!(r1_dup, Reply::Duplicate), "expected the asserted reply variant");;
     }
 
     /// Exceeding the bounded journal waiting buffer maps to `Reply::Retry`
@@ -527,17 +527,17 @@ proptest! {
 
         let mut revoked_ingress = TransportIngress::new(carrier_name, 0, 4, RecordingConsumer::default());
         let revoked_reply = reply_for_id_env_ingress(&mut revoked_ingress, &unit, VALID_NOW_MS, |_| true);
-        prop_assert!(matches!(revoked_reply, Reply::Refused { .. }));
+        prop_assert!(matches!(revoked_reply, Reply::Refused { .. }), "expected the asserted reply variant");;
         prop_assert!(revoked_ingress.consumer().0.is_empty());
 
         let mut unknown_ingress = TransportIngress::new("unknown-carrier-xyz", 0, 4, RecordingConsumer::default());
         let unknown_reply = reply_for_id_env_ingress(&mut unknown_ingress, &unit, VALID_NOW_MS, |_| false);
-        prop_assert!(matches!(unknown_reply, Reply::Refused { .. }));
+        prop_assert!(matches!(unknown_reply, Reply::Refused { .. }), "expected the asserted reply variant");;
         prop_assert!(unknown_ingress.consumer().0.is_empty());
 
         let mut garbage_ingress = TransportIngress::new(carrier_name, 0, 4, RecordingConsumer::default());
         let garbage_reply = reply_for_id_env_ingress(&mut garbage_ingress, &garbage, VALID_NOW_MS, |_| false);
-        prop_assert!(matches!(garbage_reply, Reply::Refused { .. }));
+        prop_assert!(matches!(garbage_reply, Reply::Refused { .. }), "expected the asserted reply variant");;
         prop_assert!(garbage_ingress.consumer().0.is_empty());
     }
 
@@ -562,16 +562,16 @@ proptest! {
 
         let before = NOT_BEFORE_MS.saturating_sub(early_delta);
         let early_reply = reply_for_id_env_ingress(&mut ingress, &unit, before, |_| false);
-        prop_assert!(matches!(early_reply, Reply::Refused { .. }));
+        prop_assert!(matches!(early_reply, Reply::Refused { .. }), "expected the asserted reply variant");;
         prop_assert!(ingress.consumer().0.is_empty());
 
         let after = EXPIRES_AT_MS.saturating_add(late_delta);
         let late_reply = reply_for_id_env_ingress(&mut ingress, &unit, after, |_| false);
-        prop_assert!(matches!(late_reply, Reply::Refused { .. }));
+        prop_assert!(matches!(late_reply, Reply::Refused { .. }), "expected the asserted reply variant");;
         prop_assert!(ingress.consumer().0.is_empty());
 
         let valid_reply = reply_for_id_env_ingress(&mut ingress, &unit, VALID_NOW_MS, |_| false);
-        prop_assert!(matches!(valid_reply, Reply::Applied));
+        prop_assert!(matches!(valid_reply, Reply::Applied), "expected the asserted reply variant");;
         prop_assert_eq!(ingress.consumer().0.as_slice(), &[(id, Admitted::Fresh)]);
     }
 }
