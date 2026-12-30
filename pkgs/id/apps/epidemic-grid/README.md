@@ -30,9 +30,15 @@ The knobs, cursor and patient zero are fixed once the first tick runs; trying to
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/epidemic-grid/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/epidemic-grid/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/epidemic-grid/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/epidemic-grid/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/epidemic-grid/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/epidemic-grid/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/epidemic-grid/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/epidemic-grid/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/epidemic-grid/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app epidemic-grid
 ```
 
 ## Host ABI & Platform Contracts
@@ -51,3 +57,11 @@ Declared in [`app.toml`](app.toml) and verified against `game/Game.roc` and the 
 Lane SF: goal (keep 3/4 of the town untouched) with S/A/B/C grade, DANGER warning when over a quarter are sick, setup `undo`, `next` after the outbreak deals seed+1 at the same size, arrow/place/step/run word aliases, `[Up] [Left] [Down] [Right] [Place] [Step] [Run] [Undo] [Next] [Reset]` button row.
 
 Lane WG (arcade-quarter second pass): commands are case-insensitive so button labels and uppercase hint keys work as written, with word aliases for every knob and action; WIN/LOSE is declared with the goal, grade and challenge (A/S need challenge 7+, called-off outbreaks grade C), DANGER also fires when the goal is out of reach, and a contextual hint line plus `[Hint]` button advise each phase; every refusal (no patient zero, locked setup, finished game, edge bump, early `Next`, empty/late `Undo`, late `size`, unknown command) shows a notice recorded as a tape mark so snapshots restore it and legacy saves replay unchanged; `Reset` after the run restores the exact setup for a rematch and `Next` keeps the setup on the next seed with one knob harder; the tape reserves its last slot for `G` so a long setup cannot strand a run. Records add `win` and `challenge`.
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
