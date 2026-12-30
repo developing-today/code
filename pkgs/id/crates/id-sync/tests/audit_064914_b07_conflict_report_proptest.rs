@@ -65,7 +65,7 @@ proptest! {
         prop_assert_eq!(decoded.resolves, resolves);
         prop_assert_eq!(decoded.parents, expected_parents);
         prop_assert_eq!(&decoded.body, &body);
-        prop_assert_eq!(decoded.encode(), encoded);
+        prop_assert_eq!(&decoded.encode(), &encoded);
     }
 
     #[test]
@@ -246,9 +246,9 @@ proptest! {
         prop_assert_eq!(store.open_report_count(), 1);
 
         let stored = store.report(&report_id).expect("open report must exist");
-        prop_assert_eq!(stored.status, ReportStatus::Open);
+        prop_assert_eq!(&stored.status, &ReportStatus::Open);
         prop_assert_eq!(stored.report.report_id(), report_id);
-        prop_assert_eq!(stored.report.base, vec![e_root]);
+        prop_assert_eq!(&stored.report.base, &vec![e_root]);
         let expected_key = conflict_key(&[e_left, e_right]);
         prop_assert_eq!(stored.report.conflict_key(), expected_key);
         let report_expires_at = stored.report.expires_at;
