@@ -29,10 +29,6 @@ Multi-platform Roc deterministic daily quote app (`roc-world`, `roc-web-wasm`, `
 ## Manifest metadata
 
 `app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/qotd` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/qotd-web.wasm"`.
-nix develop ./pkgs/id --command roc test pkgs/id/apps/qotd/core/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/qotd/program/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/qotd/web/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/qotd/stdio/build.sh
 
 ## Manifest contract (`app.toml`)
 
@@ -48,7 +44,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/qotd/stdio/build.sh
 From `pkgs/id/apps/qotd` inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc  # 24 inline expect tests in core/App.roc
+roc test core/main.roc  # 25 inline expect tests in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
@@ -104,8 +100,22 @@ byte-identical); legacy snapshots restore with the challenge idle (seed
 lives, streaks, debt, tier and attempts clamp to reachable maxima and
 an impossible live round restores idle.
 
-Expect tests: 24 blocks in `core/App.roc` (20 pre-existing, updated
+Expect tests: 25 blocks in `core/App.roc` (20 pre-existing, updated
 where behaviour intentionally changed, plus 4 second-pass blocks: hint
 debt at score 0 surviving quit/reset/restore, oracle lock + junk
 zero-state, forged-snapshot bounds, tier escalation/ease played to
-completion with grade caps).
+completion with grade caps, plus 1 large-seed snapshot round-trip block at `core/App.roc:1847-1850`).
+
+## Host ABI & Platform Contracts
+
+`qotd` binds three Roc platform entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside the multi-protocol adapter targets declared in [`app.toml`](app.toml) (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/qotd"`, `wasm_bundle = "web/qotd-web.wasm"`):
+
+- **`roc-world`** (`program/main.roc` -> `App.program` at `core/App.roc:82-92`): Binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) targeting the Wasm32 8-callback Plaza guest ABI v1 specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md), built via `program/build.sh` (`--target=wasm32 --wasm-memory=8454144`) to `program/qotd.wasm`.
+- **`roc-web-wasm`** (`web/main.roc` -> `App.program` at `core/App.roc:82-92`): Binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) targeting the 8-callback Web Wasm ABI v1 specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), built via `web/build.sh` (`--target=wasm32 --wasm-memory=8454144`) to `web/qotd-web.wasm` for `/qotd`.
+- **`roc-stdio`** (`stdio/main.roc` -> `App.stdio_program` at `core/App.roc:94-103`): Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) targeting the native `x64musl` 3-callback stdio host (`roc_init`, `roc_update`, `roc_view`), built via `stdio/build.sh` (`--target=x64musl`) to `stdio/qotd-stdio` (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `core/App.roc:170-171` defines `wants = |_model| "{}"`, matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+
+## Manifest Drift & Census Verification
+
+- **Census verification**: Run `python3 pkgs/id/scripts/roc_app_census.py` (see [`roc_app_census.py`](../../scripts/roc_app_census.py)) on a Fleet runner or in `nix develop ./pkgs/id` to verify manifest metadata, build outputs, and all 25 inline `expect` blocks in `core/App.roc`.
+- **Scheduled CI & exchange contract**: Covered by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (see [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)).

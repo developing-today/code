@@ -125,10 +125,10 @@ Per the v2 outline (§2 and decision D3), this shell's
 capability statement is recorded in
 [`capability-statement.json`](capability-statement.json) before
 implementation starts, stated plainly in the hardware shell's
-style: the client frames it sends (`join`, `input`, `paste`,
-`resize`, `chat`, `form_result`, `records`), the server frames
-it presents (`snapshot`, `event`, `view`, `form_result_status`,
-`records`, and `error` surfaced as a session refusal), the
+style: the client frames it sends (`join`, `info`, `input`, `paste`,
+`resize`, `chat`, `form_result`, `records`, `blob_put`), the server
+frames it presents (`snapshot`, `event`, `view`, `form_result_status`,
+`records`, `blob_stored`, and `error` surfaced as a session refusal), the
 capability providers it declares (none — no F13.7 provider is
 named for the TUI in #1071, the outline, or #12818), its
 reconnect rule (history identity; divergence resolves by
