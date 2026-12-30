@@ -24,23 +24,17 @@ proptest! {
         let unknown = format!("/unknown_{unknown_verb} {arg}");
         prop_assert!(matches!(parse_line(&unknown), Some(WorldLine::Message(_))));
 
-        // #4492: a tab is never a verb separator.
-        prop_assert!(matches!(
-            parse_line(&format!("/help\t{arg}")),
-            Some(WorldLine::Message(_))
-        ));
-        prop_assert!(matches!(
-            parse_line(&format!("/logs\t{arg}")),
-            Some(WorldLine::Message(_))
-        ));
-        prop_assert!(matches!(
-            parse_line(&format!("/records\t{arg}")),
-            Some(WorldLine::Message(_))
-        ));
-        prop_assert!(matches!(
-            parse_line(&format!("/anchor\t{arg}")),
-            Some(WorldLine::Message(_))
-        ));
+        // #4492: a tab is never a verb separator (world_line.rs:98-100:
+        // tab-separated lines are unknown commands -> Message). The line
+        // is built outside prop_assert!: a format! with a tab escape
+        // inside prop_assert! fails to compile ("no argument named arg").
+        for verb in ["help", "logs", "records", "anchor"] {
+            let tab_line = format!("/{verb}\t{arg}");
+            prop_assert!(matches!(
+                parse_line(&tab_line),
+                Some(WorldLine::Message(_))
+            ));
+        }
     }
 
     #[test]
