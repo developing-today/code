@@ -118,7 +118,11 @@ mod unix_proptests {
 
             let raw = fs::read(&path)
                 .map_err(|err| TestCaseError::fail(format!("fs::read failed: {err}")))?;
-            prop_assert_eq!(raw.as_slice(), key.to_bytes().as_slice());
+            // Hoist out of prop_assert_eq!: comparing against a slice of the
+            // temporary `key.to_bytes()` array is E0716 (temporary dropped
+            // while borrowed) because the macro borrows its arguments.
+            let key_bytes = key.to_bytes();
+            prop_assert_eq!(raw.as_slice(), key_bytes.as_slice());
 
             let loaded = custody
                 .load()
