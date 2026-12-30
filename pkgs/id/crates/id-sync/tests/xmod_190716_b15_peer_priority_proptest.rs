@@ -286,7 +286,7 @@ proptest! {
             prop_assert!(search.is_stopped());
             let out = search.outcome();
             prop_assert_eq!(out.result_count(), local_ids.len());
-            prop_assert_eq!(out.not_asked, vec!["peer-a".to_owned(), "peer-b".to_owned()]);
+            prop_assert_eq!(&out.not_asked, &vec!["peer-a".to_owned(), "peer-b".to_owned()]); // by-ref: Outcome.not_asked Vec (b15_peer_priority.rs:265), has_gaps(&self) :285
             prop_assert!(out.has_gaps());
         } else {
             prop_assert_eq!(search.next(10), Ok(Next::Ask("peer-a".to_owned())));
@@ -297,7 +297,7 @@ proptest! {
                 prop_assert_eq!(search.next(20), Ok(Next::Stop(StopReason::LimitReached)));
                 let out = search.outcome();
                 prop_assert_eq!(out.result_count(), union_ab.len());
-                prop_assert_eq!(out.not_asked, vec!["peer-b".to_owned()]);
+                prop_assert_eq!(&out.not_asked, &vec!["peer-b".to_owned()]);
             } else {
                 prop_assert_eq!(search.next(20), Ok(Next::Ask("peer-b".to_owned())));
                 prop_assert_eq!(search.record_remote("peer-b", Answer::Found(b_ids.clone())), Ok(()));
@@ -360,8 +360,8 @@ proptest! {
         prop_assert!(out.is_stopped());
         prop_assert_eq!(out.stopped, Some(StopReason::Deadline));
         prop_assert!(out.local_not_found);
-        prop_assert_eq!(out.pending, None);
-        prop_assert_eq!(out.failed_at, vec!["peer-0".to_owned()]);
+        prop_assert_eq!(&out.pending, &None); // by-ref: Outcome.pending Option (b15_peer_priority.rs:263)
+        prop_assert_eq!(&out.failed_at, &vec!["peer-0".to_owned()]); // by-ref: Outcome.failed_at Vec (b15_peer_priority.rs:261)
         prop_assert_eq!(out.not_asked.len(), peer_count - 1);
         prop_assert!(out.has_gaps());
     }
@@ -422,7 +422,7 @@ proptest! {
         prop_assert_eq!(&out.absent_at, &expected_absent);
         prop_assert_eq!(&out.failed_at, &expected_failed);
         prop_assert!(out.not_asked.is_empty());
-        prop_assert_eq!(out.pending, None);
+        prop_assert_eq!(&out.pending, &None); // by-ref: Outcome.pending Option (b15_peer_priority.rs:263)
         prop_assert_eq!(out.result_count(), expected_found_ids.len());
         prop_assert_eq!(out.has_gaps(), !expected_failed.is_empty());
     }

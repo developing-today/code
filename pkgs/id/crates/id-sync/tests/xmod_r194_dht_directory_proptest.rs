@@ -41,12 +41,18 @@ proptest! {
     ) {
         prop_assume!(!VALID_KINDS.contains(&bad_kind.as_str()));
 
-        prop_assert!(validate(&format!("{bad_kind}:{valid_name}")).is_err());
+        // Hoist format! out of prop_assert!: format_args! cannot capture
+        // variables when expanded from a macro. validate(&str) at
+        // dht/directory.rs:34.
+        let bad_kind_selector = format!("{bad_kind}:{valid_name}");
+        prop_assert!(validate(&bad_kind_selector).is_err());
         prop_assert!(validate(&valid_name).is_err());
-        prop_assert!(validate(&format!("{valid_kind}:")).is_err());
+        let empty_name_selector = format!("{valid_kind}:");
+        prop_assert!(validate(&empty_name_selector).is_err());
 
         let overlong = "a".repeat(64 + extra_len);
-        prop_assert!(validate(&format!("{valid_kind}:{overlong}")).is_err());
+        let overlong_selector = format!("{valid_kind}:{overlong}");
+        prop_assert!(validate(&overlong_selector).is_err());
     }
 
     #[test]
