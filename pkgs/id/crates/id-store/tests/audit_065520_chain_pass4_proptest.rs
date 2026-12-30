@@ -62,15 +62,15 @@ proptest! {
         let signed = sign(&key, 0, None, Some(&payload), ext.clone()).unwrap();
         let decoded = decode(&signed.bytes).unwrap();
         prop_assert_eq!(decoded.id, signed.id);
-        prop_assert_eq!(decoded.bytes, signed.bytes);
-        prop_assert_eq!(decoded.header.extensions, ext);
+        prop_assert_eq!(&decoded.bytes, &signed.bytes);
+        prop_assert_eq!(&decoded.header.extensions, &ext);
 
         // Chaining seq_num = 1 with backlink = Some(signed.id) also roundtrips.
         let ext2 = plain_ext(kind, group, after);
         let signed2 = sign(&key, 1, Some(signed.id), None, ext2.clone()).unwrap();
         let decoded2 = decode(&signed2.bytes).unwrap();
         prop_assert_eq!(decoded2.id, signed2.id);
-        prop_assert_eq!(decoded2.header.extensions, ext2);
+        prop_assert_eq!(&decoded2.header.extensions, &ext2);
 
         // Flipping any single bit in the encoded header must fail strict decode/signature check.
         let mut tampered = signed.bytes.clone();
@@ -98,9 +98,9 @@ proptest! {
         // seq > 0 without backlink -> MissingBacklink.
         let ext1 = plain_ext("custom.op".to_owned(), None, vec![]);
         prop_assert!(matches!(
-            sign(&key, seq, None, None, ext1),
+            sign(&key, u64::from(seq), None, None, ext1),
             Err(ChainError::MissingBacklink(s)) if s == seq
-        ));
+        ), "expected the missing-backlink refusal");
 
         // Duplicate `after` hash -> DuplicateAfter.
         let dup_hash = Hash::digest([key_seed]);

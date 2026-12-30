@@ -154,7 +154,7 @@ proptest! {
         let absent_err = combined_source.subject_view("nonexistent/file.md").unwrap_err();
         prop_assert_eq!(absent_err.class(), "subject_absent");
         prop_assert!(!absent_err.to_string().is_empty());
-        prop_assert!(matches!(absent_err, MigrationError::SubjectAbsent { .. }));
+        prop_assert!(matches!(absent_err, MigrationError::SubjectAbsent { .. }), "expected a subject-absent refusal");
     }
 
     #[test]
