@@ -262,10 +262,10 @@ proptest! {
             Err(err) => return Err(TestCaseError::fail(format!("valid allocate failed: {err:?}"))),
         };
         prop_assert_eq!(child_grant.deadline, deadline);
-        prop_assert_eq!(child_grant.vector, valid_child.clone());
+        prop_assert_eq!(&child_grant.vector, &valid_child);
 
         // Idempotent repeat succeeds; conflicting repeat returns ChildConflict.
-        prop_assert_eq!(alloc.allocate("peer-a", valid_child, now), Ok(child_grant));
+        prop_assert_eq!(&alloc.allocate("peer-a", valid_child, now), &Ok(child_grant));
         let mut conflicting = Vector::new();
         conflicting.insert(Dimension::Hops, hops - 1);
         conflicting.insert(Dimension::PeerSlots, child_slots);

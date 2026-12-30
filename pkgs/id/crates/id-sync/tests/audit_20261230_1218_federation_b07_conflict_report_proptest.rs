@@ -73,10 +73,10 @@ proptest! {
             .collect();
 
         prop_assert_eq!(decoded.object_id, header.object_id);
-        prop_assert_eq!(decoded.resolves, header.resolves);
-        prop_assert_eq!(decoded.parents, expected_parents);
-        prop_assert_eq!(decoded.body, body);
-        prop_assert_eq!(decoded.encode(), encoded);
+        prop_assert_eq!(&decoded.resolves, &header.resolves);
+        prop_assert_eq!(&decoded.parents, &expected_parents);
+        prop_assert_eq!(&decoded.body, &body);
+        prop_assert_eq!(&decoded.encode(), &encoded);
     }
 
     #[test]
