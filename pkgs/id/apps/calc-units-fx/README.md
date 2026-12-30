@@ -8,11 +8,13 @@ Every quantity is a Roc `Dec` value in SI base units with a dimension vector (le
 
 `app.toml` declares `id = "calc-units-fx"`, `name = "Units and currency"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/calc-units-fx"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/calc-units-fx-web.wasm"`, `purity = "pure"`, and `permissions = []`.
 
-- **Source & WANTS contract:** `core/App.roc` (115 inline `expect` checks) implements `wants = |_model| "{}"` at `core/App.roc:1746` (no host subscriptions or capability requests), conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Source & WANTS contract:** `core/App.roc` (128 inline `expect` checks) implements `wants = |_model| "{}"` at `core/App.roc:1746` (no host subscriptions or capability requests), conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Host adapters:**
   - `program/main.roc` (`roc-world`): binds `App.program`
   - `web/main.roc` (`roc-web-wasm`, bundle `web/calc-units-fx-web.wasm`): binds `App.program`
   - `stdio/main.roc` (`roc-stdio`): binds `App.stdio_program`
+
+- **Manifest Census (`app.toml:22-23`)**: audited against [`../../scripts/roc_app_census.py`](../../scripts/roc_app_census.py) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) (`purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:1746` and 128 inline `expect` checks); run `python3 pkgs/id/scripts/roc_app_census.py` from the repository root to re-verify.
 
 ## Commands and limits
 
@@ -56,7 +58,7 @@ The calculator family design marks this app L5 (optional `http.fetch`, degrading
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `core/App.roc` contains 115 `expect` tests):
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 128 `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/calc-units-fx/core/main.roc
