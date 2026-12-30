@@ -39,7 +39,7 @@ against the same source revision:
 ```sh
 export ID_BENCH_STRESS_TIER=10x ID_BENCH_STRESS_SEED=22673
 export ID_BENCH_STRESS_OUT="$PWD/benches/results/2026-11-25T10x-reference-laptop/fixture"
-cargo bench --bench world_bench -- --only stress_gen
+nix develop . --command cargo bench --locked --bench world_bench -- --only stress_gen
 BENCH_BIN=$(find target/release/deps -maxdepth 1 -type f -executable \
   -name 'world_bench-*' -print -quit)
 test -n "$BENCH_BIN"
