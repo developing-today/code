@@ -36,3 +36,10 @@ catalogue link must neither alter authentication nor create a world.
 Unknown and undisclosed resources must not acquire a new discovery path.
 This evaluates checked-in sources only; it does not assert a live DNS,
 routing, or hosted policy result.
+
+## Automation & Schedule Registry
+
+Scheduled workflows covering this area are indexed in the [Fleet Schedule Registry](../../fleet-schedule-registry.md):
+
+- [`id-check.yml`](../../../.github/workflows/id-check.yml) (`41 8 * * *`, daily at 08:41 UTC): Runs scheduled `id` package verification and repository checks.
+- [`nix-ci.yml`](../../../.github/workflows/nix-ci.yml) (`17 8 * * *`, daily at 08:17 UTC): Runs scheduled Nix flake builds and cross-package checks.
