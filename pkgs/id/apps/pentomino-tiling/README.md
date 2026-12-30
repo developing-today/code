@@ -35,7 +35,7 @@ A live arcade score kept across puzzles (500 a tiled puzzle, 10 a covered cell a
 
 ## Host ABI & Platform Contracts
 
-Declared in `pkgs/id/apps/pentomino-tiling/app.toml` and verified against `core/App.roc` and the host adapters (see `../../docs/ABI.md` and `../../docs/WANTS_PROTOCOL.md`):
+Declared in `pkgs/id/apps/pentomino-tiling/app.toml` and verified against `core/App.roc` and the host adapters (see [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):
 
 - **Manifest & Routing:** `id = "pentomino-tiling"`, `name = "Pentomino Tiling"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/pentomino-tiling"`), `wasm_bundle = "web/pentomino-tiling-web.wasm"`.
 - **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
@@ -50,3 +50,9 @@ nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/pentomino-tiling/progra
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/pentomino-tiling/web && ./build.sh'
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/pentomino-tiling/stdio && ./build.sh'
 ```
+
+## Manifest Drift Audit (`app.toml`)
+
+- **Audited against `origin/main` (`976c95182324`) on `2026-12-30T20:59:28Z`:**
+  - [`app.toml`](app.toml) parses cleanly: `id = "pentomino-tiling"`, `name = "Pentomino Tiling"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/pentomino-tiling"`, `wasm_bundle = "web/pentomino-tiling-web.wasm"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+  - [`core/App.roc`](core/App.roc) exports `program` (`core/App.roc:76`) and `stdio_program` (`core/App.roc:83`), implements `wants = |_model| "{}"` (`core/App.roc:157-158`), and contains `29` inline `expect` assertions (`core/App.roc:728-948`); broken `../../docs/ABI.md` and `../../docs/WANTS_PROTOCOL.md` references were replaced above with verified living spec links.

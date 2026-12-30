@@ -40,6 +40,13 @@ Deleting a world is a stronger operation than pruning and is the half of the gap
 
 ## What this contract is not
 
-- **Not the drill schedule.** Scheduling drills, and cross-host adoption of restored worlds, stay follow-ups on #13744; this contract only consumes drill outcomes as retention evidence.
+- **Not the drill schedule.** Pure restore-drill planning now ships separately in [`crates/id-worlds/src/host_drill_schedule.rs`](../../crates/id-worlds/src/host_drill_schedule.rs) (`DrillCadence`, `DueReason::{NeverDrilled, RetryAfterFailure, Cadence}`, tombstone exclusion, and alarm-first prioritization; #22982 / IDEA-0168, follow-up of #13744), while cross-host adoption of restored worlds remains a follow-up on #13744; this contract only consumes drill outcomes as retention evidence.
 - **Not whole-node backup.** Node-level backup scope and the manual file-copy shape stay in [Backup, restore and data directories](../operations/backup-and-restore.md); this contract governs world archives wherever they are held.
 - **Not cross-app capture.** Archives are per-world; capturing state across apps is outside this issue's scope.
+## Canonical living specifications and CI
+
+- **Archive & drill implementation:** [`host_drill.rs`](../../crates/id-worlds/src/host_drill.rs) (`WorldTombstone`, `delete_world`, `archive_delete_restore_refused_full_cycle`), [`host_drill_schedule.rs`](../../crates/id-worlds/src/host_drill_schedule.rs) (`DrillCadence`), and [`host/live.rs`](../../crates/id-worlds/src/host/live.rs) (`restore_export_dir`).
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) is the normative specification for guest capability `wants` declarations, ceilings, and provider contracts.
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary between compiled world modules and the `id-worlds` host.
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.
