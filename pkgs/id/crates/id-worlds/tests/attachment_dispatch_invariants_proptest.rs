@@ -60,8 +60,8 @@ proptest! {
         // Unattached pair fails closed with NotAttached naming both ids.
         let initial_err = dispatch.resolve_invocation(&entity_id, &library_id);
         prop_assert_eq!(
-            initial_err,
-            Err(InvocationRefusal::NotAttached {
+            &initial_err,
+            &Err(InvocationRefusal::NotAttached {
                 entity_id: entity_id.clone(),
                 library_id: library_id.clone(),
             })

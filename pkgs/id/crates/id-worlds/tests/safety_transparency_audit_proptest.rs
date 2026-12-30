@@ -97,7 +97,7 @@ proptest! {
         prop_assert!(matches!(
             replay(Cursor::new(header_ok.as_bytes()), &closures, &unauth_req, &auth),
             Err(TransparencyError::NotAuthorized)
-        ));
+        ), "expected the asserted error variant");;
 
         // Empty journal -> MissingHeader.
         let auth_req = ViewRequest {
@@ -108,7 +108,7 @@ proptest! {
         prop_assert!(matches!(
             replay(Cursor::new(b""), &closures, &auth_req, &auth),
             Err(TransparencyError::MissingHeader)
-        ));
+        ), "expected the asserted error variant");;
 
         // Header belonging to a different world -> WrongWorld.
         let wrong_world_req = ViewRequest {
@@ -119,7 +119,7 @@ proptest! {
         prop_assert!(matches!(
             replay(Cursor::new(header_ok.as_bytes()), &closures, &wrong_world_req, &auth),
             Err(TransparencyError::WrongWorld { found }) if found == world_a
-        ));
+        ), "expected the asserted error variant");;
 
         // Unsupported header version -> UnsupportedJournalVersion.
         let bad_ver_journal = encode_journal_lines(&[JournalEntry::Created {
@@ -129,7 +129,7 @@ proptest! {
         prop_assert!(matches!(
             replay(Cursor::new(bad_ver_journal.as_bytes()), &closures, &auth_req, &auth),
             Err(TransparencyError::UnsupportedJournalVersion { version }) if version == bad_version
-        ));
+        ), "expected the asserted error variant");;
     }
 
     #[test]
@@ -220,7 +220,7 @@ proptest! {
         prop_assert!(matches!(
             replay(Cursor::new(malformed.as_bytes()), &closures, &req, &auth),
             Err(TransparencyError::Malformed { line: 2 })
-        ));
+        ), "expected the asserted error variant");;
 
         // Tiny max_line_bytes rejects line 1 as OversizedLine.
         let tiny_req = ViewRequest {
@@ -234,6 +234,6 @@ proptest! {
         prop_assert!(matches!(
             replay(Cursor::new(header.as_bytes()), &closures, &tiny_req, &auth),
             Err(TransparencyError::OversizedLine { line: 1 })
-        ));
+        ), "expected the asserted error variant");;
     }
 }

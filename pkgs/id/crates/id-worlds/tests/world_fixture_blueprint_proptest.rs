@@ -224,7 +224,7 @@ proptest! {
         prop_assert_eq!(&div.key, &k1);
         prop_assert_eq!(div.first, Some(Value::from(v1)));
         prop_assert_eq!(div.second, Some(Value::from(v2)));
-        prop_assert!(div.to_string().contains(&k1));
+        prop_assert!(div.to_string().contains(div.key.as_str()));
     }
 
     #[test]

@@ -99,7 +99,7 @@ proptest! {
         prop_assert!(matches!(
             rx.accept_frame(&term_wire),
             Err(ReceiverError::SessionMustStartWithSnapshot)
-        ));
+        ), "expected the asserted error variant");;
         prop_assert!(rx.session_active());
         prop_assert_eq!(rx.committed_cursor(), None);
 
@@ -118,7 +118,7 @@ proptest! {
         prop_assert!(matches!(
             rx.accept_frame(&tail_wire),
             Err(ReceiverError::SessionMustStartWithSnapshot)
-        ));
+        ), "expected the asserted error variant");;
         prop_assert!(rx.session_active());
         prop_assert_eq!(rx.committed_cursor(), None);
         let journal = rx
@@ -165,7 +165,7 @@ proptest! {
                 kind: ReplicationKind::Snapshot,
                 ..
             }
-        ));
+        ), "expected the asserted error variant");;
 
         rx.abort_session();
         prop_assert!(!rx.session_active());
@@ -255,7 +255,7 @@ proptest! {
                 kind: ReplicationKind::Tail,
                 cursor_after,
             } if cursor_after == tail_cursor
-        ));
+        ), "expected the asserted error variant");;
 
         let term2_env = ReplicationEnvelope::terminal(
             &world_id,

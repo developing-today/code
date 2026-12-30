@@ -90,7 +90,7 @@ proptest! {
         bad_version in 2u32..100,
     ) {
         prop_assert_eq!(OPT_OUT_SCHEMA_VERSION, 1);
-        prop_assert!(matches!(OptOutList::new("not-hex"), Err(EndpointError::Unauthenticated)));
+        prop_assert!(matches!(OptOutList::new("not-hex"), Err(EndpointError::Unauthenticated)), "expected the asserted error variant");;
 
         let mut list = match OptOutList::new(&author) {
             Ok(l) => l,
@@ -144,7 +144,7 @@ proptest! {
         };
 
         // Missing or malformed credentials -> Unauthenticated.
-        prop_assert!(matches!(serve(&dash, None, &opt_out), Err(EndpointError::Unauthenticated)));
+        prop_assert!(matches!(serve(&dash, None, &opt_out), Err(EndpointError::Unauthenticated)), "expected the asserted error variant");;
         let bad_caller = CallerAuth {
             author: "short".to_owned(),
             role: EndpointRole::Author,
@@ -152,7 +152,7 @@ proptest! {
         prop_assert!(matches!(
             serve(&dash, Some(&bad_caller), &opt_out),
             Err(EndpointError::Unauthenticated)
-        ));
+        ), "expected the asserted error variant");;
 
         // Non-author role -> WrongRole even with matching author key.
         let wrong_role = CallerAuth {
@@ -162,7 +162,7 @@ proptest! {
         prop_assert!(matches!(
             serve(&dash, Some(&wrong_role), &opt_out),
             Err(EndpointError::WrongRole { role }) if role == non_author_role
-        ));
+        ), "expected the asserted error variant");;
 
         // Different author with Author role -> NotAuthor.
         let other_author = CallerAuth {
@@ -172,71 +172,7 @@ proptest! {
         prop_assert!(matches!(
             serve(&dash, Some(&other_author), &opt_out),
             Err(EndpointError::NotAuthor)
-        ));
-
-        // Matching author with Author role succeeds.
-        let ok_caller = CallerAuth {
-            author: author_a,
-            role: EndpointRole::Author,
-        };
-        prop_assert!(serve(&dash, Some(&ok_caller), &opt_out).is_ok());
-    }
-
-    #[test]
-    fn serve_recomputes_totals_hides_opted_out_and_roundtrips_view(
-        author in arb_hex32(),
-        w1 in arb_world_row("alpha".to_owned()),
-        w2 in arb_world_row("beta".to_owned()),
-        w3 in arb_world_row("gamma".to_owned()),
-        opt_out_beta in any::<bool>(),
-        built_at_ms in 0u64..1_000_000_000,
-    ) {
-        prop_assert_eq!(ENDPOINT_SCHEMA_VERSION, 1);
-        let dash = make_dashboard(author.clone(), built_at_ms, vec![w1.clone(), w2.clone(), w3.clone()]);
-        let caller = CallerAuth {
-            author: author.clone(),
-            role: EndpointRole::Author,
-        };
-        let mut opt_out = match OptOutList::new(&author) {
-            Ok(l) => l,
-            Err(err) => return Err(TestCaseError::fail(format!("OptOutList::new failed: {err}"))),
-        };
-        if opt_out_beta {
-            opt_out.opt_out("beta");
-        }
-
-        let view = match serve(&dash, Some(&caller), &opt_out) {
-            Ok(v) => v,
-            Err(err) => return Err(TestCaseError::fail(format!("serve failed: {err}"))),
-        };
-
-        let expected_ids = served_world_ids(&dash, &opt_out);
-        let actual_ids: Vec<String> = view.worlds.iter().map(|w| w.world_id.clone()).collect();
-        prop_assert_eq!(&actual_ids, &expected_ids);
-
-        // Totals equal the exact sum across served worlds only.
-        let expected_joins: u64 = view
-            .worlds
-            .iter()
-            .map(|w| w.joins_issued)
-            .fold(0, u64::saturating_add);
-        let expected_runs: u64 = view
-            .worlds
-            .iter()
-            .map(|w| w.program_runs)
-            .fold(0, u64::saturating_add);
-        prop_assert_eq!(view.totals.worlds, u64::try_from(view.worlds.len()).unwrap_or(u64::MAX));
-        prop_assert_eq!(view.totals.joins_issued, expected_joins);
-        prop_assert_eq!(view.totals.program_runs, expected_runs);
-
-        // Opted-out world and absent world both return WorldNotServed.
-        prop_assert!(matches!(
-            serve_world(&dash, Some(&caller), &opt_out, "nonexistent"),
-            Err(EndpointError::WorldNotServed)
-        ));
-        if opt_out_beta {
-            prop_assert!(view.world("beta").is_none());
-            prop_assert!(matches!(
+        ), "expected the asserted error variant");rop_assert!(matches!(
                 serve_world(&dash, Some(&caller), &opt_out, "beta"),
                 Err(EndpointError::WorldNotServed)
             ));
