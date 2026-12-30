@@ -290,13 +290,13 @@ proptest! {
     ) {
         let dup = format!(r#"{{"{key}":{v1},"{key}":{v2}}}"#);
         let err = from_slice_without_duplicate_keys::<serde_json::Value>(dup.as_bytes()).unwrap_err();
-        prop_assert!(format!("{err:#}").contains(&key));
+        { let err_text = format!("{err:#}"); prop_assert!(err_text.contains(&key)); }
 
         let nested_dup = format!(r#"{{"outer":{{"{key}":{v1},"{key}":{v2}}}}}"#);
         let nested_err =
             from_slice_without_duplicate_keys::<serde_json::Value>(nested_dup.as_bytes())
                 .unwrap_err();
-        prop_assert!(format!("{nested_err:#}").contains(&key));
+        { let nested_err_text = format!("{nested_err:#}"); prop_assert!(nested_err_text.contains(&key)); }
 
         let unique = format!(r#"{{"{key}":{v1},"max_u128":{}}}"#, u128::MAX);
         let parsed: serde_json::Value =

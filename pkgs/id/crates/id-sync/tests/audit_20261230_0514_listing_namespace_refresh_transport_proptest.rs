@@ -85,8 +85,8 @@ proptest! {
         let signed = SignedAnnouncement::sign(&world_key, ann_with_facts).unwrap();
         let listing = verify_listing(&signed, Some(&facts), ListingSource::Registry, issued_at + 10).unwrap();
         prop_assert_eq!(listing.world_id(), world_id);
-        prop_assert_eq!(listing.subject, ListingSubject::World { node_id });
-        prop_assert_eq!(listing.facts, ListingFacts::Verified(facts.clone()));
+        prop_assert_eq!(&listing.subject, &ListingSubject::World { node_id });
+        prop_assert_eq!(&listing.facts, &ListingFacts::Verified(facts.clone()));
         prop_assert_eq!(listing.operator(), Some(&facts.facts.operator));
 
         // Missing bound facts is refused as FactsMissing.
@@ -123,7 +123,7 @@ proptest! {
         );
         let direct_listing =
             verify_listing(&signed_unlisted, None, ListingSource::Direct, issued_at + 10).unwrap();
-        prop_assert_eq!(direct_listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct_listing.facts, &ListingFacts::Unbound);
         prop_assert_eq!(direct_listing.operator(), None);
 
         // Supplying facts when unbound is refused as FactsMismatch.

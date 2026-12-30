@@ -69,7 +69,7 @@ proptest! {
 
         prop_assert_eq!(front.lookup(&key, t0), Lookup::Fetch { serve: None });
         let done = front.complete(&key, Fetched::NotFound { ttl_ms }, t0);
-        prop_assert_eq!(done.answer, Answer::NotFound);
+        prop_assert_eq!(&done.answer, &Answer::NotFound);
         prop_assert!(is_current(&done.answer));
 
         // Inside the negative lease: answered locally as Absent.
@@ -91,7 +91,7 @@ proptest! {
         let key_cold = name_key(&name_a);
         prop_assert_eq!(front.lookup(&key_cold, 0), Lookup::Fetch { serve: None });
         let cold_done = front.complete(&key_cold, Fetched::Unavailable, 1);
-        prop_assert_eq!(cold_done.answer, Answer::Unknown);
+        prop_assert_eq!(&cold_done.answer, &Answer::Unknown);
         prop_assert!(!is_current(&cold_done.answer));
 
         let key_warm = name_key(&name_b);
