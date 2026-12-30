@@ -59,3 +59,4 @@ This app targets the `id` host ABI contracts and exposes three thin platform wra
   - `default_surface = "semantic"`, `line_mode = true`
   - `purity = "pure"`, `permissions = []`
 - **Host Effect Subscriptions (`wants`, `core/App.roc:33-34`)**: `core/App.roc` defines `wants = |_model| "{}"`, declaring no host subscriptions or outbound requests per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), matching `purity = "pure"` / `permissions = []` with zero runtime ABI drift.
+- **Manifest Census (`app.toml:22-23`)**: audited against [`../../scripts/roc_app_census.py`](../../scripts/roc_app_census.py) (`purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:34` and 52 inline `expect` checks); run `python3 pkgs/id/scripts/roc_app_census.py` from the repository root to re-verify.
