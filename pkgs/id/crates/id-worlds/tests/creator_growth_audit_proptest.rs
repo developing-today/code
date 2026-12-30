@@ -67,7 +67,7 @@ proptest! {
         prop_assert!(builder.is_ok());
 
         let short = &valid[..62];
-        prop_assert!(matches!(GrowthBuilder::new(short, built_at_ms), Err(GrowthError::Author)));
+        prop_assert!(matches!(GrowthBuilder::new(short, built_at_ms), Err(GrowthError::Author)), "expected the asserted error variant");
 
         let mut bad_char = valid.clone();
         bad_char.pop();
@@ -75,14 +75,14 @@ proptest! {
         prop_assert!(matches!(
             GrowthBuilder::new(&bad_char, built_at_ms),
             Err(GrowthError::Author)
-        ));
+        ), "expected the asserted error variant");
 
         let upper = valid.to_ascii_uppercase();
         if upper != valid {
             prop_assert!(matches!(
                 GrowthBuilder::new(&upper, built_at_ms),
                 Err(GrowthError::Author)
-            ));
+            ), "expected the asserted error variant");
         }
     }
 
@@ -175,7 +175,7 @@ proptest! {
             return Err(TestCaseError::fail("journal with torn tail should succeed"));
         };
         let dup = builder.add_world(&world_id, header_line(&world_id, 1).as_bytes());
-        prop_assert!(matches!(dup, Err(GrowthError::DuplicateWorld(ref w)) if w == &world_id));
+        prop_assert!(matches!(dup, Err(GrowthError::DuplicateWorld(ref w)) if w == &world_id), "expected the asserted error variant");
 
         let growth = builder.finish();
         let Some(world) = growth.world(&world_id) else {
@@ -199,27 +199,27 @@ proptest! {
         prop_assert!(matches!(
             builder.add_world(&world_id, b"".as_slice()),
             Err(GrowthError::MissingHeader { .. })
-        ));
+        ), "expected the asserted error variant");
 
         let other_world = format!("{world_id}-other");
         let wrong_world_journal = header_line(&other_world, 1);
         prop_assert!(matches!(
             builder.add_world(&world_id, wrong_world_journal.as_bytes()),
             Err(GrowthError::WrongWorld { .. })
-        ));
+        ), "expected the asserted error variant");
 
         let zero_ver_journal = header_line(&world_id, 0);
         prop_assert!(matches!(
             builder.add_world(&world_id, zero_ver_journal.as_bytes()),
             Err(GrowthError::UnsupportedJournalVersion { version: 0, .. })
-        ));
+        ), "expected the asserted error variant");
 
         let mut malformed_journal = header_line(&world_id, 1);
         malformed_journal.push_str("{not-valid-json\n");
         prop_assert!(matches!(
             builder.add_world(&world_id, malformed_journal.as_bytes()),
             Err(GrowthError::Malformed { line: 2, .. })
-        ));
+        ), "expected the asserted error variant");
 
         let growth = builder.finish();
         prop_assert!(growth.worlds.is_empty());

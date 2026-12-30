@@ -137,7 +137,8 @@ proptest! {
                 at_ms: *exp_at,
             };
             prop_assert_eq!(&entry.action, &expected_action);
-            prop_assert_eq!(entry.action_hash(), action_hash(&expected_action).as_str());
+            let expected_hash = action_hash(&expected_action);
+            prop_assert_eq!(entry.action_hash(), expected_hash.as_str());
             prop_assert_eq!(view.find(entry.action_hash()), Some(entry));
         }
     }
@@ -359,9 +360,9 @@ proptest! {
         let hash_appeal = action_hash(&appeal_decided);
         prop_assert!(is_lower_hex_64(&hash_report));
         prop_assert!(is_lower_hex_64(&hash_appeal));
-        prop_assert_ne!(hash_report, hash_appeal);
-        prop_assert_eq!(hash_report, action_hash(&report_closed));
-        prop_assert_eq!(hash_appeal, action_hash(&appeal_decided));
+        prop_assert_ne!(&hash_report, &hash_appeal);
+        prop_assert_eq!(&hash_report, &action_hash(&report_closed));
+        prop_assert_eq!(&hash_appeal, &action_hash(&appeal_decided));
     }
 }
 
