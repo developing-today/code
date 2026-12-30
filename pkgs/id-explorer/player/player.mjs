@@ -2784,6 +2784,25 @@ function paint(preserve = false, steering = false) {
         preview.append(button, feedback);
       }
     }
+    if (id === "notes-wall") {
+      surface.querySelector("[data-notes-download]")?.remove();
+      const state = app.records();
+      if (state?.export_ready && state.notes.length) {
+        const save = document.createElement("button");
+        save.type = "button";
+        save.dataset.notesDownload = "";
+        save.textContent = "Download notes.json";
+        save.addEventListener("click", () => {
+          try {
+            downloadLocalText(JSON.stringify(state.notes), "notes.json", "application/json;charset=utf-8");
+          } catch {
+            save.textContent = "Download unavailable. Copy the notes above.";
+            save.disabled = true;
+          }
+        });
+        surface.append(save);
+      }
+    }
     if (id === "contacts") {
       const card = [...surface.querySelectorAll(".sem-card")].find(
         el => el.querySelector(":scope > .sem-card-title")?.textContent === "vCard export");
