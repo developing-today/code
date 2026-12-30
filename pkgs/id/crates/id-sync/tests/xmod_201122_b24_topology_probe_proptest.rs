@@ -85,7 +85,7 @@ proptest! {
 
         let mut tampered_nonce = req.clone();
         tampered_nonce.nonce[flip_byte % 32] ^= 1u8 << flip_bit;
-        prop_assert_ne!(tampered_nonce.preimage(), pre);
+        prop_assert_ne!(tampered_nonce.preimage(), pre.clone());
         prop_assert_ne!(tampered_nonce.digest(), digest);
 
         let resp = ProbeResponse {
