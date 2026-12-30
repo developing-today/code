@@ -26,7 +26,7 @@ proptest! {
         prop_assert_eq!(&*tv, s.as_bytes());
         prop_assert_eq!(tv.as_ref(), s.as_bytes());
         prop_assert_eq!(tv.display_lossy(), s.as_str());
-        prop_assert_eq!(format!("{tv}"), s);
+        prop_assert_eq!(format!("{tv}"), s.as_str());
         prop_assert!(tv == *s.as_str());
         prop_assert!(tv == s.as_str());
         prop_assert_eq!(&TagValue::from(s.as_str()), &tv);
