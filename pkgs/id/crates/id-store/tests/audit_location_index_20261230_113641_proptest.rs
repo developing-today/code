@@ -298,7 +298,7 @@ proptest! {
 
         let bytes = index.encode().unwrap();
         let decoded = LocationIndex::decode(&bytes).unwrap();
-        prop_assert_eq!(decoded, index);
+        prop_assert_eq!(&decoded, &index);
 
         // Every entry present in the index is retrievable via entry() and locations_for().
         for stored in decoded.entries() {

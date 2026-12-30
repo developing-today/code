@@ -58,7 +58,7 @@ proptest! {
         prop_assert!(!snap_fwd.is_empty());
 
         for pair in snap_fwd.rows().windows(2) {
-            prop_assert!(cmp_address(pair[0].address(), pair[1].address()).is_lt());
+            prop_assert!(cmp_address(pair[0].address().slots(), pair[1].address().slots()).is_lt());
         }
 
         // Adding a duplicate address fails closed with DuplicateAddress.

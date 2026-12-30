@@ -70,10 +70,10 @@ proptest! {
         let after = resumed.counts();
         let parked_after: Vec<[u8; 32]> = resumed.parked().map(|job| job.plan_id).collect();
 
-        prop_assert_eq!(after.leased, 0);
-        prop_assert_eq!(after.queued, before.queued + before.leased);
-        prop_assert_eq!(after.waiting, before.waiting);
-        prop_assert_eq!(after.parked, before.parked);
+        prop_assert_eq!(after.1, 0);
+        prop_assert_eq!(after.0, before.0 + before.1);
+        prop_assert_eq!(after.2, before.2);
+        prop_assert_eq!(after.3, before.3);
         prop_assert_eq!(parked_after, parked_before);
     }
 
@@ -99,7 +99,7 @@ proptest! {
             let outcome = scheduler.fail(&plan_id, now).unwrap();
             if attempt == max_attempts {
                 prop_assert_eq!(outcome, FailOutcome::Parked);
-                prop_assert_eq!(scheduler.counts().parked, 1);
+                prop_assert_eq!(scheduler.counts().3, 1);
                 prop_assert!(scheduler.parked().any(|parked| parked.plan_id == plan_id));
             } else {
                 let shift = attempt.saturating_sub(1).min(32);
@@ -144,8 +144,8 @@ proptest! {
         prop_assert_eq!(report.committed.len(), expected_ok);
         prop_assert_eq!(report.retried.len(), expected_err);
         prop_assert!(report.parked.is_empty());
-        prop_assert_eq!(scheduler.counts().leased, 0);
-        prop_assert_eq!(scheduler.counts().waiting, expected_err);
+        prop_assert_eq!(scheduler.counts().1, 0);
+        prop_assert_eq!(scheduler.counts().2, expected_err);
     }
 
     #[test]
