@@ -28,12 +28,12 @@ Inputs are ASCII-trimmed before matching:
 
 ## Host ABI & Platform Contracts
 
-Declared in [`app.toml`](app.toml) (`app.toml:22-23`) and verified against `game/Game.roc` and the host adapters (see [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):
+Declared in [`app.toml`](app.toml) (`app.toml:22-23`) and verified against `game/Game.roc` and the host adapters (see [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):
 
 - **Manifest & Routing**: `id = "galley-rush"`, `name = "Galley Rush"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/galley-rush"`), `wasm_bundle = "web/galley-rush-web.wasm"`.
 - **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`). Hotseat only in this slice; it does not claim paired network seats.
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `game/Game.roc:399` (33 inline `expect` tests).
-- **Adapter Bindings**: `program/main.roc` and `web/main.roc` export `program = Game.program`; `stdio/main.roc` wraps `Game.program` in a custom line-oriented `program = { init, update, view }`.
+- **Adapter Bindings**: `program/main.roc` (against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)) and `web/main.roc` (against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)) export `program = Game.program`; `stdio/main.roc` wraps `Game.program` in a custom line-oriented `program = { init, update, view }` against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig).
 
 Build and test commands (from repository root):
 
