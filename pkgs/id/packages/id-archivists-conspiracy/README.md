@@ -102,6 +102,11 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-archivists-conspira
   - [`tests/BellConsumer.roc`](tests/BellConsumer.roc) (11 `expect`s)
   - [`tests/BellNotebookConsumer.roc`](tests/BellNotebookConsumer.roc) (6 `expect`s)
 
+## Host ABI & Platform Contract
+
+- **Pure Roc library**: [`package.roc`](package.roc) declares `package [Case, Notebook, Seal, SealNotebook, Bell, BellNotebook] {}` with zero host dependencies and no `app.toml` manifest.
+- **Platform & capability boundary**: This library does not bind a host platform or request runtime capabilities; host adapters that embed it are governed by [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) ([`#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+
 ## Fleet Schedule & CI Governance
 
 - **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
