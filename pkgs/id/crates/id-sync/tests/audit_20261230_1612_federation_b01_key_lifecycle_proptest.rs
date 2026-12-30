@@ -153,7 +153,10 @@ proptest! {
         let Some(g1) = lineage.generation(1) else {
             return Err(TestCaseError::fail("generation 1 missing after rotation"));
         };
-        prop_assert_eq!(g1.valid_until, Some(u64::MAX));
+        // Production sets valid_until = at.saturating_add(overlap)
+        // (b01_key_lifecycle.rs:219); enroll_at/step/overlap ranges do not
+        // always reach u64::MAX, so assert the saturating sum itself.
+        prop_assert_eq!(g1.valid_until, Some(rotate_at.saturating_add(overlap)));
         prop_assert_eq!(g1.superseded_by, Some(2));
         prop_assert!(g1.covers(rotate_at));
         prop_assert!(!g1.covers(u64::MAX));

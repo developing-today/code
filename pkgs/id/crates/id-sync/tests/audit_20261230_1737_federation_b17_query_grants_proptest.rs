@@ -166,7 +166,9 @@ proptest! {
         // A 3rd grant exceeds initial_max_hops = 3 (hop_index 3 >= 3).
         let g3 = RelayGrant::issue(&responder, &query, Some(&g2), r1_vk, g2_exp);
         let over_err = verify_chain(&query, &[g1.clone(), g2.clone(), g3], now);
-        prop_assert_eq!(over_err, Err(ChainError::HopBoundExceeded { index: 2 }));
+        // Result<GrantPath, ChainError> is not Copy; compare by reference so
+        // over_err remains usable below.
+        prop_assert_eq!(&over_err, &Err(ChainError::HopBoundExceeded { index: 2 }));
         if let Err(err) = over_err {
             prop_assert_eq!(err.grant_index(), Some(2));
         }

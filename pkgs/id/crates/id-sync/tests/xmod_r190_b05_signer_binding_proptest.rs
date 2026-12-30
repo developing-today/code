@@ -39,9 +39,11 @@ proptest! {
 
         // Binding key_a to a different identity id_b is refused with IdentityMismatch.
         let collision = reg.bind(&id_b, key_a);
+        // Result<_, BindingError> is not Copy; compare by reference so the
+        // value remains usable below.
         prop_assert_eq!(
-            collision,
-            Err(BindingError::IdentityMismatch {
+            &collision,
+            &Err(BindingError::IdentityMismatch {
                 claimed: id_b.clone(),
                 bound_to: id_a.clone(),
                 key_fingerprint: key_fingerprint(&key_a),
@@ -87,8 +89,8 @@ proptest! {
         let mut reg = BindingRegistry::new();
         let unbound = verify_bound_signature(&reg, &id_a, &vk, &preimage, &sig);
         prop_assert_eq!(
-            unbound,
-            Err(BindingError::UnboundKey {
+            &unbound,
+            &Err(BindingError::UnboundKey {
                 key_fingerprint: fp.clone(),
             })
         );
@@ -119,7 +121,7 @@ proptest! {
         let mut bad_sig = sig;
         bad_sig[0] ^= 0xff;
         let bad = verify_bound_signature(&reg, &id_a, &vk, &preimage, &bad_sig);
-        prop_assert_eq!(bad, Err(BindingError::BadSignature));
+        prop_assert_eq!(&bad, &Err(BindingError::BadSignature));
         if let Err(err) = bad {
             prop_assert!(!err.is_identity_failure());
             prop_assert_eq!(err.label(), "bad_signature");

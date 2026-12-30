@@ -102,9 +102,11 @@ proptest! {
         let Some(r_early) = reg.find_record("rec-early") else {
             return Err(TestCaseError::fail("rec-early missing"));
         };
+        // RecordStatus is not Copy and find_record returns a shared ref:
+        // compare by reference.
         prop_assert_eq!(
-            r_early.status,
-            RecordStatus::Flagged {
+            &r_early.status,
+            &RecordStatus::Flagged {
                 flagged_at: t_late + 5,
                 cause: AffectCause::AdmittedBeforeRevocation,
             }
@@ -121,8 +123,8 @@ proptest! {
             return Err(TestCaseError::fail("rec-mid missing"));
         };
         prop_assert_eq!(
-            r_mid.status,
-            RecordStatus::Quarantined {
+            &r_mid.status,
+            &RecordStatus::Quarantined {
                 quarantined_at: t_late + 5,
                 cause: AffectCause::AdmittedUnderRevocation,
             }
@@ -136,7 +138,7 @@ proptest! {
         let Some(r_late) = reg.find_record("rec-late") else {
             return Err(TestCaseError::fail("rec-late missing"));
         };
-        prop_assert_eq!(r_late.status, RecordStatus::Accepted);
+        prop_assert_eq!(&r_late.status, &RecordStatus::Accepted);
         prop_assert!(r_late.status.is_releasable());
         prop_assert_eq!(r_late.status.historical_validity(), HistoricalValidity::Valid);
 
