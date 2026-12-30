@@ -40,7 +40,8 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/quarry-four/stdio/build.sh
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & capability parity**: `app.toml` declares `purity = "pure"` and
-  `permissions = []`, matching `game/Game.roc:296-297` (`wants = |_m| "{}"`,
-  checked at `game/Game.roc:389` and wired into `Game.program` at `game/Game.roc:24`) per
+  `permissions = []`, matching `game/Game.roc:302-303` (`wants = |_m| "{}"`,
+  checked at `game/Game.roc:395` and wired into `Game.program` at `game/Game.roc:30`) per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   — no host capability requests or runtime subscriptions.
+- **Manifest Census (`app.toml:22-23`)**: audited against [`../../scripts/roc_app_census.py`](../../scripts/roc_app_census.py) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) (`purity = "pure"`, `permissions = []`, matching `wants = |_m| "{}"` at `game/Game.roc:303` and 10 inline `expect` checks); run `python3 pkgs/id/scripts/roc_app_census.py` from the repository root to re-verify.
