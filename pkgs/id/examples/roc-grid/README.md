@@ -53,10 +53,16 @@ Join with SSH or the web page and send the input `set` to claim the centre.
 - Distinct from the capability-free `wasm32` sibling platform
   [`../roc-world/platform-pure.roc`](../roc-world/platform-pure.roc) (7
   callbacks, 15 `plaza_*` exports omitting `plaza_wants`, while retaining all
-  three v1 startup getters).
+  three v1 startup getters), the Web Wasm contract in
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (14 `web_*` exports plus
+  `memory`, `web_abi_version() -> 1`), and the native `x64musl` 3-callback stdio
+  platform in [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
+- Type-check the guest with the pinned Roc compiler (`../roc-toolchain.sh` /
+  `../../nix/roc-version`) via `roc check main.roc` before running `./build.sh`.
 
 ## Scheduled CI & Fleet Registry
 
 Automated schedules covering `pkgs/id` examples are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
 
+- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch`.
 - [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`60` min).

@@ -79,3 +79,18 @@ message-size limits. A trap fails closed: that world program is marked
 unhealthy and must be reinstalled. A non-ephemeral world keeps its installed
 module and journal under `.id-worlds/lobby/`, so state survives restarts by
 deterministic replay.
+
+## Platform Boundary & Scheduled CI
+
+- **Sibling platform boundary**: Targets the 16-export Wasm32
+  [Plaza ABI v1](../roc-world/ABI.md) (`plaza_*` + `memory` via
+  [`../roc-world/platform.roc`](../roc-world/platform.roc)), distinct from
+  the 14-export browser contract in
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_*`) and the
+  3-callback native `x64musl` stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).
+- **Scheduled CI coverage**: Tracked in the
+  [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and run
+  via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+  (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with
+  `5`–`60` minute per-job timeouts).
