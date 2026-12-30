@@ -11,7 +11,10 @@ fuel per call group, 256 KiB input, and 1 MiB output caps (leaving
 [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
 [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)),
 `web_snapshot`, `web_restore`, `web_error_ptr`, and `web_error_len`
-unused). The Iced build selects Tiny Skia, leaving the
+unused, matching [`apps/study/app.toml`](../../apps/study/app.toml)
+(`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`,
+`line_mode = true`, `wasm_bundle = "web/study-web.wasm"`)). The Iced
+build selects Tiny Skia, leaving the
 egui, eframe and wgpu renderers disabled.
 No browser, server or terminal process is used by the window.
 
@@ -79,4 +82,4 @@ separate work. Software display evidence covers the tested configuration only.
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` (including this Iced comparison slice) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` (including this Iced comparison slice) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), governed for producer patch exchanges by [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md), and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
