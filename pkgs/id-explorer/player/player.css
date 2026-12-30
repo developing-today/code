@@ -986,6 +986,14 @@ body:has(#game-dialog[open]) {
 [data-midway] #keys.club-keys {
   grid-template-columns: repeat(var(--key-count, 4), minmax(0, 1fr));
 }
+[data-midway="fleet-five"] #keys.club-keys {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+[data-midway="fleet-five"] #keys button {
+  padding-inline: 2px;
+  white-space: normal;
+  min-height: 44px;
+}
 [data-midway="crank-castle"] #keys.club-keys {
   display: flex;
   flex-wrap: wrap;

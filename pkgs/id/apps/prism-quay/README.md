@@ -50,4 +50,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/prism-quay/stdio/build.sh
 
 ## Scheduled CI coverage
 
-Tracked in [`../../../../doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md), checked by [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml), and governed by [`../../../../doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).
+- [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
+- [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

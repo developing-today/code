@@ -24,7 +24,7 @@ Type `challenge` (or `challenge 7` to pick a seed, 0–99999) to play eight dete
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "capacitor-code"`, `name = "Capacitor and Inductor Code Decoder"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/capacitor-code`):
+Declared in [`app.toml`](app.toml) (`id = "capacitor-code"`, `name = "Capacitor and Inductor Code Decoder"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/capacitor-code`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/capacitor-code-web.wasm"`
@@ -37,13 +37,15 @@ Declared in `app.toml` (`id = "capacitor-code"`, `name = "Capacitor and Inductor
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 
 ```sh
-roc test core/main.roc
-roc check program/main.roc
-roc check web/main.roc
-roc check stdio/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ../.. --command roc check core/App.roc
+nix develop ../.. --command roc check core/main.roc
+nix develop ../.. --command roc test core/main.roc
+nix develop ../.. --command roc check program/main.roc
+nix develop ../.. --command roc check web/main.roc
+nix develop ../.. --command roc check stdio/main.roc
+nix develop ../.. --command bash program/build.sh
+nix develop ../.. --command bash web/build.sh
+nix develop ../.. --command bash stdio/build.sh
 python3 -I ../../scripts/roc_app_census.py --check --app capacitor-code
 ```
 
@@ -54,6 +56,8 @@ python3 -I ../../scripts/roc_app_census.py --check --app capacitor-code
 - **`stdio/main.roc` (`roc-stdio`):** Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) with `program = App.stdio_program` (`core/App.roc:19-28`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/capacitor-code-stdio`.
 - **Semantic-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "semantic"` and `line_mode = true`.
 - **Repo-root verification commands (`27` inline `expect` checks in `core/App.roc`):**
+  - `nix develop ./pkgs/id --command roc check pkgs/id/apps/capacitor-code/core/App.roc`
+  - `nix develop ./pkgs/id --command roc check pkgs/id/apps/capacitor-code/core/main.roc`
   - `nix develop ./pkgs/id --command roc test pkgs/id/apps/capacitor-code/core/main.roc`
   - `nix develop ./pkgs/id --command roc check pkgs/id/apps/capacitor-code/program/main.roc`
   - `nix develop ./pkgs/id --command roc check pkgs/id/apps/capacitor-code/web/main.roc`
@@ -70,3 +74,4 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
