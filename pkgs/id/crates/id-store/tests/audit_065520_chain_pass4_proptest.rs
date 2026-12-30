@@ -83,7 +83,7 @@ proptest! {
     #[test]
     fn validation_boundary_guards(
         key_seed in 1u8..100u8,
-        seq in 1u64..100u64,
+        seq in 1u32..100u32,
         extra_after in 1usize..5usize,
     ) {
         let key = sk(key_seed);
