@@ -72,7 +72,7 @@ This app implements the canonical host ABI contracts documented in
 
 ## Scheduled Checks & Fleet Registry
 
-Recurring CI verification covering the `cistern-keep` Roc Plaza strategy app (`pkgs/id/apps/cistern-keep`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (patch-series handoff follows the [Patch-Series Exchange Contract (`r3`)](../../../../doc/living/patch-series-exchange.md#r3)):
+Recurring CI verification covering the `cistern-keep` Roc Plaza strategy app (`pkgs/id/apps/cistern-keep`, manifest tracked by [`roc_app_census.py`](../../scripts/roc_app_census.py)) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (patch-series handoff follows the [Patch-Series Exchange Contract (`r3`)](../../../../doc/living/patch-series-exchange.md#the-published-folder-layout-and-lifecycle)):
 
 - [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
 - [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
