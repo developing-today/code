@@ -56,7 +56,7 @@ proptest! {
         prop_assert!(matches!(
             unauthorized.refusal(),
             Some(GateRefusal::NotAuthorized { .. })
-        ), "expected the asserted variant");;
+        ), "expected the asserted variant");
         prop_assert_eq!(gate_a.forwarded(), 0);
         prop_assert_eq!(gate_a.dedupe_len(), 0);
 
@@ -85,7 +85,7 @@ proptest! {
         prop_assert!(matches!(
             back_to_a.refusal(),
             Some(GateRefusal::AlreadyInChain | GateRefusal::Duplicate)
-        ), "expected the asserted variant");;
+        ), "expected the asserted variant");
 
         // 5. Relay B with max_hops = 1 refuses fwd_a (which already has 1 hop) with CapReached.
         let mut frontier_b = AllowlistFrontier::new();

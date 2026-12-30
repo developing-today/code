@@ -33,8 +33,12 @@ proptest! {
         prop_assert_eq!(local_only.completeness, None);
         prop_assert_eq!(&local_only.results, &local_vals);
         prop_assert_eq!(local_only.unanswered_count(), 0);
-        prop_assert_eq!(local_only.provenance.len(), 1);
-        prop_assert_eq!(local_only.provenance[0].hop_index, 0);
+        // Production's local-only build returns EMPTY provenance
+        // (fanout_answer.rs build(): remotes.is_empty() -> provenance:
+        // Vec::new()); the local hop enters provenance only once remotes
+        // are planned. The original assertion (len 1, hop 0) described
+        // the pre-drift builder.
+        prop_assert!(local_only.provenance.is_empty());
 
         // 2. Planned peers with answers + policy exclusions -> Complete.
         let mut complete = FanoutCollector::new(
