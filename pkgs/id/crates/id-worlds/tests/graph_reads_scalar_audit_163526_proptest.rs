@@ -129,7 +129,7 @@ proptest! {
     ) {
         let content_cid = cid(&payload);
         let size_u64 = u64::try_from(payload.len()).unwrap_or(u64::MAX);
-        let desc_res = file(&content_cid, size_u64, "application/octet-stream", &[], "bin");
+        let desc_res = file(&content_cid, size_u64, "application/octet-stream", &[], "bytes");
         prop_assert!(desc_res.is_ok());
         if let Ok(desc) = desc_res {
             let desc_cid_res = validate(&desc);
@@ -206,7 +206,7 @@ proptest! {
     ) {
         let content_cid = cid(&payload);
         let size_u64 = u64::try_from(payload.len()).unwrap_or(u64::MAX);
-        if let Ok(desc) = file(&content_cid, size_u64, "application/octet-stream", &[], "bin") {
+        if let Ok(desc) = file(&content_cid, size_u64, "application/octet-stream", &[], "bytes") {
             let active = || true;
             let observe = |_: usize, _: usize| {};
             let mut grant = make_grant(&content_cid, &desc, &active, &observe, generous_limits());
@@ -269,7 +269,7 @@ proptest! {
         let payload = vec![b'z'; size];
         let content_cid = cid(&payload);
         let size_u64 = u64::try_from(size).unwrap_or(u64::MAX);
-        if let Ok(desc) = file(&content_cid, size_u64, "text/plain", &[], "txt") {
+        if let Ok(desc) = file(&content_cid, size_u64, "text/plain", &[], "text") {
             let mut limits = generous_limits();
             match ceiling_kind {
                 0 => limits.object = size_u64 - 1,
@@ -304,7 +304,7 @@ proptest! {
     ) {
         let content_cid = cid(&payload);
         let size_u64 = u64::try_from(payload.len()).unwrap_or(u64::MAX);
-        if let Ok(desc) = file(&content_cid, size_u64, "application/octet-stream", &[], "bin") {
+        if let Ok(desc) = file(&content_cid, size_u64, "application/octet-stream", &[], "bytes") {
             let active = || true;
             let inactive = || false;
             let observe = |_: usize, _: usize| {};
@@ -356,7 +356,7 @@ proptest! {
 fn empty_payload_utf8_read_and_replay_succeeds() {
     let payload: Vec<u8> = Vec::new();
     let content_cid = cid(&payload);
-    let desc_res = file(&content_cid, 0, "text/plain", &[], "txt");
+    let desc_res = file(&content_cid, 0, "text/plain", &[], "text");
     assert!(desc_res.is_ok());
     if let Ok(desc) = desc_res {
         let active = || true;
@@ -378,7 +378,7 @@ fn empty_payload_utf8_read_and_replay_succeeds() {
 fn grant_withdrawal_during_update_aborts_read() {
     let payload = b"hello".to_vec();
     let content_cid = cid(&payload);
-    let desc_res = file(&content_cid, 5, "text/plain", &[], "txt");
+    let desc_res = file(&content_cid, 5, "text/plain", &[], "text");
     assert!(desc_res.is_ok());
     if let Ok(desc) = desc_res {
         let active_flag = std::sync::Arc::new(AtomicBool::new(true));
