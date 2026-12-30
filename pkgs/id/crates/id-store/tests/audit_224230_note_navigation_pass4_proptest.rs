@@ -106,8 +106,11 @@ proptest! {
         let g_fwd = project_note_subgraph(&notes, &links, &receipt_at, &can_read).unwrap();
         let g_rev = project_note_subgraph(&reversed_notes, &links, &receipt_at, &can_read).unwrap();
 
-        let n10 = NodeId::new(format!("note:{}", hash_u8(10).to_hex()));
-        let n20 = NodeId::new(format!("note:{}", hash_u8(20).to_hex()));
+        // Production builds note nodes with note_id() = the BARE hex digest
+        // (note_navigation.rs:441, used for every note node at :160) — no
+        // "note:" prefix exists in the projected graph.
+        let n10 = NodeId::new(hash_u8(10).to_hex());
+        let n20 = NodeId::new(hash_u8(20).to_hex());
 
         assert_eq!(g_fwd.node(&n10), g_rev.node(&n10));
         assert_eq!(g_fwd.node(&n20), g_rev.node(&n20));
@@ -180,10 +183,8 @@ proptest! {
             project_navigation_subgraph(&notes, &links, &talk, &|_| Some(base_ts), &|_| true)
                 .unwrap();
 
-        // threads_for_object addresses the note node by its bare hex id —
-        // the form production's note_id() builds (note_navigation.rs:441).
-        // (The graph.node() lookups in the sibling test above use the
-        // "note:"-prefixed form; navigation requests do not.)
+        // threads_for_object addresses the note node by the same bare-hex
+        // note_id() form (production's own call at note_navigation.rs:943).
         let threads = threads_for_object(
             &graph,
             &Request::new(NodeId::new(hash_u8(10).to_hex()), 10),
