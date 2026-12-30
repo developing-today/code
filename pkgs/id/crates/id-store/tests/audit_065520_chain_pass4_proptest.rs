@@ -98,7 +98,7 @@ proptest! {
         // seq > 0 without backlink -> MissingBacklink.
         let ext1 = plain_ext("custom.op".to_owned(), None, vec![]);
         prop_assert!(matches!(
-            sign(&key, u64::from(seq), None, None, ext1),
+            sign(&key, seq, None, None, ext1),
             Err(ChainError::MissingBacklink(s)) if s == seq
         ), "expected the missing-backlink refusal");
 
