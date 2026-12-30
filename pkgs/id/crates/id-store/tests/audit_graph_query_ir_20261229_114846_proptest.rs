@@ -84,21 +84,21 @@ proptest! {
         prop_assert!(!limit_text.is_empty());
 
         let from_cur_exp = QueryError::from(CursorError::Expired);
-        prop_assert_eq!(from_cur_exp, QueryError::CursorExpired);
+        prop_assert_eq!(&from_cur_exp, &QueryError::CursorExpired);
         prop_assert_eq!(from_cur_exp.class(), "cursor_expired");
 
         let from_cur_mis = QueryError::from(CursorError::Mismatch);
-        prop_assert_eq!(from_cur_mis, QueryError::CursorMismatch);
+        prop_assert_eq!(&from_cur_mis, &QueryError::CursorMismatch);
         prop_assert_eq!(from_cur_mis.class(), "cursor_mismatch");
 
         let from_core_budget = QueryError::from(CoreQueryError::BudgetExceeded { scanned });
-        prop_assert_eq!(from_core_budget, QueryError::BudgetExceeded { scanned });
+        prop_assert_eq!(&from_core_budget, &QueryError::BudgetExceeded { scanned });
         prop_assert_eq!(from_core_budget.class(), "budget_exceeded");
         let budget_text = format!("{from_core_budget}");
         prop_assert!(!budget_text.is_empty());
 
         let from_core_unauth = QueryError::from(CoreQueryError::UnauthorizedGraph);
-        prop_assert_eq!(from_core_unauth, QueryError::UnauthorizedGraph);
+        prop_assert_eq!(&from_core_unauth, &QueryError::UnauthorizedGraph);
         prop_assert_eq!(from_core_unauth.class(), "unauthorized_graph");
     }
 
