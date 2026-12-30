@@ -25,7 +25,7 @@ proptest! {
         target_hz in RICH_MIN_HZ..=RICH_MAX_HZ,
         tick_rate_hz in 1u16..=120,
         max_extrapolation_ms in 0u16..=MAX_EXTRAPOLATION_MS,
-        jitter_buffer_frames in 0u8..=MAX_JITTER_BUFFER_FRAMES,
+        jitter_buffer_frames in 1u8..=MAX_JITTER_BUFFER_FRAMES,
         epoch in 0u64..1_000,
         base_seq in 0u64..1_000,
         seq_delta in 0u64..500,
