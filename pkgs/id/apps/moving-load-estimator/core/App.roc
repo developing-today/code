@@ -100,7 +100,7 @@ display_lines = |model| {
 }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+layout = |model, _w, _h| Panel.render(panel(model), actions_for(model.challenge))
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -897,12 +897,28 @@ challenge_message = |c| {
 ## and items when no game is running.
 buttons_for : Challenge -> Str
 buttons_for = |c| {
-    if c.stage == 0 {
-        "Buttons: [challenge] [example] [items] [help] [reset]"
-    } else if c.done {
-        "Buttons: [next] [challenge] [example] [items] [help] [reset]"
+    buttons = List.map(actions_for(c), |item| "[${item.action}]")
+    row = Str.join_with(buttons, " ")
+    "Buttons: ${row}"
+}
+
+actions_for : Challenge -> List(Panel.Action)
+actions_for = |c| {
+    challenge = { id: "challenge", action: "challenge", label: "Challenge" }
+    help_action = { id: "help", action: "help", label: "How to use" }
+    quit = { id: "quit", action: "quit", label: "Quit" }
+    next = { id: "next", action: "next", label: "Next" }
+    if c.stage == 0 or c.done {
+        tools = [
+            challenge,
+            { id: "example", action: "example", label: "Try an example" },
+            { id: "items", action: "items", label: "Items" },
+            help_action,
+            { id: "reset", action: "reset", label: "Start over" },
+        ]
+        if c.done { List.prepend(tools, next) } else { tools }
     } else if c.answered {
-        "Buttons: [next] [challenge] [quit] [help]"
+        [next, challenge, quit, help_action]
     } else {
         goal = scenario_for(c.stage, c.level, c.variant).goal_num
         step = if goal / 10 == 0 { 1 } else { goal / 10 }
@@ -913,8 +929,8 @@ buttons_for = |c| {
             1 => [goal, high, low]
             _ => [high, low, goal]
         }
-        picks = Str.join_with(List.map(options, |n| "[answer ${n.to_str()}]"), " ")
-        "Buttons: ${picks} [hint] [quit] [help]"
+        picks = List.map(options, |n| { id: "answer-${n.to_str()}", action: "answer ${n.to_str()}", label: "Answer ${n.to_str()}" })
+        List.concat(picks, [{ id: "hint", action: "hint", label: "Hint" }, quit, help_action])
     }
 }
 

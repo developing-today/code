@@ -78,3 +78,12 @@ Use only the synthetic date for this rehearsal.
 An iCalendar export is a file you can import yourself. It is not proof of
 calendar delivery. This guide does not demonstrate a live remote Atlas-to-
 calendar transfer.
+
+## App manifest and canonical living specifications
+
+The local Meeting Planner service is declared in [`pkgs/id/apps/meeting-planner/app.toml`](../../apps/meeting-planner/app.toml) as `kind = "local-service"` (`source = "planner.py"`, `platforms.supported = []`), exposing direct web route `/meeting-planner` (with handoff review at `/meeting-planner/handoff`) and CLI subcommands `plan`, `calendar`, `draft`, `portable`, `review`, `prune-expired`, `serve`, and `arcade` in [`planner.py`](../../apps/meeting-planner/planner.py) against the repository fixture [`calendar-date-selection.v1.json`](../../contract/examples/calendar-date-selection.v1.json).
+
+- Capability negotiation and wants protocol: [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+- Roc world host/guest ABI contract: [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)
+- Scheduled workflow registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- ID CI gate (`41 8 * * *` UTC daily + `workflow_dispatch`): [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
