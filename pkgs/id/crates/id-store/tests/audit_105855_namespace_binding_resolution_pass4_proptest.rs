@@ -92,7 +92,7 @@ proptest! {
         let res_fwd = resolve_priority_bindings(&ns, &query, now, &up_fwd).unwrap().unwrap();
         let res_rev = resolve_priority_bindings(&ns, &query, now, &up_rev).unwrap().unwrap();
 
-        prop_assert_eq!(res_fwd.authority, "primary");
+        prop_assert_eq!(&res_fwd.authority, &"primary");
         prop_assert_eq!(res_fwd.candidates.len(), forward.len());
         prop_assert_eq!(&res_fwd, &res_rev);
 

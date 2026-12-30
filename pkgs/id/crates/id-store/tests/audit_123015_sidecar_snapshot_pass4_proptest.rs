@@ -111,7 +111,7 @@ proptest! {
 
         // Signing with a mismatched key must fail with KeyMismatch.
         let wrong_res = SidecarEnvelopeV1::sign(body.clone(), payload.clone(), &wrong_key);
-        prop_assert!(matches!(wrong_res, Err(SidecarError::KeyMismatch)));
+        prop_assert!(matches!(wrong_res, Err(SidecarError::KeyMismatch)), "expected the asserted refusal");;
 
         let envelope = SidecarEnvelopeV1::sign(body, payload, &key).map_err(err_case)?;
         let dispatch = ProfileDispatch::default();
@@ -134,7 +134,7 @@ proptest! {
         if let Some(byte) = bad_sig.signature.get_mut(sig_flip_idx) {
             *byte ^= 0x01;
         }
-        prop_assert!(matches!(bad_sig.verify(&dispatch), Err(SidecarError::BadSignature)));
+        prop_assert!(matches!(bad_sig.verify(&dispatch), Err(SidecarError::BadSignature)), "expected the asserted refusal");;
 
         // Mutating payload bytes without re-committing must fail verification.
         let mut bad_payload = envelope;
@@ -142,7 +142,7 @@ proptest! {
         prop_assert!(matches!(
             bad_payload.verify(&dispatch),
             Err(SidecarError::PayloadLength { .. })
-        ));
+        ), "expected the asserted refusal");;
     }
 
     #[test]
@@ -216,7 +216,7 @@ proptest! {
 
         // Stale-head replay (advancing head_1 using env_0 as current) must fail with StaleHead.
         let stale = head_1.advance(&env_0, &env_1, &key);
-        prop_assert!(matches!(stale, Err(SidecarError::StaleHead)));
+        prop_assert!(matches!(stale, Err(SidecarError::StaleHead)), "expected the asserted refusal");;
 
         // Cross-namespace splice must fail with ScopeMismatch.
         let bad_ns_body = SidecarBodyV1::for_payload(
@@ -237,7 +237,7 @@ proptest! {
         prop_assert!(matches!(
             head_0.advance(&env_0, &bad_ns_env, &key),
             Err(SidecarError::ScopeMismatch)
-        ));
+        ), "expected the asserted refusal");;
 
         // Cross-subject splice must fail with SubjectMismatch.
         let bad_sub_body = SidecarBodyV1::for_payload(
@@ -258,7 +258,7 @@ proptest! {
         prop_assert!(matches!(
             head_0.advance(&env_0, &bad_sub_env, &key),
             Err(SidecarError::SubjectMismatch)
-        ));
+        ), "expected the asserted refusal");;
     }
 
     #[test]
@@ -290,7 +290,7 @@ proptest! {
         prop_assert!(matches!(
             body_long.canonical_bytes(),
             Err(SidecarError::Field { field: "namespace_id", .. })
-        ));
+        ), "expected the asserted refusal");;
 
         let body_empty = SidecarBodyV1::for_payload(
             cid,
@@ -309,6 +309,6 @@ proptest! {
         prop_assert!(matches!(
             body_empty.canonical_bytes(),
             Err(SidecarError::Field { field: "tenant_scope", .. })
-        ));
+        ), "expected the asserted refusal");;
     }
 }

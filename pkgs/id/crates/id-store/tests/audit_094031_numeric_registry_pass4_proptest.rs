@@ -49,7 +49,7 @@ proptest! {
 
         let key = reg.admit(val.clone()).unwrap();
         prop_assert_eq!(key.value(), &val);
-        prop_assert!(!format!("{key:?}").is_empty());
+        { let key_debug = format!("{key:?}"); prop_assert!(!key_debug.is_empty()); }
     }
 
     #[test]
@@ -73,11 +73,8 @@ proptest! {
                     NumericRegistryError::KindNotAllowed { kind }.code(),
                     "kind_not_allowed"
                 );
-                prop_assert!(
-                    NumericRegistryError::KindNotAllowed { kind }
-                        .to_string()
-                        .contains(&kind.to_string())
-                );
+                let kind_err_text = NumericRegistryError::KindNotAllowed { kind }.to_string();
+                prop_assert!(kind_err_text.contains(&kind.to_string()));
             }
             Err(NumericRegistryError::Numeric(err)) => {
                 prop_assert_ne!(mask & bit, 0);

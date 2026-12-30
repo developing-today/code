@@ -244,7 +244,7 @@ proptest! {
         let admin_ctx = MutationContext::new("op", "tenant", ADMIN_SCOPE).map_err(err_case)?;
         let reg_id = RegistryId::server("cache.example.test").map_err(err_case)?;
         let mut state = RegistryState::new(reg_id);
-        let authority = ServerAuthority::new("cache.example.test").map_err(err_case)?;
+        let authority = ServerAuthority::parse("cache.example.test").map_err(err_case)?;
 
         let def_1 = build_def(&ns_name, CoreKind::Content, "h1", 1, profile).map_err(err_case)?;
         let ns_id = def_1.namespace.clone();

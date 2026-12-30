@@ -184,7 +184,7 @@ proptest! {
                         err,
                         GraphJournalStoreError::Journal(JournalError::RollbackDetected { pinned_seq, .. })
                             if pinned_seq == cur.seq
-                    ));
+                    ), "expected the asserted refusal");;
                 }
             }
             prop_assert_eq!(store.get_high_water(&genesis.id).unwrap(), max_pinned);
