@@ -22,11 +22,11 @@ Single-line commands are capped at `4096` UTF-8 bytes (`max_command_bytes = 4096
 
 ## Host ABI & Platform Contracts
 
-Declared in `pkgs/id/apps/regex-glob-test/app.toml` and verified against `core/App.roc` and the host adapters (see `../../docs/ABI.md` and `../../docs/WANTS_PROTOCOL.md`):
+Declared in `pkgs/id/apps/regex-glob-test/app.toml` and verified against `core/App.roc` and the host adapters (see [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):
 
 - **Manifest & Routing:** `id = "regex-glob-test"`, `name = "Regex & Glob Tester"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/regex-glob-test"`), `wasm_bundle = "web/regex-glob-test-web.wasm"`.
 - **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
-- **Purity & Permissions:** `purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:117` (96 inline `expect` tests).
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:117` (99 inline `expect` tests).
 - **Adapter Bindings & Layout:** `program/main.roc` and `web/main.roc` export `program = App.program`; `stdio/main.roc` exports `program = App.stdio_program`. Source layout covers `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), `web/` (`main.roc`, `build.sh`), and `test-web.mjs`.
 
 Build and test commands (from repository root):
