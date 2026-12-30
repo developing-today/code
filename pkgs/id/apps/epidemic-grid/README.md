@@ -57,6 +57,7 @@ Declared in [`app.toml`](app.toml) and verified against `game/Game.roc` and the 
 Lane SF: goal (keep 3/4 of the town untouched) with S/A/B/C grade, DANGER warning when over a quarter are sick, setup `undo`, `next` after the outbreak deals seed+1 at the same size, arrow/place/step/run word aliases, `[Up] [Left] [Down] [Right] [Place] [Step] [Run] [Undo] [Next] [Reset]` button row.
 
 Lane WG (arcade-quarter second pass): commands are case-insensitive so button labels and uppercase hint keys work as written, with word aliases for every knob and action; WIN/LOSE is declared with the goal, grade and challenge (A/S need challenge 7+, called-off outbreaks grade C), DANGER also fires when the goal is out of reach, and a contextual hint line plus `[Hint]` button advise each phase; every refusal (no patient zero, locked setup, finished game, edge bump, early `Next`, empty/late `Undo`, late `size`, unknown command) shows a notice recorded as a tape mark so snapshots restore it and legacy saves replay unchanged; `Reset` after the run restores the exact setup for a rematch and `Next` keeps the setup on the next seed with one knob harder; the tape reserves its last slot for `G` so a long setup cannot strand a run. Records add `win` and `challenge`.
+
 ## Fleet Schedule & CI References
 
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
@@ -65,3 +66,11 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
+
+## Manifest Drift Audit
+
+Verified line-by-line against [`app.toml`](app.toml) (`app.toml:1-23`) and Roc sources at commit `077336ac6d31`:
+
+- **Identity & routing:** `id = "epidemic-grid"`, `name = "Epidemic Grid"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/epidemic-grid"`, `wasm_bundle = "web/epidemic-grid-web.wasm"`.
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+- **Purity, wants & tests:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`) match `wants = |_m| "{}"` (`game/Game.roc:382-383`) with zero host capability requests, `snapshot`/`restore` at `game/Game.roc:509-513`, and `24` inline `expect` assertions (`game/Game.roc:517-601`); `program/main.roc:10`, `web/main.roc:10`, and `stdio/main.roc:12` bind `Game.program` (`game/Game.roc:49`) with zero code-level manifest drift.
