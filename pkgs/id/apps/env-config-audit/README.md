@@ -70,15 +70,15 @@ values are clamped to reachable states.
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) (`wants` capability protocol).
+- **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) ([capability protocol](../../examples/roc-world/ABI.md#capability-protocol)), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), [roc-stdio/README.md](../../examples/roc-stdio/README.md), and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) (`wants` capability protocol).
 - **Platform bindings**:
-  - `program/main.roc` — binds `App.program` to the `roc-world` platform.
-  - `web/main.roc` — binds `App.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/env-config-audit-web.wasm"`).
-  - `stdio/main.roc` — binds `App.stdio_program` to the `roc-stdio` platform.
+  - `program/main.roc` — binds `App.program` (`core/App.roc:17-27`) to [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc).
+  - `web/main.roc` — binds `App.program` (`core/App.roc:17-27`) to [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/env-config-audit-web.wasm"`).
+  - `stdio/main.roc` — binds `App.stdio_program` (`core/App.roc:29-38`) to [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
 - **Manifest & capability parity ([`app.toml`](app.toml) vs [`core/App.roc`](core/App.roc))**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
-  - `purity = "pure"`, `permissions = []`.
-  - `wants` (`core/App.roc:114-115`) returns `"{}"` unconditionally (`wants = |_model| "{}"`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+  - `purity = "pure"`, `permissions = []` (`app.toml:22-23`).
+  - `wants` (`core/App.roc:114-115`) returns `"{}"` unconditionally (`wants = |_model| "{}"`), matching `purity = "pure"` and `permissions = []` in `app.toml:22-23` with zero runtime ABI drift.
 ## Fleet Schedule & CI References
 
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:

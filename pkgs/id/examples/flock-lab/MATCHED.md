@@ -11,7 +11,7 @@ Use the seeded uniform population and a second start with all positions folded i
 From this directory run
 
 ```sh
-cargo run --locked --release --features live,cpu -- --live --workers 4 --ticks 256 --plan ../flock-roc/migration.flock
+nix develop ../../ --command cargo run --locked --release --features live,cpu -- --live --workers 4 --ticks 256 --plan ../flock-roc/migration.flock
 ```
 
 Press 1 for Bevy, 2 for hecs, 3 for the serial packed reference or 4 for parallel packed arrays. The worker setting accepts 1, 2 and 4. For the actual Roc guest follow [the Wasm build instructions](README.md) and use `--features roc,cpu -- --live --workers 4 --wasm ../flock-roc/web/flock.wasm`. Omitting `--workers` keeps the original engine path. The live option sizes the pools. CPU affinity is applied only by the Linux measurement script.
@@ -19,7 +19,7 @@ Press 1 for Bevy, 2 for hecs, 3 for the serial packed reference or 4 for paralle
 ## Reproduce the experiment
 
 ```sh
-cargo build --locked --release --features cpu
+nix develop ../../ --command cargo build --locked --release --features cpu
 python3 -I matched.py > /tmp/flock.ndjson
 ```
 
