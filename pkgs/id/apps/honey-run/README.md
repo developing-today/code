@@ -34,6 +34,8 @@ The H3 checkpoint stores the course, pending command, a one-character alert code
   - `stdio/main.roc` wraps `Game.program` with `Inspect.stdio(Game.program)` from `../../packages/id-midway-kit/package.roc` against `../../examples/roc-stdio/platform.roc`.
 - **Capability Wants:** `game/Game.roc` (lines 539–542) emits `{"v":1,"subscribe":["time.tick:<ms>"],"requests":[]}` (`460` / `400` / `340` ms by shift) while `m.phase == "in_progress"` and the shift has started, and `"{}"` otherwise, matching `permissions = ["time.tick"]` in `app.toml`.
 
+- **Manifest Census (`app.toml:22-23`)**: audited against [`../../scripts/roc_app_census.py`](../../scripts/roc_app_census.py) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) (`purity = "impure"`, `permissions = ["time.tick"]`, matching `wants` at `game/Game.roc:540-542` and 51 inline `expect` checks); run `python3 pkgs/id/scripts/roc_app_census.py` from the repository root to re-verify.
+
 ## Build & Test
 
 `program/build.sh`, `web/build.sh`, and `stdio/build.sh` accept no arguments (exiting with status `2` on unexpected arguments) and delegate to `../../scripts/build-midway.sh`. From `pkgs/id`, inside `nix develop`:
