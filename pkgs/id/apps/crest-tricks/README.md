@@ -28,6 +28,10 @@ Declared in `app.toml` (`id = "crest-tricks"`, `name = "Crest Tricks"`, `version
 All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text table view. Run unit tests with:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/crest-tricks/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/crest-tricks/game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/crest-tricks/game/main.roc
+python3 pkgs/id/scripts/roc_app_census.py
 (source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
 ```
 
@@ -42,3 +46,10 @@ All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-std
 | `roc-stdio`    | [`stdio/main.roc`](stdio/main.roc)     | [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)       | `Inspect.stdio(Game.program)` ([`id-midway-kit`](../../packages/id-midway-kit/package.roc)) |
 
 - **Manifest & runtime parity:** [`app.toml`](app.toml) (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/crest-tricks-web.wasm"`, `purity = "pure"`, `permissions = []`) matches `game/Game.roc:476-477` (`wants = |_m| "{}"` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `Game.program` at `game/Game.roc:14-24`, 32 inline `expect` checks), with zero runtime ABI drift.
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `crest-tricks` Roc Plaza card app (`pkgs/id/apps/crest-tricks`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (manifest census via [`roc_app_census.py`](../../scripts/roc_app_census.py); patch-series handoff follows the [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
