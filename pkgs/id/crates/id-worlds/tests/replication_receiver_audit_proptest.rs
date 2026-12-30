@@ -103,7 +103,15 @@ proptest! {
         prop_assert!(rx.session_active());
         prop_assert_eq!(rx.committed_cursor(), None);
 
-        let tail_payload = make_tail_bytes(&[cap]);
+        // A tail that starts at the chain base must open with the Created
+        // journal header (production validate_payload_journal_header,
+        // world/replication.rs Tail arm: starts_at_base requires the
+        // header entry first) — a caps-only payload is unsignable
+        // (sign() -> None via InvalidJournalHeader) and never reaches the
+        // receiver this test is exercising. The header+caps payload (the
+        // snapshot-bytes shape) is a valid signable tail; the receiver
+        // still refuses it as a non-snapshot first frame.
+        let tail_payload = make_snapshot_bytes(&world_id, &[cap]);
         let tail_env = ReplicationEnvelope::tail(
             &world_id,
             source,
