@@ -12,7 +12,10 @@ million fuel per call group, 256 KiB input, and 1 MiB output caps (leaving
 [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
 [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)),
 `web_snapshot`, `web_restore`, `web_error_ptr`, and `web_error_len`
-unused), runs the guest in-process through Wasmi, and
+unused, matching [`apps/study/app.toml`](../../apps/study/app.toml)
+(`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`,
+`line_mode = true`, `wasm_bundle = "web/study-web.wasm"`)), runs the
+guest in-process through Wasmi, and
 selects Slint 1.19.1's software renderer.
 Slint, its window backend, and the clipboard crate are isolated to this
 standalone example; the default ID workspace and CLI do not depend on them.
@@ -94,4 +97,4 @@ the existing egui/Iced presenters. No benchmark or ranking is included.
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` (including this Slint comparison slice) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` (including this Slint comparison slice) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), governed for producer patch exchanges by [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md), and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).

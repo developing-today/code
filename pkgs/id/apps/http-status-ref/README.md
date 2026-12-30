@@ -4,12 +4,12 @@ Look up HTTP status codes and common headers without a network connection. `stat
 
 ## Manifest & Platforms
 
-Declared in `app.toml`:
+Declared in [`app.toml`](app.toml):
 
 - **Identity:** `id = "http-status-ref"`, `name = "HTTP Status & Header Reference"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/http-status-ref"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/http-status-ref-web.wasm"`)
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (no network or filesystem access; `core/App.roc:32` declares `wants = |_model| "{}"`; 99 inline `expect` checks in `core/App.roc`)
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`; no network or filesystem access; [`core/App.roc`](core/App.roc) lines 31–32 declare `wants = |_model| "{}"`; 99 inline `expect` checks in `core/App.roc`)
 - **Build & test:** From the repository root:
 
 ```sh
@@ -64,26 +64,26 @@ Value parsing is performed for `Cache-Control` (directive breakdown), `Retry-Aft
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`, including `plaza_abi_version() -> 1` and paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`)
+  (`App.program`, `core/App.roc:7-17`) targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`, including `plaza_abi_version() -> 1` and paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (14 `web_*` exports plus `memory`, with `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports) specified in
+  (`App.program`, `core/App.roc:7-17`) targeting the Web Wasm ABI v1 (14 `web_*` exports plus `memory`, with `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program`, `core/App.roc:19-28`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol))**:
   [`core/App.roc`](core/App.roc) (lines 31–32) implements `wants = |_model| "{}"`,
-  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (`app.toml:22-23`).
 
 ## Fleet Schedule & CI References
 
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences (manifest census via [`roc_app_census.py`](../../scripts/roc_app_census.py); flat `r3` patch-series handoff follows the [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)).
-- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
-- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) plus manual `workflow_dispatch`.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) plus manual `workflow_dispatch`.
