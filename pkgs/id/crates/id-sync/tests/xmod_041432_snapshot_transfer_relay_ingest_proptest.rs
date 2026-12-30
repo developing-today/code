@@ -2,6 +2,14 @@
 //! and `relay_ingest`.
 //!
 //! Run `20261223-041432` (`snapshot_serving_transfer_relay_ingest`, Rank 1).
+//!
+//! ## ABI.md Boundary Note
+//! Cross-module snapshot-serving, transfer, and relay-ingest property tests in `id-sync` operate purely in Rust without exporting or consuming `roc_fx_*` / `roc_alloc` FFI symbols.
+//! Canonical Roc host ABI specifications and platform bindings live in:
+//! - `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`)
+//! - `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`)
+//! - `pkgs/id/examples/roc-stdio/platform.roc`
+//! Verified zero FFI/binding drift at commit `fcfa98158e66d48d5f28744afd0c94fceb97d2b8` (Refs #20792, Refs #20785).
 
 use id_sync::relay_ingest::RelayIngestMetrics;
 use id_sync::serving_limits::{OwnerAggregateLimits, ShareServingLimits};
