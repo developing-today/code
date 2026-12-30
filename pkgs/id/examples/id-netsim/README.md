@@ -118,3 +118,11 @@ Offline, WrongCommitKind}`. Hard bounds: `MAX_RECORD_BYTES = 4096`,
 - **Harness (`verify.sh`)**: compiles `lib.rs` with
   `rustc --edition=2024 --test`, accepts at most one `module::test_name`
   filter, and exits `2` on invalid filter syntax or an unmatched test name.
+
+## Fleet Schedule & CI References
+
+Automated verification and fleet dispatch schedules for `pkgs/id` examples are tracked in the central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [fleet-delivery.yml](../../../../.github/workflows/fleet-delivery.yml) — scheduled twice hourly at `7,37 * * * *` (UTC).
