@@ -54,6 +54,8 @@ This package is not a registered app or host protocol. The [starter design](../.
 Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-solitaire/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-solitaire/tests/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-solitaire/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-solitaire/tests/package.roc
 ```
