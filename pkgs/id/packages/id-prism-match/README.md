@@ -82,6 +82,12 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-prism-match/tests/p
 - [tests/Consumer.roc](tests/Consumer.roc) exercises the exported modules with `40` `expect` assertions.
 - Companion consumers: [prism-match-stdio](../../examples/prism-match-stdio/README.md) and [prism-match](../../apps/prism-match/README.md).
 
+## Host ABI & Platform Contract
+
+- **Pure Roc library package:** [`package.roc`](./package.roc) declares `package [Runs, Turn, Cascade, Refill, Round, Hint, Shuffle, Checkpoint] {}` with zero package dependencies, no `app.toml` manifest, and no direct host effects.
+- **Host ABI boundary:** Runtime host entrypoints and memory/ABI contracts are owned by embedding apps and platforms documented in [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Capability & wants protocol:** Any runtime capability requests (`wants`) are negotiated by host applications under [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), never directly by this pure package.
+
 ## Scheduled CI & Fleet Registry
 
 Package checks and game-suite schedules are tracked in [doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md):
