@@ -173,18 +173,28 @@ proptest! {
             let state_eof = build_state_with_policy(&[(3_u8, Vec::new())], |_| true)?;
             let (left, right) = tokio::io::duplex(4096);
             let (mut recv, mut send) = tokio::io::split(left);
-            let (_peer_recv, mut peer_send) = tokio::io::split(right);
+            let (peer_recv, mut peer_send) = tokio::io::split(right);
             write_frame_to(&mut peer_send, &bad_payload)
                 .await
                 .map_err(|err| format!("write_frame_to failed: {err}"))?;
+            // EOF reaches the answerer only when the peer side is FULLY
+            // dropped: tokio::io::split halves share one DuplexStream, so
+            // holding the peer's read half open keeps the stream alive and
+            // read_turn waits forever (this hung the stem past the runner's
+            // 60-minute cap in verify runs 52649120929/52658270555/
+            // 52667840720 — the "mid-turn EOF" never arrived). Production
+            // fails closed on a real EOF: read_turn bails "stream ended
+            // inside a turn" (journal_gossip_net.rs:215).
             drop(peer_send);
+            drop(peer_recv);
             let eof_res = answer_exchange(&state_eof, &mut recv, &mut send).await;
 
             // Case 2: Complete turn carrying malformed message bytes.
             let state_bad = build_state_with_policy(&[(3_u8, Vec::new())], |_| true)?;
             let (left2, right2) = tokio::io::duplex(4096);
             let (mut recv2, mut send2) = tokio::io::split(left2);
-            let (_peer_recv2, mut peer_send2) = tokio::io::split(right2);
+            let (peer_recv2, mut peer_send2) = tokio::io::split(right2);
+            drop(peer_recv2);
             // Prefix with 0xFF (invalid CBOR break byte) so it cannot decode as a valid message.
             let mut invalid = Vec::with_capacity(bad_payload.len().saturating_add(1));
             invalid.push(0xFF);
