@@ -190,9 +190,16 @@ proptest! {
             prop_assert!(entry.next_at > now);
             prop_assert!(!entry.is_due(now));
             prop_assert!(entry.is_due(entry.next_at));
+            // Copy the Copy field out before the mutable borrow below:
+            // production `Outbox::entry(&self) -> Option<&Entry>`
+            // (envelope_outbox.rs:363) vs `Outbox::withdraw(&mut self)`
+            // (envelope_outbox.rs:374), and `Entry::next_at: u64`
+            // (envelope_outbox.rs:87) — holding `entry` across `withdraw`
+            // is E0502.
+            let next_at = entry.next_at;
             // Once attempted, withdrawal is forbidden.
             prop_assert!(outbox.withdraw(&id).is_err());
-            now = entry.next_at;
+            now = next_at;
         }
 
         // The MAX_ATTEMPTS-th retry transitions to Finish::GaveUp.
