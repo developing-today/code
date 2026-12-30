@@ -43,4 +43,9 @@ computer's clock. It adds a separate feed-age warning, without hiding departures
 for the historical service day. Use a current feed when you are planning travel,
 and keep the old board if you need the historical record.
 
-The terminal JSON and local HTML show the first three scheduled services for the selected service day, not a live countdown. Keep your last valid board if a new input fails. The tool supports a bounded subset of schedule files and is not a general-purpose feed importer. It does not download, refresh, or replace schedules for you.
+The terminal JSON and local HTML show the first three scheduled services for the selected service day, not a live countdown. Keep your last valid board if a new input fails. The example (`pkgs/id/crates/id-core/examples/gtfs_stop_board.rs`) enforces bounded parsing limits (`GtfsFeedLimits`, `FAVORITE_MAX_BYTES = 4096`, `STOP_RESULT_LIMIT = 20`) over a subset of GTFS schedule files and is not a general-purpose feed importer. It does not download, refresh, or replace schedules for you.
+
+## Living specifications and CI contract
+
+- Core capability and guest-host contracts live in the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and the [Roc world Host ABI](../../examples/roc-world/ABI.md).
+- Scheduled checks and automation cadences are tracked in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md), with workspace verification wired in [id-check.yml](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC plus `workflow_dispatch`).
