@@ -81,6 +81,12 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-programmer-calculat
 - [package.roc](package.roc) exports `[Word32, Radix, WordExpr]` with `118` inline `expect` assertions (`43` in [Radix.roc](Radix.roc), `39` in [Word32.roc](Word32.roc), and `36` in [WordExpr.roc](WordExpr.roc)).
 - [tests/package.roc](tests/package.roc) imports this package via the `bits` alias and runs [tests/Consumer.roc](tests/Consumer.roc) (`13` `expect`s), [tests/RadixConsumer.roc](tests/RadixConsumer.roc) (`1` `expect`), and [tests/WordExprConsumer.roc](tests/WordExprConsumer.roc) (`18` `expect`s) — `32` consumer `expect` assertions (`150` total across package and consumer tests).
 
+## Host ABI & Platform Contract
+
+- **Pure Roc library package:** [`package.roc`](./package.roc) declares `package [Word32, Radix, WordExpr] {}` with zero package dependencies, no `app.toml` manifest, and no direct host effects.
+- **Host ABI boundary:** Runtime host entrypoints and memory/ABI contracts are owned by embedding apps and platforms documented in [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Capability & wants protocol:** Any runtime capability requests (`wants`) are negotiated by host applications under [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), never directly by this pure package.
+
 ## Scheduled CI & Fleet Registry
 
 Automated schedules covering `pkgs/id` packages are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
