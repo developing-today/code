@@ -1,4 +1,4 @@
-// Run after the five listed WASM modules are built in
+// Run after the eight listed WASM modules are built in
 // starter-tools.nix with browser=true. This stages the real player sources.
 // Oracle: the staged player restores the committed tool command and result
 // together after a cold reload, while reset/invalid edits do not replace it.
@@ -15,7 +15,8 @@ if (args.length && (args.length !== 2 || args[0] !== "--published" || !/^[a-f0-9
   throw Error("Usage: node test/tool-restore-browser.mjs [--published FULL_RELEASE_SHA]");
 const origin = published ? "https://id-launchpad.developing-today.workers.dev" : "https://id.test";
 const base = origin + "/try/player/";
-const ids = ["subnet-cidr", "resistor-code", "ohms-led-divider", "decks", "graph-explorer"];
+const ids = ["subnet-cidr", "resistor-code", "ohms-led-divider", "decks", "graph-explorer",
+  "gemini-viewer", "gopher-viewer", "html-viewer"];
 async function stagePlayer() {
   await mkdir("built", { recursive: true });
   const stage = await mkdtemp("built/tool-restore-");
@@ -199,6 +200,38 @@ async function exercise() {
       await page.waitForSelector('body[data-state="ready"]');
     };
     const toolbar = name => page.getByRole("button", { name, exact: true }).first().click();
+    for (const [id, key, home, next, action] of [
+      ["gemini-viewer", "url", "gemini://capsule.local:1965/", "gemini://capsule.local:1965/about", "follow 1"],
+      ["gopher-viewer", "selector", "/", "/doc/1", "Open /doc/1"],
+      ["html-viewer", "path", "/sample", "/apps/docs-viewer", "follow 1"],
+    ]) {
+      await open(id);
+      const field = page.locator(".tool-form input");
+      const check = async location => {
+        assert.equal((await records())[key], location, id);
+        assert.equal(await field.inputValue(), location, id);
+      };
+      await check(home);
+      await toolbar(action);
+      await check(next);
+      await toolbar(id === "gopher-viewer" ? "Back" : "back");
+      await check(home);
+      const target = id === "gopher-viewer" ? home : next;
+      await field.fill(target);
+      await submit();
+      await check(target);
+      await field.fill("unsent");
+      await reload();
+      await check(target);
+      await field.fill("edit");
+      await page.locator(".tool-reset").click();
+      await check(target);
+      await field.fill(target + "?private=example");
+      await submit();
+      await check(target);
+      assert.ok(await page.locator(".tool-form-error").isVisible());
+      console.log("NAVIGATION_RESTORE_OK", id);
+    }
     await open("decks");
     const slide = page.getByLabel("Slide, from 0");
     const checkSlide = async index => {
@@ -461,7 +494,7 @@ async function exercise() {
       await checkedRevision();
     }
     assert.deepEqual(errors, []);
-    if (published) console.log("Verified player, forms and all five published modules on", published,
+    if (published) console.log("Verified player, forms and all eight published modules on", published,
       "with local-only requests blocked", isolated);
     console.log("TOOL_RESTORE_OK subnet-cidr/resistor-code/ohms-led-divider · inputs, modes, results, reset and invalid input");
   } finally {
