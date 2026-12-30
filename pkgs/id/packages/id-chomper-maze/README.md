@@ -49,6 +49,12 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-chomper-maze/tests/
 
 The [package manifest](package.roc) has 0 inline `expect` checks, and the [consumer test manifest](tests/package.roc) (`chomper: "../package.roc"`) exposes [`tests/Consumer.roc`](tests/Consumer.roc) (14 `expect`s).
 
+## Host ABI & Platform Contract
+
+`id-chomper-maze` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Maze]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+
 ## Scheduled CI & Fleet Registry
 
 Recurring `pkgs/id` verification schedules are tracked in the repository
