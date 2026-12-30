@@ -6,6 +6,7 @@ use id_sync::federation::slices::b18_query_privacy::{
     Decision, Disclose, Field, Gate, GateError, MAX_RETENTION_SECS, PolicyError, PrivacyPolicy,
     Query, ReleaseError, ScopePolicy, Withheld, release,
 };
+use id_sync::federation::slices::b20_request_identity::RequestId;
 use proptest::prelude::*;
 
 fn all_fields() -> BTreeSet<Field> {
@@ -141,7 +142,7 @@ proptest! {
         now in 10_u64..=1_000_000_u64,
     ) {
         let query = Query {
-            request_id,
+            request_id: RequestId(request_id),
             origin,
             scope: scope.clone(),
             terms,
@@ -218,7 +219,7 @@ proptest! {
 
         let expires_at = now + ttl;
         let query = Query {
-            request_id,
+            request_id: RequestId(request_id),
             origin,
             scope,
             terms,

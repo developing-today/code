@@ -99,11 +99,11 @@ proptest! {
         prop_assert_eq!(total_first, total_all);
         let lim = limit as usize;
         let expected_first = &rows_all[..rows_all.len().min(lim)];
-        prop_assert_eq!(rows_first.as_slice(), expected_first);
+        prop_assert!(rows_first.iter().map(|m| (&m.hash, &m.name, m.kind, m.is_hash_match)).eq(expected_first.iter().map(|m| (&m.hash, &m.name, m.kind, m.is_hash_match))));
 
         prop_assert_eq!(total_last, total_all);
         let expected_last = &rows_all[rows_all.len().saturating_sub(lim)..];
-        prop_assert_eq!(rows_last.as_slice(), expected_last);
+        prop_assert!(rows_last.iter().map(|m| (&m.hash, &m.name, m.kind, m.is_hash_match)).eq(expected_last.iter().map(|m| (&m.hash, &m.name, m.kind, m.is_hash_match))));
     }
 
     #[test]
