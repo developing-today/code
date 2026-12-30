@@ -64,5 +64,6 @@ grant `time.tick` (via `--world-cap time.tick` or `id world caps --grant time.ti
 Recurring `pkgs/id` verification schedules are tracked in the repository
 [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
 
-- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
-- [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).
+- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC) plus manual `workflow_dispatch`.
+- [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC) plus manual `workflow_dispatch`.
+- [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md): flat `r3` Drive patch-series publication and verification contract.
