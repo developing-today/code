@@ -1,5 +1,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Integration tests for `id_config::peers` (Refs #10192).
+//!
+//! ## ABI.md Boundary Note
+//! Peer configuration integration tests in `id-config` validate Rust peer-config parsing/serialization and do not touch Roc platform FFI bindings.
+//! Canonical Roc host ABI specifications and platform bindings live in:
+//! - `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`)
+//! - `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`)
+//! - `pkgs/id/examples/roc-stdio/platform.roc`
+//! Verified zero FFI/binding drift at commit `6dab0209f153d4d6e52760216f618251ede3eb76` (Refs #20792, Refs #20785).
 
 use id_config::peers::{PeerClass, PeerOperation};
 use id_config::{ConfigDocument, ConfigError};

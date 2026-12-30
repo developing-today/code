@@ -97,3 +97,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/gin-rummy/stdio/build.sh
   zero subscriptions or host capability requests under
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
   matching `purity = "pure"` and `permissions = []` in `app.toml`.
+
+## Manifest Drift Audit (`app.toml`)
+
+- **Audited against `origin/main` (`d938d447943d`) on `2026-12-30T17:56:04Z`:**
+  - [`app.toml`](app.toml) parses cleanly: `id = "gin-rummy"`, `name = "Gin Rummy"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/gin-rummy"`, `wasm_bundle = "web/gin-rummy-web.wasm"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+  - [`core/App.roc`](core/App.roc) exports `program` (`core/App.roc:80-90`) and `stdio_program` (`core/App.roc:92-97`), implements `wants = |_model| "{}"` (`core/App.roc:159-160`), and contains `29` inline `expect` assertions (`core/App.roc:1246-1631`); zero code-level manifest drift observed.
