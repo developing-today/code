@@ -140,3 +140,20 @@ weighted Manhattan distance and four-way and eight-way adjacency predicates.
 The consumer package runs `GridPathFlow0716z` and `Heuristic2320z`
 alongside `Consumer`, `MultiFlowConsumer` and `AstarConsumer`.
 `GridPathEdge1925z` covers additional grid and routing boundaries.
+
+### Package manifest, ABI boundary & test inventory
+
+- **Package manifest (`package.roc`)**: Declares `package [GridPath, Heuristic] {}` with zero external dependencies.
+- **Direct package check & inline tests**: In addition to the consumer suite above, run:
+
+  ```sh
+  roc check pkgs/id/packages/id-pathfinding/package.roc
+  roc test pkgs/id/packages/id-pathfinding/package.roc
+  ```
+
+- **Expect inventory (`92` total)**: `24` inline `expect` tests in the package modules (`GridPath.roc`: `12`, `Heuristic.roc`: `12`) plus `68` consumer `expect` tests under `tests/package.roc` (`Consumer.roc`: `34`, `MultiFlowConsumer.roc`: `14`, `AstarConsumer.roc`: `8`, `GridPathEdge1925z.roc`: `4`, `GridPathFlow0716z.roc`: `4`, `Heuristic2320z.roc`: `4`).
+- **Host ABI & capability boundary**: Pure Roc library package with no `app.toml` manifest, no `plaza_*` or `web_*` Wasm exports, and no [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability requests; callers bind it inside their own pure guest modules (see [Plaza ABI v1](../../examples/roc-world/ABI.md)).
+
+### Scheduled CI coverage
+
+Tracked in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md): covered by the daily `id` check workflow ([`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml), `08:41 UTC` / `workflow_dispatch`) and the daily Roc game check workflow ([`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml), `07:17 UTC` / `workflow_dispatch`).

@@ -60,14 +60,24 @@ override the default `mml-midi` executable beside `export.py`.
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
-  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+  with strict `ID_DISPLAY` validation (`auto` | `alternate` | `primary` | `text`)
+  and escape-free stdout framing (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
 - Distinct from the Wasm host contracts in
-  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1), and
+  [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1: 16 `plaza_*`
+  exports + linear `memory`, `plaza_abi_version() -> 1`, plus paired profile
+  getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1: 14
+  `web_*` exports + linear `memory`, `web_abi_version() -> 1`), and
   omits guest capability `wants` negotiation (`plaza_wants` / `web_wants`; see
   [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
   [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
+- Type-check the guest with the pinned Roc compiler (`../roc-toolchain.sh` /
+  `../../nix/roc-version`) via `roc check main.roc` before running `bash build.sh`.
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via:
+
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+- [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`).

@@ -52,7 +52,10 @@ This binds 9 exports from the [web ABI](../roc-web-wasm/ABI.md) (`memory`,
 `web_wants` (governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
 and [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)),
 `web_snapshot`, `web_restore`, `web_error_ptr`, or `web_error_len`,
-and it does not implement a general semantic renderer or the full network shell.
+matching [`apps/study/app.toml`](../../apps/study/app.toml) (`purity = "pure"`,
+`permissions = []`, `default_surface = "semantic"`, `line_mode = true`,
+`wasm_bundle = "web/study-web.wasm"`), and it does not implement a general
+semantic renderer or the full network shell.
 
 Keep app-specific code at the presentation boundary. For example the Study
 Cards presenter understands `revealed` and `due_today`. It never assigns a
@@ -118,4 +121,4 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 960x920x24" \
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` (including this egui comparison slice) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` (including this egui comparison slice) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), governed for producer patch exchanges by [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md), and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
