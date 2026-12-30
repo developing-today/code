@@ -62,6 +62,7 @@ goal states (`UnreachableState`):
 Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-brass-lantern/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-brass-lantern/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-brass-lantern/tests/package.roc
 ```

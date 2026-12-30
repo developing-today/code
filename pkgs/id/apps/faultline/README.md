@@ -71,7 +71,7 @@ Unknown commands, invalid digits, out-of-range stage/shift/cleared values, and p
 
 ## Platforms, Build, and Verification
 
-Declared in `app.toml`:
+Declared in [`app.toml`](app.toml):
 
 - **App ID / Name / Genres**: `faultline` (`name = "Faultline"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`).
 - **Program & Web Interface**: `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/faultline"`, `wasm_bundle = "web/faultline-web.wasm"`).
@@ -80,6 +80,8 @@ Declared in `app.toml`:
 
 Build and test commands (from the repository root):
 
+- `nix develop ./pkgs/id --command roc check pkgs/id/apps/faultline/game/Game.roc` — type-checks the core game module.
+- `nix develop ./pkgs/id --command roc check pkgs/id/apps/faultline/game/main.roc` — type-checks the pure game package entrypoint.
 - `nix develop ./pkgs/id --command roc test pkgs/id/apps/faultline/game/main.roc` — runs the 85 inline `expect` tests in `game/Game.roc` covering classic evacuation, cascade determinism, live brace interception, undo locking, campaign progression, medals, responsive layout, F1/F2 round-trips, declared buttons, goal/danger/feedback lines, paid hints, and next-after-loss/new-cycle progression.
 - `nix develop ./pkgs/id --command roc check pkgs/id/apps/faultline/program/main.roc` — type-checks the `roc-world` entrypoint.
 - `nix develop ./pkgs/id --command roc check pkgs/id/apps/faultline/web/main.roc` — type-checks the `roc-web-wasm` entrypoint.
@@ -108,3 +110,4 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

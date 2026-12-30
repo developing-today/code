@@ -43,6 +43,10 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-daily-lexicon/tests
 
 The [package manifest](package.roc) has 0 inline `expect` checks, and the [consumer test manifest](tests/package.roc) (`lex: "../package.roc"`) exposes [`tests/Consumer.roc`](tests/Consumer.roc) (10 `expect`s).
 
+## Host ABI & Platform Contract
+
+[`package.roc`](package.roc) declares `package [Daily] {}` with zero host dependencies and zero runtime capability requirements (`purity = "pure"`, `permissions = []`). Downstream apps embedding `id-daily-lexicon` inherit no extra host surface or capability grants under [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), or the [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governance contract.
+
 ## Scheduled CI & Fleet Registry
 
 Recurring `pkgs/id` verification schedules are tracked in the repository

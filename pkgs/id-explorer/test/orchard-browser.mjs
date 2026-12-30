@@ -7,6 +7,7 @@ export async function checkOrchard(page, base) {
     await page.waitForSelector("body[data-state=ready]");
     const view = await page.textContent("#surface");
     assert.match(view, pattern);
+    assert.doesNotMatch(view, /ERROR: no player id/);
     const visible = page.locator("#keys button:visible");
     assert.deepEqual(await visible.evaluateAll(nodes => nodes.map(n => n.dataset.key)), keys.split(" "));
     assert.ok(await visible.evaluateAll(nodes => nodes.every(n => {
