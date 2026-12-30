@@ -168,6 +168,13 @@ fn owner_aggregate_tracker_enforces_concurrency_and_cross_share_window_budget() 
     assert_eq!(tracker.remaining_budget("owner-1", 6_000), (6, 400));
 
     assert_eq!(tracker.tracked_windows(), 1);
+    // Production prune retains an expired window that still holds an
+    // in-flight fetch (serving_limits.rs:646-656: retain while
+    // `in_flight.contains_key(owner)`); one fetch is still open above.
+    tracker.prune(5_000 + 60_000);
+    assert_eq!(tracker.tracked_windows(), 1);
+    tracker.end_fetch("owner-1");
+    assert_eq!(tracker.in_flight_count("owner-1"), 0);
     tracker.prune(5_000 + 60_000);
     assert_eq!(tracker.tracked_windows(), 0);
     assert_eq!(tracker.remaining_budget("owner-1", 65_000), (10, 1_000));
