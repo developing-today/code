@@ -38,7 +38,9 @@ and [`../roc-world/ABI.md#capability-protocol`](../roc-world/ABI.md#capability-p
 section so Wasmtime trap traces resolve), and validates `mind-map.wasm` with
 `wasm-tools validate`. The resulting import-free module exports all 16
 [Plaza ABI v1](../roc-world/ABI.md) `plaza_*` symbols (including
-`plaza_compiler_dialect_version` and `plaza_state_codec_version`) plus `memory`.
+`plaza_abi_version() -> 1` and paired profile getters
+`plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+`plaza_state_codec_version() -> 1` for `utf8-text-v1`) plus `memory`.
 
 ## Run
 
@@ -56,5 +58,5 @@ Join with SSH or the web page and send an input such as
 Recurring `pkgs/id` verification schedules are tracked in the repository
 [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
 
-- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
-- [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).
+- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC) plus manual `workflow_dispatch`.
+- [`id-check.yml`](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC) plus manual `workflow_dispatch`.
