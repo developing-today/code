@@ -37,11 +37,13 @@ its broader coverage, including Web Locks. Neither test establishes physical-dev
   distinct from the 16-export Plaza ABI v1 in
   [`../roc-world/ABI.md`](../roc-world/ABI.md).
 - Matches [`../../apps/lending/app.toml`](../../apps/lending/app.toml)
-  (`purity = "pure"`, `permissions = []`): the guest requests no host
+  (`route = "/lending"`, `default_surface = "semantic"`, `line_mode = true`,
+  `wasm_bundle = "web/lending-web.wasm"`, `purity = "pure"`,
+  `permissions = []`): the guest requests no host
   capabilities via `web_wants` (see
   [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
   [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), governed for producer patch exchanges by [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md), and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
