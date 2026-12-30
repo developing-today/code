@@ -7,7 +7,7 @@ and bound to three shims (`program/` `roc-world`, `web/` `roc-web-wasm`,
 `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "semantic"` via
 `Ui.render_json`), with one
 declared platform specialization in the sidecar `specializations.toml`
-(designed Track D format, validated here, not yet read by any host — IDEA-0447).
+(Track D section 2.3 format, validated by `verify_specializations.py` and parsed/evaluated in Rust by [`pkgs/id/crates/id-caps/src/specialization.rs`](../../../crates/id-caps/src/specialization.rs); runtime host enforcement and `app.toml` promotion remain follow-up work — IDEA-0447 / IDEA-0533).
 
 Walk-through: [`pkgs/id/book/development/app-development.md`](../../../book/development/app-development.md)
 ("App development: start with a portable guest").
@@ -63,3 +63,13 @@ Export again after edits or reload. Clear does not delete downloaded files.
 The pure guest only signals the request. Native, stdio and protocol hosts
 show the notes inline for copying. The sidecar's native folder is a design
 example and no guest filesystem permission is required.
+
+## Sidecar specialization & verification pipeline
+
+- **Sidecar contract (`specializations.toml`)**: Lives beside `app.toml` because the shipped `AppManifest` parser uses `deny_unknown_fields` and would reject an inline `[specializations]` table. Declares `schema_version = 1`, `portable_core = "semantic/1"`, `default_equivalence = "identical-rules"`, and one entry (`id = "local-export-folder"`, `platform = "roc-world"`, `kind = "local-fs-access"`, `divergence = "feature-extended"`, `affects_other_platforms = false`, `requires_capabilities = ["fs.sandbox.write"]`). Validated in Python by `verify_specializations.py` and in Rust by [`pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs`](../../../crates/id-caps/tests/platform_conformance_kit.rs).
+- **Four-stage `verify.sh` harness**:
+  1. `"$ROC" test core/main.roc` (`ROC` defaults to `roc`, pinned via [`../../roc-toolchain.sh`](../../roc-toolchain.sh)).
+  2. Builds all three platform shims (`program/build.sh`, `web/build.sh`, `stdio/build.sh`).
+  3. Validates `specializations.toml` via `python3 -B verify_specializations.py`.
+  4. Runs `node verify.mjs` across stdio, web Wasm, and a live `id serve` instance (`ID_BIN` defaults to `pkgs/id/target/debug/id`) serving HTTP, Gemini, and telnet line mode on loopback ephemeral ports.
+- **Scheduled CI coverage**: Tracked in [`doc/fleet-schedule-registry.md`](../../../../../doc/fleet-schedule-registry.md); covered by the daily `id` check workflow ([`.github/workflows/id-check.yml`](../../../../../.github/workflows/id-check.yml), `08:41 UTC` / `workflow_dispatch`) and the daily Roc game check workflow ([`.github/workflows/id-roc-game.yml`](../../../../../.github/workflows/id-roc-game.yml), `07:17 UTC` / `workflow_dispatch`).
