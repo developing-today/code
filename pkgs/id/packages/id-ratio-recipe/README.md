@@ -84,6 +84,7 @@ reserve, this reports the same limiting indices as `fit_with_limits`.
 Run both the package and consumer test suites from the repository root:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-ratio-recipe/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ratio-recipe/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ratio-recipe/tests/package.roc
 ```

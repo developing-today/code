@@ -62,5 +62,6 @@ This app targets the three canonical Roc platform bindings documented in [`roc-w
 ## Fleet Schedule & CI Governance
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences.
-- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [ID Roc Game CI Workflow](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC) covering Roc game builds and checks.
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC) covering `pkgs/id` checks.
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

@@ -42,6 +42,8 @@ Exported by [`package.roc`](package.roc) (`package [Maze] {}`) from [`Maze.roc`]
 Run with the repository-pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-chomper-maze/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-chomper-maze/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-chomper-maze/tests/package.roc
 ```
 

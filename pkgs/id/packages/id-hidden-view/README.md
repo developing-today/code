@@ -66,6 +66,8 @@ count mismatch or any failing seat without partial reveals).
 Run the external consumer test suite from the repository root with the pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-hidden-view/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-hidden-view/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-hidden-view/tests/package.roc
 ```
 
