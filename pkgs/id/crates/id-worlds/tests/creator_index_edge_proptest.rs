@@ -107,34 +107,41 @@ proptest! {
             .map_err(|e| TestCaseError::fail(format!("add keep-world: {e}")))?;
 
         // Empty and torn-only journals fail with MissingHeader.
-        prop_assert!(matches!(
-            builder.add_world("w-empty", Cursor::new(b"" as &[u8]), &records),
+        // matches! hoisted out of prop_assert!: struct-variant patterns contain
+        // braces that prop_assert!'s format-string capture misparses.
+        let empty_missing = matches!(
+            builder.add_world("w-empty", Cursor::new(b""), &records),
             Err(IndexError::MissingHeader { .. })
-        ));
-        prop_assert!(matches!(
-            builder.add_world("w-torn", Cursor::new(b"{\"entry\":\"created\"" as &[u8]), &records),
+        );
+        prop_assert!(empty_missing);
+        let torn_missing = matches!(
+            builder.add_world("w-torn", Cursor::new(b"{\"entry\":\"created\""), &records),
             Err(IndexError::MissingHeader { .. })
-        ));
+        );
+        prop_assert!(torn_missing);
 
         // WrongWorld fails closed.
         let wrong = header_line("other-world", 1);
-        prop_assert!(matches!(
+        let wrong_world = matches!(
             builder.add_world("w-wrong", Cursor::new(wrong.as_bytes()), &records),
             Err(IndexError::WrongWorld { ref found, .. }) if found == "other-world"
-        ));
+        );
+        prop_assert!(wrong_world);
 
         // Unsupported versions (0 and > MAX_JOURNAL_VERSION) fail closed.
         let ver0 = header_line("w-v0", 0);
-        prop_assert!(matches!(
+        let version_zero = matches!(
             builder.add_world("w-v0", Cursor::new(ver0.as_bytes()), &records),
             Err(IndexError::UnsupportedJournalVersion { version: 0, .. })
-        ));
+        );
+        prop_assert!(version_zero);
         let high_ver = MAX_JOURNAL_VERSION.saturating_add(bad_ver_delta);
         let ver_hi = header_line("w-vhi", high_ver);
-        prop_assert!(matches!(
+        let version_high = matches!(
             builder.add_world("w-vhi", Cursor::new(ver_hi.as_bytes()), &records),
             Err(IndexError::UnsupportedJournalVersion { version, .. }) if version == high_ver
-        ));
+        );
+        prop_assert!(version_high);
 
         // Malformed line reports exact 1-based line number including blank lines.
         let mut malformed = header_line("w-bad", 1);
@@ -144,10 +151,11 @@ proptest! {
         malformed.push_str("{not-json}\n");
         let expected_line = u64::try_from(blank_lines.saturating_add(2))
             .map_err(|e| TestCaseError::fail(format!("line conv: {e}")))?;
-        prop_assert!(matches!(
+        let malformed_line = matches!(
             builder.add_world("w-bad", Cursor::new(malformed.as_bytes()), &records),
             Err(IndexError::Malformed { line, .. }) if line == expected_line
-        ));
+        );
+        prop_assert!(malformed_line);
 
         // Builder still holds only `keep-world`.
         let index = builder.finish();
@@ -200,10 +208,10 @@ proptest! {
             .ok_or_else(|| TestCaseError::fail("missing w-zero"))?;
         prop_assert_eq!(w_zero.last_activity_ms, Some(0));
         prop_assert_eq!(w_zero.installs, 2);
-        prop_assert_eq!(
-            w_zero.active_module.as_deref(),
-            Some(p2.identity().content_hash.as_str())
-        );
+        // identity() returns an owned ProgramIdentity (program_bundle.rs:760);
+        // bind its hash first so the &str compare is not a dropped temporary.
+        let p2_hash = p2.identity().content_hash;
+        prop_assert_eq!(w_zero.active_module.as_deref(), Some(p2_hash.as_str()));
 
         let hits = index.search(&IndexQuery {
             order: IndexOrder::RecentActivity,

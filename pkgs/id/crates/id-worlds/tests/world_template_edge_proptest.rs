@@ -114,10 +114,13 @@ proptest! {
         let dup_role_bundle =
             export_template(&dup_role_src).map_err(|err| TestCaseError::fail(format!("{err}")))?;
         let dup_role_err = import_template(&dup_role_bundle, &world_id, &[]);
-        prop_assert!(matches!(
+        // matches! hoisted out of prop_assert!: struct-variant patterns contain
+        // braces that prop_assert!'s format-string capture misparses.
+        let dup_role_matches = matches!(
             &dup_role_err,
             Err(TemplateImportError::DuplicateRole { name }) if name == &role_name
-        ));
+        );
+        prop_assert!(dup_role_matches);
         if let Err(err) = dup_role_err {
             prop_assert_eq!(err.check(), "roles");
         }
@@ -138,10 +141,11 @@ proptest! {
         let dup_prog_bundle =
             export_template(&dup_prog_src).map_err(|err| TestCaseError::fail(format!("{err}")))?;
         let dup_prog_err = import_template(&dup_prog_bundle, &world_id, &[bundle]);
-        prop_assert!(matches!(
+        let dup_prog_matches = matches!(
             &dup_prog_err,
             Err(TemplateImportError::DuplicateProgram { .. })
-        ));
+        );
+        prop_assert!(dup_prog_matches);
         if let Err(err) = dup_prog_err {
             prop_assert_eq!(err.check(), "programs");
         }
@@ -238,11 +242,12 @@ proptest! {
         // Bundle A matches gap 0, but bundle B conflicts on gap 1 -> atomic error.
         let gaps_before = imported.gaps.clone();
         let conflict = imported.resolve_gaps(&[bundle_a.clone(), bundle_b_conflict]);
-        prop_assert!(matches!(
+        let conflict_matches = matches!(
             &conflict,
             Err(TemplateImportError::ProvenanceViolation { template_hash, held_hash, .. })
             if template_hash != held_hash
-        ));
+        );
+        prop_assert!(conflict_matches);
         if let Err(err) = conflict {
             prop_assert_eq!(err.check(), "provenance_violation");
         }
