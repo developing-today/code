@@ -54,3 +54,8 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/stair-stringer/stdio/build.sh
   and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol);
   exports `program` (`L20`), `stdio_program` (`L27`), `layout` (`L112-113`),
   `records` (`L118-119`), `snapshot` (`L543-544`), and `restore` (`L562-563`).
+
+## Manifest Drift & Census Verification
+
+- **Manifest & source alignment:** Audited line-by-line against [`app.toml`](app.toml) (`id = "stair-stringer"`, `name = "Stair Stringer Calculator"`, `version = "0.1.0"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/stair-stringer-web.wasm"`, `purity = "pure"`, `permissions = []`), `core/App.roc` (`program` at `core/App.roc:10-20`, `stdio_program` at `L22-27`, `wants = |_model| "{}"` at `L96-97`, `layout` at `L112-113`, `records` at `L118-119`, `snapshot` at `L543-544`, `restore` at `L562-563`, and 43 inline `expect` checks), and `program/` / `web/` / `stdio/` build scripts.
+- **Census & scheduled CI:** Verify with `python3 pkgs/id/scripts/roc_app_census.py` (see [`roc_app_census.py`](../../scripts/roc_app_census.py)) inside `nix develop ./pkgs/id`; scheduled CI coverage runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) and [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (see [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)).
