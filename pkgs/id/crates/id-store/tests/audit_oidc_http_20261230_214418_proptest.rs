@@ -139,8 +139,9 @@ proptest! {
         prop_assert_eq!(&endpoints.authorization_endpoint, &auth_ep);
         prop_assert_eq!(&endpoints.token_endpoint, &token_ep);
         prop_assert_eq!(&endpoints.jwks_uri, &jwks_uri);
+        let debug = format!("{endpoints:?}");
+        prop_assert!(debug.contains("ProviderEndpoints"));
         prop_assert_eq!(endpoints.clone(), endpoints);
-        prop_assert!(format!("{:?}", endpoints).contains("ProviderEndpoints"));
     }
 
     #[test]
