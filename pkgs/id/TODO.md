@@ -48,7 +48,7 @@
 ---
 
 - Send files server-to-server: see #1794.
-- Petnames: dropped — already implemented in `src/petname.rs`; the local-vs-shared scope remainder is in #1793. See the disposition on #1294.
+- Petnames: dropped — already implemented in `crates/id-core/src/petname.rs` (with CLI wiring in `crates/id-cli/src/cli/petname.rs` and `crates/id-cli/src/commands/petname.rs`); the local-vs-shared scope remainder is in #1793. See the disposition on #1294.
 
 ---
 

@@ -46,6 +46,22 @@ Verified against `Cargo.toml` (`id-flock-comparison`, Rust edition 2024),
   `sleep_event_count >= 1`, `wake_event_count >= 1` (`MIN_WAKE_EVENTS`), and
   `peak_projectile_speed_m_per_s` in `20.0..=10_000.0` m/s
   (`MIN_PEAK_SPEED..=MAX_PEAK_SPEED`).
+
+## Host ABI & Platform Contract
+
+- Pure native Rust physics comparison harness (`id-flock-comparison`, Rust
+  edition 2024; [`Cargo.toml`](Cargo.toml), [`src/lib.rs`](src/lib.rs))
+  depending on `id-flock-rapier-replay` (`../flock-rapier-replay`) and
+  `id-flock-avian` (`../flock-avian`).
+- Binds no Roc platform and invokes zero Wasm guest ABI exports — distinct
+  from the 14-export [`roc-web-wasm` ABI v1](../roc-web-wasm/ABI.md),
+  the 16-export Plaza ABI v1 ([`../roc-world/ABI.md`](../roc-world/ABI.md)),
+  and the 3-callback native `x64musl` stdio platform
+  ([`../roc-stdio/platform.roc`](../roc-stdio/platform.roc)), and
+  participates in no capability `wants` negotiation
+  ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) /
+  [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)).
+
 ## Fleet Schedule & CI References
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
