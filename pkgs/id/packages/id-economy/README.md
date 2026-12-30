@@ -54,6 +54,12 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-economy/package.roc
 
 The [test manifest](tests/package.roc) imports [`package.roc`](package.roc) under the `econ` alias and runs 34 consumer `expect` assertions across [`tests/Consumer.roc`](tests/Consumer.roc) (33) and [`tests/EconomyCurrency0225z.roc`](tests/EconomyCurrency0225z.roc) (1), complementing 9 inline `expect` assertions across [`Currency.roc`](Currency.roc) (1), [`Trade.roc`](Trade.roc) (4), and [`Auction.roc`](Auction.roc) (4) (43 total).
 
+## Host ABI & Platform Contract
+
+`id-economy` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Currency, Trade, Auction]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+
 ## Scheduled CI & Fleet Registry
 
 Tracked in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md):

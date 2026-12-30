@@ -17,6 +17,8 @@ Version S2 saves the deal, cursor, pin and up to twelve paid actions in at most 
 From the repository root inside the pinned `pkgs/id` Nix development shell:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pyramid-sun/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pyramid-sun/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/pyramid-sun/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/pyramid-sun/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/pyramid-sun/web/build.sh
@@ -41,3 +43,10 @@ and brackets are optional, so `[LEFT]`, `Left`, and `left` are the same.
 Word aliases (`pin`, `pair`, `king`, `unpin`, `sun`, `rotate`, `hint`,
 `undo`, `next`, `reset`, plus the tape keys `a`/`d`/`x`/`z`/`w`/`h`)
 canonicalise to the tape keys, so journal replay is unchanged.
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `pyramid-sun` Roc Plaza puzzle app (`pkgs/id/apps/pyramid-sun`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (patch-series handoff follows the [Patch-Series Exchange Contract (`r3`)](../../../../doc/living/patch-series-exchange.md#r3)):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
