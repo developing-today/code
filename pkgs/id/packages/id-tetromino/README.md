@@ -72,6 +72,8 @@ Exported by [`package.roc`](package.roc) (`package [PieceCells, Well, Bag, Game,
 Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-tetromino/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-tetromino/tests/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-tetromino/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-tetromino/tests/package.roc
 ```
