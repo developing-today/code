@@ -90,8 +90,11 @@ proptest! {
 
         let mut value: serde_json::Value = serde_json::from_slice(&bytes)
             .map_err(|err| TestCaseError::fail(format!("json parse failed: {err}")))?;
-        let Some(payload_obj) = value.get_mut("payload").and_then(serde_json::Value::as_object_mut) else {
-            return Err(TestCaseError::fail("expected JSON object in artifact payload"));
+        // The signed body lives under "body" on current production
+        // (SignedArtifact, artifact.rs:119-137: author/seq/prev/kind/
+        // body/hash/signature — there is no "payload" field).
+        let Some(payload_obj) = value.get_mut("body").and_then(serde_json::Value::as_object_mut) else {
+            return Err(TestCaseError::fail("expected JSON object in artifact body"));
         };
         payload_obj.insert("title".to_owned(), serde_json::Value::String(tampered_title));
         let tampered_bytes = serde_json::to_vec(&value)
