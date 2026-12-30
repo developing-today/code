@@ -47,7 +47,7 @@ From `pkgs/id/` on the reference machine:
 ```sh
 just bench            # = cargo bench --bench world_bench
 # or, offline against a warm cargo cache:
-cargo bench --offline --bench world_bench
+nix develop . --command cargo bench --locked --offline --bench world_bench
 ```
 
 This runs the full-size workloads (10,000 events replay; 2,000-entry

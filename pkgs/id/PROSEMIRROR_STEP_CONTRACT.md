@@ -417,15 +417,15 @@ export ID_PM_FOLD_CLI="$PWD/web/src/test-fixtures/fold-graph-editor.ts"
   bun run test src/collab-graph-live.test.ts src/collab-graph-editor.test.ts src/collab-graph.test.ts src/collab.test.ts src/editor.test.ts src/collab-step-budget.test.ts src/prosemirror-step-corpus.test.ts
   ID_GRAPH_EDITOR_WRITE="$out/seed.json" bun run test src/collab-graph-native.test.ts
 )
-cargo test --locked -p id-store --lib collab_graph
-cargo test --locked -p id-store --test collab_graph --test collab_witness
+nix develop . --command cargo test --locked -p id-store --lib collab_graph
+nix develop . --command cargo test --locked -p id-store --test collab_graph --test collab_witness
 ID_GRAPH_EDITOR_WRITE="$out/seed.json" ID_GRAPH_EDITOR_READ="$out/receipts.json" \
-  cargo test --locked -p id-web --lib collab::graph -- --include-ignored
+  nix develop . --command cargo test --locked -p id-web --lib collab::graph -- --include-ignored
 (cd web && ID_GRAPH_EDITOR_READ="$out/receipts.json" bun run test src/collab-graph-native.test.ts)
-cargo test --locked -p id-cli --lib test_cli_parse_cat
-cargo test --locked -p id --no-default-features --lib graph::document::tests
+nix develop . --command cargo test --locked -p id-cli --lib test_cli_parse_cat
+nix develop . --command cargo test --locked -p id --no-default-features --lib graph::document::tests
 ID_GRAPH_EDITOR_READ="$out/receipts.json" \
-  cargo test --locked -p id --no-default-features --test collab_graph_cat -- --include-ignored
+  nix develop . --command cargo test --locked -p id --no-default-features --test collab_graph_cat -- --include-ignored
 ```
 
 Each invocation of the editor exchange runs one direction. Require both
@@ -454,7 +454,7 @@ test -s apps/tic-tac-toe/program/tic-tac-toe.wasm
   npm install --no-save --no-package-lock --include=dev ws@8
   node node_modules/playwright-core/cli.js install chromium --only-shell
 )
-cargo build --locked -p id-web --example collab_graph_peer --example collab_graph_authority
+nix develop . --command cargo build --locked -p id-web --example collab_graph_peer --example collab_graph_authority
 bin="${CARGO_TARGET_DIR:-$PWD/target}/debug/examples"
 export ID_GRAPH_BROWSER_BRIDGE="$bin/collab_graph_peer"
 export ID_GRAPH_AUTHORITY="$bin/collab_graph_authority"
