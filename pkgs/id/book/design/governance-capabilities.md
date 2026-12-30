@@ -63,3 +63,9 @@ Grant-level abuse controls belong to [#18853](https://github.com/developing-toda
 ## Change log
 
 - 2026-12-05 (oc-code-02, #18842): Clarified/superseded the original vocabulary-only status and absent-admit/expel table with the implemented membership runtime and explicit bearer-grant foundation. Kept Authority mappings unchanged and succession transfer explicitly deferred. [Design record](../../../../doc/2026-12-05T19-25-00Z_design_governance_grants/2026-12-05T19-25-00Z_design_governance_grants.md).
+## Canonical living specifications and CI
+
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) is the normative specification for capability wants, scopes, and attenuation alongside `crates/id-caps/src/governance.rs`.
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary governing world-facing capability calls.
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.
