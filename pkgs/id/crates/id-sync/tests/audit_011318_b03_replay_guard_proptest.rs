@@ -12,7 +12,11 @@ use id_sync::federation::slices::b03_replay_guard::{
 use proptest::prelude::*;
 
 fn non_zero_id() -> impl Strategy<Value = [u8; 32]> {
-    any::<[u8; 32]>().prop_filter("event_id must be non-zero", |id| *id != [0u8; 32])
+    any::<[u8; 32]>().prop_filter("event_id must be non-zero", |id| !is_zero_id(id))
+}
+
+fn is_zero_id(id: &[u8; 32]) -> bool {
+    *id == [0u8; 32]
 }
 
 fn bumped_id(mut id: [u8; 32], bump: u8) -> [u8; 32] {

@@ -55,7 +55,7 @@ proptest! {
         prop_assert!(!policy.has_opted_in_world(&absent));
 
         if expected.is_empty() {
-            prop_assert_eq!(policy, DhtPolicy::Off);
+            prop_assert_eq!(&policy, &DhtPolicy::Off);
             prop_assert!(policy.is_off());
             prop_assert!(!policy.is_on());
             prop_assert!(policy.opted_in().next().is_none());

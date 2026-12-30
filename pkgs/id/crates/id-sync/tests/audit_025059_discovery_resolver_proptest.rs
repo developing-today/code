@@ -280,17 +280,18 @@ proptest! {
         let b = signed_announcement(seed_b, "BetaPeak", "mountain pass", vec!["Hiking".to_owned()], occ_b, Visibility::Listed, 1, NOW + 3_600);
         let reg = registry_list([9u8; 32], vec![a, b]);
 
-        let filtered = search_filtered(std::slice::from_ref(&reg), "", Some(filter_occ), NOW);
+        let reg_slice = [reg];
+        let filtered = search_filtered(&reg_slice, "", Some(filter_occ), NOW);
         prop_assert!(filtered.iter().all(|e| e.announcement.announcement.occupancy == filter_occ));
 
         // Case-insensitive tag match works.
-        let by_tag = search_filtered(std::slice::from_ref(&reg), "  SAILING  ", None, NOW);
+        let by_tag = search_filtered(&reg_slice, "  SAILING  ", None, NOW);
         prop_assert_eq!(by_tag.len(), 1);
         prop_assert_eq!(by_tag[0].announcement.announcement.name.as_str(), "AlphaBay");
 
         // `search` equals `search_filtered(..., None, ...)`.
-        let all_a = search(std::slice::from_ref(&reg), "alpha", NOW);
-        let all_b = search_filtered(&[reg], "alpha", None, NOW);
+        let all_a = search(&reg_slice, "alpha", NOW);
+        let all_b = search_filtered(&reg_slice, "alpha", None, NOW);
         prop_assert_eq!(all_a.len(), all_b.len());
     }
 

@@ -66,9 +66,9 @@ proptest! {
         }),
         valid_name in valid_name_strategy(),
     ) {
-        prop_assert!(validate(&format!("{kind}:")).is_err());
-        prop_assert!(validate(&format!("{kind}:{overlong}")).is_err());
-        prop_assert!(validate(&format!("{bad_kind}:{valid_name}")).is_err());
+        { let candidate = format!("{kind}:"); prop_assert!(validate(&candidate).is_err()); }
+        { let candidate = format!("{kind}:{overlong}"); prop_assert!(validate(&candidate).is_err()); }
+        { let candidate = format!("{bad_kind}:{valid_name}"); prop_assert!(validate(&candidate).is_err()); }
         prop_assert!(validate(&valid_name).is_err());
     }
 

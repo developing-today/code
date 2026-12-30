@@ -236,7 +236,7 @@ proptest! {
             return Ok(());
         };
         let retired = SuiteRegistry::with_allowlist(&[]).verify(&v1_encoded, &public_key);
-        prop_assert_eq!(retired, Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1)));
+        prop_assert_eq!(&retired, &Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1)));
         if let Err(err) = retired {
             prop_assert!(err.is_policy_rejection());
             prop_assert_eq!(err.label(), "disallowed_suite");
@@ -248,7 +248,7 @@ proptest! {
             return Ok(());
         };
         let unknown_res = SuiteRegistry::v1().verify(&unknown_encoded, &public_key);
-        prop_assert_eq!(unknown_res, Err(SuiteError::UnknownSuite(unknown_id)));
+        prop_assert_eq!(&unknown_res, &Err(SuiteError::UnknownSuite(unknown_id)));
         if let Err(err) = unknown_res {
             prop_assert!(err.is_policy_rejection());
             prop_assert_eq!(err.label(), "unknown_suite");

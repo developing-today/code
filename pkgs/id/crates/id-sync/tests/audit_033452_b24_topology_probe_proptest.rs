@@ -204,6 +204,13 @@ proptest! {
         timeout in 5u64..=100,
         ttl in 50u64..=500,
     ) {
+        // Scenario premise: the reachable peer's evidence must still be
+        // live at the observation instant t0+timeout. Production filters
+        // evidence with a strict `now < expires_at` (b24_topology_probe.rs
+        // :476/:485) and peer-a's evidence expires at t0+1+ttl, so the
+        // premise holds exactly when timeout <= ttl; outside it the
+        // evidence() unwrap below is None by production's own rule.
+        prop_assume!(timeout <= ttl);
         let prober_key = SigningKey::from_bytes(&prober_seed);
         let key_a = SigningKey::from_bytes(&key_a_seed);
         let key_b = SigningKey::from_bytes(&key_b_seed);

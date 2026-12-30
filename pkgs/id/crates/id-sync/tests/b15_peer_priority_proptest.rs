@@ -249,7 +249,7 @@ proptest! {
         prop_assert_eq!(search.next(now_at_deadline), Ok(Next::Stop(StopReason::Deadline)));
 
         let outcome = search.outcome();
-        prop_assert_eq!(outcome.failed_at, vec![String::from("r-0")]);
+        prop_assert_eq!(&outcome.failed_at, &vec![String::from("r-0")]);
         prop_assert!(outcome.has_gaps());
     }
 }

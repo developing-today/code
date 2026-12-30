@@ -215,7 +215,7 @@ proptest! {
         prop_assert!(gate.log().verify_chain().is_ok());
         for ev in gate.log().events() {
             prop_assert_eq!(ev.visibility, Visibility::LocalOnly);
-            prop_assert_eq!(ev.key_status, KeyStatus::BoundTo(String::from("alice")));
+            prop_assert_eq!(&ev.key_status, &KeyStatus::BoundTo(String::from("alice")));
             prop_assert_eq!(ev.policy_digest, gate.policy_digest());
         }
 

@@ -98,8 +98,8 @@ proptest! {
         match verified {
             Ok(path) => {
                 prop_assert_eq!(path.depth(), 2);
-                prop_assert_eq!(path.relays, vec![r1_pub, r2_pub]);
-                prop_assert_eq!(path.holder, Some(resp_pub));
+                prop_assert_eq!(&path.relays, &vec![r1_pub, r2_pub]);
+                prop_assert_eq!(&path.holder, &Some(resp_pub));
                 prop_assert_eq!(path.remaining_hops, 0);
                 prop_assert!(!path.can_forward());
                 prop_assert!(path.visits(&r1_pub));

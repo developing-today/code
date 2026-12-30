@@ -198,12 +198,12 @@ proptest! {
             })
             .collect();
 
-        let same_plan = plan_exchange(&snapshot, &snapshot, &cfg, Some(&policy), &gate, 100);
+        let same_plan = plan_exchange(&cfg, &snapshot, &snapshot, Some(&policy), &gate, 100);
         prop_assert!(same_plan.converged());
         prop_assert!(!same_plan.has_pending_transfer());
         prop_assert!(same_plan.is_empty());
 
-        let push_plan = plan_exchange(&snapshot, &[], &cfg, Some(&policy), &gate, 100);
+        let push_plan = plan_exchange(&cfg, &snapshot, &[], Some(&policy), &gate, 100);
         prop_assert_eq!(push_plan.push_content.len(), snapshot.len().min(capacity));
         let held_count = push_plan
             .divergence
@@ -227,7 +227,7 @@ proptest! {
                 2,
             )];
             let retire_plan =
-                plan_exchange(&local_live, &remote_tomb, &cfg, Some(&policy), &gate, 100);
+                plan_exchange(&cfg, &local_live, &remote_tomb, Some(&policy), &gate, 100);
             prop_assert_eq!(retire_plan.retire_local, vec![first_id.clone()]);
             prop_assert!(retire_plan.push_content.is_empty());
             prop_assert!(retire_plan.pull_content.is_empty());
@@ -240,7 +240,7 @@ proptest! {
                 2,
             )];
             let conflict_plan =
-                plan_exchange(&local_live, &remote_diff, &cfg, Some(&policy), &gate, 100);
+                plan_exchange(&cfg, &local_live, &remote_diff, Some(&policy), &gate, 100);
             prop_assert!(conflict_plan.push_content.is_empty());
             prop_assert!(conflict_plan.pull_content.is_empty());
             prop_assert!(

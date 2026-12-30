@@ -141,8 +141,7 @@ proptest! {
         let Ok(tx_str) = std::str::from_utf8(&tx_a) else {
             return Err(TestCaseError::fail("auth_transcript produced non-UTF-8"));
         };
-        let lines: Vec<&str> = tx_str.split('
-').collect();
+        let lines: Vec<&str> = tx_str.split(char::from(10)).collect();
         prop_assert_eq!(
             lines,
             vec![
@@ -236,7 +235,7 @@ proptest! {
             .with_paged_heads(paged)
             .with_limits(BridgeLimits::default());
         prop_assert_eq!(dialer.resume_token(), None);
-        prop_assert!(!format!("{dialer:?}").is_empty());
+        { let dialer_debug = format!("{dialer:?}"); prop_assert!(!dialer_debug.is_empty()); }
 
         dialer.set_resume_token(Some(token.clone()));
         prop_assert_eq!(dialer.resume_token(), Some(token.as_str()));
@@ -248,14 +247,14 @@ proptest! {
             code: String::from("auth_failed"),
             message: String::from("denied"),
         };
-        prop_assert!(format!("{err_session}").contains("auth_failed"));
+        { let session_msg = format!("{err_session}"); prop_assert!(session_msg.contains("auth_failed")); }
         prop_assert!(format!("{}", BridgeError::Closed).contains("closed"));
         let err_tag = BridgeError::UnexpectedTag {
             expected: expected_tag,
             got: got_tag,
         };
         let tag_msg = format!("{err_tag}");
-        prop_assert!(tag_msg.contains(&format!("{expected_tag}")));
-        prop_assert!(tag_msg.contains(&format!("{got_tag}")));
+        { let expected_msg = format!("{expected_tag}"); prop_assert!(tag_msg.contains(&expected_msg)); }
+        { let got_msg = format!("{got_tag}"); prop_assert!(tag_msg.contains(&got_msg)); }
     }
 }

@@ -201,7 +201,7 @@ proptest! {
                     cause: AffectCause::AdmittedBeforeRevocation,
                     ..
                 }
-            ));
+            ), "expected the asserted variant");
         } else {
             prop_assert!(false, "rec-before missing");
         }
@@ -220,7 +220,7 @@ proptest! {
                     cause: AffectCause::AdmittedUnderRevocation,
                     ..
                 }
-            ));
+            ), "expected the asserted variant");
         } else {
             prop_assert!(false, "rec-after missing");
         }
@@ -267,7 +267,7 @@ proptest! {
         };
         prop_assert_eq!(reg.apply_revocation(r1), Ok(vec![String::from("r-mid")]));
         if let Some(rec) = reg.find_record("r-mid") {
-            prop_assert!(matches!(rec.status, RecordStatus::Flagged { .. }));
+            prop_assert!(matches!(rec.status, RecordStatus::Flagged { .. }), "expected the asserted variant");
         }
 
         let r2 = RevocationRecord {
@@ -280,7 +280,7 @@ proptest! {
         };
         prop_assert_eq!(reg.apply_revocation(r2), Ok(vec![String::from("r-mid")]));
         if let Some(rec) = reg.find_record("r-mid") {
-            prop_assert!(matches!(rec.status, RecordStatus::Quarantined { .. }));
+            prop_assert!(matches!(rec.status, RecordStatus::Quarantined { .. }), "expected the asserted variant");
         }
 
         let r3 = RevocationRecord {
@@ -293,7 +293,7 @@ proptest! {
         };
         prop_assert_eq!(reg.apply_revocation(r3), Ok(Vec::new()));
         if let Some(rec) = reg.find_record("r-mid") {
-            prop_assert!(matches!(rec.status, RecordStatus::Quarantined { .. }));
+            prop_assert!(matches!(rec.status, RecordStatus::Quarantined { .. }), "expected the asserted variant");
         }
     }
 
@@ -330,7 +330,7 @@ proptest! {
         };
         prop_assert_eq!(reg.apply_revocation(rev), Ok(Vec::new()));
         if let Some(rec) = reg.find_record("r-post") {
-            prop_assert_eq!(rec.status, RecordStatus::Accepted);
+            prop_assert_eq!(&rec.status, &RecordStatus::Accepted);
         }
     }
 

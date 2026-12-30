@@ -53,7 +53,7 @@ proptest! {
         if let Some(short) = valid.get(..short_len) {
             prop_assert!(check_id(short).is_err());
         }
-        prop_assert!(check_id(&format!("{valid}{extra}")).is_err());
+        { let candidate = format!("{valid}{extra}"); prop_assert!(check_id(&candidate).is_err()); }
 
         let mut chars: Vec<char> = valid.chars().collect();
         if let Some(slot) = chars.get_mut(bad_pos) {

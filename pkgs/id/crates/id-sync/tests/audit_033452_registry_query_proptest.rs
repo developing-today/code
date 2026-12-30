@@ -91,8 +91,8 @@ proptest! {
         prop_assert_eq!(row.attribution.len(), 2);
         prop_assert_eq!(row.attribution[0].0, reg_key(reg_a_seed));
         prop_assert_eq!(row.attribution[1].0, reg_key(reg_b_seed));
-        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_a));
-        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_b));
+        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_a), "expected the asserted variant");
+        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_b), "expected the asserted variant");
         prop_assert_eq!(row.listed_by(), vec![reg_key(reg_a_seed), reg_key(reg_b_seed)]);
     }
 
@@ -118,8 +118,8 @@ proptest! {
         let rows = attributed_search(&[la.clone(), lb, lc.clone()], "beacon", None, NOW);
         prop_assert_eq!(rows.len(), 1);
         let row = &rows[0];
-        prop_assert!(matches!(&row.attribution[0].1, Standing::Delisted { reason: r, .. } if r == &reason));
-        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { .. }));
+        prop_assert!(matches!(&row.attribution[0].1, Standing::Delisted { reason: r, .. } if r == &reason), "expected the asserted variant");
+        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { .. }), "expected the asserted variant");
         prop_assert_eq!(row.attribution[2].1, Standing::Silent);
         prop_assert_eq!(row.listed_by(), vec![reg_key(reg_b_seed)]);
 
@@ -140,14 +140,15 @@ proptest! {
         let wb = signed_world(seed_b, "SameName", 1, occ_b, NOW - 60, NOW + 3_600);
         let list = publish_list([7u8; 32], vec![wa, wb], NOW - 10);
 
-        let all = attributed_search(std::slice::from_ref(&list), "", None, NOW);
+        let list_slice = [list];
+        let all = attributed_search(&list_slice, "", None, NOW);
         prop_assert_eq!(all.len(), 2);
         prop_assert!(
             all[0].shown.announcement.announcement.world_id
                 < all[1].shown.announcement.announcement.world_id
         );
 
-        let filtered = attributed_search(&[list], "", Some(filter_occ), NOW);
+        let filtered = attributed_search(&list_slice, "", Some(filter_occ), NOW);
         prop_assert!(
             filtered
                 .iter()
@@ -165,7 +166,8 @@ proptest! {
         let issued_at = NOW - issued_offset;
         let w = signed_world(world_seed, "Fresh", seq, Occupancy::HasRoom, issued_at, NOW + 3_600);
         let list = publish_list([3u8; 32], vec![w], NOW - 10);
-        let rows = attributed_search(&[list], "", None, NOW);
+        let list_slice = [list];
+        let rows = attributed_search(&list_slice, "", None, NOW);
         prop_assert_eq!(rows.len(), 1);
 
         let query_t = (NOW - 600) + query_offset;
@@ -227,7 +229,8 @@ proptest! {
         let w_stale = signed_world(stale_world_seed, "StaleWorld", 1, Occupancy::HasRoom, NOW - 1_100, NOW - 800);
         let stale_list = publish_list(stale_reg_seed, vec![w_stale], NOW - 1_000);
 
-        let res = fresh_search(&[fresh_list, stale_list], "", None, NOW);
+        let lists = [fresh_list, stale_list];
+        let res = fresh_search(&lists, "", None, NOW);
         prop_assert_eq!(res.lists.len(), 1);
         prop_assert_eq!(res.lists[0].registry_key, reg_key(fresh_reg_seed));
         prop_assert_eq!(res.refused.len(), 1);

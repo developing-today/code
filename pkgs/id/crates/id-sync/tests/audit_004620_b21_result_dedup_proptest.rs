@@ -78,7 +78,7 @@ proptest! {
         let mut coord = RequestCoordinator::new(4);
 
         let first = coord.observe(req, res1, expires_at, now);
-        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: res1 });
+        prop_assert_eq!(&first, &ShortCircuit::NewWork { reservation: res1 });
         prop_assert!(first.requires_execution());
         prop_assert!(!first.is_short_circuited());
         prop_assert_eq!(coord.in_flight_count(), 1);
@@ -86,8 +86,8 @@ proptest! {
         for expected in 1..=attach_count {
             let dup = coord.observe(req, res2, expires_at, now);
             prop_assert_eq!(
-                dup,
-                ShortCircuit::Attached {
+                &dup,
+                &ShortCircuit::Attached {
                     reservation: res1,
                     attachments: expected,
                 }
