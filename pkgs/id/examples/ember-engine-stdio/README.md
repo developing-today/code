@@ -90,7 +90,9 @@ unavailable`, and `Unknown command. Type help.`.
   `init : U64 -> Model` ignores the host `U64` seed/mode code.
 - Distinct from the 8-callback Wasm host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1: 16 `plaza_*`
-  exports + `memory`, `plaza_abi_version() -> 1`) and
+  exports + linear `memory`, `plaza_abi_version() -> 1`, plus paired profile
+  getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and
+  `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and
   [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1: 14
   `web_*` exports + `memory`, `web_abi_version() -> 1`): the 3-callback
   `roc-stdio` platform omits `layout`, `records`, `wants` (see
