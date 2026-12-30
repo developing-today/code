@@ -16,7 +16,9 @@ use id_sync::canonical_envelope::{
 use id_sync::envelope_net::{
     ENVELOPE_ALPN, EnvelopeBoundaryGate, EnvelopeProtocol, Reply, reply_for_id_env_ingress,
 };
-use id_sync::host::UnreachedHost;
+use id_sync::artifact::{SignedArtifact, Stored};
+use id_sync::envelope::Envelope;
+use id_sync::host::{Availability, EnvelopeReceived, SessionHost};
 use id_sync::wire_frame::FrameV1;
 use id_sync::wire_frame::carrier;
 use proptest::prelude::*;
@@ -32,6 +34,38 @@ struct RecordingConsumer(Vec<([u8; 16], Admitted)>);
 impl IngressConsumer for RecordingConsumer {
     fn consume(&mut self, envelope: &CanonicalEnvelopeV1, admitted: Admitted) {
         self.0.push((envelope.fields.envelope_id, admitted));
+    }
+}
+
+/// Local stand-in for production's UnreachedHost: host.rs:115 keeps that
+/// type `#[cfg(test)] pub(crate)` (unit-test support inside the crate), so
+/// an integration test cannot import it. Same contract — any call panics —
+/// following the local-host idiom of tests/host_contract.rs (BusyHost).
+#[derive(Clone, Debug)]
+struct UnreachedHost;
+
+#[allow(clippy::panic, clippy::unused_async_trait_impl)]
+impl SessionHost for UnreachedHost {
+    async fn receive_envelope(
+        &self,
+        _envelope: Envelope,
+    ) -> Result<Availability<Option<EnvelopeReceived>>, anyhow::Error> {
+        panic!("a refused envelope reached the host")
+    }
+
+    async fn receive_artifact(
+        &self,
+        _artifact: SignedArtifact,
+    ) -> Result<Availability<Option<Stored>>, anyhow::Error> {
+        panic!("a refused artifact reached the host")
+    }
+
+    async fn read_artifacts(
+        &self,
+        _account: String,
+        _after: u64,
+    ) -> Result<Availability<Vec<SignedArtifact>>, anyhow::Error> {
+        panic!("a refused read reached the host")
     }
 }
 

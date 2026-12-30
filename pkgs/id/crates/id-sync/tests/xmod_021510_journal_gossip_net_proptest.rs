@@ -147,7 +147,7 @@ proptest! {
         let sa = a.log().summary(&j);
         let sb = b.log().summary(&j);
         prop_assert_eq!(sa, sb);
-        prop_assert_eq!(sa.count, union.len());
+        prop_assert_eq!(sa.count, union.len() as u64);
         prop_assert_eq!(t_a.admitted, expected_a_admitted);
         prop_assert_eq!(t_b.admitted, expected_b_admitted);
         prop_assert_eq!(t_a.refused, 0);
@@ -200,7 +200,7 @@ proptest! {
         prop_assert_eq!(t_b.admitted, missing_for_b_even);
         prop_assert_eq!(t_b.refused, missing_for_b_odd);
         prop_assert_eq!(t_b.rejected, 0);
-        prop_assert_eq!(b.log().summary(&j).count, seqs_b.len() + missing_for_b_even);
+        prop_assert_eq!(b.log().summary(&j).count, (seqs_b.len() + missing_for_b_even) as u64);
     }
 
     /// A peer only receives records for journals it follows; unfollowed journals
@@ -227,8 +227,8 @@ proptest! {
         };
 
         prop_assert_eq!(b.log().summary(&j1), a.log().summary(&j1));
-        prop_assert_eq!(b.log().summary(&j1).count, seqs_j1.len());
-        prop_assert_eq!(b.log().summary(&j2).count, 0);
+        prop_assert_eq!(b.log().summary(&j1).count, seqs_j1.len() as u64);
+        prop_assert_eq!(b.log().summary(&j2).count, 0_u64);
         prop_assert_eq!(t_b.admitted, seqs_j1.len());
     }
 
@@ -302,8 +302,8 @@ proptest! {
 
         prop_assert!(opened.turns <= MAX_TURNS);
         prop_assert!(answered.turns <= MAX_TURNS);
-        prop_assert_eq!(opened.admitted, seqs_b.difference(&seqs_a).count());
-        prop_assert_eq!(answered.admitted, seqs_a.difference(&seqs_b).count());
+        prop_assert_eq!(opened.admitted, seqs_b.difference(&seqs_a).count() as u64);
+        prop_assert_eq!(answered.admitted, seqs_a.difference(&seqs_b).count() as u64);
 
         let Ok(guard_a) = a.lock() else {
             return Err(TestCaseError::fail("mutex A poisoned"));

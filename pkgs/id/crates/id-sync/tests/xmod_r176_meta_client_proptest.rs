@@ -116,7 +116,7 @@ proptest! {
                 Ok(_) => prop_assert!(false, "expected Err for MetaResponse::Error"),
             }
         } else {
-            prop_assert!(matches!(inner, Ok(MetaResponse::Put { success }) if success == flag));
+            prop_assert!(matches!(inner, Ok(MetaResponse::Put { success }) if success == flag), "expected Put response with success == flag");
         }
     }
 }

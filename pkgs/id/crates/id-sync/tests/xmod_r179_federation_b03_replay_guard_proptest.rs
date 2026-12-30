@@ -33,8 +33,8 @@ proptest! {
         };
         let res = guard.admit(event, now);
         prop_assert_eq!(
-            res,
-            Err(ReplayError::MalformedEnvelope {
+            &res,
+            &Err(ReplayError::MalformedEnvelope {
                 event_id: [0_u8; 32]
             })
         );
