@@ -9,8 +9,10 @@ are one definition, not two matching numbers.
 - `src/device.rs` — the device: fail-closed connect, retained
   manifest, 1 Hz tick floor, bounded journal with exact reconnect
   gap, per-device jittered backoff, closed-subset guard (I-1).
-- `src/target.rs` — ESP-IDF target configuration as data, separated
-  from host-test support.
+- `src/target.rs` — ESP-IDF target configuration as data
+  (`ESP_IDF_TARGET = "xtensa-esp32s3-espidf"`, `ESP_IDF_FRAMEWORK = "esp-idf"`,
+  `OTA_SLOTS = ["ota_0", "ota_1"]`, `TICK_FLOOR_MS = 1_000`), separated from
+  host-test support.
 - `src/thin_profile.rs` — pure-Rust `WireProfile::Thin` postcard-v1
   wire codec and `TICK_FLOOR_MS`-aware single-room `ThinClient`
   (`S3.16`, `#27689`), verified against pinned golden hex vectors and
@@ -21,7 +23,9 @@ are one definition, not two matching numbers.
 - `tests/conformance.rs` — the FakeDevice conformance suite, this
   slice's acceptance gate.
 
-Verify: `cargo test -p id-firmware --features host-test`
+Verify: `cargo test -p id-firmware --features host-test` (workspace member
+excluded from default members; `edition = "2024"`, `rust-version = "1.96"` in
+[`Cargo.toml`](Cargo.toml)).
 
 No board-specific behaviour and no heap/radio/power claims; the
 journal capacity is a conformance setting. Provisioning (slice 3),
@@ -112,8 +116,14 @@ hardware RNG quality, flash-slot erasure, or physical custody guarantees.
 ## Scheduled CI Coverage
 
 Host-side `id-firmware` conformance (`cargo test --locked -p id-firmware
---features host-test --test conformance`) is defined in the `firmware-host`
-job of `.github/workflows/id-check.yml` (`id`, scheduled daily at `41 8 * * *`
-— 08:41 UTC, plus `workflow_dispatch`; catalogued in
-`doc/fleet-schedule-registry.md`). To keep nightly runner costs bounded, the
-`firmware-host` job is gated to `github.event_name == 'workflow_dispatch'`.
+--features host-test --test conformance`, `working-directory: pkgs/id`,
+`CARGO_PROFILE_TEST_DEBUG: "0"`) is defined in the `firmware-host` job
+(`ubuntu-24.04`, `timeout-minutes: 45`) of
+[`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml)
+(`id`, scheduled daily at `41 8 * * *` — 08:41 UTC, plus `workflow_dispatch`,
+with `5`–`60` minute per-job timeouts; catalogued in
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md),
+and governed for producer patch exchanges by
+[`doc/living/patch-series-exchange.md`](../../../doc/living/patch-series-exchange.md)).
+To keep nightly runner costs bounded, the `firmware-host` job is gated to
+`github.event_name == 'workflow_dispatch'`.
