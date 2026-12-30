@@ -29,7 +29,7 @@ a live authority handoff. Those remain in #22773's later slices.
 From the repository root:
 
 ```sh
-cargo test --manifest-path pkgs/id/examples/flock-rapier-replay/Cargo.toml --locked
+nix develop ./pkgs/id --command cargo test --manifest-path pkgs/id/examples/flock-rapier-replay/Cargo.toml --locked
 ```
 
 ## Public API, constants, and dependency pins

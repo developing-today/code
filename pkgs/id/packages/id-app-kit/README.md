@@ -166,6 +166,10 @@ Each module in [`package.roc`](package.roc) (`[Campaign, Commands, Panel, Settin
 
 [`package.roc`](package.roc) depends on [`../id-foundation/package.roc`](../id-foundation/package.roc) and [`../../examples/roc-world/package.roc`](../../examples/roc-world/package.roc), and carries 43 inline `expect` assertions across [`Commands.roc`](Commands.roc) (30), [`RunEnvelope.roc`](RunEnvelope.roc) (9), [`Panel.roc`](Panel.roc) (2), [`Settings.roc`](Settings.roc) (2), and [`Campaign.roc`](Campaign.roc) (0). The consumer package [`tests/package.roc`](tests/package.roc) mounts `kit: "../package.roc"` and `lib: "../../../examples/roc-world/package.roc"` and runs 93 `expect` assertions across [`tests/Consumer.roc`](tests/Consumer.roc) (90) and [`tests/CampaignSave0110z.roc`](tests/CampaignSave0110z.roc) (3) (136 total across package and consumer suites).
 
+## Host ABI & Platform Contract
+
+[`package.roc`](package.roc) declares `package [Campaign, Commands, Panel, Settings, RunEnvelope]` depending only on pure Roc packages (`../../examples/roc-world/package.roc` and `../id-foundation/package.roc`), with zero host FFI exports, zero `roc_fx_*` symbols, and zero runtime capability requirements (`purity = "pure"`, `permissions = []`). Downstream apps embedding `id-app-kit` inherit no extra host surface or capability grants under [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), or the [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governance contract.
+
 ## Scheduled CI & Fleet Registry
 
 Recurring `pkgs/id` verification schedules are tracked in the repository
