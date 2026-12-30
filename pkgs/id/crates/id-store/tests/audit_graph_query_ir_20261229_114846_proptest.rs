@@ -15,7 +15,9 @@ use id_core::graph::query::{
 };
 use id_core::graph::term::Term as CoreTerm;
 use id_core::signed_envelope::LogicalGraphId;
-use id_store::graph_index::{GraphIndex, IndexError, Pattern, ROW_CEILING};
+use id_store::graph_index::{
+    AssertionKey, GraphIndex, IndexError, IndexedTriple, Pattern, ROW_CEILING,
+};
 use id_store::graph_query_ir::{
     Clause, DEFAULT_MAX_INTERMEDIATE_ROWS, GraphJoinIR, GraphQueryIR, HARD_MAX_INTERMEDIATE_ROWS,
     JoinQuery, JoinSortSpec, QueryError, SortDirection, Term,
@@ -219,6 +221,23 @@ proptest! {
             prop_assert!(false, "temp GraphIndex must open");
             return Ok(());
         };
+        // A fresh index has no tables and open_read_session fails until
+        // the first write; production's own scan tests rebuild first
+        // (src/graph_query_ir.rs low_disclosure_denial_is_an_empty_zero_cost_page).
+        let seed = IndexedTriple {
+            key: AssertionKey {
+                record: [1; 32],
+                index: 0,
+            },
+            graph: [7; 32],
+            subject: b"subject".to_vec(),
+            predicate: b"predicate".to_vec(),
+            object: vec![1],
+        };
+        if index.rebuild([seed]).is_err() {
+            prop_assert!(false, "seed rebuild must succeed");
+            return Ok(());
+        }
 
         let pattern = Pattern {
             graph: [graph_byte; 32],
