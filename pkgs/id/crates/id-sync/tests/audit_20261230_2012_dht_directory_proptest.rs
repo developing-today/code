@@ -43,7 +43,8 @@ proptest! {
         prop_assert!(validate(&name).is_err());
 
         // Empty name is rejected.
-        prop_assert!(validate(&format!("{kind}:")).is_err());
+        let empty_name = format!("{kind}:");
+        prop_assert!(validate(&empty_name).is_err());
 
         // Over-64-char name is rejected.
         let too_long = format!("{kind}:{}", "a".repeat(65));
@@ -62,7 +63,8 @@ proptest! {
             bad_kind.as_str(),
             "room" | "server" | "peer" | "presence" | "board" | "replay"
         ) {
-            prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err());
+            let unknown_kind = format!("{bad_kind}:{name}");
+            prop_assert!(validate(&unknown_kind).is_err());
         }
     }
 

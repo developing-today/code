@@ -107,7 +107,7 @@ proptest! {
         // Stage 6a: FutureSkew and Stale freshness checks.
         let too_early_now = issued_at.saturating_sub(max_future_skew).saturating_sub(1);
         let future_err = gate.admit(path, &valid, too_early_now);
-        prop_assert_eq!(future_err, Err(RejectReason::FutureSkew));
+        prop_assert_eq!(&future_err, &Err(RejectReason::FutureSkew));
         if let Err(err) = future_err {
             prop_assert!(err.is_freshness_error());
             prop_assert!(!err.is_replay());
@@ -115,7 +115,7 @@ proptest! {
 
         let too_late_now = issued_at.saturating_add(max_age).saturating_add(1);
         let stale_err = gate.admit(path, &valid, too_late_now);
-        prop_assert_eq!(stale_err, Err(RejectReason::Stale));
+        prop_assert_eq!(&stale_err, &Err(RejectReason::Stale));
         if let Err(err) = stale_err {
             prop_assert!(err.is_freshness_error());
         }
@@ -140,7 +140,7 @@ proptest! {
         // Stage 6b: Replaying the same event_id on ANY ingress path is refused as Replay.
         for replay_path in IngressPath::ALL {
             let replay_err = gate.admit(replay_path, &valid, issued_at);
-            prop_assert_eq!(replay_err, Err(RejectReason::Replay));
+            prop_assert_eq!(&replay_err, &Err(RejectReason::Replay));
             if let Err(err) = replay_err {
                 prop_assert!(err.is_replay());
                 prop_assert!(!err.is_freshness_error());
