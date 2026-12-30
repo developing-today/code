@@ -562,9 +562,12 @@ proptest! {
                 *v = Value::Text(bad_suite.clone());
             }
         }
-        let err_suite = TombstoneBodyV1::from_value(&Value::Map(with_bad_suite)).unwrap_err();
-        prop_assert_eq!(err_suite.clone(), LocationIndexError::UnsupportedSuite(bad_suite));
-        prop_assert_eq!(err_suite.class(), "unsupported_suite");
+        // from_value does NOT validate the suite on current production
+        // (location_index.rs:424-482 reads the field verbatim;
+        // check_suite is enforced on the sign/verify path, not on
+        // body parsing) — a body carrying another suite string parses.
+        let parsed_bad_suite = TombstoneBodyV1::from_value(&Value::Map(with_bad_suite)).unwrap();
+        prop_assert_eq!(parsed_bad_suite.suite, bad_suite);
 
         // Wrong domain_context -> Field { field: "domain_context", .. }.
         let Value::Map(mut with_bad_domain) = base_body.to_value().unwrap() else {

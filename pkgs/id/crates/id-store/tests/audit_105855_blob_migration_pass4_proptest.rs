@@ -162,10 +162,17 @@ proptest! {
             4 => limits.retry_base_ms = 0,
             _ => limits.max_attempts = 0,
         }
-        prop_assert_eq!(
-            MigrationScheduler::new(limits).unwrap_err(),
-            SchedulerError::InvalidLimits
-        );
+        // retry_base_ms == 0 is explicitly VALID on current production
+        // (scheduler.rs:128-129: InvalidLimits only when a limit OTHER
+        // than retry_base_ms is zero); the other five zeroings refuse.
+        if field == 4 {
+            prop_assert!(MigrationScheduler::new(limits).is_ok());
+        } else {
+            prop_assert_eq!(
+                MigrationScheduler::new(limits).unwrap_err(),
+                SchedulerError::InvalidLimits
+            );
+        }
 
         let good_limits = valid_limits(100, 2, 2, 100, 50, 3);
         if junk.first().copied() != Some(0x84) {
