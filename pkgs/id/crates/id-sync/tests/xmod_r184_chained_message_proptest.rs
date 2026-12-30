@@ -119,7 +119,7 @@ proptest! {
             sequence,
             vec![],
             &class,
-            ChainedContent::Inline { bytes: vec![] },
+            ChainedContent::Inline { bytes: Vec::new() },
             at,
         ).is_err());
         prop_assert!(ChainedEnvelope::signed(
@@ -128,7 +128,7 @@ proptest! {
             sequence,
             vec![],
             "",
-            ChainedContent::Inline { bytes: vec![] },
+            ChainedContent::Inline { bytes: Vec::new() },
             at,
         ).is_err());
 
@@ -140,7 +140,7 @@ proptest! {
             sequence,
             vec![],
             &class,
-            ChainedContent::Inline { bytes: vec![] },
+            ChainedContent::Inline { bytes: Vec::new() },
             at,
         ).is_err());
 
@@ -164,7 +164,7 @@ proptest! {
             sequence,
             vec![p_hex.clone(), p_hex],
             &class,
-            ChainedContent::Inline { bytes: vec![] },
+            ChainedContent::Inline { bytes: Vec::new() },
             at,
         ).is_err());
 
@@ -182,7 +182,7 @@ proptest! {
             sequence,
             too_many,
             &class,
-            ChainedContent::Inline { bytes: vec![] },
+            ChainedContent::Inline { bytes: Vec::new() },
             at,
         ).is_err());
     }
@@ -271,7 +271,7 @@ proptest! {
                 seq as u64,
                 vec![],
                 "durable",
-                ChainedContent::Inline { bytes: vec![] },
+                ChainedContent::Inline { bytes: Vec::new() },
                 1000,
             ) else {
                 return Err(TestCaseError::fail("dedupe envelope sign failed"));

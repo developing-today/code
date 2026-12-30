@@ -79,7 +79,11 @@ proptest! {
 
         let finder = RankedFind::new(&query, prefer_name, Some(window), &[])
             .expect("window within MAX_FIND_ROWS must succeed");
-        prop_assert_eq!(finder.finish(), (0, Vec::new()));
+        {
+            let (total, matches) = finder.finish();
+            prop_assert_eq!(total, 0);
+            prop_assert!(matches.is_empty());
+        }
 
         let over = MAX_FIND_ROWS.saturating_add(extra);
         prop_assert!(RankedFind::new(&query, prefer_name, Some(FindWindow::First(over)), &[]).is_err());

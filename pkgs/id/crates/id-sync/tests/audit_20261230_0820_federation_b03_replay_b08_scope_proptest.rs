@@ -130,7 +130,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(future_ev, now),
             Err(ReplayError::NotYetValid { .. })
-        ));
+        ), "expected the future event to be refused as not yet valid");
         prop_assert_eq!(guard.highest_now(), Some(now));
 
         // Regressed clock -> ClockRegressed.
@@ -198,7 +198,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev, later),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected the late event to be refused as expired");
         prop_assert!(!guard.contains(&event_id));
         prop_assert_eq!(guard.ledger_len(), 0);
 
