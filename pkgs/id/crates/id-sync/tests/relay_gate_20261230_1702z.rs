@@ -157,7 +157,10 @@ fn relay_gate_dedupe_capacity_eviction_and_remaining_accounting() -> TestResult 
     assert_eq!(gate.dedupe_remaining(), 0);
     assert!(gate.is_dedupe_full());
     assert_eq!(gate.evicted_count(), 1);
-    assert_eq!(gate.forwarded(), 3);
+    // `forwarded()` is the retained dedupe-set length, not a cumulative
+    // forward counter (crates/id-sync/src/relay_gate.rs:308), so after
+    // the eviction above it stays at capacity 2.
+    assert_eq!(gate.forwarded(), 2);
 
     let builder_gate = RelayGate::new(&key(7), frontier).with_dedupe_limit(4);
     assert_eq!(builder_gate.dedupe_capacity(), 4);

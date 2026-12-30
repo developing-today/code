@@ -13,6 +13,14 @@ use id_sync::serving_limits::{
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+// `ServingRefusal` (crates/id-sync/src/serving_limits.rs:362) implements
+// neither `Display` nor `std::error::Error` (only `LimitsError` does, at
+// serving_limits.rs:178), so `?` cannot lift it into `Box<dyn Error>`;
+// map it to its `Debug` form test-side instead of widening production API.
+fn admitted<T>(result: Result<T, ServingRefusal>) -> Result<T, Box<dyn std::error::Error>> {
+    result.map_err(|refusal| format!("unexpected serving refusal: {refusal:?}").into())
+}
+
 #[test]
 fn share_and_owner_limits_validate_and_clamp_to_platform_ceilings() -> TestResult {
     let defaults = ShareServingLimits::v1_defaults();
@@ -162,8 +170,8 @@ fn rate_limiter_window_rollover_pruning_and_headroom() -> TestResult {
     assert_eq!(rl.tracked_windows(), 0);
     assert_eq!(rl.remaining_requests("share-a", "reader-1", &limits, 1_000), 2);
 
-    rl.check("share-a", "reader-1", &limits, 1_000)?;
-    rl.check("share-a", "reader-1", &limits, 2_000)?;
+    admitted(rl.check("share-a", "reader-1", &limits, 1_000))?;
+    admitted(rl.check("share-a", "reader-1", &limits, 2_000))?;
     assert_eq!(rl.tracked_windows(), 1);
     assert_eq!(rl.remaining_requests("share-a", "reader-1", &limits, 2_000), 0);
 
@@ -184,7 +192,7 @@ fn rate_limiter_window_rollover_pruning_and_headroom() -> TestResult {
     assert_eq!(rl.remaining_requests("share-a", "reader-1", &limits, 61_000), 2);
     rl.prune(61_000);
     assert_eq!(rl.tracked_windows(), 0);
-    rl.check("share-a", "reader-1", &limits, 61_000)?;
+    admitted(rl.check("share-a", "reader-1", &limits, 61_000))?;
     assert_eq!(rl.tracked_windows(), 1);
     Ok(())
 }
@@ -208,8 +216,8 @@ fn serving_gate_aggregate_refusal_preserves_rate_window_and_tracks_concurrency()
     assert_eq!(gate.owner_in_flight_count("owner-1"), 0);
 
     // Concurrency admission & release.
-    gate.begin_owner_fetch("owner-1")?;
-    gate.begin_owner_fetch("owner-1")?;
+    admitted(gate.begin_owner_fetch("owner-1"))?;
+    admitted(gate.begin_owner_fetch("owner-1"))?;
     assert_eq!(gate.owner_in_flight_count("owner-1"), 2);
     assert_eq!(
         gate.begin_owner_fetch("owner-1"),
@@ -219,7 +227,9 @@ fn serving_gate_aggregate_refusal_preserves_rate_window_and_tracks_concurrency()
     assert_eq!(gate.owner_in_flight_count("owner-1"), 1);
 
     // First fetch consumes 2 objects and 150 bytes and 1 rate slot.
-    let page = gate.serve_fetch("owner-1", "share-1", "r1", &[100, 50], 0, &share_limits, 1_000)?;
+    let page = admitted(gate.serve_fetch(
+        "owner-1", "share-1", "r1", &[100, 50], 0, &share_limits, 1_000,
+    ))?;
     assert_eq!(page.objects, 2);
     assert_eq!(page.bytes, 150);
     assert_eq!(gate.owner_remaining_budget("owner-1", 1_000), (1, 50));
@@ -232,7 +242,9 @@ fn serving_gate_aggregate_refusal_preserves_rate_window_and_tracks_concurrency()
     assert_eq!(gate.remaining_requests("share-1", "r1", &share_limits, 2_000), 1);
 
     // A smaller fetch (1 object, 40 bytes) still fits in both owner budget and rate window.
-    let small = gate.serve_fetch("owner-1", "share-1", "r1", &[40], 0, &share_limits, 2_500)?;
+    let small = admitted(gate.serve_fetch(
+        "owner-1", "share-1", "r1", &[40], 0, &share_limits, 2_500,
+    ))?;
     assert_eq!(small.bytes, 40);
     assert_eq!(gate.owner_remaining_budget("owner-1", 2_500), (0, 10));
     assert_eq!(gate.remaining_requests("share-1", "r1", &share_limits, 2_500), 0);
