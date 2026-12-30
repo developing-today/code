@@ -180,7 +180,11 @@ proptest! {
             project_navigation_subgraph(&notes, &links, &talk, &|_| Some(base_ts), &|_| true)
                 .unwrap();
 
-        let n10 = NodeId::new(format!("note:{}", hash_u8(10).to_hex()));
+        // threads_for_object addresses the note node by its bare hex id —
+        // the form production's note_id() builds (note_navigation.rs:441);
+        // the "note:"-prefixed id used above belongs to graph.node() lookups
+        // in the sibling assertions, not to navigation requests.
+        let n10 = NodeId::new(hash_u8(10).to_hex());
         let threads = threads_for_object(
             &graph,
             &Request::new(n10, 10),
