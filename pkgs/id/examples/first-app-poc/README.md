@@ -46,8 +46,7 @@ Roc programs are world/capability demos; #3790's dispatch note reserves
 the A/B/C test for `pkgs/id/tests/`):
 
 ```bash
-cd pkgs/id
-cargo test --test first_app_poc
+nix develop ./pkgs/id --command cargo test --manifest-path pkgs/id/Cargo.toml --test first_app_poc
 ```
 
 The test (`pkgs/id/tests/first_app_poc.rs`,

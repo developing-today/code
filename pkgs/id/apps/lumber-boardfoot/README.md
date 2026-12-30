@@ -15,10 +15,16 @@ From [`app.toml`](./app.toml):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/lumber-boardfoot/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/lumber-boardfoot/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/lumber-boardfoot/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/lumber-boardfoot/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/lumber-boardfoot/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/lumber-boardfoot/stdio/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/lumber-boardfoot/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lumber-boardfoot/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lumber-boardfoot/stdio/build.sh
 node pkgs/id/apps/lumber-boardfoot/test-web.mjs
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app lumber-boardfoot
 ```
 
 ([`program/build.sh`](./program/build.sh) emits `program/lumber-boardfoot.wasm`, [`web/build.sh`](./web/build.sh) emits `web/lumber-boardfoot-web.wasm`, [`stdio/build.sh`](./stdio/build.sh) emits `stdio/lumber-boardfoot-stdio`, and [`test-web.mjs`](./test-web.mjs) exercises the web bundle.)
@@ -69,3 +75,4 @@ Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule regi
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`60` min).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

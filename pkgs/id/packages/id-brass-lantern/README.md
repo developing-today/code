@@ -71,6 +71,12 @@ The [package manifest](package.roc) has 0 inline `expect` checks, and the [consu
 
 This package exports three pure chapters (`Episode`, `Harbor`, and `Floodgate`) plus their local checkpoints (`Checkpoint` for `BL1`, `Harbor.snapshot`/`Harbor.restore` for `BL2`, and `FloodgateCheckpoint` for `BL3`); see [`../../examples/brass-lantern-stdio/README.md`](../../examples/brass-lantern-stdio/README.md) for the companion `roc-stdio` host.
 
+## Host ABI & Platform Contract
+
+`id-brass-lantern` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Episode, Checkpoint, Harbor, Floodgate, FloodgateCheckpoint]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+
 ## Scheduled CI & Fleet Registry
 
 Automated schedules covering `pkgs/id` packages are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):

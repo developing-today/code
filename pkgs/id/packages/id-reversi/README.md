@@ -31,6 +31,7 @@ text commands use algebraic coordinates (`A1`..`H8`, case-insensitive) with
 Run both the package and consumer test suites from the repository root with the pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-reversi/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-reversi/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-reversi/tests/package.roc
 ```
