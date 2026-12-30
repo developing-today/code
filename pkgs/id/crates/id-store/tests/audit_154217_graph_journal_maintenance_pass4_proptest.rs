@@ -42,14 +42,16 @@ fn make_test_genesis(seed: [u8; 32], tag: &str) -> OpenedJournalGenesis {
     let policy = JournalCheckpointPolicy {
         max_entries: 16,
         quorum_m: 1,
-        witness_keys: vec![key.verifying_key().to_bytes()],
+        // witness_keys is BTreeSet<[u8; 32]> (cf. src/graph_journal_store.rs:1311).
+        witness_keys: BTreeSet::from([key.verifying_key().to_bytes()]),
     };
     JournalGenesis {
         scope: JournalScope::WorldRun {
             world_id: format!("world-{tag}"),
             run_id: format!("run-{tag}"),
         },
-        mode: JournalMode::StrictLinear,
+        // Production variant is StrictChain (id-core graph/journal.rs:251-253).
+        mode: JournalMode::StrictChain,
         app_module_hash: ContentId::new(HashProfile::RawBlake3_256, [0x2A; 32]),
         initial_writer_set: WriterSetSpec { epoch: 0, writers },
         checkpoint_policy: policy,

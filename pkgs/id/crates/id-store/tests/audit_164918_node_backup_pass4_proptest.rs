@@ -61,7 +61,8 @@ proptest! {
 
         for (name, expected) in &files {
             let actual = fs::read(restore_root.join(name)).unwrap();
-            prop_assert_eq!(actual, *expected);
+            // expected: &Vec<u8> is non-Copy; compare by reference.
+            prop_assert_eq!(&actual, expected);
         }
     }
 
@@ -144,7 +145,8 @@ proptest! {
         let mut opts = NodeBackupOptions::new(node_id, 100);
         opts.max_archive_bytes = 8;
         let err = create_node_backup(&data_root, &archive_path, &opts).unwrap_err();
-        prop_assert!(matches!(err, NodeBackupError::ArchiveTooLarge { .. }));
+        let too_large = matches!(err, NodeBackupError::ArchiveTooLarge { .. });
+        prop_assert!(too_large);
     }
 
     #[test]

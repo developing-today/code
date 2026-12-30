@@ -121,10 +121,12 @@ proptest! {
         let create_op = NoteOp::Create { content: doc.clone() };
         prop_assert!(check_note_op(CREATE_KIND, &create_op).is_ok());
         prop_assert_eq!(create_op.content(), Some(&doc));
-        prop_assert!(matches!(
+        // Hoisted out of prop_assert!: the { .. } pattern is read as a format capture.
+        let kind_mismatch = matches!(
             check_note_op(&other_kind, &create_op),
             Err(NoteError::KindMismatch { .. })
-        ));
+        );
+        prop_assert!(kind_mismatch);
 
         let unique_parents: Vec<Hash> = (0..parent_count)
             .map(|i| Hash::digest(&(i as u64).to_le_bytes()))
@@ -274,10 +276,11 @@ proptest! {
                 },
             },
         ];
-        prop_assert!(matches!(
+        let unauthorized = matches!(
             fold_notes(&forged_batch),
             Err(NoteFoldError::UnauthorizedPolicy { .. })
-        ));
+        );
+        prop_assert!(unauthorized);
     }
 
     #[test]

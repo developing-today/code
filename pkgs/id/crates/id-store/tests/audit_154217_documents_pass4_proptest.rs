@@ -36,7 +36,10 @@ proptest! {
         prop_assert_eq!(doc.media_type.as_str(), media_type.as_str());
         prop_assert_eq!(doc.size, bytes.len() as u64);
         prop_assert_eq!(doc.content, Hash::digest(&bytes));
-        prop_assert_eq!(doc.blob_hash().as_bytes(), doc.content.as_bytes());
+        // blob_hash() returns an owned iroh_blobs::Hash (src/documents.rs:146);
+        // bind it so as_bytes() does not borrow a temporary.
+        let blob_hash = doc.blob_hash();
+        prop_assert_eq!(blob_hash.as_bytes(), doc.content.as_bytes());
         prop_assert!(doc.check().is_ok());
         prop_assert!(doc.verify_content(&bytes).is_ok());
     }

@@ -101,11 +101,13 @@ proptest! {
         let over_cap = "a".repeat(MAX_PATH_REF_BYTES + extra_bytes);
         let err = PathRef::new(&over_cap).unwrap_err();
         prop_assert_eq!(err.class(), "resource_limit");
-        prop_assert!(matches!(
+        // Hoisted out of prop_assert!: struct pattern read as format capture.
+        let resource_limit = matches!(
             err,
             LinkError::ResourceLimit { limit, actual }
                 if limit == MAX_PATH_REF_BYTES && actual == MAX_PATH_REF_BYTES + extra_bytes
-        ));
+        );
+        prop_assert!(resource_limit);
 
         // Leading '/', trailing '/', empty segment, '.', and '..' are invalid_path_ref.
         for bad in [
@@ -120,7 +122,8 @@ proptest! {
         ] {
             let bad_err = PathRef::new(&bad).unwrap_err();
             prop_assert_eq!(bad_err.class(), "invalid_path_ref");
-            prop_assert!(matches!(bad_err, LinkError::InvalidPathRef { .. }));
+            let invalid = matches!(bad_err, LinkError::InvalidPathRef { .. });
+            prop_assert!(invalid);
         }
     }
 
@@ -221,10 +224,11 @@ proptest! {
         view.insert(LINKS_VIEW_KEY.to_owned(), Value::Bool(false));
         let err = view_links(&view).unwrap_err();
         prop_assert_eq!(err.class(), "malformed");
-        prop_assert!(matches!(
+        let field_err = matches!(
             err,
             LinkError::Field { field: "related_links", .. }
-        ));
+        );
+        prop_assert!(field_err);
     }
 
     /// `resolve_links` must preserve order, return `LinkResolution::Resolved`
@@ -251,9 +255,11 @@ proptest! {
             let expected_exists = predicate(&link.target);
             prop_assert_eq!(res.is_dangling(), !expected_exists);
             if expected_exists {
-                prop_assert!(matches!(res, LinkResolution::Resolved { .. }));
+                let resolved = matches!(res, LinkResolution::Resolved { .. });
+                prop_assert!(resolved);
             } else {
-                prop_assert!(matches!(res, LinkResolution::Dangling { .. }));
+                let dangling = matches!(res, LinkResolution::Dangling { .. });
+                prop_assert!(dangling);
             }
         }
     }
