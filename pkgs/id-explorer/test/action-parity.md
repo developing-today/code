@@ -35,3 +35,8 @@ named against its accessibility tree. Feed compare the same guest state
 and Buttons rows and call effect after one native activation. Keep any
 presenter-specific exceptions scoped to the relevant state. Include a
 negative fixture. Only selected actions have effect coverage.
+
+Run `node test/action-parity-browser.mjs --wildfire` for a focused check
+that fails on errors. A fixed clock seeds the forest. Step and reload must
+hide Level, tapping Hint on mobile or pressing H on desktop must cost 50
+points without advancing time, and Help must show the guest's advice.

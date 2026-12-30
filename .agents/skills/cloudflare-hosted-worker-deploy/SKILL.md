@@ -7,7 +7,7 @@ description: Declarative Cloudflare Workers deployment and verification workflow
 
 ## 1. Keep Test-Contract Config Separate From Live Deploy Config
 
-- Never remove `BLOBS_FEDRAMP`, `WORLD_BLOBS_US`, `WORLD_BLOBS_EU`, or `WORLD_BLOBS_FEDRAMP` from `pkgs/id/hosted-worker/wrangler.toml`, and never reference `test-harness` in it — unit tests enforce those declarations (`test/routing.test.ts:363-377`, `test/routing-boundary.test.ts:87`).
+- Never remove `BLOBS_FEDRAMP`, `WORLD_BLOBS_US`, `WORLD_BLOBS_EU`, or `WORLD_BLOBS_FEDRAMP` from `pkgs/id/hosted-worker/wrangler.toml`, and never reference `test-harness` in it — unit tests enforce those declarations (`test/routing.test.ts:403-419` for the `WORLD_BLOBS_*` Wrangler scaffold assertions, `test/routing.test.ts:371-378` for `BLOBS_FEDRAMP` routing, and `test/routing-boundary.test.ts:95-100` for the `test-harness` guard).
 - Deploy production using the sibling `pkgs/id/hosted-worker/wrangler.deploy.toml` (`workers_dev = true`, real `TENANCY_DB` D1 UUID, provisioned US/EU R2 buckets only).
 
 ## 2. Omit Unentitled Account Bindings Fail-Closed

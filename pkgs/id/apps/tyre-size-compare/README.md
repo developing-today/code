@@ -26,7 +26,7 @@ Use `example` to try it, `help` for usage, and `reset` to start over. `core/App.
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory (`pkgs/id/apps/tyre-size-compare/`):
 
 ```sh
-roc test core/main.roc        # 40 expect checks in core/App.roc
+roc test core/main.roc        # 42 expect checks in core/App.roc
 bash program/build.sh         # builds program/tyre-size-compare.wasm
 bash web/build.sh             # builds web/tyre-size-compare-web.wasm
 bash stdio/build.sh           # builds stdio/tyre-size-compare-stdio
