@@ -62,3 +62,11 @@ bash apps/liars-dice/program/build.sh
 bash apps/liars-dice/web/build.sh
 bash apps/liars-dice/stdio/build.sh
 ```
+## Host ABI & Platform Contracts
+
+This app targets three Roc platform bindings with zero runtime ABI drift against `app.toml` (`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`, `line_mode = true`):
+
+- **`roc-world` (`program/main.roc`):** exports `App.program` against the host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` (`web/main.roc`):** exports `App.program` to `web/liars-dice-web.wasm` (served via the `/liars-dice` adapter route) against [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` (`stdio/main.roc`):** wraps `App.stdio_program` for line-oriented terminal and gateway transports (`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- **Capability wants:** `core/App.roc` (line 130) defines `wants = |_model| "{}"`, matching `purity = "pure"` and `permissions = []` in `app.toml`.

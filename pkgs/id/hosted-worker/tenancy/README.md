@@ -75,8 +75,10 @@ are documented in the baseline's header: the active-binding rule is
 a partial unique index (not the sketch's table-level UNIQUE, which
 would break the rebind chain), and the vocabularies the record names
 as closed carry CHECK constraints.
+
 ## Fleet Schedule & CI References
 
-- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
-- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows, Cloudflare Worker crons, and fleet automation cadences.
+- [Hosted Worker Deploy Config](../wrangler.deploy.toml) — binds `TENANCY_DB` (`id-hosted-tenancy`, `migrations_dir = "tenancy/migrations"`) on `id-hosted-worker` and declares Surface 7 cron triggers `crons = ["23 */6 * * *", "41 * * * *"]`.
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — `id` workflow covering `pkgs/id` checks, scheduled daily at `41 8 * * *` (08:41 UTC) plus manual `workflow_dispatch` (`5`–`60` minute per-job timeouts).
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

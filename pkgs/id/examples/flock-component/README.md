@@ -92,6 +92,14 @@ telemetry here. Extend the WIT with explicit counts before live use.
 [#22774](https://github.com/developing-today/code/issues/22774) tracks further
 qualification, including another independent component consumer.
 
+## Host ABI & Platform Contract
+
+- **Bound Wasm guest ABI:** [`adapter.zig`](adapter.zig) wraps a `roc-web-wasm` guest conforming to [`roc-web-wasm` ABI v1](../roc-web-wasm/ABI.md) (linear `memory` plus 14 `web_*` exports, `web_abi_version() -> 1`) inside the typed WIT world [`wit/world.wit`](wit/world.wit) (`id:flock/flight`), binding 8 imports (`web_abi_version`, `web_init`, `web_alloc`, `web_free`, `web_restore`, `web_update`, `web_view`, `web_out_len`) and leaving `web_layout`, `web_records`, `web_wants`, `web_snapshot`, `web_error_ptr`, and `web_error_len` unused.
+- **Capability boundary:** No WASI or host I/O is exposed; runtime `wants` capability negotiation for full hosts is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol).
+- **Peer platform contracts:** Distinct from the 16-export [Plaza ABI v1](../roc-world/ABI.md) (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`) and the 3-callback native `x64musl` stdio platform ([`../roc-stdio/platform.roc`](../roc-stdio/platform.roc)).
+
 ## Scheduled CI coverage
 
 Scheduled validation for `pkgs/id` workspace crates is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+
+Related living workflow and handoff contracts: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (daily at `07:17 UTC` via `17 7 * * *`, plus `workflow_dispatch`, with `5`–`180` minute per-job timeouts) and the [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) (`r3` flat Drive patch-series handoff).

@@ -70,3 +70,9 @@ The binary accepts either a ticket form (`id-tui-shell (--ticket <uri> | --ticke
 ## One contract, six sizes
 
 The six shells are one conformance story at six sizes: the terminal and web shells carry the full surface; the native shell carries the full session protocol with rich surfaces and a text fallback; the tui shell carries the full text-native workflow in a terminal; the hardware shell carries presence, head and confirm/act only, and says so in its capability statement; the shell suite also names the android shell as the sixth. The forward design for shells — presentation tiers, the rendering pipeline, input models, Android and further embedded surfaces (43 records in the survey's mapping) — is carried by the design chapter shells and client surfaces.
+## Canonical living specifications and CI
+
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) is the normative specification for client provider capabilities and wants referenced by shell capability statements.
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary underlying world sessions served to every shell.
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.

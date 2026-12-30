@@ -80,7 +80,7 @@ and an inactive challenge writes no such object.
 - **Identity:** `id = "contacts"`, `name = "Contacts"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/contacts"`
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/contacts-web.wasm"`
-- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 50 inline `expect` tests)
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 51 inline `expect` tests)
 - **Build & test (repo root):** `nix develop ./pkgs/id --command roc test pkgs/id/apps/contacts/core/main.roc`, `nix develop ./pkgs/id --command bash pkgs/id/apps/contacts/program/build.sh` (`program/contacts.wasm`), `nix develop ./pkgs/id --command bash pkgs/id/apps/contacts/web/build.sh` (`web/contacts-web.wasm`), and `nix develop ./pkgs/id --command bash pkgs/id/apps/contacts/stdio/build.sh` (`stdio/contacts-stdio`)
 
 ## Host ABI & Platform Contracts
@@ -103,10 +103,10 @@ and an inactive challenge writes no such object.
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `core/App.roc` exports the
   8-field `program` record (`core/App.roc:95-105`: `init`, `update`, `view`, `layout`, `records`,
-  `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` (`core/App.roc:968-969`),
+  `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` (`core/App.roc:988-989`),
   matching `purity = "pure"` and `permissions = []` in `app.toml` (`app.toml:22-23`) per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
-  (verified by 50 inline `expect` tests in `core/App.roc`).
+  (verified by 51 inline `expect` tests in `core/App.roc`).
 
 ## Fleet Schedule & CI References
 

@@ -51,7 +51,7 @@ Build outputs are gitignored.
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web Interface:** `mode = "adapter"`, `route = "/calc-sci-rpn"`, `wasm_bundle = "web/calc-sci-rpn-web.wasm"`
-- **Purity, Permissions & Tests:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 123 inline `expect` checks in `core/App.roc`)
+- **Purity, Permissions & Tests:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 134 inline `expect` checks in `core/App.roc`)
 
 ## Challenge mode
 
@@ -88,4 +88,4 @@ The view and stdio surface declare that `Buttons:` row verbatim for the default-
   subscriptions or requests), matching `purity = "pure"` and `permissions = []`
   in `app.toml` under the host capability contract in
   [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
-  (123 inline `expect` checks in `core/App.roc`).
+  (134 inline `expect` checks in `core/App.roc`).
