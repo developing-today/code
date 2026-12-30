@@ -1,4 +1,12 @@
 //! Three-item batch causal ordering oracle for `EventsAdmission::admit_batch_shared` (P-WR-02, issue #10192).
+//!
+//! ## ABI.md Boundary Note
+//! Batch causal-ordering oracle tests for `EventsAdmission::admit_batch_shared` operate purely in Rust and do not define or invoke Roc host ABI shims.
+//! Canonical Roc host ABI specifications and platform bindings live in:
+//! - `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`)
+//! - `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`)
+//! - `pkgs/id/examples/roc-stdio/platform.roc`
+//! Verified zero FFI/binding drift at commit `fcfa98158e66d48d5f28744afd0c94fceb97d2b8` (Refs #20792, Refs #20785).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
