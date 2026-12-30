@@ -128,12 +128,17 @@ fn fork_conflicts_are_refused_and_oversize_events_seal_solo_segments() {
     assert_eq!(outcome.total_events(), 2);
     assert_eq!(outcome.segments.len(), 2);
 
-    assert!(!outcome.segments[0].oversize);
-    assert_eq!(outcome.segments[0].total_bytes, 60);
-    assert!(outcome.segments[1].oversize);
-    assert_eq!(outcome.segments[1].total_bytes, 500);
-    assert_eq!(outcome.segments[1].event_count, 1);
-    assert!(outcome.segments[1].subjects.may_contain("huge-sub"));
+    // Segments come out in production's sort-key order (tenant, graph,
+    // predicate, subject, seq — cold_compactor.rs:113), NOT input order:
+    // "huge-sub" sorts before "ok-sub", so the oversize solo segment is
+    // first. The oversize event still seals solo (500 > target 100 on add),
+    // and the normal event forms the second segment.
+    assert!(outcome.segments[0].oversize);
+    assert_eq!(outcome.segments[0].total_bytes, 500);
+    assert_eq!(outcome.segments[0].event_count, 1);
+    assert!(outcome.segments[0].subjects.may_contain("huge-sub"));
+    assert!(!outcome.segments[1].oversize);
+    assert_eq!(outcome.segments[1].total_bytes, 60);
 }
 
 #[test]
