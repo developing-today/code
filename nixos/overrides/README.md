@@ -106,3 +106,11 @@ This is serialization, not protection against a group member deliberately
 holding the lock indefinitely. Complete manifest integration, proven
 absorption/reapply, post-switch probe closure, and three-cycle escalation
 remain U4 work with U2 (#18338).
+
+## Fleet Schedule & CI References
+
+Automated NixOS flake sync and input update schedules are tracked in the central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [daily-flake-sync.yml](../../.github/workflows/daily-flake-sync.yml) — scheduled daily at `0 5 * * *` (UTC).
+- [flake-inputs-update.yml](../../.github/workflows/flake-inputs-update.yml) — scheduled daily at `23 7 * * *` (UTC).

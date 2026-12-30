@@ -34,7 +34,10 @@ with `--target=wasm32 --wasm-memory=8454144`, shrinks the output with
 for Wasmtime trap traces, targeting `<= 1 MiB`), and validates the import-free
 module with `wasm-tools validate`. The resulting module exports all 16
 [Plaza ABI v1](../roc-world/ABI.md) `plaza_*` symbols (including
-`plaza_compiler_dialect_version` and `plaza_state_codec_version`) plus `memory`.
+`plaza_compiler_dialect_version` and `plaza_state_codec_version`) plus `memory`;
+[`main.roc`](main.roc) declares `wants = |_model| "{}"` (requesting no host
+capabilities) per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+and [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol).
 
 ## Run a hosted world
 

@@ -6,6 +6,13 @@
 //! tie-breaking, monotonicity across quorum thresholds, `k = 1` consistency
 //! with `resolve_priority`, `ComparisonProfile` isolation, and duplicate
 //! authority-label indexing semantics.
+//!
+//! ABI boundary note (Refs #20792, Refs #20785): This host-side property test
+//! suite executes strictly above the Roc guest ABI boundaries documented in
+//! `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`),
+//! `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`),
+//! and `pkgs/id/examples/roc-stdio/platform.roc`; it defines no `extern "C"`,
+//! `roc_fx_*`, or `#[no_mangle]` FFI exports.
 
 use std::collections::{BTreeMap, BTreeSet};
 
