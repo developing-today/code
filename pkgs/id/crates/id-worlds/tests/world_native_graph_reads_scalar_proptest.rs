@@ -152,7 +152,7 @@ proptest! {
         prop_assert!(ref_a.is_some());
         prop_assert_eq!(ref_a, ref_b);
 
-        let mut replay_guest = ScalarGuest::new(req_id, target_ref);
+        let mut replay_guest = ScalarGuest::new(req_id, target_ref.clone());
         prop_assert!(journal.replay(&mut replay_guest, &grant).is_ok());
         prop_assert_eq!(replay_guest.events, guest.events);
     }
@@ -217,7 +217,7 @@ proptest! {
         prop_assert_eq!(parsed["ok"].as_bool(), Some(false));
         prop_assert_eq!(parsed["value"]["error"].as_str(), Some(expected_code));
 
-        let mut replay_guest = ScalarGuest::new(req_id, descriptor_id);
+        let mut replay_guest = ScalarGuest::new(req_id, descriptor_id.clone());
         prop_assert!(journal.replay(&mut replay_guest, &grant).is_ok());
         prop_assert_eq!(replay_guest.events, guest.events);
     }
@@ -269,7 +269,7 @@ proptest! {
         prop_assert_eq!(parsed["ok"].as_bool(), Some(false));
         prop_assert_eq!(parsed["value"]["error"].as_str(), Some("result_too_large"));
 
-        let mut replay_guest = ScalarGuest::new(req_id, descriptor_id);
+        let mut replay_guest = ScalarGuest::new(req_id, descriptor_id.clone());
         prop_assert!(journal.replay(&mut replay_guest, &grant).is_ok());
         prop_assert_eq!(replay_guest.events, guest.events);
     }
@@ -299,7 +299,7 @@ proptest! {
 
         let mut oversized = bytes;
         oversized.resize(oversized.len().saturating_add(extra), 0x42);
-        let mut guest = ScalarGuest::new("req-oversize".to_owned(), descriptor_id);
+        let mut guest = ScalarGuest::new("req-oversize".to_owned(), descriptor_id.clone());
         let res = scalar::read(&mut guest, &grant, |_, _| Ok(Some(oversized)));
         prop_assert!(res.is_err());
         prop_assert!(guest.events.is_empty());
@@ -337,7 +337,7 @@ proptest! {
 
         let fetched = Arc::new(AtomicBool::new(false));
         let fetched_flag = Arc::clone(&fetched);
-        let mut guest = ScalarGuest::new("req-bad".to_owned(), descriptor_id);
+        let mut guest = ScalarGuest::new("req-bad".to_owned(), descriptor_id.clone());
         let res = scalar::read(&mut guest, &grant, move |_, _| {
             fetched_flag.store(true, Ordering::SeqCst);
             Ok(Some(bytes.clone()))

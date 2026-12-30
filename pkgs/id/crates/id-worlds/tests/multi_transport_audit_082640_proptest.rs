@@ -178,7 +178,7 @@ proptest! {
         let low_res = chosen.authorize_join(low);
         let high_res = chosen.authorize_join(high);
         if low_res == Ok(JoinAccess::Full) {
-            prop_assert_eq!(high_res, Ok(JoinAccess::Full));
+            prop_assert_eq!(&high_res, &Ok(JoinAccess::Full));
         }
         if low_res.is_ok() {
             prop_assert!(high_res.is_ok());
