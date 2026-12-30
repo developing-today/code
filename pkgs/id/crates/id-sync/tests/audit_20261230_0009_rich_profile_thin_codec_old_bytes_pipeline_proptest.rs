@@ -166,13 +166,10 @@ proptest! {
 
         let record = verify_record(&bytes, &ProfileDispatch::default()).unwrap();
         prop_assert_eq!(record.profile(), RecordProfile::LegacyArtifactJson);
-        prop_assert_eq!(record.digest(), blake3::hash(&bytes).as_bytes());
+        let expected_digest = blake3::hash(&bytes);
+        prop_assert_eq!(record.digest(), expected_digest.as_bytes());
         prop_assert_eq!(record.original(), bytes.as_slice());
 
-        // The closure borrows the record's bytes (derive takes
-        // FnOnce(RecordProfile, &[u8])), so the record must be bound
-        // before deriving — a temporary record drops while borrowed.
-        let record = record;
         let derived = record
             .derive::<usize, std::convert::Infallible>("byte-len", |_profile, raw| Ok(raw.len()))
             .unwrap();

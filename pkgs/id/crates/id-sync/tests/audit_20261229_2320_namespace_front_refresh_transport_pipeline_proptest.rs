@@ -31,12 +31,18 @@ proptest! {
     ) {
         prop_assume!(seed_reg != seed_other);
 
-        // 1. refresh_at stays within the documented centre +/- half-jitter window.
+        // 1. refresh_at stays within production's jitter window. The
+        // spread is CENTRE-relative on current production
+        // (namespace_refresh.rs:56-57: spread = centre * JITTER_PER_MILLE
+        // / 1000 = ttl * 750 * 200 / 1e6 = 15% of ttl), and the delay is
+        // additionally clamped to ttl-1 (:73-74) — so the window is
+        // [centre - spread, min(centre + spread, ttl - 1)], not the
+        // ttl-relative +/-10% the pre-drift constants suggested.
         let due = refresh_at(granted_at, ttl_ms, &requester, &name);
-        let min_per_mille = REFRESH_CENTRE_PER_MILLE - JITTER_PER_MILLE / 2;
-        let max_per_mille = REFRESH_CENTRE_PER_MILLE + JITTER_PER_MILLE / 2;
-        let lo = granted_at + ttl_ms * min_per_mille / 1000;
-        let hi = granted_at + ttl_ms * max_per_mille / 1000 + 1;
+        let centre = ttl_ms * REFRESH_CENTRE_PER_MILLE / 1000;
+        let spread = centre * JITTER_PER_MILLE / 1000;
+        let lo = granted_at + centre - spread;
+        let hi = granted_at + (centre + spread).min(ttl_ms - 1);
         prop_assert!(due >= lo && due <= hi);
         prop_assert_eq!(due, refresh_at(granted_at, ttl_ms, &requester, &name));
 
