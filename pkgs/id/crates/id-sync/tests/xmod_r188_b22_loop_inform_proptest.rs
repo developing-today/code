@@ -37,7 +37,7 @@ proptest! {
 
         // First direct arrival runs.
         let first = informer.arrive(&query, &[], true, now);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(&first, &Arrival::Run);
         prop_assert!(first.should_run());
         prop_assert!(first.notice().is_none());
 
@@ -116,7 +116,7 @@ proptest! {
             Arrival::Loop { notice } => {
                 prop_assert_eq!(notice.kind, NoticeKind::Loop);
                 prop_assert!(notice.kind.is_loop());
-                prop_assert_eq!(notice.evidence, grants);
+                prop_assert_eq!(&notice.evidence, &grants);
                 prop_assert_eq!(notice.sender, Some(peer_b_id));
                 prop_assert_eq!(verify_notice(&query, &notice), Ok(()));
 
@@ -168,19 +168,19 @@ proptest! {
 
         // Direct arrival not addressed to peer_a is refused without notice.
         let unaddressed = informer_a.arrive(&query, &[], false, now);
-        prop_assert_eq!(unaddressed, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(&unaddressed, &Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(unaddressed.notice().is_none());
 
         // Grant addressed to peer_b arriving at peer_a is refused as NotAddressed.
         let grant_to_b = RelayGrant::issue(&peer_a_key, &query, None, peer_b_id, exp);
         let wrong_holder = informer_a.arrive(&query, &[grant_to_b], true, now);
-        prop_assert_eq!(wrong_holder, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(&wrong_holder, &Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(wrong_holder.notice().is_none());
 
         // Self-grant (peer_a granting peer_a) is refused as SelfGrant.
         let self_grant = RelayGrant::issue(&peer_a_key, &query, None, peer_a_id, exp);
         let refused_self = informer_a.arrive(&query, &[self_grant], true, now);
-        prop_assert_eq!(refused_self, Arrival::Refused(Refusal::SelfGrant));
+        prop_assert_eq!(&refused_self, &Arrival::Refused(Refusal::SelfGrant));
         prop_assert!(refused_self.notice().is_none());
     }
 
@@ -203,7 +203,7 @@ proptest! {
 
         prop_assert_eq!(informer.arrive(&q1, &[], true, now), Arrival::Run);
         let replay = informer.arrive(&q2, &[], true, now + 1);
-        prop_assert_eq!(replay, Arrival::Refused(Refusal::Replay));
+        prop_assert_eq!(&replay, &Arrival::Refused(Refusal::Replay));
         prop_assert!(replay.notice().is_none());
     }
 }
