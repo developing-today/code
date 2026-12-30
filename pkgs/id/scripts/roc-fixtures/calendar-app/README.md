@@ -21,7 +21,7 @@ changes app assets nor verifies physical or deployed calendar surfaces.
 
 ```sh
 cd pkgs/id
-roc test scripts/roc-fixtures/calendar-app/package.roc
+nix develop . --command roc test scripts/roc-fixtures/calendar-app/package.roc
 ```
 ## Fleet Schedule & CI References
 

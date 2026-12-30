@@ -10,7 +10,7 @@ Enter `play` for a 6-round multiple-choice quiz drawn from this app's own size d
 
 ## Manifest and protocol contract
 
-From `app.toml` and `core/App.roc`:
+From [`app.toml`](app.toml) and `core/App.roc`:
 
 - **App ID / Name / Version / Route**: `paper-size-ref` / `Paper, Photo & Ring Size Reference` / `version = "0.1.0"` / `/paper-size-ref`
 - **Genres & Program**: `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`
@@ -24,11 +24,13 @@ From `app.toml` and `core/App.roc`:
 
 ## Hosts and checks
 
-Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. `core/App.roc` contains 67 `expect` tests.
+Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. `core/App.roc` contains 66 `expect` tests.
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory:
 
 ```sh
+roc check core/App.roc
+roc check core/main.roc
 roc test core/main.roc
 bash program/build.sh
 bash web/build.sh
@@ -38,6 +40,8 @@ bash stdio/build.sh
 Or from the repository root via `nix develop ./pkgs/id --command`:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/paper-size-ref/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/paper-size-ref/core/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/paper-size-ref/core/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/paper-size-ref/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/paper-size-ref/web/build.sh
@@ -66,3 +70,10 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/paper-size-ref/stdio/build.sh
   [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
   [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
   and [`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol).
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `paper-size-ref` Roc Plaza app (`pkgs/id/apps/paper-size-ref`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (patch-series handoff follows the [Patch-Series Exchange Contract (`r3`)](../../../../doc/living/patch-series-exchange.md#r3)):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

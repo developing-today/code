@@ -14,11 +14,11 @@ Use Linux x86-64, the ID Rust toolchain and the pinned tools in
 [`pkgs/id`](../../nix-common.nix). From this directory run
 
 ```sh
-cargo test --locked
+nix develop ../../ --command cargo test --locked
 bash ../flock-roc/verify.sh
 bash build.sh
 node reference.mjs
-cargo run --locked --features replay --example replay
+nix develop ../../ --command cargo run --locked --features replay --example replay
 ```
 
 The normal [Roc tests](../flock-roc/README.md) first build both the native
