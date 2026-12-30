@@ -49,3 +49,9 @@ Notebook surface's unsaved flag. Present a native choice when dirty,
 unavailable or timed out. An earlier callback must never affect another
 page. The navigation trail changes only after the user chooses to leave
 or an active surface reports clean.
+
+## Implementation Sync & Scheduled CI
+
+- **Navigation trail (`PlayerHistory` / `PlayerActivity`)**: [`PlayerHistory.java`](../../src/main/java/today/developing/id/launchpad/PlayerHistory.java) caps the bounded trail at `MAX_ENTRIES = 32` (`LIMIT = MAX_ENTRIES`), stored in activity state under `TRAIL = "offlineTrail"` in [`PlayerActivity.java`](../../src/main/java/today/developing/id/launchpad/PlayerActivity.java).
+- **Notebook transfer limits (`NotebookDocument` / `NotebookFiles`)**: [`NotebookDocument.java`](../../src/main/java/today/developing/id/launchpad/NotebookDocument.java) enforces `IMPORT_LIMIT = 256 * 1024` (256 KiB), `EXPORT_LIMIT = 1024 * 1024` (1 MiB), and MIME mappings `application/x-ipynb+json` (`.ipynb`), `text/html` (`.html`), and `text/x-roc` (`.roc`); [`NotebookFiles.java`](../../src/main/java/today/developing/id/launchpad/NotebookFiles.java) bounds message payloads at `MAX_MESSAGE_CHARS = 6 * 1024 * 1024 + 2048`.
+- **Scheduled CI & governance**: Verified nightly by [`.github/workflows/id-launchpad-android-tests.yml`](../../../../../../.github/workflows/id-launchpad-android-tests.yml) (`29 7 * * *` / daily `07:29 UTC` + `workflow_dispatch`, `30 min` timeout; Surface 4 in [`doc/fleet-schedule-registry.md`](../../../../../../doc/fleet-schedule-registry.md)); flat `r3` patch-series handoff follows [`doc/living/patch-series-exchange.md`](../../../../../../doc/living/patch-series-exchange.md).
