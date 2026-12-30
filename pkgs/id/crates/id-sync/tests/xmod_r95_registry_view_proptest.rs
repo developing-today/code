@@ -1,6 +1,14 @@
 //! Property-based tests for `id_sync::registry_view` (`normalized_name`
 //! idempotency, ASCII case-insensitivity, whitespace collapsing, `StandingView`
 //! and `RegistryFilter` serde JSON round-trips, and `RegistryView::list` lookup).
+//!
+//! # ABI Boundary Note
+//!
+//! Host-side Rust property tests exercising `id_sync::registry_view`
+//! (`Occupancy`, `ListView`, `RegistryFilter`, `RegistryView`, `StandingView`,
+//! `normalized_name`) strictly above the Roc host ABI defined in
+//! `pkgs/id/examples/roc-world/ABI.md` and `pkgs/id/examples/roc-world/platform.roc`.
+//! No C/Wasm FFI symbols or Roc platform bindings are declared or crossed here.
 
 use id_sync::announcement::Occupancy;
 use id_sync::registry_view::{
