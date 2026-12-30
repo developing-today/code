@@ -109,3 +109,8 @@ app-private, backup-excluded); biometrics are a second gate at most,
 never the ID grant; journal truth untouched; client-only boundary held
 (`android_dependency_boundary` still green — this slice adds no
 dependency); protocol reuse and lifecycle honesty unaffected.
+
+## 8. Implementation Sync & Scheduled CI
+
+- **Verified Rust API ([`enrollment.rs`](../crates/id-client/src/enrollment.rs))**: Matches `DOC_DERIVED_DIRECT_ED25519_API: u32 = 33`, `direct_keystore_ed25519_supported(api_level: u32) -> bool`, `WrappingKeyLevel::{is_hardware_backed, label}`, `StoragePosture::{is_hardware_backed, is_enveloped, wrapping_level}`, `recommended_posture(api_level: u32, strongbox_present: bool) -> StoragePosture`, `BACKUP_EXCLUDED_SUFFIXES`, `is_backup_excluded(path: &str) -> bool`, and `SecretBuffer::{new, expose, len, is_empty, zeroize, is_zeroed}` (plus [`#5684` synthesis record](../../../doc/2026-11-23T20-55-00Z_design_id5684_identity_login_synthesis/)).
+- **Scheduled CI & governance**: Rust client tests run via [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`), Android JVM/APK tests run via [`.github/workflows/id-launchpad-android-tests.yml`](../../../.github/workflows/id-launchpad-android-tests.yml) (`29 7 * * *` / daily `07:29 UTC` + `workflow_dispatch`), both cataloged in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md); flat `r3` patch-series handoff follows [`doc/living/patch-series-exchange.md`](../../../doc/living/patch-series-exchange.md).
