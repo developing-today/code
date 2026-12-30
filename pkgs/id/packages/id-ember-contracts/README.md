@@ -43,6 +43,12 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-ember-contracts/tes
   runs [`tests/Consumer.roc`](tests/Consumer.roc) (`6` `expect` assertions covering progression,
   cumulative merit, and refusal cases).
 
+## Host ABI & Platform Contract
+
+`id-ember-contracts` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Orders]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+
 ## Scheduled CI & Fleet Registry
 
 Automated checks and scheduled runs covering `pkgs/id` packages are tracked in

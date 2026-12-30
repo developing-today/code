@@ -27,6 +27,7 @@ Fixed-point decimal parser, formatter, and integer splitter for Bill Split and R
 Run the package test suite from the repository root with the pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-portions/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-portions/package.roc
 ```
 
@@ -36,5 +37,6 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-portions/package.ro
 
 - **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
 - **Scheduled `pkgs/id` workflows:**
-  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
-  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC, plus `workflow_dispatch`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC, plus `workflow_dispatch`)
+- **Patch-series exchange contract:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)
