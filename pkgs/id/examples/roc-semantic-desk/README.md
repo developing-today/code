@@ -46,7 +46,12 @@ output caps (leaving `web_layout`, `web_wants` — governed by
 [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
 [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol) —
 `web_snapshot`, `web_restore`, `web_error_ptr`, and `web_error_len` unused).
-This experiment does not implement the entire ID shell or capability
+The two bundled guests declare `default_surface = "semantic"`, `line_mode = true`,
+and `purity = "pure"` in [`apps/study/app.toml`](../../apps/study/app.toml)
+(`permissions = []`, `wasm_bundle = "web/study-web.wasm"`) and
+[`apps/checklist/app.toml`](../../apps/checklist/app.toml)
+(`permissions = ["graph", "graph.read"]`, `wasm_bundle = "web/checklist-web.wasm"`);
+this experiment does not implement the entire ID shell or capability
 negotiation. It is a separate Cargo project and leaves ID's CLI unchanged.
 
 ## Fleet verification
@@ -83,3 +88,4 @@ Recurring CI verification covering the `roc-semantic-desk` desktop host example 
 
 - [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily + manual `workflow_dispatch`)
 - [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily + manual `workflow_dispatch`)
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) (`r3` flat Drive patch-series publication and verification contract)
