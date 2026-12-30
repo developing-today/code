@@ -303,6 +303,12 @@ The [package manifest](package.roc) includes 17 inline `expect` checks across th
 - [`tests/CharacterConsumer.roc`](tests/CharacterConsumer.roc) (4 `expect`s)
 - [`tests/AuctionConsumer.roc`](tests/AuctionConsumer.roc) (4 `expect`s)
 
+## Host ABI & Platform Contract
+
+`id-ui-widgets` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[Meter, QuestLog, Dialogue, TurnOrder, Composer, TradeReview, Equipment, CharacterCard, AuctionTicker]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+
 ## Scheduled CI & Fleet Registry
 
 Recurring CI checks for `pkgs/id` packages are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
