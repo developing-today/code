@@ -98,7 +98,7 @@ proptest! {
 
         let s3 = LoginBindingStore::new(Arc::clone(&db)).map_err(err_case)?;
         let auth = LoginAuthorizer::new(s3, &audience, ttl_secs).map_err(err_case)?;
-        prop_assert!(!format!("{auth:?}").is_empty());
+        { let auth_debug = format!("{auth:?}"); prop_assert!(!auth_debug.is_empty()); }
 
         let account = AuthAccount::Opaque { account_id };
         let opaque_req = LoginRequest::OpaqueRegistrationStart {

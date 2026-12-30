@@ -94,7 +94,7 @@ proptest! {
 
     #[test]
     fn prop_oidc_accounts_rejected_fail_closed(
-        issuer in "https://[a-z]{2,10}\.example\.test",
+        issuer in "https://[a-z]{2,10}[.]example[.]test",
         subject in "[a-z0-9_-]{2,20}",
         rec in record_strategy(),
     ) {
@@ -102,7 +102,11 @@ proptest! {
         let db = Arc::new(Database::create(dir.path().join("oidc.redb")).map_err(err_case)?);
         let store = OpaqueAccountStore::new(db).map_err(err_case)?;
 
-        let oidc = AuthAccount::Oidc { issuer, subject };
+        // AuthAccount::Oidc carries subject_hash on current production
+        // (id-core login_binding.rs:152-159); the production constructor
+        // AuthAccount::oidc computes the domain-separated SHA-256.
+        let oidc = AuthAccount::oidc(&issuer, &subject)
+            .map_err(|err| TestCaseError::fail(format!("oidc account: {err}")))?;
         prop_assert!(store.put(&oidc, &rec).is_err());
         prop_assert!(store.record(&oidc).is_err());
     }

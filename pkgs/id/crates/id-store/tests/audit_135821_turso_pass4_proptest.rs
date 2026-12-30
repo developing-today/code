@@ -83,7 +83,7 @@ proptest! {
 
     #[test]
     fn prop_http_transport_url_validation_and_token_redaction(
-        host in "[a-z][a-z0-9-]{1,14}\.[a-z]{2,6}",
+        host in "[a-z][a-z0-9-]{1,14}[.][a-z]{2,6}",
         token in "[a-zA-Z0-9_-]{12,40}",
         bad_scheme in prop_oneof![Just("ftp"), Just("ws"), Just("file"), Just("gopher")],
     ) {
@@ -102,7 +102,7 @@ proptest! {
 
         let t_loopback = HttpTransport::new("http://127.0.0.1:8080", token.clone())
             .map_err(err_case)?;
-        prop_assert!(!format!("{t_loopback:?}").contains(&token));
+        { let loopback_debug = format!("{t_loopback:?}"); prop_assert!(!loopback_debug.contains(&token)); }
 
         // Remote plain HTTP, empty URLs, and unsupported schemes must fail closed.
         prop_assert!(matches!(
