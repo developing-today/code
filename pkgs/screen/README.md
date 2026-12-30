@@ -56,3 +56,11 @@ websocket # NATS
 # idk godot?
 # charm/ratatui?
 ```
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering repository Nix packages and Roc experiments are tracked in the central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [nix-ci.yml](../../.github/workflows/nix-ci.yml) — scheduled daily at `17 8 * * *` (UTC).
+- [id-roc-game.yml](../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
