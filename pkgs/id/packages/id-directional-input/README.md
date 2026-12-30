@@ -54,6 +54,12 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-directional-input/t
 - [`tests/ContactsConsumer.roc`](tests/ContactsConsumer.roc) (8 `expect`s)
 - [`tests/DirectionInput0014z.roc`](tests/DirectionInput0014z.roc) (3 `expect`s covering independent sources, axis cancellation, and reset)
 
+## Host ABI & Platform Contract
+
+`id-directional-input` is a pure Roc library package declared in [`package.roc`](./package.roc) with exported modules `[DirectionInput, Contacts]` and an empty dependency map (`{}`). It imports no host platform, declares no runtime capabilities or `wants` manifest entries, and performs no direct host I/O.
+
+Any guest application that depends on this package remains responsible for its own `app.toml` capability declarations and host ABI wiring as specified in [`ABI.md`](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+
 ## Scheduled CI & Fleet Registry
 
 Recurring `pkgs/id` verification schedules are tracked in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md):
