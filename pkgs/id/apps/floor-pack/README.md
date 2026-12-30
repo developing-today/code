@@ -49,10 +49,16 @@ Declared in `app.toml` (`id = "floor-pack"`, `version = "0.1.0"`, `primary_genre
 From the repository root (remote CI is the supported verification path):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/floor-pack/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/floor-pack/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/floor-pack/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/floor-pack/stdio/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/floor-pack/web/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/floor-pack/core/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/floor-pack/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/floor-pack/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/floor-pack/stdio/build.sh
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app floor-pack
 ```
 
 ## Host ABI & Platform Contracts
@@ -64,3 +70,12 @@ This app implements the canonical host ABI contracts documented in
 - **Entrypoint bindings:** `program/main.roc` wires `App.program` for `roc-world`, `web/main.roc` wires `App.program` for `roc-web-wasm` (`web/floor-pack-web.wasm`), and `stdio/main.roc` wires `App.stdio_program` for `roc-stdio`.
 - **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
 - **Capability subscription (`wants`):** conforms to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `core/App.roc` defines `wants = |_model| "{}"` (lines 35–36), requesting no host capabilities and matching the pure manifest declaration.
+
+## Manifest Drift & Census Verification
+
+Line-by-line audit of [`app.toml`](app.toml) against [`core/App.roc`](core/App.roc) and platform entrypoints confirms zero manifest/source drift:
+
+- **Identity & routing:** `id = "floor-pack"`, `name = "Floor Pack"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/floor-pack"`.
+- **Platforms & purity:** `supported` lists all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/floor-pack-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Source anchors:** `App.program` (`core/App.roc:11-21`), `App.stdio_program` (`23-28`), `wants = |_model| "{}"` (`35-36`), `layout` (`47-48`), `records` (`88-89`), `snapshot` (`1191-1192`), `restore` (`1211-1212`), and `55` inline `expect` checks.
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app floor-pack` alongside the `roc check` and `roc test` commands above.

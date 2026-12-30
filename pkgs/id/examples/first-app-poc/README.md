@@ -71,7 +71,7 @@ claims converge, then checks:
 
 ## Host ABI & Platform Contract
 
-- Runs directly as a Rust `EventStore` integration test (`pkgs/id/tests/first_app_poc.rs`)
+- Runs directly as a Rust `EventStore` integration test ([`pkgs/id/tests/first_app_poc.rs`](../../tests/first_app_poc.rs), `test_first_app_poc_two_identities_exchange_and_a_third_partys_claims_are_excluded_but_retrievable`)
   rather than a guest module; invokes no `plaza_*` Wasm exports or native stdio
   callbacks.
 - Distinct from the guest host contracts in
@@ -88,4 +88,4 @@ claims converge, then checks:
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` (including the `first_app_poc` Rust integration test) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` (including the `first_app_poc` Rust integration test) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md), governed for producer patch exchanges by [`patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md), and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
