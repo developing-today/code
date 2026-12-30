@@ -68,7 +68,7 @@ proptest! {
             // of the re-encoded wire form — the same property, checked the
             // way the production codec pins it.
             let (route2, encoded2) = encode_request(&decoded).unwrap();
-            assert_eq!((route2, encoded2), (route, encoded));
+            assert_eq!((route2, encoded2), (route, encoded.clone()));
 
             // Truncated body must fail closed.
             if !encoded.is_empty() {

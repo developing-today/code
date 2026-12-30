@@ -123,7 +123,8 @@ proptest! {
 
         // Short width or extra segment is rejected.
         prop_assert!(EpochKey::parse("0.0.0").is_err());
-        prop_assert!(EpochKey::parse(&format!("{}.0", "ta")).is_err());
+        let ta_key = format!("{}.0", "ta");
+        prop_assert!(EpochKey::parse(&ta_key).is_err());
     }
 
     #[test]

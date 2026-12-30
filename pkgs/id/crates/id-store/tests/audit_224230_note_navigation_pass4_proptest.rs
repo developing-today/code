@@ -100,7 +100,7 @@ proptest! {
         )
         .unwrap();
 
-        let can_read = |n: Hash| !(hide_second && n == hash_u8(20));
+        let can_read = |n: &Hash| !(hide_second && *n == hash_u8(20));
         let receipt_at = |_ev: &Hash| Some(receipt_ts);
 
         let g_fwd = project_note_subgraph(&notes, &links, &receipt_at, &can_read).unwrap();
