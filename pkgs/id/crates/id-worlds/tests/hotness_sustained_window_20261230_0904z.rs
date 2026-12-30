@@ -242,9 +242,9 @@ fn multi_signal_sorts_worst_band_first_and_serde_round_trips() -> Result<(), ser
     assert_eq!(HotnessBand::Critical.as_str(), "critical");
 
     let json = serde_json::to_string(&report)?;
-    assert!(json.contains(""critical""));
-    assert!(json.contains(""journal_latency""));
-    assert!(json.contains(""command_rate""));
+    assert!(json.contains("\"critical\""));
+    assert!(json.contains("\"journal_latency\""));
+    assert!(json.contains("\"command_rate\""));
     let decoded: HotnessReport = serde_json::from_str(&json)?;
     assert_eq!(decoded, report);
 
