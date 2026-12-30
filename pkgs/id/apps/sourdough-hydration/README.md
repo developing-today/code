@@ -52,5 +52,5 @@ Hardening pass (2026-12-25, lane YQ): the static capitalised button row is now a
 ## Schedule & CI Governance
 
 - Fleet schedule registry: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+- Workspace CI check workflow: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (scheduled daily at `41 8 * * *` UTC + `workflow_dispatch`)
 - Patch-series exchange contract: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)
