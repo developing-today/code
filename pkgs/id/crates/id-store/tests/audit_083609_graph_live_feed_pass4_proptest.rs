@@ -128,8 +128,8 @@ proptest! {
             retention: 16,
             ring_cap: 8,
         });
-        let sub_id = SubId(raw_sub);
-        let vis_key = VisKey(raw_vis);
+        let sub_id: SubId = raw_sub;
+        let vis_key: VisKey = raw_vis;
 
         prop_assert!(adapter.revoke_sub(sub_id).is_none());
         prop_assert!(adapter.revoke_vis_key(&vis_key).is_empty());
@@ -148,7 +148,7 @@ proptest! {
             (LiveFeedError::InvalidTermEncoding, "invalid_term_encoding"),
             (LiveFeedError::UnknownSession(sid), "unknown_session"),
             (LiveFeedError::StaleMask, "stale_mask"),
-            (LiveFeedError::from(SubError::UnknownSub(SubId(sub_raw))), "unknown_sub"),
+            (LiveFeedError::from(SubError::UnknownSub(sub_raw)), "unknown_sub"),
             (LiveFeedError::from(SubError::CursorMismatch(seq)), "cursor_mismatch"),
             (
                 LiveFeedError::from(SubError::CursorAhead { cursor: seq, head }),
