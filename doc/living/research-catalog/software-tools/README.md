@@ -26,3 +26,10 @@ revision: 3
 - r1 (2026-12-20): Initial category index with 9 entries (6 active baseline, 3 starter drafts).
 - r2 (2026-12-20): Added 2 Wave 5 Pass 1 starter drafts (`mml-webaudio-chiptune`, `accesskit-aria-canvas`) and linked `#28663` / `#28659`.
 - r3 (2026-12-23): Added Pass 3 starter draft (`wfp-dynamic-dispatch-isolation`) under `#29321`.
+
+## Automation & Schedule Registry
+
+Scheduled workflows covering this area are indexed in the [Fleet Schedule Registry](../../../fleet-schedule-registry.md):
+
+- [`fleet-docs.yml`](../../../../.github/workflows/fleet-docs.yml) (`17 7 * * *`, daily at 07:17 UTC): Runs scheduled documentation maintenance and registry checks.
+- [`fleet-delivery.yml`](../../../../.github/workflows/fleet-delivery.yml) (`7,37 * * * *`, every 30 minutes at :07 and :37 UTC): Drives scheduled fleet delivery and automation dispatch.
