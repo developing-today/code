@@ -74,7 +74,11 @@ fn default_limits() -> Limits {
 fn make_descriptor(bytes: &[u8]) -> Result<(String, String, Value)> {
     let content = cid(bytes);
     let size_u64 = u64::try_from(bytes.len())?;
-    let desc_val = file(&content, size_u64, "blob", &[], "blob")?;
+    // The descriptor format must be one of production's accepted
+    // vocabulary ("bytes" | "text" | "json" | "record" —
+    // portable_graph.rs check_file); "blob" is refused, so the test's
+    // descriptors carry "bytes".
+    let desc_val = file(&content, size_u64, "blob", &[], "bytes")?;
     let descriptor_id = validate(&desc_val)?;
     Ok((descriptor_id, content, desc_val))
 }
