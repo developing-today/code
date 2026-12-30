@@ -257,9 +257,7 @@ proptest! {
         );
         prop_assert!(matches!(
             log.append(&empty_registry, &valid_claim.encode()),
-            Err(ClaimError::Binding(BindingError::UnknownIdentity(_) | BindingError::UnboundKey { .. })),
-            "expected a binding refusal"
-        );
+            Err(ClaimError::Binding(BindingError::UnknownIdentity(_) | BindingError::UnboundKey { .. })), "expected a binding refusal");
 
         // Exact MAX_STATEMENT_BYTES boundary succeeds under bound registry.
         prop_assert_eq!(log.append(&registry, &valid_claim.encode()), Ok(event_id));

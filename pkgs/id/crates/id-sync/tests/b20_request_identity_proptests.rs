@@ -124,7 +124,7 @@ proptest! {
         let mut ledger = DedupLedger::new(8, 30);
 
         // Cycle is detected when local_peer is already in the grant-chain path.
-        let cycle_path = [other_peer, local_peer];
+        let cycle_path = [&other_peer, &local_peer];
         prop_assert_eq!(
             ledger.observe_with_path(&req_a, &cycle_path, local_peer, 150),
             Classification::Cycle
@@ -132,7 +132,7 @@ proptest! {
         prop_assert!(ledger.is_empty());
 
         // Valid path without local_peer registers req_a.
-        let clean_path = [other_peer];
+        let clean_path = [&other_peer];
         prop_assert_eq!(
             ledger.observe_with_path(&req_a, &clean_path, local_peer, 150),
             Classification::New
