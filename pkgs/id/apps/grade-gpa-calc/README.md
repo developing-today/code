@@ -28,6 +28,8 @@ From the repository root (remote CI is the supported verification path; `core/Ap
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/grade-gpa-calc/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/grade-gpa-calc/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/grade-gpa-calc/core/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/grade-gpa-calc/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/grade-gpa-calc/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/grade-gpa-calc/stdio/main.roc
@@ -46,4 +48,5 @@ Type `play` for an 8-job arcade campaign in four seed layouts (`seed % 4`; layou
 
 - **Fleet schedule registry**: [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and recurring fleet cadences.
 - **ID CI check workflow**: [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- **ID Roc game workflow**: [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - **Patch-series exchange contract**: [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
