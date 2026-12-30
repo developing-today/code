@@ -105,8 +105,8 @@ proptest! {
         let replay = store
             .open_journal(&genesis.id, None, CheckpointTrustPolicy::FullChainOnly)
             .unwrap();
-        prop_assert_eq!(replay.entries.len(), chain_len);
-        prop_assert_eq!(replay.entries.last().unwrap().id, entries.last().unwrap().id);
+        prop_assert_eq!(replay.applied_entries.len(), chain_len);
+        prop_assert_eq!(replay.applied_entries.last().unwrap().id, entries.last().unwrap().id);
     }
 
     #[test]

@@ -127,7 +127,7 @@ proptest! {
         // Unauthorized caller with wrong generation still gets Unauthorized (not GenerationConflict).
         let before = state.clone();
         let unauth_res = state.create(&auth, &denied_ctx, 999, def_1.clone());
-        prop_assert!(matches!(unauth_res, Err(RegistryStateError::Unauthorized { .. })));
+        prop_assert!(matches!(unauth_res, Err(RegistryStateError::Unauthorized { .. })), "expected the asserted refusal");;
         prop_assert_eq!(&state, &before);
 
         // Authorized caller with stale expected generation gets GenerationConflict atomically.
@@ -135,7 +135,7 @@ proptest! {
         prop_assert!(matches!(
             conflict_res,
             Err(RegistryStateError::GenerationConflict { expected: 1, actual: 0 })
-        ));
+        ), "expected the asserted refusal");;
         prop_assert_eq!(&state, &before);
 
         // Valid create advances generation to 1 and appends 1 audit entry.
@@ -146,10 +146,13 @@ proptest! {
 
         // Update changing CoreKind must fail atomically with CoreChange.
         let snapshot_1 = state.clone();
-        let bad_core_def = build_def(&ns_name, CoreKind::Graph, "notes", schema_v2, profile)
+        // CoreKind has only Content and Array on current production
+        // ("Both cores. There is no third." — namespace_definition.rs:271);
+        // the core-changing update flips Content -> Array instead.
+        let bad_core_def = build_def(&ns_name, CoreKind::Array, "notes", schema_v2, profile)
             .map_err(err_case)?;
         let core_err = state.update(&auth, &admin_ctx, 1, bad_core_def);
-        prop_assert!(matches!(core_err, Err(RegistryStateError::CoreChange { .. })));
+        prop_assert!(matches!(core_err, Err(RegistryStateError::CoreChange { .. })), "expected the asserted refusal");;
         prop_assert_eq!(&state, &snapshot_1);
 
         // Update changing store_profile must fail atomically with StoreProfileChange.
@@ -160,7 +163,7 @@ proptest! {
         prop_assert!(matches!(
             profile_err,
             Err(RegistryStateError::StoreProfileChange { .. })
-        ));
+        ), "expected the asserted refusal");;
         prop_assert_eq!(&state, &snapshot_1);
 
         // Valid update with same core & store_profile succeeds and bumps generation to 2.
@@ -202,11 +205,13 @@ proptest! {
         prop_assert!(state.is_live(&ns_id, t0));
         prop_assert!(state.is_live(&ns_id, exp_1 - 1));
         prop_assert!(!state.is_live(&ns_id, exp_1));
-        prop_assert!(state.resolve_live(&ns_id, exp_1).is_none());
+        // resolve_live returns Result on current production
+        // (namespace_registry.rs:980): an expired lease is an Err, not None.
+        prop_assert!(state.resolve_live(&ns_id, exp_1).is_err());
 
         // Granting while live must fail with LeaseLive.
         let dup_lease = state.grant_lease(&auth, &admin_ctx, 2, &ns_id, t0, term_2);
-        prop_assert!(matches!(dup_lease, Err(RegistryStateError::LeaseLive { .. })));
+        prop_assert!(matches!(dup_lease, Err(RegistryStateError::LeaseLive { .. })), "expected the asserted refusal");;
 
         // Early renewal extends from exp_1 (not from t0).
         state.renew_lease(&auth, &admin_ctx, 2, &ns_id, t0, term_2).map_err(err_case)?;
@@ -220,7 +225,7 @@ proptest! {
         prop_assert!(matches!(
             expired_renew,
             Err(RegistryStateError::LeaseExpired { .. })
-        ));
+        ), "expected the asserted refusal");;
         state.grant_lease(&auth, &admin_ctx, 3, &ns_id, exp_2, term_1).map_err(err_case)?;
         prop_assert!(state.is_live(&ns_id, exp_2));
 

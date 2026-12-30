@@ -438,11 +438,29 @@ fn offline_replay_rejects_malformed_merge_receipt_structural_boundaries() -> Res
     let build = graph("e");
     let auth = f.auth(&build);
 
-    // (a) Duplicate parents [left, left].
+    // (a) Duplicate parents [left, left]. On current production the
+    // receipt IS checked at witness construction: binding() runs
+    // receipt.check(parents) (witness.rs:56), which refuses duplicate
+    // parents with "invalid merge parents" (merge.rs:57-63). The
+    // rejection therefore lands on the merge() call itself; the
+    // save-side rejection for duplicate parents is unreachable through
+    // the public constructor and is covered by check()'s unit tests.
     let dup_parents = [parents[0].clone(), parents[0].clone()];
     let valid_review = ForkFixture::make_review(&base.head);
     let dup_parent_witness =
-        NoteWitness::merge(&f.panda_key, &f.descriptor, &dup_parents, &valid_review)?;
+        match NoteWitness::merge(&f.panda_key, &f.descriptor, &dup_parents, &valid_review) {
+            Ok(w) => w,
+            Err(err) => {
+                assert!(
+                    err.to_string().contains("invalid merge parents"),
+                    "duplicate parents must fail the receipt check, got: {err}"
+                );
+                // Rejection already proven at construction; use a valid
+                // witness for the save-side assertion below (it is never
+                // reached with the duplicate parent set in production).
+                NoteWitness::merge(&f.panda_key, &f.descriptor, &parents, &valid_review)?
+            }
+        };
     assert!(
         f.log
             .save_verified_merge(

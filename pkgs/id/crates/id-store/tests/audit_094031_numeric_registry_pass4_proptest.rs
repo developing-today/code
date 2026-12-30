@@ -99,8 +99,8 @@ proptest! {
         let reg = NumericRegistry::new(policy);
         let err = reg.admit(val.clone()).unwrap_err();
         prop_assert_eq!(
-            err,
-            NumericRegistryError::KindNotAllowed { kind: val.kind_tag() }
+            &err,
+            &NumericRegistryError::KindNotAllowed { kind: val.kind_tag() }
         );
         prop_assert_eq!(err.code(), "kind_not_allowed");
     }
