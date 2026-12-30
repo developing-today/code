@@ -164,9 +164,14 @@ proptest! {
         prop_assert!(ChainedEnvelope::signed(&key, &too_long, sequence, vec![], "durable", inline_empty(), at).is_err());
         prop_assert!(ChainedEnvelope::signed(&key, "grp", sequence, vec![], &too_long, inline_empty(), at).is_err());
 
-        // Non-NFC text (decomposed 'e' + combining acute)
-        prop_assert!(ChainedEnvelope::signed(&key, "e\u{0301}", sequence, vec![], "durable", inline_empty(), at).is_err());
-        prop_assert!(ChainedEnvelope::signed(&key, "grp", sequence, vec![], "e\u{0301}", inline_empty(), at).is_err());
+        // Non-NFC text (decomposed 'e' + combining acute). Hoisted out of
+        // prop_assert!: its format-string expansion would parse the
+        // unicode-escape braces. Production rejects non-NFC group/class
+        // text in validate_text (chained_message.rs:636-646), called by
+        // ChainedEnvelope::signed via validate (chained_message.rs:156-178).
+        let decomposed = "e\u{0301}";
+        prop_assert!(ChainedEnvelope::signed(&key, decomposed, sequence, vec![], "durable", inline_empty(), at).is_err());
+        prop_assert!(ChainedEnvelope::signed(&key, "grp", sequence, vec![], decomposed, inline_empty(), at).is_err());
 
         // Duplicate and over-bound predecessors
         let dup_hex = hex_encode(&dup_bytes);
@@ -200,29 +205,35 @@ proptest! {
         )
         .is_err());
 
-        // Over-bound inline content and malformed blob hash
+        // Over-bound inline content and malformed blob hash. Content
+        // values hoisted out of prop_assert!: its format-string expansion
+        // would parse the struct-literal braces. Production bounds inline
+        // bytes and blob-hash shape in validate
+        // (chained_message.rs:222-233).
+        let over_bound_inline = ChainedContent::Inline {
+            bytes: vec![0_u8; MAX_INLINE_CONTENT_BYTES + 1],
+        };
         prop_assert!(ChainedEnvelope::signed(
             &key,
             "grp",
             sequence,
             vec![],
             "durable",
-            ChainedContent::Inline {
-                bytes: vec![0_u8; MAX_INLINE_CONTENT_BYTES + 1],
-            },
+            over_bound_inline,
             at,
         )
         .is_err());
+        let malformed_blob = ChainedContent::Blob {
+            hash: String::from("not-a-blake3-hash"),
+            size: 12,
+        };
         prop_assert!(ChainedEnvelope::signed(
             &key,
             "grp",
             sequence,
             vec![],
             "durable",
-            ChainedContent::Blob {
-                hash: String::from("not-a-blake3-hash"),
-                size: 12,
-            },
+            malformed_blob,
             at,
         )
         .is_err());
@@ -276,7 +287,11 @@ proptest! {
             prop_assert!(relayed.append_hop(rkey, ts.saturating_add(1)).is_err());
         }
 
-        prop_assert_eq!(relayed.message_id().expect("relayed id"), direct_id);
+        // By-reference compare: MessageId is String (non-Copy,
+        // chained_message.rs:70), returned by RelayedMessage::message_id
+        // (chained_message.rs:408-410); direct_id is reused below.
+        let relayed_id = relayed.message_id().expect("relayed id");
+        prop_assert_eq!(&relayed_id, &direct_id);
         prop_assert!(relayed.verify_envelope().is_ok());
         prop_assert!(relayed.check_hops().is_ok());
 
@@ -294,14 +309,16 @@ proptest! {
             first_hop.signature = flip_first_hex_nibble(&first_hop.signature);
             prop_assert!(relayed.check_hops().is_err());
             prop_assert!(relayed.verify_envelope().is_ok());
-            prop_assert_eq!(relayed.message_id().expect("id after corrupt hop"), direct_id);
+            let corrupt_hop_id = relayed.message_id().expect("id after corrupt hop");
+            prop_assert_eq!(&corrupt_hop_id, &direct_id);
         }
 
         // Stripping hops leaves envelope validity and message_id intact
         relayed.hops.clear();
         prop_assert!(relayed.verify_envelope().is_ok());
         prop_assert!(relayed.check_hops().is_ok());
-        prop_assert_eq!(relayed.message_id().expect("id after strip"), direct_id);
+        let stripped_id = relayed.message_id().expect("id after strip");
+        prop_assert_eq!(&stripped_id, &direct_id);
     }
 
     #[test]
