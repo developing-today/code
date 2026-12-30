@@ -281,6 +281,15 @@ impl ResidencyWaiverPayload {
         let _ = envelope_id_to_cbor(&self.source_object_id, "source_object_id")?;
         self.source_residency.validate()?;
         self.target_residency.validate()?;
+        if !compare_residency_scope(&self.source_residency, &self.target_residency)?
+            .requires_waiver()
+        {
+            return Err(BlobMigrationError::InvalidField {
+                field: "target_residency",
+                detail: "residency waiver requires a widening or incomparable residency transition"
+                    .to_owned(),
+            });
+        }
         let _ = verify_migration_public_key(&self.policy_issuer_pk, "policy_issuer_pk")?;
         check_bounded_label(&self.reason, "reason", MAX_REASON_BYTES)?;
         Ok(())
@@ -423,6 +432,7 @@ impl ResidencyWaiver {
                 min_policy_epoch,
             });
         }
+        let _ = plan.verify()?;
         let expected_plan_id = plan.plan_id()?;
         if self.payload.plan_id != expected_plan_id {
             return Err(BlobMigrationError::WaiverBindingMismatch { field: "plan_id" });
@@ -484,5 +494,127 @@ impl ResidencyWaiver {
             RESIDENCY_WAIVER_DIGEST_DOMAIN,
             &cbor,
         )))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::content_id::raw_content_id;
+    use crate::graph::blob_migration::records::BlobMigrationPlanPayload;
+    use crate::graph::blob_object::{BlobObjectV1, DEFAULT_BAO_CHUNK_LOG};
+    use crate::signed_envelope::LogicalGraphId;
+
+    fn scoped(labels: &[&str]) -> BlobResidencyScope {
+        BlobResidencyScope::Scoped {
+            jurisdictions: labels.iter().map(|s| (*s).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn waiver_payload_rejects_equal_and_strictly_tighter_residency_pairs() {
+        let author = SigningKey::from_bytes(&[1u8; 32]);
+        let issuer = SigningKey::from_bytes(&[2u8; 32]);
+        let source = BlobObjectV1 {
+            logical_id: LogicalBlobId::new([0x10u8; 32]),
+            content_id: raw_content_id(b"blob-data"),
+            bao_chunk_log: DEFAULT_BAO_CHUNK_LOG,
+            byte_len: 9,
+            media_type: "application/octet-stream".to_owned(),
+            encryption: BlobEncryptionProfile::Plaintext,
+            residency_scope: scoped(&["eu-west", "us-east"]),
+            metadata: None,
+        }
+        .sign(LogicalGraphId::new([7u8; 32]), "origin", "alice", &author)
+        .unwrap();
+
+        let equal_payload = ResidencyWaiverPayload {
+            v: BLOB_MIGRATION_WIRE_VERSION,
+            waiver_nonce: [0x33u8; 16],
+            policy_epoch: 1,
+            plan_id: MigrationPlanId::new([0x44u8; 32]),
+            logical_id: source.blob.logical_id,
+            source_object_id: source.id,
+            source_residency: scoped(&["eu-west", "us-east"]),
+            target_residency: scoped(&["eu-west", "us-east"]),
+            policy_issuer_pk: issuer.verifying_key().to_bytes(),
+            reason: "vacuous equal transition".to_owned(),
+        };
+        assert!(matches!(
+            equal_payload.validate(),
+            Err(BlobMigrationError::InvalidField {
+                field: "target_residency",
+                ..
+            })
+        ));
+
+        let tighter_payload = ResidencyWaiverPayload {
+            target_residency: scoped(&["eu-west"]),
+            ..equal_payload
+        };
+        assert!(matches!(
+            tighter_payload.validate(),
+            Err(BlobMigrationError::InvalidField {
+                field: "target_residency",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn verify_for_plan_rejects_tampered_plan_signature_even_with_matching_plan_id() {
+        let author = SigningKey::from_bytes(&[11u8; 32]);
+        let operator = SigningKey::from_bytes(&[12u8; 32]);
+        let issuer = SigningKey::from_bytes(&[13u8; 32]);
+        let source = BlobObjectV1 {
+            logical_id: LogicalBlobId::new([0x55u8; 32]),
+            content_id: raw_content_id(b"migration-payload"),
+            bao_chunk_log: DEFAULT_BAO_CHUNK_LOG,
+            byte_len: 17,
+            media_type: "application/octet-stream".to_owned(),
+            encryption: BlobEncryptionProfile::Plaintext,
+            residency_scope: scoped(&["eu-west"]),
+            metadata: None,
+        }
+        .sign(LogicalGraphId::new([8u8; 32]), "origin", "bob", &author)
+        .unwrap();
+
+        let plan_payload = BlobMigrationPlanPayload {
+            v: BLOB_MIGRATION_WIRE_VERSION,
+            plan_nonce: [0x66u8; 16],
+            logical_id: source.blob.logical_id,
+            source_object_id: source.id,
+            source_content_id: source.blob.content_id,
+            source_encryption: BlobEncryptionProfile::Plaintext,
+            target_encryption: BlobEncryptionProfile::Plaintext,
+            source_tier: BlobDeduplicationTier::LocalSingleUserPlaintext,
+            target_tier: BlobDeduplicationTier::LocalSingleUserPlaintext,
+            source_residency: scoped(&["eu-west"]),
+            target_residency: scoped(&["eu-west", "us-east"]),
+            operator_pk: operator.verifying_key().to_bytes(),
+            reason: "widening move".to_owned(),
+        };
+        let mut forged_plan = BlobMigrationPlan::sign(plan_payload, &operator).unwrap();
+        forged_plan.signature[0] ^= 0xff;
+
+        let waiver_payload = ResidencyWaiverPayload {
+            v: BLOB_MIGRATION_WIRE_VERSION,
+            waiver_nonce: [0x77u8; 16],
+            policy_epoch: 2,
+            plan_id: forged_plan.plan_id().unwrap(),
+            logical_id: forged_plan.payload.logical_id,
+            source_object_id: forged_plan.payload.source_object_id,
+            source_residency: forged_plan.payload.source_residency.clone(),
+            target_residency: forged_plan.payload.target_residency.clone(),
+            policy_issuer_pk: issuer.verifying_key().to_bytes(),
+            reason: "authorized widening".to_owned(),
+        };
+        let waiver = ResidencyWaiver::sign(waiver_payload, &issuer).unwrap();
+        let issuers = BTreeSet::from([issuer.verifying_key().to_bytes()]);
+        assert_eq!(
+            waiver.verify_for_plan(&forged_plan, &issuers, 1),
+            Err(BlobMigrationError::InvalidSignature)
+        );
     }
 }

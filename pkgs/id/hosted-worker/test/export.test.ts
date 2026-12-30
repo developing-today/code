@@ -22,7 +22,7 @@ import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import { encodeBatch } from "../src/bridge-session.ts";
-import { produceExportSets } from "../src/export.ts";
+import { ExportProductionError, produceExportSets, produceTwoSourceExport } from "../src/export.ts";
 import type { CborValue } from "../../../hosted-primitives/src/canonical-cbor.ts";
 import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
@@ -532,8 +532,9 @@ test("D1 event residency keeps KV, usage detail, and export state on UserDO SQLi
   assert.equal(kvRows[0].key, "prefs.theme");
   assert.equal(kvRows[0].value, "dark");
 
-  const d1Tables = (await tenantDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>())
-    .results.map((row) => row.name);
+  const d1Tables = (
+    await tenantDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>()
+  ).results.map((row) => row.name);
   assert.ok(d1Tables.includes("bridge_events"), "the D1 database owns the signed event log");
   for (const table of ["kv", "meta", "usage", "exports"]) {
     assert.equal(d1Tables.includes(table), false, `${table} remains out of tenant D1`);
@@ -583,4 +584,198 @@ test("produceExportSets deduplicates blobRefs and bounds concurrent R2 fetches",
   for (const [hash, count] of fetchCounts) {
     assert.equal(count, 1, `expected blob ${hash} to be fetched once, got ${count}`);
   }
+});
+
+test("produceExportSets stops remaining R2 workers after first missing blob", async () => {
+  const refs = Array.from({ length: 12 }, (_, i) => ({
+    hash: i.toString(16).padStart(64, "0"),
+  }));
+  let fetched = 0;
+  await assert.rejects(
+    produceExportSets(
+      [],
+      refs,
+      async (hash) => {
+        fetched++;
+        if (hash === refs[0]!.hash) return null;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return null;
+      },
+      { concurrency: 2 },
+    ),
+    (error: unknown) => error instanceof ExportProductionError && error.hash === refs[0]!.hash,
+  );
+  assert.ok(fetched <= 3, `expected workers to abort early, fetched ${fetched} blobs`);
+});
+
+test("produceTwoSourceExport forwards concurrency options to produceExportSets", async () => {
+  const payloads = [BLOB_ALPHA, BLOB_BETA, new TextEncoder().encode("two-source blob gamma")];
+  const byHash = new Map<string, Uint8Array>();
+  const refs: { hash: string }[] = [];
+  for (const bytes of payloads) {
+    const hash = bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+    byHash.set(hash, bytes);
+    refs.push({ hash });
+  }
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const result = await produceTwoSourceExport(
+    { residency: "d1", appliedEvents: () => [] },
+    7,
+    refs,
+    async (hash) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight--;
+      return byHash.get(hash) ?? null;
+    },
+    { concurrency: 1 },
+  );
+  assert.equal(maxInFlight, 1);
+  assert.deepEqual(result.watermarks, { events: { residency: "d1", watermark: 0 }, state: 7 });
+});
+
+test("an export reads an uncited blob once, then never again (#29830)", async () => {
+  const { doA, bucket, key } = await seedStore();
+  // A third blob that no object cites.
+  const uncited = new TextEncoder().encode("a blob nobody cites ".repeat(100));
+  const put = await doA.fetch(routed("/v1/blobs", null, { method: "PUT", body: uncited as BodyInit }));
+  assert.equal(put.status, 200);
+  const uncitedHash = ((await put.json()) as { hash: string }).hash;
+  const reads: string[] = [];
+  const get = bucket.get.bind(bucket);
+  bucket.get = async (k: string) => {
+    reads.push(k);
+    return get(k);
+  };
+  const first = (await (await callExport(doA, key)).json()) as ExportBody;
+  assert.equal(reads.filter((k) => k.includes(uncitedHash)).length, 1, "the first export learns the uncited blob");
+  reads.length = 0;
+  const second = (await (await callExport(doA, key)).json()) as ExportBody;
+  assert.equal(reads.filter((k) => k.includes(uncitedHash)).length, 0, "a later export does not read it");
+  assert.equal(reads.length, 2, "only the two cited blobs are read");
+  assert.deepEqual(second.objects, first.objects);
+  assert.deepEqual(second.blobs, first.blobs);
+  assert.equal(second.objects_digest, first.objects_digest);
+  assert.ok(!second.blobs.some((b) => b.hash === uncitedHash));
+});
+
+test("a cited blob whose bytes no longer match its recorded BLAKE3 fails the export (#29830)", async () => {
+  const { doA, sql, key, blobHashes } = await seedStore();
+  assert.equal((await callExport(doA, key)).status, 200);
+  // A record that names other content: the citation no longer
+  // resolves, and the export fails loudly rather than leave it out.
+  sql.exec("UPDATE blob_content SET blake3 = ? WHERE hash = ?", "00".repeat(32), blobHashes.alpha);
+  let res = await callExport(doA, key);
+  assert.equal(res.status, 502);
+  assert.match(((await res.json()) as { message: string }).message, /cites content/);
+  // A record that names content an object cites, on the wrong blob:
+  // reading it shows the bytes are not that content.
+  const betaContent = String(
+    sql.exec("SELECT blake3 FROM blob_content WHERE hash = ?", blobHashes.beta).toArray()[0].blake3,
+  );
+  sql.exec("UPDATE blob_content SET blake3 = ? WHERE hash = ?", betaContent, blobHashes.alpha);
+  res = await callExport(doA, key);
+  assert.equal(res.status, 502);
+  assert.match(((await res.json()) as { message: string }).message, /no longer has the BLAKE3/);
+});
+
+async function exportCall(doA: UserDO, key: IdKey, path: string): Promise<Response> {
+  const nonce = await challenge(doA, key.publicHex);
+  const headers = await proofHeaders(key, nonce, "export", new Uint8Array(0));
+  return doA.fetch(routed(path, key.publicHex, { headers }));
+}
+
+test("a paged export assembles to exactly the one-shot export (#29830)", async () => {
+  const { doA, key } = await seedStore();
+  const whole = (await (await callExport(doA, key)).json()) as ExportBody;
+  for (const limit of [1, 3, 256]) {
+    const objects: WireSets["objects"] = [];
+    let after: string | null = null;
+    let watermark: number | null = null;
+    let pages = 0;
+    for (;;) {
+      const q = `limit=${limit}${after ? `&after=${after}` : ""}`;
+      const res = await exportCall(doA, key, `/v1/bridge/export/objects?${q}`);
+      assert.equal(res.status, 200);
+      const page = (await res.json()) as {
+        objects: WireSets["objects"];
+        next: string | null;
+        watermarks: { events: { watermark: number } };
+      };
+      pages += 1;
+      assert.ok(page.objects.length <= limit);
+      watermark ??= page.watermarks.events.watermark;
+      assert.equal(page.watermarks.events.watermark, watermark, "one snapshot across pages");
+      objects.push(...page.objects);
+      if (page.next === null) break;
+      after = page.next;
+    }
+    assert.equal(pages, Math.ceil(4 / limit));
+    assert.equal(watermark, objects.length);
+    objects.sort((a, b) => (a.hash < b.hash ? -1 : 1));
+    assert.deepEqual(objects, whole.objects, `limit ${limit}`);
+  }
+  // Each cited blob, read apart, is the one-shot export's blob.
+  for (const blob of whole.blobs) {
+    const res = await exportCall(doA, key, `/v1/bridge/export/blob/${blob.hash}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], blob.bytes);
+  }
+});
+
+test("a paged export refuses a bad cursor, a bad limit and a blob the store does not hold (#29830)", async () => {
+  const { doA, key } = await seedStore();
+  assert.equal((await exportCall(doA, key, "/v1/bridge/export/objects?after=nope")).status, 400);
+  assert.equal((await exportCall(doA, key, "/v1/bridge/export/objects?limit=0")).status, 400);
+  assert.equal((await exportCall(doA, key, "/v1/bridge/export/objects?limit=5000")).status, 400);
+  assert.equal((await exportCall(doA, key, `/v1/bridge/export/blob/${"ab".repeat(32)}`)).status, 404);
+  assert.equal((await exportCall(doA, key, "/v1/bridge/export/blob/xyz")).status, 400);
+  // No proof, no page.
+  assert.equal((await doA.fetch(routed("/v1/bridge/export/objects", key.publicHex))).status, 401);
+});
+
+test("a paged export page reads only the blobs its objects cite, once their BLAKE3 is known (#29950)", async () => {
+  const { doA, sql, bucket, key, blobHashes } = await seedStore();
+  // Uncited blobs the store holds besides.
+  for (let i = 0; i < 5; i++) {
+    const bytes = new TextEncoder().encode(`an uncited blob ${i} `.repeat(50));
+    assert.equal((await doA.fetch(routed("/v1/blobs", null, { method: "PUT", body: bytes as BodyInit }))).status, 200);
+  }
+  const unknown = () => Number(sql.exec("SELECT n FROM blob_content_unknown").toArray()[0].n);
+  assert.equal(unknown(), 7, "no blob's BLAKE3 is known yet");
+  const reads: string[] = [];
+  const get = bucket.get.bind(bucket);
+  bucket.get = async (k: string) => {
+    reads.push(k);
+    return get(k);
+  };
+  // The first page reads every blob whose BLAKE3 it does not know.
+  assert.equal((await exportCall(doA, key, "/v1/bridge/export/objects?limit=1")).status, 200);
+  assert.equal(reads.length, 7);
+  assert.equal(unknown(), 0);
+  // Later pages read no blob bytes and no list of every blob.
+  reads.length = 0;
+  const queries: string[] = [];
+  const exec = sql.exec.bind(sql);
+  sql.exec = ((query: string, ...params: unknown[]) => {
+    queries.push(query);
+    return exec(query, ...params);
+  }) as typeof sql.exec;
+  let after: string | null = null;
+  for (;;) {
+    const res = await exportCall(doA, key, `/v1/bridge/export/objects?limit=1${after ? `&after=${after}` : ""}`);
+    assert.equal(res.status, 200);
+    const page = (await res.json()) as { next: string | null };
+    if (page.next === null) break;
+    after = page.next;
+  }
+  assert.equal(reads.length, 0);
+  assert.ok(!queries.some((q) => /SELECT hash FROM blobs ORDER BY hash/.test(q)), "no page lists every blob");
+  assert.ok(
+    !queries.some((q) => /NOT EXISTS \(SELECT 1 FROM blob_content c WHERE c\.hash = b\.hash\)\s*$/.test(q.trim())),
+    "nor looks for unknown blobs once there are none",
+  );
+  assert.ok(Object.values(blobHashes).length > 0);
 });

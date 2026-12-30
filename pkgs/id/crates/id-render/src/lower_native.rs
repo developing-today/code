@@ -506,7 +506,10 @@ fn a11y_tree(el: &NativeElement, source_by_path: &BTreeMap<String, &Element>) ->
                 return title.to_string();
             }
             if el.kind == "embed-slot" {
-                return source.attr("app").unwrap_or("Interactive content").to_string();
+                return source
+                    .attr("app")
+                    .unwrap_or("Interactive content")
+                    .to_string();
             }
             if el.kind == "image" {
                 // The authored alternative names the image. Empty alt

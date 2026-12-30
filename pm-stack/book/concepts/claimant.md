@@ -22,8 +22,9 @@ The survey names the six-step shape and the step contents at this grain; the int
 - `launch_one.py` launches one task immediately, outside the polling cycle (#8187).
 - `dispatch_batch.py` dispatches a batch of tasks.
 - `send_to_opencode.py` sends input to a running OpenCode session.
-- `babysitter.py` and `nudges.py` carry the supervision side: watching bound sessions and nudging them. The survey names both files and their place in the directory; their internal rules are beyond the depth the survey supports, and this chapter claims no more than their presence and role by name.
-- Migrations `migration-0021.sql` through `migration-0026.sql` carry the claimant's store changes.
+- `install.mjs` is the versioned source of truth for the OpenChamber scheduled task (`f1b4a33b-14d5-4a69-9ad6-d221e42e3ac9`, `"Opencode lane claimant/executor - #3026"`, cron `*/5 * * * *` `America/Chicago`, route `opencode-route/workhorse`, agent `build`, installed disabled unless `--enable` is passed; inventoried in `doc/fleet-schedule-registry.md`, `#20225`).
+- `babysitter.py`, `babysitter_report.py`, and `nudges.py` carry the supervision and reporting side: watching bound sessions and nudging them.
+- Migrations `migration-0021.sql` through `migration-0028.sql` carry the claimant's store changes.
 - A static page, `index.html`, sits in the claimant directory. What it displays is UNVERIFIED: the survey records its existence and did not read its contents.
 
 ## How honesty is enforced

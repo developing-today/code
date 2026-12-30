@@ -1,3 +1,11 @@
+## Bastion Turn tactical puzzle — `roc-stdio` platform binding.
+##
+## Binds the 3-callback native (`x64musl`) line-oriented stdio contract in
+## `../roc-stdio/platform.roc` (`init : U64 -> Model`, `update : Model, Str -> Model`,
+## `view : Model -> Str`), driven by `../roc-stdio/host/src/stdio_host.zig`
+## (newline-delimited stdin/stdout and `0x1B`/C1 escape stripping).
+## Unlike the 8-callback `../roc-world/ABI.md` Plaza v1 `wasm32` contract,
+## `roc-stdio` omits `layout`, `records`, `wants`, `snapshot`, and `restore`.
 app [program] {
     pf: platform "../roc-stdio/platform.roc",
     rescue: "../../packages/id-bastion-turn/package.roc",

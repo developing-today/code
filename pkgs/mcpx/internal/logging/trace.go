@@ -200,7 +200,7 @@ const (
 		`\bsk-[A-Za-z0-9]{16,}|` +
 		`\bxox[baprs]-[A-Za-z0-9-]{10,}|` +
 		`\bAKIA[0-9A-Z]{16}\b|` +
-		`\bey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`
+		`\bey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.(?:[A-Za-z0-9_-]{10,})?`
 )
 
 var sensitiveValue = regexp.MustCompile(`(?i)(` + bearerShape + `|` +

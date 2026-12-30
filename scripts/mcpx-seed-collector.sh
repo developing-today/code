@@ -233,7 +233,23 @@ while read -r run; do
   # `attempt` is the run's latest attempt number (gh has no
   # `attemptCount` field); default 1 so an old run without one still
   # yields a valid record instead of failing the batch.
-  attempt="$(gh run view "$id" --json attempt --jq '.attempt // 1')"
+  # A completed run can disappear temporarily from the Actions API while
+  # the run list and artifact endpoint still answer. Retry transient
+  # metadata failures a few times, then skip this run so one bad API
+  # response cannot abort collection for every other run.
+  attempt=""
+  for attempt_try in 1 2 3; do
+    if attempt="$(gh run view "$id" --json attempt --jq '.attempt // 1' 2>/dev/null)" &&
+      [[ $attempt =~ ^[1-9][0-9]*$ ]]; then
+      break
+    fi
+    attempt=""
+    if [ "$attempt_try" -lt 3 ]; then sleep "$attempt_try"; fi
+  done
+  if [ -z "$attempt" ]; then
+    echo "run $id: could not fetch attempt metadata after 3 tries; skipping"
+    continue
+  fi
   mkdir -p "$(dirname "$path")"
   jq -cn \
     --arg seed "$seed" \

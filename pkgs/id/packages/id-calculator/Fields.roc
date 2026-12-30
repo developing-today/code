@@ -4,21 +4,46 @@ import Presentation
 Fields := {}.{
     Entry := { name : Str, value : [Text(Str), NonText] }.{}
     ShapeFailure := { field : Str, reason : [Missing, Duplicate, NotText] }.{}
+    Extracted := { operation : Str, left : Str, right : Str }.{}
 
-    submit : List(Entry) -> Try(Presentation.Response, ShapeFailure)
-    submit = |entries| {
-        match collect(entries, "operation", 0, Unseen) {
+    operation_field : Str
+    operation_field = "operation"
+
+    left_field : Str
+    left_field = "left"
+
+    right_field : Str
+    right_field = "right"
+
+    ## Canonical required field names in validation order.
+    required_fields : List(Str)
+    required_fields = [operation_field, left_field, right_field]
+
+    ## Construct a text-valued field entry for face-specific adapters.
+    text_entry : Str, Str -> Entry
+    text_entry = |name, text| { name, value: Text(text) }
+
+    ## Extract and validate the three canonical fields without running evaluation.
+    extract : List(Entry) -> Try(Extracted, ShapeFailure)
+    extract = |entries| {
+        match collect(entries, operation_field, 0, Unseen) {
             Err(failure) => Err(failure)
             Ok(operation) =>
-                match collect(entries, "left", 0, Unseen) {
+                match collect(entries, left_field, 0, Unseen) {
                     Err(failure) => Err(failure)
                     Ok(left) =>
-                        match collect(entries, "right", 0, Unseen) {
+                        match collect(entries, right_field, 0, Unseen) {
                             Err(failure) => Err(failure)
-                            Ok(right) => Ok(Presentation.submit(operation, left, right))
+                            Ok(right) => Ok({ operation, left, right })
                         }
                 }
         }
+    }
+
+    submit : List(Entry) -> Try(Presentation.Response, ShapeFailure)
+    submit = |entries| match extract(entries) {
+        Err(failure) => Err(failure)
+        Ok(extracted) => Ok(Presentation.submit(extracted.operation, extracted.left, extracted.right))
     }
 }
 
@@ -86,4 +111,20 @@ expect match Fields.submit([
 ]) {
     Err(failure) => failure.field == "right" and failure.reason == NotText
     Ok(_) => Bool.False
+}
+
+expect {
+    entries = [
+        Fields.text_entry("ignored", "extra"),
+        Fields.text_entry(Fields.right_field, "9"),
+        Fields.text_entry(Fields.operation_field, "multiply"),
+        Fields.text_entry(Fields.left_field, "4"),
+    ]
+    match Fields.extract(entries) {
+        Ok(extracted) => Fields.required_fields == ["operation", "left", "right"]
+            and extracted.operation == "multiply"
+            and extracted.left == "4"
+            and extracted.right == "9"
+        Err(_) => Bool.False
+    }
 }

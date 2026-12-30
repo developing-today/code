@@ -184,6 +184,34 @@ impl EnvelopeArtifactVerifier {
     pub fn registered_len(&self) -> usize {
         self.envelopes.len()
     }
+
+    /// Whether no envelopes are currently registered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.envelopes.is_empty()
+    }
+
+    /// Whether an envelope for `(signer, digest)` is currently registered.
+    #[must_use]
+    pub fn contains(&self, signer: &str, digest: &[u8; 32]) -> bool {
+        self.envelopes.contains_key(&(signer.to_owned(), *digest))
+    }
+
+    /// Removes and returns a registered envelope by `(signer, digest)`, if present.
+    pub fn remove(&mut self, signer: &str, digest: &[u8; 32]) -> Option<Envelope> {
+        self.envelopes.remove(&(signer.to_owned(), *digest))
+    }
+
+    /// Removes all registered envelopes from the verifier cache.
+    pub fn clear(&mut self) {
+        self.envelopes.clear();
+    }
+
+    /// The hash profile used to bind artifact subjects.
+    #[must_use]
+    pub const fn subject_profile(&self) -> HashProfile {
+        self.subject_profile
+    }
 }
 
 impl ArtifactVerifier for EnvelopeArtifactVerifier {
@@ -243,6 +271,18 @@ impl VectorArtifactConsumer {
         &mut self.queue
     }
 
+    /// The underlying envelope verifier.
+    #[must_use]
+    pub fn verifier(&self) -> &EnvelopeArtifactVerifier {
+        &self.verifier
+    }
+
+    /// The number of envelopes currently registered in the consumer's verifier.
+    #[must_use]
+    pub fn registered_envelope_count(&self) -> usize {
+        self.verifier.registered_len()
+    }
+
     /// Registers an envelope received from a producing service.
     /// Returns `false` when it cannot be canonically encoded.
     pub fn register_envelope(&mut self, envelope: Envelope) -> bool {
@@ -264,5 +304,49 @@ impl VectorArtifactConsumer {
         artifact: &DerivedArtifact,
     ) -> Result<IndexOutcome, VectorJobError> {
         self.queue.complete(key, artifact, &self.verifier)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pipeline_context_formats_canonical_v1_and_rejects_invalid_fields() {
+        let valid = PipelineIdentity {
+            provider: "embed".to_string(),
+            model: "mini-v1".to_string(),
+            model_revision: "r2".to_string(),
+            preprocess_revision: "p1".to_string(),
+        };
+        assert_eq!(
+            pipeline_context(&valid, 7),
+            Some("v1|embed|mini-v1|r2|p1|7".to_string())
+        );
+
+        let empty_field = PipelineIdentity {
+            provider: String::new(),
+            ..valid.clone()
+        };
+        assert_eq!(pipeline_context(&empty_field, 7), None);
+
+        let pipe_field = PipelineIdentity {
+            model: "mini|v1".to_string(),
+            ..valid
+        };
+        assert_eq!(pipeline_context(&pipe_field, 7), None);
+    }
+
+    #[test]
+    fn verifier_cache_helpers_report_empty_state_and_profile() {
+        let mut verifier = EnvelopeArtifactVerifier::new();
+        assert!(verifier.is_empty());
+        assert_eq!(verifier.registered_len(), 0);
+        assert_eq!(verifier.subject_profile(), HashProfile::RawBlake3_256);
+        assert!(!verifier.contains("signer-a", &[0_u8; 32]));
+        assert!(verifier.remove("signer-a", &[0_u8; 32]).is_none());
+        verifier.clear();
+        assert!(verifier.is_empty());
     }
 }

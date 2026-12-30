@@ -47,7 +47,10 @@ fn oversized_message_and_rate_window_exhaustion_are_refused() {
         "world-b",
         MAX_PORTAL_MESSAGE_BYTES + 1,
     );
-    assert!(matches!(too_big, Err(PortalRefusal::MessageTooLarge { .. })));
+    assert!(matches!(
+        too_big,
+        Err(PortalRefusal::MessageTooLarge { .. })
+    ));
 
     let mut window = PortalRateWindow::new();
     for i in 0..PORTAL_RATE_LIMIT {

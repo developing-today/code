@@ -11,6 +11,14 @@ const reset = ["reset","Reset"];
 
 export function commandPad(id) {
   switch (id) {
+    case "tunnel-digger": return {
+      keys:[["w","↑"],["a","←"],["s","↓"],["d","→"],["pump","Pump"],["wait","Wait"],["restart","Restart"]],
+      hint:"Move to dig. Use Pump when facing a burrower. (Keyboard: WASD, arrows, Space or P, period to wait.)",
+    };
+    case "chomper-maze": return {
+      keys:[["w","↑"],["a","←"],["s","↓"],["d","→"],["wait","Wait"],["retry","Retry"],["next","Next stage"],["trace","Trace"],["play","Board"]],
+      hint:"Gather every crystal and dodge the sentry. (Keyboard: WASD, arrows, Space waits, R retries, Enter advances.)",
+    };
     case "mind-map": return {
       keys:[],
       hint:"Try add trip R Plan a trip, then link trip Q. Rename and reparent use the node ID.",
@@ -20,8 +28,22 @@ export function commandPad(id) {
       hint:"Try rect box 20 30, then undo box or copy new box. Other shapes are line, circle and text.",
     };
     case "chip8": return {
+      layout:"chip8-debugger",
+      toolbarKeys:[["step","Step"],["frame","Run 4"],["sample","Load example"]],
+      keypadRows:[
+        [["1","1"],["2","2"],["3","3"],["c","C"]],
+        [["4","4"],["5","5"],["6","6"],["d","D"]],
+        [["7","7"],["8","8"],["9","9"],["e","E"]],
+        [["a","A"],["0","0"],["b","B"],["f","F"]],
+      ],
       keys:[["step","Step"],["frame","Run 4"],["sample","Load example"],...[..."123c456d789ea0bf"].map(k=>[k,k.toUpperCase()])],
-      hint:"Run 4 moves the sample square. Step runs one instruction. A keypad tap holds that key for one instruction. Use load followed by ROM hex to try another program.",
+      hint:"Run 4 moves the sample square. Step runs one instruction. A keypad tap holds that key for one instruction. Paste ROM hex below to load a program.",
+    };
+    case "bubble-keep": return {
+      // Explicit tokens for the guest's legend, never arbitrary painted text.
+      keys:[["left","Left"],["right","Right"],["jump","Jump"],["bubble","Bubble"],
+        ["down","Fast fall"],["p","Pause / resume"],["help","Help"],["next","Next stage"],reset],
+      hint:"Move, jump and blow bubbles. Keyboard: A/D or arrows, Space to jump, F to bubble. Controller: A to jump, B or X to bubble.",
     };
     case "basalt-borough": return boroughPad;
     case "cells": return {
@@ -159,6 +181,7 @@ const gamepadButtonOverrides = {
     [0,"1"],[1,"2"],[2,"3"],[3,"c"],[4,"step"],[5,"frame"],[6,"sample"],[9,"reset"],
     [12,"4"],[13,"5"],[14,"6"],[15,"d"],
   ],
+  "bubble-keep": [[0,"jump"],[1,"bubble"],[2,"bubble"],[3,"help"],[9,"p"]],
   "cloud-cobbler": [[3,"w"]],
   "orbit": [[3,"n"]],
   "sokoban": [[4,"undo"],[9,"restart"]],
@@ -250,6 +273,19 @@ export function commands(id, token, records) {
   if (token.trimStart().startsWith("{")) return [token];
   if (id === "mind-map" || id === "sketch") return editorCommands(id,token,records);
   const key = token === " " ? token : token.trim().toLowerCase();
+  if (id==="tunnel-digger" || id==="chomper-maze") {
+    const direction=directions.find(([letter,arrow])=>key===letter || key===arrow || key===arrow.slice(5));
+    if(direction)return [direction[0]];
+    if (id==="tunnel-digger") {
+      if(["p"," ","enter","pump"].includes(key))return ["pump"];
+      if(["r","reset","restart"].includes(key))return ["restart"];
+    } else {
+      if([" ",".","wait"].includes(key))return ["wait"];
+      if(["r","retry"].includes(key))return ["retry"];
+      if(["enter","next"].includes(key))return ["next"];
+    }
+    return key==="." ? ["wait"] : key ? [key] : [];
+  }
   if (id === "basalt-borough") return boroughCommands(token,records);
   if (id === "chip8") {
     // Clear, draw a square at (4,14), then advance one column per four instructions.
@@ -260,7 +296,7 @@ export function commands(id, token, records) {
       const code = parseInt(key,16);
       return [event("KeyDown",{key:code}),"step",event("KeyUp",{key:code})];
     }
-    return /^(step|reset|tick|load .+)$/.test(key) ? [key] : [];
+    return /^(step|reset|restart|eject|pause|stop|resume|play|run|runframe|demo(?: [123])?|next|tick|keyup [0-9a-f]|load .+)$/.test(key) ? [key] : [];
   }
   if (id === "cloud-cobbler") {
     if (["shift","arrowup","arrowdown","a"].includes(key)) return ["shift"];
@@ -271,6 +307,13 @@ export function commands(id, token, records) {
     if (key === "wait" || key === "w") return ["wait"];
     if (key === "reset" || key === "r") return ["reset"];
     return [];
+  }
+  if (id === "bubble-keep") {
+    // Keyboard and controller arrows go through the same guest actions.
+    const direction = new Map([
+      ["arrowleft","left"],["arrowright","right"],["arrowup","jump"],["arrowdown","down"],
+    ]).get(key);
+    return [direction ?? token];
   }
   if (id === "cells") {
     if (["step"," ","enter","s"].includes(key)) return ["step"];
@@ -291,4 +334,43 @@ export function commands(id, token, records) {
   if (!["burrow","colony","orbit"].includes(id)) return [token];
   if (key === "reset" || key === "r") return [event("Reset")];
   return id === "orbit" ? orbit(key,records) : move(id,key,records);
+}
+
+export const CHIP8_MAX_ROM_BYTES = 3584;
+
+/** Validate raw CHIP-8 ROM hex input before sending `load <hex>` to the VM. */
+export function validateChip8RomHex(raw) {
+  if (typeof raw !== "string") {
+    return { ok: false, error: "Enter ROM hex bytes before loading (for example: 00E06004610EA212D014)." };
+  }
+  const compact = raw.replace(/\s+/g, "");
+  if (!compact.length) {
+    return { ok: false, error: "Enter ROM hex bytes before loading (for example: 00E06004610EA212D014)." };
+  }
+  if (/[^0-9a-fA-F]/.test(compact)) {
+    return { ok: false, error: "ROM hex may only contain hexadecimal digits (0-9, A-F) and whitespace." };
+  }
+  if (compact.length % 2 !== 0) {
+    return { ok: false, error: "ROM hex must have an even number of digits (2 hex digits per byte)." };
+  }
+  const bytes = compact.length / 2;
+  if (bytes > CHIP8_MAX_ROM_BYTES) {
+    return { ok: false, error: `ROM is ${bytes} bytes; maximum base CHIP-8 ROM size is ${CHIP8_MAX_ROM_BYTES} bytes.` };
+  }
+  const hex = compact.toUpperCase();
+  return { ok: true, hex, bytes, command: "load " + hex };
+}
+
+/** Format an accessible CHIP-8 VM state summary from the guest's records(). */
+export function formatChip8StateSummary(records) {
+  const rec = records && typeof records === "object" ? records : {};
+  const pc = typeof rec.pc === "number" && Number.isFinite(rec.pc)
+    ? "0x" + Math.max(0, Math.trunc(rec.pc)).toString(16).toUpperCase().padStart(4, "0")
+    : "?";
+  const num = value => (typeof value === "number" && Number.isFinite(value) ? String(Math.trunc(value)) : "?");
+  const err = typeof rec.error === "string" ? rec.error.trim() : "";
+  const status = rec.halted === true
+    ? (err ? `Halted (${err})` : "Halted")
+    : (err ? `Error: ${err}` : "Running");
+  return `PC ${pc} · Cycles ${num(rec.cycles)} · DT ${num(rec.dt)} · ST ${num(rec.st)} · SP ${num(rec.sp)} · ${status}`;
 }

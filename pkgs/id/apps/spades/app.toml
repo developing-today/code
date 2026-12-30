@@ -3,6 +3,8 @@ id = "spades"
 name = "Spades"
 version = "0.1.0"
 description = "Four-seat partnership Spades with per-viewer hands, bids including nil, spades as trump, bags, and a SHA-256 commitment to every shuffled deck checked by a post-hand reveal journal."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

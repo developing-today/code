@@ -35,3 +35,4 @@ Legacy TLS (RFC 5246) and DTLS (RFC 6347) non-AEAD CBC cipher suites authenticat
 - [RFC 7366: Encrypt-then-MAC for TLS and DTLS (RFC Editor Info)](https://www.rfc-editor.org/info/rfc7366/)
 - [IETF Datatracker: RFC 7366 History](https://datatracker.ietf.org/doc/rfc7366/history/)
 - [IETF Datatracker: draft-ietf-tls-encrypt-then-mac-03](https://datatracker.ietf.org/doc/html/draft-ietf-tls-encrypt-then-mac-03)
+  Legacy TLS (RFC 5246) and DTLS (RFC 6347) non-AEAD CBC cipher suites authenticate plaintext _before_ encrypting it (MAC-then-encrypt). Decryption must therefore process ciphertext and padding before verifying the MAC, which historically enabled repeated padding-oracle and timing attacks. Encrypt-then-MAC computes the MAC over the ciphertext (and record header/IV), allowing receivers to reject tampered records in constant time before any decryption or padding inspection occurs.

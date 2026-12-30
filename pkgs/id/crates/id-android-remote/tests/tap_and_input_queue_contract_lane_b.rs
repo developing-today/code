@@ -33,7 +33,10 @@ fn tap_pointer_frames_match_shell_contract_and_click_threshold() -> Result<(), S
 
         let press = &frames[0];
         let release = &frames[1];
-        if press["event"] != "press" || press["environment"] != "android" || press["pointer_id"] != 0 {
+        if press["event"] != "press"
+            || press["environment"] != "android"
+            || press["pointer_id"] != 0
+        {
             return Err(format!("unexpected press frame shape: {press}"));
         }
         if release["event"] != "release"

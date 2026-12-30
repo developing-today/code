@@ -31,11 +31,17 @@
  * Usage (from pkgs/github-ci/worker):
  *   GH_TOKEN=$(gh auth token) \
  *   TURSO_QUEUE_TOKEN=$(fleet secrets get turso.fleet-queue-rw-token) \
- *   npm run backfill -- [--max-pointer-repairs=N] [owner/repo ...]
- * With no arguments every FLEET_REPOS repo is swept; a repo that
+ *   npm run backfill -- [--max-pointer-repairs=N] [--max-rate-limit-wait-ms=N] [--etag-cache=PATH] [--help] [owner/repo ...]
+ *
+ * Argument contract (#3352): strictly parses the flags above and `owner/repo`
+ * positionals before any env check, file write, or network call; unknown flags,
+ * invalid numeric values, or malformed repo slugs exit 2.
+ * With no repository arguments every FLEET_REPOS repo is swept; a repo that
  * errors (renamed, no access) is reported and the sweep continues.
  * Output is one JSON summary line per repo plus a totals line.
  */
+import { readFileSync, writeFileSync } from "node:fs";
+import { EtagCache, computeRateLimitWaitMs, parseBackfillArgs } from "../src/github_http";
 import {
   backfillStampStmt,
   bodyHashOf,
@@ -67,6 +73,22 @@ import { Turso } from "../src/turso";
 
 type Obj = Record<string, unknown>;
 
+const parsedArgs = parseBackfillArgs(process.argv.slice(2));
+if (!parsedArgs.ok) {
+  console.error(`backfill usage error: ${parsedArgs.error}`);
+  process.exit(2);
+  throw new Error(`backfill usage error: ${parsedArgs.error}`);
+}
+if (parsedArgs.options.help) {
+  console.log(
+    "Usage: backfill [--max-pointer-repairs=N] [--max-rate-limit-wait-ms=N] [--etag-cache=PATH] [--help] [owner/repo ...]",
+  );
+  process.exit(0);
+}
+const CLI = parsedArgs.options;
+const MAX_POINTER_REPAIRS = CLI.maxPointerRepairs;
+const MAX_RATE_LIMIT_WAIT_MS = CLI.maxRateLimitWaitMs;
+
 const TURSO_QUEUE_URL = process.env.TURSO_QUEUE_URL ?? "https://d1-gateway.developing-today.workers.dev/db/fleet-queue";
 
 const env: SinkEnv = {
@@ -78,18 +100,30 @@ const GH_TOKEN = process.env.GH_TOKEN ?? "";
 if (!GH_TOKEN) throw new Error("GH_TOKEN is unset (see usage in the file header)");
 if (!env.TURSO_QUEUE_TOKEN) throw new Error("TURSO_QUEUE_TOKEN is unset (see usage in the file header)");
 
+const etagCache = new EtagCache();
+if (CLI.etagCachePath) {
+  try {
+    etagCache.loadJSON(JSON.parse(readFileSync(CLI.etagCachePath, "utf8")));
+  } catch {
+    // Missing or unreadable cache starts cold.
+  }
+}
+
+let currentRateLimitWaits = 0;
+let currentEtagHits = 0;
+
 /**
- * Retry transient transport failures (socket termination, 5xx) with
- * backoff. The fleet's laptop network drops long request sequences
- * regularly; a sweep is exactly that, so every call it makes goes
- * through here or through sweepBatch. HTTP 4xx is not retried.
+ * Retry transient transport failures (socket termination, 5xx) and GitHub
+ * rate-limit responses (429, or 403 with Retry-After / X-RateLimit-Remaining: 0)
+ * using header-directed backoff. Non-rate-limit HTTP 4xx is not retried.
  */
-/** An HTTP error response; retry() never retries a 4xx. */
 class HttpStatusError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  readonly retryWaitMs: number | null;
+  constructor(status: number, message: string, retryWaitMs: number | null = null) {
     super(message);
     this.status = status;
+    this.retryWaitMs = retryWaitMs;
   }
 }
 
@@ -99,9 +133,13 @@ const retry = async <T>(label: string, fn: () => Promise<T>): Promise<T> => {
     try {
       return await fn();
     } catch (e) {
-      if (e instanceof HttpStatusError && e.status < 500) throw e;
+      if (e instanceof HttpStatusError && e.status < 500 && e.retryWaitMs === null) throw e;
       lastErr = e;
-      if (attempt < 5) await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+      if (attempt < 5) {
+        const waitMs = e instanceof HttpStatusError && e.retryWaitMs !== null ? e.retryWaitMs : 500 * 2 ** attempt;
+        if (e instanceof HttpStatusError && e.retryWaitMs !== null) currentRateLimitWaits++;
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
     }
   }
   throw new Error(`${label}: failed after 5 attempts: ${String(lastErr)}`);
@@ -110,55 +148,88 @@ const retry = async <T>(label: string, fn: () => Promise<T>): Promise<T> => {
 const sweepBatch: typeof mirrorSweepBatch = (e, stmts) =>
   retry(`turso batch (${stmts.length} stmts)`, () => mirrorSweepBatch(e, stmts));
 
-const api = async (path: string): Promise<unknown> =>
-  retry(`github api ${path}`, async () => {
-    const res = await fetch(`https://api.github.com${path}`, {
+const githubHeaders = (url: string): Record<string, string> => ({
+  Authorization: `Bearer ${GH_TOKEN}`,
+  Accept: "application/vnd.github+json",
+  "X-GitHub-Api-Version": "2022-11-28",
+  "User-Agent": "github-ci-mirror-backfill",
+  ...etagCache.conditionalHeaders(url),
+});
+
+const maybeProactiveRateWait = async (status: number, headers: Headers): Promise<void> => {
+  const waitMs = computeRateLimitWaitMs(status, headers, Date.now(), MAX_RATE_LIMIT_WAIT_MS);
+  if (waitMs !== null && waitMs > 0) {
+    currentRateLimitWaits++;
+    await new Promise((r) => setTimeout(r, waitMs));
+  }
+};
+
+const api = async (path: string): Promise<unknown> => {
+  const url = `https://api.github.com${path}`;
+  return retry(`github api ${path}`, async () => {
+    const res = await fetch(url, {
       // A wedged connection must fail into the retry loop in
       // seconds, not stall the sweep for minutes.
       signal: AbortSignal.timeout(60_000),
-      headers: {
-        Authorization: `Bearer ${GH_TOKEN}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "github-ci-mirror-backfill",
-      },
+      headers: githubHeaders(url),
     });
+    if (res.status === 304) {
+      const cached = etagCache.resolveNotModified(url);
+      if (cached) {
+        currentEtagHits++;
+        await maybeProactiveRateWait(res.status, res.headers);
+        return cached.value;
+      }
+    }
     if (res.status >= 500) throw new Error(`github api ${path}: HTTP ${res.status}`);
-    if (!res.ok) throw new HttpStatusError(res.status, `github api ${path}: HTTP ${res.status}`);
-    return res.json();
+    if (!res.ok) {
+      const waitMs = computeRateLimitWaitMs(res.status, res.headers, Date.now(), MAX_RATE_LIMIT_WAIT_MS);
+      throw new HttpStatusError(res.status, `github api ${path}: HTTP ${res.status}`, waitMs);
+    }
+    const data = await res.json();
+    etagCache.record(url, res.headers.get("etag"), data);
+    await maybeProactiveRateWait(res.status, res.headers);
+    return data;
   });
+};
 
 /**
  * Fetch every page of a list endpoint by following Link rel="next"
  * URLs verbatim. The issues endpoint is cursor-paginated (the Link
  * header carries only an `after` cursor, no rel="last"), while the
  * pulls endpoint still uses page numbers — following `next` is the
- * one scheme that is correct for both. (The first version of this
- * sweep parsed rel="last" and silently stopped after page 1 of the
- * issues list: 2 pure issues out of 5430. The summary's seen counts
- * are what caught it.)
+ * one scheme that is correct for both.
  */
 const apiAll = async (path: string): Promise<Obj[]> => {
   const out: Obj[] = [];
   let url: string | null = `https://api.github.com${path}${path.includes("?") ? "&" : "?"}per_page=100`;
   while (url) {
-    const page: { items: Obj[]; next: string | null } = await retry(`github api ${url}`, async () => {
-      const res = await fetch(url, {
+    const pageUrl = url;
+    const page: { items: Obj[]; next: string | null } = await retry(`github api ${pageUrl}`, async () => {
+      const res = await fetch(pageUrl, {
         signal: AbortSignal.timeout(60_000),
-        headers: {
-          Authorization: `Bearer ${GH_TOKEN}`,
-          Accept: "application/vnd.github+json",
-          "X-GitHub-Api-Version": "2022-11-28",
-          "User-Agent": "github-ci-mirror-backfill",
-        },
+        headers: githubHeaders(pageUrl),
       });
-      if (!res.ok) throw new HttpStatusError(res.status, `github api ${url}: HTTP ${res.status}`);
+      if (res.status === 304) {
+        const cached = etagCache.resolveNotModified<Obj[]>(pageUrl);
+        if (cached) {
+          currentEtagHits++;
+          await maybeProactiveRateWait(res.status, res.headers);
+          return { items: cached.value, next: cached.linkNext ?? null };
+        }
+      }
+      if (res.status >= 500) throw new Error(`github api ${pageUrl}: HTTP ${res.status}`);
+      if (!res.ok) {
+        const waitMs = computeRateLimitWaitMs(res.status, res.headers, Date.now(), MAX_RATE_LIMIT_WAIT_MS);
+        throw new HttpStatusError(res.status, `github api ${pageUrl}: HTTP ${res.status}`, waitMs);
+      }
       const link = res.headers.get("link") ?? "";
       const next = /<([^>]+)>; rel="next"/.exec(link);
-      return {
-        items: (await res.json()) as Obj[],
-        next: next ? next[1] : null,
-      };
+      const nextUrl = next ? next[1] : null;
+      const items = (await res.json()) as Obj[];
+      etagCache.record(pageUrl, res.headers.get("etag"), items, nextUrl);
+      await maybeProactiveRateWait(res.status, res.headers);
+      return { items, next: nextUrl };
     });
     out.push(...page.items);
     url = page.next;
@@ -167,20 +238,24 @@ const apiAll = async (path: string): Promise<Obj[]> => {
 };
 
 /** HTTP status of a single GET (404 is an answer, not an error). */
-const apiStatus = async (path: string): Promise<number> =>
-  retry(`github api ${path}`, async () => {
-    const res = await fetch(`https://api.github.com${path}`, {
+const apiStatus = async (path: string): Promise<number> => {
+  const url = `https://api.github.com${path}`;
+  return retry(`github api ${path}`, async () => {
+    const res = await fetch(url, {
       signal: AbortSignal.timeout(60_000),
-      headers: {
-        Authorization: `Bearer ${GH_TOKEN}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "github-ci-mirror-backfill",
-      },
+      headers: githubHeaders(url),
     });
     if (res.status >= 500) throw new Error(`github api ${path}: HTTP ${res.status}`);
+    if (res.status === 429 || res.status === 403) {
+      const waitMs = computeRateLimitWaitMs(res.status, res.headers, Date.now(), MAX_RATE_LIMIT_WAIT_MS);
+      if (waitMs !== null) {
+        throw new HttpStatusError(res.status, `github api ${path}: HTTP ${res.status}`, waitMs);
+      }
+    }
+    await maybeProactiveRateWait(res.status, res.headers);
     return res.status;
   });
+};
 
 interface StoredRow {
   number: number;
@@ -249,10 +324,14 @@ interface RepoSummary {
   incomplete?: boolean;
   vanished_skipped_live: number;
   unchanged: number;
+  rate_limit_waits: number;
+  etag_hits: number;
   error?: string;
 }
 
 const sweepRepo = async (repo: string): Promise<RepoSummary> => {
+  currentRateLimitWaits = 0;
+  currentEtagHits = 0;
   const summary: RepoSummary = {
     repo,
     issues_seen: 0,
@@ -270,6 +349,8 @@ const sweepRepo = async (repo: string): Promise<RepoSummary> => {
     history_failed: 0,
     label_history_rows: 0,
     unchanged: 0,
+    rate_limit_waits: 0,
+    etag_hits: 0,
   };
   const q = new Turso(env.TURSO_QUEUE_URL, env.TURSO_QUEUE_TOKEN);
   const issueList = await apiAll(`/repos/${repo}/issues?state=all&sort=created&direction=asc`);
@@ -352,7 +433,7 @@ const sweepRepo = async (repo: string): Promise<RepoSummary> => {
         comments: commentsByNumber.get(number) ?? Number(item.comments ?? 0),
         comments_updated_at: issueObj ? String(issueObj.updated_at ?? "") : undefined,
       };
-      row = buildPrRow({ pull_request: withComments }, repo, hash);
+      row = buildPrRow({ pull_request: withComments }, repo, hash, "backfill");
       stmt = prUpsertStmt(row as PrRow);
     } else {
       row = buildIssueRow({ issue: item }, repo, hash);
@@ -576,6 +657,8 @@ const sweepRepo = async (repo: string): Promise<RepoSummary> => {
   // kept (snapshots flushed, successful repairs applied) but the
   // backfill stamp is withheld and main() reports the repo as failed,
   // so the next run re-diffs the same items and retries.
+  summary.rate_limit_waits = currentRateLimitWaits;
+  summary.etag_hits = currentEtagHits;
   summary.incomplete = summary.pointers_failed > 0 || summary.counts_repair_failed > 0;
   if (!summary.incomplete) {
     await sweepBatch(env, [backfillStampStmt(repo, queueNow())]);
@@ -583,13 +666,8 @@ const sweepRepo = async (repo: string): Promise<RepoSummary> => {
   return summary;
 };
 
-const MAX_POINTER_REPAIRS = Number(
-  process.argv.find((a) => a.startsWith("--max-pointer-repairs="))?.split("=")[1] ?? 400,
-);
-
 const main = async (): Promise<void> => {
-  const repoArgs = process.argv.slice(2).filter((a) => !a.startsWith("--"));
-  const repos = repoArgs.length > 0 ? repoArgs : [...FLEET_REPOS];
+  const repos = CLI.repos.length > 0 ? CLI.repos : [...FLEET_REPOS];
   await retry("ensure schema", () => ensureMirrorSchema(env));
   let failures = 0;
   for (const repo of repos) {
@@ -600,6 +678,13 @@ const main = async (): Promise<void> => {
     } catch (e) {
       failures++;
       console.log(JSON.stringify({ repo, error: String(e) }));
+    }
+  }
+  if (CLI.etagCachePath) {
+    try {
+      writeFileSync(CLI.etagCachePath, JSON.stringify(etagCache.toJSON()), "utf8");
+    } catch (e) {
+      console.error(`backfill: failed to persist etag cache ${CLI.etagCachePath}: ${String(e)}`);
     }
   }
   console.log(JSON.stringify({ done: true, repos: repos.length, failures }));

@@ -196,7 +196,9 @@ fn folded_candidates_are_ordered_by_digest_across_ingest_orders() {
     let mut reverse = NameCandidateStore::default();
     for i in 0..candidates.len() {
         forward.insert(candidates[i].clone()).unwrap();
-        reverse.insert(candidates[candidates.len() - 1 - i].clone()).unwrap();
+        reverse
+            .insert(candidates[candidates.len() - 1 - i].clone())
+            .unwrap();
     }
 
     let name = NamePath::new(["docs"], profile).unwrap();

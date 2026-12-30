@@ -30,12 +30,14 @@ use std::{
 use id_directory::directory::Refusal;
 use id_directory::directory_auth::{Caller, RetryAfterMs, Signed};
 use id_directory::directory_view::DirectoryAction;
-use id_sync::wire_frame::{FrameError, FrameKind, FrameV1};
 use id_worlds::world::JoinCapability;
 use id_worlds::world_caller_context::{VerifiedWorldCaller, WorldCallerContextVerifier};
 use id_worlds::world_hub::{ResolveError, WorldHub};
 use id_worlds::world_session::{Inbound, InviteError, MAX_FRAME_BYTES, SessionIo, run_session};
 
+use super::world_ws_profile::{
+    PostcardInboundOutcome, PostcardProfileState, decode_legacy_direct_frame,
+};
 use super::wss_https::{
     MAX_WS_MESSAGE_BYTES, POSTCARD_SUBPROTOCOL, WSS_SUBPROTOCOL, decode_carrier_message,
 };
@@ -623,6 +625,19 @@ pub(super) struct DirectoryRequest {
     action: DirectoryAction,
 }
 
+/// A histogram bound in microseconds as a Prometheus `le` value in seconds.
+/// Decimal digits are written exactly, so sub-millisecond bounds keep
+/// distinct labels (#29514).
+fn prometheus_seconds_bound(bound_us: u64) -> String {
+    let whole = bound_us / 1_000_000;
+    let fraction = bound_us % 1_000_000;
+    if fraction == 0 {
+        return whole.to_string();
+    }
+    let digits = format!("{fraction:06}");
+    format!("{whole}.{}", digits.trim_end_matches('0'))
+}
+
 async fn metrics_handler(
     State(state): State<WorldWebState>,
     headers: HeaderMap,
@@ -673,10 +688,11 @@ async fn metrics_handler(
             for (i, &count) in hist.buckets.iter().enumerate() {
                 cumulative += count;
                 if i < hist.bucket_bounds_us.len() {
-                    let bound_sec = hist.bucket_bounds_us[i] as f64 / 1_000_000.0;
                     out.push_str(&format!(
-                        "{}_bucket{{le=\"{:.3}\"}} {}\n",
-                        name, bound_sec, cumulative
+                        "{}_bucket{{le=\"{}\"}} {}\n",
+                        name,
+                        prometheus_seconds_bound(hist.bucket_bounds_us[i]),
+                        cumulative
                     ));
                 } else {
                     out.push_str(&format!("{}_bucket{{le=\"+Inf\"}} {}\n", name, cumulative));
@@ -1048,7 +1064,8 @@ enum WsInboundFormat {
 }
 
 /// One logical stream is carried by each `id.postcard.v1` WebSocket.
-const POSTCARD_STREAM_ID: u64 = 1;
+#[cfg(test)]
+use super::world_ws_profile::POSTCARD_STREAM_ID;
 
 async fn run_ws_session_with_format_and_caller(
     hub: &WorldHub,
@@ -1061,20 +1078,25 @@ async fn run_ws_session_with_format_and_caller(
     // Give this postcard connection an ephemeral Ed25519 endpoint ID for
     // envelope attribution; WSS authenticates the server, and this ID is
     // not a signature or a durable identity claim.
-    let postcard_sender = (inbound_format == WsInboundFormat::PostcardV1).then(|| {
-        ed25519_dalek::SigningKey::generate(&mut rand::rng())
+    let postcard_profile = if inbound_format == WsInboundFormat::PostcardV1 {
+        let server_sender = ed25519_dalek::SigningKey::generate(&mut rand::rng())
             .verifying_key()
-            .to_bytes()
-    });
+            .to_bytes();
+        match PostcardProfileState::new(server_sender) {
+            Ok(state) => Some(state),
+            Err(_) => return,
+        }
+    } else {
+        None
+    };
     let (sender, receiver) = socket.split();
     let mut io = WsIo {
         sender,
         receiver,
         pending: std::collections::VecDeque::new(),
         inbound_format,
-        postcard_sender,
+        postcard_profile,
         caller,
-        postcard_recipient: None,
         next_postcard_sequence: 0,
         ping: tokio::time::interval_at(tokio::time::Instant::now() + ping_interval, ping_interval),
         awaiting_pong: false,
@@ -1102,22 +1124,12 @@ fn carrier_payload_to_inbound(payload: Vec<u8>) -> Inbound {
     }
 }
 
-/// Decode one #5808 postcard frame for the world endpoint. The envelope is
-/// the binary carrier contract; its direct-message payload remains the
-/// existing JSON `ClientFrame` until world-session payload schemas are
-/// versioned independently. The sender ID is returned only as the response
-/// address; application authentication still occurs in `run_session`.
+/// Decode one unnegotiated #5808 legacy-v1 postcard frame for the world
+/// endpoint, strictly capped to `WireProfile::Standard` with `flags == 0` and
+/// no extension TLVs.
+#[cfg(test)]
 fn postcard_payload_to_inbound(payload: &[u8]) -> (Inbound, Option<[u8; 32]>) {
-    let frame = match FrameV1::decode(payload) {
-        Ok(frame) => frame,
-        Err(FrameError::Oversized(_)) => return (Inbound::Oversized, None),
-        Err(_) => return (Inbound::Unsupported, None),
-    };
-    if frame.endpoint_kind() != Ok(FrameKind::Direct) || frame.flags != 0 {
-        return (Inbound::Unsupported, None);
-    }
-    let sender = frame.sender;
-    (carrier_payload_to_inbound(frame.payload), Some(sender))
+    decode_legacy_direct_frame(payload)
 }
 
 /// Server frames retained per held session for SSE replay. A stream
@@ -1712,12 +1724,10 @@ struct WsIo {
     /// because [`SessionIo::recv`] yields a single inbound unit per call.
     pending: std::collections::VecDeque<Inbound>,
     inbound_format: WsInboundFormat,
-    /// Ephemeral Ed25519 endpoint ID used only by the versioned postcard
-    /// response envelope; `None` preserves the existing JSON carrier.
-    postcard_sender: Option<[u8; 32]>,
+    /// Negotiated profile and TLV metadata state for `id.postcard.v1`; `None`
+    /// preserves the existing `id.v1` JSON carrier.
+    postcard_profile: Option<PostcardProfileState>,
     caller: Option<VerifiedWorldCaller>,
-    /// Most recent direct-message sender, used as the reply recipient.
-    postcard_recipient: Option<[u8; 32]>,
     /// Sequence within this WebSocket's sole postcard response stream.
     next_postcard_sequence: u64,
     /// Server keepalive cadence (#18620): while `recv` waits, a Ping
@@ -1743,24 +1753,10 @@ struct WsIo {
 
 impl WsIo {
     fn postcard_response(&mut self, payload: Vec<u8>) -> Option<Vec<u8>> {
-        let sender = self.postcard_sender?;
+        let profile = self.postcard_profile.as_ref()?;
         let sequence = self.next_postcard_sequence;
         self.next_postcard_sequence = sequence.checked_add(1)?;
-        FrameV1 {
-            major: id_sync::wire_frame::SCHEMA_MAJOR,
-            minor: 0,
-            kind: FrameKind::Direct.wire(),
-            flags: 0,
-            sender,
-            recipient: self.postcard_recipient,
-            stream_id: POSTCARD_STREAM_ID,
-            sequence,
-            timestamp_ms: 0,
-            extensions: Vec::new(),
-            payload,
-        }
-        .encode()
-        .ok()
+        profile.encode_response(payload, sequence)
     }
 }
 
@@ -1785,12 +1781,21 @@ impl SessionIo for WsIo {
                     }
                     Some(Ok(Message::Text(_))) => return Inbound::Unsupported,
                     Some(Ok(Message::Binary(bytes))) => {
-                        if self.inbound_format == WsInboundFormat::PostcardV1 {
-                            let (inbound, sender) = postcard_payload_to_inbound(&bytes);
-                            if let Some(sender) = sender {
-                                self.postcard_recipient = Some(sender);
+                        if let Some(profile) = self.postcard_profile.as_mut() {
+                            match profile.handle_inbound(&bytes) {
+                                PostcardInboundOutcome::DirectReply(reply) => {
+                                    if self.sender.send(Message::Binary(reply.into())).await.is_err()
+                                    {
+                                        return Inbound::Closed;
+                                    }
+                                    continue;
+                                }
+                                PostcardInboundOutcome::ChunkBuffered { .. } => continue,
+                                PostcardInboundOutcome::Data { inbound, .. }
+                                | PostcardInboundOutcome::Rejected { inbound, .. } => {
+                                    return inbound;
+                                }
                             }
-                            return inbound;
                         }
                         // WSS carrier mode (record §3.3): one binary message
                         // carries whole length-prefixed frames. Decode with
@@ -1836,7 +1841,7 @@ impl SessionIo for WsIo {
     }
 
     async fn send(&mut self, frame: String) -> bool {
-        if self.postcard_sender.is_some() {
+        if self.postcard_profile.is_some() {
             let Some(frame) = self.postcard_response(frame.into_bytes()) else {
                 return false;
             };
@@ -1854,7 +1859,7 @@ impl SessionIo for WsIo {
     }
 
     async fn send_bytes(&mut self, frame: Vec<u8>) -> bool {
-        if self.postcard_sender.is_some() {
+        if self.postcard_profile.is_some() {
             let Some(frame) = self.postcard_response(frame) else {
                 return false;
             };
@@ -1896,6 +1901,16 @@ mod tests {
     use tokio_tungstenite::tungstenite::Message as ClientMessage;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
     use tower::ServiceExt as _;
+
+    #[test]
+    fn prometheus_bounds_keep_sub_millisecond_labels_distinct() {
+        assert_eq!(prometheus_seconds_bound(10), "0.00001");
+        assert_eq!(prometheus_seconds_bound(100), "0.0001");
+        assert_eq!(prometheus_seconds_bound(500), "0.0005");
+        assert_eq!(prometheus_seconds_bound(2_500), "0.0025");
+        assert_eq!(prometheus_seconds_bound(1_000_000), "1");
+        assert_eq!(prometheus_seconds_bound(2_500_000), "2.5");
+    }
 
     fn lobby() -> WorldHandle {
         WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap())
@@ -4170,6 +4185,144 @@ mod tests {
         let event_payload = serde_json::from_slice::<serde_json::Value>(&event.payload).unwrap();
         assert_eq!(event_payload["type"], "event");
         assert!(event_payload.to_string().contains("postcard reply"));
+    }
+
+    /// Oracle: live `id.postcard.v1` WebSocket negotiates all four v1 profiles
+    /// via `FrameKind::CapabilityNegotiation`, returns `CapabilityAccept`, and
+    /// accepts/replies with profile-tagged canonical `FrameV1` frames.
+    #[tokio::test]
+    async fn oracle_postcard_ws_negotiates_all_four_profiles_end_to_end() {
+        use id_sync::profile_negotiation::{
+            FrameMetadata, InterestScope, NegotiationConfig, ProfileSession, QosTier, SessionRole,
+            SyncState, WireProfile,
+        };
+
+        let world = lobby();
+        let addr = serve(app(Some(world.clone()), None)).await;
+
+        for profile in [
+            WireProfile::Thin,
+            WireProfile::Standard,
+            WireProfile::Rich,
+            WireProfile::Server,
+        ] {
+            let (_, capability) = world
+                .issue(
+                    format!("ws-profile-{profile:?}"),
+                    id_worlds::world::WorldScopes::GUEST,
+                )
+                .await
+                .unwrap();
+            let mut request = format!("ws://{addr}/ws/world")
+                .into_client_request()
+                .unwrap();
+            request.headers_mut().insert(
+                axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+                axum::http::HeaderValue::from_static("id.postcard.v1"),
+            );
+            let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+
+            let mut client = ProfileSession::new(
+                SessionRole::Initiator,
+                NegotiationConfig::for_profile(profile),
+                false,
+            )
+            .unwrap();
+            let hello = client
+                .start_hello([5; 32], None, 0, [profile.wire() + 1; 16])
+                .unwrap()
+                .encode()
+                .unwrap();
+            ws.send(ClientMessage::Binary(hello.into())).await.unwrap();
+            let Some(Ok(ClientMessage::Binary(accept_bytes))) = ws.next().await else {
+                panic!("expected binary CapabilityAccept for {profile:?}");
+            };
+            let negotiated = client.handle_response_bytes(&accept_bytes).unwrap();
+            assert_eq!(negotiated.profile(), profile);
+
+            let interest = if profile == WireProfile::Thin {
+                Some(InterestScope::SingleRoom("lobby".to_owned()))
+            } else {
+                Some(InterestScope::Global)
+            };
+            let meta = FrameMetadata {
+                profile,
+                qos: QosTier::ControlCritical,
+                sync_state: SyncState::Live,
+                interest,
+            };
+            let join_bytes = negotiated
+                .encode_frame(
+                    FrameKind::Direct,
+                    0,
+                    [5; 32],
+                    None,
+                    0,
+                    0,
+                    0,
+                    &meta,
+                    Vec::new(),
+                    join(&capability, None).to_string().into_bytes(),
+                )
+                .unwrap();
+            ws.send(ClientMessage::Binary(join_bytes.into()))
+                .await
+                .unwrap();
+            let Some(Ok(ClientMessage::Binary(reply_bytes))) = ws.next().await else {
+                panic!("expected binary snapshot reply for {profile:?}");
+            };
+            let (reply_frame, reply_meta) = negotiated.decode_frame(&reply_bytes).unwrap();
+            assert_eq!(reply_meta.profile, profile);
+            let body: serde_json::Value = serde_json::from_slice(&reply_frame.payload).unwrap();
+            assert_eq!(body["type"], "snapshot");
+        }
+    }
+
+    /// Oracle: live `id.postcard.v1` WebSocket responds with a canonical
+    /// `CapabilityReject` frame directly on the socket for mismatched minor.
+    #[tokio::test]
+    async fn oracle_postcard_ws_returns_capability_reject_on_mismatched_minor() {
+        use id_sync::profile_negotiation::{
+            NegotiationConfig, NegotiationError, ProfileSession, SessionRole, WireProfile,
+        };
+        use id_sync::wire_frame::ErrorCode;
+
+        let world = lobby();
+        let addr = serve(app(Some(world), None)).await;
+        let mut request = format!("ws://{addr}/ws/world")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+            axum::http::HeaderValue::from_static("id.postcard.v1"),
+        );
+        let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+
+        let bad_minor_cfg = NegotiationConfig {
+            schema_minor: 2,
+            min_schema_minor: 2,
+            offered_profiles: vec![WireProfile::Standard],
+            required_min_profile: WireProfile::Standard,
+            capabilities: WireProfile::Standard.capabilities_mask(),
+            max_frame_bytes: 65_536,
+            min_frame_bytes: 256,
+        };
+        let mut client = ProfileSession::new(SessionRole::Initiator, bad_minor_cfg, false).unwrap();
+        let hello = client
+            .start_hello([8; 32], None, 0, [0x77; 16])
+            .unwrap()
+            .encode()
+            .unwrap();
+        ws.send(ClientMessage::Binary(hello.into())).await.unwrap();
+        let Some(Ok(ClientMessage::Binary(reject_bytes))) = ws.next().await else {
+            panic!("expected binary CapabilityReject");
+        };
+        match client.handle_response_bytes(&reject_bytes) {
+            Err(NegotiationError::RemoteRejected { code, .. }) => {
+                assert_eq!(code, ErrorCode::NoCommonVersion as u8);
+            }
+            other => panic!("expected RemoteRejected(NoCommonVersion), got {other:?}"),
+        }
     }
 
     /// Oracle: the adapter accepts exactly the direct-message frames whose

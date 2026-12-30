@@ -44,3 +44,8 @@ When a command leader proposes a command `gamma` at instance `R.i`:
 
 - [There Is More Consensus in Egalitarian Parliaments (SOSP 2013 PDF) -- CMU](https://www.cs.cmu.edu/~dga/papers/epaxos-sosp2013.pdf)
 - [There Is More Consensus in Egalitarian Parliaments (Abstract) -- CMU](https://www.cs.cmu.edu/~dga/papers/epaxos-sosp2013-abstract.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | High conflict workload collapses to 2-RTT slow path | Concurrent writes to hot keys produce discordant `deps` replies across replicas | Partition hot keys or evaluate leader-based Multi-Paxos/Flexible Paxos when write contention is high |
+  | Tail-latency spikes during execution | Long dependency chains/cycles delay execution until every transitive dependency commits | Define minimal, commutative interference predicates so unrelated operations never add dependency edges |
+  | Non-persistent log breaking stability on crash | Instance `(cmd, seq, deps)` log kept only in memory | Persist `cmds` log state durably before acknowledging Phase 1/Phase 2 replies |

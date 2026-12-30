@@ -141,6 +141,7 @@ pub enum AudienceV1 {
 /// Where the response to an envelope goes. Carried in frame TLV
 /// [`EXT_REPLY_ROUTE`] and committed to by `reply_route_hash`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplyRouteV1 {
     /// The adapter that delivers the reply (for example `https-sse`).
     pub adapter: String,
@@ -192,6 +193,7 @@ fn route_hash_of(route_bytes: &[u8]) -> [u8; 32] {
 /// One delegation link: `delegator` grants `delegate` the `scope` until
 /// `expires_at_ms`, signed by the delegator.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DelegationLinkV1 {
     /// The key granting the capability.
     pub delegator: [u8; 32],
@@ -207,6 +209,7 @@ pub struct DelegationLinkV1 {
 
 /// A root grant and its ordered delegation links.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapabilityChainV1 {
     /// The authority the chain starts from.
     pub root_issuer: [u8; 32],
@@ -459,6 +462,7 @@ pub enum BodyKindV1 {
 /// `prev_hash` as the genesis link; later entries increment by one and
 /// hash the prior canonical envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct JournalLinkV1 {
     /// The journal's start ID.
     pub start_id: [u8; 32],
@@ -470,6 +474,7 @@ pub struct JournalLinkV1 {
 
 /// The envelope body bytes, inline or by content address.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum PayloadV1 {
     /// The exact action or entry bytes.
     Inline(Vec<u8>),
@@ -484,6 +489,7 @@ pub enum PayloadV1 {
 
 /// Every envelope field the signature covers, in wire order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EnvelopeFieldsV1 {
     /// Semantic version, [`ENV_VERSION`].
     pub env_version: u16,
@@ -515,6 +521,7 @@ pub struct EnvelopeFieldsV1 {
 /// A signed ID-ENV/1 envelope. Its bytes are `postcard(fields)` followed
 /// by the 64 signature bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CanonicalEnvelopeV1 {
     /// The signed fields.
     pub fields: EnvelopeFieldsV1,
@@ -1388,5 +1395,164 @@ impl<C: IngressConsumer> TransportIngress<C> {
             self.consumer.consume(envelope, *verdict);
         }
         Ok(outcome)
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    fn sample_chain() -> CapabilityChainV1 {
+        CapabilityChainV1 {
+            root_issuer: [1u8; 32],
+            root_scope: vec!["cap.read".to_owned()],
+            root_expires_at_ms: 1_800_000_000_000,
+            links: vec![DelegationLinkV1 {
+                delegator: [1u8; 32],
+                delegate: [2u8; 32],
+                scope: vec!["cap.read".to_owned()],
+                expires_at_ms: 1_750_000_000_000,
+                signature: Sig64([3u8; 64]),
+            }],
+        }
+    }
+
+    #[test]
+    fn delegation_link_and_capability_chain_reject_unknown_fields() {
+        let chain = sample_chain();
+        let mut c_val = serde_json::to_value(&chain).unwrap();
+        assert_eq!(
+            serde_json::from_value::<CapabilityChainV1>(c_val.clone()).unwrap(),
+            chain
+        );
+        c_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_scope".to_owned(), serde_json::json!(["cap.admin"]));
+        assert!(
+            serde_json::from_value::<CapabilityChainV1>(c_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let mut l_val = serde_json::to_value(&chain.links[0]).unwrap();
+        assert_eq!(
+            serde_json::from_value::<DelegationLinkV1>(l_val.clone()).unwrap(),
+            chain.links[0]
+        );
+        l_val
+            .as_object_mut()
+            .unwrap()
+            .insert("bypass_expiry".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<DelegationLinkV1>(l_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+    }
+
+    #[test]
+    fn reply_route_and_journal_link_reject_unknown_fields() {
+        let route = ReplyRouteV1 {
+            adapter: "https-sse".to_owned(),
+            address: vec![1, 2, 3],
+            min_security_tier: 2,
+            correlation: Some(vec![4, 5]),
+        };
+        let mut r_val = serde_json::to_value(&route).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ReplyRouteV1>(r_val.clone()).unwrap(),
+            route
+        );
+        r_val
+            .as_object_mut()
+            .unwrap()
+            .insert("downgrade_ok".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<ReplyRouteV1>(r_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let jl = JournalLinkV1 {
+            start_id: [6u8; 32],
+            prev_hash: [7u8; 32],
+            seq: 1,
+        };
+        let mut j_val = serde_json::to_value(jl).unwrap();
+        assert_eq!(
+            serde_json::from_value::<JournalLinkV1>(j_val.clone()).unwrap(),
+            jl
+        );
+        j_val
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!(0));
+        assert!(
+            serde_json::from_value::<JournalLinkV1>(j_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+    }
+
+    #[test]
+    fn canonical_envelope_and_fields_reject_unknown_fields() {
+        let fields = EnvelopeFieldsV1 {
+            env_version: 1,
+            envelope_id: [8u8; 16],
+            issuer: [2u8; 32],
+            audience: AudienceV1::World([9u8; 32]),
+            reply_route_hash: None,
+            capability_proof: sample_chain(),
+            body_kind: BodyKindV1::CapDelegate,
+            journal_link: None,
+            not_before_ms: 1_700_000_000_000,
+            expires_at_ms: 1_750_000_000_000,
+            replay_nonce: 1,
+            payload: PayloadV1::BlobRef {
+                blake3: [10u8; 32],
+                len: 64,
+            },
+        };
+        let env = CanonicalEnvelopeV1 {
+            fields: fields.clone(),
+            signature: Sig64([11u8; 64]),
+        };
+
+        let mut f_val = serde_json::to_value(&fields).unwrap();
+        assert_eq!(
+            serde_json::from_value::<EnvelopeFieldsV1>(f_val.clone()).unwrap(),
+            fields
+        );
+        f_val
+            .as_object_mut()
+            .unwrap()
+            .insert("unsigned_ext".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<EnvelopeFieldsV1>(f_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let mut e_val = serde_json::to_value(&env).unwrap();
+        assert_eq!(
+            serde_json::from_value::<CanonicalEnvelopeV1>(e_val.clone()).unwrap(),
+            env
+        );
+        e_val
+            .as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!("x"));
+        assert!(
+            serde_json::from_value::<CanonicalEnvelopeV1>(e_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
     }
 }

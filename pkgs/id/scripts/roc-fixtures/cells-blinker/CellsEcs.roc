@@ -22,7 +22,7 @@ reconstruct = |reopened| {
 }
 
 expect {
-    cleared = (Game.program.update)((Game.program.init)(8), 1, "clear")
+    cleared = (Game.program.update)((Game.program.init)(1), 1, "clear")
     setup = [
         "{\"kind\":\"SetLive\",\"x\":1,\"y\":2}",
         "{\"kind\":\"SetLive\",\"x\":2,\"y\":2}",
@@ -35,8 +35,10 @@ expect {
     next = (Game.program.update)(rebuilt.state, 1, "{\"kind\":\"Step\"}")
     uninterrupted = (Game.program.update)(vertical, 1, "step")
 
-    rebuilt.insertion == [17, 12, 7] and
+    vertical.width == 5 and vertical.height == 5 and !vertical.toroidal and
+        rebuilt.insertion == [17, 12, 7] and
         (Game.program.snapshot)(rebuilt.state) == checkpoint and
         (Game.program.records)(next) == (Game.program.records)(uninterrupted) and
-        (Game.program.snapshot)(next) == "{\"v\":1,\"generation\":2,\"cells\":\"...........###...........\",\"outcome\":\"stepped\"}"
+        next.generation == 2 and next.outcome == "stepped" and
+        Str.contains((Game.program.snapshot)(next), "\"cells\":\"...........###...........\"")
 }

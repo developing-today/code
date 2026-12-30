@@ -1,4 +1,4 @@
-//! AccessPolicy oracle: parse_allowed_nodes parses valid lines.
+//! `AccessPolicy` oracle: `parse_allowed_nodes` parses valid lines.
 //!
 //! Refs #10192
 

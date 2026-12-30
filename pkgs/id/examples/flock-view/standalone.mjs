@@ -1,4 +1,6 @@
 // Usage: bun standalone.mjs NEW_FILE.html (after building the Roc guest)
+// Embeds the wasm32 build of ../flock-roc/web/main.roc (../roc-web-wasm/platform.roc)
+// with ../roc-web-wasm/web/runtime.mjs; see ../roc-web-wasm/ABI.md for web_* ABI v1.
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 

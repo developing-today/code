@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Run only on private Xvfb, with xdotool and Pillow installed."""
+# Desktop Xvfb smoke harness for native `id-semantic-desk`; invokes no Wasm guest
+# ABI exports directly (see `../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 from pathlib import Path
 from PIL import ImageGrab, ImageChops
 import os

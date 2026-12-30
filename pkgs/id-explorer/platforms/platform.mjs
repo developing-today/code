@@ -1,12 +1,111 @@
 import { withTarget } from "../community/target.mjs";
-import { WebWasmApp } from "../runtime.mjs";
 import { profiles } from "./profiles.mjs";
 
+const COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
+const FORBIDDEN_REF_RE = /\/(?:tree|blob)\/(?:main|master)(?:\/|$)|\/refs\/(?:heads|tags)\//i;
+const GITHUB_PATH_RE = /^\/[^/]+\/[^/]+\/(?:tree|blob|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
+const RAW_GITHUB_PATH_RE = /^\/[^/]+\/[^/]+\/([0-9a-f]{40})\/.+$/;
+const FORBIDDEN_URL_CHARS_RE = /[\u0000-\u001f\u007f\\\s"'<>]/;
+
+export const DEFAULT_SOURCE_COMMIT = "cf1e57b238dff7da2bb4ef33a8fcd92c9882cfd2";
+
+function hasSafePathSegments(pathname) {
+  for (const seg of pathname.split("/")) {
+    if (seg === "." || seg === "..") return false;
+    let decoded;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      return false;
+    }
+    let decodedTwice = decoded;
+    try {
+      decodedTwice = decodeURIComponent(decoded);
+    } catch {
+      // decoded contains a literal '%' (e.g. from '%25'), not a double-encoded sequence
+    }
+    for (const candidate of [decoded, decodedTwice]) {
+      if (
+        candidate === "." ||
+        candidate === ".." ||
+        candidate.includes("/") ||
+        candidate.includes("\\") ||
+        /[\u0000-\u001f\u007f]/.test(candidate)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function sanitizeRelativeRepoPath(rawPath) {
+  if (typeof rawPath !== "string") return "";
+  const trimmed = rawPath.trim().replace(/^\/+|\/+$/g, "");
+  if (!trimmed || FORBIDDEN_URL_CHARS_RE.test(trimmed) || /[?#]/.test(trimmed)) return "";
+  for (const seg of trimmed.split("/")) {
+    if (!seg || seg === "." || seg === "..") return "";
+  }
+  if (!hasSafePathSegments("/" + trimmed)) return "";
+  return trimmed;
+}
+
+function safeCommitPinnedHttpsUrl(value) {
+  if (typeof value !== "string") return null;
+  const s = value.trim();
+  if (!s || FORBIDDEN_URL_CHARS_RE.test(s)) return null;
+  if (!/^https:\/\//i.test(s)) return null;
+  const afterScheme = s.slice("https://".length);
+  const rawAuthority = afterScheme.split(/[/?#]/, 1)[0];
+  if (!rawAuthority || rawAuthority.includes("@")) return null;
+  const slashIdx = afterScheme.indexOf("/");
+  if (slashIdx !== -1) {
+    const rawPath = afterScheme.slice(slashIdx).split(/[?#]/, 1)[0];
+    if (!hasSafePathSegments(rawPath)) return null;
+  }
+  let parsed;
+  try {
+    parsed = new URL(s);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  if (!parsed.hostname) return null;
+  if (parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host.endsWith(".")) return null;
+  const path = parsed.pathname;
+  if (!hasSafePathSegments(path)) return null;
+  if (FORBIDDEN_REF_RE.test(path)) return null;
+  if (host === "github.com" || host === "www.github.com") {
+    if (!GITHUB_PATH_RE.test(path)) return null;
+  } else if (host === "raw.githubusercontent.com") {
+    if (!RAW_GITHUB_PATH_RE.test(path)) return null;
+  } else if (!path.split("/").some((seg) => COMMIT_SHA_RE.test(seg))) {
+    return null;
+  }
+  return s;
+}
+
+export function buildPlatformSourceUrl(profile, commitSha = DEFAULT_SOURCE_COMMIT) {
+  const explicit = safeCommitPinnedHttpsUrl(profile?.sourceUrl);
+  if (explicit) return explicit;
+  const sha = [profile?.sourceCommit, commitSha, DEFAULT_SOURCE_COMMIT].find(
+    (candidate) => typeof candidate === "string" && COMMIT_SHA_RE.test(candidate),
+  );
+  const cleanPath = sanitizeRelativeRepoPath(profile?.path);
+  if (!cleanPath) {
+    return `https://github.com/developing-today/code/tree/${sha}/pkgs/id-explorer/platforms`;
+  }
+  return `https://github.com/developing-today/code/tree/${sha}/pkgs/id/${cleanPath}`;
+}
+
 const $ = selector => document.querySelector(selector);
-const screen = $("#screen");
-const profile = profiles.find(p => p.id === new URL(location.href).searchParams.get("id"));
+let screen = null;
+let profile = null;
 function button(label, action) {
   const b = document.createElement("button");
+  b.type = "button";
   b.textContent = label;
   b.addEventListener("click", action);
   $("#actions").append(b);
@@ -34,7 +133,7 @@ function output(message, records) {
 }
 async function get(file) {
   const response = await fetch(file);
-  if (!response.ok) throw new Error("Platform asset missing ("+response.status+").");
+  if (!response.ok) throw new Error("Runtime asset missing ("+response.status+").");
   return response;
 }
 
@@ -105,7 +204,8 @@ async function plaza(p) {
 }
 
 async function webGuest(p) {
-  const app = await WebWasmApp.load(p.file);
+  const { WebWasmApp } = await import("../runtime.mjs");
+  let app = await WebWasmApp.load(p.file);
   const update = value=>app.update(1,value);
   let draw;
   const send = value=>{ update(value); draw(); };
@@ -119,26 +219,55 @@ async function webGuest(p) {
     button("Previous",()=>send("prev"));
     line("Enter a quote command",send);
   } else if (p.type === "study") {
-    const deck = await (await get("si-prefixes.json")).json();
-    update("import "+JSON.stringify(deck));
-    update("next");
+    const storageKey = "id-explorer.study-preview.v1."+p.id;
+    let storageBlocked = false;
+    let storageMessage = "";
+    const seed = async () => {
+      const deck = await (await get("si-prefixes.json")).json();
+      update("import "+JSON.stringify(deck));
+      update("next");
+    };
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved) {
+        app.restore(saved);
+        if (app.records()?.last_msg !== "RESUMED study") throw new Error("Study snapshot was not accepted.");
+      } else await seed();
+    } catch {
+      storageBlocked = true;
+      storageMessage = "Saved preview could not be restored; existing saved data was left untouched.";
+      app = await WebWasmApp.load(p.file);
+      await seed();
+    }
+    const persist = command => {
+      const previous = JSON.stringify(app.records());
+      update(command);
+      const current = app.records();
+      if (!storageBlocked && current && !/^(?:ERR|ERROR)\b/i.test(current.last_msg || "") &&
+          JSON.stringify(current) !== previous) {
+        try { localStorage.setItem(storageKey,app.snapshot()); }
+        catch { storageBlocked = true; storageMessage = "Browser storage unavailable; this session will not be saved."; }
+      }
+      draw();
+    };
     draw = () => {
       const r = app.records();
-      output("Day "+r.day+" · "+r.due_today+" due\n"+(r.front || "No cards due today.")+"\n"+r.answer,r);
+      if (!r) { output("Study module did not start.",{}); return; }
+      output("Day "+r.day+" · "+r.due_today+" due\n"+(r.front || "No cards due today.")+"\n"+r.answer+(storageMessage ? "\n\n"+storageMessage : ""),r);
     };
     const commands = {r:"show",k:"remember",m:"miss",n:"next"};
-    button("Reveal / hide",()=>send("show"));
-    button("Remembered",()=>send("remember"));
-    button("Missed",()=>send("miss"));
-    button("Next due",()=>send("next"));
-    const advance = ()=>send("day "+(app.records().day+1));
+    button("Reveal / hide",()=>persist("show"));
+    button("Remembered",()=>persist("remember"));
+    button("Missed",()=>persist("miss"));
+    button("Next due",()=>persist("next"));
+    const advance = ()=>persist("day "+(app.records().day+1));
     button("Advance day",advance);
-    if (p.id === "roc-egui") line("add question | answer",send);
+    if (p.id === "roc-egui") line("add question | answer",value=>persist(value));
     else document.addEventListener("keydown",event=>{
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key === "d") advance();
-      else if (Object.hasOwn(commands,key)) send(commands[key]);
+      else if (Object.hasOwn(commands,key)) persist(commands[key]);
     });
   } else {
     const sample = "load 600170011202";
@@ -154,6 +283,12 @@ async function webGuest(p) {
     a.href = withTarget("/try/player/?app=chip8");
     a.textContent = "Full debugger →";
     $("#actions").append(a);
+    if (p.consoleRoute) {
+      const consoleLink = document.createElement("a");
+      consoleLink.href = withTarget(p.consoleRoute);
+      consoleLink.textContent = "Full CHIP-8 console →";
+      $("#actions").append(consoleLink);
+    }
   }
   draw();
 }
@@ -197,18 +332,93 @@ async function trail(p) {
     event.preventDefault();
     step(keys[key]);
   });
+  if (p.consoleRoute) {
+    const consoleLink = document.createElement("a");
+    consoleLink.href = withTarget(p.consoleRoute);
+    consoleLink.textContent = "Full WASM-4 console →";
+    $("#actions").append(consoleLink);
+  }
   instance.exports.start();
   step(0);
 }
 
 async function main() {
-  if (!profile) throw new Error("Choose an available platform in Launchpad.");
+  if (!profile) throw new Error("Choose an available platform or runtime in Launchpad.");
   if (profile.launch) return location.replace(withTarget(profile.launch));
   document.title = $("#title").textContent = profile.title;
-  $("#target").textContent = profile.target+" · Local session";
+  const isRocPlatform = profile.kind === "platform" && profile.rocAppPlatform === true;
+  const isCartridgeMachine = profile.kind === "cartridge-machine";
+  const isGuestSdk = profile.previewRole === "guest-sdk";
+  const isDesktopPreview = profile.previewRole === "desktop-preview";
+  $("#target").textContent = isCartridgeMachine
+    ? profile.target+" · Cartridge machine preview"
+    : isGuestSdk
+      ? profile.target+" · Guest SDK preview"
+      : isDesktopPreview
+        ? profile.target+" · Desktop preview"
+        : !isRocPlatform
+          ? profile.target+" · Fixture preview"
+          : profile.target+" · Local session";
+  const clsEl = $("#classification");
+  if (clsEl) {
+    clsEl.dataset.runtimeKind = profile.runtimeKind || profile.kind || "platform";
+    clsEl.dataset.rocAppPlatform = String(Boolean(isRocPlatform));
+    const stripDuplicateNonPlatformClause = (scope) => {
+      const trimmed = String(scope || "")
+        .trim()
+        .replace(/(?:[.;]\s*|\s+|^)not an ID\/Roc app(?: execution)? platform\.?\s*$/i, "")
+        .trim();
+      return trimmed ? (/[.!?]$/.test(trimmed) ? trimmed : trimmed + ".") : "";
+    };
+    if (isCartridgeMachine) {
+      const cleanScope = stripDuplicateNonPlatformClause(profile.compatibilityScope);
+      clsEl.textContent =
+        "Cartridge machine ("+(profile.compatibilityTier || "cartridge-runtime")+
+        ") · Not an ID/Roc app platform (promotion requires #21467 conformance)."+
+        (cleanScope ? " "+cleanScope : "");
+    } else if (!isRocPlatform) {
+      const cleanScope = stripDuplicateNonPlatformClause(profile.compatibilityScope);
+      clsEl.textContent =
+        (isGuestSdk ? "Plaza ABI v1 guest SDK" : isDesktopPreview ? "Single-app desktop preview" : "Fixture preview")+
+        " · Not an ID/Roc app platform (promotion requires #21467 conformance)."+
+        (cleanScope ? " "+cleanScope : "");
+    } else {
+      clsEl.textContent = "ID/Roc app platform · "+(profile.compatibilityScope || "");
+    }
+    clsEl.hidden = false;
+  }
   $("#instructions").textContent = profile.instructions;
-  $("#source").href = "https://github.com/developing-today/code/tree/main/pkgs/id/"+profile.path;
-  $("#source").hidden = false;
+  const rawQueryCommit = new URL(location.href).searchParams.get("commit");
+  const queryCommit = rawQueryCommit && COMMIT_SHA_RE.test(rawQueryCommit) ? rawQueryCommit : undefined;
+  const sourceLink = $("#source");
+  if (sourceLink) {
+    sourceLink.href = buildPlatformSourceUrl(profile, queryCommit);
+    sourceLink.hidden = false;
+    const vendorUrl = safeCommitPinnedHttpsUrl(profile.vendorUrl);
+    if (vendorUrl && sourceLink.parentNode) {
+      let vendorLink = $("#vendor-source");
+      if (!vendorLink) {
+        vendorLink = document.createElement("a");
+        vendorLink.id = "vendor-source";
+        vendorLink.target = "_blank";
+        vendorLink.rel = "noopener noreferrer";
+        vendorLink.textContent = "Vendor Mirror ↗";
+        sourceLink.parentNode.insertBefore(vendorLink, sourceLink.nextSibling);
+      }
+      vendorLink.href = vendorUrl;
+    }
+    if (!queryCommit && typeof fetch === "function") {
+      fetch("/version")
+        .then((res) => (res.ok ? res.json() : null))
+        .then((info) => {
+          const sha = info && typeof info.version === "string" ? info.version.trim() : "";
+          if (COMMIT_SHA_RE.test(sha)) {
+            sourceLink.href = buildPlatformSourceUrl(profile, sha);
+          }
+        })
+        .catch(() => {});
+    }
+  }
   if (profile.command) {
     $("#native").hidden = false;
     $("#native pre").textContent = profile.command;
@@ -218,7 +428,13 @@ async function main() {
   else await webGuest(profile);
   document.body.dataset.ready = profile.id;
 }
-main().catch(error=>{
-  $("#title").textContent = "Unable to load platform";
-  $("#error").textContent = error.message;
-});
+if (typeof document !== "undefined" && typeof location !== "undefined") {
+  screen = $("#screen");
+  profile = profiles.find(p => p.id === new URL(location.href).searchParams.get("id"));
+  main().catch(error=>{
+    const titleEl = $("#title");
+    const errEl = $("#error");
+    if (titleEl) titleEl.textContent = "Unable to load preview";
+    if (errEl) errEl.textContent = error.message;
+  });
+}

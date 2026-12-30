@@ -52,7 +52,7 @@ fn query_validation_and_unavailable_focus_errors() {
         );
     }
 
-    for bad_b in [0_i64, (MAX_BUDGET as i64) + 1] {
+    for bad_b in [0_i64, i64::try_from(MAX_BUDGET).unwrap() + 1] {
         let q = QueryIn {
             focus: "o1".to_owned(),
             budget: Some(bad_b),

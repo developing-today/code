@@ -1,0 +1,360 @@
+// Unit tests for #28328: id-launchpad Server-Timing instrumentation and
+// strict fail-open public edge cache fast-path on /version, favicons, and /try/r2/manifest.
+// Executes the genuine bundled pkgs/id-explorer/src/public.ts module (no duplicated logic).
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { build } from "esbuild";
+
+let tempBundleDir = null;
+async function loadPublicWorker() {
+  const { outputFiles } = await build({
+    entryPoints: [new URL("../src/public.ts", import.meta.url).pathname],
+    format: "esm",
+    bundle: true,
+    write: false,
+    external: ["cloudflare:*", "node:*"],
+  });
+  tempBundleDir = mkdtempSync(join(tmpdir(), "launchpad-edge-cache-"));
+  const file = join(tempBundleDir, "public.mjs");
+  writeFileSync(file, outputFiles[0].text, "utf8");
+  return import("file://" + file);
+}
+test.after(() => {
+  if (tempBundleDir) rmSync(tempBundleDir, { recursive: true, force: true });
+});
+
+function createFakeCache() {
+  const store = new Map();
+  const stats = { matches: 0, puts: 0, matchedUrls: [], putUrls: [] };
+  return {
+    store,
+    stats,
+    async match(req) {
+      stats.matches++;
+      const key = typeof req === "string" ? req : req.url;
+      stats.matchedUrls.push(key);
+      const hit = store.get(key);
+      return hit ? hit.clone() : undefined;
+    },
+    async put(req, res) {
+      stats.puts++;
+      const key = typeof req === "string" ? req : req.url;
+      stats.putUrls.push(key);
+      store.set(key, res.clone());
+    },
+  };
+}
+
+function withFakeCaches(cache, fn) {
+  const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, "caches");
+  Object.defineProperty(globalThis, "caches", {
+    configurable: true,
+    writable: true,
+    value: cache === undefined ? undefined : { default: cache },
+  });
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      if (prevDescriptor) {
+        Object.defineProperty(globalThis, "caches", prevDescriptor);
+      } else {
+        delete globalThis.caches;
+      }
+    });
+}
+
+function makeFakeEnv(overrides = {}) {
+  const stubStore = {
+    idFromName: (n) => ({ toString: () => n }),
+    get: () => ({
+      async fetch() {
+        return Response.json(
+          { schema: "id.leaderboard/v1", items: [] },
+          {
+            status: 200,
+            headers: { "server-timing": "upstream;dur=4.50", "cache-control": "private, no-store" },
+          },
+        );
+      },
+    }),
+  };
+  const stubStarter = {
+    async fetch() {
+      return new Response("<!doctype html><html><body>ok</body></html>", {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'",
+          "server-timing": "assets;dur=2.10",
+        },
+      });
+    },
+  };
+  const stubDb = {
+    prepare() {
+      const stmt = {
+        bind: () => stmt,
+        first: async () => null,
+        all: async () => ({ results: [] }),
+        run: async () => ({ success: true }),
+      };
+      return stmt;
+    },
+    batch: async () => [],
+  };
+  return {
+    VERSION: "deadbeef1234",
+    STORE: stubStore,
+    STARTER: stubStarter,
+    GRAPH: stubDb,
+    ...overrides,
+  };
+}
+
+const SERVER_TIMING_COMPUTE_RE = /(?:^|,\s*)compute;dur=\d+\.\d{2}(?:,|$)/;
+
+test("oracle: appendServerTiming preserves existing tokens and ignores blanks", async () => {
+  const mod = await loadPublicWorker();
+  const h = new Headers();
+  mod.appendServerTiming(h, ["", "  ", "compute;dur=1.25"]);
+  assert.equal(h.get("server-timing"), "compute;dur=1.25");
+
+  h.set("server-timing", "db;dur=3.10");
+  mod.appendServerTiming(h, ["compute;dur=4.20"]);
+  assert.equal(h.get("server-timing"), "db;dur=3.10, compute;dur=4.20");
+});
+
+test("oracle: repeated unpersonalized GET on /version, favicons, and /try/r2/manifest yields MISS then HIT", async () => {
+  const mod = await loadPublicWorker();
+  const worker = mod.default;
+  const cache = createFakeCache();
+  const env = makeFakeEnv();
+
+  await withFakeCaches(cache, async () => {
+    const publicPaths = [
+      ["/version", 200],
+      ["/favicon.ico", 204],
+      ["/try/super/favicon.ico", 204],
+      ["/try/player/favicon.ico", 204],
+      ["/try/r2/manifest", 200],
+    ];
+
+    for (const [pathname, expectedStatus] of publicPaths) {
+      const url = `https://launchpad.test${pathname}`;
+      const r1 = await worker.fetch(new Request(url, { method: "GET" }), env);
+      assert.equal(r1.status, expectedStatus, `${pathname} first status`);
+      assert.equal(r1.headers.get("x-id-edge-cache"), "MISS", `${pathname} first should MISS`);
+      assert.match(r1.headers.get("server-timing") ?? "", SERVER_TIMING_COMPUTE_RE, `${pathname} first Server-Timing`);
+      assert.match(r1.headers.get("cache-control") ?? "", /^public,/, `${pathname} public Cache-Control`);
+      const body1 = expectedStatus === 204 ? "" : await r1.text();
+
+      const r2 = await worker.fetch(new Request(url, { method: "GET" }), env);
+      assert.equal(r2.status, expectedStatus, `${pathname} second status`);
+      assert.equal(r2.headers.get("x-id-edge-cache"), "HIT", `${pathname} second should HIT`);
+      assert.match(r2.headers.get("server-timing") ?? "", SERVER_TIMING_COMPUTE_RE, `${pathname} second Server-Timing`);
+      const body2 = expectedStatus === 204 ? "" : await r2.text();
+      assert.equal(body2, body1, `${pathname} body preserved across cache HIT`);
+    }
+
+    assert.equal(cache.stats.puts, 5);
+    assert.equal(cache.stats.matches, 10);
+  });
+});
+
+test("oracle: /version cache key is version-scoped so a new deploy never serves stale version", async () => {
+  const mod = await loadPublicWorker();
+  const worker = mod.default;
+  const cache = createFakeCache();
+
+  await withFakeCaches(cache, async () => {
+    const r1 = await worker.fetch(new Request("https://launchpad.test/version"), makeFakeEnv({ VERSION: "v1" }));
+    assert.equal(r1.headers.get("x-id-edge-cache"), "MISS");
+    assert.deepEqual(await r1.json(), { version: "v1" });
+
+    const r2 = await worker.fetch(new Request("https://launchpad.test/version"), makeFakeEnv({ VERSION: "v1" }));
+    assert.equal(r2.headers.get("x-id-edge-cache"), "HIT");
+    assert.deepEqual(await r2.json(), { version: "v1" });
+
+    const r3 = await worker.fetch(new Request("https://launchpad.test/version"), makeFakeEnv({ VERSION: "v2" }));
+    assert.equal(r3.headers.get("x-id-edge-cache"), "MISS");
+    assert.deepEqual(await r3.json(), { version: "v2" });
+  });
+});
+
+test("oracle: strict BYPASS on Cookie, Authorization, Range, query params, and non-GET methods", async () => {
+  const mod = await loadPublicWorker();
+  const worker = mod.default;
+  const cache = createFakeCache();
+  const env = makeFakeEnv();
+
+  await withFakeCaches(cache, async () => {
+    const bypassCases = [
+      ["Cookie", new Request("https://launchpad.test/version", { headers: { cookie: "a=b" } })],
+      ["Authorization", new Request("https://launchpad.test/version", { headers: { authorization: "Bearer tok" } })],
+      ["Range", new Request("https://launchpad.test/try/r2/manifest", { headers: { range: "bytes=0-10" } })],
+      ["query param", new Request("https://launchpad.test/version?cb=1")],
+      ["POST /version", new Request("https://launchpad.test/version", { method: "POST" })],
+      ["POST /try/r2/manifest", new Request("https://launchpad.test/try/r2/manifest", { method: "POST" })],
+      ["HEAD /favicon.ico", new Request("https://launchpad.test/favicon.ico", { method: "HEAD" })],
+      ["POST /favicon.ico", new Request("https://launchpad.test/favicon.ico", { method: "POST" })],
+    ];
+
+    for (const [label, req] of bypassCases) {
+      const res = await worker.fetch(req, env);
+      assert.equal(res.headers.get("x-id-edge-cache"), "BYPASS", `${label} must BYPASS`);
+      assert.match(res.headers.get("server-timing") ?? "", SERVER_TIMING_COMPUTE_RE, `${label} must include Server-Timing`);
+    }
+
+    assert.equal(cache.stats.matches, 0, "bypassed requests must not call cache.match");
+    assert.equal(cache.stats.puts, 0, "bypassed requests must not call cache.put");
+  });
+});
+
+test("oracle: withPublicEdgeCache refuses to store Set-Cookie, Vary: Cookie/Auth/*, private/no-store, or non-200/204 responses", async () => {
+  const mod = await loadPublicWorker();
+  const cache = createFakeCache();
+  const url = new URL("https://launchpad.test/version");
+  const req = new Request(url.href, { method: "GET" });
+
+  await withFakeCaches(cache, async () => {
+    const uncacheableResponses = [
+      ["Set-Cookie", () => new Response("ok", { status: 200, headers: { "set-cookie": "sid=1; HttpOnly" } })],
+      ["Vary: Cookie", () => new Response("ok", { status: 200, headers: { vary: "Cookie" } })],
+      ["Vary: Authorization", () => new Response("ok", { status: 200, headers: { vary: "Accept-Encoding, Authorization" } })],
+      ["Vary: *", () => new Response("ok", { status: 200, headers: { vary: "*" } })],
+      ["Cache-Control: private", () => new Response("ok", { status: 200, headers: { "cache-control": "private, max-age=60" } })],
+      ["Cache-Control: no-store", () => new Response("ok", { status: 200, headers: { "cache-control": "no-store" } })],
+      ["Cache-Control: no-cache", () => new Response("ok", { status: 200, headers: { "cache-control": "no-cache" } })],
+      ["status 404", () => new Response("nope", { status: 404 })],
+      ["status 500", () => new Response("err", { status: 500 })],
+      ["status 302", () => new Response(null, { status: 302, headers: { location: "/x" } })],
+    ];
+
+    for (const [label, producer] of uncacheableResponses) {
+      const out = await mod.withPublicEdgeCache(req, url, producer);
+      assert.equal(out.status, "BYPASS", `${label} must report BYPASS`);
+    }
+
+    assert.equal(cache.stats.puts, 0, "uncacheable responses must never be stored in cache");
+  });
+});
+
+test("oracle: dynamic routes never touch cache; catalog routes report a separate round-trip timing", async () => {
+  const mod = await loadPublicWorker();
+  const worker = mod.default;
+  const cache = createFakeCache();
+  const env = makeFakeEnv();
+
+  const prevRewriter = Object.getOwnPropertyDescriptor(globalThis, "HTMLRewriter");
+  Object.defineProperty(globalThis, "HTMLRewriter", {
+    configurable: true,
+    writable: true,
+    value: class FakeHTMLRewriter {
+      on() {
+        return this;
+      }
+      transform(res) {
+        return res;
+      }
+    },
+  });
+  try {
+    await withFakeCaches(cache, async () => {
+      const cases = [
+        ["/try/runs?limit=1", null],
+        ["/try/league/api?scope=midway", /upstream;dur=4\.50/],
+        ["/try/store/api", /upstream;dur=4\.50/],
+        ["/try/super/", /assets;dur=2\.10/],
+        ["/try/player/", /assets;dur=2\.10/],
+      ];
+
+      for (const [pathAndQuery, expectedExisting] of cases) {
+        const res = await worker.fetch(new Request(`https://launchpad.test${pathAndQuery}`), env);
+        assert.equal(res.headers.get("x-id-edge-cache"), null, `${pathAndQuery} must not emit x-id-edge-cache`);
+        const st = res.headers.get("server-timing") ?? "";
+        assert.match(st, SERVER_TIMING_COMPUTE_RE, `${pathAndQuery} must include compute;dur=...`);
+        const catalog = pathAndQuery.startsWith("/try/league/api") || pathAndQuery === "/try/store/api";
+        const timings = st.split(",").map((entry) => entry.trim());
+        const catalogEntries = timings.filter((entry) => entry.startsWith("catalog;"));
+        assert.equal(catalogEntries.length, catalog ? 1 : 0, `${pathAndQuery} catalog timing count`);
+        if (catalog) {
+          assert.match(catalogEntries[0], /^catalog;dur=\d+\.\d{2}$/);
+          assert.equal(res.headers.get("cache-control"), "private, no-store");
+        }
+        if (expectedExisting) {
+          assert.match(st, expectedExisting, `${pathAndQuery} must preserve existing Server-Timing token`);
+        }
+      }
+
+      assert.equal(cache.stats.matches, 0, "dynamic routes must never call cache.match");
+      assert.equal(cache.stats.puts, 0, "dynamic routes must never call cache.put");
+    });
+  } finally {
+    if (prevRewriter) {
+      Object.defineProperty(globalThis, "HTMLRewriter", prevRewriter);
+    } else {
+      delete globalThis.HTMLRewriter;
+    }
+  }
+});
+
+test("oracle: catalog timing preserves immutable redirects and null-body responses", async () => {
+  const mod = await loadPublicWorker();
+  const worker = mod.default;
+  for (const original of [
+    Response.redirect("https://launchpad.test/try/store/", 302),
+    new Response(null, { status: 304, headers: { "cache-control": "private, no-store", "server-timing": "upstream;dur=4.50" } }),
+  ]) {
+    const env = makeFakeEnv({
+      STORE: { idFromName: (name) => name, get: () => ({ fetch: async () => original }) },
+    });
+    const response = await worker.fetch(new Request("https://launchpad.test/try/store/api"), env);
+    assert.equal(response.status, original.status);
+    assert.equal(response.body, null);
+    assert.equal(response.headers.get("location"), original.headers.get("location"));
+    assert.equal(response.headers.get("cache-control"), original.headers.get("cache-control"));
+    assert.equal(response.headers.get("x-id-edge-cache"), null);
+    const timing = response.headers.get("server-timing") ?? "";
+    assert.match(timing, SERVER_TIMING_COMPUTE_RE);
+    assert.match(timing, /(?:^|,\s*)catalog;dur=\d+\.\d{2}(?:,|$)/);
+    if (original.status === 304) assert.match(timing, /upstream;dur=4\.50/);
+  }
+});
+
+test("oracle: graceful fail-open when caches.default is absent or throws", async () => {
+  const mod = await loadPublicWorker();
+  const worker = mod.default;
+  const env = makeFakeEnv();
+
+  await withFakeCaches(undefined, async () => {
+    const r = await worker.fetch(new Request("https://launchpad.test/version"), env);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("x-id-edge-cache"), "BYPASS");
+    assert.match(r.headers.get("server-timing") ?? "", SERVER_TIMING_COMPUTE_RE);
+    assert.deepEqual(await r.json(), { version: env.VERSION });
+
+    const fav = await worker.fetch(new Request("https://launchpad.test/favicon.ico"), env);
+    assert.equal(fav.status, 204);
+    assert.equal(fav.headers.get("x-id-edge-cache"), "BYPASS");
+  });
+
+  const throwingCache = {
+    async match() {
+      throw new Error("cache match unavailable");
+    },
+    async put() {
+      throw new Error("cache put unavailable");
+    },
+  };
+  await withFakeCaches(throwingCache, async () => {
+    const r = await worker.fetch(new Request("https://launchpad.test/try/r2/manifest"), env);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("x-id-edge-cache"), "MISS");
+    assert.match(r.headers.get("server-timing") ?? "", SERVER_TIMING_COMPUTE_RE);
+    const body = await r.json();
+    assert.equal(body.version, "id.r2-cdn/v1");
+  });
+});

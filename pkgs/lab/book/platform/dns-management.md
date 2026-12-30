@@ -54,13 +54,14 @@ and [Automation and automated scaling](automation-and-scaling.md).
 
 `pkgs/cf` packages Cloudflare's **`cf` CLI** — Wrangler's
 successor, in open beta since 2026-09-28, packaged at
-1.0.0-beta.20 with `buildNpmPackage` and a vendored lockfile
+1.0.0-rc.6 with `buildNpmPackage` and a vendored lockfile
 because cf is not in nixpkgs. The standing direction (Drew,
-2026-10-20, recorded in the package) is to **prefer `cf` for
-Cloudflare work**; `pkgs/wrangler` stays for existing
-wrangler.jsonc projects until they migrate. Helper wrappers
-(`pkgs/cf/wrangler-authed.py`, `wrangler-secret.py`) bridge
-authentication in the meantime.
+2026-12-28) is **`cf` only — wrangler is banned** for every
+Cloudflare operation; the census and conversion record is
+code#35124. Helper wrappers (`pkgs/cf/cf-authed.py`,
+`cf-secret.py`) bridge vault-fetched authentication: the token
+arrives on stdin and reaches cf only as an environment variable,
+and secret values travel by `@file` reference, never argv.
 
 ## A possible future shape
 

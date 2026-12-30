@@ -30,6 +30,20 @@ pub struct PositionBatch {
     pub deltas: Vec<JournalDelta>,
 }
 
+impl PositionBatch {
+    /// Number of deltas recorded at this position.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.deltas.len()
+    }
+
+    /// Whether this batch contains no deltas.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.deltas.is_empty()
+    }
+}
+
 /// A journal the bridge can tail, such as a hosted world's session.
 pub trait JournalSource: Send + Sync + 'static {
     /// Up to `max` positions strictly after `after` (`None` means from
@@ -96,6 +110,17 @@ impl JournalTail {
     pub const fn budget(&self) -> LagBudget {
         self.budget
     }
+
+    /// The schema used to project journal deltas into the ECS world.
+    #[must_use]
+    pub const fn schema(&self) -> &BridgeSchema {
+        &self.schema
+    }
+
+    /// Update the catch-up budget for subsequent ticks.
+    pub fn set_budget(&mut self, budget: LagBudget) {
+        self.budget = budget;
+    }
 }
 
 /// How far behind the journal this world is after the last tick.
@@ -113,6 +138,25 @@ impl JournalLag {
     pub const fn caught_up(self) -> bool {
         self.behind == 0
     }
+
+    /// Whether any recorded journal positions remain unapplied.
+    #[must_use]
+    pub const fn is_behind(self) -> bool {
+        self.behind > 0
+    }
+
+    /// Whether the last tick applied at least one journal position.
+    #[must_use]
+    pub const fn made_progress(self) -> bool {
+        self.applied_last_tick > 0
+    }
+
+    /// Minimum number of ticks required to clear `behind` at the given `budget`.
+    #[must_use]
+    pub fn ticks_to_catch_up(self, budget: LagBudget) -> u64 {
+        let per_tick = u64::try_from(budget.per_tick()).unwrap_or(u64::MAX).max(1);
+        self.behind.div_ceil(per_tick)
+    }
 }
 
 /// Set when a position could not apply. The tail stops at the last good
@@ -123,6 +167,20 @@ pub struct JournalHalt {
     pub position: u64,
     /// Why it failed.
     pub error: ProjectionError,
+}
+
+impl JournalHalt {
+    /// The journal position that caused the tail to halt.
+    #[must_use]
+    pub const fn position(&self) -> u64 {
+        self.position
+    }
+
+    /// The projection error that caused the tail to halt.
+    #[must_use]
+    pub const fn error(&self) -> &ProjectionError {
+        &self.error
+    }
 }
 
 /// Systems that collect input, before the journal applies.
@@ -194,4 +252,55 @@ pub fn tail_journal(world: &mut World) {
             applied_last_tick: applied,
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lag_budget_clamps_zero_to_one() {
+        assert_eq!(LagBudget::new(0).per_tick(), 1);
+        assert_eq!(LagBudget::new(4).per_tick(), 4);
+    }
+
+    #[test]
+    fn position_batch_reports_len_and_emptiness() {
+        let batch = PositionBatch {
+            position: 7,
+            deltas: Vec::new(),
+        };
+        assert_eq!(batch.len(), 0);
+        assert!(batch.is_empty());
+    }
+
+    #[test]
+    fn journal_lag_predicates_and_catch_up_ticks() {
+        let caught_up = JournalLag::default();
+        assert!(caught_up.caught_up());
+        assert!(!caught_up.is_behind());
+        assert!(!caught_up.made_progress());
+        assert_eq!(caught_up.ticks_to_catch_up(LagBudget::new(4)), 0);
+
+        let lagging = JournalLag {
+            behind: 9,
+            applied_last_tick: 4,
+        };
+        assert!(!lagging.caught_up());
+        assert!(lagging.is_behind());
+        assert!(lagging.made_progress());
+        assert_eq!(lagging.ticks_to_catch_up(LagBudget::new(4)), 3);
+        assert_eq!(lagging.ticks_to_catch_up(LagBudget::new(3)), 3);
+        assert_eq!(lagging.ticks_to_catch_up(LagBudget::new(1)), 9);
+    }
+
+    #[test]
+    fn journal_halt_accessors_expose_position_and_error() {
+        let halt = JournalHalt {
+            position: 42,
+            error: ProjectionError::PositionOrder,
+        };
+        assert_eq!(halt.position(), 42);
+        assert_eq!(halt.error(), &ProjectionError::PositionOrder);
+    }
 }

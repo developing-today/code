@@ -35,7 +35,7 @@ async function browser(t,route=null,scope=account,storage=new Map()){
       this.readyState=1
       await this.onopen()
       const place=route?{owner:route.owner,name:'Friends',public:false,rev:0}:undefined
-      this.receive({type:'welcome',place,state:{},people:[],n:0,player:{id:this.sent[0].expected,x:0,y:0}})
+      this.receive({type:'welcome',place,state:{},people:[],n:0,freight:{actor:this.sent[0].expected,entries:[]},player:{id:this.sent[0].expected,x:0,y:0}})
     }
     close(code=1000){
       if(this.readyState===3)return
@@ -252,4 +252,24 @@ test('private-renewal oracle (#27781) • idle renewal waits for in-flight priva
   tab.dispatchEvent(changed())
   assert.equal(first.readyState,3)
   assert.ok((await pending).error)
+})
+
+test('#27760 station pages • ignore mismatched replies and cancel outstanding reads on account change',async t=>{
+  const {sync,sockets,player,tab}=await browser(t)
+  const ws=sockets[0]
+  const pending=sync.stationPage(88)
+  await settle()
+  const sent=ws.sent.at(-1)
+  assert.equal(sent.type,'freight-page')
+  assert.equal(sent.actor,player.id)
+  assert.equal(sent.cursor,88)
+  ws.receive({...sent,actor:other,entries:[{x:8,y:0}]})
+  ws.receive({...sent,request:sent.request+1,entries:[{x:12,y:0}]})
+  ws.receive({...sent,entries:[{x:4,y:0}]})
+  assert.deepEqual((await pending).entries,[{x:4,y:0}])
+  const stale=sync.stationPage(44)
+  await settle()
+  tab.dispatchEvent(changed())
+  assert.ok((await stale).error)
+  assert.equal(sync.freight(),null)
 })

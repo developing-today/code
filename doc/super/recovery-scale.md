@@ -17,11 +17,10 @@ Run the [upgrade check](bench/shell-upgrade.mjs) from pkgs/id-explorer on Fleet 
 node ../../doc/super/bench/shell-upgrade.mjs
 ```
 
-For the public guest check, keep the existing allowlist and block network requests at the context router as soon as the phone goes offline. This also denies service worker fetches in Chromium. Use a disposable copy of the probe on Fleet.
+The public guest check blocks requests at the phone context router before switching the page offline. This covers Chromium service worker fetches as well. The desktop stays online to verify the guest's departure. Run from `pkgs/id-explorer` with Playwright and `CHROME_BIN` on Fleet.
 
 ```sh
-sed '/const request=route.request(), url=/a\    if(probe.goingOffline)return route.abort("internetdisconnected")' super/release-smoke.mjs >super/disconnected.mjs
-node super/disconnected.mjs
+node super/release-smoke.mjs
 ```
 
 ## Storage and latency

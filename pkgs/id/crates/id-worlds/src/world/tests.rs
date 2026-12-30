@@ -13124,6 +13124,153 @@ mod schedule_tests {
         assert_eq!(*journal.appends.lock().unwrap(), 0);
     }
 
+    // #28258 item 3 / #22924 oracle: driving N immediately ready unsigned
+    // Input commands through the real `WorldActor::run` loop coalesces them
+    // into ONE `append_batch` call (1 stamp + N entries, 0 plain appends),
+    // produces the exact same WorldCore state as sequential one-by-one
+    // `handle(...)` execution, and holds the first trailing non-Input command
+    // in `pending` so FIFO order is preserved.
+    #[tokio::test]
+    async fn actor_run_coalesces_queued_inputs_into_single_batch_matching_sequential_oracle() {
+        let inputs: Vec<Vec<u8>> = (1..=5).map(|i| format!("msg-{i}").into_bytes()).collect();
+
+        // Sequential oracle: execute each input one-by-one via `handle`.
+        let (mut oracle_actor, oracle_token, oracle_journal) =
+            batch_actor("coalesce-seq", CapabilityBounds::default());
+        let mut oracle_events = Vec::new();
+        for input in &inputs {
+            let (reply, response) = tokio::sync::oneshot::channel();
+            oracle_actor
+                .handle(WorldCommand::Input {
+                    token: oracle_token.clone(),
+                    input: input.clone(),
+                    session_id: None,
+                    caller_account: None,
+                    device_input: None,
+                    signed_move: None,
+                    reply,
+                })
+                .await;
+            oracle_events.push(response.await.unwrap().unwrap());
+        }
+        let restore_bumped = |entries: Vec<JournalEntry>| {
+            let mut entries = entries;
+            let required = entries
+                .iter()
+                .map(crate::world::journal_version_required_by)
+                .max()
+                .unwrap_or(JOURNAL_VERSION);
+            if let Some(JournalEntry::Created { version, .. }) = entries.first_mut() {
+                *version = (*version).max(required);
+            }
+            WorldCore::restore("coalesce-seq", WorldLimits::default(), entries).unwrap()
+        };
+        let oracle_restored = restore_bumped(oracle_journal.entries.lock().unwrap().clone());
+
+        // Batched path through the real `WorldActor::run` loop.
+        let (actor, token, journal) = batch_actor("coalesce-seq", CapabilityBounds::default());
+        let (sender, receiver) = tokio::sync::mpsc::channel(32);
+        let mut responses = Vec::new();
+        for input in &inputs {
+            let (reply, response) = tokio::sync::oneshot::channel();
+            sender
+                .try_send(WorldCommand::Input {
+                    token: token.clone(),
+                    input: input.clone(),
+                    session_id: None,
+                    caller_account: None,
+                    device_input: None,
+                    signed_move: None,
+                    reply,
+                })
+                .unwrap();
+            responses.push(response);
+        }
+        // A trailing non-Input command must stop the drain and execute in FIFO
+        // order immediately after the batch, observing sequence == inputs.len().
+        let (page_reply, page_response) = tokio::sync::oneshot::channel();
+        sender
+            .try_send(WorldCommand::EventsAfter {
+                token: token.clone(),
+                sequence: 0,
+                reply: page_reply,
+            })
+            .unwrap();
+        let (shutdown_reply, shutdown_response) = tokio::sync::oneshot::channel();
+        sender
+            .try_send(WorldCommand::Shutdown {
+                reply: shutdown_reply,
+            })
+            .unwrap();
+        drop(sender);
+
+        actor.run(receiver, false).await;
+
+        let mut actual_events = Vec::new();
+        for response in responses {
+            actual_events.push(response.await.unwrap().unwrap());
+        }
+        assert_eq!(actual_events, oracle_events);
+        let page = page_response.await.unwrap().unwrap();
+        assert_eq!(page.current_sequence, inputs.len() as u64);
+        assert_eq!(page.events, oracle_events);
+        shutdown_response.await.unwrap();
+
+        assert_eq!(*journal.batches.lock().unwrap(), vec![inputs.len() + 1]);
+        assert_eq!(*journal.appends.lock().unwrap(), 0);
+        let actual_restored = restore_bumped(journal.entries.lock().unwrap().clone());
+        assert_eq!(actual_restored.core.sequence, oracle_restored.core.sequence);
+        assert_eq!(actual_restored.replay, oracle_restored.replay);
+    }
+
+    // #28258 item 3 / #22924 oracle: draining queued unsigned Inputs in
+    // `WorldActor::run` stops at `MAX_INPUT_BATCH` (64), emitting bounded
+    // `append_batch` calls `[65, 4]` with zero plain appends and exact FIFO
+    // sequences `1..=67`.
+    #[tokio::test]
+    async fn actor_run_respects_max_input_batch_cap() {
+        let max_batch = crate::world::actor::MAX_INPUT_BATCH;
+        let total = max_batch + 3;
+        let (actor, token, journal) = batch_actor("coalesce-cap", CapabilityBounds::default());
+        let (sender, receiver) = tokio::sync::mpsc::channel(total + 4);
+        let mut responses = Vec::new();
+        for i in 1..=total {
+            let (reply, response) = tokio::sync::oneshot::channel();
+            sender
+                .try_send(WorldCommand::Input {
+                    token: token.clone(),
+                    input: format!("cap-{i}").into_bytes(),
+                    session_id: None,
+                    caller_account: None,
+                    device_input: None,
+                    signed_move: None,
+                    reply,
+                })
+                .unwrap();
+            responses.push(response);
+        }
+        let (shutdown_reply, shutdown_response) = tokio::sync::oneshot::channel();
+        sender
+            .try_send(WorldCommand::Shutdown {
+                reply: shutdown_reply,
+            })
+            .unwrap();
+        drop(sender);
+
+        actor.run(receiver, false).await;
+
+        let mut sequences = Vec::with_capacity(total);
+        for response in responses {
+            sequences.push(response.await.unwrap().unwrap().sequence);
+        }
+        shutdown_response.await.unwrap();
+
+        let expected_sequences: Vec<u64> = (1..=total as u64).collect();
+        assert_eq!(sequences, expected_sequences);
+        assert_eq!(*journal.batches.lock().unwrap(), vec![max_batch + 1, 4]);
+        assert_eq!(*journal.appends.lock().unwrap(), 0);
+    }
+
     // #8239 oracle: staging stops at the first program rejection - the
     // staged prefix commits, the rejected input is answered with the
     // rejection the single path produces, and the input after it is
@@ -13192,9 +13339,11 @@ mod schedule_tests {
         assert!(results[2].is_ok(), "{:?}", results[2]);
         assert!(actor.program_healthy);
         assert_eq!(journal.committed().len(), 2);
-        // The staged prefix commits as one batch: its append stamp
-        // plus the one staged event (#13938 item 1).
-        assert_eq!(*journal.batches.lock().unwrap(), vec![2]);
+        // The staged prefix commits as one batch (stamp + event1), and the
+        // trailing single-command `persist()` also commits as one batch
+        // (stamp + event2, #28258 item 1) with zero plain `append` calls.
+        assert_eq!(*journal.batches.lock().unwrap(), vec![2, 2]);
+        assert_eq!(*journal.appends.lock().unwrap(), 0);
     }
 
     /// A program that refuses host (system) events at the account's
@@ -17070,28 +17219,39 @@ mod schedule_tests {
         assert_eq!(seen_a.lock().unwrap().len(), 1);
     }
 
-    /// Oracle (PR #10840 CodeRabbit regression): a world can send
-    /// a portal message to itself - its own grant book is both
-    /// halves of the mutual check, and the delivery is processed
-    /// because the send does not hold the actor loop while waiting.
+    /// Oracle: a portal message to oneself is refused even with a
+    /// self-grant in the book. The id-caps kernel refuses
+    /// self-portals outright (security commit 4b78d3e116, "refuse
+    /// self/blank portals"), so the mutual check never treats the
+    /// sender's own book as both halves; the refusal is audited as
+    /// sender-not-granted and nothing is delivered. This replaces
+    /// the PR #10840-era `portal_self_send_delivers` oracle, which
+    /// predated that kernel rule and failed on main (code#30394).
     #[tokio::test]
-    async fn portal_self_send_delivers() {
+    async fn portal_self_send_refused() {
         let (a, _b, seen_a, _seen_b) = portal_pair().await;
         a.admin_set_portal_grant("world-a".to_owned(), true)
             .await
             .unwrap();
-        tokio::time::timeout(
+        let error = tokio::time::timeout(
             std::time::Duration::from_secs(15),
             a.send_portal_message("world-a".to_owned(), "note to self".to_owned()),
         )
         .await
         .expect("self portal send must not deadlock")
-        .unwrap();
-        let seen = seen_a.lock().unwrap().clone();
-        assert_eq!(seen.len(), 1);
-        let event: serde_json::Value = serde_json::from_str(&seen[0]).unwrap();
-        assert_eq!(event["from"], "world-a");
-        assert_eq!(event["message"], "note to self");
+        .unwrap_err();
+        assert_eq!(
+            error,
+            PortalSendError::Refused(id_caps::portal::PortalRefusal::SenderNotGranted {
+                peer: "world-a".to_owned()
+            })
+        );
+        assert!(seen_a.lock().unwrap().is_empty());
+        let sends = portal_audit(&a, "portal.send");
+        assert_eq!(sends.len(), 1);
+        assert_eq!(sends[0].outcome, "refused");
+        assert_eq!(sends[0].parameters["refusal"], "portal.sender_not_granted");
+        assert_eq!(portal_audit(&a, "portal.deliver"), [] as [AuditRecord; 0]);
     }
 
     /// Oracle (PR #10840 CodeRabbit regression): a peer whose

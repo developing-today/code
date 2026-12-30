@@ -37,3 +37,11 @@ PostgreSQL stores row-level locks directly inside heap tuple headers (using tran
 - PostgreSQL Documentation (`F.32. pgrowlocks`): https://www.postgresql.org/docs/current/pgrowlocks.html
 - PostgreSQL Documentation (`pg_locks` System View): https://www.postgresql.org/docs/current/view-pg-locks.html
 - pgPedia `pgrowlocks` Change History: https://pgpedia.info/p/pgrowlocks.html
+  | Column | Type | Meaning |
+  | --- | --- | --- |
+  | `locked_row` | `tid` | Physical tuple identifier `(block, offset)` of the locked row |
+  | `locker` | `xid` | Transaction ID of the locker, or multixact ID when `multi` is true |
+  | `multi` | `boolean` | `true` when multiple transactions concurrently hold locks via a multixact |
+  | `xids` | `xid[]` | Array of locking transaction IDs (expanded for multixacts) |
+  | `modes` | `text[]` | Lock modes held: `For Key Share`, `For Share`, `For No Key Update`, `No Key Update`, `For Update`, or `Update` |
+  | `pids` | `integer[]` | Backend process IDs corresponding to the locking transactions |

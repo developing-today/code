@@ -54,19 +54,15 @@ Every synced branch repository root carries `PR_SERIES_MANIFEST.json` and a 1:1 
           "patch": "0002-feat-scope-second-commit-subject.patch"
         }
       ],
-      "apply_commands": [
-        "git checkout -b pr-01-foundation main",
-        "git am --3way patches/0001-feat-scope-first-commit-subject.patch patches/0002-feat-scope-second-commit-subject.patch"
-      ],
-      "verification_commands": [
-        "cargo test"
-      ]
+      "apply_commands": ["git checkout -b pr-01-foundation main", "git am --3way patches/0001-feat-scope-first-commit-subject.patch patches/0002-feat-scope-second-commit-subject.patch"],
+      "verification_commands": ["cargo test"]
     }
   ]
 }
 ```
 
 ### Mandatory Validation Invariants
+
 1. **Strict Partition (`1..total_commits`):**
    - `prs[0].patch_start == 1`
    - `prs[k].patch_start == prs[k-1].patch_end + 1` (no gaps, no overlaps)
@@ -88,7 +84,7 @@ Every synced branch repository root carries `PR_SERIES_MANIFEST.json` and a 1:1 
 
 ## 2. `MERGE_LEDGER.json` (Optional Integrator → Producer Handoff)
 
-Stored in the Drive branch folder by the Integrator whenever one or more PRs merge upstream into `main`, so a Producer without GitHub write access (or returning after an offline session) knows *exactly* how to rebase cleanly:
+Stored in the Drive branch folder by the Integrator whenever one or more PRs merge upstream into `main`, so a Producer without GitHub write access (or returning after an offline session) knows _exactly_ how to rebase cleanly:
 
 ```json
 {
@@ -122,6 +118,7 @@ Stored in the Drive branch folder by the Integrator whenever one or more PRs mer
 ```
 
 ### How Producer Consumes `MERGE_LEDGER.json`
+
 - If `merged_prs` has entries with `merge_method == "squash"`: rebase with `git rebase --onto <upstream_main_sha> <highest_last_producer_commit_sha> <branch>`.
 - If `open_prs` has `has_reviewer_commits == true`: fetch `origin pull/<github_pr>/head:pr-<github_pr>` first and rebase downstream commits onto it before re-exporting Drive patches.
 

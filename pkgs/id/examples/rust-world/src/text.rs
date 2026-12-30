@@ -1,6 +1,8 @@
-//! Byte-level text helpers mirroring `RocText.roc`: total functions that
-//! never trap. Operations work on UTF-8 bytes where the Roc originals do;
-//! `lines` follows `Str.split_on "\n"` semantics used by the examples.
+//! Byte-level text helpers mirroring `RocText.roc` for Plaza ABI v1 Rust
+//! guests (`../roc-world/ABI.md`): total functions that never trap.
+//! Operations work on UTF-8 bytes where the Roc originals do; `lines`
+//! follows `str::split('\n')` on non-empty input (returning `Vec::new()`
+//! for `""`, whereas `RocText.lines` calls `Str.split_on` directly).
 
 /// Trim ASCII whitespace (space, tab, newline, carriage return) from
 /// both ends, like `RocText.trim`.
@@ -28,10 +30,11 @@ pub fn contains(s: &str, needle: &str) -> bool {
         || needle.is_empty()
 }
 
-/// Split on '\n', like `RocText.lines`. A trailing newline does not
-/// produce a trailing empty line beyond what `str::split` yields after
-/// the final separator is dropped by the Roc helper's shape; this keeps
-/// the exact `split` pieces, matching how the examples consume them.
+/// Split on `'\n'`, mirroring `RocText.lines` on non-empty input.
+/// A trailing newline yields a final empty `""` piece (matching
+/// `RocText.lines` / `Str.split_on` and `join_lines` round-tripping);
+/// an empty input `""` returns an empty `Vec` (unlike `RocText.lines ""`,
+/// which returns `[""]`).
 pub fn lines(s: &str) -> Vec<&str> {
     if s.is_empty() {
         Vec::new()

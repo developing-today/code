@@ -7,8 +7,8 @@ found and replayed long after the run's logs and artifacts expire
 
 Seed *minting* (how a run gets its UUIDv7 seed and uploads it as the
 `test-seed` artifact) is #1949. This directory is only the store and
-its schema; `.github/workflows/mcpx-seed-collector.yml` is the only
-writer.
+its schema; [`.github/workflows/mcpx-seed-collector.yml`](../../../../../.github/workflows/mcpx-seed-collector.yml)
+is the only writer.
 
 ## Layout
 
@@ -72,3 +72,18 @@ The store was bootstrapped with one format-sample record (run
 41008926724, a main push) so the guard and the layout are exercised
 before #1949's minting starts producing real ones; the collector
 treats it like any other record — present, therefore skipped.
+
+## Schedule Registry
+
+- [`.github/workflows/mcpx-seed-collector.yml`](../../../../../.github/workflows/mcpx-seed-collector.yml)
+  (**Surface 4**, `23 6 * * 1` / Mondays `06:23 UTC` + `release: [published]` +
+  `workflow_dispatch`, `30 min` timeout, `#17379`) collects `test-seed`
+  artifacts into this store.
+- [`.github/workflows/mcpx.yml`](../../../../../.github/workflows/mcpx.yml)
+  (**Surface 4**, `23 3 * * *` / daily `03:23 UTC` + `workflow_dispatch`,
+  `5–90 min` per-job timeout, `#17379`) mints and uploads the `test-seed`
+  artifacts that the collector scoops.
+
+Both workflows are tracked in
+[`doc/fleet-schedule-registry.md`](../../../../../doc/fleet-schedule-registry.md);
+update the registry whenever their schedules or retention windows change.

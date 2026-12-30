@@ -1,0 +1,409 @@
+{
+  "exported_at": 1767225600,
+  "graph": {
+    "edges": [
+      {
+        "created_at": 100,
+        "from": "hub",
+        "kind": "authored-by",
+        "to": "alice"
+      },
+      {
+        "created_at": 90,
+        "from": "hub",
+        "kind": "shared-as",
+        "to": "post"
+      },
+      {
+        "created_at": 18446744073709551615,
+        "from": "hub",
+        "kind": "edited-as",
+        "to": "legacy-v"
+      },
+      {
+        "created_at": 200,
+        "from": "s00",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 201,
+        "from": "s01",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 202,
+        "from": "s02",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 203,
+        "from": "s03",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 204,
+        "from": "s04",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 205,
+        "from": "s05",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 206,
+        "from": "s06",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 207,
+        "from": "s07",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 208,
+        "from": "s08",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 209,
+        "from": "s09",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 210,
+        "from": "s10",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 211,
+        "from": "s11",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 212,
+        "from": "s12",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 213,
+        "from": "s13",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 214,
+        "from": "s14",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 215,
+        "from": "s15",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 216,
+        "from": "s16",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 217,
+        "from": "s17",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 218,
+        "from": "s18",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 219,
+        "from": "s19",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 220,
+        "from": "s20",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 221,
+        "from": "s21",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 222,
+        "from": "s22",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 223,
+        "from": "s23",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 224,
+        "from": "s24",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 225,
+        "from": "s25",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 226,
+        "from": "s26",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 227,
+        "from": "s27",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 228,
+        "from": "s28",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 229,
+        "from": "s29",
+        "kind": "references",
+        "to": "hub"
+      },
+      {
+        "created_at": 300,
+        "from": "hub",
+        "kind": "references",
+        "to": "s00"
+      },
+      {
+        "created_at": 301,
+        "from": "hub",
+        "kind": "references",
+        "to": "s01"
+      },
+      {
+        "created_at": 302,
+        "from": "hub",
+        "kind": "references",
+        "to": "s02"
+      },
+      {
+        "created_at": 303,
+        "from": "hub",
+        "kind": "references",
+        "to": "s03"
+      },
+      {
+        "created_at": 304,
+        "from": "hub",
+        "kind": "references",
+        "to": "s04"
+      }
+    ],
+    "hidden": [],
+    "nodes": [
+      {
+        "created_at": 1,
+        "id": "alice",
+        "kind": "actor"
+      },
+      {
+        "created_at": 50,
+        "id": "post",
+        "kind": "post"
+      },
+      {
+        "created_at": 100,
+        "id": "hub",
+        "kind": "note"
+      },
+      {
+        "created_at": 18446744073709551615,
+        "id": "legacy-v",
+        "kind": "version"
+      },
+      {
+        "created_at": 101,
+        "id": "s00",
+        "kind": "note"
+      },
+      {
+        "created_at": 102,
+        "id": "s01",
+        "kind": "note"
+      },
+      {
+        "created_at": 103,
+        "id": "s02",
+        "kind": "note"
+      },
+      {
+        "created_at": 104,
+        "id": "s03",
+        "kind": "note"
+      },
+      {
+        "created_at": 105,
+        "id": "s04",
+        "kind": "note"
+      },
+      {
+        "created_at": 106,
+        "id": "s05",
+        "kind": "note"
+      },
+      {
+        "created_at": 107,
+        "id": "s06",
+        "kind": "note"
+      },
+      {
+        "created_at": 108,
+        "id": "s07",
+        "kind": "note"
+      },
+      {
+        "created_at": 109,
+        "id": "s08",
+        "kind": "note"
+      },
+      {
+        "created_at": 110,
+        "id": "s09",
+        "kind": "note"
+      },
+      {
+        "created_at": 111,
+        "id": "s10",
+        "kind": "note"
+      },
+      {
+        "created_at": 112,
+        "id": "s11",
+        "kind": "note"
+      },
+      {
+        "created_at": 113,
+        "id": "s12",
+        "kind": "note"
+      },
+      {
+        "created_at": 114,
+        "id": "s13",
+        "kind": "note"
+      },
+      {
+        "created_at": 115,
+        "id": "s14",
+        "kind": "note"
+      },
+      {
+        "created_at": 116,
+        "id": "s15",
+        "kind": "note"
+      },
+      {
+        "created_at": 117,
+        "id": "s16",
+        "kind": "note"
+      },
+      {
+        "created_at": 118,
+        "id": "s17",
+        "kind": "note"
+      },
+      {
+        "created_at": 119,
+        "id": "s18",
+        "kind": "note"
+      },
+      {
+        "created_at": 120,
+        "id": "s19",
+        "kind": "note"
+      },
+      {
+        "created_at": 121,
+        "id": "s20",
+        "kind": "note"
+      },
+      {
+        "created_at": 122,
+        "id": "s21",
+        "kind": "note"
+      },
+      {
+        "created_at": 123,
+        "id": "s22",
+        "kind": "note"
+      },
+      {
+        "created_at": 124,
+        "id": "s23",
+        "kind": "note"
+      },
+      {
+        "created_at": 125,
+        "id": "s24",
+        "kind": "note"
+      },
+      {
+        "created_at": 126,
+        "id": "s25",
+        "kind": "note"
+      },
+      {
+        "created_at": 127,
+        "id": "s26",
+        "kind": "note"
+      },
+      {
+        "created_at": 128,
+        "id": "s27",
+        "kind": "note"
+      },
+      {
+        "created_at": 129,
+        "id": "s28",
+        "kind": "note"
+      },
+      {
+        "created_at": 130,
+        "id": "s29",
+        "kind": "note"
+      }
+    ]
+  },
+  "snapshot_version": 1
+}

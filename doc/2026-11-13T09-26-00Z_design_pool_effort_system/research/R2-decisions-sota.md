@@ -4,6 +4,7 @@ Program: design-mill, starter issue code#9399. Supplement read: `../brief-decisi
 Author: research subagent (route opencode-route/workhorse), 2026-11-13. Detached run; nothing committed.
 
 Conventions:
+
 - **[V]** = read from a primary page fetched in this pass. **[S]** = secondary or third-party source (blog, aggregator, HN). **[M]** = recalled from memory, not fetched in this pass; treat as unverified until checked. Every claim carries a URL or a tag.
 - Prices are USD list prices as shown on the vendor pages fetched on 2026-11-13. "Per 1k decisions" uses the reference decision: **2,000 input tokens, 100 output tokens**.
 - "V2/V3/V4" placement uses the brief's language. The brief does not define these versions. This report assumes V2 = next slice, V3 = later, V4 = deferred. The mill should settle the mapping.
@@ -101,28 +102,28 @@ Implication: the fork already has a superset-tolerant client and a strict door. 
 
 Reference decision: 2,000 input tokens, 100 output tokens. Costs computed from the list prices above. "Native" rows return probabilities without generating text. "LLM" rows generate JSON and need a schema check.
 
-| Option | Class | Input $/Mtok | Output $/Mtok | $ per 1k decisions | Latency evidence | Free allowance / notes |
-|---|---|---|---|---|---|---|
-| Clef-flash (CF Workers AI) | native | 0.038 | free | **0.076** | not measured | 10k neurons/day ≈ 1,447 decisions/day [V] |
-| Jev 1.14 (TypeSafe) | native | 0.042 | free | **0.084** | P50 0.21 s on OpenRouter [S] | 64k/32k context [V] |
-| Clef-omni (CF) | native | 0.150 | free (assumed as Clef family) | 0.30 | not measured | model page not fetched [V price only] |
-| Clef 27B (CF) | native | 0.240 | free | 0.48 | not measured | 65k context; ≈229/day free [V] |
-| OpenAI Decisions API | native (claimed) | unpublished | unpublished | n/a | vendor claim 150 ms [S] | limited preview; do not build on it yet |
-| gpt-5-nano | LLM | 0.05 | 0.40 | 0.14 | not measured | strict Structured Outputs [V] |
-| Llama-3.2-1B (CF) | LLM | 0.027 | 0.201 | 0.074 | not measured | ≈1,480/day free; quality unmeasured [V] |
-| Llama 3.1 8B (LlamaGate, aggregator) | LLM | 0.03 | 0.05 | 0.065 | not measured | [S] only; unverified |
-| Llama 3.1 8B (Cerebras, aggregator) | LLM | 0.10 | 0.10 | 0.21 | very fast (vendor) | [S] only; free tier reported |
-| gpt-6-luna | LLM | 0.10 | 0.50 | 0.25 (batch 0.125) | not measured | cached input $0.01 [V] |
-| Claude Haiku 5.5 | LLM | 0.10 | 0.50 | 0.25 (batch 0.125) | not measured | ≤100k prompt tier [V] |
-| gpt-5.4-nano | LLM | 0.20 | 1.25 | 0.525 | not measured | [V] |
-| Gemini 3.5 Flash-Lite | LLM | 0.30 | 2.50 | 0.85 (batch 0.425) | not measured | free tier shown [V] |
-| DeepSeek flash, off-peak, cache miss | LLM | 0.15 | 0.60 | **0.36** | not measured | cache hit 0.066 per 1k [V] |
-| DeepSeek flash, peak, cache miss | LLM | 0.30 | 1.20 | 0.72 | not measured | peak UTC windows above [V] |
-| Gemini 3.8 Flash (promo) | LLM | 0.75 | 3.75 | 1.875 | not measured | from 2027-01-01: 3.75 [V] |
-| Gemini 4 Hydrogen | LLM | 1.50 | 7.50 | 3.75 | not measured | free tier shown [V] |
-| Haiku 4.5 | LLM | 1.00 | 5.00 | 2.50 | not measured | [V] |
-| Cohere Rerank 5 | reranker | unverified | n/a | n/a | n/a | [V] doc only; not a decision model |
-| OpenAI moderation | fixed classifier | free | n/a | 0 | n/a | fixed safety categories only [V] |
+| Option                               | Class            | Input $/Mtok | Output $/Mtok                 | $ per 1k decisions | Latency evidence             | Free allowance / notes                    |
+| ------------------------------------ | ---------------- | ------------ | ----------------------------- | ------------------ | ---------------------------- | ----------------------------------------- |
+| Clef-flash (CF Workers AI)           | native           | 0.038        | free                          | **0.076**          | not measured                 | 10k neurons/day ≈ 1,447 decisions/day [V] |
+| Jev 1.14 (TypeSafe)                  | native           | 0.042        | free                          | **0.084**          | P50 0.21 s on OpenRouter [S] | 64k/32k context [V]                       |
+| Clef-omni (CF)                       | native           | 0.150        | free (assumed as Clef family) | 0.30               | not measured                 | model page not fetched [V price only]     |
+| Clef 27B (CF)                        | native           | 0.240        | free                          | 0.48               | not measured                 | 65k context; ≈229/day free [V]            |
+| OpenAI Decisions API                 | native (claimed) | unpublished  | unpublished                   | n/a                | vendor claim 150 ms [S]      | limited preview; do not build on it yet   |
+| gpt-5-nano                           | LLM              | 0.05         | 0.40                          | 0.14               | not measured                 | strict Structured Outputs [V]             |
+| Llama-3.2-1B (CF)                    | LLM              | 0.027        | 0.201                         | 0.074              | not measured                 | ≈1,480/day free; quality unmeasured [V]   |
+| Llama 3.1 8B (LlamaGate, aggregator) | LLM              | 0.03         | 0.05                          | 0.065              | not measured                 | [S] only; unverified                      |
+| Llama 3.1 8B (Cerebras, aggregator)  | LLM              | 0.10         | 0.10                          | 0.21               | very fast (vendor)           | [S] only; free tier reported              |
+| gpt-6-luna                           | LLM              | 0.10         | 0.50                          | 0.25 (batch 0.125) | not measured                 | cached input $0.01 [V]                    |
+| Claude Haiku 5.5                     | LLM              | 0.10         | 0.50                          | 0.25 (batch 0.125) | not measured                 | ≤100k prompt tier [V]                     |
+| gpt-5.4-nano                         | LLM              | 0.20         | 1.25                          | 0.525              | not measured                 | [V]                                       |
+| Gemini 3.5 Flash-Lite                | LLM              | 0.30         | 2.50                          | 0.85 (batch 0.425) | not measured                 | free tier shown [V]                       |
+| DeepSeek flash, off-peak, cache miss | LLM              | 0.15         | 0.60                          | **0.36**           | not measured                 | cache hit 0.066 per 1k [V]                |
+| DeepSeek flash, peak, cache miss     | LLM              | 0.30         | 1.20                          | 0.72               | not measured                 | peak UTC windows above [V]                |
+| Gemini 3.8 Flash (promo)             | LLM              | 0.75         | 3.75                          | 1.875              | not measured                 | from 2027-01-01: 3.75 [V]                 |
+| Gemini 4 Hydrogen                    | LLM              | 1.50         | 7.50                          | 3.75               | not measured                 | free tier shown [V]                       |
+| Haiku 4.5                            | LLM              | 1.00         | 5.00                          | 2.50               | not measured                 | [V]                                       |
+| Cohere Rerank 5                      | reranker         | unverified   | n/a                           | n/a                | n/a                          | [V] doc only; not a decision model        |
+| OpenAI moderation                    | fixed classifier | free         | n/a                           | 0                  | n/a                          | fixed safety categories only [V]          |
 
 Cost per correct decision = $/1k ÷ accuracy. This is the number that matters, and it is not in the table because we have no labelled accuracy yet (see §8).
 
@@ -140,13 +141,13 @@ Latency: the only evidence in this pass is the Jev P50 figure (third-party telem
 
 ### 2.1 Mechanisms
 
-| Mechanism | How | Pros | Cons | Cost |
-|---|---|---|---|---|
-| Native probabilities (Jev, Clef) | Model outputs a distribution over fixed options, trained for calibration | Probabilities are typed, no text, free output | Calibrated on groups, not each answer [V]; order sensitivity reported [S]; vendor lock | $0.04–0.24/Mtok input |
-| Logprob-derived (LLM API) | Read `logprobs` / top-k over label tokens at the decision position | Real model distribution, no extra call | Tokenization splits labels (Jev explainer shows 0.36 → 0.98 after merging variants [V]); needs provider support; not on every endpoint **[M]** | Usually free with the call **[M]** |
-| Verbalized (LLM states a number in JSON) | Ask for `confidence` or per-option probabilities in the schema | Works on any model | Overconfident, inconsistent (Tian et al. below) | Free |
-| Sampled consistency | Run N samples, use vote share | Simple, model-agnostic | N× cost; agreement ≠ accuracy **[M]** | N× |
-| P(True) style | Ask "is this answer correct?" and read probability | Calibrates a candidate answer | Second call; needs candidate | 2× |
+| Mechanism                                | How                                                                      | Pros                                          | Cons                                                                                                                                           | Cost                               |
+| ---------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Native probabilities (Jev, Clef)         | Model outputs a distribution over fixed options, trained for calibration | Probabilities are typed, no text, free output | Calibrated on groups, not each answer [V]; order sensitivity reported [S]; vendor lock                                                         | $0.04–0.24/Mtok input              |
+| Logprob-derived (LLM API)                | Read `logprobs` / top-k over label tokens at the decision position       | Real model distribution, no extra call        | Tokenization splits labels (Jev explainer shows 0.36 → 0.98 after merging variants [V]); needs provider support; not on every endpoint **[M]** | Usually free with the call **[M]** |
+| Verbalized (LLM states a number in JSON) | Ask for `confidence` or per-option probabilities in the schema           | Works on any model                            | Overconfident, inconsistent (Tian et al. below)                                                                                                | Free                               |
+| Sampled consistency                      | Run N samples, use vote share                                            | Simple, model-agnostic                        | N× cost; agreement ≠ accuracy **[M]**                                                                                                          | N×                                 |
+| P(True) style                            | Ask "is this answer correct?" and read probability                       | Calibrates a candidate answer                 | Second call; needs candidate                                                                                                                   | 2×                                 |
 
 ### 2.2 Verbalized confidence: evidence
 
@@ -216,14 +217,14 @@ Latency: the only evidence in this pass is the Jev P50 figure (third-party telem
 
 ### 4.1 Candidate languages
 
-| Tool | What it is | Termination | Fit for us | Notes / source |
-|---|---|---|---|---|
-| CEL (Common Expression Language) | Non-Turing-complete expression language, embeddable, typed, "fast, safe" | Guaranteed (non-Turing complete) | **Good**: conditions over answers, typed; cel-go and cel-python exist | [V] https://cel.dev/ ; spec https://github.com/cel-expr/cel-spec ; Google Cloud uses it for policy and Eventarc filters [S] |
-| JsonLogic | Rules as JSON objects (`{"if":[…]}`, `{"and":[…]}`, `missing`) | Terminates (no loops) | Good for JSON-only portability | [M] https://jsonlogic.com/ |
-| OPA / Rego | Policy language, Datalog-inspired | Bounded by design | Heavier; good for access policy, not soft preferences | [M] https://www.openpolicyagent.org/docs |
-| DMN decision tables (FEEL) | OMG standard; decision tables with hit policies (UNIQUE, FIRST, COLLECT) | Table-driven | Strong for "if Q1,Q2,Q3 = yes/no/yes then Q4 = no" style tables; hit policies map to our "boost" semantics | [M] https://www.omg.org/spec/DMN |
-| Jinja (sandboxed) / Handlebars / Mustache | Templating: text output | Jinja can loop; sandbox needed | Use for **rendering instructions text**, not for logic. Output is a string. | [M] Jinja SandboxedEnvironment |
-| Nix module fixpoint | Lazy `lib.fix` over attribute sets | Only if laziness avoids the cycle | Idea only (§6) | [M] https://github.com/NixOS/nixpkgs/blob/master/lib/fixed-points.nix |
+| Tool                                      | What it is                                                               | Termination                       | Fit for us                                                                                                 | Notes / source                                                                                                              |
+| ----------------------------------------- | ------------------------------------------------------------------------ | --------------------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| CEL (Common Expression Language)          | Non-Turing-complete expression language, embeddable, typed, "fast, safe" | Guaranteed (non-Turing complete)  | **Good**: conditions over answers, typed; cel-go and cel-python exist                                      | [V] https://cel.dev/ ; spec https://github.com/cel-expr/cel-spec ; Google Cloud uses it for policy and Eventarc filters [S] |
+| JsonLogic                                 | Rules as JSON objects (`{"if":[…]}`, `{"and":[…]}`, `missing`)           | Terminates (no loops)             | Good for JSON-only portability                                                                             | [M] https://jsonlogic.com/                                                                                                  |
+| OPA / Rego                                | Policy language, Datalog-inspired                                        | Bounded by design                 | Heavier; good for access policy, not soft preferences                                                      | [M] https://www.openpolicyagent.org/docs                                                                                    |
+| DMN decision tables (FEEL)                | OMG standard; decision tables with hit policies (UNIQUE, FIRST, COLLECT) | Table-driven                      | Strong for "if Q1,Q2,Q3 = yes/no/yes then Q4 = no" style tables; hit policies map to our "boost" semantics | [M] https://www.omg.org/spec/DMN                                                                                            |
+| Jinja (sandboxed) / Handlebars / Mustache | Templating: text output                                                  | Jinja can loop; sandbox needed    | Use for **rendering instructions text**, not for logic. Output is a string.                                | [M] Jinja SandboxedEnvironment                                                                                              |
+| Nix module fixpoint                       | Lazy `lib.fix` over attribute sets                                       | Only if laziness avoids the cycle | Idea only (§6)                                                                                             | [M] https://github.com/NixOS/nixpkgs/blob/master/lib/fixed-points.nix                                                       |
 
 ### 4.2 How each handles the brief's clauses
 
@@ -234,7 +235,7 @@ Brief clauses (§7): "if 1,2,3 = yes/no/yes → Q4 = no"; "if yes/no/no → Q4 y
 - **DMN table**: one row per combination; hit policy COLLECT for additive preferences, FIRST for overrides. Easiest for humans to review. Combinatorial explosion for 3+ binary inputs is still small (8 rows).
 - **Template string** (brief's shape): fine for producing text such as "Given Q1=yes…" in the instructions, or for building the next question's `state`. Poor for logic: string output cannot be type-checked and is easy to mis-quote.
 
-**Recommendation:** conditions and effects in **CEL** (or JsonLogic if we want a JSON-only portable form). Use templates only to **render** human-readable text. The brief's "template string with access to variables" should be a *renderer* over a variables map, with logic expressed as CEL.
+**Recommendation:** conditions and effects in **CEL** (or JsonLogic if we want a JSON-only portable form). Use templates only to **render** human-readable text. The brief's "template string with access to variables" should be a _renderer_ over a variables map, with logic expressed as CEL.
 
 ### 4.3 Soft vs strong preference
 
@@ -299,6 +300,7 @@ This is the standard way to combine independent evidence (naive Bayes / logistic
 ### 5.5 Record schema (proposal)
 
 Per decision:
+
 - `decision_id`, `created_at`, `task_id`, `caller_session`, `callee_session`, `decision_type`, `schema_version`, `prompt_version` + date (brief §9).
 - `pool_id`, `route_chain` (models and pools tried, with failure class per step), `final_model`, `final_pool`, `fallback_used` (bool), `default_used` (bool).
 - `state_hash`, `state_tokens`, `questions` (ids + types), `answers_raw`, `answers_calibrated`, `calibrator_version`, `repairs` (e.g. renormalized).
@@ -309,8 +311,8 @@ Per decision:
 
 ## 6. Cycle-safe composition (pools referencing pools)
 
-- **Visited-set DFS**: standard. Mark nodes as *in progress* (grey) and *done* (black). Skip *done* nodes. An *in-progress* node is an ancestor; skipping it breaks the cycle without losing its result, because the ancestor finishes later. **[M]** standard graph algorithm (CLRS).
-- **Brief's rule** ("if a pool has already been seen, skip it"): correct only if "seen" means *done*. If "seen" also covers in-progress nodes, skipping is still correct for cycles, but the record of what the skipped pool produced must say *cycle-skipped*, not *failed*. Otherwise the error trail misreports walled providers. This distinction is the main correctness point.
+- **Visited-set DFS**: standard. Mark nodes as _in progress_ (grey) and _done_ (black). Skip _done_ nodes. An _in-progress_ node is an ancestor; skipping it breaks the cycle without losing its result, because the ancestor finishes later. **[M]** standard graph algorithm (CLRS).
+- **Brief's rule** ("if a pool has already been seen, skip it"): correct only if "seen" means _done_. If "seen" also covers in-progress nodes, skipping is still correct for cycles, but the record of what the skipped pool produced must say _cycle-skipped_, not _failed_. Otherwise the error trail misreports walled providers. This distinction is the main correctness point.
 - **Datalog / semi-naive evaluation**: pool-to-pool references as edges, "reached" as facts, evaluated to a least fixpoint. Terminates because the fact set is finite and rules are monotone. **[M]**
 - **Nix module fixpoint**: `lib.fix f = let x = f x; in x` with lazy attributes. Cycles are only safe if laziness never forces the cycle. Cyclic references that are forced yield "infinite recursion". So laziness does not solve cycles in control flow; use explicit marks instead. **[M]** nixpkgs `lib/fixed-points.nix`.
 - **Kubernetes ownerReferences**: the garbage collector walks owner graphs, and cycle handling is designed around it **[M]**. Not verified in this pass.
@@ -323,6 +325,7 @@ Per decision:
 ### 7.1 Decision rule
 
 Choose native when, on our labelled decisions:
+
 1. **Cost per correct decision** (price ÷ accuracy, at matched coverage) is lower than the best LLM option, and
 2. Calibration after recalibration is within tolerance (ECE ≤ 0.05, Brier not worse than the LLM after calibration), and
 3. Invalid-output rate is ~0 (native outputs do not need retries), and
@@ -332,35 +335,35 @@ Choose cheap LLM when the LLM's **accuracy is materially higher** (≥ 5 points 
 
 ### 7.2 Measurements needed per provider
 
-| # | Measurement | Method | Needed for |
-|---|---|---|---|
-| M1 | Accuracy vs outcome label | Label ~300–500 historical decisions from PR/issue outcomes | cost per correct |
-| M2 | ECE (10 bins), Brier, reliability diagram, selective risk | After Platt/temperature fit (cross-validated) | calibration |
-| M3 | Order sensitivity | Permute choice options 3×; flip rate of argmax | bias |
-| M4 | Repeat variance | 10 repeats per item; std of probability | stability |
-| M5 | Invalid rate, second-try success | Schema validation log | retry policy |
-| M6 | TTFT and total latency P50/P95 | Our own timing, not vendor claims | executor timeouts |
-| M7 | Realized $ per 1k | Provider usage fields; neurons from dashboard | budget |
-| M8 | Free-allowance consumption | UTC daily counter | disengage rule |
-| M9 | Context fit | Distribution of decision state tokens vs context limits (Clef-flash 24,576; Clef 65,536; Jev 64k/32k; Haiku 100k tier; DeepSeek 1M) | routing |
-| M10 | Residency / ZDR | Vendor terms (Clef and Jev docs state ZDR for enterprise) | policy |
+| #   | Measurement                                               | Method                                                                                                                              | Needed for        |
+| --- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| M1  | Accuracy vs outcome label                                 | Label ~300–500 historical decisions from PR/issue outcomes                                                                          | cost per correct  |
+| M2  | ECE (10 bins), Brier, reliability diagram, selective risk | After Platt/temperature fit (cross-validated)                                                                                       | calibration       |
+| M3  | Order sensitivity                                         | Permute choice options 3×; flip rate of argmax                                                                                      | bias              |
+| M4  | Repeat variance                                           | 10 repeats per item; std of probability                                                                                             | stability         |
+| M5  | Invalid rate, second-try success                          | Schema validation log                                                                                                               | retry policy      |
+| M6  | TTFT and total latency P50/P95                            | Our own timing, not vendor claims                                                                                                   | executor timeouts |
+| M7  | Realized $ per 1k                                         | Provider usage fields; neurons from dashboard                                                                                       | budget            |
+| M8  | Free-allowance consumption                                | UTC daily counter                                                                                                                   | disengage rule    |
+| M9  | Context fit                                               | Distribution of decision state tokens vs context limits (Clef-flash 24,576; Clef 65,536; Jev 64k/32k; Haiku 100k tier; DeepSeek 1M) | routing           |
+| M10 | Residency / ZDR                                           | Vendor terms (Clef and Jev docs state ZDR for enterprise)                                                                           | policy            |
 
 ### 7.3 Provisional answer per provider (from public prices and docs only)
 
-| Provider / model | Class | Provisional answer | Why | What would change it |
-|---|---|---|---|---|
-| Cloudflare Clef-flash | native | **Worth it, default tier while in the free allowance** | $0.076/1k; output free; ~1.4k/day free | M1 accuracy below LLM on our decisions; 24k context too small for long states |
-| Cloudflare Clef 27B | native | **Worth testing for hard decisions** | 65k context; $0.48/1k | If its accuracy does not beat Clef-flash enough to justify 6× price |
-| TypeSafe Jev 1.14 | native | **Worth it provisionally; the cheapest paid native option** | $0.084/1k; 64k/32k context; multi-question packing | Calibration claim fails M2; order-sensitivity fails M3; vendor concentration |
-| OpenAI Decisions API | native (unpublished) | **Wait** | No schema, no price, limited preview | Public contract and price |
-| OpenAI gpt-6-luna / gpt-5-nano (strict schema) | LLM | **Last-resort decider, measure against native** | $0.14–0.25/1k; strict schema makes invalid output near-zero | Beats native on M1 at ≤2× cost |
-| Claude Haiku 5.5 | LLM | **Only if Anthropic-only constraint; otherwise comparator** | $0.25/1k; tool-forced JSON; no native probabilities | Same as above |
-| DeepSeek flash (off-peak) | LLM | **Cheap-LLM tier for non-urgent batch decisions** | $0.36/1k; off-peak halves price; 1M context; cache hits $0.066/1k | Off-peak schedule conflicts with latency needs |
-| Gemini 3.5 Flash-Lite | LLM | **Free-tier candidate; paid comparator** | Free tier shown; $0.85/1k paid | Free-tier rate limits and data-use terms (unverified) |
-| Groq / Cerebras small fast models | LLM (very fast) | **"Super-fast free" candidate per brief §4; validate JSON** | Third-party prices and free-tier reports | Catalogue churn (reported); JSON validity |
-| Local classifier (ONNX / embeddings + LR / SetFit) | local | **Not yet; build after 300+ labels** | Zero marginal cost; no labels now | Labels exist; latency and privacy wins |
-| Cohere Rerank | reranker | **Retrieval ranking only, not decisions** | Not a multi-question decision model | Price unverified |
-| OpenAI moderation | fixed classifier | **Safety gate only** | Free; fixed categories; no injection category | — |
+| Provider / model                                   | Class                | Provisional answer                                          | Why                                                               | What would change it                                                          |
+| -------------------------------------------------- | -------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Cloudflare Clef-flash                              | native               | **Worth it, default tier while in the free allowance**      | $0.076/1k; output free; ~1.4k/day free                            | M1 accuracy below LLM on our decisions; 24k context too small for long states |
+| Cloudflare Clef 27B                                | native               | **Worth testing for hard decisions**                        | 65k context; $0.48/1k                                             | If its accuracy does not beat Clef-flash enough to justify 6× price           |
+| TypeSafe Jev 1.14                                  | native               | **Worth it provisionally; the cheapest paid native option** | $0.084/1k; 64k/32k context; multi-question packing                | Calibration claim fails M2; order-sensitivity fails M3; vendor concentration  |
+| OpenAI Decisions API                               | native (unpublished) | **Wait**                                                    | No schema, no price, limited preview                              | Public contract and price                                                     |
+| OpenAI gpt-6-luna / gpt-5-nano (strict schema)     | LLM                  | **Last-resort decider, measure against native**             | $0.14–0.25/1k; strict schema makes invalid output near-zero       | Beats native on M1 at ≤2× cost                                                |
+| Claude Haiku 5.5                                   | LLM                  | **Only if Anthropic-only constraint; otherwise comparator** | $0.25/1k; tool-forced JSON; no native probabilities               | Same as above                                                                 |
+| DeepSeek flash (off-peak)                          | LLM                  | **Cheap-LLM tier for non-urgent batch decisions**           | $0.36/1k; off-peak halves price; 1M context; cache hits $0.066/1k | Off-peak schedule conflicts with latency needs                                |
+| Gemini 3.5 Flash-Lite                              | LLM                  | **Free-tier candidate; paid comparator**                    | Free tier shown; $0.85/1k paid                                    | Free-tier rate limits and data-use terms (unverified)                         |
+| Groq / Cerebras small fast models                  | LLM (very fast)      | **"Super-fast free" candidate per brief §4; validate JSON** | Third-party prices and free-tier reports                          | Catalogue churn (reported); JSON validity                                     |
+| Local classifier (ONNX / embeddings + LR / SetFit) | local                | **Not yet; build after 300+ labels**                        | Zero marginal cost; no labels now                                 | Labels exist; latency and privacy wins                                        |
+| Cohere Rerank                                      | reranker             | **Retrieval ranking only, not decisions**                   | Not a multi-question decision model                               | Price unverified                                                              |
+| OpenAI moderation                                  | fixed classifier     | **Safety gate only**                                        | Free; fixed categories; no injection category                     | —                                                                             |
 
 ### 7.4 Answer to the brief's question
 
@@ -376,32 +379,32 @@ Is a native decision model worth it, or is a cheap LLM (DeepSeek flash class) th
 
 Each option lists placement (V2/V3/V4), cost and main risk. "Pool" means decision pool; "executor" is the decision skill/runbook/mcpx tool.
 
-| # | Option | Covers | Placement | Cost / effort | Main risk |
-|---|---|---|---|---|---|
-| O1 | Adopt systemone door as the native tier; route `{state, questions}` only; compile clauses before the call | Endpoint, executor | V2 | Low; door exists | Door is Clef-only; Jev access path to confirm |
-| O2 | Ordered pool: native free (Clef-flash, Workers AI allowance) → native paid (Jev) → LLM free (Gemini, Groq/Cerebras) → LLM PAYG (DeepSeek, gpt-5-nano) → last resort (luna/Haiku) → default | Decision pool | V2 | Medium | Free allowances are small; pool order must follow measured cost per correct |
-| O3 | Daily neuron/token budget counter per provider, disengage at budget, not only at 429 | Pool, executor | V2 | Low | Paid Workers AI has no hard stop; counter must be ours |
-| O4 | Executor skill with strict input/output schema (choice, score, noul), returns validated probabilities | Executor | V2 | Medium | Two input formats in brief; need normalizer |
-| O5 | Invalid-JSON path: class failures; repair sums locally; retry 2× with schema + errors + hint; then next route; then default | Executor, retry | V2 | Low | Retry cost in tokens; thresholds are guesses |
-| O6 | Constrained decoding where available (OpenAI strict, llama.cpp grammar, XGrammar for self-hosted) | Executor | V2 for APIs; V3 for local | Low for API | Reasoning quality on constrained paths (CRANE claim, unverified) |
-| O7 | Per-decision ID with 4 numeric gauges (caller/callee correct/wrong, 0–5) in our table; export to Langfuse | Feedback record | V2 | Low | Gauge meaning drift; need score configs |
-| O8 | Full probability vector logged + prompt version + model version (no argmax-only logs) | Feedback record | V2 | Low | Storage growth (brief §3 already says measure it) |
-| O9 | Outcome labels as a set in our table; Langfuse Boolean per label for dashboards | Feedback record | V2 | Low–medium | Label taxonomy churn |
-| O10 | `Decision-Id:` git trailer + task link so PR/revert outcomes join by key | Feedback, attribution | V2 | Low | Discipline in every session; needs convention in PR skill |
-| O11 | Conditional layer as CEL effect expressions over answers; effects are log-odds boosts, defaults, narrowing | Conditional layer | V3 | Medium | Rule stacking; need caps and tests |
-| O12 | Conditional layer as JsonLogic (JSON-only portable form) | Conditional layer | V3 (alt) | Medium | Verbose; weaker tooling than CEL |
-| O13 | DMN-style decision tables for small, human-reviewed combinations (≤ 8 rows) | Conditional layer | V3 | Medium | Explosion beyond a few inputs |
-| O14 | `x-clauses` envelope key compiled by the executor; endpoint contract unchanged | Conditional layer, protocol | V2 for the envelope; V3 for clause features | Low | Keep `x-` naming; check JSON Schema annotation rule |
-| O15 | Dependent questions as sequential calls with answers in `state`; CPT for ≤3-parent groups | Dependent probabilities | V3 | Medium | Error compounding; use probabilities as soft evidence |
-| O16 | Calibration layer: Platt or temperature per decision type and model, versioned | Probabilities | V3 (after labels) | Medium; needs labels | Label scarcity; drift |
-| O17 | Permutation test on choice order before trusting a model in a pool | Model evaluation | V2 | Low | Cost of 3× calls for evaluation only |
-| O18 | Offline replay of logged decisions against candidate models (counterfactual via stored inputs and probability vectors) | Evaluation | V3 | Medium | Needs stored state (retention policy) |
-| O19 | Exploration on near-tie pools to create real propensities for IPS | Learning | V4 | Medium | Costs quality on exploration; needs guardrails |
-| O20 | Cycle-safe DFS with grey/black marks and `cycle-skipped` outcome for pools | Pool traversal | V2 | Low | Mislabelled outcomes if skipping is recorded as failure |
-| O21 | Nix-style fixpoint for mutual references that produce values | Pool/weights | V4 | High | Infinite recursion risk; not needed for failover |
-| O22 | Local classifier (ONNX / embeddings + LR / SetFit) trained on our labels as a free tier | Pool | V3–V4 | Medium–high | Needs 300+ labels; maintenance |
-| O23 | Human bulk-review UI (review worked items, sets, labels, reprioritise queue) | Feedback capture | V3 | High | Scope creep; start with CLI/label file |
-| O24 | Use the OpenAI Decisions API as a pool member once it has a public contract | Pool | V4 | Low once published | Unknown contract and price; preview access |
+| #   | Option                                                                                                                                                                                     | Covers                      | Placement                                   | Cost / effort        | Main risk                                                                   |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------- | ------------------------------------------- | -------------------- | --------------------------------------------------------------------------- |
+| O1  | Adopt systemone door as the native tier; route `{state, questions}` only; compile clauses before the call                                                                                  | Endpoint, executor          | V2                                          | Low; door exists     | Door is Clef-only; Jev access path to confirm                               |
+| O2  | Ordered pool: native free (Clef-flash, Workers AI allowance) → native paid (Jev) → LLM free (Gemini, Groq/Cerebras) → LLM PAYG (DeepSeek, gpt-5-nano) → last resort (luna/Haiku) → default | Decision pool               | V2                                          | Medium               | Free allowances are small; pool order must follow measured cost per correct |
+| O3  | Daily neuron/token budget counter per provider, disengage at budget, not only at 429                                                                                                       | Pool, executor              | V2                                          | Low                  | Paid Workers AI has no hard stop; counter must be ours                      |
+| O4  | Executor skill with strict input/output schema (choice, score, noul), returns validated probabilities                                                                                      | Executor                    | V2                                          | Medium               | Two input formats in brief; need normalizer                                 |
+| O5  | Invalid-JSON path: class failures; repair sums locally; retry 2× with schema + errors + hint; then next route; then default                                                                | Executor, retry             | V2                                          | Low                  | Retry cost in tokens; thresholds are guesses                                |
+| O6  | Constrained decoding where available (OpenAI strict, llama.cpp grammar, XGrammar for self-hosted)                                                                                          | Executor                    | V2 for APIs; V3 for local                   | Low for API          | Reasoning quality on constrained paths (CRANE claim, unverified)            |
+| O7  | Per-decision ID with 4 numeric gauges (caller/callee correct/wrong, 0–5) in our table; export to Langfuse                                                                                  | Feedback record             | V2                                          | Low                  | Gauge meaning drift; need score configs                                     |
+| O8  | Full probability vector logged + prompt version + model version (no argmax-only logs)                                                                                                      | Feedback record             | V2                                          | Low                  | Storage growth (brief §3 already says measure it)                           |
+| O9  | Outcome labels as a set in our table; Langfuse Boolean per label for dashboards                                                                                                            | Feedback record             | V2                                          | Low–medium           | Label taxonomy churn                                                        |
+| O10 | `Decision-Id:` git trailer + task link so PR/revert outcomes join by key                                                                                                                   | Feedback, attribution       | V2                                          | Low                  | Discipline in every session; needs convention in PR skill                   |
+| O11 | Conditional layer as CEL effect expressions over answers; effects are log-odds boosts, defaults, narrowing                                                                                 | Conditional layer           | V3                                          | Medium               | Rule stacking; need caps and tests                                          |
+| O12 | Conditional layer as JsonLogic (JSON-only portable form)                                                                                                                                   | Conditional layer           | V3 (alt)                                    | Medium               | Verbose; weaker tooling than CEL                                            |
+| O13 | DMN-style decision tables for small, human-reviewed combinations (≤ 8 rows)                                                                                                                | Conditional layer           | V3                                          | Medium               | Explosion beyond a few inputs                                               |
+| O14 | `x-clauses` envelope key compiled by the executor; endpoint contract unchanged                                                                                                             | Conditional layer, protocol | V2 for the envelope; V3 for clause features | Low                  | Keep `x-` naming; check JSON Schema annotation rule                         |
+| O15 | Dependent questions as sequential calls with answers in `state`; CPT for ≤3-parent groups                                                                                                  | Dependent probabilities     | V3                                          | Medium               | Error compounding; use probabilities as soft evidence                       |
+| O16 | Calibration layer: Platt or temperature per decision type and model, versioned                                                                                                             | Probabilities               | V3 (after labels)                           | Medium; needs labels | Label scarcity; drift                                                       |
+| O17 | Permutation test on choice order before trusting a model in a pool                                                                                                                         | Model evaluation            | V2                                          | Low                  | Cost of 3× calls for evaluation only                                        |
+| O18 | Offline replay of logged decisions against candidate models (counterfactual via stored inputs and probability vectors)                                                                     | Evaluation                  | V3                                          | Medium               | Needs stored state (retention policy)                                       |
+| O19 | Exploration on near-tie pools to create real propensities for IPS                                                                                                                          | Learning                    | V4                                          | Medium               | Costs quality on exploration; needs guardrails                              |
+| O20 | Cycle-safe DFS with grey/black marks and `cycle-skipped` outcome for pools                                                                                                                 | Pool traversal              | V2                                          | Low                  | Mislabelled outcomes if skipping is recorded as failure                     |
+| O21 | Nix-style fixpoint for mutual references that produce values                                                                                                                               | Pool/weights                | V4                                          | High                 | Infinite recursion risk; not needed for failover                            |
+| O22 | Local classifier (ONNX / embeddings + LR / SetFit) trained on our labels as a free tier                                                                                                    | Pool                        | V3–V4                                       | Medium–high          | Needs 300+ labels; maintenance                                              |
+| O23 | Human bulk-review UI (review worked items, sets, labels, reprioritise queue)                                                                                                               | Feedback capture            | V3                                          | High                 | Scope creep; start with CLI/label file                                      |
+| O24 | Use the OpenAI Decisions API as a pool member once it has a public contract                                                                                                                | Pool                        | V4                                          | Low once published   | Unknown contract and price; preview access                                  |
 
 Recommended first slice (V2): O1, O2, O3, O4, O5, O7, O8, O10, O14, O17, O20. These are low-effort and make the data needed for the V3 decisions.
 

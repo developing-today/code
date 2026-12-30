@@ -3,6 +3,8 @@ id = "aurora-reach"
 name = "Aurora Reach"
 version = "0.3.0"
 description = "Steer a speedboat, dodge krakens and tow castaways against the clock in Wake Rush. Try turn-based Last Rescue or join the shared ocean."
+primary_genre = "arcade"
+genres = ["arcade", "adventure"]
 
 [program]
 kind = "roc-world"

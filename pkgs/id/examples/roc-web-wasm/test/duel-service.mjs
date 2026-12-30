@@ -1,6 +1,8 @@
 // Test-only, forked by room-continuation.mjs. No standalone arguments.
-// The child owns the only SQLite writer and all Plaza instances. This
-// loopback protocol and synthetic roster are fixtures, not a public API.
+// The child owns the only SQLite writer and all Plaza ABI v1 instances
+// (`../../roc-world/ABI.md`: `plaza_init`, `plaza_update`, `plaza_view`,
+// `plaza_snapshot`, `plaza_restore`). This loopback protocol and
+// synthetic roster are fixtures, not a public API.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";

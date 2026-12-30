@@ -50,6 +50,12 @@ pub enum DelegationError {
     /// longer the relay's capability.
     #[error("the delegation lease {0:?} is no longer live")]
     DelegationLapsed(LeaseId),
+    /// The holder or delegate identifier is empty or whitespace-only.
+    #[error("holder and delegate identifiers must not be empty or whitespace-only")]
+    InvalidPrincipal,
+    /// A holder cannot delegate renewal authority to itself.
+    #[error("holder cannot delegate renewal authority to itself")]
+    SelfDelegation,
     /// The grantor refused the underlying lease operation.
     #[error(transparent)]
     Lease(#[from] LeaseError),
@@ -78,6 +84,12 @@ impl RenewalDelegation {
         desired_ttl_ms: u64,
         now_ms: u64,
     ) -> Result<(Self, WireLease), DelegationError> {
+        if holder.trim().is_empty() || delegate.trim().is_empty() {
+            return Err(DelegationError::InvalidPrincipal);
+        }
+        if holder == delegate {
+            return Err(DelegationError::SelfDelegation);
+        }
         if leases.is_empty() {
             return Err(DelegationError::Empty);
         }
@@ -93,6 +105,9 @@ impl RenewalDelegation {
             })?;
             if lease.holder != holder {
                 return Err(LeaseError::WrongHolder(*id).into());
+            }
+            if !lease.renewable || lease.max_renew_ttl_ms == 0 {
+                return Err(LeaseError::NotRenewable(*id).into());
             }
         }
         let capability = table.grant(
@@ -130,7 +145,7 @@ impl RenewalDelegation {
         now_ms: u64,
     ) -> Result<WireLease, DelegationError> {
         self.check(table, presenter, now_ms)?;
-        if !self.leases.contains(&id) {
+        if id == self.delegation || !self.leases.contains(&id) {
             return Err(DelegationError::NotCovered(id));
         }
         Ok(table.renew(id, &self.holder, desired_ttl_ms, now_ms)?)
@@ -319,6 +334,69 @@ mod tests {
         assert_eq!(
             answers[&LeaseId(99)],
             Err(DelegationError::NotCovered(LeaseId(99)))
+        );
+    }
+
+    #[test]
+    fn self_delegation_blank_principals_and_nonrenewable_leases_are_refused() {
+        let (mut table, session, _) = delegated();
+        assert_eq!(
+            RenewalDelegation::grant(
+                &mut table,
+                HOLDER,
+                HOLDER,
+                BTreeSet::from([session.id]),
+                [9; 32],
+                1_000,
+                0,
+            ),
+            Err(DelegationError::SelfDelegation)
+        );
+        assert_eq!(
+            RenewalDelegation::grant(
+                &mut table,
+                HOLDER,
+                "   ",
+                BTreeSet::from([session.id]),
+                [9; 32],
+                1_000,
+                0,
+            ),
+            Err(DelegationError::InvalidPrincipal)
+        );
+        table.set_policy(
+            LeaseDomain::GrantHold,
+            LeasePolicy {
+                max_ttl_ms: 5_000,
+                max_renew_ttl_ms: 0,
+                renewable: false,
+                exclusive: false,
+            },
+        );
+        let hold = table
+            .grant(LeaseDomain::GrantHold, HOLDER, [4; 32], 5_000, 0)
+            .unwrap();
+        assert_eq!(
+            RenewalDelegation::grant(
+                &mut table,
+                HOLDER,
+                RELAY,
+                BTreeSet::from([hold.id]),
+                [9; 32],
+                1_000,
+                0,
+            ),
+            Err(DelegationError::Lease(LeaseError::NotRenewable(hold.id)))
+        );
+    }
+
+    #[test]
+    fn delegation_cannot_renew_its_own_capability_lease() {
+        let (mut table, _session, mut delegation) = delegated();
+        delegation.leases.insert(delegation.delegation);
+        assert_eq!(
+            delegation.renew(&mut table, RELAY, delegation.delegation, 1_000, 1_000),
+            Err(DelegationError::NotCovered(delegation.delegation))
         );
     }
 }

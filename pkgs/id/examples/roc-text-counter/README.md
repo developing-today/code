@@ -4,8 +4,9 @@ The no-Screen legacy-text world program used by `id`'s multiplayer service.
 Unlike `../roc-counter`, it imports no platform modules at all: `view` and
 `layout` return the plain UTF-8 text `count=N`, which the host presents as-is
 rather than as a screen document. The host owns the authoritative state; guests
-send `inc`, and every participant sees the returned `count=N` presentation over
-either Iroh or WebSocket. It also demonstrates the `records` export
+send exact `inc` (without trimming, unlike `../roc-counter` which calls
+`RocText.trim`), and every participant sees the returned `count=N` presentation
+over either Iroh or WebSocket. It also demonstrates the `records` export
 (structured data mirroring).
 
 This example is deliberately minimal: it exists so the legacy text
@@ -26,8 +27,14 @@ ROC=/path/to/roc ZIG=zig ./build.sh
 The world platform lives once in `../roc-world` and is shared by every example
 app (see `../roc-world/README.md`). The checked-in `roc_platform_abi.zig` there
 is generated Roc ABI code; keep the compiler build pinned when regenerating.
-`build.sh` builds the freestanding Zig host, compiles `main.roc` against it,
-then validates the result with `wasm-tools`.
+`build.sh` sources `../roc-toolchain.sh` (enforcing the pinned Roc nightly in
+`../../nix/roc-version`), builds the freestanding Zig host, compiles `main.roc`
+with `--target=wasm32 --wasm-memory=8454144`, shrinks the output with
+`wasm-opt -Os --all-features` and `wasm-tools strip` (keeping the `name` section
+for Wasmtime trap traces, targeting `<= 1 MiB`), and validates the import-free
+module with `wasm-tools validate`. The resulting module exports all 16
+[Plaza ABI v1](../roc-world/ABI.md) `plaza_*` symbols (including
+`plaza_compiler_dialect_version` and `plaza_state_codec_version`) plus `memory`.
 
 ## Run a hosted world
 

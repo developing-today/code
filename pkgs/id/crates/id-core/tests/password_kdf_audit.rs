@@ -15,7 +15,12 @@ fn key_envelope_passphrase_kdf_is_argon2id() {
         .matches("Argon2::new(Algorithm::Argon2id, Version::V0x13, params)")
         .count();
     assert_eq!(argon2id_constructions, 2);
-    assert_eq!(KEY_ENVELOPE_SOURCE.matches(".hash_password_into(passphrase,").count(), 2);
+    assert_eq!(
+        KEY_ENVELOPE_SOURCE
+            .matches(".hash_password_into(passphrase,")
+            .count(),
+        2
+    );
     assert!(KEY_ENVELOPE_SOURCE.contains("const KDF_ARGON2ID: u8 = 1;"));
     assert!(!KEY_ENVELOPE_SOURCE.contains("Hkdf"));
 }

@@ -28,9 +28,9 @@ JSON shapes, field order, note placement and fatal messages mirror the
 Python, and the parity tests diff rendered envelopes and SQL strings against
 fixtures recorded from the production Python module.
 
-## The 81 public modules, grouped by job
+## The 82 public modules, grouped by job
 
-`lib.rs` declares 81 public modules. Grouped by the job they do:
+`lib.rs` declares 82 public modules. Grouped by the job they do:
 
 ### Retrieval
 
@@ -111,6 +111,7 @@ fixtures recorded from the production Python module.
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `classification`    | The classification record model: records, provenance, and the effective classification composed from records. Unknown, missing or malformed sensitivity fails closed to secret-bearing. The one module with no module-doc header and no `lib.rs` re-export — reach it as `atlas_core::classification`                                                                                                           |
 | `classify`          | The classification operating procedure: the unclassified-remainder sweep and schema-change review. The `atlas-classify` binary is its front end                                                                                                                                                                                                                                                                 |
+| `launchpad`         | The per-user search ceiling: admits public GitHub data, ID-graph internal data, and the signed-in user's own data, while excluding secret, other-user private, and unattributed content                                                                                                                                                                                                                         |
 | `detect`            | Source detection: passes over plain trees, git trees and row stores, producing a versioned ledger of per-path and per-table verdicts                                                                                                                                                                                                                                                                            |
 | `c8_fingerprint`    | The C8 error-investigation fingerprint core: error-string normalisation, fingerprints, occurrence grouping and evidence bundles. Pure types and derivations; no telemetry search                                                                                                                                                                                                                                |
 | `c8_first_observed` | The C8-E first-observed search (follow-on #16674): searches retained telemetry occurrences for the first observed occurrence of an exact error fingerprint — authorized scopes first (excluded records are invisible, never counted), the search window and retention floor stated on every result, and first-observed vs earliest-retained labelling delegated to the fingerprint core                         |

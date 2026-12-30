@@ -3,7 +3,7 @@ import cells.Game
 CellsBlinker := {}.{}
 
 fresh : Game.State
-fresh = (Game.program.update)((Game.program.init)(42), 1, "clear")
+fresh = (Game.program.update)((Game.program.init)(1), 1, "clear")
 
 centered : Game.State
 centered = List.fold([
@@ -19,16 +19,19 @@ boundary = List.fold([
     "{\"kind\":\"SetLive\",\"x\":4,\"y\":3}",
 ], fresh, |state, input| (Game.program.update)(state, 1, input))
 
-# Literal row-major B3/S23 results: horizontal/vertical center blinker.
+# Use classic 5x5 and check the row-major board independently of v2 metadata.
 expect {
     vertical = (Game.program.update)(centered, 1, "step")
     checkpoint = (Game.program.snapshot)(vertical)
     recovered = (Game.program.restore)(checkpoint)
     next = (Game.program.update)(recovered, 1, "{\"kind\":\"Step\"}")
     uninterrupted = (Game.program.update)(vertical, 1, "step")
-    checkpoint == "{\"v\":1,\"generation\":1,\"cells\":\".......#....#....#.......\",\"outcome\":\"stepped\"}" and
+    vertical.width == 5 and vertical.height == 5 and !vertical.toroidal and
+        vertical.generation == 1 and vertical.outcome == "stepped" and
+        Str.contains(checkpoint, "\"cells\":\".......#....#....#.......\"") and
         (Game.program.snapshot)(recovered) == checkpoint and
-        (Game.program.snapshot)(next) == "{\"v\":1,\"generation\":2,\"cells\":\"...........###...........\",\"outcome\":\"stepped\"}" and
+        next.generation == 2 and next.outcome == "stepped" and
+        Str.contains((Game.program.snapshot)(next), "\"cells\":\"...........###...........\"") and
         (Game.program.records)(next) == (Game.program.records)(uninterrupted)
 }
 
@@ -38,6 +41,9 @@ expect {
     checkpoint = (Game.program.snapshot)(remainder)
     recovered = (Game.program.restore)(checkpoint)
     gone = (Game.program.update)(recovered, 1, "{\"kind\":\"Step\"}")
-    checkpoint == "{\"v\":1,\"generation\":1,\"cells\":\".............##..........\",\"outcome\":\"stepped\"}" and
-        (Game.program.snapshot)(gone) == "{\"v\":1,\"generation\":2,\"cells\":\".........................\",\"outcome\":\"stepped\"}"
+    !remainder.toroidal and remainder.generation == 1 and
+        Str.contains(checkpoint, "\"cells\":\".............##..........\"") and
+        (Game.program.snapshot)(recovered) == checkpoint and
+        gone.generation == 2 and gone.outcome == "stepped" and
+        Str.contains((Game.program.snapshot)(gone), "\"cells\":\".........................\"")
 }

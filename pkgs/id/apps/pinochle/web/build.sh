@@ -14,3 +14,5 @@ mv pinochle-web.wasm.opt pinochle-web.wasm
 $WASM_TOOLS strip pinochle-web.wasm -o pinochle-web.wasm.stripped
 mv pinochle-web.wasm.stripped pinochle-web.wasm
 $WASM_TOOLS validate pinochle-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget pinochle pinochle-web.wasm

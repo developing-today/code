@@ -193,4 +193,4 @@ if ! grep -q 'mktemp' "$tmp/empty-mktemp.out"; then
   exit 1
 fi
 
-echo 'just-recipes-check tests passed' 
+echo 'just-recipes-check tests passed'

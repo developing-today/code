@@ -26,7 +26,10 @@ fn bitmask_round_trip_and_attenuation_enforce_subset_only() {
     assert!(!guest.is_moderator());
     assert_eq!(guest.attenuate(WorldScopes::JOIN), None);
     let delegator = guest.union(WorldScopes::DELEGATE);
-    assert_eq!(delegator.attenuate(WorldScopes::JOIN), Some(WorldScopes::JOIN));
+    assert_eq!(
+        delegator.attenuate(WorldScopes::JOIN),
+        Some(WorldScopes::JOIN)
+    );
     assert_eq!(delegator.attenuate(WorldScopes::BUILDER), None);
 }
 

@@ -3,6 +3,8 @@ id = "tile-grout-calc"
 name = "Tile & Grout Calculator"
 version = "0.1.0"
 description = "Tiles needed with cuts and waste, grout volume from joint width, depth and tile size, and box counts."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

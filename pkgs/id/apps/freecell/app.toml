@@ -3,6 +3,8 @@ id = "freecell"
 name = "FreeCell"
 version = "0.1.0"
 description = "FreeCell solitaire with classic numbered deals, four free cells, supermoves sized by free cells and empty columns, and safe auto-play to the home piles."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

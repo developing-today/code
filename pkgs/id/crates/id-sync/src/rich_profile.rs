@@ -367,28 +367,38 @@ fn validate_https_url(url: &str) -> Result<(), RichProfileError> {
         if !suffix.is_empty() {
             validate_port(suffix)?;
         }
-        &authority[1..end]
+        let ipv6 = &authority[1..end];
+        if ipv6.parse::<std::net::Ipv6Addr>().is_err() {
+            return Err(RichProfileError::InvalidAsset(
+                "invalid IPv6 literal host".to_owned(),
+            ));
+        }
+        ipv6
     } else if let Some((host, port_suffix)) = authority.split_once(':') {
-        if port_suffix.is_empty() || !port_suffix.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(RichProfileError::InvalidAsset(
-                "malformed url port".to_owned(),
-            ));
-        }
-        let port: u16 = port_suffix
-            .parse()
-            .map_err(|_| RichProfileError::InvalidAsset("invalid url port".to_owned()))?;
-        if port == 0 {
-            return Err(RichProfileError::InvalidAsset(
-                "url port must be non-zero".to_owned(),
-            ));
-        }
+        validate_port_digits(port_suffix)?;
+        validate_dns_or_ipv4_host(host)?;
         host
     } else {
+        validate_dns_or_ipv4_host(authority)?;
         authority
     };
     if host.is_empty() {
         return Err(RichProfileError::InvalidAsset(
             "asset url host is empty".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_dns_or_ipv4_host(host: &str) -> Result<(), RichProfileError> {
+    if host.is_empty() {
+        return Err(RichProfileError::InvalidAsset(
+            "asset url host is empty".to_owned(),
+        ));
+    }
+    if host.bytes().all(|b| b == b'.') || host.starts_with('.') || host.contains("..") {
+        return Err(RichProfileError::InvalidAsset(
+            "asset url host is dot-only or has empty label".to_owned(),
         ));
     }
     Ok(())
@@ -400,28 +410,40 @@ fn validate_port(suffix: &str) -> Result<(), RichProfileError> {
             "malformed IPv6 authority suffix".to_owned(),
         ));
     };
+    validate_port_digits(digits)
+}
+
+fn validate_port_digits(digits: &str) -> Result<(), RichProfileError> {
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return Err(RichProfileError::InvalidAsset(
             "malformed url port".to_owned(),
         ));
     }
-    let port: u16 = digits
-        .parse()
-        .map_err(|_| RichProfileError::InvalidAsset("invalid url port".to_owned()))?;
-    if port == 0 {
+    if digits.starts_with('0') {
         return Err(RichProfileError::InvalidAsset(
-            "url port must be non-zero".to_owned(),
+            "url port must be non-zero without leading zeros".to_owned(),
         ));
     }
+    let _port: u16 = digits
+        .parse()
+        .map_err(|_| RichProfileError::InvalidAsset("invalid url port".to_owned()))?;
     Ok(())
 }
 
 fn has_forbidden_percent_escape(url: &str) -> bool {
     let bytes = url.as_bytes();
-    for win in bytes.windows(3) {
-        if win[0] == b'%' {
-            let h1 = win[1].to_ascii_lowercase();
-            let h2 = win[2].to_ascii_lowercase();
+    for i in 0..bytes.len() {
+        if bytes[i] != b'%' {
+            continue;
+        }
+        // Unwrap single or multi-level `%25` encoding layers (e.g. `%250d`, `%250a`, `%2500`).
+        let mut j = i + 1;
+        while j + 2 <= bytes.len() && bytes[j] == b'2' && bytes[j + 1] == b'5' {
+            j += 2;
+        }
+        if j + 2 <= bytes.len() {
+            let h1 = bytes[j].to_ascii_lowercase();
+            let h2 = bytes[j + 1].to_ascii_lowercase();
             if h1 == b'0' && matches!(h2, b'0' | b'a' | b'd') {
                 return true;
             }
@@ -431,10 +453,7 @@ fn has_forbidden_percent_escape(url: &str) -> bool {
 }
 
 fn is_forbidden_url_char(ch: char) -> bool {
-    ch == '\\'
-        || is_forbidden_id_char(ch)
-        || ch.is_whitespace()
-        || matches!(ch, '\u{200c}' | '\u{200d}')
+    ch == '\\' || is_forbidden_id_char(ch) || ch.is_whitespace()
 }
 
 fn validate_mime_type(mime: &str) -> Result<(), RichProfileError> {

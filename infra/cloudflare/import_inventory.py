@@ -36,6 +36,7 @@ SUPPORTED_RESOURCE_TYPES = {
     "cloudflare_zone_setting",
     "cloudflare_r2_bucket",
     "cloudflare_r2_custom_domain",
+    "cloudflare_workers_custom_domain",
     "cloudflare_certificate_pack",
     "cloudflare_origin_ca_certificate",
 }
@@ -566,6 +567,14 @@ def _live_item_key(
             str(item.get("bucket_name", "")),
             _norm_host(str(item.get("domain", ""))),
         )
+    if category == "workers_custom_domains":
+        acct = str(item.get("account_id") or default_account or "")
+        return (
+            "cloudflare_workers_custom_domain",
+            acct,
+            str(item.get("zone_id", "")),
+            _norm_host(str(item.get("hostname", ""))),
+        )
     if category == "certificate_packs":
         return (
             "cloudflare_certificate_pack",
@@ -600,6 +609,7 @@ def reconcile(
     zone_settings = _extract_list(snapshot, "zone_settings")
     r2_buckets = _extract_list(snapshot, "r2_buckets")
     r2_custom_domains = _extract_list(snapshot, "r2_custom_domains")
+    workers_custom_domains = _extract_list(snapshot, "workers_custom_domains")
     cert_packs = _extract_list(snapshot, "certificate_packs")
     origin_certs = _extract_list(snapshot, "origin_ca_certificates")
 
@@ -1087,6 +1097,98 @@ def reconcile(
                     reason=f"no live R2 custom domain '{domain}' on bucket '{bname_str}'",
                 )
 
+        elif res.resource_type == "cloudflare_workers_custom_domain":
+            acct = _resolve_scalar(
+                res.attrs.get("account_id"),
+                config,
+                account_id,
+                zone_ids_by_addr,
+                bucket_names_by_addr,
+            )
+            acct_str = str(acct).strip() if isinstance(acct, str) else ""
+            zid = _resolve_scalar(
+                res.attrs.get("zone_id"),
+                config,
+                account_id,
+                zone_ids_by_addr,
+                bucket_names_by_addr,
+            )
+            zid_str = str(zid).strip() if isinstance(zid, str) else ""
+            raw_host = str(res.attrs.get("hostname", ""))
+            # The parser leaves ${each.key} templates unexpanded inside
+            # string values; the instance key is the substituted value.
+            if "${each.key}" in raw_host and res.each_key:
+                raw_host = raw_host.replace("${each.key}", res.each_key)
+            hostname = _norm_host(raw_host)
+            service = str(res.attrs.get("service", "")).strip()
+            if not zid_str:
+                record_entry(
+                    res,
+                    "declared-missing-live",
+                    reason="target zone is not present in live snapshot",
+                )
+                continue
+            matches = [
+                d
+                for d in workers_custom_domains
+                if _norm_host(str(d.get("hostname", ""))) == hostname
+                and str(d.get("zone_id", "")).strip() == zid_str
+            ]
+            if len(matches) == 1:
+                m = matches[0]
+                mid = str(m.get("id", "")).strip()
+                m_service = str(m.get("service", "")).strip()
+                if not mid:
+                    record_entry(
+                        res,
+                        "ambiguous",
+                        reason="live Workers custom domain match is missing id",
+                    )
+                elif service and m_service and m_service != service:
+                    record_entry(
+                        res,
+                        "ambiguous",
+                        reason=(
+                            f"live Workers custom domain '{hostname}' is "
+                            f"attached to service '{m_service}', not '{service}'"
+                        ),
+                        candidates=[
+                            f"{m.get('account_id') or acct_str or account_id or ''}/{mid}"
+                        ],
+                    )
+                else:
+                    m_acct = str(
+                        m.get("account_id") or acct_str or account_id or ""
+                    ).strip()
+                    lkey = _live_item_key("workers_custom_domains", m, account_id)
+                    record_entry(
+                        res,
+                        "matched-import",
+                        import_id=f"{m_acct}/{mid}",
+                        live_key=lkey,
+                    )
+            elif len(matches) > 1:
+                cands = [
+                    f"{m.get('account_id') or acct_str or account_id or ''}/{m.get('id', '<missing-id>')}"
+                    for m in matches
+                ]
+                for m in matches:
+                    ambiguous_live_keys.add(
+                        _live_item_key("workers_custom_domains", m, account_id)
+                    )
+                record_entry(
+                    res,
+                    "ambiguous",
+                    reason=f"multiple live Workers custom domains for '{hostname}'",
+                    candidates=cands,
+                )
+            else:
+                record_entry(
+                    res,
+                    "declared-missing-live",
+                    reason=f"no live Workers custom domain '{hostname}'",
+                )
+
         elif res.resource_type == "cloudflare_certificate_pack":
             zid = _resolve_scalar(
                 res.attrs.get("zone_id"),
@@ -1187,6 +1289,11 @@ def reconcile(
         ("zone_settings", "cloudflare_zone_setting", zone_settings),
         ("r2_buckets", "cloudflare_r2_bucket", r2_buckets),
         ("r2_custom_domains", "cloudflare_r2_custom_domain", r2_custom_domains),
+        (
+            "workers_custom_domains",
+            "cloudflare_workers_custom_domain",
+            workers_custom_domains,
+        ),
         ("certificate_packs", "cloudflare_certificate_pack", cert_packs),
         ("origin_ca_certificates", "cloudflare_origin_ca_certificate", origin_certs),
     ]
@@ -1220,6 +1327,10 @@ def reconcile(
             elif cat == "r2_custom_domains":
                 summary["bucket_name"] = item.get("bucket_name", "")
                 summary["domain"] = item.get("domain", "")
+            elif cat == "workers_custom_domains":
+                summary["zone_id"] = item.get("zone_id", "")
+                summary["hostname"] = item.get("hostname", "")
+                summary["service"] = item.get("service", "")
             unmanaged.append(summary)
 
     results.sort(key=lambda r: (r["type"], r["address"]))

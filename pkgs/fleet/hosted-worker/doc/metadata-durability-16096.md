@@ -118,3 +118,7 @@ node --experimental-transform-types --test test/d1-metadata-stores.test.ts
 The new cases extend the existing registered test file and package `npm test`
 entry, so no new test venue is required. Remote Fleet command runs and their
 before/after outcomes are recorded in the PR evidence.
+
+## See also
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled backup timers, hosted-worker automation, and GitHub Actions workflows across fleet surfaces.

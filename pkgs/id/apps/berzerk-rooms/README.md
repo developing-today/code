@@ -7,3 +7,48 @@ On each beat you act first, then the robots, then every shot in flight, then Ott
 Robots act every third beat on Easy, every second on Normal and two beats in three on Hard. After 60, 45 or 30 beats in a room Otto comes in through your door and walks straight at you, through walls; he cannot be shot. V before play picks the level. Rooms, their wall arms and where the robots stand come from a stream seeded by the run, so the same inputs always replay the same run.
 
 Every robot you get rid of earns 50 points, leaving a room with no robots left adds 100, and getting out of the third room adds 500. The first key starts the beat, one every 250 ms; in the terminal, enter `tick` for one beat. Saves replay at most 1000 inputs, beats included.
+
+## Platforms & Capabilities
+
+`app.toml` declares the runtime contract for `berzerk-rooms` (`id = "berzerk-rooms"`, `name = "Berzerk Rooms"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action", "maze"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/berzerk-rooms"`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
+- **WebAssembly bundle:** `wasm_bundle = "web/berzerk-rooms-web.wasm"`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 250)`, subscribing to `time.tick:250` after the first input while `m.phase == "in_progress"` and not paused (26 inline `expect` checks in `game/Game.roc`).
+
+From the repository root (remote CI is the supported verification path):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/berzerk-rooms/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/berzerk-rooms/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/berzerk-rooms/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/berzerk-rooms/stdio/build.sh
+```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`, 8-field record at `game/Game.roc:54`) targeting the Wasm32
+  8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`, bundle `web/berzerk-rooms-web.wasm`) targeting the Web Wasm
+  ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native
+  `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`),
+  driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `game/Game.roc:401` calls
+  `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 250)`,
+  subscribing to `time.tick:250` while active, matching `purity = "impure"` and
+  `permissions = ["time.tick"]` in `app.toml` under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (26 inline `expect` checks in `game/Game.roc`, including `wants` assertions
+  at lines 540 and 556).

@@ -197,8 +197,11 @@ fn preformatted_source_preserves_indentation_and_inline_whitespace() {
     let Node::Element(page) = &doc.root.children[0] else {
         panic!("expected page");
     };
-    let [Node::Element(pre), Node::Element(blank), Node::Element(ordinary)] =
-        page.children.as_slice()
+    let [
+        Node::Element(pre),
+        Node::Element(blank),
+        Node::Element(ordinary),
+    ] = page.children.as_slice()
     else {
         panic!("expected two pre blocks and a normal text element");
     };
@@ -234,7 +237,10 @@ fn preformatted_language_is_optional_source_metadata() {
     let invalid = src
         .replace("<pre lang=", "<code lang=")
         .replacen("</pre>", "</code>", 1);
-    assert!(parse_and_validate(&invalid).is_err(), "language is scoped to pre");
+    assert!(
+        parse_and_validate(&invalid).is_err(),
+        "language is scoped to pre"
+    );
 }
 
 #[test]
@@ -253,7 +259,11 @@ fn inline_code_accepts_an_optional_binding_name_not_an_expression() {
     assert_eq!(plain.children, [Node::Text("static".to_owned())]);
     let expression = src.replace("example.output", "example.output + 1");
     let errors = parse_and_validate(&expression).expect_err("an expression is not a binding name");
-    assert!(errors.iter().any(|error| error.message.contains("must be a name")));
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("must be a name"))
+    );
 }
 
 #[test]

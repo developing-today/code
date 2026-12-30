@@ -3,6 +3,8 @@ id = "shogi"
 name = "Shogi"
 version = "0.1.0"
 description = "Japanese chess for two players at one screen: drops of captured pieces, promotion zones, nifu and uchifuzume, check, checkmate and fourfold repetition. USI move text or clicks."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"
@@ -13,7 +15,7 @@ mode = "adapter"
 route = "/shogi"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "text"
 line_mode = true
 wasm_bundle = "web/shogi-web.wasm"

@@ -42,3 +42,8 @@ This supplement synthesizes Kubernetes `VolumeAttributesClass` (`storage.k8s.io/
 - [Volume Attributes Classes -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/storage/volume-attributes-classes/)
 - [`VolumeAttributesClass` v1 -- Kubernetes API Reference](https://kubernetes.io/docs/reference/kubernetes-api/storage/volume-attributes-class-v1/)
 - [`PersistentVolumeClaim` v1 -- Kubernetes API Reference](https://kubernetes.io/docs/reference/kubernetes-api/core/persistent-volume-claim-v1/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Attempting to edit QoS parameters in place on an existing class | `VolumeAttributesClass.parameters` is immutable after creation | Create versioned/tiered classes (e.g., `silver`, `gold`) and patch `PVC.spec.volumeAttributesClassName` instead |
+  | Stuck `Pending` or `Infeasible` PVC modification | Referencing a missing class name or parameters unsupported by the target CSI driver/volume type | Monitor `PVC.status.modifyVolumeStatus.status` and reconcile `currentVolumeAttributesClassName == spec.volumeAttributesClassName` in automation |
+  | Assuming in-tree or non-ModifyVolume drivers support dynamic IOPS tuning | `VolumeAttributesClass` requires a CSI driver implementing `ModifyVolume` | Verify CSI driver `ModifyVolume` capability before rolling out `VolumeAttributesClass` policies |

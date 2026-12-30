@@ -32,3 +32,8 @@
 
 - The Cargo Book (`cargo fetch` Reference): https://doc.rust-lang.org/cargo/commands/cargo-fetch.html
 - Cargo Offline FAQ Tracking Issue (`--frozen` vs `--offline`): https://github.com/rust-lang/cargo/issues/14330
+  | Flag | Lockfile Check | Network Access | Typical Use |
+  | --- | --- | --- | --- |
+  | `--locked` | Fails if `Cargo.lock` is missing or would be modified | Allowed | CI pre-fetch stage (`cargo fetch --locked`) |
+  | `--offline` | Allowed to resolve using only locally cached crates | Prohibited | Disconnected local builds; note that resolution may pick older cached versions if `Cargo.lock` is absent |
+  | `--frozen` | Equivalent to `--locked --offline` | Prohibited | Hermetic build stages after `cargo fetch --locked` |

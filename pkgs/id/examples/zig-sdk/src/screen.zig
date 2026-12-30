@@ -3,10 +3,12 @@
 //! versioned JSON screen document, or as ANSI terminal output.
 //!
 //! A Zig port of the Roc `Screen` module
-//! (`pkgs/id/examples/roc-world/Screen.roc`), with the same wire
-//! behaviour: the JSON document is byte-for-byte the Roc one (run-length
-//! style spans, default-styled runs omitted, rows padded to width), and
-//! a column is one Unicode scalar value everywhere.
+//! (`pkgs/id/examples/roc-world/Screen.roc`), emitting the `screen/1`
+//! `plaza_view` / `plaza_layout` wire contract documented in
+//! `../roc-world/ABI.md` with the same wire behaviour: the JSON document
+//! is byte-for-byte the Roc one (run-length style spans, default-styled
+//! runs omitted, rows padded to width), and a column is one Unicode
+//! scalar value everywhere.
 //!
 //! Two deliberate differences from Roc, both following the `grid`
 //! port's precedent:
@@ -190,8 +192,9 @@ pub const Screen = struct {
         return out.toOwnedSlice(alloc);
     }
 
-    /// A portable, versioned screen document for SSH and browser
-    /// presenters. The host validates the document and derives a
+    /// A portable, versioned `screen/1` JSON document for `plaza_view` /
+    /// `plaza_layout` (see `../roc-world/ABI.md`) consumed by SSH and
+    /// browser presenters. The host validates the document and derives a
     /// bounded cell grid. Plain text views remain supported for
     /// programs that do not use this function.
     pub fn renderJson(self: Screen, alloc: std.mem.Allocator) ![]u8 {

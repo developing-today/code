@@ -1,3 +1,8 @@
+# Pure Roc graph-to-journal descriptor fixture wired via `package.roc` to
+# `../../packages/id-graph/package.roc` and `../../packages/id-journal/package.roc`.
+# Exports no `plaza_*` Wasm ABI symbols directly; host/guest wire boundaries
+# belong to platform shells such as `../roc-world/ABI.md` (Plaza guest ABI v1).
+
 import graph.Graph
 import journal.Journal
 

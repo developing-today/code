@@ -135,3 +135,16 @@ export function openRoomText(api,getFrame) {
   include.onchange=refresh.onclick=update
   update()
 }
+
+export function knownRooms() {
+  return [...rooms]
+}
+
+export function isKnownRoom(name) {
+  return typeof name==='string'&&rooms.includes(name)
+}
+
+export function compassDirection(dx,dy) {
+  if(!Number.isFinite(dx)||!Number.isFinite(dy))return 'Here'
+  return direction(dx,dy)
+}

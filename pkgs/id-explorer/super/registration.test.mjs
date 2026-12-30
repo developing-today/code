@@ -254,7 +254,7 @@ test('S12 browser oracle • different actors cannot inherit locally cached righ
   assert.deepEqual(local,{actor:two,entries:{},marks:{},visited:{},warned:false})
 })
 
-test('S12 fresh device • welcome restores registration, prior notice and an authorized return without local data',t=>{
+test('S12 fresh device • welcome restores registration, prior notice and an authorized return without local data',async t=>{
   const old=Object.getOwnPropertyDescriptor(globalThis,'document')
   Object.defineProperty(globalThis,'document',{value:{createElement:()=>({})},configurable:true})
   const closer=[],calls=[],messages=[],requests=[]
@@ -272,7 +272,10 @@ test('S12 fresh device • welcome restores registration, prior notice and an au
     registerStation:(point,target,done)=>{requests.push({point,target});done?.({greeting:'WELCOME'})}}
   const floor=warehouse(api)
   function use(kind){floor.act(floor.objects(player.x,player.y).find(o=>o.kind===kind))}
+  // The tube only dispatches. Registration happens at the map terminal.
   use('tube')
+  assert.equal(requests.length,0)
+  use('terminal')
   assert.equal(status.textContent,'WELCOME')
   assert.equal(requests.length,1)
   form.elements[0].value='101'
@@ -284,9 +287,22 @@ test('S12 fresh device • welcome restores registration, prior notice and an au
   for(let i=0;i<360;i++)floor.step(1/60)
   use('iris')
   assert.equal(rows.length,1)
-  rows[0].onclick()
+  close()
+  remote.nextCursor=5
+  api.stationPage=async cursor=>{
+    assert.equal(cursor,5)
+    return {actor:one,entries:[other],hasMore:false,nextCursor:null}
+  }
+  use('iris')
+  const click=label=>rows.find(b=>b.textContent.includes(label)).onclick()
+  await click('Older stops')
+  assert.equal(rows.length,3,'older page contains pinned origin and Recent stops')
+  click('Recent stops')
+  assert.equal(rows.length,2)
+  await click('Older stops')
+  click('4,0')
   form.onsubmit({preventDefault(){}})
-  assert.deepEqual(calls.at(-1).target,origin)
+  assert.deepEqual(calls.at(-1).target,other)
   assert.equal(calls.at(-1).returning,true)
 })
 
@@ -470,4 +486,35 @@ test('ORA-REG-HARDEN • F1 meta wipe reconciliation, F2 finite player guard, F4
   assert.deepEqual(wiped,{entries:[],warned:true,total:0,hasMore:false,nextCursor:null})
   assert.equal(store.count(f4a),0)
   assert.deepEqual(store.flags(f4a),{initialized:true,warned:true,total:0})
+})
+
+
+test('#27760 private pages • cold restart, owner binding, valid cursors and deletion without resurrection',async t=>{
+  const r=await room(t)
+  if(!r)return
+  const store=openRegistration(r.sql)
+  for(let i=0;i<260;i++)store.register({id:one,x:i*4*2176,y:0},{x:i*4,y:0},undefined,i)
+  r.restart()
+  const peer=await r.join(two),a=await r.join(one)
+  const before=peer.packets.length
+  const ask=(cursor,actor=one)=>({type:'freight-page',actor,request:4,cursor})
+  for(const bad of [null,0,-1,'3',0.5])assert.ok((await a.post(ask(bad))).error)
+  const hot=a.welcome.freight
+  assert.equal(hot.entries.length,128)
+  const older=await a.post(ask(hot.nextCursor))
+  assert.equal(older.entries.length,128)
+  assert.equal(older.actor,one)
+  assert.equal(older.request,4)
+  assert.equal(peer.packets.length,before)
+  r.wait()
+  const oldest=await a.post(ask(older.nextCursor))
+  assert.equal(oldest.hasMore,false)
+  assert.equal(new Set([...hot.entries,...older.entries,...oldest.entries].map(p=>p.x)).size,260)
+  assert.ok((await peer.post(ask(hot.nextCursor))).error)
+  assert.deepEqual((await peer.post(ask(hot.nextCursor,two))).entries,[])
+  for(const actor of [one,two])r.sql.exec('INSERT INTO events(at,actor,kind,payload) VALUES(?,?,?,?)',10,actor,'freight',JSON.stringify({...other,warning:true}))
+  store.deleteActor(one)
+  const fresh=openRegistration(r.sql)
+  assert.deepEqual(fresh.restore(one,origin,200).entries,[])
+  assert.deepEqual(fresh.restore(two,origin,200).entries,[other])
 })

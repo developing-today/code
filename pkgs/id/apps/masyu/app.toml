@@ -3,6 +3,8 @@ id = "masyu"
 name = "Masyu"
 version = "0.1.0"
 description = "Draw one loop through every pearl: straight through white pearls with a turn beside them, turning on black pearls with straight runs beside them, with a single-loop check, dead-end and branch counts, counted hints and seeded puzzles."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

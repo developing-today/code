@@ -6,7 +6,7 @@
 # pinned rev — trees only, no full clone). The worker is
 # dependency-free, so there is no build and no deploy-time npm install.
 # Cloudflare credentials are gathered impurely at deploy time (sops
-# account id, wrangler token), so the registry definition names no
+# account id, cf token), so the registry definition names no
 # secrets of its own — the phase-1 shape.
 {
   writeShellApplication,
@@ -15,7 +15,7 @@
   jq,
   nodejs,
   sops,
-  wrangler,
+  cf,
 }:
 writeShellApplication {
   name = "webhook-gateway-sink-deploy";
@@ -25,7 +25,7 @@ writeShellApplication {
     jq
     nodejs
     sops
-    wrangler
+    cf
   ];
   text = ''
     export HATCH_PERSONAL_REPO="dezren39/hatch-personal"

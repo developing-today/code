@@ -22,38 +22,38 @@ EOF
 REPO_ROOT=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    --repo-root)
-      if [[ $# -lt 2 || -z "$2" ]]; then
-        echo "devbox-env-setup: missing value for --repo-root" >&2
-        usage >&2
-        exit 2
-      fi
-      REPO_ROOT="$2"
-      shift 2
-      ;;
-    --repo-root=*)
-      val="${1#--repo-root=}"
-      if [[ -z "$val" ]]; then
-        echo "devbox-env-setup: missing value for --repo-root" >&2
-        usage >&2
-        exit 2
-      fi
-      REPO_ROOT="$val"
-      shift
-      ;;
-    *)
-      echo "devbox-env-setup: unknown argument: $1" >&2
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  --repo-root)
+    if [[ $# -lt 2 || -z $2 ]]; then
+      echo "devbox-env-setup: missing value for --repo-root" >&2
       usage >&2
       exit 2
-      ;;
+    fi
+    REPO_ROOT="$2"
+    shift 2
+    ;;
+  --repo-root=*)
+    val="${1#--repo-root=}"
+    if [[ -z $val ]]; then
+      echo "devbox-env-setup: missing value for --repo-root" >&2
+      usage >&2
+      exit 2
+    fi
+    REPO_ROOT="$val"
+    shift
+    ;;
+  *)
+    echo "devbox-env-setup: unknown argument: $1" >&2
+    usage >&2
+    exit 2
+    ;;
   esac
 done
 
-if [[ -z "$REPO_ROOT" ]]; then
+if [[ -z $REPO_ROOT ]]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 fi
@@ -74,8 +74,8 @@ fi
 export BUN_INSTALL="${HOME}/.bun"
 BUN_INSTALL_LINE='export BUN_INSTALL="$HOME/.bun"'
 PATH_LINE='export PATH="$HOME/.bun/bin:$HOME/.local/bin:$PATH"'
-grep -qxF "$BUN_INSTALL_LINE" "${HOME}/.bashrc" || printf '\n%s\n' "$BUN_INSTALL_LINE" >> "${HOME}/.bashrc"
-grep -qxF "$PATH_LINE" "${HOME}/.bashrc" || printf '%s\n' "$PATH_LINE" >> "${HOME}/.bashrc"
+grep -qxF "$BUN_INSTALL_LINE" "${HOME}/.bashrc" || printf '\n%s\n' "$BUN_INSTALL_LINE" >>"${HOME}/.bashrc"
+grep -qxF "$PATH_LINE" "${HOME}/.bashrc" || printf '%s\n' "$PATH_LINE" >>"${HOME}/.bashrc"
 export PATH="${BUN_BIN}:${LOCAL_BIN}:${PATH}"
 
 ensure_apt_pkg() {
@@ -96,16 +96,16 @@ ensure_apt_pkg shellcheck shellcheck
 # 1. Pinned Roc nightly compiler (reads pkgs/id/nix/roc-version + roc.nix SRI hash)
 ROC_VERSION_FILE="${REPO_ROOT}/pkgs/id/nix/roc-version"
 ROC_NIX_FILE="${REPO_ROOT}/pkgs/id/nix/roc.nix"
-ROC_TAG="$(tr -d '[:space:]' < "$ROC_VERSION_FILE")"
+ROC_TAG="$(tr -d '[:space:]' <"$ROC_VERSION_FILE")"
 ROC_SUFFIX="${ROC_TAG#nightly-}"
 ROC_DIR="${HOME}/.local/share/plaza-tools/roc/${ROC_TAG}/roc_nightly-linux_x86_64-${ROC_SUFFIX}"
 ROC_BIN="${ROC_DIR}/roc"
-if [[ ! -x "$ROC_BIN" ]]; then
+if [[ ! -x $ROC_BIN ]]; then
   echo "Installing Roc ${ROC_TAG}..."
   ROC_ASSET="roc_nightly-linux_x86_64-${ROC_SUFFIX}.tar.gz"
   ROC_URL="https://github.com/roc-lang/nightlies/releases/download/${ROC_TAG}/${ROC_ASSET}"
   curl -fsSL "$ROC_URL" -o "${TMP_DIR}/${ROC_ASSET}"
-  if [[ -f "$ROC_NIX_FILE" ]]; then
+  if [[ -f $ROC_NIX_FILE ]]; then
     EXPECTED_SRI="$(python3 -c '
 import re, sys
 txt = open(sys.argv[1]).read()
@@ -113,13 +113,13 @@ m = re.search(r"x86_64-linux\s*=\s*\{[^}]*hash\s*=\s*\"(sha256-[^\"]+)\"", txt, 
 if m:
     print(m.group(1))
 ' "$ROC_NIX_FILE")"
-    if [[ -n "$EXPECTED_SRI" ]]; then
+    if [[ -n $EXPECTED_SRI ]]; then
       ACTUAL_SRI="$(python3 -c '
 import base64, hashlib, sys
 h = hashlib.sha256(open(sys.argv[1], "rb").read()).digest()
 print("sha256-" + base64.b64encode(h).decode())
 ' "${TMP_DIR}/${ROC_ASSET}")"
-      if [[ "$ACTUAL_SRI" != "$EXPECTED_SRI" ]]; then
+      if [[ $ACTUAL_SRI != "$EXPECTED_SRI" ]]; then
         echo "ERROR: Roc tarball SRI mismatch: expected ${EXPECTED_SRI}, got ${ACTUAL_SRI}" >&2
         exit 1
       fi
@@ -127,9 +127,9 @@ print("sha256-" + base64.b64encode(h).decode())
   fi
   mkdir -p "$(dirname "$ROC_DIR")"
   tar -xzf "${TMP_DIR}/${ROC_ASSET}" -C "$(dirname "$ROC_DIR")"
-  if [[ ! -x "$ROC_BIN" ]]; then
+  if [[ ! -x $ROC_BIN ]]; then
     FOUND_ROC="$(find "$(dirname "$ROC_DIR")" -maxdepth 2 -name roc -type f | head -n 1)"
-    if [[ -n "$FOUND_ROC" ]]; then
+    if [[ -n $FOUND_ROC ]]; then
       ROC_BIN="$FOUND_ROC"
       chmod +x "$ROC_BIN"
     else
@@ -181,7 +181,7 @@ resolve_latest_gh_tag() {
   local effective_url tag
   effective_url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${repo}/releases/latest" 2>/dev/null || true)"
   tag="${effective_url##*/}"
-  if [[ -z "$tag" || "$tag" == "latest" ]]; then
+  if [[ -z $tag || $tag == "latest" ]]; then
     tag="$fallback"
   fi
   printf '%s\n' "$tag"

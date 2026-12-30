@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv concrete-gravel-calc-web.wasm.opt concrete-gravel-calc-web.wasm
 $WASM_TOOLS strip concrete-gravel-calc-web.wasm -o concrete-gravel-calc-web.wasm.stripped
 mv concrete-gravel-calc-web.wasm.stripped concrete-gravel-calc-web.wasm
 $WASM_TOOLS validate concrete-gravel-calc-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget concrete-gravel-calc concrete-gravel-calc-web.wasm

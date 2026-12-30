@@ -3,6 +3,8 @@ id = "hanabi"
 name = "Hanabi"
 version = "0.1.0"
 description = "Cooperative Hanabi for 2 to 5 seats where each seat sees every hand but its own, hints mark what a seat knows about its cards, and records never carry a hand."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

@@ -108,7 +108,7 @@ RunEnvelope := {}.{
             { key: "cohort", value: RocJson.String(result.cohort) },
             { key: "provenance", value: RocJson.String(provenance_label(result.provenance)) },
             { key: "leaderboard_eligible", value: RocJson.Bool(eligible) },
-            { key: "players", value: RocJson.Array(List.map(result.players, |item| RocJson.String(item))) },
+            { key: "players", value: RocJson.from_strings(result.players) },
             { key: "outcome", value: RocJson.String(result.outcome) },
             { key: "summary", value: RocJson.String(result.summary) },
         ]
@@ -132,6 +132,22 @@ RunEnvelope := {}.{
         paused: Bool.False, last_step_mode: "play", next_tick_assisted: Bool.False,
         adjusted: Bool.False, offline: Bool.False, settings: [], settings_rev: 0, cohort: "default",
     }
+
+    ## Advance both tick and monotonic sequence number by one deterministic step.
+    advance_tick : RunMeta -> RunMeta
+    advance_tick = |meta| { ..meta, tick: meta.tick + 1, seq: meta.seq + 1 }
+
+    ## Update the paused flag on a run metadata record.
+    with_paused : RunMeta, Bool -> RunMeta
+    with_paused = |meta, paused| { ..meta, paused }
+
+    ## Update the offline flag on a run metadata record.
+    with_offline : RunMeta, Bool -> RunMeta
+    with_offline = |meta, offline| { ..meta, offline }
+
+    ## Update the adjusted flag on a run metadata record.
+    with_adjusted : RunMeta, Bool -> RunMeta
+    with_adjusted = |meta, adjusted| { ..meta, adjusted }
 
     ## Only a completed run can produce a score offer. The guest supplies no authority.
     solo_points : RunMeta, U64, Bool, Str -> AppResult
@@ -172,6 +188,10 @@ RunEnvelope := {}.{
             excluded_reason: reason,
         }
     }
+
+    ## True when the run metadata and result pass all leaderboard eligibility gates.
+    is_ranked : RunMeta, AppResult -> Bool
+    is_ranked = |meta, result| gated_result(meta, result).leaderboard_eligible
 
     ## Effects are descriptions, never posts. The host still needs an enabled
     ## service, a fresh completion, an authenticated player and explicit consent.
@@ -244,7 +264,7 @@ RunEnvelope := {}.{
             { key: "app_id", value: RocJson.String(data.app_id) },
             { key: "message", value: RocJson.String(data.message) },
             { key: "ok", value: RocJson.Bool(data.ok) },
-            { key: "lines", value: RocJson.Array(List.map(data.lines, |item| RocJson.String(item))) },
+            { key: "lines", value: RocJson.from_strings(data.lines) },
             { key: "input", value: input },
             { key: "seed", value: RocJson.Number(U64.to_str(seed)) },
             { key: "seed_used", value: RocJson.Bool(Bool.False) },
@@ -261,6 +281,14 @@ RunEnvelope := {}.{
     wants_none : WantsSpec
     wants_none = { time_tick_ms: 0, players: Bool.False, time_now: Bool.False, schedule: Bool.False }
 
+    ## True when at least one host world capability is requested.
+    has_any_wants : WantsSpec -> Bool
+    has_any_wants = |spec| spec.time_tick_ms > 0 or spec.players or spec.time_now or spec.schedule
+
+    ## Set the periodic tick interval in milliseconds on a WantsSpec.
+    wants_with_tick : WantsSpec, U64 -> WantsSpec
+    wants_with_tick = |spec, time_tick_ms| { ..spec, time_tick_ms }
+
     ## Emit canonical world capability subscription JSON for wants().
     encode_wants : WantsSpec -> Str
     encode_wants = |spec| {
@@ -271,7 +299,7 @@ RunEnvelope := {}.{
         if List.is_empty(subs3) {
             "{}"
         } else {
-            obj = RocJson.Object([{ key: "subscribe", value: RocJson.Array(List.map(subs3, |item| RocJson.String(item))) }])
+            obj = RocJson.Object([{ key: "subscribe", value: RocJson.from_strings(subs3) }])
             match RocJson.encode(obj) {
                 Ok(json) => json
                 Err(_) => "{}"
@@ -334,6 +362,13 @@ RunEnvelope := {}.{
                 decode_snapshot_fields(doc, app_id)
             _ => Err(InvalidSnapshot)
         }
+    }
+
+    ## Decode an id.snapshot/v1 envelope only when it belongs to the expected `app_id`.
+    decode_snapshot_for : Str, Str -> Try(SnapshotEnvelope, [InvalidSnapshot])
+    decode_snapshot_for = |raw, app_id| match decode_snapshot(raw) {
+        Ok(env) if is_snapshot_for(env, app_id) => Ok(env)
+        _ => Err(InvalidSnapshot)
     }
 }
 
@@ -415,4 +450,60 @@ expect {
             decoded.payload == "state-v1"
         Err(_) => Bool.False
     }
+}
+
+expect RunEnvelope.is_excluded_app("pool")
+expect RunEnvelope.is_excluded_app("super-backroom-pool")
+expect !RunEnvelope.is_excluded_app("pool-chemistry")
+expect !RunEnvelope.has_any_wants(RunEnvelope.wants_none)
+expect RunEnvelope.has_any_wants(RunEnvelope.wants_with_tick(RunEnvelope.wants_none, 250))
+
+expect {
+    meta0 = RunEnvelope.solo_run("arcade-app", 99, 10)
+    meta1 = RunEnvelope.advance_tick(meta0)
+    res_done = RunEnvelope.solo_points(meta1, 500, Bool.True, "cleared")
+    res_live = RunEnvelope.solo_points(meta1, 100, Bool.False, "playing")
+    off_meta = RunEnvelope.with_offline(meta1, Bool.True)
+    adj_meta = RunEnvelope.with_adjusted(meta1, Bool.True)
+    paused_meta = RunEnvelope.with_paused(meta1, Bool.True)
+
+    meta1.tick == 11 and
+    meta1.seq == 11 and
+    paused_meta.paused and
+    RunEnvelope.is_ranked(meta1, res_done) and
+    !RunEnvelope.is_ranked(meta1, res_live) and
+    !RunEnvelope.is_ranked(off_meta, res_done) and
+    !RunEnvelope.is_ranked(adj_meta, res_done) and
+    RunEnvelope.gated_result(off_meta, res_done).excluded_reason == "offline" and
+    RunEnvelope.gated_result(adj_meta, res_done).excluded_reason == "adjusted" and
+    match RunEnvelope.score_plan(meta1, res_done) {
+        Offer(offer) => offer.app_id == "arcade-app" and offer.score == 500
+        _ => Bool.False
+    } and
+    match RunEnvelope.score_plan(meta1, res_live) {
+        Pending => Bool.True
+        _ => Bool.False
+    } and
+    match RunEnvelope.score_plan(off_meta, res_done) {
+        PrivateOnly => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    meta = RunEnvelope.solo_run("super-app", 7, 2)
+    raw = RunEnvelope.encode_snapshot(RunEnvelope.snapshot_from_meta(meta, 1, "ok"))
+    same_ok = match RunEnvelope.decode_snapshot_for(raw, "super-app") {
+        Ok(env) => env.payload == "ok" and env.rev == 1
+        Err(_) => Bool.False
+    }
+    wrong_err = match RunEnvelope.decode_snapshot_for(raw, "other-app") {
+        Err(InvalidSnapshot) => Bool.True
+        Ok(_) => Bool.False
+    }
+    bad_json = match RunEnvelope.decode_snapshot_for("{not-json", "super-app") {
+        Err(InvalidSnapshot) => Bool.True
+        Ok(_) => Bool.False
+    }
+    same_ok and wrong_err and bad_json
 }

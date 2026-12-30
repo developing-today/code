@@ -48,6 +48,11 @@
 //! checked against the embedded F13.1 contract before it is
 //! returned, and every frame it folds is checked on the way in —
 //! conformance on the frames it does send, per the design's Done.
+//!
+//! For constrained wire sessions, [`thin_profile`] provides the
+//! `WireProfile::Thin` postcard-v1 wire adapter and single-room client
+//! state machine (`S3.16`, `#27689`, `#28004`), reusing the `#![no_std]`
+//! codec types and constants from `id_wire`.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -204,6 +209,15 @@ impl fmt::Display for HwError {
     }
 }
 
+impl HwError {
+    /// Whether this error stems from an explicit hardware-shell capability
+    /// exclusion (such as refusing a form that requires free text entry).
+    #[must_use]
+    pub const fn is_exclusion(&self) -> bool {
+        matches!(self, Self::FreeTextExcluded { .. })
+    }
+}
+
 impl std::error::Error for HwError {}
 
 /// The kind of update one folded host frame produced.
@@ -258,6 +272,23 @@ pub struct PresentedChoice {
     pub selectable: Vec<SelectableField>,
 }
 
+impl PresentedChoice {
+    /// Whether `action_id` is one of the presented form's declared actions.
+    #[must_use]
+    pub fn has_action(&self, action_id: &str) -> bool {
+        self.actions.iter().any(|action| action == action_id)
+    }
+
+    /// Number of selectable fields marked required before submit.
+    #[must_use]
+    pub fn required_field_count(&self) -> usize {
+        self.selectable
+            .iter()
+            .filter(|field| field.required)
+            .count()
+    }
+}
+
 /// The hardware shell's whole world state, deliberately
 /// compressed: the journal head, the presence set, and the choice
 /// currently presented. Nothing else is retained — no journal, no
@@ -304,6 +335,32 @@ impl HwShell {
     #[must_use]
     pub const fn diverged(&self) -> bool {
         self.diverged
+    }
+
+    /// Whether a form choice is currently presented and awaiting an answer.
+    #[must_use]
+    pub const fn has_choice(&self) -> bool {
+        self.choice.is_some()
+    }
+
+    /// Number of participants currently tracked in the presence set.
+    #[must_use]
+    pub fn presence_count(&self) -> usize {
+        self.presence.len()
+    }
+
+    /// Whether `participant` is currently tracked in the presence set.
+    #[must_use]
+    pub fn is_present(&self, participant: &str) -> bool {
+        self.presence.contains(participant)
+    }
+
+    /// Whether the device should request a fresh snapshot on next wake
+    /// (either because no durable head has been folded yet or because the
+    /// last resume proved non-contiguous).
+    #[must_use]
+    pub const fn needs_fresh_snapshot(&self) -> bool {
+        self.diverged || self.head == 0
     }
 
     /// The outcome of the most recent `form_result_status` reply:
@@ -994,5 +1051,30 @@ mod tests {
             shell.apply_server_frame(&refused),
             Err(HwError::HostRefused("admin denied".to_owned()))
         );
+    }
+
+    #[test]
+    fn state_and_choice_query_helpers_reflect_shell_lifecycle() {
+        let fresh = HwShell::new();
+        assert!(!fresh.has_choice());
+        assert_eq!(fresh.presence_count(), 0);
+        assert!(!fresh.is_present("alice"));
+        assert!(fresh.needs_fresh_snapshot());
+
+        let shell = shell_with_choice();
+        assert!(shell.has_choice());
+        assert!(!shell.needs_fresh_snapshot());
+        let choice = shell.choice().expect("choice presented");
+        assert!(choice.has_action("submit"));
+        assert!(!choice.has_action("nonexistent"));
+        assert_eq!(choice.required_field_count(), 1);
+
+        assert!(
+            HwError::FreeTextExcluded {
+                field: "name".to_owned()
+            }
+            .is_exclusion()
+        );
+        assert!(!HwError::NoChoicePresented.is_exclusion());
     }
 }

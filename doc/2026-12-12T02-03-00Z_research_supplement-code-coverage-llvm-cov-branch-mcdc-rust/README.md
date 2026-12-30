@@ -56,3 +56,4 @@ Primary references:
 3. **Isolate Coverage Target Directory**: Keep coverage builds in their dedicated
    target directory (`target/llvm-cov-target`) so normal `cargo test` incremental
    caches are not invalidated by `-C instrument-coverage` flags.
+4. **Pair Coverage with Invariants**: Line coverage proves code _executed_, not that

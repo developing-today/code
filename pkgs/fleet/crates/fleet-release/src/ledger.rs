@@ -180,11 +180,26 @@ impl LedgerState {
         }
         for (path, bytes) in files {
             if let Some(rest) = path.strip_prefix("state/") {
-                if rest == "_meta.json" || !rest.ends_with(".json") {
+                if rest == "_meta.json" {
                     continue;
                 }
+                let Some(expected_unit) = rest.strip_suffix(".json") else {
+                    continue;
+                };
                 let unit_state: UnitLedgerState =
                     serde_json::from_slice(bytes).map_err(|e| format!("invalid {path}: {e}"))?;
+                if unit_state.schema != LEDGER_STATE_SCHEMA {
+                    return Err(format!(
+                        "unexpected state schema '{}' in {path}",
+                        unit_state.schema
+                    ));
+                }
+                if unit_state.unit != expected_unit {
+                    return Err(format!(
+                        "state file {path} declares unit '{}' (expected '{expected_unit}')",
+                        unit_state.unit
+                    ));
+                }
                 state.units.insert(unit_state.unit.clone(), unit_state);
             } else if path.starts_with("log/") && path.ends_with(".jsonl") {
                 let text =
@@ -222,6 +237,18 @@ impl LedgerState {
             next.deploy_seq = seq;
         }
         for (unit, ustate) in &delta.unit_states {
+            if ustate.schema != LEDGER_STATE_SCHEMA {
+                return Err(format!(
+                    "unexpected state schema '{}' for unit '{unit}'",
+                    ustate.schema
+                ));
+            }
+            if ustate.unit != *unit {
+                return Err(format!(
+                    "delta unit key '{unit}' does not match unit state '{}'",
+                    ustate.unit
+                ));
+            }
             next.units.insert(unit.clone(), ustate.clone());
         }
         for (path, new_entries) in &delta.log_appends {
@@ -231,9 +258,15 @@ impl LedgerState {
                 .extend(new_entries.iter().cloned());
         }
         for (path, body) in &delta.evidence_files {
-            next.evidence
-                .entry(path.clone())
-                .or_insert_with(|| body.clone());
+            if let Some(existing) = next.evidence.get(path) {
+                if existing != body {
+                    return Err(format!(
+                        "refusing to overwrite immutable evidence blob '{path}' with differing content"
+                    ));
+                }
+            } else {
+                next.evidence.insert(path.clone(), body.clone());
+            }
         }
         Ok(next)
     }
@@ -389,6 +422,18 @@ impl LedgerState {
             format!("{meta_json}\n").into_bytes(),
         );
         for (unit, ustate) in &delta.unit_states {
+            if ustate.schema != LEDGER_STATE_SCHEMA {
+                return Err(format!(
+                    "unexpected state schema '{}' for unit '{unit}'",
+                    ustate.schema
+                ));
+            }
+            if ustate.unit != *unit {
+                return Err(format!(
+                    "delta unit key '{unit}' does not match unit state '{}'",
+                    ustate.unit
+                ));
+            }
             let json = serde_json::to_string_pretty(ustate)
                 .map_err(|e| format!("serialize state/{unit}.json: {e}"))?;
             files.insert(
@@ -421,6 +466,13 @@ impl LedgerState {
             files.insert(path.clone(), content.into_bytes());
         }
         for (path, body) in &delta.evidence_files {
+            if let Some(existing) = self.evidence.get(path) {
+                if existing != body {
+                    return Err(format!(
+                        "refusing to overwrite immutable evidence blob '{path}' with differing content"
+                    ));
+                }
+            }
             files.insert(path.clone(), body.as_bytes().to_vec());
         }
         Ok(files)
@@ -720,5 +772,101 @@ pub fn build_deploy_records(
         generated_at: generated_at.to_rfc3339(),
         units,
         diagnostics,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_tree_rejects_unit_schema_and_filename_mismatch() {
+        let mut files = BTreeMap::new();
+        files.insert(
+            "state/_meta.json".to_string(),
+            serde_json::to_vec(&LedgerMeta::new(1)).unwrap(),
+        );
+        let valid_api = UnitLedgerState {
+            schema: LEDGER_STATE_SCHEMA.to_string(),
+            unit: "api".to_string(),
+            last_released: None,
+            last_attempt: None,
+        };
+        files.insert(
+            "state/api.json".to_string(),
+            serde_json::to_vec(&valid_api).unwrap(),
+        );
+        assert!(LedgerState::from_tree(&files).is_ok());
+
+        // Shadowing attempt: state/zzz.json declaring unit "api" must fail closed.
+        let mut shadowed = files.clone();
+        shadowed.insert(
+            "state/zzz.json".to_string(),
+            serde_json::to_vec(&valid_api).unwrap(),
+        );
+        let err = LedgerState::from_tree(&shadowed).unwrap_err();
+        assert!(err.contains("expected 'zzz'"), "{err}");
+
+        // Wrong schema version in state/<unit>.json must fail closed.
+        let mut bad_schema = files;
+        let wrong_schema = UnitLedgerState {
+            schema: "fleet-ledger-state/v99".to_string(),
+            unit: "api".to_string(),
+            last_released: None,
+            last_attempt: None,
+        };
+        bad_schema.insert(
+            "state/api.json".to_string(),
+            serde_json::to_vec(&wrong_schema).unwrap(),
+        );
+        let err = LedgerState::from_tree(&bad_schema).unwrap_err();
+        assert!(err.contains("unexpected state schema"), "{err}");
+    }
+
+    #[test]
+    fn apply_delta_and_render_reject_immutable_evidence_conflict_and_unit_mismatch() {
+        let mut base = LedgerState::empty();
+        base.evidence.insert(
+            "evidence/api/abcdef123456-d1.json".to_string(),
+            r#"{"ok":true}"#.to_string(),
+        );
+
+        // Idempotent identical evidence write is allowed.
+        let mut idempotent = LedgerDelta::default();
+        idempotent.evidence_files.insert(
+            "evidence/api/abcdef123456-d1.json".to_string(),
+            r#"{"ok":true}"#.to_string(),
+        );
+        assert!(base.apply_delta(&idempotent).is_ok());
+        assert!(base.render_delta_files(&idempotent).is_ok());
+
+        // Conflicting write to an existing immutable evidence path must fail closed in both paths.
+        let mut conflict = LedgerDelta::default();
+        conflict.evidence_files.insert(
+            "evidence/api/abcdef123456-d1.json".to_string(),
+            r#"{"ok":false}"#.to_string(),
+        );
+        let err_apply = base.apply_delta(&conflict).unwrap_err();
+        assert!(err_apply.contains("immutable evidence blob"), "{err_apply}");
+        let err_render = base.render_delta_files(&conflict).unwrap_err();
+        assert!(
+            err_render.contains("immutable evidence blob"),
+            "{err_render}"
+        );
+
+        // Mismatched unit key vs state.unit must fail closed in both paths.
+        let mut mismatch = LedgerDelta::default();
+        mismatch.unit_states.insert(
+            "worker".to_string(),
+            UnitLedgerState {
+                schema: LEDGER_STATE_SCHEMA.to_string(),
+                unit: "api".to_string(),
+                last_released: None,
+                last_attempt: None,
+            },
+        );
+        assert!(base.apply_delta(&mismatch).is_err());
+        assert!(base.render_delta_files(&mismatch).is_err());
     }
 }

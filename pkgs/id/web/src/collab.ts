@@ -41,6 +41,7 @@ import { Node } from "prosemirror-model";
 import { Step } from "prosemirror-transform";
 import { markCursorFresh, onInitReceived, removeCursor, setConnectionState, updateCursor } from "./cursors";
 import { type ContentMode, type EditorInstance, getSchema, getSendableSteps, initEditor } from "./editor";
+import { recordRecentlyOpened } from "./home";
 import { closeImageBrowser } from "./image-browser";
 import { MAX_STEPS_MESSAGE_BYTES, MAX_STEPS_PER_MESSAGE, stepWireSize } from "./collab-step-budget";
 
@@ -387,7 +388,6 @@ export function initCollab(
 
     console.log("[collab] handleEditorChange triggered");
     const sendable = getSendableSteps(editorInstance.view);
-    console.log("[collab] sendable:", sendable);
     if (sendable) {
       const batch = stepBatch(sendable.steps, stepWireSize);
       if (batch.length === 0) {
@@ -417,8 +417,8 @@ export function initCollab(
     let frame: unknown;
     try {
       frame = unpackr.unpack(new Uint8Array(data));
-    } catch (err) {
-      console.error("[collab] Failed to decode MessagePack message:", err);
+    } catch {
+      console.error("[collab] Failed to decode MessagePack message");
       return;
     }
     if (!Array.isArray(frame)) {
@@ -470,11 +470,8 @@ export function initCollab(
         // rejected here, at the frame boundary, instead.
         try {
           Node.fromJSON(getSchema(mode), docRecord);
-        } catch (err) {
-          console.error(
-            "[collab] Dropping malformed Init message: document does not parse against the mode schema:",
-            err,
-          );
+        } catch {
+          console.error("[collab] Dropping malformed Init message: document does not parse against the mode schema");
           return;
         }
         documentMode = mode;
@@ -488,7 +485,9 @@ export function initCollab(
           console.log("[collab] Initializing editor with server version:", version, "mode:", mode);
           editorInstance = initEditor(container, docRecord, version, mode, sendCursor, filename);
           myClientID = editorInstance.clientID;
-          console.log("[collab] Our clientID:", myClientID);
+          // #26264: a validated Init is a real document open; feed the
+          // home recents list (reconnects do not re-record).
+          if (filename) recordRecentlyOpened(filename);
 
           // Set up event listener for editor changes
           container.addEventListener("editor:change", handleEditorChange);
@@ -517,9 +516,7 @@ export function initCollab(
             });
             conflictMode = mode;
             stepsInFlight = false;
-            console.error(
-              `[collab] Divergent reconnect: local copy frozen as "${conflictState.draftName}"; resolve the conflict to resume sync`,
-            );
+            console.error("[collab] Divergent reconnect, resolve the conflict to resume sync");
             updateStatus("error");
             if (onConflict) onConflict(conflictState);
             return true;
@@ -534,6 +531,7 @@ export function initCollab(
           // reconnect, so the ProseMirror collab plugin must be re-created to avoid
           // version mismatch errors.
           console.log("[collab] Reconnect: re-initializing editor, server version:", version);
+          const hadFocus = editorInstance.view.hasFocus();
           container.removeEventListener("editor:change", handleEditorChange);
           // The view is about to be destroyed; the image browser overlay
           // would outlive it on document.body (#1381).
@@ -542,9 +540,11 @@ export function initCollab(
 
           editorInstance = initEditor(container, docRecord, version, mode, sendCursor, filename);
           myClientID = editorInstance.clientID;
-          console.log("[collab] Reconnect: new clientID:", myClientID);
 
           container.addEventListener("editor:change", handleEditorChange);
+          if (hadFocus) {
+            editorInstance.view.focus();
+          }
 
           // Re-notify that editor is ready (re-enables save button etc.)
           if (onEditorReady) {
@@ -582,7 +582,7 @@ export function initCollab(
         }
 
         if (steps.length > 0) {
-          console.log("[collab] Received update with", steps.length, "steps, clientIDs:", clientIDs);
+          console.log("[collab] Received update with", steps.length, "steps");
 
           // Parse every step before applying any: a step that fails
           // Step.fromJSON is a shape error in the frame, so the whole
@@ -592,8 +592,8 @@ export function initCollab(
           let parsedSteps: Step[];
           try {
             parsedSteps = steps.map((s) => Step.fromJSON(editorSchema, s));
-          } catch (err) {
-            console.error("[collab] Dropping malformed Update message: unparseable step:", err);
+          } catch {
+            console.error("[collab] Dropping malformed Update message: unparseable step");
             break;
           }
 
@@ -616,7 +616,7 @@ export function initCollab(
             // a confirmation, so without this the remainder would stall
             // until the next local edit.
             handleEditorChange();
-          } catch (err) {
+          } catch {
             // Step application failed — editor state is desynchronized.
             // Trigger reconnect to get fresh Init + catch-up from server,
             // unless the same failure keeps coming back after fresh Inits
@@ -629,14 +629,11 @@ export function initCollab(
               currentWs.close(4001, "Step apply failure");
             }
             if (applyFailureStreak >= MAX_APPLY_FAILURES) {
-              console.error(
-                `[collab] Failed to apply steps ${applyFailureStreak} times in a row; not reconnecting:`,
-                err,
-              );
+              console.error(`[collab] Failed to apply steps ${applyFailureStreak} times in a row; stopping reconnects`);
               updateStatus("error");
               break;
             }
-            console.error("[collab] Failed to apply steps, reconnecting:", err);
+            console.error("[collab] Failed to apply steps, reconnecting");
             scheduleReconnect();
           }
         }
@@ -680,34 +677,25 @@ export function initCollab(
         // Note: We no longer filter out own cursor here - the cursor plugin
         // handles displaying own cursor with a distinct style (no tooltip)
 
-        console.log(
-          "[collab] Cursor update from",
-          clientID,
-          "at",
-          head,
-          idleSecs ? `(idle ${idleSecs}s)` : "",
-          clientID === myClientID ? "(own)" : "",
-        );
         updateCursor(editorInstance.view, clientID, head, anchor, name ?? undefined, idleSecs ?? undefined);
         break;
       }
 
       case MSG.ACK: {
         // [3, version]
-        const version = msg[1] as number;
-        console.log("[collab] Steps acknowledged, new version:", version);
+        console.log("[collab] Steps acknowledged");
         break;
       }
 
       case MSG.ERROR: {
         // [5, error]
         const error = msg[1] as string;
-        console.error("[collab] Server error:", error);
+        console.error("[collab] Server error");
 
         // Version mismatch and desync errors are recoverable via reconnect —
         // the server will send a fresh Init with the correct state
         if (typeof error === "string" && (error.includes("Version mismatch") || error.includes("desynchronized"))) {
-          console.log("[collab] Recoverable error — scheduling reconnect to resync:", error);
+          console.log("[collab] Recoverable error — scheduling reconnect to resync");
           stepsInFlight = false;
           connected = false;
           intentionalClose = true;
@@ -742,7 +730,6 @@ export function initCollab(
         // Don't remove our own cursor on disconnect notification
         if (clientID === myClientID) break;
 
-        console.log("[collab] Cursor removed for client", clientID);
         removeCursor(editorInstance.view, clientID);
         break;
       }
@@ -760,7 +747,6 @@ export function initCollab(
           console.error("[collab] Dropping malformed NewVersion message: hash and name must be strings");
           break;
         }
-        console.log("[collab] NewVersion: hash=%s, name=%s", hash, name);
         if (onNewVersion) {
           onNewVersion(hash, name);
         }
@@ -769,10 +755,7 @@ export function initCollab(
 
       case MSG.AUTH_OK: {
         // [9, client_id, name, token?] — server confirmed our identity
-        const authClientId = msg[1] as string;
-        const authName = msg[2] as string | null;
         const refreshedToken = msg[3] as string | null | undefined;
-        console.log("[collab] Auth OK: client_id=%s, name=%s", authClientId, authName);
         // #7854: validate at the boundary, like INIT (#2824). A
         // refreshed token is adopted only when it is a non-empty
         // string: any other truthy value (a number, an object) was
@@ -851,7 +834,7 @@ export function initCollab(
         clearTimeout(connectTimer);
         connectTimer = null;
       }
-      console.log("[collab] Connected to", wsUrl);
+      console.log("[collab] Connected");
       connected = true;
       updateStatus("connected");
       if (editorInstance) {
@@ -874,7 +857,7 @@ export function initCollab(
         clearTimeout(connectTimer);
         connectTimer = null;
       }
-      console.log("[collab] Disconnected:", event.code, event.reason);
+      console.log("[collab] Disconnected:", event.code);
       const wasConnected = connected;
       connected = false;
       // Only reconnect if this was NOT an intentional disconnect.
@@ -902,8 +885,8 @@ export function initCollab(
       }
     };
 
-    socket.onerror = (error): void => {
-      console.error("[collab] WebSocket error:", error);
+    socket.onerror = (): void => {
+      console.error("[collab] WebSocket error");
       updateStatus("error");
     };
 

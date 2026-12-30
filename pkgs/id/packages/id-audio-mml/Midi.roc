@@ -56,6 +56,32 @@ Midi := {}.{
     header_size : U64
     header_size = 22
 
+    ## Maximum timeline length in ticks accepted by encode and encode_with_tempos.
+    max_ticks : U64
+    max_ticks = 12288
+
+    ## Maximum number of note events accepted per track.
+    max_events : U64
+    max_events = 128
+
+    ## True when an integer BPM falls within the encoder's supported range (20..=400).
+    is_valid_bpm : U64 -> Bool
+    is_valid_bpm = |bpm| bpm >= 20 and bpm <= 400
+
+    ## True when smf carries a valid MThd/MTrk header whose declared length matches its bytes.
+    is_valid_smf : List(U8) -> Bool
+    is_valid_smf = |smf| match track_data_size(smf) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Compute the exact encoded SMF byte length for a constant-tempo timeline.
+    encoded_size : Track.Timeline, U64 -> Try(U64, Failure)
+    encoded_size = |timeline, bpm| match encode(timeline, bpm) {
+        Ok(bytes) => Ok(List.len(bytes))
+        Err(reason) => Err(reason)
+    }
+
     ## Convert a validated integer BPM (20..=400) into SMF Set Tempo microseconds per quarter note.
     microseconds_per_quarter : U64 -> Try(U64, Failure)
     microseconds_per_quarter = |bpm| {
@@ -157,5 +183,20 @@ expect match Midi.encode({ length_ticks: 16, events: [{ start_tick: 0, duration_
 
 expect match Midi.track_data_size([77, 84, 104, 100]) {
     Err(Midi.Failure.BadTimeline) => Bool.True
+    _ => Bool.False
+}
+
+expect Midi.max_ticks == 12288 and Midi.max_events == 128
+expect Midi.is_valid_bpm(20) and Midi.is_valid_bpm(120) and Midi.is_valid_bpm(400)
+expect !Midi.is_valid_bpm(19) and !Midi.is_valid_bpm(401)
+expect !Midi.is_valid_smf([77, 84, 104, 100])
+
+expect match (
+    Midi.encode({ length_ticks: 16, events: [{ start_tick: 0, duration_ticks: 16, midi: 60 }] }, 120),
+    Midi.encoded_size({ length_ticks: 16, events: [{ start_tick: 0, duration_ticks: 16, midi: 60 }] }, 120),
+    Midi.encoded_size({ length_ticks: 16, events: [] }, 19),
+) {
+    (Ok(bytes), Ok(len), Err(Midi.Failure.BadTempo)) =>
+        Midi.is_valid_smf(bytes) and len == List.len(bytes)
     _ => Bool.False
 }

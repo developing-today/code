@@ -3,6 +3,10 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
 source ../roc-toolchain.sh
+# ABI reference: builds `./main.roc` against `../roc-world/platform.roc`
+# (via `../roc-world/build-host.sh`) as an import-free Wasm32 module
+# implementing `../roc-world/ABI.md` (16 `plaza_*` exports + linear
+# `memory`, `plaza_abi_version() -> 1`).
 
 if [ -z "${WASM_TOOLS:-}" ]; then
   if command -v wasm-tools >/dev/null 2>&1; then

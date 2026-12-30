@@ -14,3 +14,5 @@ mv spider-solitaire-web.wasm.opt spider-solitaire-web.wasm
 $WASM_TOOLS strip spider-solitaire-web.wasm -o spider-solitaire-web.wasm.stripped
 mv spider-solitaire-web.wasm.stripped spider-solitaire-web.wasm
 $WASM_TOOLS validate spider-solitaire-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget spider-solitaire spider-solitaire-web.wasm

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Run under isolated Xvfb with xclip and xdotool. See README."""
+# Desktop Xvfb smoke harness for native `id-study-iced`; invokes no Wasm guest ABI
+# exports directly (see `../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 import json
 from pathlib import Path
 import subprocess

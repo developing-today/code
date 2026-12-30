@@ -83,9 +83,7 @@ describe("editor preferences persistence (#26267)", () => {
       },
     };
     expect(loadEditorPreferences(throwing).cursor).toBe("custom");
-    expect(() =>
-      saveEditorPreferences({ theme: "arch", wrap: true, cursor: "custom" }, throwing),
-    ).not.toThrow();
+    expect(() => saveEditorPreferences({ theme: "arch", wrap: true, cursor: "custom" }, throwing)).not.toThrow();
     expect(loadEditorPreferences(null).wrap).toBe(true);
   });
 });

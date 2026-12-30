@@ -10,7 +10,11 @@ const T0 = "2026-01-01T00:00:00.000Z";
 class Bucket implements R2BucketLike {
   objects = new Map<string, Uint8Array>();
   calls: string[] = [];
-  async head(key: string) { this.calls.push(`head:${key}`); const value = this.objects.get(key); return value ? { size: value.length } : null; }
+  async head(key: string) {
+    this.calls.push(`head:${key}`);
+    const value = this.objects.get(key);
+    return value ? { size: value.length } : null;
+  }
   async get(key: string) {
     this.calls.push(`get:${key}`);
     const value = this.objects.get(key);
@@ -20,10 +24,16 @@ class Bucket implements R2BucketLike {
     this.calls.push(`put:${key}`);
     this.objects.set(key, new Uint8Array(value instanceof ArrayBuffer ? value : value.slice()));
   }
-  async delete(key: string) { this.calls.push(`delete:${key}`); this.objects.delete(key); }
+  async delete(key: string) {
+    this.calls.push(`delete:${key}`);
+    this.objects.delete(key);
+  }
   async list({ prefix }: { prefix: string }) {
     this.calls.push(`list:${prefix}`);
-    return { objects: [...this.objects.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key })), truncated: false };
+    return {
+      objects: [...this.objects.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key })),
+      truncated: false,
+    };
   }
 }
 
@@ -82,8 +92,10 @@ test("world blob writes deduplicate within a world and isolate identical bytes a
 test("world blob authorization is checked before bucket reads and writes", async () => {
   const bucket = new Bucket();
   const { db, store } = makeStore("alpha", bucket, async () => false);
-  await assert.rejects(() => store.put(new TextEncoder().encode("secret"), ACTOR), (error: unknown) =>
-    error instanceof FailClosed && error.code === "world_blob_forbidden");
+  await assert.rejects(
+    () => store.put(new TextEncoder().encode("secret"), ACTOR),
+    (error: unknown) => error instanceof FailClosed && error.code === "world_blob_forbidden",
+  );
   assert.deepEqual(bucket.calls, []);
   db.close();
 });
@@ -109,8 +121,10 @@ test("world blob reads reauthorize the owner and stay in the selected jurisdicti
   // Oracle: a revoked world participant is refused before the R2 read, even
   // when a live world-owned reference exists for the same content id.
   usMembershipLive = false;
-  await assert.rejects(() => usStore.read(written.contentId, ACTOR), (error: unknown) =>
-    error instanceof FailClosed && error.code === "world_blob_forbidden");
+  await assert.rejects(
+    () => usStore.read(written.contentId, ACTOR),
+    (error: unknown) => error instanceof FailClosed && error.code === "world_blob_forbidden",
+  );
   assert.deepEqual(usBucket.calls, usCallsBeforeDeniedRead);
 
   // The same digest in another jurisdiction must use its configured bucket;
@@ -120,11 +134,14 @@ test("world blob reads reauthorize the owner and stay in the selected jurisdicti
     sql: euSql,
     world: { jurisdiction: "eu", name: "alpha" },
     env,
-    authorize: async (actor, world) => actor?.bindingId === ACTOR.bindingId && world.jurisdiction === "eu" && world.name === "alpha",
+    authorize: async (actor, world) =>
+      actor?.bindingId === ACTOR.bindingId && world.jurisdiction === "eu" && world.name === "alpha",
   });
   const euCallsBeforeForeignReference = euBucket.calls.slice();
-  await assert.rejects(() => euStore.read(written.contentId, ACTOR), (error: unknown) =>
-    error instanceof FailClosed && error.code === "world_blob_not_found");
+  await assert.rejects(
+    () => euStore.read(written.contentId, ACTOR),
+    (error: unknown) => error instanceof FailClosed && error.code === "world_blob_not_found",
+  );
   assert.deepEqual(euBucket.calls, euCallsBeforeForeignReference);
   const euWritten = await euStore.put(bytes, ACTOR, { now: T0 });
   assert.equal(euWritten.contentId, written.contentId);
@@ -147,8 +164,14 @@ test("world blob GC waits through grace, rechecks references, and deletes only t
 
   await alpha.store.remove(a.referenceId, ACTOR, { now: T0 });
   assert.deepEqual(await alpha.store.collect({ now: T0, graceMs: 1_000 }), { marked: 0, deleted: 0 });
-  assert.deepEqual(await alpha.store.collect({ now: "2026-01-01T00:00:00.500Z", graceMs: 1_000 }), { marked: 0, deleted: 0 });
-  assert.deepEqual(await alpha.store.collect({ now: "2026-01-01T00:00:01.000Z", graceMs: 1_000 }), { marked: 0, deleted: 1 });
+  assert.deepEqual(await alpha.store.collect({ now: "2026-01-01T00:00:00.500Z", graceMs: 1_000 }), {
+    marked: 0,
+    deleted: 0,
+  });
+  assert.deepEqual(await alpha.store.collect({ now: "2026-01-01T00:00:01.000Z", graceMs: 1_000 }), {
+    marked: 0,
+    deleted: 1,
+  });
 
   assert.equal(bucket.objects.has(`worlds/us/alpha/${a.contentId}`), false);
   assert.equal(bucket.objects.has(`worlds/us/beta/${b.contentId}`), true);
@@ -161,7 +184,9 @@ test("world blob GC discovers and grace-fences an object left without a referenc
   const bucket = new Bucket();
   const { db, store } = makeStore("alpha", bucket);
   const bytes = new TextEncoder().encode("orphaned after interrupted reference write");
-  const contentId = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const contentId = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
   await bucket.put(`worlds/us/alpha/${contentId}`, bytes);
 
   assert.deepEqual(await store.collect({ now: T0, graceMs: 1_000 }), { marked: 1, deleted: 0 });
@@ -173,8 +198,10 @@ test("world blob GC discovers and grace-fences an object left without a referenc
 test("world blob GC refuses to run without its trusted maintenance authorization", async () => {
   const bucket = new Bucket();
   const { db, store } = makeStore("alpha", bucket, async (_actor, _world, operation) => operation !== "gc");
-  await assert.rejects(() => store.collect({ now: T0 }), (error: unknown) =>
-    error instanceof FailClosed && error.code === "world_blob_forbidden");
+  await assert.rejects(
+    () => store.collect({ now: T0 }),
+    (error: unknown) => error instanceof FailClosed && error.code === "world_blob_forbidden",
+  );
   assert.deepEqual(bucket.calls, []);
   db.close();
 });
@@ -191,7 +218,11 @@ test("idempotent world blob put skips redundant bucket upload when replica is pr
   const second = await store.put(bytes, ACTOR, { now: T0 });
   assert.equal(second.created, false);
   assert.equal(second.referenceId, first.referenceId);
-  assert.equal(bucket.calls.filter((c) => c === `put:${key}`).length, 1, "second put should use head instead of re-uploading");
+  assert.equal(
+    bucket.calls.filter((c) => c === `put:${key}`).length,
+    1,
+    "second put should use head instead of re-uploading",
+  );
   assert.equal(bucket.calls.filter((c) => c === `head:${key}`).length, 1);
 
   // If the replica vanished out-of-band, a repeated put heals it.
@@ -226,6 +257,10 @@ test("world blob GC batches SQL lookups and avoids candidate deletes for live ob
 
   assert.deepEqual(await store.collect({ now: T0, graceMs: 1_000 }), { marked: 0, deleted: 0 });
   assert.equal(queries.length, 2, "collect should run only the two batched SELECT queries when all blobs are live");
-  assert.equal(queries.some((q) => /^DELETE/i.test(q)), false, "live blobs without candidate rows must not trigger DELETE writes");
+  assert.equal(
+    queries.some((q) => /^DELETE/i.test(q)),
+    false,
+    "live blobs without candidate rows must not trigger DELETE writes",
+  );
   sql.db.close();
 });

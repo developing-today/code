@@ -1,5 +1,5 @@
 // This module runs only in an explicitly started browser worker. Its CSP
-// permits the same fixed n0 relays as the Midway invitation transport.
+// permits the same fixed relays as the Midway invitation transport.
 import {Endpoint, EndpointAddr} from "../player/club/iroh-web.mjs";
 import {relayHosts} from "../player/club/iroh-relays.mjs";
 import {frames, gossip, maxNeighbors, validTicket} from "./mesh.mjs";
@@ -109,7 +109,8 @@ async function listen(invite) {
   if (invite && !validTicket(invite)) return stop("Invalid Aurora Reach invite.");
   const nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),
     n=>n.toString(16).padStart(2,"0")).join("");
-  endpoint=await Endpoint.bind({alpns:[protocol(nonce)],relayUrls});
+  const slot=invite ? Number(invite.split(".")[3]) : 4;
+  endpoint=await Endpoint.bind({alpns:[protocol(nonce)],relayUrls:[relayUrls[slot]]});
   if (stopped) return endpoint.close();
   await endpoint.online();
   if (stopped) return;

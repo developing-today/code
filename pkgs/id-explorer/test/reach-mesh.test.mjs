@@ -22,7 +22,7 @@ function round(edges) {
 
 test("oracle: only fixed relay indexes, exact endpoint IDs and nonces are tickets",()=>{
   const code="ar1."+"a".repeat(32)+"."+"1".repeat(64)+".";
-  for (let i=0;i<12;i++) assert.equal(validTicket(code+i),i<4);
+  for (let i=0;i<12;i++) assert.equal(validTicket(code+i),i<5);
   for (const bad of [null,undefined,1,{},[code+"0"],"ar1.",code+"-1",code+"0.",code+"0\n",
     code+"wss://invalid",code.replace("ar1","ar2")+"0",code.replace("a.","G.")+"1"]) {
     assert.equal(validTicket(bad),false);

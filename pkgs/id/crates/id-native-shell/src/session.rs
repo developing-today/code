@@ -198,6 +198,11 @@ pub struct SessionState {
 /// bounded tail: the newest events, oldest dropped first.
 pub const MAX_RETAINED_EVENTS: usize = 512;
 
+/// Maximum queued F13.7 `provider_request` frames retained between adapter
+/// drains. Exceeding this bound fails closed rather than allowing an
+/// undrained session to grow unboundedly or silently drop in-flight requests.
+pub const MAX_RETAINED_PROVIDER_REQUESTS: usize = MAX_RETAINED_EVENTS;
+
 impl SessionState {
     /// Apply one host frame after checking it against the embedded F13.1
     /// contract. Unknown reply kinds are not interpreted as session state.
@@ -236,12 +241,19 @@ impl SessionState {
                 // F13.7 step 4: a provider request is validated by the
                 // contract check above and queued for the provider
                 // adapter, which applies the local grant/bounds check
-                // and builds the reply. The frame must name its nonce
-                // and provider to be answerable at all.
-                if frame["nonce"].as_str().is_none_or(str::is_empty)
-                    || frame["provider"].as_str().is_none_or(str::is_empty)
+                // and builds the reply. The frame must name a non-blank
+                // nonce and provider to be answerable at all.
+                if frame["nonce"].as_str().is_none_or(|s| s.trim().is_empty())
+                    || frame["provider"]
+                        .as_str()
+                        .is_none_or(|s| s.trim().is_empty())
                 {
                     bail!("provider_request frame has no nonce or provider");
+                }
+                if self.provider_requests.len() >= MAX_RETAINED_PROVIDER_REQUESTS {
+                    bail!(
+                        "too many pending provider_request frames (limit {MAX_RETAINED_PROVIDER_REQUESTS})"
+                    );
                 }
                 self.provider_requests.push(frame);
                 Ok(ServerUpdate::ProviderRequest)
@@ -806,5 +818,53 @@ mod tests {
             (total - MAX_RETAINED_EVENTS + 1) as u64
         );
         assert_eq!(state.events().last().unwrap()["sequence"], total as u64);
+    }
+
+    #[test]
+    fn provider_request_rejects_whitespace_only_nonce_or_provider() {
+        let mut state = SessionState::default();
+        for bad in [
+            json!({
+                "type": "provider_request", "nonce": "   ",
+                "provider": "client.file.read", "args": {}, "deadline_ms": 5000
+            }),
+            json!({
+                "type": "provider_request", "nonce": "ab12",
+                "provider": " 	 ", "args": {}, "deadline_ms": 5000
+            }),
+        ] {
+            assert!(state.apply_server_frame(bad).is_err());
+        }
+        assert!(state.take_provider_requests().is_empty());
+    }
+
+    #[test]
+    fn provider_request_queue_fails_closed_at_retention_limit() {
+        let mut state = SessionState::default();
+        for i in 0..MAX_RETAINED_PROVIDER_REQUESTS {
+            let frame = json!({
+                "type": "provider_request",
+                "nonce": format!("{i:04x}"),
+                "provider": "client.file.read",
+                "args": {},
+                "deadline_ms": 5000
+            });
+            assert_eq!(
+                state.apply_server_frame(frame).unwrap(),
+                ServerUpdate::ProviderRequest
+            );
+        }
+        let overflow = json!({
+            "type": "provider_request",
+            "nonce": "ff00",
+            "provider": "client.file.read",
+            "args": {},
+            "deadline_ms": 5000
+        });
+        assert!(state.apply_server_frame(overflow).is_err());
+        assert_eq!(
+            state.take_provider_requests().len(),
+            MAX_RETAINED_PROVIDER_REQUESTS
+        );
     }
 }

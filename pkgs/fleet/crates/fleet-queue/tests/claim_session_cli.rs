@@ -9,6 +9,15 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// Resolves the `repo-queue` binary under test (#24851): a runtime
+/// `CARGO_BIN_EXE_repo-queue` (set when the test package has been
+/// relocated) wins over the compile-time path Cargo baked in.
+fn repo_queue_bin() -> std::path::PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_repo-queue")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_repo-queue")))
+}
+
 fn request(stream: &mut TcpStream) -> (String, Value) {
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -94,7 +103,7 @@ fn claim(
         r#"{"model":{"provider":"profile-provider","id":"profile-model"}}"#,
     )
     .unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_repo-queue"));
+    let mut command = Command::new(repo_queue_bin());
     command
         .env_clear()
         .env("HOME", &home)

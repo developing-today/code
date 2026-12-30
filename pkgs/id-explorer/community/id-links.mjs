@@ -13,7 +13,15 @@ const fields = new Map([
   ["ns", symbol], ["prefix", /^[A-Za-z0-9._~-]{3,128}$/], ["rev", digest],
   ["app", slug], ["view", symbol], ["rel", symbol],
 ]);
-const emitted = ["ns", "prefix", "rev"];
+const emitted = ["ns", "prefix", "rev", "app", "view"];
+// Only an explicit user profile has an application context. Keep unsupported
+// views inert even if the reader recognizes every qualifier individually.
+function checkView(link) {
+  if (!Object.hasOwn(link,"app") && !Object.hasOwn(link,"view") && !Object.hasOwn(link,"rel")) return;
+  if (link.kind!=="user" || !Object.hasOwn(link,"view") || link.view!=="profile" || !Object.hasOwn(link,"app") ||
+      typeof link.app!=="string" || !slug.test(link.app) || link.app.length>48 ||
+      Object.hasOwn(link,"rel") || Object.hasOwn(link,"rev")) unsupported();
+}
 const encoder = new TextEncoder();
 
 function fail(message, code = "invalid") {
@@ -91,6 +99,7 @@ export function formatIdLink(link) {
   if (typeof target !== "string" || !fullId(kind, target)) fail("Use the full ID for this kind.");
   for (const key of Object.keys(link))
     if (key !== "kind" && key !== "target" && !emitted.includes(key)) unsupported();
+  checkView(link);
   const query = [];
   for (const key of emitted) if (Object.hasOwn(link, key)) {
     checkField(key, link[key]);
@@ -133,11 +142,14 @@ function matchesLink(link, item) {
 // Each candidate is {kind, id, names?, namespace?, content?, ...}. The
 // caller controls the eligible sources. Incomplete or ambiguous lookups are
 // never settled by delivery order. Return the original records for the UI.
-export function resolveIdLink(input, candidates, {prefer} = {}) {
+export function resolveIdLink(input, candidates, {prefer, profileApps} = {}) {
   let link;
   try {
     link = parseIdLink(input);
-    if (link.app || link.view || link.rel) unsupported();
+    checkView(link);
+    // Older consumers must explicitly opt into rendering this view. Matching
+    // a user's name alone cannot substitute for the requested application.
+    if (link.app && !profileApps?.has(link.app)) unsupported();
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     return {status:error.code, matches:[], reason:error.message};

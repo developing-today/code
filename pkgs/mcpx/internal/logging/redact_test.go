@@ -93,6 +93,34 @@ func TestRedactElidesFullJWTAndReconciledKeywords(t *testing.T) {
 	}
 }
 
+func TestRedactElidesUnsecuredJWTAndPreservesOrdinaryValues(t *testing.T) {
+	// Oracle: JWT-shaped values with either an empty or non-empty signature
+	// must be fully replaced, while an ordinary non-JWT value is unchanged.
+	for _, c := range []struct {
+		name, value, want string
+	}{
+		{
+			name:  "MCPX_ANYTHING",
+			value: "eyJhbGciOiJub25lIn0.eyJzdWIiOiJhZG1pbiJ9.",
+			want:  "<elided>",
+		},
+		{
+			name:  "MCPX_ANYTHING",
+			value: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJVadQssw5c",
+			want:  "<elided>",
+		},
+		{
+			name:  "MCPX_STATE_DIR",
+			value: "/home/x/.local/state/mcpx",
+			want:  "/home/x/.local/state/mcpx",
+		},
+	} {
+		if got := logging.Redact(c.name, c.value); got != c.want {
+			t.Errorf("Redact(%q, %q) = %q, want %q", c.name, c.value, got, c.want)
+		}
+	}
+}
+
 func TestRedactURLUserinfoKeepsTheRestOfTheURL(t *testing.T) {
 	got := logging.Redact("MCPX_ANYTHING", "https://deploy:s3cr3tpw@example.com:8443/path")
 	want := "https://deploy:<elided>@example.com:8443/path"

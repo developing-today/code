@@ -19,3 +19,5 @@ mv qotd-web.wasm.opt qotd-web.wasm
 mv qotd-web.wasm.s qotd-web.wasm
 "$WASM_TOOLS" validate qotd-web.wasm
 echo "Built qotd-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget qotd qotd-web.wasm

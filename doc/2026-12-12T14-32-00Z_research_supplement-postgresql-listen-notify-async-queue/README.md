@@ -60,3 +60,10 @@ a standalone durable job queue.
   https://www.postgresql.org/docs/current/sql-notify.html
 - PostgreSQL Documentation -- `LISTEN` (`UNLISTEN`, `PQnotifies`, commit race condition):
   https://www.postgresql.org/docs/current/sql-listen.html
+  | Behavior | PostgreSQL Specification | Operational Consequence |
+  | --- | --- | --- |
+  | **Commit-Bound Delivery** | Both `LISTEN` and `NOTIFY` take effect only at transaction commit; rolled-back transactions emit no notifications and leave listener registrations unchanged | Listeners never observe uncommitted row writes triggered alongside `NOTIFY` in the same transaction |
+  | **Deduplication Within a Transaction** | Identical `(channel, payload)` notifications sent multiple times in the same transaction are collapsed into a single delivery | Safe to emit wake-up signals from row-level triggers without flooding listeners on bulk updates |
+  | **Two-Phase Commit Incompatibility** | A transaction that executes `LISTEN` or `NOTIFY` cannot be prepared for two-phase commit (`PREPARE TRANSACTION`) | Avoid combining `LISTEN`/`NOTIFY` with XA/2PC transaction managers |
+  | **Startup Race Condition** | A newly committed `LISTEN` receives notifications committed after an instant during its commit step, slightly later than the snapshot visible to that transaction | Always register `LISTEN` first, then run an initial catch-up query against durable tables so no state transition is missed |
+  | **Session-Scoped & Ephemeral** | Registrations clear automatically when the session ends; missed notifications while disconnected are not persisted | Never store the only copy of an event in a `NOTIFY` payload; treat it as a wake-up hint backed by durable rows |

@@ -1,6 +1,9 @@
 // Usage: node examples/roc-web-wasm/test/cold-continuation.mjs (no arguments).
-// Oracle: a continuous guest, known results and the independent clock/seat
-// checks below. The resumed side receives only the checkpoint and later inputs.
+// Oracle: a continuous `web_*` (`../ABI.md`) guest, known results, and the
+// independent clock/seat checks below, alternating cold `restore` across
+// `web_*` and `plaza_*` (`../../roc-world/ABI.md`: `plaza_init`, `plaza_update`,
+// `plaza_view`, `plaza_records`, `plaza_wants`, `plaza_snapshot`, `plaza_restore`).
+// The resumed side receives only the checkpoint and later inputs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { board, expedition, checkExpedition, open, spectator } from "./continuation-fixtures.mjs";

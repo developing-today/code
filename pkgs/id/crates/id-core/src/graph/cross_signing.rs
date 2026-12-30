@@ -310,6 +310,19 @@ fn check_record(
     if envelope.body.context != LINK_PROFILE {
         return Err(LinkError::WrongDomain(envelope.body.context.clone()));
     }
+    if envelope.body.subject.is_some()
+        || envelope.body.graph.is_some()
+        || envelope.body.predecessor.is_some()
+    {
+        return Err(LinkError::Malformed(
+            "envelope must not carry subject, graph, or predecessor",
+        ));
+    }
+    if envelope.body.payload_id.content_id().profile() != ID_PROFILE {
+        return Err(LinkError::Malformed(
+            "payload_id must use the key-link hash profile",
+        ));
+    }
     envelope.verify(dispatch)?;
     Ok(())
 }
@@ -438,5 +451,81 @@ impl KeyLinks {
             .map_or(LinkStatus::Unknown, |signer| LinkStatus::Pending {
                 signed_by: *signer,
             })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::signed_envelope::{EnvelopeId, LogicalGraphId};
+
+    fn sample_pair() -> (SigningKey, SigningKey, LinkChallenge) {
+        let k1 = SigningKey::from_bytes(&[11u8; 32]);
+        let k2 = SigningKey::from_bytes(&[22u8; 32]);
+        let challenge = LinkChallenge::new(
+            k1.verifying_key().to_bytes(),
+            k2.verifying_key().to_bytes(),
+            "same-owner",
+            Scope::new(vec![Vec::new()]).unwrap(),
+            vec![1, 2, 3, 4],
+            1_800_000_000,
+        )
+        .unwrap();
+        (k1, k2, challenge)
+    }
+
+    #[test]
+    fn admit_statement_rejects_unexpected_envelope_scope_fields() {
+        let (k1, _k2, challenge) = sample_pair();
+        let payload = challenge.challenge_bytes().unwrap();
+        let payload_id = PayloadId::of(ID_PROFILE, &payload).unwrap();
+        let content_id = *payload_id.content_id();
+        let base_body = Body {
+            domain: LINK_DOMAIN.to_owned(),
+            context: LINK_PROFILE.to_owned(),
+            subject: None,
+            graph: None,
+            predecessor: None,
+            signer_id: "key-1".to_owned(),
+            key: k1.verifying_key().to_bytes(),
+            suite: SUITE_ED25519.to_owned(),
+            payload_id,
+            payload_length: payload.len() as u64,
+        };
+
+        let mut with_subject = base_body.clone();
+        with_subject.subject = Some(content_id);
+        let env_subject = Envelope::sign(with_subject, payload.clone(), &k1).unwrap();
+
+        let mut with_graph = base_body.clone();
+        with_graph.graph = Some(LogicalGraphId::new([9u8; 32]));
+        let env_graph = Envelope::sign(with_graph, payload.clone(), &k1).unwrap();
+
+        let mut with_pred = base_body;
+        with_pred.predecessor = Some(EnvelopeId::from_content_id(
+            ContentId::of_bytes(ID_PROFILE, b"prev").unwrap(),
+        ));
+        let env_pred = Envelope::sign(with_pred, payload, &k1).unwrap();
+
+        let dispatch = ProfileDispatch::default();
+        let mut links = KeyLinks::new();
+        for env in [env_subject, env_graph, env_pred] {
+            assert!(matches!(
+                links.admit_statement(&env, &dispatch),
+                Err(LinkError::Malformed(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn admit_statement_accepts_clean_signed_statement() {
+        let (k1, _k2, challenge) = sample_pair();
+        let env = challenge.sign("key-1", &k1).unwrap();
+        let mut links = KeyLinks::new();
+        let id = links
+            .admit_statement(&env, &ProfileDispatch::default())
+            .unwrap();
+        assert_eq!(id, challenge.id().unwrap());
     }
 }

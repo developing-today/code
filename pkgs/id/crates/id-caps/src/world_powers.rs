@@ -108,6 +108,12 @@ impl WorldPowers {
         self.0 == 0
     }
 
+    /// Number of individual powers set.
+    #[must_use]
+    pub const fn count(self) -> u32 {
+        self.0.count_ones()
+    }
+
     /// Every power either set includes.
     #[must_use]
     pub const fn union(self, other: Self) -> Self {
@@ -118,6 +124,12 @@ impl WorldPowers {
     #[must_use]
     pub const fn intersect(self, other: Self) -> Self {
         Self(self.0 & other.0)
+    }
+
+    /// The powers in this set that are not in `other`.
+    #[must_use]
+    pub const fn difference(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
     }
 
     /// Whether this set includes every power in `required`.
@@ -150,14 +162,20 @@ impl WorldPowers {
         Self::implied_by(scopes).union(granted)
     }
 
+    /// Single power named on the wire, or `None` if the name is unknown.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::NAMED
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, p)| *p)
+    }
+
     /// Powers named on the wire, or `None` if a name is unknown.
     #[must_use]
     pub fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Self> {
         names.into_iter().try_fold(Self::EMPTY, |acc, name| {
-            Self::NAMED
-                .iter()
-                .find(|(n, _)| *n == name)
-                .map(|(_, p)| acc.union(*p))
+            Self::from_name(name).map(|p| acc.union(p))
         })
     }
 
@@ -297,5 +315,26 @@ mod tests {
     fn muting_needs_mute_and_other_tags_need_tag() {
         assert_eq!(power_to_change_tag(MUTED_TAG), WorldPowers::MUTE);
         assert_eq!(power_to_change_tag("suspended"), WorldPowers::TAG);
+    }
+
+    #[test]
+    fn difference_count_and_from_name_helpers() {
+        let all = WorldPowers::all_recognized();
+        assert_eq!(WorldPowers::EMPTY.count(), 0);
+        assert_eq!(all.count(), WorldPowers::NAMED.len() as u32);
+
+        let mod_powers = WorldPowers::REVOKE
+            .union(WorldPowers::BOOT)
+            .union(WorldPowers::MUTE);
+        assert_eq!(mod_powers.count(), 3);
+        assert_eq!(
+            mod_powers.difference(WorldPowers::BOOT),
+            WorldPowers::REVOKE.union(WorldPowers::MUTE)
+        );
+        assert_eq!(
+            WorldPowers::from_name("see_locks"),
+            Some(WorldPowers::SEE_LOCKS)
+        );
+        assert_eq!(WorldPowers::from_name("superadmin"), None);
     }
 }

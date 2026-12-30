@@ -76,6 +76,66 @@ Track := {}.{
             }))
         }
     }
+
+    ## Maximum number of input tokens accepted by lower.
+    max_tokens : U64
+    max_tokens = 128
+
+    ## Exclusive end tick of a note event (start_tick + duration_ticks).
+    end_tick : NoteEvent -> U64
+    end_tick = |note| note.start_tick + note.duration_ticks
+
+    ## Find the note sounding at a given playhead tick [start_tick, end_tick).
+    note_at_tick : Timeline, U64 -> Try(NoteEvent, [Silent])
+    note_at_tick = |timeline, tick| {
+        List.fold_until(timeline.events, Err(Silent), |acc, note| {
+            if tick >= note.start_tick and tick < note.start_tick + note.duration_ticks {
+                Break(Ok(note))
+            } else {
+                Continue(acc)
+            }
+        })
+    }
+
+    ## Transpose every note upward by semitones while enforcing MIDI bounds (<= 127).
+    transpose_up : Timeline, U64 -> Try(Timeline, [OutOfRange])
+    transpose_up = |timeline, semitones| {
+        if semitones > 127 {
+            Err(OutOfRange)
+        } else {
+            moved = List.fold_until(timeline.events, Ok([]), |acc, note| match acc {
+                Err(e) => Break(Err(e))
+                Ok(out) =>
+                    if note.midi > 127 - semitones {
+                        Break(Err(OutOfRange))
+                    } else {
+                        Continue(Ok(List.append(out, { ..note, midi: note.midi + semitones })))
+                    }
+            })
+            match moved {
+                Err(e) => Err(e)
+                Ok(events) => Ok({ ..timeline, events })
+            }
+        }
+    }
+
+    ## Transpose every note downward by semitones while enforcing MIDI bounds (>= 0).
+    transpose_down : Timeline, U64 -> Try(Timeline, [OutOfRange])
+    transpose_down = |timeline, semitones| {
+        moved = List.fold_until(timeline.events, Ok([]), |acc, note| match acc {
+            Err(e) => Break(Err(e))
+            Ok(out) =>
+                if semitones > note.midi {
+                    Break(Err(OutOfRange))
+                } else {
+                    Continue(Ok(List.append(out, { ..note, midi: note.midi - semitones })))
+                }
+        })
+        match moved {
+            Err(e) => Err(e)
+            Ok(events) => Ok({ ..timeline, events })
+        }
+    }
 }
 
 add_token : Track.Timeline, Track.Token -> Try(Track.Timeline, Track.Failure)
@@ -125,6 +185,43 @@ expect match Track.lower([
         and match Track.pitch_range(line) {
             Ok(span) => span.low == 60 and span.high == 79
             Err(_) => Bool.False
+        }
+    Err(_) => Bool.False
+}
+
+expect Track.max_tokens == 128
+expect Track.end_tick({ start_tick: 16, duration_ticks: 8, midi: 60 }) == 24
+
+expect match Track.lower([
+    Track.Token.Note({ octave: 4, pitch_class: 0, length: { denominator: 4, dotted: Bool.False } }),
+    Track.Token.Rest({ denominator: 8, dotted: Bool.False }),
+    Track.Token.Note({ octave: 5, pitch_class: 7, length: { denominator: 16, dotted: Bool.False } }),
+]) {
+    Ok(line) =>
+        match (
+            Track.note_at_tick(line, 0),
+            Track.note_at_tick(line, 15),
+            Track.note_at_tick(line, 16),
+            Track.note_at_tick(line, 24),
+            Track.note_at_tick(line, 28),
+        ) {
+            (Ok(n0), Ok(n1), Err(Silent), Ok(n2), Err(Silent)) =>
+                n0.midi == 60 and n1.midi == 60 and n2.midi == 79
+            _ => Bool.False
+        }
+        and match (Track.transpose_up(line, 12), Track.transpose_up(line, 49)) {
+            (Ok(up), Err(OutOfRange)) => match Track.pitch_range(up) {
+                Ok(span) => span.low == 72 and span.high == 91
+                Err(_) => Bool.False
+            }
+            _ => Bool.False
+        }
+        and match (Track.transpose_down(line, 12), Track.transpose_down(line, 61)) {
+            (Ok(down), Err(OutOfRange)) => match Track.pitch_range(down) {
+                Ok(span) => span.low == 48 and span.high == 67
+                Err(_) => Bool.False
+            }
+            _ => Bool.False
         }
     Err(_) => Bool.False
 }

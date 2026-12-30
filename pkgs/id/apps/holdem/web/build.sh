@@ -14,3 +14,5 @@ mv holdem-web.wasm.opt holdem-web.wasm
 $WASM_TOOLS strip holdem-web.wasm -o holdem-web.wasm.stripped
 mv holdem-web.wasm.stripped holdem-web.wasm
 $WASM_TOOLS validate holdem-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget holdem holdem-web.wasm

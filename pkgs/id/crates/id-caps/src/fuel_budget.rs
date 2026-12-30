@@ -128,6 +128,20 @@ pub struct SettlementReceipt {
     pub effect_receipts: Vec<String>,
 }
 
+impl SettlementReceipt {
+    /// Total units reserved across guest and host budgets.
+    #[must_use]
+    pub const fn reserved_total(&self) -> u128 {
+        self.reserved_guest as u128 + self.reserved_host as u128
+    }
+
+    /// Total units debited across guest and host budgets.
+    #[must_use]
+    pub const fn debited_total(&self) -> u128 {
+        self.debited_guest as u128 + self.debited_host as u128
+    }
+}
+
 /// A spendable grant. A child grant only narrows its parent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,6 +164,7 @@ pub struct BudgetGrant {
 
 /// Balances of one grant.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GrantBalance {
     /// Units that may still be reserved or split.
     pub available: u64,
@@ -157,6 +172,20 @@ pub struct GrantBalance {
     pub reserved: u64,
     /// Units debited by settled invocations.
     pub consumed: u64,
+}
+
+impl GrantBalance {
+    /// Total units accounted across available, reserved, and consumed buckets.
+    #[must_use]
+    pub const fn total(&self) -> u128 {
+        self.available as u128 + self.reserved as u128 + self.consumed as u128
+    }
+
+    /// Whether no units remain available to reserve or split.
+    #[must_use]
+    pub const fn is_exhausted(&self) -> bool {
+        self.available == 0
+    }
 }
 
 /// A refused operation. A refusal changes nothing.
@@ -220,12 +249,14 @@ impl std::fmt::Display for BudgetRefusal {
 impl std::error::Error for BudgetRefusal {}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Reservation {
     grant_id: String,
     quote: FuelQuote,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Settled {
     measurement: Measurement,
     receipt: SettlementReceipt,
@@ -233,6 +264,7 @@ struct Settled {
 
 /// The ledger of grants, open reservations and settlement receipts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FuelLedger {
     grants: BTreeMap<String, (BudgetGrant, GrantBalance)>,
     open: BTreeMap<String, Reservation>,
@@ -250,6 +282,36 @@ impl FuelLedger {
     #[must_use]
     pub fn balance(&self, grant_id: &str) -> Option<GrantBalance> {
         self.grants.get(grant_id).map(|(_, balance)| *balance)
+    }
+
+    /// Number of grants tracked in the ledger.
+    #[must_use]
+    pub fn grant_count(&self) -> usize {
+        self.grants.len()
+    }
+
+    /// Number of currently open reservations.
+    #[must_use]
+    pub fn open_reservation_count(&self) -> usize {
+        self.open.len()
+    }
+
+    /// Number of settled invocations recorded in the ledger.
+    #[must_use]
+    pub fn settled_count(&self) -> usize {
+        self.settled.len()
+    }
+
+    /// Whether `invocation_id` currently holds an open reservation.
+    #[must_use]
+    pub fn has_open_reservation(&self, invocation_id: &str) -> bool {
+        self.open.contains_key(invocation_id)
+    }
+
+    /// Look up the committed receipt for a settled invocation.
+    #[must_use]
+    pub fn receipt(&self, invocation_id: &str) -> Option<&SettlementReceipt> {
+        self.settled.get(invocation_id).map(|done| &done.receipt)
     }
 
     /// Issue a root grant with `amount` available units.
@@ -679,6 +741,33 @@ mod tests {
     }
 
     #[test]
+    fn revoking_an_ancestor_does_not_lose_an_admitted_hold() {
+        let mut ledger = FuelLedger::new();
+        ledger.issue(root("g"), 100).unwrap();
+        ledger.split(child("c", "g"), 50, NOW).unwrap();
+        ledger.reserve("i1", "c", &quote("q1", 10, 5), NOW).unwrap();
+        ledger.revoke("g").unwrap();
+        assert_eq!(ledger.balance("c"), Some(bal(35, 15, 0)));
+
+        let before_refusal = ledger.clone();
+        assert_eq!(
+            ledger.reserve("i2", "c", &quote("q2", 1, 0), NOW),
+            Err(BudgetRefusal::Revoked("g".to_owned()))
+        );
+        assert_eq!(ledger, before_refusal);
+
+        let measured = ran(7, 2);
+        let receipt = ledger.settle("i1", &measured).unwrap();
+        assert_eq!((receipt.debited_guest, receipt.debited_host), (7, 2));
+        assert_eq!(receipt.released, 6);
+        assert_eq!(ledger.balance("g"), Some(bal(50, 0, 0)));
+        assert_eq!(ledger.balance("c"), Some(bal(41, 0, 9)));
+        let settled = ledger.clone();
+        assert_eq!(ledger.settle("i1", &measured), Ok(receipt));
+        assert_eq!(ledger, settled);
+    }
+
+    #[test]
     fn expired_quote_or_grant_is_refused() {
         let mut ledger = FuelLedger::new();
         ledger.issue(root("g"), 100).unwrap();
@@ -784,8 +873,12 @@ mod tests {
 
         let parent_quote = quote("parent-quote", maximum - 2, 0);
         let child_quote = quote("child-quote", 1, 1);
-        ledger.reserve("parent-call", "parent", &parent_quote, NOW).unwrap();
-        ledger.reserve("child-cancelled", "child", &child_quote, NOW).unwrap();
+        ledger
+            .reserve("parent-call", "parent", &parent_quote, NOW)
+            .unwrap();
+        ledger
+            .reserve("child-cancelled", "child", &child_quote, NOW)
+            .unwrap();
         assert_eq!(ledger.balance("parent"), Some(bal(0, maximum - 2, 0)));
         assert_eq!(ledger.balance("child"), Some(bal(0, 2, 0)));
         assert_eq!(total(&ledger), u128::from(maximum));
@@ -797,12 +890,21 @@ mod tests {
             effect_receipts: Vec::new(),
         };
         let receipt = ledger.settle("child-cancelled", &cancelled).unwrap();
-        assert_eq!((receipt.debited_guest, receipt.debited_host, receipt.released), (0, 0, 2));
+        assert_eq!(
+            (
+                receipt.debited_guest,
+                receipt.debited_host,
+                receipt.released
+            ),
+            (0, 0, 2)
+        );
         assert_eq!(ledger.settle("child-cancelled", &cancelled), Ok(receipt));
         assert_eq!(ledger.balance("child"), Some(bal(2, 0, 0)));
         assert_eq!(total(&ledger), u128::from(maximum));
 
-        ledger.reserve("child-retry", "child", &child_quote, NOW).unwrap();
+        ledger
+            .reserve("child-retry", "child", &child_quote, NOW)
+            .unwrap();
         ledger.settle("parent-call", &ran(maximum - 2, 0)).unwrap();
         ledger.settle("child-retry", &ran(1, 1)).unwrap();
         assert_eq!(ledger.balance("parent"), Some(bal(0, 0, maximum - 2)));
@@ -830,5 +932,71 @@ mod tests {
             ledger.reserve("i3", "g", &extra_effect, NOW),
             Err(BudgetRefusal::EffectNotAllowed("payments".to_owned()))
         );
+    }
+
+    #[test]
+    fn observability_helpers_track_counts_balances_and_receipts() {
+        let mut ledger = FuelLedger::new();
+        assert_eq!(
+            (
+                ledger.grant_count(),
+                ledger.open_reservation_count(),
+                ledger.settled_count(),
+            ),
+            (0, 0, 0)
+        );
+        ledger.issue(root("g"), 50).unwrap();
+        assert_eq!(ledger.grant_count(), 1);
+        assert!(!ledger.balance("g").unwrap().is_exhausted());
+
+        ledger
+            .reserve("i1", "g", &quote("q1", 30, 20), NOW)
+            .unwrap();
+        assert_eq!(ledger.open_reservation_count(), 1);
+        assert!(ledger.has_open_reservation("i1"));
+        assert!(ledger.receipt("i1").is_none());
+        let held = ledger.balance("g").unwrap();
+        assert!(held.is_exhausted());
+        assert_eq!(held.total(), 50);
+
+        let receipt = ledger.settle("i1", &ran(12, 8)).unwrap();
+        assert_eq!(receipt.reserved_total(), 50);
+        assert_eq!(receipt.debited_total(), 20);
+        assert_eq!(ledger.open_reservation_count(), 0);
+        assert_eq!(ledger.settled_count(), 1);
+        assert!(!ledger.has_open_reservation("i1"));
+        assert_eq!(ledger.receipt("i1"), Some(&receipt));
+        assert_eq!(ledger.balance("g").unwrap().total(), 50);
+    }
+
+    #[test]
+    fn fuel_budget_ledger_and_balance_reject_unknown_fields() {
+        let balance = GrantBalance {
+            available: 10,
+            reserved: 5,
+            consumed: 2,
+        };
+        let mut bal_val = serde_json::to_value(balance).unwrap();
+        assert_eq!(
+            serde_json::from_value::<GrantBalance>(bal_val.clone()).unwrap(),
+            balance
+        );
+        bal_val
+            .as_object_mut()
+            .unwrap()
+            .insert("unlimited".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<GrantBalance>(bal_val).is_err());
+
+        let ledger = FuelLedger::new();
+        let mut ledger_val = serde_json::to_value(&ledger).unwrap();
+        assert_eq!(
+            serde_json::from_value::<FuelLedger>(ledger_val.clone()).unwrap(),
+            ledger
+        );
+        ledger_val
+            .as_object_mut()
+            .unwrap()
+            .insert("bypass_quota".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<FuelLedger>(ledger_val).is_err());
     }
 }

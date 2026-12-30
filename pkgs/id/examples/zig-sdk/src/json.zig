@@ -12,6 +12,13 @@
 //! wasm32-freestanding guest), and `Value.deinit` frees it. `encode`
 //! allocates the output buffer from the caller-provided allocator.
 
+//!
+//! ABI contract (`../../roc-world/ABI.md`): used by Zig wasm32 guests to
+//! encode and decode UTF-8 JSON payloads crossing `plaza_wants`,
+//! `plaza_records`, `plaza_update`, and `plaza_snapshot` / `plaza_restore`.
+//! Note: unlike `RocJson.roc` (`decode_bounded` / `encode_document`),
+//! `decode` and `encode` currently enforce fixed 64 KiB byte caps.
+
 const std = @import("std");
 
 pub const max_input_bytes: usize = 65536;

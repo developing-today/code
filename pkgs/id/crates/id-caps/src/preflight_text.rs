@@ -418,9 +418,13 @@ mod tests {
 
         let text = render_refusal(&refusal(Some(tree)));
         assert!(!text.contains("outside.depth"));
-        let inside = text.find("inside.depth").unwrap();
-        let shallow = text.find("shallow.alternative").unwrap();
-        assert!(inside < shallow);
+        assert!(
+            matches!(
+                (text.find("inside.depth"), text.find("shallow.alternative")),
+                (Some(inside), Some(shallow)) if inside < shallow
+            ),
+            "expected both alternatives in order: {text}"
+        );
         assert_eq!(text.matches("- Additional details omitted.").count(), 1);
         assert!(text.ends_with("- Additional details omitted.\n"));
     }

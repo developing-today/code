@@ -50,13 +50,13 @@ and fixture files are present. The workflow evidence format is defined by
 checker report. Its references point to executable runtime tests in the repo.
 Those tests, not this transcript fixture, are the oracle for behavior:
 
-| Behavior | Independent evidence |
-| --- | --- |
-| Join, read, and act | `sessions/join-read-act.jsonl`; `pkgs/id/crates/id-worlds/src/shell_contract/tests.rs::the_shipped_suite_passes_on_its_recorded_sessions` |
-| Disconnect and offline | `pkgs/id/crates/id-worlds/src/world_session/tests.rs::idle_joined_session_releases_its_permit_and_presence`; the HTTP `DELETE /id/session/{id}` handler is in `pkgs/id/crates/id-web/src/world_ws.rs`. The fixture makes no offline-support claim. |
-| History identity and reconnect | `world_session::resume_tests::retained_resume_token_is_a_catch_up_patch_with_full_view_parity` and `world_session::resume_tests::unknown_resume_tokens_fall_back_to_a_full_view` |
-| Stale state | `pkgs/id/crates/id-worlds/src/world_session/contract_tests.rs::agent_profile_session_gets_scoped_diffs_and_stale_inputs_are_rejected` |
-| Unsupported-feature handoff | `pkgs/id/crates/id-android-remote/tests/live_session.rs::translated_drag_and_tap_reach_the_live_host` verifies an unsupported event returns a typed refusal while the session continues; `pkgs/id/crates/id-android-remote/src/lib.rs::host_input_refusal_is_a_nonfatal_update_before_the_next_view` and `src/android_jni.rs` verify it is surfaced as a nonfatal notice. |
+| Behavior                       | Independent evidence                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Join, read, and act            | `sessions/join-read-act.jsonl`; `pkgs/id/crates/id-worlds/src/shell_contract/tests.rs::the_shipped_suite_passes_on_its_recorded_sessions`                                                                                                                                                                                                                                                                  |
+| Disconnect and offline         | `pkgs/id/crates/id-worlds/src/world_session/tests.rs::idle_joined_session_releases_its_permit_and_presence`; the HTTP `DELETE /id/session/{id}` handler is in `pkgs/id/crates/id-web/src/world_ws.rs`. The fixture makes no offline-support claim.                                                                                                                                                         |
+| History identity and reconnect | `pkgs/id/crates/id-worlds/src/world_session/tests.rs::resume_tests::retained_resume_token_is_a_catch_up_patch_with_full_view_parity` and `pkgs/id/crates/id-worlds/src/world_session/tests.rs::resume_tests::unknown_resume_tokens_fall_back_to_a_full_view`                                                                                                                                               |
+| Stale state                    | `pkgs/id/crates/id-worlds/src/world_session/contract_tests.rs::agent_profile_session_gets_scoped_diffs_and_stale_inputs_are_rejected`                                                                                                                                                                                                                                                                      |
+| Unsupported-feature handoff    | `pkgs/id/crates/id-android-remote/tests/live_session.rs::translated_drag_and_tap_reach_the_live_host` verifies an unsupported event returns a typed refusal while the session continues; `pkgs/id/crates/id-android-remote/src/lib.rs::host_input_refusal_is_a_nonfatal_update_before_the_next_view` and `pkgs/id/crates/id-android-remote/src/android_jni.rs` verify it is surfaced as a nonfatal notice. |
 
 These references identify existing tests, not results from this fixture. The
 exact commands to run them are recorded in the repository test target and CI
@@ -64,9 +64,14 @@ workflow. A simulator or transcript is not hardware-release evidence.
 
 ## Negative fixtures
 
-The CLI unit test `the_public_shell_external_fixture_and_negative_cases_match_the_oracle`
+The CLI unit test `pkgs/id/crates/id-cli/src/commands/world.rs::the_public_shell_external_fixture_and_negative_cases_match_the_oracle`
 loads `suite.json` as an external manifest and checks the declared cases in
 `negative-cases.json`: an overclaim, a missing recording, a malformed frame,
 an incompatible contract pin, and broken frame continuity must each fail.
 The golden manifest passes. These checks cover the checker; they do not turn
 the independent behavior references above into observed runtime results.
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
+- [ID CI Check Workflow](../../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Patch Series Exchange Contract](../../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

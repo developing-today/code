@@ -115,7 +115,7 @@ func main() {
 	mux.HandleFunc("GET /_pilot/contract", func(w http.ResponseWriter, _ *http.Request) {
 		contract := map[string]any{}
 		for key, method := range map[string]string{"initialize": "initialize", "tools": "tools/list", "resources": "resources/list", "prompts": "prompts/list"} {
-			params := map[string]any{}
+			var params map[string]any
 			if method == "initialize" {
 				params = map[string]any{"protocolVersion": "2026-07-28", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "rust-pilot-replay", "version": "1"}}
 			} else {
@@ -125,8 +125,8 @@ func main() {
 				// (no _meta/serverInfo, resultType, ttlMs or cacheScope)
 				// and every list would mismatch.
 				params = map[string]any{"_meta": map[string]any{
-					"io.modelcontextprotocol/protocolVersion":       "2026-07-28",
-					"io.modelcontextprotocol/clientCapabilities":    map[string]any{},
+					"io.modelcontextprotocol/protocolVersion":    "2026-07-28",
+					"io.modelcontextprotocol/clientCapabilities": map[string]any{},
 				}}
 			}
 			resp := srv.Handle(context.Background(), mcpserver.Request(1, method, params))

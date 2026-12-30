@@ -3,6 +3,8 @@ id = "qr"
 name = "QR Code & D1 URI"
 version = "0.1.0"
 description = "Pure ISO/IEC 18004 QR encoder/decoder and canonical D1 URI validator with SVG, Unicode halfblock, and ASCII renderers."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

@@ -41,7 +41,7 @@ async function asset(path) {
     await asset(new URL(match[1],'http://localhost'+path).pathname)
   }
 }
-for(const file of ['index.html','hotel.css','main.mjs'])await asset('/try/super/'+file)
+for(const file of ['index.html','hotel.css','fixtures.css','main.mjs'])await asset('/try/super/'+file)
 const {outputFiles}=await build({
   stdin:{contents:`
     import {superRequest,SuperWorld} from './world.mjs'
@@ -95,11 +95,16 @@ async function visitor(name,mobile) {
   })
   const page=await context.newPage()
   page.setDefaultTimeout(15000)
-  const user={name,page,mobile,welcomes:[],edits:[],positions:new Map()}
+  const user={name,page,mobile,poolWrites:0,welcomes:[],edits:[],positions:new Map()}
   clients.push(user)
   page.on('pageerror',e=>errors.push(name+' '+e.message))
   page.on('websocket',ws=>{
     if(!ws.url().endsWith('/api/super/world'))return
+    ws.on('framesent',({payload})=>{
+      const m=JSON.parse(String(payload))
+      if(m.type==='edit'&&m.key==='pool')user.poolWrites++
+      if(m.type==='edit')console.log(name,'sent',m.key,m.value?.shot?'shot':m.value?.history?.at(-1)?.kind??'edit')
+    })
     ws.on('framereceived',({payload})=>{
       const m=JSON.parse(String(payload))
       if(m.type==='welcome')user.welcomes.push(m)
@@ -136,25 +141,22 @@ async function enter(u,label,title) {
   console.log(u.name,title,stop)
 }
 async function walk(u,axis,target,tolerance=9) {
-  // Stop in two stages. Keep the sprint away from doors and the final
-  // handful of pixels to tolerate both 60 Hz and busy software rendering.
+  // Walk without sprint momentum to stop reliably near seats and props.
   const {page}=u
   for(let attempt=0;attempt<6;attempt++){
     const delta=target-(await position(page))[axis]
     if(Math.abs(delta)<=tolerance)return
-    const d=Math.sign(delta),sprint=Math.abs(delta)>200
+    const d=Math.sign(delta)
     const key=axis==='x'?(d<0?'ArrowLeft':'ArrowRight'):(d<0?'ArrowUp':'ArrowDown')
-    const stop=target-d*(sprint?85:Math.floor(tolerance/2))
-    if(sprint)await page.keyboard.down('Shift')
+    const stop=target-d*Math.floor(tolerance/2)
     await page.keyboard.down(key)
     try{
       await page.waitForFunction(([field,d,stop])=>{
         if(!document.querySelector('#recover').hidden)throw Error('Server rejected movement')
         return d*(Number(document.querySelector('#world').dataset[field])-stop)>=0
-      },[axis,d,stop],{timeout:20000})
+      },[axis,d,stop],{timeout:30000})
     }finally{
       await page.keyboard.up(key)
-      if(sprint)await page.keyboard.up('Shift')
     }
   }
   throw Error(u.name+' missed '+axis+'='+target+' at '+JSON.stringify(await position(page)))
@@ -198,9 +200,13 @@ async function ballVisible(u,[x,y]){
 }
 async function pool(desktop,phone){
   await both(async u=>{
-    // Stay west of the desk lamp and east of the planter at the atrium gap.
-    await route(u,[['x',-788,6],['y',1310,14],['x',426,10]])
+    // Clear the card chairs, then use Hall east of the reception partition.
+    await route(u,[['x',-788,6],['y',3250],['x',928],['y',2230],['x',-788,6],['y',1310,14],['x',426,10]])
     await enter(u,'Pool','Pool')
+    // In portrait the action button overlaps Strike in the new dialog.
+    // One tap to open the table must leave the starting layout intact.
+    assert.equal(u.poolWrites,0,'opening pool must not strike the cue')
+    assert.equal(u.edits.filter(m=>m.key==='pool').length,0)
     await ballVisible(u,[190,190])
   })
   await click(phone,'Edit')
@@ -253,7 +259,8 @@ async function seated(u,other,title){
 async function stand(u) {
   await close(u)
   await hint(u,'Stand')
-  await u.page.keyboard.press('x')
+  // X reopens the activity. Leave the chair by moving into the west aisle.
+  await walk(u,'x',(await position(u.page)).x-12,5)
   await hint(u,'Sit')
 }
 async function chess(desktop,phone) {
@@ -263,35 +270,42 @@ async function chess(desktop,phone) {
     await route(u,[['y',u.mobile?1612:1468,5],['x',507,5]])
     await seated(u,u.mobile?desktop:phone,'Chess')
     assert.equal(await u.page.locator('.br-board button').count(),64)
-    assert.equal(await u.page.locator('.br-board button').first().getAttribute('data-coord'),'a8')
+    assert.equal(await u.page.locator('.br-board button').first().getAttribute('data-coord'),u.mobile?'a8':'h1')
   })
   const page=desktop.page
   await tile(desktop,'e2').press('Enter')
   assert.equal(await tile(desktop,'e2').getAttribute('aria-pressed'),'true')
   assert.match(await tile(desktop,'e4').getAttribute('aria-label'),/move here/)
-  await page.keyboard.press('ArrowUp')
-  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
   assert.equal(await page.locator('.br-board button:focus').getAttribute('data-coord'),'e4')
   const first=await edit('chess',()=>page.keyboard.press('Enter'))
-  assert.deepEqual(first.last,[52,36])
-  assert.equal(first.turn,'b')
+  assert.deepEqual(first.chess.last,[52,36])
+  assert.equal(first.chess.turn,'b')
   await phone.page.locator('.br-chess output').filter({hasText:'Black to play'}).waitFor()
-  const flipped=await edit('chess',()=>click(phone,'Flip table'))
-  assert.deepEqual(flipped,{...first,flipped:true})
+  // Each seat keeps its viewpoint when the shared table switches games.
+  const checkers=await edit('chess',()=>click(phone,'Flip table to checkers'))
+  assert.equal(checkers.mode,'checkers')
+  assert.deepEqual(checkers.chess,first.chess)
+  await both(u=>button(u,'Flip table to chess').waitFor())
+  const restored=await edit('chess',()=>click(desktop,'Flip table to chess'))
+  assert.equal(restored.mode,'chess')
+  assert.deepEqual(restored.chess,first.chess)
   await both(async u=>{
-    await u.page.locator('.br-board button:first-child[data-coord="h1"]').waitFor()
+    await button(u,'Flip table to checkers').waitFor()
     await u.page.waitForFunction(()=>!document.querySelector('.br-board').getAnimations().length)
+    assert.equal(await u.page.locator('.br-board button').first().getAttribute('data-coord'),u.mobile?'a8':'h1')
     assert.equal(await tile(u,'e4').getAttribute('aria-label'),'e4 White Pawn')
     assert.equal(await tile(u,'e2').getAttribute('aria-label'),'e2 empty')
   })
   await click(phone,'New game')
   await button(phone,'Reset board?').waitFor()
-  // Selecting a piece cancels reset and keeps the flipped orientation.
+  // Selecting a piece cancels reset and keeps the seat orientation.
   await tile(phone,'e7').tap()
   await button(phone,'New game').waitFor()
   const reply=await edit('chess',()=>tile(phone,'e5').tap())
-  assert.deepEqual(reply.last,[12,28])
-  assert.equal(reply.flipped,true)
+  assert.deepEqual(reply.chess.last,[12,28])
+  assert.equal(reply.mode,'chess')
   await page.locator('.br-chess output').filter({hasText:'White to play'}).waitFor()
   assert.equal(await tile(desktop,'e5').getAttribute('aria-label'),'e5 Black Pawn')
   await capture(phone.page,'chess')
@@ -313,7 +327,10 @@ async function kitchen(desktop,phone) {
   await desktop.page.reload()
   const returned=await until('guest restoration',()=>desktop.welcomes[1])
   assert.equal(returned.player.id,desktop.id)
-  for(const [key,{rev,value}] of latest)assert.deepEqual(returned.state[key],{rev,value},key+' not restored')
+  for(const [key,{rev,value}] of latest){
+    assert.equal(returned.state[key].rev,rev,key+' revision not restored')
+    assert.deepEqual(returned.state[key].value,value,key+' not restored')
+  }
   await count(desktop.page,2)
   await enter(desktop,'Fridge','Fridge')
   await button(desktop,'Close fridge').waitFor()
@@ -329,12 +346,15 @@ async function kitchen(desktop,phone) {
 }
 async function desk(desktop,phone){
   const before=clients.map(u=>u.edits.length)
-  await both(async u=>{
-    await walk(u,'y',994)
-    await seated(u,u.mobile?desktop:phone,'Computer')
+  // Approach the north-facing seat from the side, clear of its backrest.
+  await both(u=>route(u,[['y',994],['x',688,4],['y',946,4]]))
+  // The desk has one chair. Wait for the peer to see it vacated between turns.
+  async function takeSeat(u,other){
+    await seated(u,other,'Computer')
     await u.page.getByRole('img',{name:/Dark CRT.*loose plug.*wall socket.*steel wastebasket/}).waitFor()
     assert.equal(await u.page.locator('.br-keys button').count(),71)
-  })
+  }
+  await takeSeat(desktop,phone)
   const page=desktop.page,monitor=page.locator('.br-monitor svg')
   const dark=await monitor.innerHTML()
   const controls=await page.locator('.br-desk button').evaluateAll(all=>all.map(el=>{
@@ -359,7 +379,14 @@ async function desk(desktop,phone){
   await page.waitForFunction(()=>Array.from(document.querySelectorAll('.br-desk button'))
     .every(el=>!el.matches(':active')&&getComputedStyle(el).transform==='none'))
   assert.equal(await monitor.innerHTML(),dark)
+  await page.locator('[data-prop="cord"]').press('Enter')
+  assert.match(await page.locator('.br-prop-note').innerText(),/Unplugged/)
   await capture(page,'computer')
+  await stand(desktop)
+  await until('computer seat released',()=>phone.positions.get(desktop.id)?.emote!=='sit')
+  await takeSeat(phone,desktop)
+  await phone.page.locator('[data-prop="outlet"]').tap()
+  assert.match(await phone.page.locator('.br-prop-note').innerText(),/Empty/)
   await click(phone,'Enlarge keyboard')
   const zoom=button(phone,'Restore keyboard')
   assert.equal(await zoom.getAttribute('aria-pressed'),'true')
@@ -370,7 +397,7 @@ async function desk(desktop,phone){
   await zoom.tap()
   await click(phone,'Ball mouse')
   assert.equal(await phone.page.locator('.br-monitor svg').innerHTML(),dark)
-  await both(stand)
+  await stand(phone)
   assert.deepEqual(clients.map(u=>u.edits.length),before,'Unplugged desk wrote a fixture')
 }
 try {
@@ -387,6 +414,10 @@ try {
     await check(desktop,phone)
     assert.deepEqual(errors,[])
     console.log('PASS •',check.name)
+  }
+  for(const u of clients)for(const [key,{rev}] of latest){
+    assert.deepEqual(u.edits.filter(m=>m.key===key).map(m=>m.rev),
+      Array.from({length:rev},(_,i)=>i+1),u.name+' expected one receipt per '+key+' edit')
   }
   assert.equal(desktop.welcomes.length,2)
   assert.equal(phone.welcomes.length,1)

@@ -1,0 +1,15 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "psx",
+  "component": "clean-room-psx-r3000a-wasm-core-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/allkern/psxe/tree/8459c63ed78c703f46e3c51daa65a2fdf96d02e6",
+  "revision": "8459c63ed78c703f46e3c51daa65a2fdf96d02e6",
+  "vendorUrl": "https://github.com/developing-today-vendored/psxe/tree/8459c63ed78c703f46e3c51daa65a2fdf96d02e6",
+  "vendorRevision": "8459c63ed78c703f46e3c51daa65a2fdf96d02e6",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room MIT Zig 0.16.0 wasm32-freestanding implementation matching repo NOTICE with OpenBIOS-style HLE and PS-X EXE direct loader (zero Sony BIOS bytes, zero proprietary firmware, zero GPL code); documents audit of allkern/psxe @ 8459c63ed78c703f46e3c51daa65a2fdf96d02e6 (MIT license permits commercial use). Because this adapter is clean-room MIT with zero third-party code linked or vendored, spdx is \"MIT\" and copyleftFamily is \"none\".",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

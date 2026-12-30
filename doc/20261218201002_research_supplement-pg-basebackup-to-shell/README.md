@@ -34,3 +34,4 @@
   3. Verify any non-alphanumeric character in the target detail (e.g., `../escape`, `a;id`, `foo_bar`, `a b`) is rejected before any pipe or shell process is spawned.
   4. Verify configuring `basebackup_to_shell.command` with an unknown escape (`%x`) or trailing `%` fails cleanly without executing a shell command.
   5. Verify setting `basebackup_to_shell.required_role` blocks replication users who are not members of that role while permitting role members.
+- **Primary Source**: PostgreSQL Documentation, _F.4. `basebackup_to_shell` -- example "shell" `pg_basebackup` module_ -- https://www.postgresql.org/docs/current/basebackup-to-shell.html

@@ -110,8 +110,8 @@ fn tbs_bytes(der: &[u8]) -> Result<Vec<u8>> {
     Ok(der[content_start..tbs_end].to_vec())
 }
 
-/// Classify a subject key from its SPKI OID (+ curve OID for EC,
-/// + size for RSA). `spki_bytes` is the raw subjectPublicKey BIT
+/// Classify a subject key from its SPKI OID (plus curve OID for EC,
+/// plus size for RSA). `spki_bytes` is the raw subjectPublicKey BIT
 /// STRING payload; the curve distinction needs the algorithm
 /// parameters, so classification scans the full SPKI when the
 /// caller passes it via [`classify_spki`]. This entry point keeps
@@ -236,7 +236,8 @@ pub fn verify_signature(issuer: &CertInfo, subject: &CertInfo) -> bool {
         RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey,
     };
     let key = &issuer.spki_bytes;
-    let ok = match subject.signature_oid.as_str() {
+
+    match subject.signature_oid.as_str() {
         "1.3.101.112" => UnparsedPublicKey::new(&ED25519, key)
             .verify(&subject.tbs, &subject.signature)
             .is_ok(),
@@ -259,8 +260,7 @@ pub fn verify_signature(issuer: &CertInfo, subject: &CertInfo) -> bool {
             .verify(&subject.tbs, &subject.signature)
             .is_ok(),
         _ => false,
-    };
-    ok
+    }
 }
 
 /// Verify a signed ASN.1 object with the certificate's public key.

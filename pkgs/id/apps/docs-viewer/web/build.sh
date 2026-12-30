@@ -19,3 +19,5 @@ mv docs-viewer-web.wasm.opt docs-viewer-web.wasm
 mv docs-viewer-web.wasm.s docs-viewer-web.wasm
 "$WASM_TOOLS" validate docs-viewer-web.wasm
 echo "Built docs-viewer-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget docs-viewer docs-viewer-web.wasm

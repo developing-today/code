@@ -5,9 +5,12 @@ Test oracle: golden sample_graph.json fixture & P0-P3 playbook invariants.
 
 from __future__ import annotations
 
+import os
 import subprocess
+import tempfile
 import sys
 import unittest
+import unittest.mock
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -17,7 +20,12 @@ if str(_ROOT) not in sys.path:
 
 from graph_hygiene.manifests import load_p0_p3_manifests
 from graph_hygiene.models import GraphSnapshot
-from graph_hygiene.p0_audit import plan_p0_3, plan_p0_4, plan_p0_7
+from graph_hygiene.p0_audit import (
+    plan_p0_3,
+    plan_p0_4,
+    plan_p0_7,
+    verify_commit_on_main,
+)
 from graph_hygiene.p0_blockers import plan_p0_2, plan_p0_5, plan_p0_6, plan_p0_blockers
 
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "sample_graph.json"
@@ -96,7 +104,7 @@ class TestP0Modules(unittest.TestCase):
         self.assertTrue(p06_map[5203].safety.allowed)  # type: ignore[union-attr]
         self.assertFalse(p06_map[9448].safety.allowed)  # type: ignore[union-attr]
 
-    def test_p0_3_requires_allow_close_and_verified_git_proof(self) -> None:
+    def test_p0_3_proof_cannot_authorize_closure(self) -> None:
         # Default (allow_close=False) -> strictly audit_only
         default_acts = plan_p0_3(self.snapshot, self.manifest, now_utc=self.now)
         self.assertEqual(len(default_acts), 3)
@@ -108,7 +116,7 @@ class TestP0Modules(unittest.TestCase):
         )
         self.assertTrue(all(not a.mutates for a in no_git_acts))
 
-        # allow_close=True WITH mock git proof returning 0 -> close_issue planned
+        # allow_close=True WITH mock git proof returning 0 -> still audit only
         def fake_git_ok(
             cmd: list[str], **_kwargs: object
         ) -> subprocess.CompletedProcess[str]:
@@ -122,7 +130,9 @@ class TestP0Modules(unittest.TestCase):
             allow_close=True,
             git_runner=fake_git_ok,
         )
-        self.assertTrue(all(a.action_type == "close_issue" for a in verified_acts))
+        self.assertTrue(
+            all(a.action_type == "audit_only" and not a.mutates for a in verified_acts)
+        )
         a9434 = next(a for a in verified_acts if a.issue_number == 9434)
         self.assertEqual(a9434.params["direct_unlocks"], [9448])
 
@@ -189,6 +199,88 @@ class TestP0Modules(unittest.TestCase):
         self.assertFalse(a1097[0].mutates)
         self.assertEqual(a1097[0].action_type, "audit_only")
         self.assertTrue(a1097[0].params.get("class_c_protected"))
+
+
+class TestVerifyCommitOnMainGitEnv(unittest.TestCase):
+    """#24249: leaked GIT_* env must not prove ancestry in a decoy repo."""
+
+    def test_runner_gets_scrubbed_env_and_timeout(self) -> None:
+        calls = []
+
+        def runner(argv, **kwargs):
+            calls.append(kwargs)
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        leaked = {
+            name: "/decoy"
+            for name in (
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_INDEX_FILE",
+                "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_COMMON_DIR",
+            )
+        }
+        with unittest.mock.patch.dict(os.environ, {**leaked, "DD_KEEP": "1"}):
+            ok, _ = verify_commit_on_main("/repo", "a" * 40, runner=runner)
+        self.assertTrue(ok)
+        self.assertEqual(len(calls), 2)
+        for kwargs in calls:
+            self.assertEqual(kwargs["timeout"], 10)
+            for name in leaked:
+                self.assertNotIn(name, kwargs["env"])
+            self.assertEqual(kwargs["env"].get("DD_KEEP"), "1")
+
+    def test_timeout_and_oserror_fail_closed(self) -> None:
+        def timing_out(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+
+        def missing(argv, **kwargs):
+            raise OSError("no git")
+
+        for runner in (timing_out, missing):
+            ok, detail = verify_commit_on_main("/repo", "b" * 40, runner=runner)
+            self.assertFalse(ok)
+            self.assertIn("failed closed", detail)
+
+    def test_decoy_repo_commit_does_not_verify_against_real_repo(self) -> None:
+        def git(repo, *args):
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            subprocess.run(
+                ["git", "-C", str(repo), *args],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            real, decoy = Path(td) / "real", Path(td) / "decoy"
+            for repo in (real, decoy):
+                repo.mkdir()
+                git(repo, "init", "-q", "-b", "main")
+                git(repo, "config", "user.email", "dd@example.invalid")
+                git(repo, "config", "user.name", "Lane DD")
+                (repo / "f.txt").write_text(repo.name)
+                git(repo, "add", "f.txt")
+                git(repo, "commit", "-qm", repo.name)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            decoy_sha = subprocess.run(
+                ["git", "-C", str(decoy), "rev-parse", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=env,
+            ).stdout.strip()
+            # Sanity: the decoy commit verifies against the decoy itself.
+            ok, _ = verify_commit_on_main(decoy, decoy_sha)
+            self.assertTrue(ok)
+            # Under a leaked GIT_DIR pointing at the decoy, the real-repo
+            # proof must still judge the real repo and refuse.
+            with unittest.mock.patch.dict(os.environ, {"GIT_DIR": str(decoy / ".git")}):
+                ok, _ = verify_commit_on_main(real, decoy_sha)
+            self.assertFalse(ok)
 
 
 if __name__ == "__main__":

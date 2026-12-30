@@ -26,3 +26,5 @@ mv codenames-web.wasm.opt codenames-web.wasm
 "$WASM_TOOLS" strip codenames-web.wasm -o codenames-web.wasm.stripped
 mv codenames-web.wasm.stripped codenames-web.wasm
 "$WASM_TOOLS" validate codenames-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget codenames codenames-web.wasm

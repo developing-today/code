@@ -14,3 +14,5 @@ mv default-view-web.wasm.opt default-view-web.wasm
 mv default-view-web.wasm.s default-view-web.wasm
 "$WASM_TOOLS" validate default-view-web.wasm
 echo "Built default-view-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget default-view default-view-web.wasm

@@ -11,7 +11,7 @@ import {
   type DashAction,
   type NewAction,
 } from "../src/actions.ts";
-import { cardState } from "../src/card-state.ts";
+import { cardState, effectiveActions } from "../src/card-state.ts";
 import { buildAttention } from "../src/derive.ts";
 import type { OrchestrationSection, ProjectPoolItem, SessionRecord, TierItem } from "../src/model.ts";
 import { STANDING_IDENTITIES } from "../src/registry.ts";
@@ -93,6 +93,66 @@ describe("dashboard actions store", () => {
     expect(first?.action.state).toBe("applied");
     expect(retry?.transitioned).toBe(false);
     expect(retry?.action.state).toBe("applied");
+  });
+
+  test("rejecting a restore revives its new target across reload and retries", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agg-rejected-restore-"));
+    const file = join(dir, "actions.json");
+    const store = new ActionsStore(file);
+    const target = await store.add(newAction({ verb: "dismiss", objectRef: "orch:restore-rejected" }));
+    const restore = await store.add(
+      newAction({ verb: "restore", objectRef: "orch:restore-rejected", supersedes: target.action.id }),
+    );
+    // add() publishes a new snapshot after persistence (#24807).
+    // Read the committed state, including a fresh disk load, before
+    // rejecting the restore. A previously returned object is stale.
+    expect((await store.all()).find((action) => action.id === target.action.id)?.state).toBe("superseded");
+    const beforeRejection = await new ActionsStore(file).all();
+    expect(beforeRejection.find((action) => action.id === target.action.id)?.state).toBe("superseded");
+
+    await store.markResult(restore.action.id, { outcome: "rejected", byRun: "orch-test" });
+    const reloaded = new ActionsStore(file);
+    const afterReload = (await reloaded.all()).find((action) => action.id === target.action.id);
+    expect(afterReload?.state).toBe("new");
+    expect(effectiveActions(await reloaded.all()).map((action) => action.id)).toContain(target.action.id);
+    expect((await reloaded.markResult(restore.action.id, { outcome: "applied", byRun: "retry" }))?.state).toBe(
+      "rejected",
+    );
+    expect((await reloaded.all()).find((action) => action.id === target.action.id)?.state).toBe("new");
+  });
+
+  test("applied restores and independent superseders keep their targets superseded", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agg-restore-superseders-"));
+    const store = new ActionsStore(join(dir, "actions.json"));
+    const appliedTarget = await store.add(newAction({ verb: "dismiss", objectRef: "orch:restore-applied" }));
+    const appliedRestore = await store.add(
+      newAction({ verb: "restore", objectRef: "orch:restore-applied", supersedes: appliedTarget.action.id }),
+    );
+    await store.markResult(appliedRestore.action.id, { outcome: "applied", byRun: "orch-test" });
+
+    const independentlySupersededTarget = await store.add(
+      newAction({ verb: "dismiss", objectRef: "orch:restore-independent" }),
+    );
+    const rejectedRestore = await store.add(
+      newAction({
+        verb: "restore",
+        objectRef: "orch:restore-independent",
+        supersedes: independentlySupersededTarget.action.id,
+      }),
+    );
+    await store.add(
+      newAction({
+        verb: "snooze",
+        objectRef: "orch:restore-independent",
+        supersedes: independentlySupersededTarget.action.id,
+      }),
+    );
+    await store.markResult(rejectedRestore.action.id, { outcome: "rejected", byRun: "orch-test" });
+
+    const actions = await store.all();
+    expect(actions.find((action) => action.id === appliedTarget.action.id)?.state).toBe("superseded");
+    expect(effectiveActions(actions).map((action) => action.id)).not.toContain(appliedTarget.action.id);
+    expect(actions.find((action) => action.id === independentlySupersededTarget.action.id)?.state).toBe("superseded");
   });
 
   test("clientToken lookup keeps finding the original after its action state changes", async () => {

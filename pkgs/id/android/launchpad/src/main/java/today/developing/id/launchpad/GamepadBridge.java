@@ -23,6 +23,10 @@ public final class GamepadBridge {
     public static final float DEFAULT_DEADZONE = 0.15f;
     /** Upper bound preventing division by zero when rescaling outside the deadzone. */
     public static final float MAX_DEADZONE = 0.95f;
+    /** Minimum analog trigger threshold. */
+    public static final float MIN_TRIGGER_THRESHOLD = 0.01f;
+    /** Maximum analog trigger threshold. */
+    public static final float MAX_TRIGGER_THRESHOLD = 0.99f;
     /** Default analog trigger threshold for digital {@code ltPressed}/{@code rtPressed}. */
     public static final float DEFAULT_TRIGGER_THRESHOLD = 0.25f;
     /** Hat axis threshold for converting analog D-pad hats to digital directions. */
@@ -30,6 +34,14 @@ public final class GamepadBridge {
 
     /** Logical JS dispatch hook name. */
     static final String JS_HOOK = "window.__idNativeGamepad";
+
+    private static final String[] STANDARD_BUTTON_NAMES = {
+            "a", "b", "x", "y",
+            "lb", "rb", "lt", "rt",
+            "l3", "r3",
+            "start", "select", "mode",
+            "up", "down", "left", "right"
+    };
 
     private WebView webView;
     private float deadzone = DEFAULT_DEADZONE;
@@ -53,6 +65,16 @@ public final class GamepadBridge {
             this.webView = webView;
             resetMotionCache();
         }
+    }
+
+    /** Returns true when a target {@link WebView} is currently attached. */
+    public boolean hasWebView() {
+        return webView != null;
+    }
+
+    /** Returns the number of controllers with cached motion payloads. */
+    public int getCachedDeviceCount() {
+        return lastMotionState.size();
     }
 
     /** Clears cached motion payloads so the next event re-emits the current stick state. */
@@ -126,6 +148,11 @@ public final class GamepadBridge {
         return Collections.unmodifiableMap(new HashMap<Integer, String>(buttonOverrides));
     }
 
+    /** Returns true when {@code keyCode} currently has a custom logical button override. */
+    public boolean hasButtonOverride(int keyCode) {
+        return buttonOverrides.containsKey(Integer.valueOf(keyCode));
+    }
+
     /** Resolves an Android key code using custom overrides first, then defaults. */
     public String resolveButton(int keyCode) {
         return mapKeyEventCode(keyCode, buttonOverrides);
@@ -134,6 +161,30 @@ public final class GamepadBridge {
     /** Evaluates whether a normalized trigger value in {@code [0, 1]} counts as pressed. */
     public boolean isTriggerPressed(float normalizedTrigger) {
         return isFinite(normalizedTrigger) && normalizedTrigger >= triggerThreshold;
+    }
+
+
+    /** Returns the number of controller device IDs currently tracked in the motion cache. */
+    public int cachedMotionDeviceCount() {
+        return lastMotionState.size();
+    }
+
+    /** Returns {@code true} when {@code keyCode} has a custom button override registered. */
+    public boolean hasButtonMapping(int keyCode) {
+        return buttonOverrides.containsKey(Integer.valueOf(keyCode));
+    }
+
+    /** Returns the number of active custom button mapping overrides. */
+    public int buttonMappingCount() {
+        return buttonOverrides.size();
+    }
+
+    /**
+     * Returns {@code true} when {@code rawAxis} falls inside the active stick deadzone
+     * (or is non-finite).
+     */
+    public boolean isInDeadzone(float rawAxis) {
+        return !isFinite(rawAxis) || Math.abs(rawAxis) <= deadzone;
     }
 
     /** Handles a controller key event and forwards it to the WebView if mapped. */
@@ -270,12 +321,26 @@ public final class GamepadBridge {
         return deadzone;
     }
 
-    /** Clamps a trigger threshold into {@code [0.01, 0.99]}; non-finite values return {@link #DEFAULT_TRIGGER_THRESHOLD}. */
+    /** Clamps a trigger threshold into {@code [MIN_TRIGGER_THRESHOLD, MAX_TRIGGER_THRESHOLD]}; non-finite values return {@link #DEFAULT_TRIGGER_THRESHOLD}. */
     public static float clampTriggerThreshold(float threshold) {
         if (!isFinite(threshold)) return DEFAULT_TRIGGER_THRESHOLD;
-        if (threshold < 0.01f) return 0.01f;
-        if (threshold > 0.99f) return 0.99f;
+        if (threshold < MIN_TRIGGER_THRESHOLD) return MIN_TRIGGER_THRESHOLD;
+        if (threshold > MAX_TRIGGER_THRESHOLD) return MAX_TRIGGER_THRESHOLD;
         return threshold;
+    }
+
+    /** Returns a fresh copy of the 17 standard logical button names emitted by default mappings. */
+    public static String[] defaultButtonNames() {
+        return STANDARD_BUTTON_NAMES.clone();
+    }
+
+    /** Returns true when {@code name} is one of the 17 standard logical button names. */
+    public static boolean isStandardButtonName(String name) {
+        if (name == null) return false;
+        for (int i = 0; i < STANDARD_BUTTON_NAMES.length; i++) {
+            if (STANDARD_BUTTON_NAMES[i].equals(name)) return true;
+        }
+        return false;
     }
 
     /**

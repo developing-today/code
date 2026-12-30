@@ -4,6 +4,7 @@
 // artwork, title, score, proof or claimed rank.
 import {STICKER_CATALOG,drawStickerEffect} from './avatars/bubbles.mjs'
 import {ACHIEVEMENT_CATALOG,drawAchievementBadge,listVisibleAchievements,verifyAchievementClaim} from './avatars/achievements.mjs'
+import {isPoolReference} from './avatars/sprites-25d.mjs'
 import {THEME_PRESETS,PRESET_IDS,THEME_REQUIRED_FIELDS} from './themes/presets.mjs'
 import {
   validateThemeManifest,createThemeRegistry,registerTheme,setActiveTheme,
@@ -32,14 +33,14 @@ export {
 const byGlyph=new Map(Object.values(STICKER_CATALOG).filter(s=>s.id!=='trophy').map(s=>[s.glyph,s]))
 const court={id:'rally_top_ten',title:'Court top ten',badgeGlyph:'🏆',badgeColor:'#ffcc58'}
 export function chrome(skin){
-  const key=skin==='frost'?'winter_festival':skin==='parade'?'spring_parade':'default'
+  const key=Object.hasOwn(THEME_PRESETS,skin)?skin:(skin==='frost'?'winter_festival':skin==='parade'?'spring_parade':'default')
   return THEME_PRESETS[key].uiChrome
 }
 
 export function isValidBadge(badge){
   return Boolean(
     badge&&typeof badge.id==='string'&&Object.hasOwn(ACHIEVEMENT_CATALOG,badge.id)&&
-    typeof badge.proofId==='string'&&badge.proofId.trim().length>0&&!/pool/i.test(badge.proofId)
+    typeof badge.proofId==='string'&&badge.proofId.trim().length>0&&!isPoolReference(badge.proofId)
   )
 }
 

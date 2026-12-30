@@ -64,7 +64,10 @@ fn spec_table_hash_profile_token_bijection_and_known_digests() {
     // Exact token parsing table (id_shape.rs:183-196).
     let token_rows: [(&str, Option<HashProfile>); 7] = [
         ("raw-blake3-256", Some(HashProfile::RawBlake3_256)),
-        ("atlas-chunk-sha256-utf8", Some(HashProfile::AtlasChunkSha256Utf8)),
+        (
+            "atlas-chunk-sha256-utf8",
+            Some(HashProfile::AtlasChunkSha256Utf8),
+        ),
         ("RAW-BLAKE3-256", None),
         ("raw_blake3_256", None),
         ("sha256", None),
@@ -77,7 +80,8 @@ fn spec_table_hash_profile_token_bijection_and_known_digests() {
 
     // Known-answer vectors (id_shape.rs:63-67, 218-235).
     let raw_empty = hex_to_32("af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
-    let sha256_empty = hex_to_32("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    let sha256_empty =
+        hex_to_32("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     let sha256_abc = hex_to_32("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 
     assert_eq!(HashProfile::RawBlake3_256.digest(b"").unwrap(), raw_empty);

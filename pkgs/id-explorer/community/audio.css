@@ -61,3 +61,7 @@
   background: var(--id-accent, var(--accent, #80f1c6));
   color: var(--id-on-accent, #09271e);
 }
+#id-audio-dialog :is(button, select, input, a):focus-visible {
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+}

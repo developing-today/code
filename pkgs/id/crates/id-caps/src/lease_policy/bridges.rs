@@ -102,6 +102,19 @@ pub fn verify_leased_agent_delegation(
             delegation_lifetime_ms,
         });
     }
+    if lease_token.renewable() && lease_token.max_renew_ttl_ms() > delegation_lifetime_ms {
+        return Err(LeasePolicyError::LeaseExceedsDelegationLifetime {
+            lease_ttl_ms: lease_token.max_renew_ttl_ms(),
+            delegation_lifetime_ms,
+        });
+    }
+    // §9.2 admission guard: an agent cannot be pinned as its own renewal delegate.
+    if lease_token
+        .renewer_delegate_pk()
+        .is_some_and(|pk| ct_eq_32(&pk, &binding.agent.0))
+    {
+        return Err(LeasePolicyError::DelegateNotAuthorized);
+    }
 
     let expected_digest = agent_delegation_scope_digest(binding, delegation);
 
@@ -306,4 +319,141 @@ pub fn verify_leased_session_inspection(
         lease_ctx,
     )
     .map(|bound| bound.lease)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use ed25519_dalek::SigningKey;
+    use id_core::jini_lease::{
+        LEASE_WIRE_VERSION, LeaseDomain, LeaseFence, LeaseGrant, LeaseId, LeaseToken,
+    };
+
+    use crate::agent_delegation::{AgentId, Delegation, MIN_LIFETIME_SECS, Role, RoleBinding};
+    use crate::world_scopes::WorldScopes;
+
+    use super::*;
+
+    fn mint_capability_lease(
+        issuer: &SigningKey,
+        holder_pk: [u8; 32],
+        granted_ttl_ms: u64,
+        renewable: bool,
+        max_renew_ttl_ms: u64,
+        renewer_delegate_pk: Option<[u8; 32]>,
+        scope_digest: [u8; 32],
+    ) -> LeaseToken {
+        let issuer_pk = issuer.verifying_key().to_bytes();
+        let lease_id =
+            LeaseId::derive_deterministic(&issuer_pk, LeaseDomain::Capability, "res://bridge", 1);
+        let grant = LeaseGrant {
+            version: LEASE_WIRE_VERSION,
+            lease_id,
+            domain: LeaseDomain::Capability,
+            resource_id: "res://bridge".to_owned(),
+            scope_id: "scope://bridge".to_owned(),
+            scope_digest,
+            issuer_pk,
+            holder_pk,
+            epoch: 1,
+            granted_ttl_ms,
+            renewable,
+            max_renew_ttl_ms,
+            renewer_delegate_pk,
+        };
+        LeaseToken::sign(grant, issuer).unwrap()
+    }
+
+    #[test]
+    fn verify_leased_agent_delegation_rejects_oversized_renew_ceiling_and_self_pinned_delegate() {
+        let table = LeasePolicyTable::default_policy();
+        let owner = SigningKey::from_bytes(&[71_u8; 32]);
+        let agent = SigningKey::from_bytes(&[72_u8; 32]);
+        let relay = SigningKey::from_bytes(&[73_u8; 32]);
+        let agent_id = AgentId(agent.verifying_key().to_bytes());
+        let relay_pk = relay.verifying_key().to_bytes();
+
+        let role = Role::new(
+            "short-helper",
+            WorldScopes::JOIN,
+            vec!["world-1".to_owned()],
+            MIN_LIFETIME_SECS,
+        )
+        .unwrap();
+        let binding = RoleBinding::bind(&owner, "world-1", &role, agent_id).unwrap();
+        let delegation = Delegation::issue(
+            &owner,
+            &binding,
+            WorldScopes::JOIN,
+            1_000,
+            MIN_LIFETIME_SECS,
+        )
+        .unwrap();
+        let digest = agent_delegation_scope_digest(&binding, &delegation);
+        let fence = LeaseFence::new(1);
+
+        // Renewable lease whose max_renew_ttl_ms exceeds delegation lifetime must fail closed.
+        let oversized_renew = mint_capability_lease(
+            &owner,
+            agent_id.0,
+            300_000,
+            true,
+            MIN_LIFETIME_SECS * 1_000 + 1,
+            Some(relay_pk),
+            digest,
+        );
+        let win = oversized_renew.anchor_local(5_000).unwrap();
+        let ctx = LeaseCheckContext {
+            window: &win,
+            fence: &fence,
+            now_mono_ms: 10_000,
+            is_revoked: false,
+            expected_grantor: None,
+            expected_holder: None,
+            expected_scope_digest: None,
+        };
+        assert_eq!(
+            verify_leased_agent_delegation(
+                &table,
+                &binding,
+                &delegation,
+                "world-1",
+                1_200,
+                &oversized_renew,
+                &ctx,
+            ),
+            Err(LeasePolicyError::LeaseExceedsDelegationLifetime {
+                lease_ttl_ms: MIN_LIFETIME_SECS * 1_000 + 1,
+                delegation_lifetime_ms: MIN_LIFETIME_SECS * 1_000,
+            })
+        );
+
+        // Lease pinning the agent itself as renewer_delegate_pk must fail closed (§9.2).
+        let self_delegate = mint_capability_lease(
+            &owner,
+            agent_id.0,
+            300_000,
+            true,
+            300_000,
+            Some(agent_id.0),
+            digest,
+        );
+        let self_win = self_delegate.anchor_local(5_000).unwrap();
+        let self_ctx = LeaseCheckContext {
+            window: &self_win,
+            ..ctx
+        };
+        assert_eq!(
+            verify_leased_agent_delegation(
+                &table,
+                &binding,
+                &delegation,
+                "world-1",
+                1_200,
+                &self_delegate,
+                &self_ctx,
+            ),
+            Err(LeasePolicyError::DelegateNotAuthorized)
+        );
+    }
 }

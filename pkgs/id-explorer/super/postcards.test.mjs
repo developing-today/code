@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {postcardLife,postcardLink} from './postcards.mjs'
+import {postcards,postcardLife,postcardLink} from './postcards.mjs'
 import {SuperWorld} from './world.mjs'
 import {connect} from './sync.mjs'
 
@@ -286,4 +286,99 @@ test('idempotency & pagination oracle (#27709) • clientNonce deduplicates drop
   clock.now+=postcardLife+1000
   await h.alarm()
   assert.equal(sql.exec('SELECT count(*) AS n FROM postcard_receipts')[0].n,0)
+})
+
+test('composer receipt oracle (#27709) • manual retry after a lost acknowledgment stores one postcard across restarts',async t=>{
+  const h=await hotel(t)
+  if(!h)return
+  await h.consent()
+  const element=tag=>({
+    tag,value:'',style:{},children:[],append(child){this.children.push(child)},
+    replaceChildren(){this.children=[]},focus(){},setAttribute(){},
+    get childElementCount(){return this.children.length},
+  })
+  const root=element('main')
+  function find(test,node=root){
+    if(test(node))return node
+    for(const child of node.children){
+      const result=find(test,child)
+      if(result)return result
+    }
+  }
+  const button=label=>find(el=>el.tag==='button'&&el.textContent===label)
+  const events={addEventListener(){},removeEventListener(){}}
+  const prevDoc=globalThis.document,prevWin=globalThis.window
+  let close
+  const receipts=[]
+  try{
+    globalThis.window=events
+    globalThis.document={...events,hidden:false,createElement:element}
+    postcards({
+      online:()=>true,owner:()=>alice,player:{id:alice},people:()=>[],
+      panel:()=>root,onClose:fn=>{close=fn},
+      async postcard({op,...params}){
+        const reply=await h.mail(h.a,op,params,11000)
+        if(op!=='send')return reply
+        assert.ok(params.clientNonce)
+        receipts.push(reply.receiptId)
+        return receipts.length===1?{error:'Ack lost'}:reply
+      },
+    })
+    await new Promise(resolve=>setImmediate(resolve))
+    button('Write').onclick()
+    const send=async text=>{
+      const editor=find(el=>el.tag==='textarea')
+      editor.value=text
+      editor.oninput()
+      await button('Send postcard').onclick()
+    }
+    await send(body)
+    h.restart()
+    await send(body)
+    assert.ok(receipts[0])
+    assert.equal(receipts[1],receipts[0])
+    assert.equal(h.sql.exec('SELECT count(*) AS n FROM postcards')[0].n,1)
+    button('Write').onclick()
+    await send(body)
+    assert.notEqual(receipts[2],receipts[0])
+    assert.equal(h.sql.exec('SELECT count(*) AS n FROM postcards')[0].n,2)
+  }finally{
+    close?.()
+    globalThis.window=prevWin
+    globalThis.document=prevDoc
+  }
+})
+
+test('10× inbox oracle (#27709) • 240 synthetic tied rows paginate once each without relaxing the live cap',async t=>{
+  const h=await hotel(t)
+  if(!h)return
+  await h.consent()
+  const ids=[]
+  for(let i=0;i<240;i++){
+    const id=crypto.randomUUID()
+    ids.push(id)
+    h.sql.exec('INSERT INTO postcards(id,recipient,sender,alias,body,sent,expires) VALUES(?,?,?,?,?,?,?)',
+      id,bob,alice,'A','x'.repeat(320),h.clock.now,h.clock.now+postcardLife)
+  }
+  const latencies=[]
+  for(let round=0;round<10;round++){
+    const seen=[]
+    let cursor=null
+    do{
+      const begin=performance.now()
+      const page=await h.mail(h.b,'list',{cardCursor:cursor,cardLimit:24})
+      latencies.push(performance.now()-begin)
+      assert.equal(page.cards.length,24)
+      seen.push(...page.cards.map(c=>c.id))
+      assert.ok(seen.length<=240)
+      cursor=page.nextCardCursor
+    }while(cursor)
+    assert.deepEqual(seen,ids.sort())
+  }
+  latencies.sort((a,b)=>a-b)
+  t.diagnostic('Node SQLite 240-row inbox, 100 pages including WS handling, p95 '+latencies[94].toFixed(3)+' ms')
+  assert.ok((await h.mail(h.a,'send',{peer:bob,body})).error)
+  h.clock.now+=postcardLife
+  await h.alarm()
+  assert.equal(h.sql.exec('SELECT count(*) AS n FROM postcards')[0].n,0)
 })

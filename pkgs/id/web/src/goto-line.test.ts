@@ -486,7 +486,12 @@ describe("go-to-line across textblocks (#745)", () => {
 // "first\nsecond\nthird" — line starts are doc positions 1, 7, 14.
 
 describe("goto-line boundary behaviour (#26287)", () => {
-  function openThreeLineDialog(): { view: EditorView; container: HTMLElement; input: HTMLInputElement; dialog: HTMLElement } {
+  function openThreeLineDialog(): {
+    view: EditorView;
+    container: HTMLElement;
+    input: HTMLInputElement;
+    dialog: HTMLElement;
+  } {
     const { view, container } = createViewWithGotoLine("first\nsecond\nthird");
     views.push(view);
     containers.push(container);

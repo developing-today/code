@@ -111,7 +111,9 @@ fn commonmark_options() -> Options<'static> {
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```rust
+/// use id_web::markdown_to_prosemirror;
+///
 /// let markdown = "# Hello\n\nThis is **bold** text.";
 /// let doc = markdown_to_prosemirror(markdown);
 /// ```
@@ -1754,6 +1756,46 @@ mod tests {
                 "executable href survived for {md}"
             );
         }
+    }
+
+    #[test]
+    fn test_linked_image_outer_destination_newline_is_restored() {
+        // A link around an image is stored on the image node's linkHref
+        // attribute rather than as a text link mark. Restore the same
+        // protected newlines there as in href and src.
+        let markdown = "[![alt](image.png)](<https\n://example.com>)\n";
+        let doc = markdown_to_prosemirror(markdown);
+        let image = &doc["content"][0]["content"][0];
+
+        assert_eq!(image["type"], "image");
+        assert_eq!(image["attrs"]["linkHref"], "https\n://example.com");
+        assert!(
+            !image["attrs"]["linkHref"]
+                .as_str()
+                .unwrap()
+                .contains("idweb-newline-"),
+            "newline protection token leaked into linked-image linkHref: {image}"
+        );
+    }
+
+    #[test]
+    fn test_linked_image_outer_destination_newline_roundtrips() {
+        let markdown = "[![alt](image.png)](<https\n://example.com>)\n";
+        let (first, second) = two_saves(markdown);
+
+        assert_eq!(
+            first, markdown,
+            "linked-image outer destination was not preserved on save"
+        );
+        assert_eq!(
+            second, first,
+            "linked-image destination has no save/reopen fixpoint"
+        );
+        let reopened = markdown_to_prosemirror(&first);
+        assert_eq!(
+            reopened["content"][0]["content"][0]["attrs"]["linkHref"],
+            "https\n://example.com"
+        );
     }
 
     #[test]

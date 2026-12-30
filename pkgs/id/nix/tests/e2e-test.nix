@@ -78,8 +78,8 @@
             f"chromium --headless --disable-gpu --no-sandbox --dump-dom "
             f"--timeout=15000 {BASE}/ 2>/dev/null"
         )
-        assert "<title>Home - id</title>" in home_dom, f"[port {port}] Home page DOM missing title: {home_dom[:500]}"
-        assert "Browse files" in home_dom, f"[port {port}] Home page DOM missing files link"
+        assert "<title>ID Default View</title>" in home_dom, f"[port {port}] Home page DOM missing title: {home_dom[:500]}"
+        assert "Browse local files" in home_dom, f"[port {port}] Home page DOM missing files link"
 
         # ── Create a file for further tests ───────────────────────────────
         create_resp = server.succeed(

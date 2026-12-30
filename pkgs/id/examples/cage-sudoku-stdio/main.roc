@@ -5,6 +5,11 @@ app [program] {
 
 import sudoku.Grid
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Starts a 4x4 puzzle (ignoring the host `U64` seed/mode code), bounds `CS1`
+## checkpoints to 87 UTF-8 bytes / 64 undo entries, and emits plain text from `view`.
+
 Model : { side : U64, board : List(U8), history : List(List(U8)), won : Bool, reply : Str }
 
 program = { init, update, view }

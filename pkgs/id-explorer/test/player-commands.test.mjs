@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { commandPad, commands, gamepadCommands, gamepadEdges, gamepadTokens } from "../player/commands.mjs";
 
 const decode = (...args) => commands(...args).map(raw=>JSON.parse(raw));
@@ -19,6 +20,27 @@ test("oracle: all pad buttons deliver commands, raw guest JSON and unrelated gam
   }
   assert.equal(commandPad("chess"),null);
   assert.deepEqual(commands("chess","e2e4"),["e2e4"]);
+});
+
+test("Bubble Keep's legend maps to distinct built-in Jump and Bubble actions", () => {
+  const game = readFileSync(new URL("../../id/apps/bubble-keep/game/Game.roc", import.meta.url), "utf8");
+  assert.ok(game.includes("[Left][Right][Jump][Bubble][P][?]"));
+  const {keys} = commandPad("bubble-keep");
+  assert.equal(new Set(keys.map(([key]) => key)).size, keys.length);
+  for (const [token,label] of [["jump","Jump"],["bubble","Bubble"]]) {
+    assert.deepEqual(keys.find(([,name]) => name === label), [token,label]);
+    assert.deepEqual(commands("bubble-keep",token), [token]);
+  }
+  assert.deepEqual(commands("bubble-keep"," "), [" "]);
+  assert.deepEqual(commands("bubble-keep","F"), ["F"]);
+  assert.deepEqual(commands("bubble-keep","ArrowLeft"), ["left"]);
+  assert.deepEqual(commands("bubble-keep","p"), ["p"]);
+  assert.deepEqual(gamepadCommands("bubble-keep",padWith([0])), ["jump"]);
+  assert.deepEqual(gamepadCommands("bubble-keep",padWith([1,2])), ["bubble"]);
+  assert.deepEqual(gamepadCommands("bubble-keep",padWith([9])), ["p"]);
+  const fire = gamepadEdges(undefined,padWith([1]),"bubble-keep");
+  assert.deepEqual(fire.pressed, ["bubble"]);
+  assert.deepEqual(gamepadEdges(fire.held,padWith([1]),"bubble-keep").pressed, []);
 });
 
 test("oracle: Cells uses the native text commands, including Space and Enter", () => {
@@ -165,6 +187,15 @@ test("oracle: CHIP-8 gamepad controls cover the full keyboard keypad and actions
   for (const [button,key] of [[4,"step"],[5,"frame"],[6,"sample"],[9,"reset"]]) {
     assert.deepEqual(gamepadCommands("chip8",padWith([button])),commands("chip8",key),"button "+button);
   }
+  const pad = commandPad("chip8");
+  assert.equal(pad.layout,"chip8-debugger");
+  assert.deepEqual(pad.toolbarKeys.map(([k])=>k),["step","frame","sample"]);
+  assert.deepEqual(pad.keypadRows.map(row=>row.map(([,label])=>label)),[
+    ["1","2","3","C"],
+    ["4","5","6","D"],
+    ["7","8","9","E"],
+    ["A","0","B","F"],
+  ]);
 });
 
 test("oracle: game-specific gamepad controls cover clear, wait, borough actions, and Orbit waves", () => {

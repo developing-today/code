@@ -1,6 +1,14 @@
 ## Allocate indivisible units in proportion to integer weights.
 Batch := {}.{
-    Failure := [TooManyParts, NoPositiveWeight, Overflow].{}
+    Failure := [TooManyParts, NoPositiveWeight, Overflow].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| match (a, b) {
+            (TooManyParts, TooManyParts) => Bool.True
+            (NoPositiveWeight, NoPositiveWeight) => Bool.True
+            (Overflow, Overflow) => Bool.True
+            _ => Bool.False
+        }
+    }
 
     ## Returns one allocation per weight, in the same order. Tied
     ## remainders favor earlier entries. A zero weight receives zero.
@@ -41,6 +49,32 @@ Batch := {}.{
             else { allocate(List.map(weights, |weight| weight / factor), units) }
         }
     }
+
+    ## Checked sum of a bounded weight list, rejecting empty, all-zero, or overflowing inputs.
+    weight_sum : List(U64) -> Try(U64, Failure)
+    weight_sum = |weights| {
+        if List.len(weights) > 64 { Err(Failure.TooManyParts) }
+        else { match total(weights) {
+            Err(reason) => Err(reason)
+            Ok(0) => Err(Failure.NoPositiveWeight)
+            Ok(sum) => Ok(sum)
+        } }
+    }
+
+    ## Divide every weight by the list's greatest common divisor while preserving part order.
+    reduce_weights : List(U64) -> Try(List(U64), Failure)
+    reduce_weights = |weights| {
+        if List.len(weights) > 64 { Err(Failure.TooManyParts) }
+        else {
+            factor = List.fold(weights, 0.U64, common_divisor)
+            if factor == 0 { Err(Failure.NoPositiveWeight) }
+            else { Ok(List.map(weights, |weight| weight / factor)) }
+        }
+    }
+
+    ## Count how many entries in a weight list are strictly positive.
+    active_parts : List(U64) -> U64
+    active_parts = |weights| List.fold(weights, 0.U64, |count, weight| if weight > 0 { count + 1 } else { count })
 }
 
 common_divisor : U64, U64 -> U64
@@ -64,3 +98,23 @@ by_remainder = |a, b| {
 
 compare_index : U64, U64 -> [Before, Same, After]
 compare_index = |a, b| if a < b { Before } else if a > b { After } else { Same }
+
+expect Batch.allocate([1, 1, 1], 10) == Ok([4, 3, 3])
+expect Batch.allocate([0, 2, 3], 10) == Ok([0, 4, 6])
+expect Batch.allocate([1, 2], 0) == Ok([0, 0])
+expect Batch.allocate([], 10) == Err(Batch.Failure.NoPositiveWeight)
+expect Batch.allocate([0, 0], 10) == Err(Batch.Failure.NoPositiveWeight)
+expect Batch.allocate(List.repeat(1.U64, 65), 10) == Err(Batch.Failure.TooManyParts)
+expect Batch.allocate([18446744073709551615, 1], 10) == Err(Batch.Failure.Overflow)
+expect Batch.allocate_reduced([6, 9, 15], 10) == Ok([2, 3, 5])
+expect Batch.weight_sum([2, 0, 5]) == Ok(7)
+expect Batch.weight_sum([0, 0]) == Err(Batch.Failure.NoPositiveWeight)
+expect Batch.weight_sum([18446744073709551615, 1]) == Err(Batch.Failure.Overflow)
+expect Batch.weight_sum(List.repeat(1.U64, 65)) == Err(Batch.Failure.TooManyParts)
+expect Batch.reduce_weights([6, 0, 9, 15]) == Ok([2, 0, 3, 5])
+expect Batch.reduce_weights([0, 0]) == Err(Batch.Failure.NoPositiveWeight)
+expect Batch.reduce_weights(List.repeat(1.U64, 65)) == Err(Batch.Failure.TooManyParts)
+expect Batch.active_parts([0, 4, 0, 2, 1]) == 3
+expect Batch.active_parts([0, 0]) == 0
+
+expect Batch.Failure.Overflow != Batch.Failure.NoPositiveWeight

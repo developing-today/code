@@ -18,3 +18,5 @@ mv lending-web.wasm.opt lending-web.wasm
 mv lending-web.wasm.stripped lending-web.wasm
 "${WASM_TOOLS:-wasm-tools}" validate lending-web.wasm
 echo "Built lending-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget lending lending-web.wasm

@@ -1,5 +1,10 @@
 //! Signer key rotation replacement oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
+//!
+//! ABI.md drift audit (2026-12-28T16:21:38Z, base 62812c5e8a4b, Refs #20792, Refs #20785):
+//! Pure Rust integration test exercising `pkgs/id/src/hosted_export.rs` key rotation.
+//! Contains zero `extern "C"`, `#[no_mangle]`, `roc_fx_*`, or `#[repr(C)]` FFI symbols;
+//! no drift against `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
 
 #![allow(
     clippy::unwrap_used,

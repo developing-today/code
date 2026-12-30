@@ -43,6 +43,7 @@ pub enum PropertyOutcome {
 /// One significant property and its migration outcome, with the
 /// evidence the outcome rests on.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct PropertyRecord {
     /// Property name, stable across hosts (e.g. `cell_order`).
     pub name: String,
@@ -61,6 +62,7 @@ pub struct PropertyRecord {
 /// A reference to the migration's source object, carrying the
 /// private fields only an authorised reader may see.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct SourceReference {
     /// Stable source identifier.
     pub source_id: String,
@@ -78,6 +80,7 @@ pub struct SourceReference {
 /// reference this is all that exists: the identifier, and nothing
 /// else — no title, no private fields.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ReaderSourceView {
     /// Stable source identifier.
     pub source_id: String,
@@ -162,6 +165,7 @@ pub fn digest_hex(bytes: &[u8]) -> String {
 /// reader can trace a derived artefact to the identified original
 /// and this record offline.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct MigrationRecord {
     /// Stable record identifier.
     pub record_id: String,
@@ -344,6 +348,7 @@ impl MigrationRecord {
 
 /// One property on which two normalised records disagree.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct PropertyDifference {
     /// Property name.
     pub property: String,
@@ -358,6 +363,7 @@ pub struct PropertyDifference {
 /// The result of a normalised semantic comparison between two
 /// hosts' records of one conversion.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct SemanticComparison {
     /// Whether the normalised property outcomes and profiles agree.
     pub equivalent: bool,
@@ -616,5 +622,32 @@ mod tests {
             assert_eq!(semantics[&format!("property_{index}")], *outcome);
             assert!(record.compare_normalized(&record).equivalent);
         }
+    }
+
+    #[test]
+    fn migration_record_types_reject_unknown_fields() {
+        let source = SourceReference {
+            source_id: "source-1".to_string(),
+            authorized: false,
+            title: None,
+            private_fields: BTreeMap::new(),
+        };
+        let mut src_val = serde_json::to_value(&source).expect("serialize source");
+        src_val
+            .as_object_mut()
+            .expect("source object")
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<SourceReference>(src_val).is_err());
+
+        let prop = fixture_properties()
+            .into_iter()
+            .next()
+            .expect("fixture property");
+        let mut prop_val = serde_json::to_value(&prop).expect("serialize property");
+        prop_val
+            .as_object_mut()
+            .expect("property object")
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<PropertyRecord>(prop_val).is_err());
     }
 }

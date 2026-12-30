@@ -45,3 +45,8 @@ Designed for single-recipient, URL-safe transport, JWE Compact Serialization con
 
 - [RFC 7516: JSON Web Encryption (JWE) -- IETF Datatracker](https://datatracker.ietf.org/doc/html/rfc7516)
 - [RFC 7516 Reference -- joserfc / Authlib](https://jose.authlib.org/en/rfc/7516/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Compression oracle / zip-bomb attacks | Enabling `zip: "DEF"` on attacker-influenced plaintexts or decompressing unbounded payloads | Avoid `zip` on sensitive/mixed-trust payloads and enforce strict decompressed-byte limits if `zip` is permitted |
+  | Algorithm downgrade or key confusion | Accepting arbitrary `alg`/`enc` pairs from untrusted JWE headers | Validate both `alg` and `enc` against an explicit server-side allowlist before attempting CEK unwrap or AEAD decryption |
+  | Unauthenticated metadata tampering | Relying on `unprotected` or per-recipient JSON headers for security decisions | Place security-critical parameters inside the integrity-protected `protected` header covered by AEAD AAD |

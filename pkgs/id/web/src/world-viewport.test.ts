@@ -35,6 +35,24 @@ describe("world pane viewport measurement", () => {
     expect(cells.width).toBe(29);
   });
 
+  it("fits 390px, 768px and desktop widths without horizontal overflow (#26295)", () => {
+    // Oracle: the rendered grid is cells * 0.6em wide and must fit inside
+    // the pane content box (clientWidth minus p-4 padding) at each width,
+    // so no horizontal scrollbar appears and every cell stays tappable.
+    for (const [clientWidth, columns] of [
+      [390, 40],
+      [768, 83],
+      [1440, 160],
+    ] as const) {
+      const cells = viewportCellsForPane(pane({ clientWidth }));
+      expect(cells.width).toBe(columns);
+      const renderedPx = cells.width * 14.625 * 0.6;
+      expect(renderedPx).toBeLessThanOrEqual(clientWidth - 32);
+      // One more column would overflow: the fit is maximal, not padded.
+      expect(renderedPx + 14.625 * 0.6).toBeGreaterThan(clientWidth - 32);
+    }
+  });
+
   it("reports the desktop pane at 32 columns and 4 rows", () => {
     const cells = viewportCellsForPane(pane({}));
     expect(cells).toEqual({ width: 32, height: 4 });
@@ -59,6 +77,21 @@ describe("world pane viewport measurement", () => {
   it("falls back to a 16px font size when the computed size is unusable", () => {
     const cells = viewportCellsForPane(pane({ fontSize: 0 }));
     expect(cells).toEqual({ width: 29, height: 4 });
+    expect(viewportCellsForPane(pane({ fontSize: Number.NaN }))).toEqual({ width: 29, height: 4 });
+    expect(viewportCellsForPane(pane({ fontSize: Number.POSITIVE_INFINITY }))).toEqual({ width: 29, height: 4 });
+  });
+
+  it("never emits NaN dimensions when pane metrics are non-finite", () => {
+    expect(
+      viewportCellsForPane(
+        pane({
+          clientWidth: Number.NaN,
+          clientHeight: Number.NaN,
+          paddingLeft: Number.NaN,
+          paddingTop: Number.POSITIVE_INFINITY,
+        }),
+      ),
+    ).toEqual({ width: 1, height: 1 });
   });
 });
 
@@ -114,5 +147,18 @@ describe("local graph pinch zoom", () => {
     expect(minimum.transform.scale).toBe(MIN_GRAPH_SCALE);
     const reset = model.resetZoom();
     expect(reset.transform).toEqual({ offsetX: 0, offsetY: 0, scale: 1 });
+  });
+
+  it("exposes defensive snapshots and finite-guarded panBy for non-touch parity", () => {
+    const model = new GraphZoomModel();
+    const initial = model.snapshot();
+    initial.transform.offsetX = 999;
+    expect(model.snapshot().transform).toEqual({ offsetX: 0, offsetY: 0, scale: 1 });
+
+    const panned = model.panBy(24, -12);
+    expect(panned.transform).toEqual({ offsetX: 24, offsetY: -12, scale: 1 });
+
+    const ignored = model.panBy(Number.NaN, 10);
+    expect(ignored.transform).toEqual({ offsetX: 24, offsetY: -12, scale: 1 });
   });
 });

@@ -378,6 +378,16 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
             code: Some("actor_denied"),
             retryable: None,
         },
+        ServerFrame::Error {
+            message: "slow down",
+            code: Some("rate_limited"),
+            retryable: Some(true),
+        },
+        ServerFrame::Error {
+            message: "overloaded",
+            code: Some("capacity_overload"),
+            retryable: Some(false),
+        },
         ServerFrame::ProviderRequest {
             nonce: "ab12",
             provider: "client.file.read",

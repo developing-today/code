@@ -1,4 +1,4 @@
-//! BlockList oracle: BlockLookup::is_blocked fail-open semantics.
+//! `BlockList` oracle: `BlockLookup::is_blocked` fail-open semantics.
 //!
 //! Refs #10192
 

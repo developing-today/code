@@ -104,3 +104,30 @@ test("derive: an unparseable commitment time is not valid evidence", () => {
     retained_until: null,
   });
 });
+
+test("derive: offset-formatted timestamps compare by epoch ms and unparseable now fails closed", () => {
+  // 2026-12-20T12:00:00+02:00 equals 2026-12-20T10:00:00Z, which is before 10:30:00Z.
+  assert.deepEqual(
+    custodyReport({ ...NONE, committed: true, retainedUntil: "2026-12-20T12:00:00+02:00" }, "2026-12-20T10:30:00.000Z"),
+    { state: "saved", accepted_by: null, retained_until: null },
+  );
+  // Unparseable observation time cannot validate a retention commitment.
+  assert.deepEqual(custodyReport({ ...NONE, committed: true, retainedUntil: LATER }, "not-a-timestamp"), {
+    state: "saved",
+    accepted_by: null,
+    retained_until: null,
+  });
+});
+
+test("derive: empty or whitespace-only acceptedBy does not claim accepted custody", () => {
+  assert.deepEqual(custodyReport({ ...NONE, committed: true, acceptedBy: "" }, NOW), {
+    state: "saved",
+    accepted_by: null,
+    retained_until: null,
+  });
+  assert.deepEqual(custodyReport({ ...NONE, pendingDelivery: true, acceptedBy: "   " }, NOW), {
+    state: "pending",
+    accepted_by: null,
+    retained_until: null,
+  });
+});

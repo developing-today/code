@@ -27,3 +27,6 @@ A **constant item** (`const IDENT: Type = expr;`) defines a compile-time constan
 
 - **Associated constants**: Traits may declare associated constants (`const ID: i32;`) with optional default values, and `impl` blocks define them for concrete or generic types. Associated constant definitions undergo constant evaluation only when referenced (and after monomorphization when generic parameters are involved).
 - **Const blocks (`const { ... }`)**: Inline const blocks evaluate at compile time without declaring a named item, support type inference, and can reference generic parameters from the enclosing function or impl scope (unlike free `const` items inside generic functions).
+  - The Rust Reference, _Constant items_: https://doc.rust-lang.org/reference/items/constant-items.html
+  - The Rust Reference, _Associated items (Associated constants)_: https://doc.rust-lang.org/reference/items/associated-items.html
+  - The Rust Reference, _Block expressions (Const blocks)_: https://doc.rust-lang.org/reference/expressions/block-expr.html

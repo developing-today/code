@@ -3,6 +3,8 @@ id = "serial-baud-timing"
 name = "Serial Baud Timing"
 version = "0.1.0"
 description = "Frame time, throughput and transfer estimates for a UART frame, plus clock divider and baud error."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

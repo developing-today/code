@@ -14,7 +14,11 @@
 //!      unchanged `bws` CLI fallback;
 //!   3. the **`bws` CLI fallback** — `bws secret list` + `get`, the
 //!      same shape the secrets broker itself uses to fill its cache;
-//!   4. the **`op` CLI**, where a vault is named
+//!   4. the **1Password Connect REST source**, when explicitly
+//!      enabled in config, with a named vault, Connect URL, and
+//!      token-file path; it is read-only and falls through on any
+//!      unavailable response;
+//!   5. the **`op` CLI**, where a vault is named
 //!      (`FLEET_OP_VAULT`): `op read op://<vault>/<name>/<field>`.
 //!      A seat that keeps its secrets in 1Password resolves the same
 //!      names without a broker or a Bitwarden token ([`OpSource`]).
@@ -82,6 +86,9 @@ use fleet_proxy_proto::{Request, Response};
 mod bws_sdk;
 #[cfg(feature = "bws-sdk")]
 use bws_sdk::BwsSdkSource;
+
+mod name;
+pub use name::validate_name;
 
 /// A resolved secret value. Construct only from a source; the inner
 /// string is reachable only via [`SecretValue::expose`].
@@ -170,28 +177,6 @@ impl std::fmt::Display for SecretError {
 }
 
 impl std::error::Error for SecretError {}
-
-/// Names become URL path segments (`GET /secret/<name>`); validate
-/// before any source sees them.
-pub fn validate_name(name: &str) -> Result<(), SecretError> {
-    // A name is interpolated raw as one path segment, so the encoded
-    // and dot-segment spellings of the refused characters are refused
-    // too (issue #5469): a percent sign introduces every percent-encoded
-    // spelling (an encoded slash decodes to a separator, an encoded
-    // dot pair decodes to a dot segment), and a name that is exactly a
-    // dot segment is removed by path normalization — the request would
-    // no longer name a secret under the secret prefix at all.
-    if name.is_empty()
-        || name == "."
-        || name == ".."
-        || name.chars().any(|c| {
-            c == '/' || c == '?' || c == '#' || c == '%' || c.is_whitespace() || c.is_control()
-        })
-    {
-        return Err(SecretError::InvalidName(name.to_string()));
-    }
-    Ok(())
-}
 
 /// A namespace view over secret names (#10358 design record,
 /// `doc/2026-11-26T07-45-48Z_design_fleet_secrets_scoping/`, D1 to D5).
@@ -768,6 +753,20 @@ fn push_bws_sources(
     }));
 }
 
+fn push_op_sources(
+    sources: &mut Vec<Box<dyn SecretSource>>,
+    config: &fleet_config::Config,
+    selected_vault: Option<&str>,
+    cli: Option<OpSource>,
+) {
+    if let Some(connect) = OpConnectSource::from_config(config, selected_vault) {
+        sources.push(Box::new(connect));
+    }
+    if let Some(op) = cli {
+        sources.push(Box::new(op));
+    }
+}
+
 impl Resolver {
     pub fn new(sources: Vec<Box<dyn SecretSource>>) -> Resolver {
         Resolver { sources }
@@ -785,7 +784,8 @@ impl Resolver {
     /// broker there. On the sandbox the probe selects TCP, no
     /// direct source is inserted, and the broker leg is the
     /// historical broker-protocol shape. Behind the broker leg come
-    /// the `bws` fallback and the client-side op source: where a
+    /// the `bws` fallback, the opt-in Connect read source, and the
+    /// client-side op CLI fallback: where a
     /// vault is named (env `FLEET_OP_VAULT` or `[secrets] op_vault`,
     /// #14151) that vault, and on a 1Password-provisioned seat with
     /// no vault named, the discovered single vault (#17140).
@@ -831,9 +831,12 @@ impl Resolver {
                 .with_retry_policy(broker_retry),
         ));
         push_bws_sources(&mut sources, config, None);
-        if let Some(op) = OpSource::from_config_or_discovery(config) {
-            sources.push(Box::new(op));
-        }
+        push_op_sources(
+            &mut sources,
+            config,
+            None,
+            OpSource::from_config_or_discovery(config),
+        );
         Resolver::new(sources)
     }
 
@@ -844,10 +847,11 @@ impl Resolver {
     ///   with a vault, the `bws` leg matches only that project. The
     ///   broker legs are unfiltered on `get` (D7: one full name is
     ///   already exact); the project filter applies to `list`.
-    /// * `OnePassword` is `op` only, in the selection's vault, or in
-    ///   `$FLEET_OP_VAULT` when the selection names no vault. With no
-    ///   usable vault the chain is empty and every resolve fails as a
-    ///   chain error rather than falling back to another store.
+    /// * `OnePassword` is the opt-in Connect source followed by the
+    ///   `op` CLI fallback, in the selection's vault, the configured
+    ///   vault, or `$FLEET_OP_VAULT`. With no usable vault the chain is
+    ///   empty and every resolve fails as a chain error rather than
+    ///   falling back to another store.
     pub fn chain_for(config: &fleet_config::Config, selection: &StoreSelection) -> Resolver {
         Self::chain_for_with_bypass(config, selection, CacheBypass::None)
     }
@@ -902,9 +906,12 @@ impl Resolver {
             StoreKind::Auto => {
                 let mut sources = broker_legs;
                 push_bws_sources(&mut sources, config, None);
-                if let Some(op) = OpSource::from_config_or_discovery(config) {
-                    sources.push(Box::new(op));
-                }
+                push_op_sources(
+                    &mut sources,
+                    config,
+                    None,
+                    OpSource::from_config_or_discovery(config),
+                );
                 Resolver::new(sources)
             }
             StoreKind::Bitwarden => {
@@ -913,22 +920,18 @@ impl Resolver {
                 Resolver::new(sources)
             }
             StoreKind::OnePassword => {
-                let vault = selection
-                    .vault
-                    .clone()
-                    .or_else(|| std::env::var(OpSource::VAULT_ENV).ok());
-                let field = std::env::var(OpSource::FIELD_ENV).ok();
-                let sources: Vec<Box<dyn SecretSource>> = match OpSource::from_values(
+                let (vault, field) =
+                    OpSource::configured_vault_field(config, selection.vault.as_deref());
+                let mut sources: Vec<Box<dyn SecretSource>> = Vec::new();
+                let cli = OpSource::from_values(
                     vault.as_deref(),
                     field.as_deref(),
                     // Self-loaded token (#14151), same as the default
                     // chain: an explicit 1Password selection must not
                     // need a shell wrapper either.
                     Box::new(OpTokenRunner::from_environment()),
-                ) {
-                    Some(op) => vec![Box::new(op)],
-                    None => Vec::new(),
-                };
+                );
+                push_op_sources(&mut sources, config, vault.as_deref(), cli);
                 Resolver::new(sources)
             }
         }
@@ -2298,10 +2301,12 @@ impl BwsStore {
 pub mod capabilities;
 pub mod model;
 mod op;
+mod op_connect;
 pub mod provider;
 pub mod reconcile;
 
 pub use op::{OpSource, OpStore, OpTokenRunner};
+pub use op_connect::OpConnectSource;
 
 #[cfg(test)]
 use op::op_token_from;
@@ -3000,6 +3005,38 @@ mod tests {
             .position(|name| *name == "bws-sdk")
             .expect("selected Bitwarden chain includes SDK source");
         assert_eq!(names[sdk_at + 1], "bws", "{names:?}");
+    }
+
+    #[test]
+    fn op_connect_read_is_off_by_default_and_precedes_the_op_cli_fallback() {
+        // Oracle (#13950): an absent opt-in leaves the historical chain
+        // unchanged; the Connect REST source precedes the existing CLI.
+        let mut config = fleet_config::Config::default();
+        let default_names = Resolver::default_chain(&config).source_names();
+        assert!(!default_names.contains(&"op-connect"), "{default_names:?}");
+
+        config.secrets.op_connect_read = true;
+        config.secrets.op_connect_url = Some("https://connect.example".to_string());
+        config.secrets.op_connect_token_file =
+            Some("~/.config/1password/connect-token".to_string());
+        config.secrets.op_vault = Some("Fleet".to_string());
+        let names = Resolver::default_chain(&config).source_names();
+        let connect_at = names
+            .iter()
+            .position(|name| *name == "op-connect")
+            .expect("configured Connect source is present");
+        let cli_at = names
+            .iter()
+            .position(|name| *name == "op")
+            .expect("existing CLI fallback is present");
+        assert!(connect_at < cli_at, "{names:?}");
+
+        let selected = StoreSelection {
+            store: StoreKind::OnePassword,
+            vault: Some("Fleet".to_string()),
+        };
+        let selected_names = Resolver::chain_for(&config, &selected).source_names();
+        assert_eq!(selected_names, ["op-connect", "op"], "{selected_names:?}");
     }
 
     #[test]

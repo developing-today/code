@@ -22,7 +22,7 @@ WordExpr := {}.{
             match List.len(words) {
                 1 => {
                     raw = List.get(words, 0) ?? ""
-                    if raw == "~" or raw == "bswap" { Err(Failure.InvalidShape) }
+                    if is_unary_operator(raw) { Err(Failure.InvalidShape) }
                     else { show(base, read_word(base, raw, 1)) }
                 }
                 2 => {
@@ -38,6 +38,17 @@ WordExpr := {}.{
                 _ => Err(Failure.InvalidShape)
             }
         }
+    }
+
+    ## Return Bool.True iff token is a supported unary prefix operator.
+    is_unary_operator : Str -> Bool
+    is_unary_operator = |op| op == "~" or op == "popcnt" or op == "bswap"
+
+    ## Return Bool.True iff token is a supported binary infix operator.
+    is_binary_operator : Str -> Bool
+    is_binary_operator = |op| match op {
+        "+" | "-" | "*" | "&" | "|" | "^" | "<<" | ">>" | "rol" | "ror" | "sar" => Bool.True
+        _ => Bool.False
     }
 }
 
@@ -172,3 +183,29 @@ expect match WordExpr.evaluate(Radix.Base.Binary, "1 << 31") {
         Ok(after) => before.word == after.word and before.signed == after.signed and before.rendered == after.rendered
     }
 }
+
+expect answer_is(Radix.Base.Hexadecimal, "popcnt 0xF0F0_000F", 12, "c", 12)
+expect answer_is(Radix.Base.Hexadecimal, "bswap 0x12345678", 0x78563412, "78563412", 0x78563412)
+expect answer_is(Radix.Base.Decimal, "6 * 7", 42, "42", 42)
+expect answer_is(Radix.Base.Hexadecimal, "0x80000001 rol 1", 3, "3", 3)
+expect answer_is(Radix.Base.Hexadecimal, "0x00000003 ror 1", 0x80000001, "80000001", 0 - 2147483647)
+expect answer_is(Radix.Base.Hexadecimal, "0x80000000 sar 1", 0xC0000000, "c0000000", 0 - 1073741824)
+
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "popcnt") {
+    Err(WordExpr.Failure.InvalidShape) => Bool.True
+    _ => Bool.False
+}
+expect match WordExpr.evaluate(Radix.Base.Hexadecimal, "bswap") {
+    Err(WordExpr.Failure.InvalidShape) => Bool.True
+    _ => Bool.False
+}
+
+expect WordExpr.is_unary_operator("~")
+expect WordExpr.is_unary_operator("popcnt")
+expect WordExpr.is_unary_operator("bswap")
+expect !WordExpr.is_unary_operator("+")
+expect WordExpr.is_binary_operator("+")
+expect WordExpr.is_binary_operator("rol")
+expect WordExpr.is_binary_operator("sar")
+expect !WordExpr.is_binary_operator("/")
+expect !WordExpr.is_binary_operator("popcnt")

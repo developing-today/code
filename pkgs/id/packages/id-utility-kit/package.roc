@@ -1,1 +1,1 @@
-package [Workspace] {}
+package [Workspace, WorkspaceCommands, WorkspaceLine, WorkspaceModes, WorkspaceView] {}

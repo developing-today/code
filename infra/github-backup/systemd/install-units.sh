@@ -19,19 +19,21 @@ if [[ -z $script_path ]]; then
 fi
 GB_DIR="$(cd "$(dirname "$script_path")/.." && pwd -P)"
 UNIT_DIR="$HOME/.config/systemd/user"
+# The hosted publisher owns the four verified Drive cold bundles. Do not
+# install or re-enable the retired R2 publisher or its local freshness
+# probe (which expects the retired R2/D1 backups).
+# An existing unmanaged R2 timer needs explicit host retirement after
+# hosted Drive verification; the installer does not stop other units.
 mkdir -p "$UNIT_DIR"
 for u in github-backup-fetch.service github-backup-fetch.timer \
   github-backup-reconcile.service github-backup-reconcile.timer \
   github-backup-drain.service github-backup-drain.timer \
-  github-backup-r2.service github-backup-r2.timer \
   github-backup-mirror.service github-backup-mirror.timer \
-  github-backup-rehost.service github-backup-rehost.timer \
-  github-backup-freshness.service github-backup-freshness.timer; do
+  github-backup-rehost.service github-backup-rehost.timer; do
   sed "s#__GB_DIR__#$GB_DIR#g" "$GB_DIR/systemd/$u" >"$UNIT_DIR/$u"
 done
 systemctl --user daemon-reload
 systemctl --user enable --now github-backup-fetch.timer \
   github-backup-reconcile.timer github-backup-drain.timer \
-  github-backup-r2.timer github-backup-mirror.timer \
-  github-backup-rehost.timer github-backup-freshness.timer
+  github-backup-mirror.timer github-backup-rehost.timer
 systemctl --user list-timers 'github-backup-*' --no-pager

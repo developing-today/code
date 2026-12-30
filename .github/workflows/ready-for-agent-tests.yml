@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ready-for-agent-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: ready-for-agent-tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

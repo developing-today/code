@@ -3,6 +3,8 @@ id = "jira"
 name = "Jira Tracker"
 version = "0.1.0"
 description = "Issue and project tracker with Kanban columns, multi-blocker DAG cycle rejection, labels, priorities, sprint filter, and composable id-layout."
+primary_genre = "social"
+genres = ["social", "collaboration"]
 
 [program]
 kind = "roc-world"

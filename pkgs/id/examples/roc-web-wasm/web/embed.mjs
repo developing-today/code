@@ -1,7 +1,8 @@
 /**
  * Embeddable `<roc-wasm-app>` custom element, fail-closed capability bridge
  * (`CapBridge`), and persistent live session pool (`WasmSessionPool`) for
- * `roc-web-wasm`.
+ * `roc-web-wasm` (driving the `web_*` ABI v1 and `web_wants`/`web_update`
+ * capability protocol specified in `../ABI.md`).
  *
  * Safe to import in Node.js (without `HTMLElement` or `customElements`) as well
  * as browsers. All DOM construction uses `createElement` / `textContent` only.
@@ -1191,6 +1192,13 @@ const capBridgeModeGetter = /** @type {() => "embed" | "integrate"} */ (
   Object.getOwnPropertyDescriptor(CapBridge.prototype, "mode")?.get
 );
 
+// Match the replay verifier's first eight distinct tick subscriptions.
+// Browsers coerce longer delays to a signed 32-bit value, potentially
+// turning an out-of-range request into a rapid interval.
+export function hostTickIntervals(wants) {
+  return [...new Set(parseTickIntervals(wants))].slice(0, 8).filter(ms => ms <= 0x7fffffff);
+}
+
 /**
  * Persistent host session pool managing live `WebWasmApp` instances across
  * layout/tab/page switches without resetting WASM state when backgrounded.
@@ -1707,7 +1715,7 @@ export class WasmSessionPool {
       ) {
         continue;
       }
-      const intervals = parseTickIntervals(session.app.wants());
+      const intervals = hostTickIntervals(session.app.wants());
       for (const intervalMs of intervals) {
         const subName = `time.tick:${intervalMs}`;
         const gate = capBridgeCanSubscribe.call(session.capBridge, subName);
@@ -1984,7 +1992,11 @@ export function createRocWasmAppElementClass(
     #sessionId = null;
     #capBridge = null;
     #resizeObserver = null;
+    #composing = false;
+    #resizeRenderPending = false;
+    #resizeRenderTimer = null;
     #tickTimers = [];
+    #clockSignature = "";
     #state = "idle";
     #lastCols = null;
     #lastRows = null;
@@ -2124,6 +2136,21 @@ export function createRocWasmAppElementClass(
 
       this.#boundKeydown = (event) => this.#onKeydown(event);
       stage.addEventListener("keydown", this.#boundKeydown);
+      stage.addEventListener("compositionstart", () => {
+        this.#composing = true;
+      });
+      stage.addEventListener("compositionend", () => {
+        this.#composing = false;
+        if (!this.#resizeRenderPending || this.#resizeRenderTimer !== null) return;
+        // Let the browser commit the composition's final input before a
+        // resize render snapshots form values and replaces the fields.
+        this.#resizeRenderTimer = globalThis.setTimeout(() => {
+          this.#resizeRenderTimer = null;
+          if (!this.#resizeRenderPending || this.#composing || this.#state !== "ready") return;
+          this.#resizeRenderPending = false;
+          this.render({ preserveFormState: true });
+        }, 0);
+      });
 
       this.#shadow.replaceChildren(styleEl, stage, fallback, errorBox);
       this.#stage = stage;
@@ -2172,20 +2199,28 @@ export function createRocWasmAppElementClass(
         clearInterval(timerId);
       }
       this.#tickTimers = [];
+      this.#clockSignature = "";
     }
 
     #syncTickTimers() {
-      this.#clearTickTimers();
-      if (this.#state !== "ready") return;
-      if (!this.#isAutoTickEnabled()) return;
       const sid = this.#sessionId;
-      if (!sid || !this.#pool.has(sid) || !this.#capBridge) return;
-      const intervals = parseTickIntervals(this.#pool.getWants(sid));
+      if (this.#state !== "ready" || !this.#isAutoTickEnabled() ||
+          !sid || !this.#pool.has(sid) || !this.#capBridge) {
+        if (this.#clockSignature) this.#clearTickTimers();
+        return;
+      }
+      const intervals = hostTickIntervals(this.#pool.getWants(sid));
+      const signature = intervals.join(",");
+      if (signature === this.#clockSignature) return;
+      this.#clearTickTimers();
+      this.#clockSignature = signature;
+      const timers = this.#tickTimers;
       for (const ms of intervals) {
         const gate = capBridgeCanSubscribe.call(this.#capBridge, `time.tick:${ms}`);
         if (!gate.ok) continue;
         const timerId = setInterval(() => {
-          if (this.#sessionId !== sid || !this.#pool.has(sid) || this.#state !== "ready") return;
+          if (timers !== this.#tickTimers || this.#sessionId !== sid ||
+              !this.#pool.has(sid) || this.#state !== "ready") return;
           this.#pool.sendHostEvent(sid, {
             cap: "time.tick",
             interval: ms,
@@ -2290,7 +2325,14 @@ export function createRocWasmAppElementClass(
             height: box.height ?? 0,
           });
           if (this.#state === "ready") {
-            this.render({ preserveFormState: true });
+            // Replacing even a matching field destroys its native IME
+            // composition range. Keep the mounted field until input commits.
+            if (this.#composing || this.#resizeRenderTimer !== null) {
+              this.#resizeRenderPending = true;
+            } else {
+              this.#resizeRenderPending = false;
+              this.render({ preserveFormState: true });
+            }
           }
         }
       });
@@ -2298,6 +2340,12 @@ export function createRocWasmAppElementClass(
     }
 
     #disconnectResizeObserver() {
+      this.#composing = false;
+      this.#resizeRenderPending = false;
+      if (this.#resizeRenderTimer !== null) {
+        globalThis.clearTimeout(this.#resizeRenderTimer);
+        this.#resizeRenderTimer = null;
+      }
       if (this.#resizeObserver) {
         this.#resizeObserver.disconnect();
         this.#resizeObserver = null;
@@ -2476,8 +2524,15 @@ export function createRocWasmAppElementClass(
       this.#ensureShadow();
       const sid = this.#sessionId;
       if (!sid || !this.#pool.has(sid) || !this.#stage) return null;
+      // An input, tick or restored snapshot can change the guest's clock.
+      this.#syncTickTimers();
       const rawView = this.#pool.getView(sid, this.#configuredDims());
       const safeOptions = options !== null && typeof options === "object" ? options : {};
+      if (safeOptions.preserveFormState !== true) {
+        // A deliberate non-resize render may replace the composing field.
+        this.#composing = false;
+        this.#resizeRenderPending = false;
+      }
       return renderSurface(this.#stage, rawView, {
         preserveFormState: safeOptions.preserveFormState === true,
         onInput: (input) => this.sendInput(input, 1),

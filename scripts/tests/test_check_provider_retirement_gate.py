@@ -392,5 +392,807 @@ class TestCheckProviderRetirementGate(unittest.TestCase):
             self.assertIn("not a regular file", result.stderr)
 
 
+class TestCheckProviderConfigDrift(unittest.TestCase):
+    def _write_fixture(self, tmp, *, cfg_text, gatherer_text, unit_text=None):
+        cfg = Path(tmp) / "opencode.jsonc"
+        cfg.write_text(cfg_text)
+        gatherer = Path(tmp) / "gather-quota.ts"
+        gatherer.write_text(gatherer_text)
+        unit = None
+        if unit_text is not None:
+            unit = Path(tmp) / "quota-gatherer.service"
+            unit.write_text(unit_text)
+        return cfg, gatherer, unit
+
+    def test_gated_disabled_provider_with_systemd_env_passes(self):
+        # Oracle: meta is in disabled_providers and EXPLICIT_ASK_PROVIDERS,
+        # mapped to META_RENEWAL_DISABLED in EXPLICIT_ASK_DISABLE_GATES, and
+        # set to =1 in the systemd unit -> exit 0, 0 errors, 0 warnings.
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-") as tmp:
+            cfg, gatherer, unit = self._write_fixture(
+                tmp,
+                cfg_text='{\n  "disabled_providers": ["meta"]\n}\n',
+                gatherer_text=(
+                    "const EXPLICIT_ASK_DISABLE_GATES: Readonly<Record<string, string>> = {\n"
+                    '  meta: "META_RENEWAL_DISABLED",\n'
+                    "};\n"
+                    'const EXPLICIT_ASK_PROVIDERS = ["meta", "deepseek"];\n'
+                ),
+                unit_text="[Service]\nEnvironment=META_RENEWAL_DISABLED=1\n",
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                    "--systemd-unit",
+                    str(unit),
+                ]
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn(
+                "Config drift OK (gated): disabled provider 'meta'", res.stdout
+            )
+            self.assertIn("deepseek", res.stdout)
+            self.assertEqual(res.stderr, "")
+
+    def test_unconditional_disabled_provider_blocks(self):
+        # Oracle: a disabled provider polled in EXPLICIT_ASK_PROVIDERS with no
+        # gate or override annotation must fail with exit 1 naming the provider.
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-") as tmp:
+            cfg, gatherer, unit = self._write_fixture(
+                tmp,
+                cfg_text='{\n  "disabled_providers": ["meta", "stale-one"]\n}\n',
+                gatherer_text='const EXPLICIT_ASK_PROVIDERS = ["stale-one", "deepseek"];\n',
+                unit_text="[Service]\n",
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                    "--systemd-unit",
+                    str(unit),
+                ]
+            )
+            self.assertEqual(res.returncode, 1, (res.stdout, res.stderr))
+            self.assertIn("provider 'stale-one'", res.stderr)
+            self.assertIn("unconditionally polled", res.stderr)
+
+    def test_gated_provider_missing_systemd_env_blocks(self):
+        # Oracle: having an EXPLICIT_ASK_DISABLE_GATES entry is insufficient if
+        # the systemd unit omits Environment=<VAR>=1.
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-") as tmp:
+            cfg, gatherer, unit = self._write_fixture(
+                tmp,
+                cfg_text='{\n  "disabled_providers": ["meta"]\n}\n',
+                gatherer_text=(
+                    'const EXPLICIT_ASK_DISABLE_GATES = { meta: "META_RENEWAL_DISABLED" };\n'
+                    'const EXPLICIT_ASK_PROVIDERS = ["meta"];\n'
+                ),
+                unit_text="[Service]\n# Environment=META_RENEWAL_DISABLED=1\n",
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                    "--systemd-unit",
+                    str(unit),
+                ]
+            )
+            self.assertEqual(res.returncode, 1, (res.stdout, res.stderr))
+            self.assertIn("Environment=META_RENEWAL_DISABLED=1", res.stderr)
+
+    def test_explicit_override_annotation_passes(self):
+        # Oracle: an explicit `// retirement-gate: override <id>` annotation
+        # permits polling a disabled provider with exit 0.
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-") as tmp:
+            cfg, gatherer, unit = self._write_fixture(
+                tmp,
+                cfg_text='{\n  "disabled_providers": ["legacy-pool"]\n}\n',
+                gatherer_text=(
+                    "// retirement-gate: override legacy-pool\n"
+                    'const EXPLICIT_ASK_PROVIDERS = ["legacy-pool"];\n'
+                ),
+                unit_text="[Service]\n",
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                    "--systemd-unit",
+                    str(unit),
+                ]
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("Config drift OK (override)", res.stdout)
+
+    def test_commented_out_explicit_ask_passes(self):
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-") as tmp:
+            cfg, gatherer, _ = self._write_fixture(
+                tmp,
+                cfg_text='{\n  "disabled_providers": ["meta"]\n}\n',
+                gatherer_text=(
+                    "const EXPLICIT_ASK_PROVIDERS = [\n"
+                    '  // "meta",\n'
+                    '  "deepseek",\n'
+                    "];\n"
+                ),
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                ]
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_tos_warning_absent_from_disabled_warns_and_strict_fails(self):
+        # Oracle: a ToS/Do-NOT-re-enable paragraph naming a provider absent
+        # from disabled_providers warns (exit 0) by default and fails (exit 1)
+        # under --strict-warnings; a LEAVES header in an unrelated paragraph
+        # must not produce a false-positive warning for _commandcode.
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-") as tmp:
+            cfg, gatherer, _ = self._write_fixture(
+                tmp,
+                cfg_text=(
+                    "{\n"
+                    '  // 2026-11-14 (code#9856): "_antigravity" joins the list below.\n'
+                    "  // Google disabled this account for Terms of Service violation.\n"
+                    "  // Do NOT re-enable this provider.\n"
+                    '  // 2026-11-15: "_commandcode" LEAVES the list.\n'
+                    "  // _antigravity stays: banned account, not a quota wall.\n"
+                    '  "disabled_providers": ["meta"]\n'
+                    "}\n"
+                ),
+                gatherer_text='const EXPLICIT_ASK_PROVIDERS = ["deepseek"];\n',
+            )
+            res_warn = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                ]
+            )
+            self.assertEqual(res_warn.returncode, 0, res_warn.stderr)
+            self.assertIn("::warning::", res_warn.stderr)
+            self.assertIn("_antigravity", res_warn.stderr)
+            self.assertNotIn("_commandcode", res_warn.stderr)
+
+            res_strict = run_gate(
+                [
+                    "--check-config-drift",
+                    "--strict-warnings",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                ]
+            )
+            self.assertEqual(
+                res_strict.returncode, 1, (res_strict.stdout, res_strict.stderr)
+            )
+            self.assertIn("--strict-warnings", res_strict.stderr)
+
+    def test_tos_warning_clears_when_provider_is_disabled(self):
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-") as tmp:
+            cfg, gatherer, _ = self._write_fixture(
+                tmp,
+                cfg_text=(
+                    "{\n"
+                    '  // 2026-11-14 (code#9856): "_antigravity" joins the list below.\n'
+                    "  // Terms of Service violation. Do NOT re-enable.\n"
+                    '  "disabled_providers": ["_antigravity"]\n'
+                    "}\n"
+                ),
+                gatherer_text='const EXPLICIT_ASK_PROVIDERS = ["deepseek"];\n',
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--strict-warnings",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                ]
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stderr, "")
+
+    def test_drift_mode_strict_cli_contract(self):
+        # Oracle (#3352): every invalid combination exits 2 before file IO.
+        cases = [
+            ["--check-config-drift", "extra-provider"],
+            ["--gatherer", "/tmp/g.ts", "some-provider"],
+            ["--systemd-unit", "/tmp/u.service", "some-provider"],
+            ["--strict-warnings", "some-provider"],
+            ["--check-config-drift", "--gatherer"],
+            ["--check-config-drift", "--gatherer", ""],
+            ["--check-config-drift", "--systemd-unit", ""],
+            ["--check-config-drift", "--gatherer", "a", "--gatherer", "b"],
+            ["--check-config-drift", "--help"],
+            ["--check-config-drift", "--config=/tmp/a.jsonc"],
+        ]
+        for args in cases:
+            res = run_gate(args)
+            self.assertEqual(res.returncode, 2, (args, res.stdout, res.stderr))
+
+    def test_drift_mode_missing_files_fail_closed(self):
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-") as tmp:
+            cfg, gatherer, _ = self._write_fixture(
+                tmp,
+                cfg_text='{"disabled_providers": []}\n',
+                gatherer_text="export const NOTHING = [];\n",
+            )
+            res_no_g = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    f"{tmp}/missing.ts",
+                ]
+            )
+            self.assertEqual(res_no_g.returncode, 2)
+            res_no_u = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                    "--systemd-unit",
+                    f"{tmp}/missing.service",
+                ]
+            )
+            self.assertEqual(res_no_u.returncode, 2)
+            res_bad_g = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                ]
+            )
+            self.assertEqual(res_bad_g.returncode, 2)
+            self.assertIn("EXPLICIT_ASK_PROVIDERS", res_bad_g.stderr)
+
+    def test_repo_live_config_drift_has_zero_errors(self):
+        # Oracle: against this repo's tracked opencode.jsonc, gather-quota.ts,
+        # and quota-gatherer.service, meta must be reported gated (0 errors)
+        # and _antigravity's missing disabled_providers entry must be warned.
+        res = run_gate(
+            [
+                "--check-config-drift",
+                "--config",
+                str(ROOT / ".opencode" / "opencode.jsonc"),
+            ]
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("Config drift OK (gated): disabled provider 'meta'", res.stdout)
+        self.assertIn("_antigravity", res.stderr)
+
+    def test_override_ignored_in_strings_templates_and_block_comments(self):
+        # Oracle: override annotations must only be honored in real `//` line
+        # comments, never inside string/template literals or `/* ... */` blocks.
+        bypass_fixtures = [
+            'const doc = "// retirement-gate: override meta";\nconst EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
+            "const doc = '// retirement-gate: override meta';\nconst EXPLICIT_ASK_PROVIDERS = ['meta'];\n",
+            'const doc = `// retirement-gate: override meta`;\nconst EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
+            '/*\n * Example: // retirement-gate: override meta\n */\nconst EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
+            '/* // retirement-gate: override meta */ const EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
+            '// See docs: // retirement-gate: override meta\nconst EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
+        ]
+        for idx, gatherer_text in enumerate(bypass_fixtures):
+            with tempfile.TemporaryDirectory(prefix="retirement-drift-ovr-") as tmp:
+                cfg, gatherer, _ = self._write_fixture(
+                    tmp,
+                    cfg_text='{"disabled_providers": ["meta"]}\n',
+                    gatherer_text=gatherer_text,
+                )
+                res = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                    ]
+                )
+                self.assertEqual(
+                    res.returncode,
+                    1,
+                    f"fixture {idx} bypassed gate: {res.stdout} {res.stderr}",
+                )
+                self.assertIn("unconditionally polled", res.stderr)
+
+        # Real trailing line comment and real comment inside template ${...} must still work.
+        for gatherer_text in (
+            'const EXPLICIT_ASK_PROVIDERS = ["meta"]; // retirement-gate: override meta\n',
+            'const s = `${\n  // retirement-gate: override meta\n  "x"}`;\nconst EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
+        ):
+            with tempfile.TemporaryDirectory(prefix="retirement-drift-ovr-ok-") as tmp:
+                cfg, gatherer, _ = self._write_fixture(
+                    tmp,
+                    cfg_text='{"disabled_providers": ["meta"]}\n',
+                    gatherer_text=gatherer_text,
+                )
+                res = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                    ]
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertIn("Config drift OK (override)", res.stdout)
+
+    def test_single_quoted_and_complex_ts_literals(self):
+        # Oracle: single-quoted, double-quoted, static template literals,
+        # escaped quotes, brackets inside strings, and regex literals must all
+        # parse accurately without false negatives or false errors.
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-sq-") as tmp:
+            cfg, gatherer, unit = self._write_fixture(
+                tmp,
+                cfg_text='{"disabled_providers": ["meta", "foo"]}\n',
+                gatherer_text=(
+                    "// const EXPLICIT_ASK_PROVIDERS = ['ignored'];\n"
+                    "const url = 'foo/*';\n"
+                    "const re = /\\/\\*/;\n"
+                    "const EXPLICIT_ASK_PROVIDERS: readonly string[] = [\n"
+                    "  'meta',\n"
+                    "  'foo',\n"
+                    "  'a\\]b',\n"
+                    '  "it\'s",\n'
+                    "  `static-tpl`,\n"
+                    "];\n"
+                ),
+                unit_text="[Service]\n",
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                    "--systemd-unit",
+                    str(unit),
+                ]
+            )
+            self.assertEqual(res.returncode, 1, (res.stdout, res.stderr))
+            self.assertIn("provider 'meta'", res.stderr)
+            self.assertIn("provider 'foo'", res.stderr)
+
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-sq-gate-") as tmp:
+            cfg, gatherer, unit = self._write_fixture(
+                tmp,
+                cfg_text='{"disabled_providers": ["meta", "foo"]}\n',
+                gatherer_text=(
+                    "const EXPLICIT_ASK_DISABLE_GATES = {\n"
+                    "  'meta': 'META_RENEWAL_DISABLED',\n"
+                    "  \"foo\": 'FOO_DISABLED',\n"
+                    "};\n"
+                    "const EXPLICIT_ASK_PROVIDERS = [\n"
+                    "  'meta',\n"
+                    "  'foo',\n"
+                    "];\n"
+                ),
+                unit_text="[Service]\nEnvironment=META_RENEWAL_DISABLED=1 FOO_DISABLED=1\n",
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                    "--systemd-unit",
+                    str(unit),
+                ]
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn(
+                "Config drift OK (gated): disabled provider 'meta'", res.stdout
+            )
+            self.assertIn(
+                "Config drift OK (gated): disabled provider 'foo'", res.stdout
+            )
+
+        # Unterminated block comment in TS must fail closed (exit 2).
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-unterm-") as tmp:
+            cfg, gatherer, _ = self._write_fixture(
+                tmp,
+                cfg_text='{"disabled_providers": []}\n',
+                gatherer_text='/* unterminated\nconst EXPLICIT_ASK_PROVIDERS = ["meta"];\n',
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                ]
+            )
+            self.assertEqual(res.returncode, 2, (res.stdout, res.stderr))
+
+    def test_systemd_env_only_accepted_in_service_section(self):
+        # Oracle: systemd.syntax(7) / systemd.exec(5) only honors Environment=
+        # and UnsetEnvironment= directives under [Service], treats each quoted
+        # word as a single assignment, resets on empty Environment=, applies
+        # last-write-wins, and unsets matching keys via UnsetEnvironment=.
+        bad_units = [
+            "[Unit]\nEnvironment=META_RENEWAL_DISABLED=1\n[Service]\nExecStart=/bin/true\n",
+            "[Install]\nEnvironment=META_RENEWAL_DISABLED=1\n[Service]\nExecStart=/bin/true\n",
+            "Environment=META_RENEWAL_DISABLED=1\n[Service]\nExecStart=/bin/true\n",
+            '[Service]\nEnvironment=FOO="META_RENEWAL_DISABLED=1"\n',
+            # Per systemd.exec(5), double quotes wrap a single assignment whose
+            # value may contain spaces (sets META_RENEWAL_DISABLED="1 OTHER=1").
+            '[Service]\nEnvironment="META_RENEWAL_DISABLED=1 OTHER=1"\n',
+            '[Service]\nEnvironment="FOO=bar META_RENEWAL_DISABLED=1"\n',
+            "[Service]\nEnvironment='FOO=bar META_RENEWAL_DISABLED=1'\n",
+            '[Service]\nEnvironment=FOO="bar META_RENEWAL_DISABLED=1"\n',
+            "[Service]\nEnvironment=FOO='bar META_RENEWAL_DISABLED=1'\n",
+            '[Service]\nEnvironment="FOO=bar\\" META_RENEWAL_DISABLED=1"\n',
+            "[Service]\nEnvironment='FOO=bar\\' META_RENEWAL_DISABLED=1'\n",
+            '[Service]\nEnvironment=META_RENEWAL_DISABLED="1 "\n',
+            "[Service]\nEnvironment=FAKE_META_RENEWAL_DISABLED=1\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=10\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1;comment\n",
+            # Empty Environment= resets all prior Environment= entries.
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment=\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment=   \n",
+            # Last-write-wins overrides (later line and same line).
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment=META_RENEWAL_DISABLED=0\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1 META_RENEWAL_DISABLED=0\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment=META_RENEWAL_DISABLED=\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1 META_RENEWAL_DISABLED=\n",
+            '[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment="META_RENEWAL_DISABLED=0"\n',
+            # UnsetEnvironment= removes named keys regardless of order relative
+            # to Environment=, or removes matching KEY=VAL.
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=META_RENEWAL_DISABLED\n",
+            "[Service]\nUnsetEnvironment=META_RENEWAL_DISABLED\nEnvironment=META_RENEWAL_DISABLED=1\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=META_RENEWAL_DISABLED=1\n",
+            # Even trailing backslash count (\\) does NOT continue the line.
+            "[Service]\nEnvironment=A=\\\\\n  META_RENEWAL_DISABLED=1\n",
+            # Reset in a second [Service] section clears earlier assignment.
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\n[Install]\nWantedBy=multi-user.target\n[Service]\nEnvironment=\n",
+            # Commented-out directive ignored.
+            "[Service]\n# Environment=META_RENEWAL_DISABLED=1\n",
+            "[Service]\n; Environment=META_RENEWAL_DISABLED=1\n",
+            # Unquoted invalid C-escapes must preserve the backslash (matching
+            # quoted branch and systemd 255 rejecting invalid syntax).
+            # Note: numeric/unicode C-escapes such as \1 fail closed (exit 2)
+            # in test_systemd_unit_numeric_unicode_escapes_fail_closed.
+            "[Service]\nEnvironment=\\META_RENEWAL_DISABLED=1\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED\\=1\n",
+            # KEY_RE must reject trailing \n (Python `$` matches before `\n`).
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED\\n=1\n",
+            '[Service]\nEnvironment="META_RENEWAL_DISABLED\\n=1"\n',
+            "[Service]\nEnvironment='META_RENEWAL_DISABLED\\n=1'\n",
+            # Non-CRLF/LF/CR separators must not split directive lines.
+            "[Service]\nEnvironment=FOO=a\u2028Environment=META_RENEWAL_DISABLED=1\n",
+            "[Service]\nEnvironment=FOO=a\x0bEnvironment=META_RENEWAL_DISABLED=1\n",
+            "[Service]\nEnvironment=FOO=a\x0cEnvironment=META_RENEWAL_DISABLED=1\n",
+        ]
+        good_units = [
+            '[Service]\nEnvironment="META_RENEWAL_DISABLED=1" "OTHER=1"\n',
+            '[Service]\nEnvironment="OTHER=val with spaces" "META_RENEWAL_DISABLED=1"\n',
+            "[Service]\nEnvironment='META_RENEWAL_DISABLED=1'\n",
+            '[Service]\nEnvironment=META_RENEWAL_DISABLED="1"\n',
+            "[Service]\nEnvironment='FOO=\\\\' 'META_RENEWAL_DISABLED=1'\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1 # note\n",
+            "[Service]\nEnvironment= \\\n  META_RENEWAL_DISABLED=1\n",
+            # Comment lines (# and ;) inside a continuation are skipped.
+            "[Service]\nEnvironment= \\\n# comment inside continuation\n; semicolon comment\n  META_RENEWAL_DISABLED=1\n",
+            # Comment line ending in backslash does NOT swallow the next directive.
+            "[Service]\n# comment \\\nEnvironment=META_RENEWAL_DISABLED=1\n",
+            # Odd trailing backslash count (\\\) continues the line.
+            "[Service]\nEnvironment=A=\\\\\\\n  META_RENEWAL_DISABLED=1\n",
+            # Last-write-wins back to 1, and reset followed by re-assignment.
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=0 META_RENEWAL_DISABLED=1\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment=\nEnvironment=META_RENEWAL_DISABLED=1\n",
+            # Non-matching UnsetEnvironment= value leaves =1 active.
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=META_RENEWAL_DISABLED=0\n",
+            # Empty UnsetEnvironment= clears prior unset entries.
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=META_RENEWAL_DISABLED\nUnsetEnvironment=\n",
+            # UnsetEnvironment= outside [Service] is ignored.
+            "[Unit]\nUnsetEnvironment=META_RENEWAL_DISABLED\n[Service]\nEnvironment=META_RENEWAL_DISABLED=1\n",
+            # Multiple [Service] sections accumulate.
+            "[Service]\nEnvironment=OTHER=1\n[Service]\nEnvironment=META_RENEWAL_DISABLED=1\n",
+            # CRLF and bare CR line endings split lines per systemd.syntax(7).
+            "[Service]\r\nEnvironment=META_RENEWAL_DISABLED=1\r\n",
+            "[Service]\rEnvironment=META_RENEWAL_DISABLED=1\r",
+        ]
+        malformed_units = [
+            '[Service]\nEnvironment="META_RENEWAL_DISABLED=1\n',
+            "[Service]\nEnvironment='META_RENEWAL_DISABLED=1\n",
+            '[Service]\nEnvironment=META_RENEWAL_DISABLED=1 FOO="unterminated\n',
+            '[Service]\nEnvironment="FOO=bar\\"\n',
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\\\n",
+        ]
+        for idx, unit_text in enumerate(bad_units):
+            with tempfile.TemporaryDirectory(
+                prefix="retirement-drift-unit-bad-"
+            ) as tmp:
+                cfg, gatherer, unit = self._write_fixture(
+                    tmp,
+                    cfg_text='{"disabled_providers": ["meta"]}\n',
+                    gatherer_text=(
+                        'const EXPLICIT_ASK_DISABLE_GATES = { meta: "META_RENEWAL_DISABLED" };\n'
+                        'const EXPLICIT_ASK_PROVIDERS = ["meta"];\n'
+                    ),
+                    unit_text=unit_text,
+                )
+                res = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                        "--systemd-unit",
+                        str(unit),
+                    ]
+                )
+                self.assertEqual(
+                    res.returncode,
+                    1,
+                    f"bad unit {idx} rc={res.returncode}: {unit_text!r} {res.stdout} {res.stderr}",
+                )
+
+        for idx, unit_text in enumerate(good_units):
+            with tempfile.TemporaryDirectory(prefix="retirement-drift-unit-ok-") as tmp:
+                cfg, gatherer, unit = self._write_fixture(
+                    tmp,
+                    cfg_text='{"disabled_providers": ["meta"]}\n',
+                    gatherer_text=(
+                        'const EXPLICIT_ASK_DISABLE_GATES = { meta: "META_RENEWAL_DISABLED" };\n'
+                        'const EXPLICIT_ASK_PROVIDERS = ["meta"];\n'
+                    ),
+                    unit_text=unit_text,
+                )
+                res = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                        "--systemd-unit",
+                        str(unit),
+                    ]
+                )
+                self.assertEqual(
+                    res.returncode,
+                    0,
+                    f"good unit {idx} failed: {unit_text!r} {res.stderr}",
+                )
+
+        # Malformed/unterminated quotes or continuations must fail closed (exit 2).
+        for idx, unit_text in enumerate(malformed_units):
+            with tempfile.TemporaryDirectory(
+                prefix="retirement-drift-unit-malformed-"
+            ) as tmp:
+                cfg, gatherer, unit = self._write_fixture(
+                    tmp,
+                    cfg_text='{"disabled_providers": ["meta"]}\n',
+                    gatherer_text=(
+                        'const EXPLICIT_ASK_DISABLE_GATES = { meta: "META_RENEWAL_DISABLED" };\n'
+                        'const EXPLICIT_ASK_PROVIDERS = ["meta"];\n'
+                    ),
+                    unit_text=unit_text,
+                )
+                res = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                        "--systemd-unit",
+                        str(unit),
+                    ]
+                )
+                self.assertEqual(
+                    res.returncode,
+                    2,
+                    f"malformed unit {idx} rc={res.returncode}: {unit_text!r} {res.stdout} {res.stderr}",
+                )
+
+    def test_tos_warnings_backticks_multiline_body_and_block_comments(self):
+        # Oracle: ToS/Do-NOT-re-enable warnings must detect backtick-quoted IDs,
+        # IDs on line 2+ of a paragraph, and `/* ... */` block comments, while
+        # ignoring fake comments inside JSON strings and LEAVES headers.
+        warning_configs = [
+            '{\n  // `badprov` (code#9999):\n  // Do NOT re-enable this provider.\n  "disabled_providers": []\n}\n',
+            '{\n  // 2026-12-01 (code#9999):\n  // "badprov" was disabled for Terms of Service violation.\n  // Do NOT re-enable.\n  "disabled_providers": []\n}\n',
+            '{\n  /* "badprov": Do NOT re-enable this provider. */\n  "disabled_providers": []\n}\n',
+            '{\n  /*\n   * 2026-12-01 (code#9999):\n   * `badprov` permanently disabled.\n   */\n  "disabled_providers": []\n}\n',
+        ]
+        for idx, cfg_text in enumerate(warning_configs):
+            with tempfile.TemporaryDirectory(prefix="retirement-drift-tos-") as tmp:
+                cfg, gatherer, _ = self._write_fixture(
+                    tmp,
+                    cfg_text=cfg_text,
+                    gatherer_text='const EXPLICIT_ASK_PROVIDERS = ["deepseek"];\n',
+                )
+                res_warn = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                    ]
+                )
+                self.assertEqual(
+                    res_warn.returncode, 0, f"cfg {idx}: {res_warn.stderr}"
+                )
+                self.assertIn(
+                    "::warning::", res_warn.stderr, f"cfg {idx} missed warning"
+                )
+                self.assertIn("badprov", res_warn.stderr, f"cfg {idx} missed badprov")
+
+                res_strict = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--strict-warnings",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                    ]
+                )
+                self.assertEqual(res_strict.returncode, 1, f"cfg {idx} strict passed")
+
+        # JSON string containing comment-like warning text must NOT warn.
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-tos-str-") as tmp:
+            cfg, gatherer, _ = self._write_fixture(
+                tmp,
+                cfg_text='{"note": "/* \\"notareal\\" Do NOT re-enable */", "disabled_providers": []}\n',
+                gatherer_text='const EXPLICIT_ASK_PROVIDERS = ["deepseek"];\n',
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--strict-warnings",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                ]
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stderr, "")
+
+        # Backticked LEAVES header must not warn leaving provider; inline stays clause still warns.
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-tos-leaves-") as tmp:
+            cfg, gatherer, _ = self._write_fixture(
+                tmp,
+                cfg_text=(
+                    "{\n"
+                    "  // 2026-12-01: `leaving` LEAVES the list.\n"
+                    "  // `other` stays: banned account, not a quota wall.\n"
+                    '  "disabled_providers": []\n'
+                    "}\n"
+                ),
+                gatherer_text='const EXPLICIT_ASK_PROVIDERS = ["deepseek"];\n',
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                ]
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("other", res.stderr)
+            self.assertNotIn("leaving", res.stderr)
+
+    def test_systemd_unit_invalid_utf8_fails_cleanly(self):
+        # Oracle: invalid UTF-8 bytes in a systemd unit fail closed (exit 2)
+        # with a concise error message and no Python traceback.
+        with tempfile.TemporaryDirectory(prefix="retirement-drift-utf8-") as tmp:
+            cfg, gatherer, unit = self._write_fixture(
+                tmp,
+                cfg_text='{"disabled_providers": ["meta"]}\n',
+                gatherer_text=(
+                    'const EXPLICIT_ASK_DISABLE_GATES = { meta: "META_RENEWAL_DISABLED" };\n'
+                    'const EXPLICIT_ASK_PROVIDERS = ["meta"];\n'
+                ),
+                unit_text="",
+            )
+            unit.write_bytes(
+                b"[Service]\nEnvironment=META_RENEWAL_DISABLED=1\n# \xff\xfe\n"
+            )
+            res = run_gate(
+                [
+                    "--check-config-drift",
+                    "--config",
+                    str(cfg),
+                    "--gatherer",
+                    str(gatherer),
+                    "--systemd-unit",
+                    str(unit),
+                ]
+            )
+            self.assertEqual(res.returncode, 2, (res.stdout, res.stderr))
+            self.assertNotIn("Traceback", res.stdout)
+            self.assertNotIn("Traceback", res.stderr)
+            self.assertIn("error reading systemd unit", res.stderr)
+
+    def test_systemd_unit_numeric_unicode_escapes_fail_closed(self):
+        # Oracle: unsupported systemd numeric/unicode C-escapes (\x, \u, \U,
+        # octal \[0-7]) in either Environment= or UnsetEnvironment= (unquoted
+        # or quoted) must fail closed (exit 2) with a concise error message
+        # and no Python traceback.
+        escape_units = [
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=\\1\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=\\x4dETA_RENEWAL_DISABLED\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=\\115ETA_RENEWAL_DISABLED\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=\\u004dETA_RENEWAL_DISABLED\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=\\U0000004dETA_RENEWAL_DISABLED\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=META_RENEWAL_DISABLED=\\x31\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=META_RENEWAL_DISABLED=\\061\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment=\\x4dETA_RENEWAL_DISABLED=0\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment=\\115ETA_RENEWAL_DISABLED=0\n",
+            '[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment="\\x4dETA_RENEWAL_DISABLED"\n',
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment='\\x4dETA_RENEWAL_DISABLED'\n",
+        ]
+        for idx, unit_text in enumerate(escape_units):
+            with tempfile.TemporaryDirectory(prefix="retirement-drift-cesc-") as tmp:
+                cfg, gatherer, unit = self._write_fixture(
+                    tmp,
+                    cfg_text='{"disabled_providers": ["meta"]}\n',
+                    gatherer_text=(
+                        'const EXPLICIT_ASK_DISABLE_GATES = { meta: "META_RENEWAL_DISABLED" };\n'
+                        'const EXPLICIT_ASK_PROVIDERS = ["meta"];\n'
+                    ),
+                    unit_text=unit_text,
+                )
+                res = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                        "--systemd-unit",
+                        str(unit),
+                    ]
+                )
+                self.assertEqual(
+                    res.returncode,
+                    2,
+                    f"escape unit {idx} rc={res.returncode}: {unit_text!r} {res.stdout} {res.stderr}",
+                )
+                self.assertNotIn("Traceback", res.stdout)
+                self.assertNotIn("Traceback", res.stderr)
+                self.assertIn("unsupported systemd C-escape", res.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

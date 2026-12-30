@@ -36,6 +36,7 @@
 //! 10. Both modes pass the same conformance suite as the iroh path plus the
 //!     interop case (client on WSS/HTTPS, peer on iroh, via relay).
 
+use std::fmt;
 use std::time::Duration;
 
 use axum::{
@@ -88,6 +89,36 @@ pub enum CarrierMode {
     HttpsSse,
 }
 
+impl CarrierMode {
+    /// Returns the snake_case wire name of this carrier mode.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Wss => "wss",
+            Self::HttpsLongPoll => "https_long_poll",
+            Self::HttpsSse => "https_sse",
+        }
+    }
+
+    /// Returns `true` when this mode is an HTTPS fallback rather than primary WSS.
+    #[must_use]
+    pub const fn is_fallback(self) -> bool {
+        !matches!(self, Self::Wss)
+    }
+
+    /// Returns `true` when this mode provides full-duplex framing over one socket.
+    #[must_use]
+    pub const fn is_full_duplex(self) -> bool {
+        matches!(self, Self::Wss)
+    }
+}
+
+impl fmt::Display for CarrierMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Classified carrier failure that drives the WSS → HTTPS downgrade.
 /// The ordering against the full candidate list stays with #5791; the
 /// adapter only reports the class and the mode it supports.
@@ -100,6 +131,24 @@ pub enum CarrierFailure {
     LongLivedSocketBlocked,
     /// Any other transport-level failure.
     Other,
+}
+
+impl CarrierFailure {
+    /// Returns the snake_case wire name of this classified carrier failure.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UpgradeBlocked => "upgrade_blocked",
+            Self::LongLivedSocketBlocked => "long_lived_socket_blocked",
+            Self::Other => "other",
+        }
+    }
+}
+
+impl fmt::Display for CarrierFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// One visible downgrade event (invariant 8: never silent).
@@ -212,16 +261,30 @@ pub struct SessionResume {
     pub last_seen_sequence: u64,
 }
 
+impl SessionResume {
+    /// Returns the exact next expected sequence number, or `None` if `last_seen_sequence` is `u64::MAX`.
+    #[must_use]
+    pub const fn next_expected_sequence(&self) -> Option<u64> {
+        self.last_seen_sequence.checked_add(1)
+    }
+}
+
 /// Gap check (invariant 6): a sequence gap after reconnect is a session
 /// error surfaced to the layer above, never silently filled.
 pub fn check_resume_continuity(resume: &SessionResume, next_sequence: u64) -> Result<(), String> {
+    let Some(expected_next) = resume.next_expected_sequence() else {
+        return Err(format!(
+            "sequence overflow after resume: last seen {}",
+            resume.last_seen_sequence
+        ));
+    };
     if next_sequence <= resume.last_seen_sequence {
         return Err(format!(
             "duplicate after resume: next {next_sequence} <= last seen {}",
             resume.last_seen_sequence
         ));
     }
-    if next_sequence > resume.last_seen_sequence + 1 {
+    if next_sequence > expected_next {
         return Err(format!(
             "sequence gap after resume: last seen {}, next {next_sequence}",
             resume.last_seen_sequence
@@ -493,5 +556,56 @@ mod tests {
             buffer.next_frame(),
             Some(id_core::frames::Decoded::Frame(payload.to_vec()))
         );
+    }
+
+    #[test]
+    fn carrier_mode_and_failure_helpers_and_display() {
+        assert_eq!(CarrierMode::Wss.as_str(), "wss");
+        assert_eq!(CarrierMode::Wss.to_string(), "wss");
+        assert!(!CarrierMode::Wss.is_fallback());
+        assert!(CarrierMode::Wss.is_full_duplex());
+
+        assert_eq!(CarrierMode::HttpsLongPoll.as_str(), "https_long_poll");
+        assert_eq!(CarrierMode::HttpsLongPoll.to_string(), "https_long_poll");
+        assert!(CarrierMode::HttpsLongPoll.is_fallback());
+        assert!(!CarrierMode::HttpsLongPoll.is_full_duplex());
+
+        assert_eq!(CarrierMode::HttpsSse.as_str(), "https_sse");
+        assert_eq!(CarrierMode::HttpsSse.to_string(), "https_sse");
+        assert!(CarrierMode::HttpsSse.is_fallback());
+        assert!(!CarrierMode::HttpsSse.is_full_duplex());
+
+        assert_eq!(CarrierFailure::UpgradeBlocked.as_str(), "upgrade_blocked");
+        assert_eq!(
+            CarrierFailure::UpgradeBlocked.to_string(),
+            "upgrade_blocked"
+        );
+        assert_eq!(
+            CarrierFailure::LongLivedSocketBlocked.as_str(),
+            "long_lived_socket_blocked"
+        );
+        assert_eq!(
+            CarrierFailure::LongLivedSocketBlocked.to_string(),
+            "long_lived_socket_blocked"
+        );
+        assert_eq!(CarrierFailure::Other.as_str(), "other");
+        assert_eq!(CarrierFailure::Other.to_string(), "other");
+    }
+
+    #[test]
+    fn resume_sequence_overflow_is_checked_without_panic() {
+        let normal = SessionResume {
+            session_id: "sess.ok".to_owned(),
+            last_seen_sequence: 9,
+        };
+        assert_eq!(normal.next_expected_sequence(), Some(10));
+
+        let maxed = SessionResume {
+            session_id: "sess.max".to_owned(),
+            last_seen_sequence: u64::MAX,
+        };
+        assert_eq!(maxed.next_expected_sequence(), None);
+        assert!(check_resume_continuity(&maxed, u64::MAX).is_err());
+        assert!(check_resume_continuity(&maxed, 0).is_err());
     }
 }

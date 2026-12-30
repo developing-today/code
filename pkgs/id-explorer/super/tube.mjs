@@ -1,18 +1,65 @@
 // North freight floor. Grid Y grows north, world Y grows south.
+import {generateSparseBlockProps,getFamilyAccentColor,worldToStation} from './warehouse-placement.mjs'
 export const WAREHOUSE_W = 2176, WAREHOUSE_H = 1792
 export const WAREHOUSE_HALF_W = WAREHOUSE_W / 2, WAREHOUSE_HALF_H = WAREHOUSE_H / 2
 export const ENTRY_IRIS_OFFSET = 112
+export const INTERSECTION_DROP_DX = 176
+export const INTERSECTION_DROP_DY = -76
 const W = WAREHOUSE_W, H = WAREHOUSE_H, HALF_W = WAREHOUSE_HALF_W, HALF_H = WAREHOUSE_HALF_H
 const BANK = 24, MAX = 2 ** 31 - 1, LEG_SEC = 5.1, LEG_MS = LEG_SEC * 1000
 const MAP_SCALE = 0.15
-const key = ({x,y}) => x + ',' + y
-export const dot = ({x,y}) => x + '. ' + y + '.'
+export function intersectionDrop(iris) {
+  const gx = Math.max(0, Math.round((iris?.x ?? 0) / W))
+  const gy = Math.max(0, Math.round(-(iris?.y ?? 0) / H))
+  const tileX = gx * W, tileY = -gy * H
+  return { x: tileX + INTERSECTION_DROP_DX, y: tileY + INTERSECTION_DROP_DY, tileX, tileY }
+}
+// The suffixes are outlet numbers, never decimal fractions.
+const outlets=[
+  {port:1,a:1,b:17,dx:-744,dy:0},
+  {port:2,a:2,b:17,dx:744,dy:0},
+  {port:3,a:3,b:18,dx:0,dy:-610},
+  {port:4,a:3,b:16,dx:0,dy:610}
+]
+const outlet=p=>outlets.find(v=>v.port===p.port&&(p.y||v.dy<=0))
+const fields=p=>{
+  const v=outlet(p)
+  return v?[p.x+'.'+v.a,p.y+'.'+v.b]:[p.x,p.y]
+}
+const key=p=>fields(p).join(',')
+export const dot=p=>p.port?fields(p).join(', '):p.x+'. '+p.y+'.'
+export function readStop(x,y){
+  const regular=address(x,y)
+  if(regular)return regular
+  const a=/^(\d+)\.(\d*)$/.exec(x),b=/^(\d+)\.(\d*)$/.exec(y)
+  if(!a||!b)return null
+  const p=address(a[1],b[1])
+  if(!p)return null
+  if(!a[2]&&!b[2])return p
+  const v=outlets.find(v=>String(v.a)===a[2]&&String(v.b)===b[2]&&(p.y||v.dy<=0))
+  return v?{...p,port:v.port}:null
+}
+export function stationPoint(p,walk=false){
+  if(!p||!Number.isInteger(p.x)||!Number.isInteger(p.y)||!address(p.x,p.y))return null
+  const v=outlet(p)
+  if(p.port!==undefined&&(!v||walk))return null
+  if(walk&&!entry(p))return null
+  return {x:p.x*W+(v?v.dx:!walk&&entry(p)?-ENTRY_IRIS_OFFSET:0),y:v?.dy?-p.y*H+v.dy:-p.y*H}
+}
+export function nearestOutlet(p,point){
+  let best={x:p.x,y:p.y}, d=dist(stationPoint(best),point)
+  for(const {port} of outlets){
+    const stop={x:p.x,y:p.y,port}, spot=stationPoint(stop)
+    if(spot&&dist(spot,point)<d){best=stop;d=dist(spot,point)}
+  }
+  return best
+}
 const dist = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
 const clamp = t => Math.min(1,Math.max(0,t))
 const smooth = t => clamp(t)**2 * (3-2*clamp(t))
 const cell = (x,y) => ({x:Math.max(0,Math.round(x/W)),y:Math.max(0,Math.round(-y/H))})
-const entry = p => !(p.x%4 || p.y%4)
-const validPt = p => !!p && Number.isFinite(p.x) && Number.isFinite(p.y) && address(p.x,p.y)
+const entry = p => !p.port && !(p.x%4 || p.y%4)
+const validPt = p => stationPoint(p)?{x:p.x,y:p.y,...(p.port?{port:p.port}:{})}:null
 // Word-boundary wrapping/truncation so cabinet marquees and map labels never chop mid-word.
 export function fitLabel(text, maxChars = 12, maxLines = 1) {
   const clean = String(text ?? '').trim().replace(/\s+/g, ' ')
@@ -41,6 +88,33 @@ export function fitLabel(text, maxChars = 12, maxLines = 1) {
   if (current) lines.push(current)
   return lines
 }
+// Pure case-insensitive search matcher for Warehouse kiosk entries.
+export function matchesWarehouseQuery(entry, needle) {
+  const q = String(needle ?? '').trim().toLowerCase()
+  if (!q) return true
+  if (!entry || typeof entry !== 'object') return false
+  const fields = []
+  const add = v => {
+    if (typeof v === 'string') {
+      if (v) fields.push(v)
+    } else if (typeof v === 'number' && Number.isFinite(v)) {
+      fields.push(String(v))
+    }
+  }
+  add(entry.title)
+  add(entry.id)
+  if (typeof entry.address === 'string') add(entry.address)
+  else if (validPt(entry.address)) add(dot(entry.address))
+  add(entry.slot)
+  add(entry.primaryGenre)
+  if (Array.isArray(entry.genres)) {
+    for (const g of entry.genres) add(g)
+  }
+  for (const f of fields) {
+    if (f.toLowerCase().includes(q)) return true
+  }
+  return false
+}
 // Normalize registered walk-in collection (object map, array, Set) to unique valid entry coords.
 function listWalkIns(registeredWalkIns) {
   const raw = Array.isArray(registeredWalkIns)
@@ -61,6 +135,21 @@ function listWalkIns(registeredWalkIns) {
   }
   return out
 }
+// Use the actual disc, including its numbered outlet's displacement.
+// A grid-only tie can otherwise send an eastbound rider back west.
+function closestWalkIn(from,walkIns) {
+  const disc=stationPoint(from)
+  let best=null,distance=Infinity
+  for(const candidate of walkIns) {
+    const d=dist(disc,stationPoint(candidate,true))
+    if(d<distance || (d===distance && (candidate.x<best.x ||
+      (candidate.x===best.x && candidate.y<best.y)))) {
+      best=candidate
+      distance=d
+    }
+  }
+  return best
+}
 // Closest discovered/registered walk-in routing: iris-to-iris trips always route
 // underground to the closest known walk-in first, then lift out to the target iris.
 export function routeTrip(fromIris, toDest, registeredWalkIns) {
@@ -70,9 +159,10 @@ export function routeTrip(fromIris, toDest, registeredWalkIns) {
   const walkIns = listWalkIns(registeredWalkIns)
   const walkInSet = new Set(walkIns.map(key))
   const toIsRegisteredWalkIn = toDest?.kind !== 'iris' && entry(to) && walkInSet.has(key(to))
+  // An explicit return can never silently turn into a disc transfer.
+  if (toDest?.kind==='tube' && (!fromIsIris || !toIsRegisteredWalkIn)) return []
   if (!fromIsIris) {
     // Direct walk-in tube dispatch.
-    if (key(from) === key(to) && toDest?.kind === 'tube') return []
     return [{from, to, fromKind:'tube', toKind:'iris', returning:false, underground:false}]
   }
   if (toIsRegisteredWalkIn) {
@@ -82,15 +172,7 @@ export function routeTrip(fromIris, toDest, registeredWalkIns) {
   // Iris-to-iris (or iris-to-unregistered): stop over at the closest registered walk-in.
   if (!walkIns.length) return []
   if (key(from) === key(to) && toDest?.kind !== 'tube') return []
-  let via = walkIns[0], best = Math.hypot((via.x-from.x)*W,(via.y-from.y)*H)
-  for (let i = 1; i < walkIns.length; i++) {
-    const cand = walkIns[i]
-    const d = Math.hypot((cand.x-from.x)*W,(cand.y-from.y)*H)
-    if (d < best || (d === best && (cand.x < via.x || (cand.x === via.x && cand.y < via.y)))) {
-      via = cand
-      best = d
-    }
-  }
+  const via=closestWalkIn(from,walkIns)
   return [
     {from, to:via, fromKind:'iris', toKind:'tube', returning:true, underground:true},
     {from:via, to, fromKind:'tube', toKind:'iris', returning:false, underground:false}
@@ -113,16 +195,133 @@ function approach(start,from,back) {
   path.push(from)
   return path
 }
+// A fixed centerline in world space. At most four bends, independent of
+// address magnitude. The pivot of a standing sprite is 24 px above its feet.
+const tracks=new Map()
+function track(walk,iris){
+  const id=[walk.x,walk.y,iris.x,iris.y].join('/')
+  if(tracks.has(id))return tracks.get(id)
+  const dropPt=intersectionDrop(iris)
+  const top=walk.y-310, row=dropPt.tileY-310, spine=walk.x+360
+  const drop=dropPt.x, east=drop>spine
+  const points=[[walk.x,walk.y],[walk.x,top]]
+  // Every entrance feeds the eastbound ceiling header. For a same-row
+  // westbound trip switch onto its parallel rail before turning back.
+  const line=!east&&row===top?row-192:row
+  if(line!==top)points.push([spine,top],[spine,line])
+  points.push([drop,line],[drop,dropPt.y])
+  const pieces=[]
+  let x=walk.x,y=walk.y
+  function straight(u,v){
+    pieces.push({x,y,u,v,length:Math.hypot(u-x,v-y),angle:Math.atan2(v-y,u-x)})
+    x=u;y=v
+  }
+  for(let i=1;i<points.length-1;i++){
+    const [cx,cy]=points[i], [ax,ay]=points[i-1], [bx,by]=points[i+1]
+    const dx=Math.sign(cx-ax),dy=Math.sign(cy-ay),ex=Math.sign(bx-cx),ey=Math.sign(by-cy)
+    straight(cx-dx*62,cy-dy*62)
+    const u=cx+ex*62,v=cy+ey*62
+    const turn=(dx*ey-dy*ex)*Math.PI/2
+    pieces.push({x,y,u,v,turn,angle:Math.atan2(dy,dx),cx:x+ex*62,cy:y+ey*62})
+    x=u;y=v
+  }
+  straight(drop,dropPt.y)
+  // Reserve time for every junction, even on an express run.
+  const last=pieces.length-1
+  const weight=p=>p.turn ? .48 : Math.min(4,Math.sqrt(p.length/220))
+  const total=pieces.slice(2,-2).reduce((n,p)=>n+weight(p),0)
+  let elapsed=1.17
+  for(let i=2;i<last-1;i++){
+    const p=pieces[i]
+    p.start=elapsed
+    elapsed+=1.45*weight(p)/total
+    p.end=elapsed
+  }
+  for(const [i,start,end] of [[0,.36,.96],[1,.96,1.17],[last-1,2.62,2.71],[last,2.71,3.39]])
+    Object.assign(pieces[i],{start,end})
+  if(tracks.size>=64)tracks.delete(tracks.keys().next().value)
+  tracks.set(id,pieces)
+  return pieces
+}
+function samplePiece(p,f){
+  if(f<=0)return {x:p.x,y:p.y,angle:p.angle}
+  if(f>=1)return {x:p.u,y:p.v,angle:p.angle+(p.turn||0)}
+  if(!p.turn)return {x:p.x+(p.u-p.x)*f,y:p.y+(p.v-p.y)*f,angle:p.angle}
+  const a=p.turn*f,dx=p.x-p.cx,dy=p.y-p.cy
+  return {x:p.cx+dx*Math.cos(a)-dy*Math.sin(a),y:p.cy+dy*Math.cos(a)+dx*Math.sin(a),angle:p.angle+a}
+}
+export function tubeFrame(from,to,t){
+  const back=from.kind==='iris',walk=back?to:from,iris=back?from:to
+  const clock=back?LEG_SEC-t:t
+  const pieces=track(walk,iris)
+  if(clock>=3.6)return {x:iris.x,y:iris.y,angle:-Math.PI/2,clock}
+  if(clock>=3.39){
+    // Travel orthogonally underground from the central-intersection shaft
+    // to the target iris circle, reversing symmetrically on return legs.
+    const end=pieces.at(-1), along=smooth((clock-3.39)/.12), rise=smooth((clock-3.51)/.09)
+    return {x:end.u+(iris.x-end.u)*along,y:end.v+(iris.y-end.v)*rise,angle:-Math.PI/2,clock}
+  }
+  const p=pieces.find(p=>clock<=p.end)||pieces.at(-1)
+  const u=clamp((clock-p.start)/(p.end-p.start))
+  const f=p.turn?u:p===pieces[0]?u*u:p===pieces.at(-1)?u:smooth(u)
+  return {...samplePiece(p,f),clock}
+}
 function flight(from,to,t,still) {
   if(still||t>=LEG_SEC) {
-    const {x,y}=t<3.65?from:to
+    const back=from.kind==='iris'
+    const beforeIris=(back?LEG_SEC-t:t)<3.65
+    const {x,y}=beforeIris!==back?from:to
     return {x,y}
   }
-  const across=smooth((t-1.17)/1.65),sign=Math.sign(to.x-from.x)||1
-  return {
-    x:from.x+(to.x-from.x)*across+sign*(90*smooth((t-.92)/.45)-180*across+90*smooth((t-3.38)/.48)),
-    y:from.y+(to.y-from.y)*across-128*smooth((t-.36)/.88)+128*smooth((t-2.71)/.7)
+  const {x,y}=tubeFrame(from,to,t)
+  return {x,y}
+}
+
+// Clamp coordinates before drawing on distant runs. Glass and collars
+// are anchored to the world, so they pass the rider as the camera pans.
+function drawTrack(c,walk,iris,subject,clock) {
+  if(clock<.72||clock>3.39)return
+  c.save()
+  c.globalAlpha=clamp((clock-.72)/.3)*clamp((3.39-clock)/.32)
+  c.lineCap='butt'
+  c.lineJoin='round'
+  const span=1600, joints=[]
+  const near=n=>Math.max(-span,Math.min(span,n))
+  c.beginPath()
+  for(const p of track(walk,iris).slice(2)){
+    const x=p.x-subject.x,y=p.y-subject.y
+    const u=p.u-subject.x,v=p.v-subject.y
+    if(Math.min(x,u)>span||Math.max(x,u)<-span||Math.min(y,v)>span||Math.max(y,v)<-span)continue
+    if(p.turn){
+      c.moveTo(x,y)
+      for(let i=1;i<=12;i++){
+        const q=samplePiece(p,i/12)
+        c.lineTo(q.x-subject.x,q.y-subject.y)
+      }
+      continue
+    }
+    const horizontal=p.y===p.v
+    c.moveTo(near(x),near(y))
+    c.lineTo(near(u),near(v))
+    const a=horizontal?x:y,b=horizontal?u:v
+    const lo=Math.max(-span,Math.min(a,b)),hi=Math.min(span,Math.max(a,b))
+    for(let d=lo+((a-lo)%142+142)%142;d<=hi;d+=142)
+      joints.push(horizontal?[d,y,0]:[x,d,Math.PI/2])
   }
+  for(const [width,ink] of [[68,'#132f43cc'],[62,'#78bacbda'],[55,'#204c66'],[49,'#316677'],[43,'#193d52']]){
+    c.lineWidth=width;c.strokeStyle=ink;c.stroke()
+  }
+  for(const [x,y,r] of joints){
+    c.save();c.translate(x,y);c.rotate(r)
+    c.beginPath()
+    for(const side of [-1,1]){
+      c.moveTo(0,side*35);c.lineTo(0,side*24)
+      c.moveTo(6,side*27);c.lineTo(28,side*27)
+    }
+    c.strokeStyle='#9cf5eb';c.lineWidth=4;c.stroke()
+    c.restore()
+  }
+  c.restore()
 }
 export function replayTrip(person,now,still=false) {
   if(!person||!Number.isFinite(person.x)||!Number.isFinite(person.y))
@@ -230,70 +429,120 @@ export function machine(game,p,slot) {
   url.searchParams.set('seed',String(seed))
   return {...game,seed,launch:url.pathname+url.search,title:game.title+' · Deal '+seed}
 }
-// Varied smaller arcade clusters (24 cabinets) spaced across the 2x warehouse floor
-// with wide aisle lanes, zero overlaps, and room for perimeter shelves and crates.
-const CABINET_LAYOUT_SOUTH = [
-  // NW cluster: offset twin-trio
-  [-760,-300],[-620,-320],[-480,-300],
-  [-700,-470],[-560,-490],[-420,-470],
-  // NE cluster: stepped pairs
-  [400,-300],[535,-300],[675,-355],[810,-355],[465,-490],[605,-490],
-  // SW cluster: crescent trio × 2
-  [-760,310],[-610,290],[-460,310],
-  [-720,480],[-570,500],[-420,480],
-  // SE cluster: twin islands of 3
-  [380,300],[515,300],[445,455],
-  [680,330],[815,330],[750,485]
-]
-const CABINET_LAYOUT_ROW0 = [
-  // NW lower cluster
-  [-760,-300],[-620,-320],[-480,-300],
-  [-700,-470],[-560,-490],[-420,-470],
-  // NE lower cluster
-  [400,-300],[535,-300],[675,-355],[810,-355],[465,-490],[605,-490],
-  // NW upper bay (clear of south wall at y=208)
-  [-790,-680],[-645,-660],[-500,-680],
-  [-355,-640],[-690,-805],[-520,-805],
-  // NE upper bay
-  [360,-670],[505,-650],[650,-670],
-  [795,-650],[440,-800],[620,-800]
-]
-// Keep inner district (r === 0) pinned verbatim so existing cabinet locations never move.
-// Outer rings (r >= 1) progressively spread cabinets further apart while staying clear
-// of perimeter shelves, crates, aisles, and tile boundaries.
-export function layoutForStation(p) {
-  const base = p.y ? CABINET_LAYOUT_SOUTH : CABINET_LAYOUT_ROW0
-  const r = Math.max(Math.floor(p.x / 4), Math.floor(p.y / 4))
-  if (r <= 0 || !p.y) return base
-  const spread = 1 + Math.min(0.18, r * 0.03)
-  return base.map(([x, y]) => {
-    const sx = Math.round(Math.max(-855, Math.min(875, x * spread)))
-    const sy = Math.round(Math.max(-760, Math.min(760, y * spread)))
-    return [sx, sy]
-  })
+// Layout and copies are independent of frame order, visits and the player.
+// Mix both high and low bits so adjacent and very distant stations differ.
+function stationSeed({x,y}) {
+  let n=Math.imul(x,0x9e3779b1)^Math.imul(y,0x85ebca77)^0x243f6a88
+  n=Math.imul(n^(n>>>16),0x7feb352d)
+  n=Math.imul(n^(n>>>15),0x846ca68b)
+  return (n^(n>>>16))>>>0
 }
 
-// Per-walk-in knowledge map: every walk-in knows at most ONE copy per catalog title.
-// Origin (0,0) maps straight to primary directory(i). Other walk-ins deterministically
-// substitute a local district copy for select indices, keeping other physical duplicates
-// unlisted from this walk-in's map.
-export function walkInDirectory(walkIn, catalogue) {
-  const len = catalogue?.length ?? 0
-  const out = new Map()
-  const wx = Math.floor((walkIn?.x ?? 0) / 4) * 4
-  const wy = Math.floor((walkIn?.y ?? 0) / 4) * 4
-  const isOrigin = wx === 0 && wy === 0
-  for (let i = 0; i < len; i++) {
-    const g = catalogue[i]
-    if (!g?.id || out.has(g.id)) continue
-    if (isOrigin) {
-      out.set(g.id, directory(i))
-    } else {
-      const alt = ((Math.imul(wx + 1, 193) + Math.imul(wy + 1, 311) + i * 17) >>> 0) % 15
-      const localStation = { x: wx + (alt % 4), y: wy + Math.floor(alt / 4) }
-      const useLocal = ((i + wx + wy) & 3) === 0 && address(localStation.x, localStation.y)
-      out.set(g.id, useLocal ? localStation : directory(i))
+// Keep every canonical address and slot number. Interleave successive games
+// across opposite aisles instead of lining up runs of adjacent catalog titles.
+export function layoutForStation(p) {
+  let seed=stationSeed(p)
+  const next=n=>{
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0
+    return Math.floor(seed/4294967296*n)
+  }
+  const layout=[]
+  const bays=p.y?4:2
+  // Redistribute one side of some interior stations. Keep the 24 canonical
+  // slots, alternating west/east hands and leaving a broad open quadrant.
+  const sparse=p.y && (seed&4) ? seed%4 : -1
+  const ring=Math.min(6,Math.floor(Math.max(p.x,p.y)/4))
+  for(let bay=0;bay<bays;bay++){
+    const points=[]
+    const dense=sparse>=0&&(bay+2)%4===sparse
+    const perBay=bay===sparse?3:dense?9:BANK/bays
+    const right=bay%2===1, south=p.y!==0&&(bay===1||bay===2)
+    // The front wall cuts off the southern half of row zero. Alternate
+    // staggered shelves and two concentric islands there. Interior stations
+    // have enough space for a looser crescent or a pair of trios per bay.
+    const stagger=next(2), transpose=next(2), phase=next(360)*Math.PI/180
+    for(let i=0;i<perBay;i++){
+      let dx,dy
+      if(bay===sparse){
+        const angle=phase+2*Math.PI*i/3
+        dx=286*Math.cos(angle)
+        dy=286*Math.sin(angle)
+      }else if(dense){
+        dx=(i%3-1)*260+(Math.floor(i/3)%2?22:-22)
+        dy=(Math.floor(i/3)-1)*267
+      }else if(stagger){
+        const cols=p.y?3:4, rows=perBay/cols, row=Math.floor(i/cols)
+        dx=(i%cols-(cols-1)/2)*(p.y?258:185)+(row%2?27:-27)
+        dy=(row-(rows-1)/2)*(p.y?490:266)+(i%2?(p.y?23:16):(p.y?-23:-16))
+      }else{
+        const radius=p.y?282:i<8?307:130
+        const angle=phase+2*Math.PI*i/(p.y?6:i<8?8:4)+(i>=8?Math.PI/8:0)
+        dx=radius*Math.cos(angle)
+        dy=radius*Math.sin(angle)
+      }
+      if(transpose)[dx,dy]=[dy,dx]
+      const jitter=p.y?19:15, halfJitter=jitter>>1
+      const x=482+Math.round(dx)+next(jitter)-halfJitter+(p.y?ring*6:0)
+      const y=(p.y?465:500)+Math.round(dy)+next(jitter)-halfJitter+(p.y?ring*6:0)
+      points.push([right?x:-x,south?y:-y])
     }
+    for(let i=0;i<perBay;i++){
+      const index=next(points.length)
+      // Fill the three vacant slots on the same side from the larger bay.
+      const slot=i>=6&&dense?(i-3)*bays+sparse:i*bays+bay
+      layout[slot]=points.splice(index,1)[0]
+    }
+  }
+  return layout
+}
+
+const districtSize=15*BANK
+function districtOrigin(p){
+  return {x:Math.floor(p.x/4)*4,y:Math.floor(p.y/4)*4}
+}
+
+// A district deals copies without replacement until its inventory is
+// exhausted. A coprime stride visits each possible index once and does
+// not require shuffling or reading a potentially million-title catalog.
+function districtDeal(origin,length){
+  const start=first(origin), pinned=Math.max(0,Math.min(districtSize,length-start))
+  const pool=length-pinned || length
+  const seed=stationSeed(origin)
+  let step=1+((seed>>>8)%pool)
+  while(true){
+    let a=pool,b=step
+    while(b)[a,b]=[b,a%b]
+    if(a===1)break
+    step++
+  }
+  return slot=>{
+    if(slot<pinned)return start+slot
+    // An undersized first district repeats only after all the primaries.
+    if(pinned===length)return slot%length
+    const index=(seed+(slot-pinned)*step)%pool
+    return index<start?index:index+pinned
+  }
+}
+
+// Resolve local copies using exactly the same physical deal as tile().
+// The origin and any game absent from this district use the canonical stop.
+export function walkInDirectory(walkIn,catalogue) {
+  const len=catalogue?.length??0
+  const out=new Map()
+  if(!len)return out
+  const origin=districtOrigin(validPt(walkIn)||{x:0,y:0})
+  const local=new Map()
+  if(origin.x||origin.y){
+    const deal=districtDeal(origin,len)
+    for(let i=0;i<districtSize;i++){
+      const bank=Math.floor(i/BANK)
+      const index=deal(i)
+      if(!local.has(index))local.set(index,{x:origin.x+bank%4,y:origin.y+Math.floor(bank/4)})
+    }
+  }
+  for(let i=0;i<len;i++){
+    const id=catalogue[i]?.id
+    if(id&&!out.has(id))out.set(id,local.get(i)??directory(i))
   }
   return out
 }
@@ -306,7 +555,49 @@ export function pickRandomCabinetStation(catalogue, rand = Math.random) {
   return { station: directory(idx), game: catalogue[idx] ?? null, index: idx }
 }
 
-function tile(p, catalog) {
+function normalizePlacementList(raw) {
+  if(!raw)return []
+  if(Array.isArray(raw))return raw.filter(p=>p&&typeof p.id==='string')
+  if(raw instanceof Map)return [...raw.values()].filter(p=>p&&typeof p.id==='string')
+  if(typeof raw==='object'){
+    if(raw.placements&&typeof raw.placements==='object')return Object.values(raw.placements).filter(p=>p&&typeof p.id==='string')
+    return Object.values(raw).filter(p=>p&&typeof p.id==='string')
+  }
+  return []
+}
+
+function buildPlacementIndex(rawPlacements, carriedIds = null, catalog = null) {
+  const list=normalizePlacementList(rawPlacements)
+  if(!list.length)return null
+  const byStation=new Map()
+  const byId=new Map()
+  for(const pl of list){
+    const wx=Number.isFinite(pl.worldPos?.x)?pl.worldPos.x:(pl.slot?pl.slot.x*W:0)
+    const wy=Number.isFinite(pl.worldPos?.y)?pl.worldPos.y:(pl.slot?-pl.slot.y*H:0)
+    const st=worldToStation(wx,wy)
+    const sk=st.x+','+st.y
+    if(!byStation.has(sk))byStation.set(sk,[])
+    byStation.get(sk).push(pl)
+    byId.set(pl.id,{placement:pl,station:st})
+  }
+  const catalogById=new Map()
+  if(Array.isArray(catalog)){
+    for(let i=0;i<catalog.length;i++){
+      const g=catalog[i]
+      if(g&&typeof g.id==='string'&&!catalogById.has(g.id))catalogById.set(g.id,g)
+    }
+  }
+  return {byStation,byId,catalogById,carriedIds:carriedIds instanceof Set?carriedIds:new Set(),size:list.length}
+}
+
+function overlapsAny(x,y,w,h,boxes,pad=24){
+  for(const b of boxes){
+    if(Math.abs(x-b.x)<(w+b.w)/2+pad && Math.abs(y-b.y)<(h+b.h)/2+pad)return true
+  }
+  return false
+}
+
+function tile(p, catalog, placementState = null) {
   const X=p.x*W, Y=-p.y*H, items=[]
   function add(kind,label,x,y,w,h,extra={}) {
     items.push({kind,label,x:X+x,y:Y+y,w,h,station:p,solid:true,...extra})
@@ -317,29 +608,81 @@ function tile(p, catalog) {
   }
   if (address(p.x,p.y)) {
     add('iris',dot(p),entry(p)?-ENTRY_IRIS_OFFSET:0,0,60,40,{solid:false})
-    const start=first(p)
-    const layout=layoutForStation(p)
-    for (let i=0;i<BANK && catalog.length;i++) {
-      const index=start+i, primary=index<catalog.length
-      const base=catalog[primary?index:((Math.imul(p.x,193)+Math.imul(p.y,311)+i*17)>>>0)%catalog.length]
-      const game=primary?base:machine(base,p,i)
-      const [x,y]=layout[i]
-      add('cabinet',game.title,x,y,50,48,{game,primary,slot:i})
+    add('drop','',INTERSECTION_DROP_DX,INTERSECTION_DROP_DY,64,40,{solid:false})
+    for(const v of outlets){
+      const station={...p,port:v.port}
+      if(outlet(station))add('iris',dot(station),v.dx,v.dy,60,40,{solid:false,station})
     }
-    // Perimeter freight shelves & crates spaced far from cabinets and floor stencils.
-    add('shelf','',-970,-400,156,54)
-    add('shelf','',-970,-240,156,54)
-    add('shelf','',985,-410,144,54)
-    add('crate','',-980,-30,66,58)
-    add('crate','',-910,42,52,44)
-    add('crate','',950,-30,66,58)
-    add('crate','',1018,42,52,44)
-    if (p.y) {
-      add('shelf','',-970,380,156,54)
-      add('shelf','',985,380,144,54)
+    if (placementState && placementState.size > 0) {
+      const stationList=placementState.byStation.get(p.x+','+p.y)??[]
+      const occupiedSlots=[]
+      const cabBoxes=[]
+      for(const pl of stationList){
+        if(placementState.carriedIds.has(pl.id))continue
+        const baseGame=placementState.catalogById.get(pl.id)
+        const game=baseGame
+          ? {...baseGame,kind:baseGame.kind??pl.kind,vmFamily:baseGame.vmFamily??pl.vmFamily,origin:baseGame.origin??pl.origin,isVmHost:baseGame.isVmHost??pl.isVmHost}
+          : {id:pl.id,title:pl.title||pl.id,kind:pl.kind,vmFamily:pl.vmFamily,origin:pl.origin,isVmHost:pl.isVmHost}
+        const wx=Number.isFinite(pl.worldPos?.x)?pl.worldPos.x:X
+        const wy=Number.isFinite(pl.worldPos?.y)?pl.worldPos.y:Y
+        const slotIdx=Number.isInteger(pl.slot?.slotIndex)?pl.slot.slotIndex:0
+        const familyAccent=pl.familyAccent||getFamilyAccentColor(pl)
+        add('cabinet',game.title||pl.title||pl.id,wx-X,wy-Y,50,48,{
+          game,
+          primary:true,
+          slot:slotIdx,
+          registeredSlot:pl.slot,
+          worldPos:{x:wx,y:wy},
+          slotOffset:pl.slotOffset??{dx:0,dy:0},
+          familyAccent,
+          placement:pl,
+        })
+        cabBoxes.push({x:wx,y:wy,w:50,h:48})
+        if(pl.slot&&pl.slot.x===p.x&&pl.slot.y===p.y&&Number.isInteger(pl.slot.slotIndex)){
+          occupiedSlots.push(pl.slot.slotIndex)
+        }
+      }
+      const sparseProps=generateSparseBlockProps(p,occupiedSlots)
+      for(const prop of sparseProps){
+        if(!overlapsAny(X+prop.dx,Y+prop.dy,prop.w,prop.h,cabBoxes,20)){
+          add(prop.kind,'',prop.dx,prop.dy,prop.w,prop.h)
+        }
+      }
+      const perim=[
+        ['shelf',-970,-400,156,54],['shelf',-970,-240,156,54],['shelf',985,-410,144,54],
+        ['crate',-980,-30,66,58],['crate',-910,42,52,44],['crate',950,-30,66,58],['crate',1018,42,52,44],
+        ...(p.y?[['shelf',-970,380,156,54],['shelf',985,380,144,54]]:[['crate',-860,156,66,54],['crate',860,156,66,54]]),
+      ]
+      for(const [kind,dx,dy,w,h] of perim){
+        if(!overlapsAny(X+dx,Y+dy,w,h,cabBoxes,16))add(kind,'',dx,dy,w,h)
+      }
     } else {
-      add('crate','',-860,156,66,54)
-      add('crate','',860,156,66,54)
+      const start=first(p)
+      const deal=catalog.length&&districtDeal(districtOrigin(p),catalog.length)
+      const bank=p.y%4*4+p.x%4
+      const layout=layoutForStation(p)
+      for (let i=0;i<BANK && catalog.length;i++) {
+        const index=start+i, primary=index<catalog.length
+        const base=catalog[primary?index:deal(bank*BANK+i)]
+        const game=primary?base:machine(base,p,i)
+        const [x,y]=layout[i]
+        add('cabinet',game.title,x,y,50,48,{game,primary,slot:i,familyAccent:getFamilyAccentColor(game)})
+      }
+      // Perimeter freight shelves & crates spaced far from cabinets and floor stencils.
+      add('shelf','',-970,-400,156,54)
+      add('shelf','',-970,-240,156,54)
+      add('shelf','',985,-410,144,54)
+      add('crate','',-980,-30,66,58)
+      add('crate','',-910,42,52,44)
+      add('crate','',950,-30,66,58)
+      add('crate','',1018,42,52,44)
+      if (p.y) {
+        add('shelf','',-970,380,156,54)
+        add('shelf','',985,380,144,54)
+      } else {
+        add('crate','',-860,156,66,54)
+        add('crate','',860,156,66,54)
+      }
     }
   } else {
     // Non-game service void tile: full 2.5D shelving & crate bays with wide central aisles.
@@ -375,9 +718,13 @@ function drawItem(c,o,active,open,shut,time) {
   const lamp='#7bf8c0', silver='#b4c6cc', iron='#53657a', dark='#101c2a'
   oval(c,4,11,o.w*.64,o.h*.54,'#0005')
   if (o.kind==='cabinet') {
-    const accent='hsl('+((o.slot*51+o.station.x*93+o.station.y*7)%360)+' 88% 66%)'
+    const accent=o.familyAccent||o.placement?.familyAccent||(o.game?getFamilyAccentColor(o.game):null)||
+      'hsl('+(((o.slot??0)*51+(o.station?.x??0)*93+(o.station?.y??0)*7)%360)+' 88% 66%)'
     box(c,-26,-62,52,81,dark)
     box(c,-24,-60,48,78,'#30425a')
+    // Family accent side rails distinguish Roc, custom-WASM, web-published, and VM cartridge families.
+    box(c,-25,-38,3,32,accent)
+    box(c,22,-38,3,32,accent)
     box(c,-29,-62,58,21,dark)
     box(c,-27,-60,54,17,accent)
     const lines=fitLabel(o.label,11,2)
@@ -388,13 +735,16 @@ function drawItem(c,o,active,open,shut,time) {
     }
     box(c,-19,-37,38,30,'#081327')
     box(c,-16,-34,32,23,active?accent:'#183148')
-    for(let i=0;i<6;i++) box(c,-14+i*5,-17-(i+o.slot)%4*3,4,4,active?dark:accent)
+    for(let i=0;i<6;i++) box(c,-14+i*5,-17-(i+(o.slot??0))%4*3,4,4,active?dark:accent)
     box(c,-26,-5,52,8,iron)
     box(c,-16,-8,2,7,silver)
     oval(c,-15,-9,3,3,'#f67867')
     for(let i=0;i<3;i++) oval(c,6+i*6,-2-i,2,2,lamp)
     box(c,-10,6,20,10,dark)
     box(c,4,8,2,6,accent)
+    if(o.slotOffset&&(Math.abs(o.slotOffset.dx)>1||Math.abs(o.slotOffset.dy)>1)) {
+      box(c,-24,15,8,4,'#ffbe55')
+    }
     if(active) {
       const tip=fitLabel(o.label,18,1)[0]||o.label
       const pw=Math.min(180,Math.max(66,tip.length*9.5+18))
@@ -421,16 +771,48 @@ function drawItem(c,o,active,open,shut,time) {
     const lw=Math.max(44,String(o.label).length*10+12)
     box(c,-lw/2,27,lw,18,'#0d1e2bcc')
     lettering(c,o.label,0,41,15,silver,lw-4)
+  } else if(o.kind==='drop') {
+    const headerTop=(Number.isFinite(o.station?.y)?(-o.station.y*H):(o.y-INTERSECTION_DROP_DY))-310-o.y
+    oval(c,0,0,36,20,iron)
+    oval(c,0,-2,30,16,dark)
+    oval(c,0,-3,24,12,'#19404f')
+    box(c,-31,headerTop+62,62,-headerTop-62,'#a7ffff18')
+    box(c,-10,headerTop+62,8,-headerTop-62,'#e2ffff14')
+    for(const s of [-1,1]) {
+      box(c,s*30-2,headerTop+62,4,-headerTop-62,silver)
+      box(c,s*20-2,headerTop+68,3,-headerTop-70,'#c3fcff44')
+    }
+    oval(c,0,-106,33,9,iron)
+    oval(c,0,-110,32,8,silver)
+    oval(c,0,-111,26,6,'#a7ffff22')
+    if(c.beginPath && c.arc && c.stroke) {
+      c.save()
+      c.lineCap='butt'
+      c.strokeStyle='#a7ffff24'
+      c.lineWidth=60
+      c.beginPath()
+      c.arc(62,headerTop+62,62,Math.PI,Math.PI*1.5,false)
+      c.stroke()
+      c.strokeStyle=silver
+      c.lineWidth=4
+      c.beginPath()
+      c.arc(62,headerTop+62,92,Math.PI,Math.PI*1.5,false)
+      c.stroke()
+      c.beginPath()
+      c.arc(62,headerTop+62,32,Math.PI,Math.PI*1.5,false)
+      c.stroke()
+      c.restore()
+    }
   } else if(o.kind==='tube') {
     oval(c,0,0,42,24,iron)
     oval(c,0,-3,36,20,dark)
     oval(c,0,-4,30,16,'#285561')
-    // Vertical glass riser extending continuously into the overhead ceiling header run.
-    box(c,-34,-272,68,272,'#a7ffff22')
-    box(c,-12,-272,10,272,'#e2ffff18')
+    // Vertical glass riser extending continuously into the overhead ceiling header run (-310 centerline).
+    box(c,-34,-248,68,248,'#a7ffff22')
+    box(c,-12,-248,10,248,'#e2ffff18')
     for(const s of [-1,1]) {
-      box(c,s*33-2,-272,4,274,silver)
-      box(c,s*23-2,-256,4,254,'#c3fcff58')
+      box(c,s*33-2,-248,4,250,silver)
+      box(c,s*23-2,-232,4,230,'#c3fcff58')
       box(c,s<0?-32:32-shut*32,-100,32*shut,105,'#90d3d5b0')
     }
     // Open collar flange rings (translucent glass center, never a closed cap on top).
@@ -447,30 +829,30 @@ function drawItem(c,o,active,open,shut,time) {
       c.strokeStyle='#a7ffff28'
       c.lineWidth=64
       c.beginPath()
-      c.arc(62,-272,62,Math.PI,Math.PI*1.5,false)
+      c.arc(62,-248,62,Math.PI,Math.PI*1.5,false)
       c.stroke()
       c.strokeStyle=silver
       c.lineWidth=4
       c.beginPath()
-      c.arc(62,-272,94,Math.PI,Math.PI*1.5,false)
+      c.arc(62,-248,94,Math.PI,Math.PI*1.5,false)
       c.stroke()
       c.beginPath()
-      c.arc(62,-272,30,Math.PI,Math.PI*1.5,false)
+      c.arc(62,-248,30,Math.PI,Math.PI*1.5,false)
       c.stroke()
       c.restore()
     } else {
-      box(c,-34,-334,96,62,'#a7ffff28')
+      box(c,-34,-310,96,62,'#a7ffff28')
     }
     // Ceiling header run (soft faded outer sections, never an abrupt capped top).
-    box(c,62,-366,188,64,'#a7ffff22')
-    box(c,250,-366,76,64,'#a7ffff10')
-    box(c,62,-368,240,4,silver)
-    box(c,62,-304,240,4,silver)
-    box(c,62,-356,220,3,'#e7ffff66')
+    box(c,62,-342,188,64,'#a7ffff22')
+    box(c,250,-342,76,64,'#a7ffff10')
+    box(c,62,-344,240,4,silver)
+    box(c,62,-280,240,4,silver)
+    box(c,62,-332,220,3,'#e7ffff66')
     for(const hx of [118,218]) {
-      box(c,hx,-384,6,18,iron)
-      box(c,hx-4,-370,14,70,iron)
-      box(c,hx-2,-368,10,66,'#7ea3b066')
+      box(c,hx,-360,6,18,iron)
+      box(c,hx-4,-346,14,70,iron)
+      box(c,hx-2,-344,10,66,'#7ea3b066')
     }
   } else if(o.kind==='terminal') {
     oval(c,0,4,26,12,iron)
@@ -513,8 +895,7 @@ export function warehouse(api) {
   const blank=()=>({entries:{},marks:{},visited:{},warned:false})
   let prefs=api.local('transit.v1',blank())
   let lastStops=null
-  function registered() {
-    const remote=api.freight?.()
+  function registered(remote=api.freight?.()) {
     if(!remote)return prefs.entries
     if(remote!==lastStops){
       // Existing v1 keys are already scoped to a Launchpad profile. Never
@@ -535,12 +916,93 @@ export function warehouse(api) {
   }
   const save=()=>api.save('transit.v1',prefs)
   let count=catalogue.length, taps=0, last=0, trip=null, time=0
+  function placementFingerprint(raw){
+    if(!raw)return ''
+    const list=normalizePlacementList(raw)
+    if(!list.length)return '0'
+    let h=0x811c9dc5
+    for(let i=0;i<list.length;i++){
+      const pl=list[i]
+      const wx=Number.isFinite(pl.worldPos?.x)?pl.worldPos.x:(pl.slot?pl.slot.x*W:0)
+      const wy=Number.isFinite(pl.worldPos?.y)?pl.worldPos.y:(pl.slot?-pl.slot.y*H:0)
+      const sig=`${pl.id}|${wx}|${wy}|${pl.slot?.x??''}|${pl.slot?.y??''}|${pl.slot?.slotIndex??''}|${pl.familyAccent??''}`
+      for(let j=0;j<sig.length;j++){
+        h^=sig.charCodeAt(j)
+        h=Math.imul(h,0x01000193)
+      }
+    }
+    return list.length+':'+(h>>>0)
+  }
+  const hasPlacementsGetter=typeof api.placements==='function'
+  let manualPlacementsOverride=false
+  let rawPlacements=hasPlacementsGetter?(api.placements()??null):(api.placements??api.cabinetPlacements??null)
+  let lastPlacementFp=placementFingerprint(rawPlacements)
+  let carriedIds=new Set()
+  if(api.carriedCabinets instanceof Map){
+    for(const cid of api.carriedCabinets.values()) if(typeof cid==='string'&&cid)carriedIds.add(cid)
+  }else if(Array.isArray(api.carriedCabinets)){
+    for(const entry of api.carriedCabinets){
+      const cid=typeof entry==='string'?entry:entry?.cabinetId
+      if(typeof cid==='string'&&cid)carriedIds.add(cid)
+    }
+  }
+  let placementState=buildPlacementIndex(rawPlacements,carriedIds,catalogue)
+  function refreshPlacements(){
+    const nextRaw=!manualPlacementsOverride&&hasPlacementsGetter?(api.placements()??null):rawPlacements
+    const nextFp=placementFingerprint(nextRaw)
+    if(nextRaw!==rawPlacements||nextFp!==lastPlacementFp){
+      rawPlacements=nextRaw
+      lastPlacementFp=nextFp
+      placementState=buildPlacementIndex(rawPlacements,carriedIds,catalogue)
+      tiles.clear()
+    }
+  }
+  function invalidateTiles(){
+    tiles.clear()
+  }
+  function setPlacements(next){
+    manualPlacementsOverride=true
+    rawPlacements=next??null
+    lastPlacementFp=placementFingerprint(rawPlacements)
+    placementState=buildPlacementIndex(rawPlacements,carriedIds,catalogue)
+    tiles.clear()
+  }
+  function setCarried(next){
+    carriedIds=new Set()
+    if(next instanceof Set){
+      for(const cid of next) if(typeof cid==='string'&&cid)carriedIds.add(cid)
+    }else if(next instanceof Map){
+      for(const cid of next.values()) if(typeof cid==='string'&&cid)carriedIds.add(cid)
+    }else if(Array.isArray(next)){
+      for(const entry of next){
+        const cid=typeof entry==='string'?entry:entry?.cabinetId
+        if(typeof cid==='string'&&cid)carriedIds.add(cid)
+      }
+    }else if(next&&typeof next==='object'){
+      for(const val of Object.values(next)){
+        const cid=typeof val==='string'?val:val?.cabinetId
+        if(typeof cid==='string'&&cid)carriedIds.add(cid)
+      }
+    }
+    placementState=buildPlacementIndex(rawPlacements,carriedIds,catalogue)
+    tiles.clear()
+  }
+  function getPlacement(id){
+    refreshPlacements()
+    return placementState?.byId?.get(id)?.placement??null
+  }
   const get=p=>{
-    if(count!==catalogue.length){tiles.clear(); count=catalogue.length}
-    const k=key(p)
+    refreshPlacements()
+    if(count!==catalogue.length){
+      tiles.clear()
+      count=catalogue.length
+      if(rawPlacements)placementState=buildPlacementIndex(rawPlacements,carriedIds,catalogue)
+    }
+    const k=p.x+','+p.y
     if(!tiles.has(k)){
+      p={x:p.x,y:p.y}
       if(tiles.size>=48) tiles.delete(tiles.keys().next().value)
-      tiles.set(k,tile(p,catalogue))
+      tiles.set(k,tile(p,catalogue,placementState))
     }
     return tiles.get(k)
   }
@@ -565,12 +1027,27 @@ export function warehouse(api) {
     }
     return o=>busy.get(o.game.id)?.some(u=>dist(u,o)<115)
   }
+  let rides=[],live=()=>false
+  function paintFixture(c,o,options={}){
+    let open=0,shut=0
+    if(o.kind==='tube'||o.kind==='iris')for(const r of rides){
+      if(r.t<0||r.still)continue
+      const back=r.from.kind==='iris', clock=back?LEG_SEC-r.t:r.t
+      if(o.kind==='iris'&&dist(o,back?r.from:r.to)<1)
+        open=Math.max(open,smooth((clock-3.6)/.26)*smooth((LEG_SEC-clock)/.19))
+      if(o.kind==='tube'&&dist(o,back?r.to:r.from)<1)
+        shut=Math.max(shut,smooth(clock/.36)*smooth((1.5-clock)/.3))
+    }
+    drawWarehouseItem(c,o,{...options,active:o.game&&live(o),open,shut})
+  }
   function draw(c,x,y,w,h,opts={}) {
     const skipProps=!!opts?.skipProps
-    const visitors=remote(),rides=visitors.filter(u=>u.ride).map(u=>u.ride)
+    const visitors=remote()
+    rides=visitors.filter(u=>u.ride).map(u=>u.ride)
     if(trip)rides.push(trip)
     const people=visitors.filter(u=>u.game && Math.abs(u.x-x)<w/2+200 && Math.abs(u.y-y)<h/2+200)
-    const live=activity(people), queue=[]
+    live=activity(people)
+    const queue=[]
     c.save()
     visible(x,y,w+320,h+760,p=>{
       const X=p.x*W,Y=-p.y*H
@@ -598,36 +1075,96 @@ export function warehouse(api) {
     if(!skipProps) {
       // Put the painted floor underneath all racks, including pillars spanning tiles.
       for(const o of queue.sort((a,b)=>a.y-b.y)) {
-        let a=0,b=0
-        if(o.kind==='tube'||o.kind==='iris')for(const r of rides) {
-          if(r.from.kind===o.kind&&dist(r.from,o)<1)a=Math.max(a,clamp(r.t*3)*clamp((1.5-r.t)*3))
-          if(r.to.kind===o.kind&&dist(r.to,o)<1)b=Math.max(b,clamp((r.t-3.3)*3)*clamp((LEG_SEC-r.t)*3))
-        }
-        drawItem(c,o,o.game&&live(o),Math.max(a,b),Math.max(a,b),time)
+        paintFixture(c,o,{time})
+      }
+      drawOverhead(c,x,y,w,h)
+    }
+    c.restore()
+  }
+  function drawOverhead(c,x,y,w,h) {
+    if(!c?.beginPath||!c?.stroke)return
+    const silver='#b4c6cc',iron='#53657a'
+    const drawPipe=(x1,y1,x2,y2)=>{
+      const horiz=y1===y2
+      c.beginPath()
+      c.moveTo(x1,y1)
+      c.lineTo(x2,y2)
+      for(const [width,col] of [[68,'#132f4399'],[62,'#78bacb88'],[55,'#204c6688'],[49,'#31667788'],[43,'#193d5288']]){
+        c.lineWidth=width;c.strokeStyle=col;c.stroke()
+      }
+      c.lineWidth=3;c.strokeStyle=silver
+      c.beginPath()
+      if(horiz){
+        c.moveTo(x1,y1-31);c.lineTo(x2,y2-31)
+        c.moveTo(x1,y1+31);c.lineTo(x2,y2+31)
+      }else{
+        c.moveTo(x1-31,y1);c.lineTo(x2-31,y2)
+        c.moveTo(x1+31,y1);c.lineTo(x2+31,y2)
+      }
+      c.stroke()
+      const lo=horiz?Math.min(x1,x2):Math.min(y1,y2)
+      const hi=horiz?Math.max(x1,x2):Math.max(y1,y2)
+      c.strokeStyle='#9cf5eb88';c.lineWidth=4
+      for(let d=lo+71;d<hi;d+=142){
+        c.beginPath()
+        if(horiz){c.moveTo(d,y1-34);c.lineTo(d,y1+34)}
+        else{c.moveTo(x1-34,d);c.lineTo(x1+34,d)}
+        c.stroke()
       }
     }
+    c.save()
+    c.lineCap='butt'
+    c.lineJoin='round'
+    visible(x,y,w+400,h+1020,p=>{
+      const X=p.x*W,Y=-p.y*H
+      const left=p.x===0?X:X-HALF_W
+      const right=X+HALF_W
+      // Persistent east-west ceiling header at y = Y - 310.
+      if(Math.abs(Y-310-y)<=h/2+120) drawPipe(left,Y-310,right,Y-310)
+      // Persistent parallel westbound return header on walk-in rows.
+      if(p.y%4===0&&Math.abs(Y-502-y)<=h/2+120) drawPipe(left,Y-502,right,Y-502)
+      // Persistent north-south distribution spine on walk-in columns.
+      if(p.x%4===0&&Math.abs(X+360-x)<=w/2+120){
+        const bottom=p.y===0?Y-310:Y+HALF_H
+        drawPipe(X+360,Y-HALF_H,X+360,bottom)
+        for(const jy of (p.y%4===0?[Y-310,Y-502]:[Y-310])){
+          c.fillStyle=iron
+          c.beginPath()
+          c.ellipse(X+360,jy,38,38,0,0,Math.PI*2)
+          c.fill()
+          c.fillStyle='#a7ffff22'
+          c.beginPath()
+          c.ellipse(X+360,jy,30,30,0,0,Math.PI*2)
+          c.fill()
+        }
+      }
+    })
     c.restore()
   }
 
   function signal(phase) {
     api.transit?.({phase,source:trip.from.station,target:trip.to.station,returning:trip.from.kind==='iris'})
   }
-  function begin(o,target) {
+  function begin(o,target,history) {
     if(!api.online()) {api.say('Maintenance'); return}
     const returning=o.kind==='iris'
     let plan
     if(returning){
       let stops
-      try{stops=registered()}catch{api.say('Maintenance');return}
+      try{
+        const current=api.freight?.()??null
+        if(history&&current!==history.snapshot){api.say('Reopen the return map');return}
+        stops=history?history.stops:registered(current)
+      }catch{api.say('Maintenance');return}
       plan=routeTrip({...o.station,kind:'iris'},target,stops)
-      if(!plan.length) return
+      if(!plan.length){api.say('NOT FOUND');return}
     } else {
       plan=[{from:o.station,to:target,fromKind:'tube',toKind:'iris',returning:false,underground:false}]
     }
     const resolved=[]
     for(const leg of plan) {
-      const from=get(leg.from).find(v=>v.kind===leg.fromKind)
-      const to=get(leg.to).find(v=>v.kind===leg.toKind)
+      const from=get(leg.from).find(v=>v.kind===leg.fromKind&&v.station.port===leg.from.port)
+      const to=get(leg.to).find(v=>v.kind===leg.toKind&&v.station.port===leg.to.port)
       if(!from||!to) return
       resolved.push({from,to})
     }
@@ -643,60 +1180,75 @@ export function warehouse(api) {
   function map(o,mode) {
     const s=o.station, k=key(s), back=mode==='return', full=mode==='map'
     if(full){taps=0;last=0}
-    const confirmed=registered()
+    let recent,snapshot
+    try{
+      const current=api.freight?.()??null
+      recent=registered(current)
+      snapshot=back&&api.stationPage?current:null
+    }catch{api.say('Maintenance');return true}
+    let displayed=recent,confirmed=recent,history=null
     let message='WELCOME'
-    if(full&&!confirmed[k]&&!prefs.entries[k]){
+    if((full||mode==='activate')&&!confirmed[k]&&!prefs.entries[k]){
       message=Object.keys(prefs.entries).length?'REGISTERED':'INITIALIZED'
       prefs.entries[k]=s
       save()
     }
-    const panel=api.panel('FREIGHT  /  '+dot(s))
+    const quick=mode==='quick', init=mode==='activate'
+    const panel=api.panel((full?'MAP':back?'RETURN':'TUBE')+'  /  '+(back?dot(s):key(s)))
+    const index=full?walkInDirectory(s,catalogue):null
+    if(full&&placementState&&placementState.size>0){
+      for(const [id,rec] of placementState.byId){
+        if(rec?.station)index.set(id,rec.station)
+      }
+    }
     if(full)api.contacts?.protect()
-    panel.innerHTML=`<style>
-    .freight{width:min(100%,420px);margin:auto;box-sizing:border-box;border:7px ridge #859796;border-radius:8px;background:#031b14;color:#84ffb0;padding:10px;font:15px/1.45 ui-monospace,monospace;box-shadow:inset 0 0 25px #000}
-    .freight canvas{display:block;width:100%;aspect-ratio:1.22;background:#041a12;cursor:crosshair}
-    .freight :is(input,button){background:#102d21;color:inherit;font:inherit;min-height:42px;border-radius:3px;border:1px solid #42845e;padding:5px 6px;min-width:0;box-sizing:border-box;touch-action:manipulation}
-    .freight button:hover,.freight button:focus-visible{background:#206041}
-    .freight form{display:flex;align-items:center;gap:5px;margin-block:6px}
-    .freight form input{font-size:16px;width:calc(2ch + 10px);text-align:right;flex:none}
-    .freight form button{flex:auto}
-    .freight [role=status]{overflow-wrap:anywhere;min-height:1.6em;color:#c1ffbc;font-weight:bold}
-    .freight nav{max-height:176px;overflow:auto}
-    .freight nav button{width:100%;display:block;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .freight [type=search]{width:100%;margin-bottom:5px;font-size:16px}
-    .freight aside{display:flex;gap:4px;flex-wrap:wrap}
-    .freight aside button{flex:1}
-    .freight [hidden]{display:none}
-    </style>
+    panel.innerHTML=`
     <section class="freight">
     <div role="status" aria-live="polite"></div>
-    <canvas width="620" height="508" aria-label="Cabinet and visitor positions"></canvas>
-    <form><input aria-label="X" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>.<input aria-label="Y" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>.
+    ${full?'<canvas width="620" height="508" aria-label="Cabinet and visitor positions"></canvas>':''}
+    <form><input aria-label="X" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>,<input aria-label="Y" type="text" inputmode="text" autocomplete="off" spellcheck="false" required>
     <button type="button" aria-label="Bookmark">☆</button><button type="button">Copy</button><button>Go</button></form>
     <aside hidden>Great distance. <button>OK</button><button>Cancel</button></aside>
-    <div class="freight-tools"><button type="button" data-random-cabinet>Random cabinet</button></div>
+    ${full?'<div class="freight-tools"><button type="button" data-random-cabinet>Random cabinet</button></div>':''}
     <input type="search" aria-label="Find" placeholder="Search">
     <nav></nav></section>`
     const q=sel=>panel.querySelector('.freight '+sel)
     const status=q('div'),screen=q('canvas'),form=q('form'),ask=q('aside'),search=q('[type=search]'),list=q('nav'),randBtn=q('[data-random-cabinet]')
     const [X,Y,mark,copy]=form.elements
-    const c=screen.getContext('2d')
-    screen.hidden=!full
-    form.hidden=mode==='quick'
+    search.hidden=!full&&!back
+    const c=full?screen.getContext('2d'):null
+    if(screen)screen.hidden=!full
+    form.hidden=false
     if(randBtn){
       randBtn.hidden=!full
       randBtn.onclick=()=>{
         const pick=pickRandomCabinetStation(catalogue)
-        choose(pick.station,pick.game?.title??dot(pick.station),pick.game?.id??'')
+        const loc=index.get(pick.game?.id)??pick.station
+        const machine=get(loc).find(o=>o.game?.id===pick.game?.id)
+        choose(machine?nearestOutlet(loc,machine):loc,pick.game?.title??dot(loc),pick.game?.id??'')
       }
     }
-    const allowed=p=>p && (full || (back?confirmed[key(p)]:prefs.marks[key(p)]&&prefs.visited[key(p)]))
+    const allowed=p=>p && (!back || confirmed[key(p)] ||
+      (Object.keys(confirmed).length && (p.port||!entry(p)||String(X.value).endsWith('.'))&&key(p)!==k))
     let chosen=s, hits=[], focused='', pages=16
-    function choose(p,text,focus='') {
+    function remember(p){
+      if(!full||!p)return
+      // Keep the legacy last choice for old clients. A different walk-in
+      // must not overwrite this entrance's preselected outlet.
+      const saved=Array.isArray(prefs.selections)?prefs.selections:[prefs.selection]
+      prefs.selection={walkIn:k,...p}
+      prefs.selections=[prefs.selection,...saved.filter(v=>v?.walkIn&&v.walkIn!==k).slice(0,31)]
+      save()
+    }
+    function choose(p,text,focus='',selected=true) {
+      if(selected)remember(p)
       chosen=p
       focused=focus
-      X.value=p.x
-      Y.value=p.y
+      const [x,y]=fields(p)
+      X.value=x
+      Y.value=y
+      X.scrollLeft=X.scrollWidth||0
+      Y.scrollLeft=Y.scrollWidth||0
       status.textContent=text
       mark.textContent=prefs.marks[key(p)]?'★':'☆'
       ask.hidden=true
@@ -704,8 +1256,8 @@ export function warehouse(api) {
     }
     function paint() {
       hits=[]
+      if(!full)return
       box(c,0,0,620,508,'#042216')
-      if(!full) return
       const seen=remote(), live=activity(seen)
       function point(o){return [310+(o.x-chosen.x*W)*MAP_SCALE,254+(o.y+chosen.y*H)*MAP_SCALE]}
       for(let i=-1;i<=1;i++) for(let j=-1;j<=1;j++) {
@@ -720,8 +1272,8 @@ export function warehouse(api) {
             oval(c,u,v,9,9,'#6dffad')
             oval(c,u,v,6,6,'#063d25')
             const lw=Math.max(52,String(o.label).length*13+14)
-            box(c,x-lw/2,y+20,lw,24,'#021910d8')
-            lettering(c,o.label,x,y+38,21,'#95ffbd',lw-6)
+            box(c,u-lw/2,v+20,lw,24,'#021910d8')
+            lettering(c,o.label,u,v+38,21,'#95ffbd',lw-6)
           } else if(o.game){
             const lit=live(o)||o.game.id===focused
             box(c,u-7,v-7,14,14,lit?'#ffca55':'#438960')
@@ -732,7 +1284,7 @@ export function warehouse(api) {
             }
           } else if(o.kind==='tube') box(c,u-9,v-9,18,18,'#afffcc')
           else continue
-          hits.push({u,v,p,title:o.label,focus:o.game?.id})
+          hits.push({u,v,p:o.game?nearestOutlet(p,o):o.station,title:o.label,focus:o.game?.id})
         }
       }
       for(const person of [...seen,{...player,name:player.name||'◆'}]){
@@ -751,11 +1303,12 @@ export function warehouse(api) {
           for(const dx of [-4,3]) box(c,u+dx,v-14,2,4,'#10291e')
         }
         lettering(c,api.contacts?.label(person,true)??person.name,u,v-34,19,'#cbffcd',140)
-        hits.push({u,v,p:cell(person.x,person.y),title:api.contacts?.label(person)??person.name})
+        const at=cell(person.x,person.y)
+        if(address(at.x,at.y))hits.push({u,v,p:nearestOutlet(at,person),title:api.contacts?.label(person)??person.name})
       }
       for(let y=0;y<508;y+=6) box(c,0,y,620,2,'#0002')
     }
-    screen.onclick=e=>{
+    if(full)screen.onclick=e=>{
       if(!full)return
       const r=screen.getBoundingClientRect()
       const x=(e.clientX-r.left)*620/r.width,y=(e.clientY-r.top)*508/r.height
@@ -765,71 +1318,127 @@ export function warehouse(api) {
     }
     function button(title,fn) {
       const b=document.createElement('button')
+      b.type='button'
       b.textContent=title
       b.onclick=fn
       list.append(b)
     }
+    // Hold one private page at a time. Historical rows never become local
+    // discoveries or entitlements, and the server rechecks the selected trip.
+    let cursor=snapshot?.nextCursor,loading=false,closed=false
+    if(snapshot)api.onClose(()=>{closed=true})
+    async function older(){
+      if(loading||closed)return
+      loading=true
+      status.textContent='Loading older stops…'
+      try{
+        const page=await api.stationPage(cursor)
+        if(closed)return
+        if(!snapshot||api.freight?.()!==snapshot||page?.actor!==snapshot.actor||
+           !Array.isArray(page.entries)||page.entries.length>128||
+           !page.entries.every(p=>validPt(p)&&entry(p))||
+           (page.hasMore&&(!Number.isSafeInteger(page.nextCursor)||page.nextCursor<1||page.nextCursor>=cursor)))
+          throw Error('Invalid station page')
+        displayed=Object.fromEntries(page.entries.map(p=>[key(p),p]))
+        if(recent['0,0'])displayed['0,0']=recent['0,0']
+        // Paging changes the rows on screen, not the validity of the
+        // prefilled return address or the nearest transfer in the welcome.
+        confirmed={...recent,...displayed}
+        history={snapshot,stops:confirmed}
+        cursor=page.hasMore?page.nextCursor:null
+        pages=16
+        refresh()
+        status.textContent='Older stops'
+      }catch{if(!closed)status.textContent='Could not load stops. Reopen the map or retry.'}
+      finally{loading=false}
+    }
     function refresh() {
       list.replaceChildren()
-      const needle=search.value.trim().toLowerCase()
+      const needle=search.value
       let n=0
-      function row(p,title,focus) {
+      function row(p,title,focus,meta) {
         if(!allowed(p))return
-        const label=(mode==='quick'?'Go  ':'')+title+'  '+dot(p)
-        if(label.toLowerCase().includes(needle)&&n++<pages) button(label,()=>mode==='quick'?begin(o,p):choose(p,title,focus))
+        const genre=typeof meta?.primaryGenre==='string'?meta.primaryGenre.trim():''
+        const addr=back?key(p):dot(p)
+        const label=(mode==='quick'?'Go  ':'')+title+(genre?' · '+genre:'')+'  '+addr
+        const entry={
+          title:label,
+          id:meta?.id??focus,
+          address:addr,
+          slot:meta?.slot,
+          primaryGenre:meta?.primaryGenre,
+          genres:meta?.genres
+        }
+        if(matchesWarehouseQuery(entry,needle)&&n++<pages) button(label,()=>{
+          choose(p,title,focus)
+          if(quick)form.onsubmit({preventDefault(){}})
+        })
       }
-      for(const p of Object.values(back?confirmed:prefs.marks)) row(p,back?'↩':'★')
+      for(const p of Object.values(back?displayed:prefs.marks)){
+        if(quick&&!prefs.visited[key(p)])continue
+        row(p,back?'↩':'★')
+      }
+      if(back)for(const p of Object.values(prefs.marks)){
+        if(!prefs.visited[key(p)]||key(p)===k||!matchesWarehouseQuery({title:dot(p),address:dot(p)},needle))continue
+        if(n++<pages)button('↩  ★ '+dot(p),()=>begin(o,{...p,kind:'iris'},history))
+      }
       if(full){
         for(const u of remote()) {
           const here=cell(u.x,u.y)
           const visitor=api.contacts?.label(u)??u.name
-          row(here,'● '+visitor)
+          if(!address(here.x,here.y))continue
+          row(nearestOutlet(here,u),'● '+visitor)
           const id=u.game?.id??u.game
           if(!id) continue
           const machine=get(here).find(o=>o.game?.id===id&&dist(o,u)<115)
-          if(machine)row(here,'▣ '+machine.label+' · '+visitor,id)
+          if(machine)row(nearestOutlet(here,machine),'▣ '+machine.label+' · '+visitor,id,machine.game)
         }
-        const wx = Math.floor(s.x / 4) * 4, wy = Math.floor(s.y / 4) * 4
-        const isOrigin = wx === 0 && wy === 0
         const seenIds = new Set()
         for(let i=0;i<catalogue.length&&n<=pages;i++){
           const g=catalogue[i]
           if(!g?.id || seenIds.has(g.id)) continue
           seenIds.add(g.id)
-          let loc = directory(i)
-          if(!isOrigin){
-            const alt=((Math.imul(wx+1,193)+Math.imul(wy+1,311)+i*17)>>>0)%15
-            const localPt={x:wx+(alt%4),y:wy+Math.floor(alt/4)}
-            if(((i+wx+wy)&3)===0 && address(localPt.x,localPt.y)) loc=localPt
-          }
-          row(loc,g.title,g.id)
+          const loc=index.get(g.id)
+          const machine=get(loc).find(o=>o.game?.id===g.id)
+          if(machine)row(nearestOutlet(loc,machine),g.title,g.id,g)
         }
       }
       if(n>pages) button('…',()=>{ pages+=16;refresh() })
+      if(cursor)button('Older stops',older)
+      if(history)button('Recent stops',()=>{
+        if(loading)return
+        history=null;displayed=confirmed=recent;cursor=snapshot.nextCursor;pages=16
+        refresh()
+        status.textContent='Recent stops'
+      })
     }
     mark.hidden=!full
     mark.onclick=()=>{
-      const p=address(X.value,Y.value)
+      const p=readStop(X.value,Y.value)
       if(!p){status.textContent='NOT FOUND';return}
       if(prefs.marks[key(p)]) delete prefs.marks[key(p)]
       else prefs.marks[key(p)]=p
       save();choose(p,dot(p));refresh()
     }
     copy.onclick=async()=>{
-      const p=address(X.value,Y.value)
+      const p=readStop(X.value,Y.value)
       if(!p){status.textContent='NOT FOUND';return}
       try { await navigator.clipboard.writeText(key(p)); status.textContent='COPIED' }
       catch { status.textContent=key(p) }
     }
-    form.oninput=()=>{ask.hidden=true}
+    form.oninput=()=>{
+      ask.hidden=true
+      const p=readStop(X.value,Y.value)
+      if(p){remember(p);status.textContent=back&&confirmed[key(p)]?key(p):dot(p)}
+    }
     form.onsubmit=e=>{
       e.preventDefault()
       let regFailed=false
       try{registered()}catch{regFailed=true}
-      const p=address(X.value,Y.value)
+      const p=readStop(X.value,Y.value)
       if(!allowed(p)) {status.textContent='NOT FOUND';return}
       if(!api.online()||(back&&regFailed)){status.textContent='MAINTENANCE';return}
-      if(full&&Math.max(p.x,p.y)>100){
+      if(!back&&Math.max(p.x,p.y)>100){
         let remote=null,freightFailed=false
         try{remote=api.freight?.()??null}catch{freightFailed=true}
         if((regFailed||freightFailed)&&!prefs.warned){
@@ -838,7 +1447,7 @@ export function warehouse(api) {
         }
         if(remote&&!remote.warned){
           let ok
-          try{ok=api.registerStation(s,p)}catch{ok=false}
+          try{ok=api.registerStation(s,{x:p.x,y:p.y})}catch{ok=false}
           if(ok===false){
             status.textContent='MAINTENANCE'
             return
@@ -853,24 +1462,35 @@ export function warehouse(api) {
         if(remote?.warned&&!prefs.warned){prefs.warned=true;save()}
         api.say('Alrighty')
       }
-      begin(o,p)
+      const disc=back&&(p.port||!entry(p)||String(X.value).endsWith('.'))
+      begin(o,back?{...p,kind:disc?'iris':'tube'}:p,history)
     }
     search.oninput=()=>{pages=16;refresh()}
     refresh()
-    choose(s,message)
-    if(full) {
+    const preset=prefs.selection?.walkIn===k?prefs.selection:
+      Array.isArray(prefs.selections)?prefs.selections.find(v=>v?.walkIn===k):null
+    const nearest=back?closestWalkIn(s,listWalkIns(confirmed)):null
+    const initial=back?nearest:(quick||full)?validPt(preset):null
+    choose(initial||s,initial&&quick?dot(initial):message,'',false)
+    if(full||init) {
       let hasFreight=false
       try{hasFreight=!!api.freight?.()}catch{hasFreight=false}
       if(hasFreight) {
         let closed=false
         api.onClose(()=>{closed=true})
-        api.registerStation(s,undefined,receipt=>{
+        const receive=receipt=>{
           if(closed)return
           try{registered()}catch{status.textContent='MAINTENANCE';return}
-          if(receipt.error){status.textContent=receipt.error;return}
-          if(status.textContent===message)status.textContent=receipt.greeting
-        })
+          if(receipt?.error){status.textContent=receipt.error;return}
+          if(status.textContent===message)status.textContent=receipt?.greeting||'MAINTENANCE'
+        }
+        // The socket can close between reading the registry and sending.
+        // Keep the map usable, without implying that the host recorded it.
+        try{
+          if(api.registerStation(s,undefined,receive)===false)status.textContent='MAINTENANCE'
+        }catch{status.textContent='MAINTENANCE'}
       }
+      if(!full)return
       const timer=setInterval(paint,500)
       api.onClose(()=>clearInterval(timer))
     }
@@ -881,20 +1501,20 @@ export function warehouse(api) {
     if(o.kind==='terminal'){map(o,'map');return true}
     if(!['tube','iris'].includes(o.kind))return false
     if(!api.online()){api.say('Maintenance');return true}
-    const confirmed=registered()
+    let confirmed
+    try{confirmed=registered()}catch{api.say('Maintenance');return true}
     if(o.kind==='iris') {
       if(dist(o,player)>34){api.say('Stand on the circle');return true}
       if(Object.keys(confirmed).length) map(o,'return')
       return true
     }
     if(Object.keys(prefs.entries).length){
-      const quick=Object.keys(confirmed).length&&Object.values(prefs.marks).some(p=>prefs.visited[key(p)])
-      map(o,quick?'quick':'map')
+      map(o,'quick')
     } else {
       const now=performance.now()
       taps=now-last<650?taps+1:1
       last=now
-      if(taps>=3){taps=0;map(o,'map')}
+      if(taps>=3){taps=0;map(o,'activate')}
     }
     return true
   }
@@ -902,6 +1522,9 @@ export function warehouse(api) {
     if(!trip)return
     if(reset) Object.assign(player,trip.start)
     signal('cancel')
+    trip=null
+  }
+  function abort() {
     trip=null
   }
   function visit(p){
@@ -914,7 +1537,9 @@ export function warehouse(api) {
     if(!r){
       if(player.y<=220) {
         const p=cell(player.x,player.y)
-        if(!prefs.visited[key(p)]&&Math.hypot(player.x-p.x*W+(entry(p)?ENTRY_IRIS_OFFSET:0),player.y+p.y*H)<34 && address(p.x,p.y)) visit(p)
+        if(address(p.x,p.y))for(const o of get(p)){
+          if(o.kind==='iris'&&dist(o,player)<34){visit(o.station);break}
+        }
       }
       return false
     }
@@ -949,7 +1574,8 @@ export function warehouse(api) {
       return false
     }
     Object.assign(player,pos)
-    if(t>=3.6&&before<3.6) api.sound('click')
+    const clickAt=from.kind==='iris'?LEG_SEC-3.6:3.6
+    if(t>=clickAt&&before<clickAt) api.sound('click')
     if(t>=LEG_SEC) {
       player.x=to.x;player.y=to.y
       if(to.kind==='iris')visit(to.station)
@@ -973,61 +1599,42 @@ export function warehouse(api) {
       drawPlayer(c,subject.x,subject.y)
       return
     }
-    const direction=Math.sign(to.x-from.x)||1
+    if(t<0){drawPlayer(c,subject.x,subject.y);return}
     const returning=from.kind==='iris'
+    const {clock,angle}=tubeFrame(from,to,t)
     c.save()
     c.translate(subject.x,subject.y)
-    if(!returning&&t>1.15&&t<2.85) {
-      // Compact ceiling-elevated transparent run with soft faded ends (no bar slicing cabinets).
-      const edge=clamp(Math.min((t-1.15)/.25,(2.85-t)/.25))
-      const top=-74, h=52
-      const grad=typeof c.createLinearGradient==='function'?c.createLinearGradient(-190,0,190,0):null
-      if(grad&&typeof grad.addColorStop==='function') {
-        grad.addColorStop(0,'#7dcbe200')
-        grad.addColorStop(0.2,'#7dcbe22c')
-        grad.addColorStop(0.8,'#7dcbe22c')
-        grad.addColorStop(1,'#7dcbe200')
-        c.fillStyle=grad
-        c.fillRect(-190,top,380,h)
-      } else {
-        c.fillStyle='#7dcbe216'
-        c.fillRect(-190,top,380,h)
-        c.fillStyle='#7dcbe228'
-        c.fillRect(-125,top,250,h)
+    if(clock>=3.39&&clock<3.86){
+      if(clock<3.6){
+        // Keep the buried spur fixed in world space as the indicator travels.
+        // An iris is a floor opening, with no vertical intake of its own.
+        const walk=returning?to:from,iris=returning?from:to
+        const end=track(walk,iris).at(-1)
+        c.beginPath()
+        c.moveTo(end.u-subject.x,end.v-subject.y)
+        c.lineTo(iris.x-subject.x,end.v-subject.y)
+        c.lineTo(iris.x-subject.x,iris.y-subject.y)
+        c.lineJoin='round'
+        c.strokeStyle='#072536aa';c.lineWidth=14;c.stroke()
+        c.strokeStyle='#7bf8c099';c.lineWidth=3;c.stroke()
       }
-      c.save()
-      if('globalAlpha' in c) c.globalAlpha=edge
-      for(const ry of [top,top+h-3]) {
-        box(c,-170,ry,340,2,'#bbdaea66')
-        box(c,-115,ry,230,3,'#e2f7ffaa')
-      }
-      for(let i=-1;i<=1;i++){
-        const x=i*110-direction*(t*520%110)
-        if(x>-155&&x<150) {
-          box(c,x,top,4,h,'#5b798866')
-          box(c,x+5,top+6,48,2,'#e7fffe88')
-        }
-      }
-      c.restore()
-    }
-    if(t>3.39&&t<3.86){
-      // Strictly subterranean window: compact circular iris indicator only (no wide dark slab).
-      const progress=clamp((t-3.39)/0.47)
+      const progress=clamp((clock-3.39)/.47)
       oval(c,0,-2,28+progress*10,16+progress*6,'#08242b99')
       oval(c,0,-2,18+progress*14,11+progress*8,'#94ffd633')
       oval(c,0,-2,8+progress*11,5+progress*6,'#94ffdacc')
-      oval(c,-direction*36*(1-progress),-2,6,3.5,'#7bf8c0cc')
+      oval(c,0,-2,6,3.5,'#7bf8c0cc')
     } else {
-      const squash=smooth(t/.28)*(1-smooth((t-.55)/.55))
-      const rise=smooth((t-3.86)/1.09)
-      if(t>3.05){
+      if(clock>=3.86){
+        // A short empty aperture before the head clears the floor.
         c.beginPath()
-        c.rect(-64,-126,128,133)
+        c.rect(-64,-126,128,129)
         c.clip()
-        c.translate(0,(1-rise)*62)
+        c.translate(0,(1-smooth((clock-4.1)/.9))*78)
       }
       c.translate(0,-24)
-      c.rotate(direction*Math.PI/2*(smooth((t-.96)/.45)+smooth((t-2.62)/.45))*(t<3.4?1:0))
+      drawTrack(c,returning?to:from,returning?from:to,subject,clock)
+      c.rotate(angle+Math.PI/2)
+      const squash=smooth(clock/.28)*(1-smooth((clock-3.24)/.15))
       const scale=smooshScale(subject?.scaleClass,squash)
       c.scale(scale.x,scale.y)
       drawPlayer(c,0,24)
@@ -1037,5 +1644,5 @@ export function warehouse(api) {
   function drawRemote(c,subject,avatar) {
     drawRide(c,(ctx,x,y)=>avatar(ctx,{...subject,x,y}),subject.ride,subject)
   }
-  return {objects,draw,paint:(c,o,opts)=>drawWarehouseItem(c,o,opts),act,step,riding:()=>!!trip,drawRide,drawRemote,cancel}
+  return {objects,draw,drawOverhead,paint:paintFixture,act,step,riding:()=>!!trip,drawRide,drawRemote,cancel,abort,setPlacements,setCarried,invalidateTiles,getPlacement}
 }

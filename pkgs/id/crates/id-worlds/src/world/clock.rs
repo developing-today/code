@@ -66,9 +66,14 @@ impl ManualClock {
         }
     }
 
-    /// Advance both faces of the clock by `ms` milliseconds.
+    /// Advance both faces of the clock by `ms` milliseconds, saturating at
+    /// `u64::MAX` so the offset never wraps backward.
     pub fn advance(&self, ms: u64) {
-        self.offset_ms.fetch_add(ms, Ordering::SeqCst);
+        let _ = self
+            .offset_ms
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
+                Some(current.saturating_add(ms))
+            });
     }
 }
 
@@ -80,5 +85,61 @@ impl Clock for ManualClock {
 
     fn now_instant(&self) -> Instant {
         self.base + Duration::from_millis(self.offset_ms.load(Ordering::SeqCst))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn prop_manual_clock_advances_wall_and_monotonic_in_lockstep(
+            epoch_ms in any::<u64>(),
+            steps in proptest::collection::vec(0_u64..=10_000_000_u64, 0..32),
+        ) {
+            let clock = ManualClock::new(epoch_ms);
+            let start_instant = clock.now_instant();
+            let mut total_ms: u64 = 0;
+            let mut prev_ms = clock.now_ms();
+            let mut prev_instant = start_instant;
+
+            for step in steps {
+                clock.advance(step);
+                total_ms = total_ms.saturating_add(step);
+                let now_ms = clock.now_ms();
+                let now_instant = clock.now_instant();
+
+                prop_assert_eq!(now_ms, epoch_ms.saturating_add(total_ms));
+                prop_assert!(now_ms >= prev_ms);
+                prop_assert!(now_instant >= prev_instant);
+                prop_assert_eq!(
+                    now_instant.duration_since(start_instant),
+                    Duration::from_millis(total_ms)
+                );
+
+                prev_ms = now_ms;
+                prev_instant = now_instant;
+            }
+        }
+
+        #[test]
+        fn prop_manual_clock_advance_saturates_without_wrapping(
+            epoch_ms in any::<u64>(),
+            first in (u64::MAX - 10_000)..=u64::MAX,
+            extra in 1_u64..=100_000_u64,
+        ) {
+            let clock = ManualClock::new(epoch_ms);
+            clock.advance(first);
+            let after_first = clock.now_ms();
+            clock.advance(extra);
+            let after_second = clock.now_ms();
+
+            prop_assert!(after_second >= after_first);
+            prop_assert_eq!(after_second, u64::MAX);
+        }
     }
 }

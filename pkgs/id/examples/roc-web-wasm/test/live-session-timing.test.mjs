@@ -1,3 +1,6 @@
+// Clock-guard tests for `../web/live-session.mjs` (`Stepper` / `Timeline`),
+// ensuring non-finite or negative browser timestamps cannot stall fixed-step
+// `web_update` / `plaza_update` ticks (`../ABI.md`, `../../roc-world/ABI.md`).
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Stepper, Timeline } from "../web/live-session.mjs";

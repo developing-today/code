@@ -3,6 +3,8 @@ id = "colony"
 name = "Colony"
 version = "0.1.0"
 description = "A colony ore-hauling simulation with idempotent events and succession snapshots."
+primary_genre = "simulation"
+genres = ["simulation", "sandbox"]
 
 [program]
 kind = "roc-world"

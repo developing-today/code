@@ -4,11 +4,14 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { WebWasmApp, computeWasmSha256 } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { RunSession, canonicalRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 import { cdpConnect, chromePath, launchChrome } from "./replay-browser.mjs";
+
+const PKG_DIR = fileURLToPath(new URL("..", import.meta.url));
 
 test("Oracle: mobile Chromium replays an archived binary with a broken current build, steps, detects missing and corrupt IDs",
   { skip: !chromePath, timeout: 60000 }, async t => {
@@ -60,7 +63,7 @@ test("Oracle: mobile Chromium replays an archived binary with a broken current b
       new TextEncoder().encode("id.run.receipt/v1\n" + canonicalRunJson(signed)));
     bundle.summary.receipt = { ...signed, signature: { algorithm, keyId, signature: Buffer.from(sig).toString("hex") } };
     files.set("/.well-known/id-run-keys.json", JSON.stringify({ issuer, keys: [{ algorithm, publicKey, keyId }] }));
-    files.set("/try/player/club/score-proof.mjs", readFileSync("player/club/score-proof.mjs"));
+    files.set("/try/player/club/score-proof.mjs", readFileSync(join(PKG_DIR, "player/club/score-proof.mjs")));
     const archive = "/try/validators/v1/sha256/";
     files.set(archive + digest + ".wasm", bytes);
     files.set(archive + "1".repeat(64) + ".wasm", bytes);
@@ -72,14 +75,14 @@ test("Oracle: mobile Chromium replays an archived binary with a broken current b
     const player = join(stage, "player");
     mkdirSync(join(player, "club"), { recursive: true });
     mkdirSync(join(stage, "community"));
-    for (const file of ["runtime.mjs", "renderer.mjs", "live-session.mjs"]) {
-      const src = "../id/examples/roc-web-wasm/web/" + file;
+    for (const file of ["runtime.mjs", "renderer.mjs", "live-session.mjs", "run-replay.mjs"]) {
+      const src = join(PKG_DIR, "../id/examples/roc-web-wasm/web", file);
       cpSync(src, join(player, file));
       files.set("/try/player/" + file, readFileSync(src));
     }
-    for (const file of ["replay.css", "replay-viewer.mjs", "replay-overlay.mjs"]) files.set("/try/player/" + file, readFileSync("player/" + file));
+    for (const file of ["replay.css", "replay-viewer.mjs", "replay-overlay.mjs"]) files.set("/try/player/" + file, readFileSync(join(PKG_DIR, "player", file)));
     for (const file of ["player/replay-worker.mjs", "player/club/app-services.mjs", "player/club/score-proof.mjs", "community/target.mjs"]) {
-      cpSync(file, join(stage, file));
+      cpSync(join(PKG_DIR, file), join(stage, file));
     }
     const built = await build({ entryPoints: [join(player, "replay-worker.mjs")], bundle: true, format: "esm", write: false });
     const archivedWorker = "/try/validators/v1/release/" + revision + "/player/replay-worker.mjs";

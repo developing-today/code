@@ -209,6 +209,34 @@ async fn main() -> Result<()> {
         .get_matches_from(id::cli::normalize_args(std::env::args_os()));
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 
+    // The authorized local document collection is the only read scope.
+    // Do this before initializing a node or resolving any remote paths.
+    if let Some(Command::Cat {
+        document_store: Some(root),
+        document_key,
+        document_owner,
+        document_head,
+        sources,
+        ..
+    }) = cli.command.as_ref()
+    {
+        let [source] = sources.as_slice() else {
+            anyhow::bail!("provide exactly one document descriptor or signed name");
+        };
+        let public_key = document_key
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("missing note owner"))?;
+        let bytes = id::graph::document::read(
+            root,
+            source,
+            document_owner.as_deref(),
+            document_head.as_deref(),
+            public_key,
+        )?;
+        std::io::Write::write_all(&mut std::io::stdout().lock(), &bytes)?;
+        return Ok(());
+    }
+
     // Pure plans must not create a data root, initialize logging files or open
     // a collection, even when a launcher supplies global ID options.
     if let Some(Command::Graph(args)) = cli.command.as_ref()
@@ -334,6 +362,8 @@ async fn main() -> Result<()> {
                 gallery_accept_publish,
                 registry_lists,
                 registry_keys,
+                journal_gossip_store,
+                journal_gossip_journals,
                 world,
                 world_admin_token,
                 world_module,
@@ -405,6 +435,8 @@ async fn main() -> Result<()> {
                 gallery_accept_publish,
                 registry_lists,
                 registry_keys,
+                journal_gossip_store,
+                journal_gossip_journals,
                 world,
                 world_admin_token,
                 world_module,
@@ -539,19 +571,34 @@ async fn main() -> Result<()> {
             }
             id::commands::cmd_nav_with(cli.event_store, &args, |notes, _args| Ok(notes)).await
         }
+        Some(Command::NavExport(args)) => {
+            id::commands::cmd_nav_export(cli.event_store, &args).await
+        }
         Some(Command::Talk { json, command }) => {
             id::commands::cmd_talk(cli.event_store, json, command).await
         }
         Some(Command::Hosted { json, command }) => {
             id::commands::cmd_hosted(cli.event_store, json, command).await
         }
+        Some(Command::Atlas { json, command }) => id::commands::cmd_atlas(json, command).await,
         Some(Command::WriterSets { json, command }) => {
             id::commands::cmd_writer_sets(cli.event_store, json, command).await
         }
         Some(Command::Compact {
             json,
             retain_recent,
-        }) => id::commands::cmd_compact(cli.event_store, json, retain_recent).await,
+            redb,
+            data_dir,
+        }) => {
+            if redb {
+                id::commands::cmd_compact_redb(data_dir, json)
+            } else {
+                id::commands::cmd_compact(cli.event_store, json, retain_recent).await
+            }
+        }
+        Some(Command::Backup { command }) => id::commands::cmd_backup(command).await,
+        Some(Command::Restore(args)) => id::commands::cmd_restore(&args),
+        Some(Command::Instance { command }) => id::commands::cmd_instance(command),
         Some(Command::Publish {
             world,
             listen,
@@ -668,6 +715,7 @@ async fn main() -> Result<()> {
             hash,
             name_only,
             no_relay,
+            ..
         }) => cmd_get_multi(sources, stdin, hash, name_only, true, no_relay).await,
         Some(Command::Find {
             queries,

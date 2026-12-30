@@ -10,9 +10,15 @@ fn empty_json_object_yields_conservative_defaults() {
     assert_eq!(policy.assets.max_rung, Rung::Rich);
     assert_eq!(policy.filters.disguise, Permit::Deny);
     assert!(policy.filters.allowed.is_none());
-    assert!(policy.filters.denied.is_empty());
+    assert_eq!(
+        policy.filters.denied,
+        [] as [id_core::presentation_policy::FilterPattern; 0]
+    );
     assert!(!policy.shaders.enabled);
-    assert!(policy.shaders.formats.is_empty());
+    assert_eq!(
+        policy.shaders.formats,
+        [] as [id_core::presentation_policy::ShaderFormat; 0]
+    );
 }
 
 #[test]

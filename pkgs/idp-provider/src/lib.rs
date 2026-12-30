@@ -109,6 +109,7 @@ pub mod ijson_lint;
 pub mod ixdtf;
 pub mod jcs_canonical_lint;
 pub mod json_patch;
+pub mod jwe_policy;
 pub mod jwks_verify;
 pub mod jws_b64;
 pub mod k8s_job_lint;
@@ -497,6 +498,10 @@ pub fn build_app_with_saml_metadata(
         .route(
             "/account/doors/{name}/start",
             axum::routing::post(doors::door_link_start),
+        )
+        .route(
+            "/account/doors/{name}/unlink",
+            axum::routing::post(account::door_unlink),
         )
         .route("/account/pending", get(account::pending_list))
         .route("/account/links", get(account::links_list))

@@ -43,7 +43,7 @@ fn failure_behaviours_render_matching_framework_outcomes_and_log_names() {
                 minimum_assurance: BoundaryAssurance::OrgAttested,
                 accepted_sources: BTreeSet::new(),
             },
-            enforcement: [EnforcementPoint::Login].into_iter().collect(),
+            enforcement: std::iter::once(EnforcementPoint::Login).collect(),
             failure,
             data_ref: None,
             enabled: true,

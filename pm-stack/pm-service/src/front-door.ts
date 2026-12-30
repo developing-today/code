@@ -70,6 +70,8 @@ export interface ResolvedPrincipal {
   roles: Role[];
   providerSub: string;
   tokenId: string;
+  /** Production browser sessions cannot be replayed across issuer changes. */
+  issuer?: string;
 }
 
 export type DenyReason =
@@ -151,6 +153,27 @@ function audienceMatches(aud: unknown, expected: string): boolean {
  * `malformed_token` rather than leaking a partial principal.
  */
 export async function resolveFrontDoor(token: string, deps: FrontDoorDeps): Promise<FrontDoorResult> {
+  return resolveToken(token, deps);
+}
+
+/** Browser-only entry point. A Google ID token authenticates the subject.
+ * The deployment pins the one binding this Worker serves. D1 must prove
+ * that the linked subject owns it and has live roles on the exact database.
+ * The bearer-token entry point above never accepts this projection. */
+export async function resolveBrowserToken(
+  token: string,
+  deps: FrontDoorDeps,
+  nonce: string,
+  googleBinding?: string,
+): Promise<FrontDoorResult> {
+  return resolveToken(token, deps, { nonce, googleBinding });
+}
+
+async function resolveToken(
+  token: string,
+  deps: FrontDoorDeps,
+  browser?: { nonce: string; googleBinding?: string },
+): Promise<FrontDoorResult> {
   try {
     const nowSec = Math.floor((deps.now ?? (() => Date.now() / 1000))());
     const parts = token.split(".");
@@ -191,6 +214,47 @@ export async function resolveFrontDoor(token: string, deps: FrontDoorDeps): Prom
     if (typeof claims.exp !== "number" || claims.exp <= nowSec) return deny("expired");
     if (typeof claims.nbf === "number" && claims.nbf > nowSec) return deny("not_yet_valid");
     if (!isNonEmptyString(claims.sub)) return deny("bad_claim_shape");
+    if (browser) {
+      if (
+        claims.nonce !== browser.nonce ||
+        !isNonEmptyString(browser.nonce) ||
+        claims.aud !== deps.audience ||
+        (claims.azp !== undefined && claims.azp !== deps.audience) ||
+        !Number.isSafeInteger(claims.iat) ||
+        (claims.iat as number) > nowSec + 60 ||
+        !Number.isSafeInteger(claims.exp) ||
+        (claims.iat as number) >= claims.exp ||
+        (claims.token_use !== undefined && claims.token_use !== "id") ||
+        (header.typ !== undefined && header.typ !== "JWT")
+      )
+        return deny("bad_claim_shape");
+      if (deps.issuer === "https://accounts.google.com") {
+        // Google does not issue PM claims. Disallow any attempt to
+        // override the deployment pin or the authoritative live grants.
+        if (
+          !isNonEmptyString(browser.googleBinding) ||
+          claims.binding_id !== undefined ||
+          claims.roles !== undefined ||
+          deps.validateClaims
+        )
+          return deny("bad_claim_shape");
+        const accountId = await deps.resolveAccountId(claims.sub);
+        if (!accountId) return deny("no_identity_link");
+        const roles = await deps.loadRoles(accountId, browser.googleBinding);
+        if (!roles.length) return deny("no_live_roles");
+        return {
+          ok: true,
+          principal: {
+            accountId,
+            bindingId: browser.googleBinding,
+            roles,
+            providerSub: claims.sub,
+            tokenId: crypto.randomUUID(),
+            issuer: deps.issuer,
+          },
+        };
+      }
+    }
     if (!isNonEmptyString(claims.jti)) return deny("bad_claim_shape");
     // Provisional shape (see header): binding_id + role list as claims.
     if (!isNonEmptyString(claims.binding_id)) return deny("bad_claim_shape");
@@ -216,7 +280,14 @@ export async function resolveFrontDoor(token: string, deps: FrontDoorDeps): Prom
 
     return {
       ok: true,
-      principal: { accountId, bindingId, roles, providerSub, tokenId: claims.jti },
+      principal: {
+        accountId,
+        bindingId,
+        roles,
+        providerSub,
+        tokenId: claims.jti,
+        ...(browser ? { issuer: deps.issuer } : {}),
+      },
     };
   } catch {
     return deny("malformed_token");

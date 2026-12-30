@@ -271,10 +271,17 @@ test("world caller context binds resolved identity, audience and short expiry", 
     const token = await mintWorldCallerContext({ bindingId: A, jurisdiction }, config, 1_800_000_000);
     const parts = token.split(".");
     assert.equal(parts.length, 3);
-    assert.deepEqual(JSON.parse(Buffer.from(parts[0], "base64url").toString()), { alg: "HS256", typ: "id-world-caller+jwt" });
+    assert.deepEqual(JSON.parse(Buffer.from(parts[0], "base64url").toString()), {
+      alg: "HS256",
+      typ: "id-world-caller+jwt",
+    });
     assert.deepEqual(JSON.parse(Buffer.from(parts[1], "base64url").toString()), {
-      iss: config.issuer, aud: config.audience, sub: A, jurisdiction,
-      iat: 1_800_000_000, exp: 1_800_000_030,
+      iss: config.issuer,
+      aud: config.audience,
+      sub: A,
+      jurisdiction,
+      iat: 1_800_000_000,
+      exp: 1_800_000_030,
     });
     assert.match(token, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
     const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
@@ -283,7 +290,13 @@ test("world caller context binds resolved identity, audience and short expiry", 
     assert.equal(await crypto.subtle.verify("HMAC", key, signature, message), true);
     const tampered = new TextEncoder().encode(`${parts[0]}.${parts[1]}x`);
     assert.equal(await crypto.subtle.verify("HMAC", key, signature, tampered), false);
-    const wrongKey = await crypto.subtle.importKey("raw", new Uint8Array(32).fill(43), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    const wrongKey = await crypto.subtle.importKey(
+      "raw",
+      new Uint8Array(32).fill(43),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["verify"],
+    );
     assert.equal(await crypto.subtle.verify("HMAC", wrongKey, signature, message), false);
   }
 });
@@ -329,4 +342,22 @@ test("StaticFrontDoorCallerDirectory pre-encodes tokens, matches UTF-8 exactly, 
       ),
     /same token twice/,
   );
+});
+
+test("frontDoorCallersFromEnv rejects array entries and whitespace/control-char tokens fail-closed", () => {
+  for (const bad of [
+    JSON.stringify([[]]),
+    JSON.stringify([{ token: "   ", bindingId: A, jurisdiction: "us" }]),
+    JSON.stringify([{ token: "tok with space", bindingId: A, jurisdiction: "us" }]),
+    JSON.stringify([{ token: "tok\r\ninjected", bindingId: A, jurisdiction: "us" }]),
+  ]) {
+    assert.throws(() => frontDoorCallersFromEnv(bad), /failing closed/);
+  }
+  const direct = new StaticFrontDoorCallerDirectory([
+    { token: "", caller: { bindingId: A, jurisdiction: "us" } },
+    { token: "bad token", caller: { bindingId: B, jurisdiction: "eu" } },
+  ]);
+  assert.equal(direct.resolve(""), undefined);
+  assert.equal(direct.resolve("bad token"), undefined);
+  assert.equal(direct.resolve("tok\n"), undefined);
 });

@@ -1,6 +1,9 @@
 // Usage: node room-continuation.mjs [--endurance]. Node 24, Linux.
-// Oracle: uninterrupted web guests here, durable Plaza guests in a child.
-// Every restart occurs *after* SQLite commit and before a TCP reply.
+// Oracle: uninterrupted web guests (`../ABI.md`, `web_*` ABI v1) here,
+// durable Plaza guests (`../../roc-world/ABI.md`: `plaza_update`,
+// `plaza_view`, `plaza_records`, `plaza_wants`, `plaza_snapshot`,
+// `plaza_restore`) in a child. Every restart occurs *after* SQLite
+// commit and before a TCP reply.
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";

@@ -3,6 +3,8 @@ id = "reading-pace"
 name = "Reading Pace"
 version = "0.1.0"
 description = "Distribute unread pages across reading days and estimate time for each session."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

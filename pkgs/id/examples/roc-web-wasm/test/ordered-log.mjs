@@ -3,6 +3,9 @@
 // No arguments. Optional ID_LOG_BASELINE points at prior compiled modules.
 // Oracle: keep the first valid (writer,sequence) entry, then order by
 // logical clock, ASCII writer and sequence. Time only the production calls.
+// ABI contract (`../ABI.md`, `web_*` ABI v1): instantiates compiled
+// browser guests via `WebWasmApp` (`../web/runtime.mjs`) and exercises
+// deterministic UTF-8 event replay and snapshot/restore parity.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";

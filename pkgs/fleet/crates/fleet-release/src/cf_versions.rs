@@ -415,15 +415,19 @@ pub fn select_rollback_target(
     preferred_previous: Option<&VersionId>,
     required_bindings: &BTreeSet<String>,
 ) -> Result<VersionId, CfVersionError> {
+    for binding in required_bindings {
+        validate_binding_name(binding)?;
+    }
     let is_entry_eligible = |c: &RetainedVersion| {
         failed_version != Some(&c.version_id)
             && c.deployable
             && c.sha.is_full()
+            && c.bindings.iter().all(|b| validate_binding_name(b).is_ok())
             && required_bindings.iter().all(|b| c.bindings.contains(b))
     };
 
     let mut disqualified: BTreeSet<&VersionId> = BTreeSet::new();
-    let mut seen: BTreeMap<&VersionId, (u64, &Sha)> = BTreeMap::new();
+    let mut seen: BTreeMap<&VersionId, (u64, &Sha, &BTreeSet<String>)> = BTreeMap::new();
     for c in candidates {
         if !is_entry_eligible(c) {
             disqualified.insert(&c.version_id);
@@ -431,10 +435,10 @@ pub fn select_rollback_target(
         }
         match seen.get(&c.version_id) {
             None => {
-                seen.insert(&c.version_id, (c.generation, &c.sha));
+                seen.insert(&c.version_id, (c.generation, &c.sha, &c.bindings));
             }
-            Some(&(prev_gen, prev_sha)) => {
-                if prev_gen != c.generation || prev_sha != &c.sha {
+            Some(&(prev_gen, prev_sha, prev_bindings)) => {
+                if prev_gen != c.generation || prev_sha != &c.sha || prev_bindings != &c.bindings {
                     disqualified.insert(&c.version_id);
                 }
             }
@@ -2118,5 +2122,38 @@ mod tests {
                 "oracle: tofu-target-deterministic-sorted targets strictly sorted"
             );
         }
+    }
+
+    #[test]
+    fn select_rollback_target_rejects_invalid_bindings_and_divergent_duplicates() {
+        let sha = parse_commit_sha("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
+        let v1 = VersionId::parse("ver-1").unwrap();
+        let bad_req = BTreeSet::from(["BAD BINDING".to_string()]);
+        assert!(matches!(
+            select_rollback_target(&[], None, None, &bad_req),
+            Err(CfVersionError::InvalidBindingName(_))
+        ));
+
+        let req = BTreeSet::from(["KV".to_string()]);
+        let divergent = vec![
+            RetainedVersion {
+                version_id: v1.clone(),
+                sha: sha.clone(),
+                generation: 5,
+                deployable: true,
+                bindings: BTreeSet::from(["KV".to_string()]),
+            },
+            RetainedVersion {
+                version_id: v1,
+                sha,
+                generation: 5,
+                deployable: true,
+                bindings: BTreeSet::from(["KV".to_string(), "D1".to_string()]),
+            },
+        ];
+        assert_eq!(
+            select_rollback_target(&divergent, None, None, &req),
+            Err(CfVersionError::NoRollbackTarget)
+        );
     }
 }

@@ -87,6 +87,60 @@ Portions := {}.{
             Ok({ share: total / ways, remainder: total % ways })
         }
     }
+
+    ## Parse fixed-point decimal text into a Try result instead of returning the invalid sentinel.
+    parse : Str, U64 -> Try(U64, [InvalidAmount])
+    parse = |text, places| {
+        value = amount(text, places)
+        if is_valid(value) {
+            Ok(value)
+        } else {
+            Err(InvalidAmount)
+        }
+    }
+
+    ## Checked fixed-point addition that rejects invalid sentinels and sums reaching invalid.
+    add : U64, U64 -> Try(U64, [InvalidAmount, Overflow])
+    add = |left, right| {
+        if left >= invalid or right >= invalid {
+            Err(InvalidAmount)
+        } else if right >= invalid - left {
+            Err(Overflow)
+        } else {
+            Ok(left + right)
+        }
+    }
+
+    ## Checked fixed-point subtraction that rejects invalid sentinels and negative results.
+    sub : U64, U64 -> Try(U64, [InvalidAmount, Underflow])
+    sub = |left, right| {
+        if left >= invalid or right >= invalid {
+            Err(InvalidAmount)
+        } else if right > left {
+            Err(Underflow)
+        } else {
+            Ok(left - right)
+        }
+    }
+
+    ## Split a valid fixed-point total into up to 64 integer shares whose sum equals total.
+    ## Any remainder is distributed +1 to the earliest shares in order.
+    split_shares : U64, U64 -> Try(List(U64), [InvalidAmount, ZeroWays, TooManyWays])
+    split_shares = |total, ways| {
+        if total >= invalid {
+            Err(InvalidAmount)
+        } else if ways == 0 {
+            Err(ZeroWays)
+        } else if ways > 64 {
+            Err(TooManyWays)
+        } else {
+            base = total / ways
+            rem = total % ways
+            Ok(List.map_with_index(List.repeat(Bool.True, ways), |_, index| {
+                if index < rem { base + 1 } else { base }
+            }))
+        }
+    }
 }
 
 expect Portions.amount("0.01", 2) == 1
@@ -116,3 +170,25 @@ expect Portions.split_even(1000, 4) == Ok({ share: 250, remainder: 0 })
 expect Portions.split_even(0, 5) == Ok({ share: 0, remainder: 0 })
 expect Portions.split_even(Portions.invalid, 2) == Err(InvalidAmount)
 expect Portions.split_even(100, 0) == Err(ZeroWays)
+
+expect Portions.parse("12.34", 2) == Ok(1234)
+expect Portions.parse("1.5", 3) == Ok(1500)
+expect Portions.parse("bad", 2) == Err(InvalidAmount)
+expect Portions.parse("1.234", 2) == Err(InvalidAmount)
+expect Portions.add(125, 375) == Ok(500)
+expect Portions.add(0, 999999999) == Ok(999999999)
+expect Portions.add(999999999, 1) == Err(Overflow)
+expect Portions.add(Portions.invalid, 1) == Err(InvalidAmount)
+expect Portions.add(1, Portions.invalid) == Err(InvalidAmount)
+expect Portions.sub(500, 125) == Ok(375)
+expect Portions.sub(500, 500) == Ok(0)
+expect Portions.sub(100, 101) == Err(Underflow)
+expect Portions.sub(Portions.invalid, 1) == Err(InvalidAmount)
+expect Portions.sub(1, Portions.invalid) == Err(InvalidAmount)
+expect Portions.split_shares(1000, 3) == Ok([334, 333, 333])
+expect Portions.split_shares(1001, 3) == Ok([334, 334, 333])
+expect Portions.split_shares(1000, 4) == Ok([250, 250, 250, 250])
+expect Portions.split_shares(0, 3) == Ok([0, 0, 0])
+expect Portions.split_shares(Portions.invalid, 2) == Err(InvalidAmount)
+expect Portions.split_shares(100, 0) == Err(ZeroWays)
+expect Portions.split_shares(100, 65) == Err(TooManyWays)

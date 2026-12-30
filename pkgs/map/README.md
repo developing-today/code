@@ -23,3 +23,11 @@ plan is as follows
 - after you can connect to any which database and query multiple databases with cypher and stuff
 - come back and input real auth
 - oh god nix buck deploying with nixos i might die
+
+## Scheduled CI coverage
+
+Nightly build, vet, and module-tidiness verification for `pkgs/map` runs via `.github/workflows/map-build.yml` and is tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+
+- `.github/workflows/map-build.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, per-ref concurrency group with `cancel-in-progress: true`). It uses `pkgs/map/go.mod` and `pkgs/map/go.sum` to verify module tidiness, build, and vet `pkgs/map`.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever this scheduled workflow cadence or target changes.

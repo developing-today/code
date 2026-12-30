@@ -165,6 +165,31 @@ Qr := {}.{
         }
     }
 
+    ## Side length in modules (`17 + 4 * version`) for a QR symbol version.
+    version_size : U8 -> U64
+    version_size = |version| 17.U64 + 4.U64 * U8.to_u64(version)
+
+    ## Total number of modules stored in the matrix (`size * size` when valid).
+    module_count : QrMatrix -> U64
+    module_count = |qr| List.len(qr.modules)
+
+    ## Count of dark (`Bool.True`) modules in the matrix.
+    dark_module_count : QrMatrix -> U64
+    dark_module_count = |qr| List.fold(qr.modules, 0.U64, |acc, dark| if dark { acc + 1 } else { acc })
+
+    ## Rendered side length in modules including the standard quiet zone on both sides.
+    total_size_with_quiet : QrMatrix -> U64
+    total_size_with_quiet = |qr| qr.size + 2 * quiet_zone
+
+    ## True when `text` is non-empty and every byte belongs to the 45-character
+    ## ISO/IEC 18004 QR Alphanumeric character set.
+    is_alphanumeric_text : Str -> Bool
+    is_alphanumeric_text = |text| {
+        bytes = Str.to_utf8(text)
+        len = List.len(bytes)
+        len > 0 and all_alnum(bytes, 0, len)
+    }
+
     # =========================================================================
     # Renderers: SVG (`id-core/src/qr.rs` exact), Halfblock, ASCII
     # =========================================================================
@@ -1735,6 +1760,23 @@ expect {
             }
             Qr.decode_matrix(corrupted, qr.size) == Err(ReedSolomonError)
         }
+        Err(_) => Bool.False
+    }
+}
+
+# Matrix dimension, density, quiet-zone, and alphanumeric-set queries
+expect Qr.version_size(1.U8) == 21
+expect Qr.version_size(10.U8) == 57
+expect Qr.is_alphanumeric_text("HELLO WORLD 123") == Bool.True
+expect Qr.is_alphanumeric_text("hello") == Bool.False
+expect Qr.is_alphanumeric_text("") == Bool.False
+expect {
+    match Qr.encode("HELLO", M) {
+        Ok(qr) =>
+            Qr.module_count(qr) == qr.size * qr.size
+            and Qr.total_size_with_quiet(qr) == qr.size + 8
+            and Qr.dark_module_count(qr) > 0
+            and Qr.dark_module_count(qr) < Qr.module_count(qr)
         Err(_) => Bool.False
     }
 }

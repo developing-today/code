@@ -56,7 +56,10 @@ fn base_body_entries(key: &SigningKey, payload: &[u8]) -> Vec<(Value, Value)> {
             Value::Text("key".into()),
             Value::Bytes(key.verifying_key().to_bytes().to_vec()),
         ),
-        (Value::Text("suite".into()), Value::Text(SUITE_ED25519.into())),
+        (
+            Value::Text("suite".into()),
+            Value::Text(SUITE_ED25519.into()),
+        ),
         (
             Value::Text("payload_id".into()),
             Value::Map(vec![
@@ -139,7 +142,13 @@ fn corpus_oversized_cbor_declared_lengths_reject_without_oom() {
         let err = gate
             .admit_canonical(&case.wire, &ctx("alice"))
             .expect_err(case.id);
-        assert_eq!(err.class(), case.expected_class, "{} ({})", case.id, case.contract_ref);
+        assert_eq!(
+            err.class(),
+            case.expected_class,
+            "{} ({})",
+            case.id,
+            case.contract_ref
+        );
         assert!(
             matches!(
                 err,
@@ -171,7 +180,11 @@ fn corpus_label_and_fixed_field_length_bounds_reject_at_stage_1() {
         let mut entries = base_body_entries(&alice, &payload);
         replace_entry(&mut entries, field, Value::Text(label));
         cases.push(LengthCase {
-            id: if field == "domain" { "domain_label_bound" } else { "context_label_bound" },
+            id: if field == "domain" {
+                "domain_label_bound"
+            } else {
+                "context_label_bound"
+            },
             wire: wrap_envelope_wire(Value::Map(entries), payload.clone(), dummy_sig.clone()),
             expected_class: "malformed",
             contract_ref: "signed_envelope.rs:64, 385-399; admission_gate.rs:507",
@@ -208,8 +221,14 @@ fn corpus_label_and_fixed_field_length_bounds_reject_at_stage_1() {
             &mut entries,
             "payload_id",
             Value::Map(vec![
-                (Value::Text("digest".into()), Value::Bytes(vec![0xaa; bad_len])),
-                (Value::Text("profile".into()), Value::Text(RAW.token().into())),
+                (
+                    Value::Text("digest".into()),
+                    Value::Bytes(vec![0xaa; bad_len]),
+                ),
+                (
+                    Value::Text("profile".into()),
+                    Value::Text(RAW.token().into()),
+                ),
             ]),
         );
         cases.push(LengthCase {
@@ -221,9 +240,7 @@ fn corpus_label_and_fixed_field_length_bounds_reject_at_stage_1() {
     }
 
     for (idx, case) in cases.iter().enumerate() {
-        let err = gate
-            .admit_canonical(&case.wire, &ctx("alice"))
-            .unwrap_err();
+        let err = gate.admit_canonical(&case.wire, &ctx("alice")).unwrap_err();
         assert_eq!(
             err.class(),
             case.expected_class,
@@ -232,7 +249,10 @@ fn corpus_label_and_fixed_field_length_bounds_reject_at_stage_1() {
             case.contract_ref
         );
         assert!(
-            matches!(err, AdmissionRejection::Malformed(EnvelopeError::Field { .. })),
+            matches!(
+                err,
+                AdmissionRejection::Malformed(EnvelopeError::Field { .. })
+            ),
             "case #{idx} {} expected Malformed(Field), got {err:?}",
             case.id
         );

@@ -1,4 +1,7 @@
 //! Fixture only: placement proposals for one object; no real operation is sent.
+//!
+//! Pure native Rust placement-policy unit fixture; invokes no Wasm guest ABI
+//! exports (see `../roc-world/ABI.md` for Plaza Wasm32 guest ABI v1).
 
 const OBJECT_BYTES: u64 = 4096;
 const REGIONS: usize = 4;
@@ -83,13 +86,19 @@ fn sustained_locality_improves_without_looking_at_future_requests() {
 #[test]
 fn one_window_policy_reverses_but_two_windows_ignore_alternating_bursts() {
     let windows = [
-        [0, 20, 0, 0], [20, 0, 0, 0],
-        [0, 20, 0, 0], [20, 0, 0, 0],
-        [0, 20, 0, 0], [20, 0, 0, 0],
+        [0, 20, 0, 0],
+        [20, 0, 0, 0],
+        [0, 20, 0, 0],
+        [20, 0, 0, 0],
+        [0, 20, 0, 0],
+        [20, 0, 0, 0],
     ];
     let eager = replay(&windows, Some(1), 6 * OBJECT_BYTES);
     let planned = replay(&windows, Some(2), 6 * OBJECT_BYTES);
-    assert_eq!((eager.moves, eager.reversals, eager.local_requests), (6, 5, 0));
+    assert_eq!(
+        (eager.moves, eager.reversals, eager.local_requests),
+        (6, 5, 0)
+    );
     assert_eq!(eager.proposed_bytes, 6 * OBJECT_BYTES);
     assert_eq!(planned, replay(&windows, None, 6 * OBJECT_BYTES));
     assert_eq!((planned.moves, planned.local_requests), (0, 60));

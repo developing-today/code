@@ -13,3 +13,5 @@ wasm-tools strip sketch-web.wasm -o sketch-web.wasm.s
 mv sketch-web.wasm.s sketch-web.wasm
 wasm-tools validate sketch-web.wasm
 echo "Built sketch-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget sketch sketch-web.wasm

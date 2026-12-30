@@ -6,7 +6,7 @@ use id_core::graph::term::ObjectRef;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
 
-fn env_ref(n: u8) -> ObjectRef {
+const fn env_ref(n: u8) -> ObjectRef {
     ObjectRef::Envelope(EnvelopeId::from_content_id(ContentId::new(
         HashProfile::RawBlake3_256,
         [n; 32],

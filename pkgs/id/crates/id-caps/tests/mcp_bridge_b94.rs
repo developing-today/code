@@ -46,7 +46,10 @@ fn leave_before_join_is_refused_and_join_then_leave_closes() {
         Err(BridgeError::NotJoined { .. })
     ));
 
-    let joined = session.tool_action("world.join", &json!({"world": "demo", "capability": "guest"}));
+    let joined = session.tool_action(
+        "world.join",
+        &json!({"world": "demo", "capability": "guest"}),
+    );
     assert!(joined.is_ok());
     assert!(session.is_joined());
     let closed = session.tool_action("world.leave", &json!({})).unwrap();

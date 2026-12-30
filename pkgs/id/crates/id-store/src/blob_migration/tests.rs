@@ -1633,7 +1633,8 @@ fn migration_conflict_checks_on_plan_stage_and_execute_waiver_mismatch() {
         Err(BlobMigrationStoreError::Conflict { .. })
     ));
 
-    // Also test None vs Some(waiver) on a non-widening plan (kills M16b None/Some branch).
+    // A tightening plan cannot have its own signed waiver. Replaying a valid
+    // widening waiver against it must fail binding before the record comparison.
     let src_tight = make_plaintext_blob(87, bytes, BlobResidencyScope::Unscoped, &author);
     store.put_with_bytes(&src_tight, bytes).unwrap();
     let tight_plan = make_plan(
@@ -1645,17 +1646,26 @@ fn migration_conflict_checks_on_plan_stage_and_execute_waiver_mismatch() {
         scoped(&["eu-west"]),
         &operator,
     );
-    let tight_w = make_waiver(4, 2, &tight_plan, &issuer);
-    store
+    let original = store
         .migrations()
         .plan_migration(&tight_plan, None, &policy_ctx, 10)
         .unwrap();
     assert!(matches!(
         store
             .migrations()
-            .plan_migration(&tight_plan, Some(&tight_w), &policy_ctx, 11),
-        Err(BlobMigrationStoreError::Conflict { .. })
+            .plan_migration(&tight_plan, Some(&valid_w1), &policy_ctx, 11),
+        Err(BlobMigrationStoreError::Migration(
+            BlobMigrationError::WaiverBindingMismatch { field: "plan_id" }
+        ))
     ));
+    assert_eq!(
+        store
+            .migrations()
+            .get_migration(&tight_plan.plan_id().unwrap())
+            .unwrap()
+            .unwrap(),
+        original
+    );
 
     let k1 = BlobKeyMaterial::keyed_tenant_aead(86, 1, [0x11; 32]).unwrap();
     let k2 = BlobKeyMaterial::keyed_tenant_aead(86, 1, [0x22; 32]).unwrap();

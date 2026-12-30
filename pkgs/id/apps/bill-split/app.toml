@@ -3,6 +3,8 @@ id = "bill-split"
 name = "Bill Split"
 version = "0.1.0"
 description = "Share a bill and tip evenly, down to the last cent."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

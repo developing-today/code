@@ -496,9 +496,7 @@
           }
         ]
       },
-      "steps": [
-        "not-an-object"
-      ],
+      "steps": ["not-an-object"],
       "accepted": false,
       "rejection": "non-object-step"
     }

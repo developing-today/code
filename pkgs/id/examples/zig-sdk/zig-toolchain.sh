@@ -4,6 +4,9 @@
 # pkgs/id/nix/zig-version and the SDK refuses to build under any other
 # compiler, so a drifted toolchain fails loudly instead of producing a
 # guest module the host may reject.
+# ABI reference: guards the pinned Zig toolchain (`../../nix/zig-version`) used
+# by `./src/root.zig` to build import-free `wasm32-freestanding` guests matching
+# `../roc-world/ABI.md` (`plaza_abi_version() -> 1`).
 #
 # Usage: zig-toolchain.sh
 #   Accepts no positional arguments.

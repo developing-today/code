@@ -42,3 +42,8 @@ This supplement synthesizes `rustc` artifact emission (`--emit`), output-path pr
 ## 5. Sources
 
 - [Command-line Arguments -- The rustc Book (Rust Documentation)](https://doc.rust-lang.org/beta/rustc/command-line-arguments.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | `-o` silently ignored in multi-artifact builds | Passing `-o out` alongside `--emit=link,dep-info` without per-kind `=PATH` | Use `--out-dir` or explicit `--emit=link=OUT,dep-info=DEP` in custom build scripts and Bazel/Nix rules |
+  | Broken terminal or refused output on `-o -` | Streaming binary `--emit=obj=-` or `llvm-bc=-` when stdout is attached to a tty | Pipe stdout to a file/consumer or restrict tty streaming to text kinds (`asm`, `llvm-ir`, `mir`, `dep-info`) |
+  | Stale incremental rebuilds in external build systems | Omitting `--emit=dep-info` when invoking `rustc` outside Cargo | Always emit `dep-info` and feed it to the build graph so `include_str!`/`include_bytes!` and module changes trigger rebuilds |

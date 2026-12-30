@@ -1,3 +1,6 @@
 package [Game] {
+    lib: "../../../examples/roc-world/package.roc",
+    live: "../../../packages/id-live/package.roc",
     sim: "../../../packages/id-sim-sdk/package.roc",
+    graph: "../../../packages/id-graph/package.roc",
 }

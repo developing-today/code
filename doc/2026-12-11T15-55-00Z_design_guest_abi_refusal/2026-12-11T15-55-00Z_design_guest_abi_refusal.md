@@ -19,6 +19,14 @@ Narrow command: `cd pkgs/id && cargo test -p id-worlds --lib --features sandbox-
 First commit adds the enum and regression tests before wiring the errors;
 the tests compile but cannot downcast the existing string-only errors.
 
-This is partial IDEA-0010 evidence only. Named compiler-dialect, app-identity
-and state-codec pins plus an install/execute/replay proof remain unimplemented
-by this slice. No persisted format or execution-order change is intended.
+This slice itself delivered `sandbox::AbiRefusal` (`MalformedGetter`,
+`GetterFailed`, `UnsupportedVersion`) and `test_abi_negotiation_refusals_are_classified`
+as partial IDEA-0010 evidence without changing persisted formats or execution order.
+
+**Subsequent implementation status (synced with `pkgs/id/examples/roc-world/ABI.md`):**
+The follow-up guest/library profile pins have since landed in `crates/id-worlds`:
+`sandbox::GuestProfileRefusal` (`IncompletePair`, `MalformedGetter`, `GetterFailed`,
+`UnsupportedVersion`) enforces the optional paired startup getters
+`plaza_compiler_dialect_version() -> i32` (`1` for `roc-v1`) and
+`plaza_state_codec_version() -> i32` (`1` for `utf8-text-v1`), and
+`program_bundle::GuestProfile` validates signed manifest profile pins at install time.

@@ -118,6 +118,40 @@ Word32 := {}.{
         }
     }
 
+    ## Flip bit `index` (0..31).
+    toggle_bit : U32, U64 -> Try(U32, Failure)
+    toggle_bit = |value, index| {
+        if index >= 32 {
+            Err(Failure.ShiftOutOfRange(index))
+        } else {
+            mask = U32.shl_wrap(1, index.to_u8_wrap())
+            Ok(U32.bitwise_xor(value, mask))
+        }
+    }
+
+    ## True when `value` has exactly one bit set.
+    is_power_of_two : U32 -> Bool
+    is_power_of_two = |value| value != 0 and U32.bitwise_and(value, U32.minus_wrap(value, 1)) == 0
+
+    ## Extract little-endian byte lane `lane` (0 = least significant .. 3 = most significant).
+    get_byte : U32, U64 -> Try(U8, Failure)
+    get_byte = |value, lane| {
+        if lane >= 4 {
+            Err(Failure.ShiftOutOfRange(lane))
+        } else {
+            shift_bits = (lane * 8).to_u8_wrap()
+            Ok(U32.bitwise_and(U32.shr_zf_wrap(value, shift_bits), 0xFF).to_u8_wrap())
+        }
+    }
+
+    ## Low 16-bit half of the 32-bit word (`value & 0x0000_FFFF`).
+    low_half : U32 -> U32
+    low_half = |value| U32.bitwise_and(value, 0x0000_FFFF)
+
+    ## High 16-bit half of the 32-bit word (`value >> 16`).
+    high_half : U32 -> U32
+    high_half = |value| U32.shr_zf_wrap(value, 16)
+
     from_unsigned : U64 -> Try(U32, Failure)
     from_unsigned = |value| {
         if value > 4294967295 {
@@ -255,3 +289,30 @@ expect match Word32.set_bit(0, 32, Bool.True) {
     Err(Word32.Failure.ShiftOutOfRange(32)) => Bool.True
     _ => Bool.False
 }
+expect match Word32.toggle_bit(0x0000_0001, 0) {
+    Ok(0) => Bool.True
+    _ => Bool.False
+}
+expect match Word32.toggle_bit(0, 31) {
+    Ok(0x8000_0000) => Bool.True
+    _ => Bool.False
+}
+expect match Word32.toggle_bit(0, 32) {
+    Err(Word32.Failure.ShiftOutOfRange(32)) => Bool.True
+    _ => Bool.False
+}
+expect !Word32.is_power_of_two(0) and Word32.is_power_of_two(1) and
+    Word32.is_power_of_two(0x8000_0000) and !Word32.is_power_of_two(3)
+expect match Word32.get_byte(0x1234_5678, 0) {
+    Ok(0x78) => Bool.True
+    _ => Bool.False
+}
+expect match Word32.get_byte(0x1234_5678, 3) {
+    Ok(0x12) => Bool.True
+    _ => Bool.False
+}
+expect match Word32.get_byte(0x1234_5678, 4) {
+    Err(Word32.Failure.ShiftOutOfRange(4)) => Bool.True
+    _ => Bool.False
+}
+expect Word32.low_half(0x1234_5678) == 0x5678 and Word32.high_half(0x1234_5678) == 0x1234

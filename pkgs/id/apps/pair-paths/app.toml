@@ -3,6 +3,8 @@ id = "pair-paths"
 name = "Pair Paths"
 version = "0.1.0"
 description = "Numberlink-style path puzzle: join each pair of matching endpoints with non-crossing paths that fill every cell of a 5x5 to 8x8 grid. Seeded deals grown from a shuffled Hamiltonian path, so every deal has a full solution."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"
@@ -13,7 +15,7 @@ mode = "adapter"
 route = "/pair-paths"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "text"
 line_mode = true
 wasm_bundle = "web/pair-paths-web.wasm"

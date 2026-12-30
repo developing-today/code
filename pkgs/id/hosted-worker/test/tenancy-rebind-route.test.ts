@@ -27,7 +27,9 @@ const NOW = "2026-12-10T00:00:00Z";
 function database(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
-  const migrations = readdirSync(migrationsDir).filter((file) => file.endsWith(".sql")).sort();
+  const migrations = readdirSync(migrationsDir)
+    .filter((file) => file.endsWith(".sql"))
+    .sort();
   db.exec(migrations.map((file) => readFileSync(join(migrationsDir, file), "utf8")).join("\n"));
   db.prepare(
     "INSERT INTO account (account_id, sub, email_contact, created_at, state, tier) VALUES ('acct', 'subject', NULL, ?, 'active', 'standard')",
@@ -117,8 +119,9 @@ test("signed rebind route writes through the central registry using the Rust wir
   const oldKey = await signer();
   const newKey = await signer();
   const service = await signer();
-  db.prepare("INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'acct', ?, 'active', ?)")
-    .run(BINDING, oldKey.publicHex, NOW);
+  db.prepare(
+    "INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'acct', ?, 'active', ?)",
+  ).run(BINDING, oldKey.publicHex, NOW);
   const record = await signedRecord(service, newKey, oldKey.publicHex);
 
   const response = await worker.fetch(post(rustWireRecord(record)), {
@@ -142,8 +145,9 @@ test("the rebind route refuses a forged service signature without changing the b
   const newKey = await signer();
   const trustedService = await signer();
   const otherService = await signer();
-  db.prepare("INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'acct', ?, 'active', ?)")
-    .run(BINDING, oldKey.publicHex, NOW);
+  db.prepare(
+    "INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'acct', ?, 'active', ?)",
+  ).run(BINDING, oldKey.publicHex, NOW);
   const forged = await signedRecord(otherService, newKey, oldKey.publicHex);
 
   const response = await worker.fetch(post(rustWireRecord(forged)), {
@@ -152,16 +156,103 @@ test("the rebind route refuses a forged service signature without changing the b
   } as never);
 
   assert.equal(response.status, 403);
-  assert.equal((await response.json() as { error: string }).error, "rebind_record_unverified");
+  assert.equal(((await response.json()) as { error: string }).error, "rebind_record_unverified");
   assert.equal(db.prepare("SELECT iroh_id FROM binding WHERE binding_id = ?").get(BINDING)?.iroh_id, oldKey.publicHex);
 });
 
 test("the rebind route fails closed until its trusted service key and registry are configured", async () => {
   const response = await worker.fetch(post({}), {} as never);
   assert.equal(response.status, 503);
-  assert.equal((await response.json() as { error: string }).error, "rebind_service_unconfigured");
+  assert.equal(((await response.json()) as { error: string }).error, "rebind_service_unconfigured");
 });
 
 test("the canonical signature domain matches the hosted binding service", () => {
   assert.equal(REBIND_RECORD_DOMAIN, "id-rebind-record/v1");
+});
+
+test("a committed rebind tells the binding's UserDO, in its own jurisdiction only, to drop its registry stamp", async () => {
+  const db = database();
+  const oldKey = await signer();
+  const newKey = await signer();
+  const service = await signer();
+  db.prepare(
+    "INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'acct', ?, 'active', ?)",
+  ).run(BINDING, oldKey.publicHex, NOW);
+  db.prepare(
+    "INSERT INTO tenant_db (tenant_id, participant_kind, turso_db_id, turso_db_url, jurisdiction, backend, state, schema_version, created_at) VALUES (?, 'user_hosted', 'db', 'https://db.example', 'eu', 'turso', 'active', 1, ?)",
+  ).run(BINDING, NOW);
+  const calls: { jurisdiction: string[]; name: string[]; paths: string[]; drop: (string | null)[] } = {
+    jurisdiction: [],
+    name: [],
+    paths: [],
+    drop: [],
+  };
+  const users = {
+    jurisdiction(j: string) {
+      calls.jurisdiction.push(j);
+      return users;
+    },
+    idFromName(name: string) {
+      calls.name.push(name);
+      return { name };
+    },
+    get() {
+      return {
+        async fetch(r: Request) {
+          calls.paths.push(`${r.method} ${new URL(r.url).pathname}`);
+          calls.drop.push(r.headers.get("x-hosted-registry-drop"));
+          return new Response(null, { status: 204 });
+        },
+      };
+    },
+  };
+  const record = await signedRecord(service, newKey, oldKey.publicHex);
+  const response = await worker.fetch(post(rustWireRecord(record)), {
+    TENANCY_DB: registryDatabase(db),
+    REBIND_SERVICE_PUBLIC_KEY: service.publicHex,
+    USERS: users,
+  } as never);
+  assert.equal(response.status, 200);
+  assert.deepEqual(calls, {
+    jurisdiction: ["eu"],
+    name: [BINDING],
+    paths: ["POST /v1/registry/drop"],
+    drop: ["1"],
+  });
+});
+
+test("a refused rebind drops nothing", async () => {
+  const db = database();
+  const oldKey = await signer();
+  const newKey = await signer();
+  const service = await signer();
+  const forger = await signer();
+  db.prepare(
+    "INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'acct', ?, 'active', ?)",
+  ).run(BINDING, oldKey.publicHex, NOW);
+  let fetched = 0;
+  const users = {
+    jurisdiction() {
+      return users;
+    },
+    idFromName(name: string) {
+      return { name };
+    },
+    get() {
+      return {
+        async fetch() {
+          fetched++;
+          return new Response(null, { status: 204 });
+        },
+      };
+    },
+  };
+  const record = await signedRecord(forger, newKey, oldKey.publicHex);
+  const response = await worker.fetch(post(rustWireRecord(record)), {
+    TENANCY_DB: registryDatabase(db),
+    REBIND_SERVICE_PUBLIC_KEY: service.publicHex,
+    USERS: users,
+  } as never);
+  assert.equal(response.status, 403);
+  assert.equal(fetched, 0);
 });

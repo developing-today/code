@@ -2679,3 +2679,11 @@ test("Round 5 micro-fix regressions • ORA-RANK-TRUST C1/slash/isOffline/groupB
 });
 
 
+
+test("Warehouse map origin uses map coordinates rather than the Iris dial format", () => {
+  const mapAtOrigin = { heading: "MAP  /  0,0", x: "0", y: "0", searchVisible: true, canvasVisible: true };
+  assert.doesNotThrow(() => assertOracle("ORA-WAREHOUSE-TUBE", { mapAtOrigin }));
+  for (const bad of [{ heading: "FREIGHT  /  0. 0." }, { y: "1" }, { searchVisible: false }, { canvasVisible: false }]) {
+    assert.throws(() => assertOracle("ORA-WAREHOUSE-TUBE", { mapAtOrigin: { ...mapAtOrigin, ...bad } }), OracleAssertionError);
+  }
+});

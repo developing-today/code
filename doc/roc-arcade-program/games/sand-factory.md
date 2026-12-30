@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `sand-factory` |
-| **Title** | Sand Factory |
-| **Status** | `branch-ci-gated` |
-| **Type** | `game` |
-| **Genre / Tags / Era** | Falling-sand physics / factory automation; cellular-automata, conveyors, blueprints; sandbox |
-| **Catalog Issue(s)** | #28437, #28445 (Set 1 falling-sand/cellular automata), #28446 (Set 2 factory/automation) |
-| **Program Issue(s)** | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`) |
-| **Code Location** | `Branch `55089d57d0`: `pkgs/id/apps/sand-factory/` (CI-gated awaiting Roc CI)` |
-| **Drive Provenance** | ROC Arcade Program Wave 4 (`4d1264a9`) & raw games essay (`1CugsgkniYeoTeDmWuqjV7NqkcL75WQd9_AMtB0ymr1g`). |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| Field                  | Value                                                                                                      |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Slug**               | `sand-factory`                                                                                             |
+| **Title**              | Sand Factory                                                                                               |
+| **Status**             | `branch-ci-gated`                                                                                          |
+| **Type**               | `game`                                                                                                     |
+| **Genre / Tags / Era** | Falling-sand physics / factory automation; cellular-automata, conveyors, blueprints; sandbox               |
+| **Catalog Issue(s)**   | #28437, #28445 (Set 1 falling-sand/cellular automata), #28446 (Set 2 factory/automation)                   |
+| **Program Issue(s)**   | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`)                            |
+| **Code Location**      | `Branch `55089d57d0`: `pkgs/id/apps/sand-factory/` (CI-gated awaiting Roc CI)`                             |
+| **Drive Provenance**   | ROC Arcade Program Wave 4 (`4d1264a9`) & raw games essay (`1CugsgkniYeoTeDmWuqjV7NqkcL75WQd9_AMtB0ymr1g`). |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                               |
 
 ## Core Concept
 
@@ -47,11 +47,11 @@ Hybrid falling-sand physics simulator and factory logistics game combining cellu
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Purity / perms | `pure` (`graph`, `graph.read`) |
-| Targets | `roc-world`, `roc-web-wasm`, `roc-stdio` |
-| Route | `/sand-factory` |
+| Field          | Value / Target                           |
+| -------------- | ---------------------------------------- |
+| Purity / perms | `pure` (`graph`, `graph.read`)           |
+| Targets        | `roc-world`, `roc-web-wasm`, `roc-stdio` |
+| Route          | `/sand-factory`                          |
 
 ## UX & Accessibility Rules
 

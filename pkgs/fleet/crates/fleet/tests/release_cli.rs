@@ -4,8 +4,17 @@
 
 use std::process::{Command, Output};
 
+/// Resolves the `fleet` binary under test (#24851): a runtime
+/// `CARGO_BIN_EXE_fleet` (set when the test package has been
+/// relocated) wins over the compile-time path Cargo baked in.
+fn fleet_bin() -> std::path::PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_fleet")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_fleet")))
+}
+
 fn fleet(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_fleet"))
+    Command::new(fleet_bin())
         .args(args)
         .output()
         .expect("spawn fleet binary")
@@ -255,7 +264,7 @@ fn fleet_build_missing_git_fails_closed_exit_3() {
     fs::write(tmp.path().join("a.txt"), "dirty\n").unwrap();
 
     let repo_arg = tmp.path().to_string_lossy().into_owned();
-    let out = Command::new(env!("CARGO_BIN_EXE_fleet"))
+    let out = Command::new(fleet_bin())
         .env("PATH", "")
         .args([
             "build",
@@ -300,7 +309,7 @@ fn fleet_build_relative_deploy_dir_never_falls_back_to_cwd() {
     fs::write(cwd_typo.join("x.txt"), "dirty\n").unwrap();
 
     let repo_arg = repo.path().to_string_lossy().into_owned();
-    let out = Command::new(env!("CARGO_BIN_EXE_fleet"))
+    let out = Command::new(fleet_bin())
         .current_dir(cwd_dir.path())
         .args([
             "build",

@@ -39,10 +39,11 @@ fn every_kind_subscribes_to_the_full_delta_vocabulary() {
             kind.spec().id
         );
         assert!(kind.spec().subscription.initial_page_ceiling > 0);
-        assert!(kind
-            .spec()
-            .required_capabilities
-            .contains(&"graph.subscribe"));
+        assert!(
+            kind.spec()
+                .required_capabilities
+                .contains(&"graph.subscribe")
+        );
     }
 }
 

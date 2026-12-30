@@ -80,11 +80,19 @@ could not be read at all.
 
 1. Worker sets `drain-due:<kind>` (count leg on append, age leg on
    its 5-minute cron).
-2. The detector on the Muse host polls those keys; when any are
-   set it wakes Muse with the `event-drain` hook, naming the due
-   kinds.
+2. The detector on the Muse host (`detector/event-drain.json`:
+   `poll_interval_secs: 60`, `script_timeout_secs: 600`) polls those
+   keys; when any are set it wakes Muse with the `event-drain` hook,
+   naming the due kinds.
 3. Muse runs `drain_events.py --run` for the named kinds and
    surfaces the report.
 4. The runner clears each signal only after advancing its cursor;
    a failed drain leaves the signal set, so the next detector
    pass wakes Muse again.
+
+## CI schedule
+
+`test_drain_events.py` runs daily in CI inside
+`.github/workflows/scripts-test.yml` (`17 7 * * *` UTC +
+`workflow_dispatch`, #17716); see
+`../../../doc/fleet-schedule-registry.md`.

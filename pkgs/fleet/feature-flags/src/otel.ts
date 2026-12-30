@@ -7,35 +7,29 @@
  * Ref #25909.
  */
 
-import type { EvaluationResult } from './evaluator.ts';
-import { CONTROL_CHAR_PATTERN, hasControlChars, sha256Hex } from './schema.ts';
+import type { EvaluationResult } from "./evaluator.ts";
+import { CONTROL_CHAR_PATTERN, hasControlChars, sha256Hex } from "./schema.ts";
 
-export type OtelFeatureFlagReason =
-  | 'static'
-  | 'disabled'
-  | 'targeting_match'
-  | 'split'
-  | 'default'
-  | 'error';
+export type OtelFeatureFlagReason = "static" | "disabled" | "targeting_match" | "split" | "default" | "error";
 
 export type OtelFeatureFlagErrorType =
-  | 'flag_not_found'
-  | 'invalid_context'
-  | 'parse_error'
-  | 'type_mismatch'
-  | 'general';
+  | "flag_not_found"
+  | "invalid_context"
+  | "parse_error"
+  | "type_mismatch"
+  | "general";
 
 export interface OtelFeatureFlagEvaluationAttributes {
-  'feature_flag.key': string;
-  'feature_flag.provider.name': string;
-  'feature_flag.result.reason': OtelFeatureFlagReason;
-  'feature_flag.variant'?: string;
-  'feature_flag.context.id'?: string;
-  'feature_flag.error.type'?: OtelFeatureFlagErrorType;
+  "feature_flag.key": string;
+  "feature_flag.provider.name": string;
+  "feature_flag.result.reason": OtelFeatureFlagReason;
+  "feature_flag.variant"?: string;
+  "feature_flag.context.id"?: string;
+  "feature_flag.error.type"?: OtelFeatureFlagErrorType;
 }
 
 export interface OtelFeatureFlagEvaluationEvent {
-  name: 'feature_flag.evaluation';
+  name: "feature_flag.evaluation";
   timestamp: string;
   attributes: OtelFeatureFlagEvaluationAttributes;
 }
@@ -55,46 +49,43 @@ export interface FormatEvaluationEventOptions {
   timestamp?: string | Date;
 }
 
-export const DEFAULT_PROVIDER_NAME = 'developing-today-ofrep';
+export const DEFAULT_PROVIDER_NAME = "developing-today-ofrep";
 
-const CONTROL_CHAR_GLOBAL = new RegExp(CONTROL_CHAR_PATTERN.source, 'g');
+const CONTROL_CHAR_GLOBAL = new RegExp(CONTROL_CHAR_PATTERN.source, "g");
 
-const REASON_MAP: Readonly<Record<EvaluationResult['reason'], OtelFeatureFlagReason>> = {
-  STATIC: 'static',
-  DISABLED: 'disabled',
-  TARGETING_MATCH: 'targeting_match',
-  SPLIT: 'split',
-  DEFAULT: 'default',
-  ERROR: 'error',
+const REASON_MAP: Readonly<Record<EvaluationResult["reason"], OtelFeatureFlagReason>> = {
+  STATIC: "static",
+  DISABLED: "disabled",
+  TARGETING_MATCH: "targeting_match",
+  SPLIT: "split",
+  DEFAULT: "default",
+  ERROR: "error",
 };
 
 const ERROR_TYPE_MAP: Readonly<Record<string, OtelFeatureFlagErrorType>> = {
-  FLAG_NOT_FOUND: 'flag_not_found',
-  INVALID_CONTEXT: 'invalid_context',
-  PARSE_ERROR: 'parse_error',
-  TYPE_MISMATCH: 'type_mismatch',
-  GENERAL: 'general',
+  FLAG_NOT_FOUND: "flag_not_found",
+  INVALID_CONTEXT: "invalid_context",
+  PARSE_ERROR: "parse_error",
+  TYPE_MISMATCH: "type_mismatch",
+  GENERAL: "general",
 };
 
 function resolveTimestamp(input?: string | Date): string {
   if (input instanceof Date) {
     return input.toISOString();
   }
-  if (typeof input === 'string' && input.length > 0) {
+  if (typeof input === "string" && input.length > 0) {
     return input;
   }
   return new Date().toISOString();
 }
 
 function stripControlChars(value: string): string {
-  return value.replace(CONTROL_CHAR_GLOBAL, '');
+  return value.replace(CONTROL_CHAR_GLOBAL, "");
 }
 
-function sanitizeContextId(
-  contextId: string | undefined,
-  hashContextId: boolean,
-): string | undefined {
-  if (typeof contextId !== 'string' || contextId.length === 0) {
+function sanitizeContextId(contextId: string | undefined, hashContextId: boolean): string | undefined {
+  if (typeof contextId !== "string" || contextId.length === 0) {
     return undefined;
   }
   if (hashContextId) {
@@ -115,39 +106,36 @@ export function formatEvaluationEvent(
   options: FormatEvaluationEventOptions = {},
 ): OtelFeatureFlagEvaluationEvent {
   const providerName =
-    typeof options.providerName === 'string' &&
+    typeof options.providerName === "string" &&
     options.providerName.length > 0 &&
     !hasControlChars(options.providerName)
       ? options.providerName
       : DEFAULT_PROVIDER_NAME;
 
-  const safeKey = typeof result.key === 'string' ? stripControlChars(result.key) : '';
+  const safeKey = typeof result.key === "string" ? stripControlChars(result.key) : "";
 
   const attributes: OtelFeatureFlagEvaluationAttributes = {
-    'feature_flag.key': safeKey,
-    'feature_flag.provider.name': providerName,
-    'feature_flag.result.reason': REASON_MAP[result.reason] ?? 'error',
+    "feature_flag.key": safeKey,
+    "feature_flag.provider.name": providerName,
+    "feature_flag.result.reason": REASON_MAP[result.reason] ?? "error",
   };
 
-  if (result.reason === 'ERROR') {
-    attributes['feature_flag.error.type'] = ERROR_TYPE_MAP[result.errorCode] ?? 'general';
-  } else if (typeof result.variant === 'string' && result.variant.length > 0) {
+  if (result.reason === "ERROR") {
+    attributes["feature_flag.error.type"] = ERROR_TYPE_MAP[result.errorCode] ?? "general";
+  } else if (typeof result.variant === "string" && result.variant.length > 0) {
     const safeVariant = stripControlChars(result.variant);
     if (safeVariant.length > 0) {
-      attributes['feature_flag.variant'] = safeVariant;
+      attributes["feature_flag.variant"] = safeVariant;
     }
   }
 
-  const safeContextId = sanitizeContextId(
-    options.contextId,
-    options.hashContextId ?? true,
-  );
+  const safeContextId = sanitizeContextId(options.contextId, options.hashContextId ?? true);
   if (safeContextId !== undefined) {
-    attributes['feature_flag.context.id'] = safeContextId;
+    attributes["feature_flag.context.id"] = safeContextId;
   }
 
   return {
-    name: 'feature_flag.evaluation',
+    name: "feature_flag.evaluation",
     timestamp: resolveTimestamp(options.timestamp),
     attributes,
   };

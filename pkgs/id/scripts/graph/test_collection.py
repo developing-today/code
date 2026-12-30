@@ -64,6 +64,17 @@ class CollectionBoundaryTests(unittest.TestCase):
             _sources(["\ud800"])
         self.assertEqual(_sources(["b", "a"]), ["a", "b"])
 
+    def test_file_sizes_reach_the_shared_safe_integer_limit(self):
+        # Oracle: JavaScript's Number.MAX_SAFE_INTEGER, the limit graph/pack.mjs
+        # and portable_graph.rs share.
+        self.assertEqual(MAX_PAYLOAD, 9007199254740991)
+        base = {"kind": "file", "hash": SUBJECT, "label": "big", "sources": [], "format": "bytes"}
+        for size in ((1 << 30) + 1, 5 << 30, MAX_PAYLOAD):
+            validate({**base, "size": size})
+        for size in (MAX_PAYLOAD + 1, -1, True, 1.0):
+            with self.assertRaises(ValueError):
+                validate({**base, "size": size})
+
     def test_copy_exact_size_capped(self):
         with self.assertRaises(ValueError):
             copy_exact(io.BytesIO(b""), None, MAX_PAYLOAD + 1)

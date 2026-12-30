@@ -7,7 +7,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { GitHubAppConfig } from "../src/config.ts";
+import {
+  configFromEnv,
+  parsePersonalHostsYml,
+  type GitHubAppConfig,
+  type GitHubCredentialPoolConfig,
+} from "../src/config.ts";
 import { AppRotationGitHubWriter, type FetchFn } from "../src/github.ts";
 
 const NOW_MS = Date.parse("2026-11-22T20:00:00.000Z");
@@ -539,4 +544,133 @@ test("reads fail over on rate-limit refusals and surface real failures", async (
       return true;
     },
   );
+});
+
+// --- Multi-credential 3-App + personal-last pool (#32361) ---
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+test("#32361: configFromEnv parses 3 Apps + personal-last pool, hosts.yml, and drops only malformed legs", () => {
+  const keyB64 = bytesToBase64Url(appPkcs8);
+  const cfg = configFromEnv({
+    GITHUB_APP_ID: "5612056",
+    GITHUB_APP_PRIVATE_KEY_PKCS8: keyB64,
+    GITHUB_APP_INSTALLATION_IDS: "101",
+    GITHUB_APP_DEVTODAY_ID: "2002",
+    GITHUB_APP_DEVTODAY_PRIVATE_KEY_PKCS8: keyB64,
+    GITHUB_APP_DEVTODAY_INSTALLATION_IDS: "202",
+    GITHUB_APP_BACKUP_ID: "not-a-number",
+    GITHUB_APP_BACKUP_PRIVATE_KEY_PKCS8: keyB64,
+    GITHUB_APP_BACKUP_INSTALLATION_IDS: "303",
+    GITHUB_PERSONAL_HOSTS_YML: [
+      "github.com:",
+      '  user: "owner-login"',
+      '  oauth_token: "ghp_exampletokenvalue12345"',
+    ].join("\n"),
+  });
+
+  assert.equal(cfg.github?.appId, "5612056");
+  assert.ok(cfg.githubPool);
+  assert.deepEqual(cfg.githubPool.order, ["fleet", "devtoday", "backup", "personal"]);
+  assert.deepEqual(
+    cfg.githubPool.apps.map((a) => a.slug),
+    ["fleet", "devtoday"],
+  );
+  assert.equal(cfg.githubPool.personal?.actor, "owner-login");
+  assert.equal(cfg.githubPool.personal?.token, "ghp_exampletokenvalue12345");
+
+  assert.equal(parsePersonalHostsYml("github.com:\n  oauth_token: short\n"), null);
+  assert.equal(
+    parsePersonalHostsYml("github.example.com:\n  oauth_token: ghp_otherhost123456\n")?.token,
+    "ghp_otherhost123456",
+  );
+});
+
+test("#32361: pool order tries fleet -> devtoday -> backup -> personal strictly last", async () => {
+  const pool: GitHubCredentialPoolConfig = {
+    order: ["fleet", "devtoday", "backup", "personal"],
+    apps: [
+      { slug: "fleet", appId: "1", privateKeyPkcs8: appPkcs8, installationIds: [11] },
+      { slug: "devtoday", appId: "2", privateKeyPkcs8: appPkcs8, installationIds: [22] },
+      { slug: "backup", appId: "3", privateKeyPkcs8: appPkcs8, installationIds: [33] },
+    ],
+    personal: { token: "ghp_personal_last_token", actor: "owner" },
+  };
+  const attemptOrder: string[] = [];
+  const fetchFn: FetchFn = async (url, init) => {
+    const ex = /\/app\/installations\/(\d+)\/access_tokens$/.exec(url);
+    if (ex) {
+      return jsonResponse(201, {
+        token: `tok-${ex[1]}`,
+        expires_at: new Date(NOW_MS + 3600_000).toISOString(),
+      });
+    }
+    const auth = new Headers(init.headers).get("authorization") ?? "";
+    const tok = auth.replace(/^Bearer /, "");
+    attemptOrder.push(tok);
+    if (tok !== "ghp_personal_last_token") {
+      return jsonResponse(429, { message: "secondary rate limit" }, { "retry-after": "60" });
+    }
+    return jsonResponse(200, [{ name: "main", commit: { sha: "a".repeat(40) }, protected: true }]);
+  };
+
+  const writer = new AppRotationGitHubWriter(pool, fetchFn, () => NOW_MS);
+  const res = await writer.listBranches("o/r", { bypassCache: true });
+  assert.deepEqual(attemptOrder, ["tok-11", "tok-22", "tok-33", "ghp_personal_last_token"]);
+  assert.equal(res.meta.identity?.legKey, "personal");
+  assert.equal(res.meta.identity?.kind, "personal");
+  assert.equal(res.meta.identity?.actor, "owner");
+});
+
+test("#32361: cooldowns are isolated per legKey even when two Apps share the same numeric installationId", async () => {
+  let clock = NOW_MS;
+  const pool: GitHubCredentialPoolConfig = {
+    order: ["fleet", "devtoday", "backup", "personal"],
+    apps: [
+      { slug: "fleet", appId: "1", privateKeyPkcs8: appPkcs8, installationIds: [777] },
+      { slug: "devtoday", appId: "2", privateKeyPkcs8: appPkcs8, installationIds: [777] },
+    ],
+    personal: null,
+  };
+  const jwtIssToToken = new Map<string, string>();
+  const calledTokens: string[] = [];
+  const fetchFn: FetchFn = async (url, init) => {
+    const auth = new Headers(init.headers).get("authorization") ?? "";
+    if (url.endsWith("/access_tokens")) {
+      const jwtPayload = JSON.parse(
+        atob(
+          auth
+            .replace(/^Bearer /, "")
+            .split(".")[1]!
+            .replace(/-/g, "+")
+            .replace(/_/g, "/"),
+        ),
+      ) as { iss: string };
+      const tok = `tok-app-${jwtPayload.iss}`;
+      jwtIssToToken.set(jwtPayload.iss, tok);
+      return jsonResponse(201, { token: tok, expires_at: new Date(clock + 3600_000).toISOString() });
+    }
+    const tok = auth.replace(/^Bearer /, "");
+    calledTokens.push(tok);
+    if (tok === "tok-app-1") {
+      return jsonResponse(429, { message: "rate limit" }, { "retry-after": "120" });
+    }
+    return jsonResponse(200, [{ name: "main", commit: { sha: "b".repeat(40) }, protected: true }]);
+  };
+
+  const writer = new AppRotationGitHubWriter(pool, fetchFn, () => clock);
+  const first = await writer.listBranches("o/r", { bypassCache: true });
+  assert.equal(first.meta.identity?.legKey, "app:devtoday:777");
+  assert.deepEqual(calledTokens, ["tok-app-1", "tok-app-2"]);
+
+  // Next call skips cooling app:fleet:777 and goes directly to app:devtoday:777.
+  clock += 10_000;
+  calledTokens.length = 0;
+  const second = await writer.listBranches("o/r", { bypassCache: true });
+  assert.equal(second.meta.identity?.legKey, "app:devtoday:777");
+  assert.deepEqual(calledTokens, ["tok-app-2"]);
 });

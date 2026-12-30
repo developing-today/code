@@ -5,7 +5,7 @@ use p2panda_auth::Access;
 use p2panda_auth::group::{GroupAction, GroupMember};
 use p2panda_core::Hash;
 
-fn key(n: u8) -> [u8; 32] {
+const fn key(n: u8) -> [u8; 32] {
     [n; 32]
 }
 

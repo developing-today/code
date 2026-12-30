@@ -1,3 +1,8 @@
+//! ABI scope: host-side Rust unit/golden test module (`didit`); defines no
+//! C/WASM FFI exports or Roc platform shims. Guest-to-host ABI contracts live
+//! in `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
+//!
 //! Golden tests for the did-it model (design §4 and §8): every worked example
 //! round-trips through canonical CBOR, and the pure evaluator reproduces the
 //! documented verdicts — including a DST day, a wrapping active span, and a

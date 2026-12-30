@@ -1,23 +1,47 @@
 # Data stores: the Turso estate
 
-The estate holds exactly 50 Turso databases. The count is settled: a live `turso db list` on the laptop on 2026-11-23 returned exactly 50 rows, and every name in this chapter is copied from that list. Every database sits in the single Turso group `great-star-lord`; hostnames are all `…-dezren39.aws-us-east-1.turso.io`. The #13844 Turso audit's headline and group arithmetic (Atlas 33 + fleet plane 4 + `muse-meta` 1 + small product stores 4 + frozen 8 = 50) match the live list name for name outside the Atlas shard families.
+## Inventory on 2026-12-24
 
-This book covers 15 of the 50 in full: the seven live PM stores and the frozen eight as one grouped entry. The other 35 are named in the table at the end: 34 with their covering book and chapter from the coverage ledger (the 33 Atlas databases and `fleet-queue`), and `fleet-dispatch-jobs`, the one gap the ledger assigned to the fleet book (its chapter landed in the same programme, PR #13978). Settled ledger arithmetic: 34 covered + 15 PM gaps + 1 fleet gap = 50. Three further stores named in the ledger are D1, not Turso, and close the chapter.
+A read-only `turso db list` returned **46 databases**. This inventory counts names. A database can remain available for rollback after application traffic moves to D1.
 
-Every full entry follows the same shape: what the store is, its shape, its behaviour, and its failure shapes where the survey records them.
+| Group                    | Databases | Coverage                                                                                                                                          |
+| ------------------------ | --------: | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Atlas                    |        33 | The table below maps each database to the Atlas book.                                                                                             |
+| Fleet                    |         4 | `fleet-platform` and `fleet-mirror` are described here. The table below points to the Fleet chapters for `fleet-queue` and `fleet-dispatch-jobs`. |
+| Other application stores |         3 | `muse-meta`, `bedside-and-away` and `great-star-lord` are described here.                                                                         |
+| Recovery copies          |         6 | The following table identifies the source of each copy.                                                                                           |
+
+The 2026-11-23 census listed 50 databases. Ten names from that list are absent in December, and six backup names have appeared. The [migration record](https://github.com/developing-today/code/blob/c3c4418a856c801c77f64d586466cfcd57f8702c/doc/2026-12-23_cloudflare-14866/migration.md) confirms that `notes-submissions` and `voice-line-ledger` moved to D1. The eight frozen staging and recovery databases listed later are also absent. The name comparison alone cannot establish the disposition of their contents.
+
+## Recovery copies
+
+| Turso database                  | Source                                                              |
+| ------------------------------- | ------------------------------------------------------------------- |
+| `d1-backup-fleet-queue-backup`  | Weekly export of the D1 queue backup, separate from the live queue. |
+| `laptop-backup-fleet-metadata`  | Fleet metadata.                                                     |
+| `laptop-backup-pm-projector`    | PM projector state.                                                 |
+| `laptop-backup-ready-for-agent` | Ready for Agent state.                                              |
+| `laptop-backup-t3code-statev2`  | T3Code application state.                                           |
+| `laptop-backup-user-prompts`    | Prompt history.                                                     |
+
+See the [queue backup runbook](https://github.com/developing-today/code/blob/main/infra/fleet-queue-backup/README.md) and [laptop backup schedules](https://github.com/developing-today/code/blob/main/infra/laptop-db-backup/README.md) for how these copies are made. Check the last successful export and restore evidence before relying on a copy.
+
+## Reading the original survey
+
+The entries below retain the 2026-11-23 survey’s table names, sizes and workload measurements. The December migration record identifies the Turso copies of `fleet-platform`, `fleet-queue` and `fleet-dispatch-jobs` as historical or rollback stores, with a documented exception for the fetcher. The D1 databases of the same names serve migrated paths. The Turso `fleet-mirror` still requires a separate parity check.
 
 ## `fleet-platform`
 
-- **What it is:** The PM and dashboard plane store: the `agent_mirror`, quota, aggregator, and ingest families, alerts, and decision events. Per the #13844 audit, this store takes 87% of the estate's writes.
+- **What it is** — The November survey attributed 87% of the estate’s writes to the PM and dashboard store, including quota, ingest, alerts and decision events (#13844).
 - **Shape:** Named table families in the survey record: the alerts tables (`incidents`, `push_subscriptions`, `notification_sends`) behind the alert throat, and `decision_set_events` for decision-set activity.
-- **Behaviour:** The aggregator writes it through the Turso HTTP API — from the laptop, not from a Worker: the #13844 audit named the aggregator and the dashboard as Workers, and both names are the one laptop service `pm-aggregator` (see [The workers](workers.md), D18). The dashboard — that same aggregator UI — reads and writes its ingest families. The quota-check helper reads it over the libsql HTTP protocol with a per-database token fetched by name. Orchestration state is written to it one transaction per pass by the shared-schema writer (`pm-stack/shared-schema/orchestration-writer.py`, #5005, #3142).
+- **Behaviour** — The November aggregator accessed this store over the Turso HTTP API. By December 23, the migration record placed the aggregator, ledger and `ci_events` paths on D1 through the gateway. A libSQL-compatible client alone does not identify the backing store.
 - **Failure shapes:** None recorded in the survey.
 
 ## `fleet-mirror`
 
 - **What it is:** The lagging second copy of the `agent_mirror` dataset, 175 MB.
 - **Behaviour:** A mirror, not a primary: it trails `fleet-platform`'s mirror dataset. The quota-check helper reads it with its own per-database token, fetched by name.
-- **Failure shapes:** None recorded in the survey. Its frozen recovery copy is `fleet-mirror-recovery-stage-20261118`, in the grouped entry below.
+- **Failure shapes** — The survey recorded no failure cases. The historical frozen copy was `fleet-mirror-recovery-stage-20261118`.
 
 ## `muse-meta`
 
@@ -26,7 +50,7 @@ Every full entry follows the same shape: what the store is, its shape, its behav
 - **Behaviour:** The store the fleet's coordination records live in: events, tasks, worker records, notes, and mail messages in one database.
 - **Failure shapes:** None recorded in the survey.
 
-## `notes-submissions`
+## `notes-submissions` (moved to D1)
 
 - **What it is:** The notes submissions product store.
 - **Shape:** Under 250 rows at audit time.
@@ -40,20 +64,20 @@ Every full entry follows the same shape: what the store is, its shape, its behav
 - **Behaviour:** The audit records its size only; no writer or reader is named for it in the survey record.
 - **Failure shapes:** None recorded in the survey.
 
-## `voice-line-ledger`
+## `voice-line-ledger` (moved to D1)
 
 - **What it is:** The voice-line Worker's ledger.
 - **Shape:** 4 rows at audit time.
-- **Behaviour:** Owned by the `voice-line` Worker (see [The workers](workers.md)); the ledger records the voice line's state alongside its Durable Object sessions.
+- **Behaviour** — The `voice-line` Worker now reaches the D1 ledger through VoiceLineGateway. See [The workers](workers.md).
 - **Failure shapes:** None recorded in the survey.
 
 ## `great-star-lord`
 
 - **What it is:** A third-party application's database (Charm/Wish), held in the same Turso estate.
 - **Behaviour:** Standing keep-by-name, zero usage. Per the audit it STAYS on Turso: it is not a migration candidate and no PM component reads or writes it.
-- **Note:** `great-star-lord` is also the name of the Turso group that holds all 50 databases in this chapter. The group name and this database's name are the same string; they are not the same thing.
+- **Note** — The November survey used `great-star-lord` for both a database and its Turso group. Only the database counts toward the inventory.
 
-## The frozen eight (grouped entry)
+## The frozen eight (historical, excluded from the December count)
 
 - **What they are:** Eight frozen staging and recovery copies from 2026-11-17 and 2026-11-18, named in the audit and confirmed name-for-name in the live list:
   - `fleet-supabase-recovery-20261117` — the frozen 2026-11-17 Supabase recovery copy, 422 MB.
@@ -64,8 +88,8 @@ Every full entry follows the same shape: what the store is, its shape, its behav
   - `fleet-platform-batched-stage-20261118` — frozen 2026-11-18 staging copy.
   - `fleet-platform-short-tx-stage-20261118` — frozen 2026-11-18 staging copy.
   - `fleet-mirror-recovery-stage-20261118` — frozen 2026-11-18 staging copy.
-- **Behaviour:** Frozen: no writer or reader is recorded for any of the eight. They are point-in-time copies of the Supabase recovery and of the `fleet-platform` and `fleet-mirror` staging runs.
-- **Disposition:** The audit recommends export-to-object-storage and delete for the eight copies rather than migration. They are assigned to this book so the estate's completion test holds until that decision is taken.
+- **Behaviour** — The survey identified these as point-in-time copies and recorded no active writers or readers.
+- **Disposition** — The audit recommended export and retirement. None of the eight appeared in the 2026-12-24 list.
 - **Failure shapes:** None recorded in the survey.
 
 ## The other 35
@@ -110,7 +134,7 @@ Every full entry follows the same shape: what the store is, its shape, its behav
 
 ## Not Turso: the D1 stores
 
-Three stores named alongside the estate in the ledger and audit are Cloudflare D1 databases, not Turso databases, and are excluded from the 50:
+The following three D1 databases appeared alongside the November inventory. They are outside both Turso counts.
 
 - `decision-events` — the decision-events Worker's sibling D1 database; its schema is the Worker's `schema.sql`. See [The workers](workers.md).
 - `labops-db` — the lab-ops-hub Worker's D1 database, alongside its R2 bucket `labops-files`.

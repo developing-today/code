@@ -198,7 +198,16 @@ pub(crate) fn cbor_map(entries: Vec<(&str, Value)>) -> Value {
     )
 }
 
-/// Validate a bounded, non-empty, non-whitespace-only, NUL- and control-free label.
+/// Return `true` for Unicode bidirectional control characters that can spoof
+/// log or UI rendering of lease labels.
+const fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// Validate a bounded, non-empty, non-whitespace-only, control- and bidi-free label.
 pub(crate) fn check_bounded_label(
     value: &str,
     field: &'static str,
@@ -216,10 +225,10 @@ pub(crate) fn check_bounded_label(
             detail: format!("byte length {} exceeds limit {max_bytes}", value.len()),
         });
     }
-    if value.bytes().any(|b| b < 0x20 || b == 0x7f) {
+    if value.chars().any(|c| c.is_control() || is_bidi_control(c)) {
         return Err(LeaseError::InvalidField {
             field,
-            detail: "must not contain NUL or ASCII control characters".to_owned(),
+            detail: "must not contain NUL, control, or Unicode bidirectional characters".to_owned(),
         });
     }
     Ok(())
@@ -283,6 +292,74 @@ pub(crate) mod sig64_serde {
             deserializer.deserialize_seq(Sig64Visitor)
         } else {
             deserializer.deserialize_bytes(Sig64Visitor)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CborFields, LeaseError, Value, cbor_map, check_bounded_label, encode_canonical};
+
+    #[test]
+    fn check_bounded_label_accepts_valid_and_rejects_control_or_bidi() {
+        assert!(check_bounded_label("world/alpha-1", "resource_id", 64).is_ok());
+        assert!(matches!(
+            check_bounded_label("   ", "resource_id", 64),
+            Err(LeaseError::InvalidField {
+                field: "resource_id",
+                ..
+            })
+        ));
+        assert!(matches!(
+            check_bounded_label("abcdef", "resource_id", 4),
+            Err(LeaseError::InvalidField {
+                field: "resource_id",
+                ..
+            })
+        ));
+        assert!(matches!(
+            check_bounded_label("bad\nline", "reason", 64),
+            Err(LeaseError::InvalidField {
+                field: "reason",
+                ..
+            })
+        ));
+        assert!(matches!(
+            check_bounded_label("c1\u{0085}nel", "resource_id", 64),
+            Err(LeaseError::InvalidField {
+                field: "resource_id",
+                ..
+            })
+        ));
+        assert!(matches!(
+            check_bounded_label("spoof\u{202E}txt", "scope_id", 64),
+            Err(LeaseError::InvalidField {
+                field: "scope_id",
+                ..
+            })
+        ));
+        assert!(matches!(
+            check_bounded_label("iso\u{2066}label", "scope_id", 64),
+            Err(LeaseError::InvalidField {
+                field: "scope_id",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn decode_closed_rejects_unknown_wall_clock_field() {
+        let map = cbor_map(vec![
+            ("expires_at_ms", Value::UInt(1_700_000_000_000)),
+            ("ttl_ms", Value::UInt(5_000)),
+        ]);
+        let encoded = encode_canonical(&map);
+        assert!(encoded.is_ok());
+        if let Ok(bytes) = encoded {
+            assert!(matches!(
+                CborFields::decode_closed(&bytes, &["ttl_ms"]),
+                Err(LeaseError::UnknownField { ref field }) if field == "expires_at_ms"
+            ));
         }
     }
 }

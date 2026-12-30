@@ -1,0 +1,38 @@
+
+OpenTofu used the selected providers to generate the following execution
+plan. Resource actions are indicated with the following symbols:
+  + create
+
+OpenTofu will perform the following actions:
+
+  # terraform_data.nameservers["developing-today.com"] will be created
+  + resource "terraform_data" "nameservers" {
+      + id               = (known after apply)
+      + triggers_replace = {
+          + domain = "developing-today.com"
+          + ns     = "eva.ns.cloudflare.com,robert.ns.cloudflare.com"
+        }
+    }
+
+  # terraform_data.nameservers["developing.today"] will be created
+  + resource "terraform_data" "nameservers" {
+      + id               = (known after apply)
+      + triggers_replace = {
+          + domain = "developing.today"
+          + ns     = "eva.ns.cloudflare.com,robert.ns.cloudflare.com"
+        }
+    }
+
+Plan: 2 to add, 0 to change, 0 to destroy.
+
+Changes to Outputs:
+  + nameservers = [
+      + "eva.ns.cloudflare.com",
+      + "robert.ns.cloudflare.com",
+    ]
+  + target      = "cloudflare"
+
+─────────────────────────────────────────────────────────────────────────────
+
+Note: You didn't use the -out option to save this plan, so OpenTofu can't
+guarantee to take exactly these actions if you run "tofu apply" now.

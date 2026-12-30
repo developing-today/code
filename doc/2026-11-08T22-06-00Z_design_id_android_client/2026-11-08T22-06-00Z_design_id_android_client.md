@@ -220,3 +220,55 @@ These slices are tracked in [#7938 — implement: native Android client v1](http
 | Reimplement pointer events in an Android-only protocol      | Duplicates #1831 and breaks parity with terminal/web/native shells.                                                                                                          |
 | Build the Android UI in Bevy/shared Rust immediately        | #788 selects Bevy for a different native-shell goal; no Android accessibility/lifecycle evidence supports sharing the whole UI. Keep the domain and protocol shared instead. |
 | Automatically host local worlds from the phone              | Violates #790's client-only default and creates unreviewed listener, battery, and authority behavior.                                                                        |
+
+---
+
+## 2026-12-25T21-30-00Z Update: remote-drive shell reaches TUI parity and beyond
+
+Follow-on 4 (shell contract on mobile) and parts of 6 and 7 landed on the
+remote-drive bridge (`crates/id-android-remote`) and the Kotlin app (`android/app`).
+Every slice has a live iroh loopback host test in `crates/id-android-remote/tests/`.
+
+| Capability                                                             | Issue  | PR             | Live test           |
+| ---------------------------------------------------------------------- | ------ | -------------- | ------------------- |
+| Answer `form/1` surfaces with native controls                          | #29878 | #29882         | `live_form.rs`      |
+| Read and send world chat                                               | #30232 | #30566         | `live_chat.rs`      |
+| List a world's records, a page at a time                               | #30665 | #30935         | `live_records.rs`   |
+| List and read public documents                                         | #30953 | #31368         | `live_documents.rs` |
+| Resume a dropped session from its last event                           | #31398 | #31490         | `live_resume.rs`    |
+| Phone provider v1: `client.notify` hints, opt-in, foreground only (§5) | #31492 | #31582         | `live_provider.rs`  |
+| Screen patches applied on the held screen                              | #31584 | #31815         | `live_patches.rs`   |
+| Chat and records in the recorded conformance session                   | #18570 | #31922         | `suite_session.rs`  |
+| Put small files (≤ 4 KiB) into a world as blobs                        | #32029 | #32035, #32097 | `live_blobs.rs`     |
+| Binary MessagePack screen patches, compressed when smaller             | #32055 | #32057         | `live_patches.rs`   |
+| Pick a world from the host's public directory                          | #32081 | #32082         | `live_directory.rs` |
+| Keep the session across rotation and system pickers (§7)               | #7938  | #32097, #32117 | APK build only      |
+| Share a world: mint a narrower capability for a friend                 | #32141 | #32142         | `live_share.rs`     |
+
+The Android capability statement now sends every client frame the TUI shell
+sends, plus `pointer`, `documents`/`document`, `provider_offer`/`provider_reply`,
+`directory` and `attenuate`. It presents `blob_stored`, `invite` and `worlds` as
+well. Its only exclude is world hosting, which §6 keeps out of v1. The Android
+shell is also the first to offer `screen_msgpack` and `screen_compress`.
+
+Host-side changes made for the phone, each a new `code` on an `error` frame that
+leaves the session up: `documents_fetch_failed`, `document_fetch_failed`,
+`blob_put_failed` and `delegation_failed` (`book/reference/websockets.md`).
+
+Still open on this design:
+
+- §2 Keystore/StrongBox custody (lane 2, #22205, #31373) and §3 local journal
+  and offline sync. The bridge is remote-only.
+- §7 background session expiry and WorkManager on real devices. Only the
+  foreground lifecycle is covered.
+- `delegate_to_friend` to a named account, which needs account capabilities on
+  the phone.
+- `hover` from a mouse or stylus. The host refuses Android hover by design (#1831
+  slice S2), so this needs a design change first.
+- Native rendering of `scene`, `audio`, `widget` and `media` surfaces. The phone
+  shows their text projection, and no wire frame yet delivers a widget's action.
+
+Verified when: each row's live test passes in the `test-android-remote` flake
+check and `cargo test -p id-android-remote --all-targets` on main. Remote run
+51848613694 on main re-ran `live_share`, `live_directory` and `live_blobs` after
+their merges.

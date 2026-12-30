@@ -59,3 +59,8 @@ Setting `.spec.completionMode: Indexed` assigns each Pod a deterministic complet
 - [Jobs -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/workloads/controllers/job/)
 - [Handling Retriable and Non-Retriable Pod Failures with Pod Failure Policy -- Kubernetes](https://kubernetes.io/docs/tasks/job/pod-failure-policy/)
 - [Job v1 API Reference -- Kubernetes](https://kubernetes.io/docs/reference/kubernetes-api/batch/job-v1/)
+  | Pitfall | Symptom | Guardrail |
+  | --- | --- | --- |
+  | Setting `restartPolicy: OnFailure` with `podFailurePolicy` | API server rejects Job manifest | Always set `.spec.template.spec.restartPolicy: Never` |
+  | Omitting `Ignore` rule for `DisruptionTarget` | Spot/preemptible node evictions burn application `backoffLimit` | Add an `onPodConditions: [{type: DisruptionTarget}]` rule with `action: Ignore` ahead of catch-all rules |
+  | One bad shard failing a 1,000-index batch | Shared `backoffLimit: 6` aborts 999 healthy shards | Use `completionMode: Indexed` + `backoffLimitPerIndex` + bounded `maxFailedIndexes` |

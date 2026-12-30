@@ -13,3 +13,5 @@ wasm-tools strip jira-web.wasm -o jira-web.wasm.s
 mv jira-web.wasm.s jira-web.wasm
 wasm-tools validate jira-web.wasm
 echo "Built jira-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget jira jira-web.wasm

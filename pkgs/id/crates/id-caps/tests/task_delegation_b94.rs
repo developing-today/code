@@ -38,7 +38,15 @@ fn owner_release_refuses_non_owner_and_empty_or_oversized_reason() {
     );
     let long_reason = "x".repeat(MAX_REASON_BYTES + 1);
     assert_eq!(
-        td.owner_release(&mut surfaces, &registry, &owner, "sprint", 1, &long_reason, 103),
+        td.owner_release(
+            &mut surfaces,
+            &registry,
+            &owner,
+            "sprint",
+            1,
+            &long_reason,
+            103
+        ),
         Err(DelegationError::BadReason)
     );
 }

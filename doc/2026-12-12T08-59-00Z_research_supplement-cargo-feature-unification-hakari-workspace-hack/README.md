@@ -54,3 +54,8 @@ Primary references:
 3. **Track Cargo RFC 3692 Stabilization**: Plan to retire the synthetic
    `workspace-hack` crate once native workspace-wide feature unification lands
    in stable Cargo.
+   | Mechanism | Behavior | Benefit / Trade-Off |
+   | --- | --- | --- |
+   | **Default Cargo per-invocation unification** | Unifies features only across the packages selected by `-p` / `--bin` / `--workspace` | Verifies per-crate feature sets, but causes heavy rebuild churn when switching commands |
+   | **`cargo-hakari` `workspace-hack` crate** | Generates a shared `workspace-hack/Cargo.toml` declaring the unified feature set of transitive dependencies; all workspace members depend on it | Eliminates feature-mismatch rebuilds (local `cargo check`/`build` speedups up to 100x on warm cache, ~1.7x+ cumulative) |
+   | **Cargo RFC 3692 (native unification modes)** | Proposes explicit user control so `-p foo` can either unify across `--workspace` or isolate per-package without a synthetic crate | Long-term upstream replacement once stabilized; until then, `cargo-hakari` is the standard production tool |

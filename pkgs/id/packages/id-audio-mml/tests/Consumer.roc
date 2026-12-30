@@ -396,3 +396,150 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+expect {
+    bpm_fixture = [change(0, 120), change(4, 90), change(12, 200)]
+    match (
+        TempoMap.bpm_at(bpm_fixture, 0), TempoMap.bpm_at(bpm_fixture, 3),
+        TempoMap.bpm_at(bpm_fixture, 4), TempoMap.bpm_at(bpm_fixture, 11),
+        TempoMap.bpm_at(bpm_fixture, 12), TempoMap.bpm_at(bpm_fixture, 12288),
+    ) {
+        (Ok(120), Ok(120), Ok(90), Ok(90), Ok(200), Ok(200)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (
+    TempoMap.bpm_at([change(0, 120), change(4, 120), change(4, 90)], 0),
+    TempoMap.bpm_at([change(0, 120), change(10, 401)], 0),
+    TempoMap.bpm_at([change(0, 120)], 12289),
+) {
+    (Err(TempoMap.Failure.InvalidMap), Err(TempoMap.Failure.InvalidMap), Err(TempoMap.Failure.Outside)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    seek_map_fixture = [change(0, 120), change(4, 60)]
+    match (
+        TempoMap.tick_at(seek_map_fixture, 0, 6),
+        TempoMap.tick_at(seek_map_fixture, 124999, 6),
+        TempoMap.tick_at(seek_map_fixture, 125000, 6),
+        TempoMap.tick_at(seek_map_fixture, 187499, 6),
+        TempoMap.tick_at(seek_map_fixture, 187500, 6),
+        TempoMap.tick_at(seek_map_fixture, 250000, 6),
+        TempoMap.tick_at(seek_map_fixture, 250001, 6),
+    ) {
+        (Ok(0), Ok(3), Ok(4), Ok(4), Ok(5), Ok(6), Err(TempoMap.Failure.Outside)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (
+    TempoMap.tick_at([change(0, 120)], 0, 0),
+    TempoMap.tick_at([change(1, 120)], 0, 0),
+    TempoMap.tick_at([change(0, 120)], 0, 12289),
+) {
+    (Ok(0), Err(TempoMap.Failure.InvalidMap), Err(TempoMap.Failure.Outside)) => Bool.True
+    _ => Bool.False
+}
+
+seek_boundary_round_trip : List(TempoMap.Change), U64, U64 -> Bool
+seek_boundary_round_trip = |seek_check_map, seek_check_tick, seek_check_last|
+    match TempoMap.at(seek_check_map, seek_check_tick) {
+        Err(_) => Bool.False
+        Ok(boundary_us) => match TempoMap.tick_at(seek_check_map, boundary_us, seek_check_last) {
+            Err(_) => Bool.False
+            Ok(exact_tick) => exact_tick == seek_check_tick and if seek_check_tick == 0 {
+                boundary_us == 0
+            } else { match TempoMap.tick_at(seek_check_map, boundary_us - 1, seek_check_last) {
+                Ok(prior_tick) => prior_tick == seek_check_tick - 1
+                Err(_) => Bool.False
+            } }
+        }
+    }
+
+expect {
+    representative_seek_maps = [
+        [change(0, 20)],
+        [change(0, 400)],
+        [change(0, 137), change(1, 59), change(132, 333), change(512, 173)],
+        [change(0, 283), change(128, 20), change(255, 400), change(511, 121)],
+    ]
+    List.all(representative_seek_maps, |seek_check_map| {
+        all_seek_ticks = List.map_with_index(List.repeat(Bool.True, 513), |_, index| index)
+        List.all(all_seek_ticks, |tick_index| seek_boundary_round_trip(seek_check_map, tick_index, 512))
+    })
+}
+
+expect {
+    dense_seek_map = List.map_with_index(List.repeat(Bool.True, 128), |_, i|
+        change(i * 24, if i % 2 == 0 { 137 } else { 293 }))
+    match (TempoMap.at(dense_seek_map, 12288), TempoMap.at(dense_seek_map, 3048)) {
+        (Ok(last_us), Ok(last_change_us)) => match (
+            TempoMap.tick_at(dense_seek_map, last_us, 12288),
+            TempoMap.tick_at(dense_seek_map, last_change_us - 1, 12288),
+            TempoMap.tick_at(dense_seek_map, last_change_us, 12288),
+        ) {
+            (Ok(12288), Ok(3047), Ok(3048)) => Bool.True
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    preview_changes = [change(0, 120), change(4, 80), change(8, 80), change(12, 170)]
+    match (
+        TempoMap.spans(preview_changes, 2, 12), TempoMap.spans(preview_changes, 4, 4),
+        TempoMap.spans(preview_changes, 12, 13), TempoMap.spans(preview_changes, 14, 13),
+        TempoMap.spans(preview_changes, 0, 12289), TempoMap.spans([change(0, 120), change(9, 0)], 0, 0),
+    ) {
+        (Ok(rows), Ok([]), Ok(last), Err(TempoMap.Failure.Reversed),
+            Err(TempoMap.Failure.Outside), Err(TempoMap.Failure.InvalidMap)) =>
+                List.map(rows, |row| (row.start, row.stop, row.bpm)) == [(2, 4, 120), (4, 8, 80), (8, 12, 80)]
+                and List.map(last, |row| (row.start, row.stop, row.bpm)) == [(12, 13, 170)]
+        _ => Bool.False
+    }
+}
+
+tempo_preview_partitions : List(TempoMap.Change), U64, U64 -> Bool
+tempo_preview_partitions = |changes, lo, hi| match TempoMap.spans(changes, lo, hi) {
+    Err(_) => Bool.False
+    Ok(rows) => {
+        final = List.fold(rows, { cursor: lo, valid: Bool.True }, |state, row| {
+            if row.stop <= row.start { { ..state, valid: Bool.False } }
+            else {
+                agrees = match (TempoMap.bpm_at(changes, row.start), TempoMap.bpm_at(changes, row.stop - 1)) {
+                    (Ok(first), Ok(last)) => first == row.bpm and last == row.bpm
+                    _ => Bool.False
+                }
+                { cursor: row.stop, valid: state.valid and agrees and row.start == state.cursor }
+            }
+        })
+        final.valid and final.cursor == hi
+    }
+}
+
+expect {
+    partition_maps = [
+        [change(0, 120)],
+        [change(0, 20), change(1, 400)],
+        [change(0, 123), change(4, 240), change(8, 240), change(12, 80)],
+        [change(0, 200), change(12286, 100), change(12287, 20), change(12288, 400)],
+    ]
+    edges = [0.U64, 1, 3, 4, 7, 8, 12, 12286, 12287, 12288]
+    List.all(partition_maps, |changes| List.all(edges, |lo| List.all(edges, |hi|
+        if lo > hi { Bool.True } else { tempo_preview_partitions(changes, lo, hi) })))
+}
+
+## The rational BPM clock and the integer MIDI clock can differ by a microsecond.
+expect {
+    midi_clock = [change(0, 137)]
+    match (Tempo.at(137, 80), TempoMap.at(midi_clock, 80),
+        Tempo.span(137, 64, 80), TempoMap.span(midi_clock, 64, 80),
+        TempoMap.tick_at(midi_clock, 2_189_779, 80),
+        TempoMap.tick_at(midi_clock, 2_189_780, 80)) {
+        (Ok(2_189_781), Ok(2_189_780), Ok(437_957), Ok(437_956), Ok(79), Ok(80)) => Bool.True
+        _ => Bool.False
+    }
+}

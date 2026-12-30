@@ -1,5 +1,8 @@
 // Physics is in world units and seconds. Rendering scale and wall time never
 // enter the integrator. A checkpoint needs just config, data, tick and target.
+// ABI boundary: pure JS browser physics simulator; invokes no Wasm guest
+// exports from ../../roc-world/ABI.md (`plaza_*`, v1), ../../roc-web-wasm/ABI.md
+// (`web_*`, v1), or ../../roc-stdio/platform.roc.
 export const WIDTH = 1200, HEIGHT = 750;
 export const MAX_BIRDS = 1_000_000, MAX_FLOCKS = 32, MAX_CENTERS = 32;
 const DT = 1 / 60;
@@ -252,6 +255,10 @@ function reservations(flocks) {
     grid = {
       head: new Int32Array(size), next: new Int32Array(n + 1),
       x: new Float32Array(n + 1), y: new Float32Array(n + 1),
+      vx: new Float32Array(n + 1), vy: new Float32Array(n + 1),
+      ax: new Float32Array(n + 1), ay: new Float32Array(n + 1),
+      owner: new Uint8Array(n + 1), parent: new Int32Array(n + 1),
+      start: new Int32Array(MAX_FLOCKS),
     };
   } else grid.head.fill(0, 0, size);
   const {head, next, x, y} = grid;
@@ -301,7 +308,7 @@ function reservations(flocks) {
     }
     return 0;
   }
-  return {d, x, y, place, move, blocker};
+  return {d, x, y, place, move, blocker, cell, stride};
 }
 
 // Repair overlaps once on spawn, population edits and legacy imports. Keep
@@ -343,25 +350,129 @@ export function settleScene(flocks, edited = null) {
   }
 }
 
+// A shared velocity snapshot keeps the response reciprocal across flocks.
+// Look ahead several body lengths, with a shorter horizon in very dense
+// point clouds. A pair contributes once, before either position moves.
+function anticipate(flocks, n, d, cell, stride) {
+  if (n < 2) return;
+  const {x,y,head,next,vx,vy,ax,ay} = grid;
+  const reach = d * (n <= 4096 ? 5.5 : n <= 22000 ? 3.5 : 2.1);
+  const radius2 = reach * reach, comfort = 1.65 * d;
+  const columns = Math.floor(WIDTH / cell), rows = Math.floor(HEIGHT / cell);
+  ax.fill(0,0,n+1);
+  ay.fill(0,0,n+1);
+  let i = 0;
+  for (const f of flocks) {
+    const a = f.data;
+    for (let k=0; k<a.length; k+=4) {
+      vx[++i] = a[k+2];
+      vy[i] = a[k+3];
+    }
+  }
+  for (i=1; i<=n; i++) {
+    const left = Math.max(0,Math.floor((x[i]-reach)/cell));
+    const right = Math.min(columns,Math.floor((x[i]+reach)/cell));
+    const bottom = Math.min(rows,Math.floor((y[i]+reach)/cell));
+    for (let row=Math.max(0,Math.floor((y[i]-reach)/cell)); row<=bottom; row++) {
+      const base = 1 + (row+1)*stride;
+      for (let b=base+left; b<=base+right; b++) {
+        for (let j=head[b]; j; j=next[j]) {
+          if (j <= i) continue;
+          const dx = x[j]-x[i], dy = y[j]-y[i];
+          const r2 = dx*dx + dy*dy;
+          if (r2 >= radius2 || r2 === 0) continue;
+          const ux = vx[i]-vx[j], uy = vy[i]-vy[j];
+          const closing = dx*ux+dy*uy;
+          let tx=0, ty=0;
+          if (closing > 0) {
+            const vv = ux*ux + uy*uy;
+            const t = closing/vv;
+            if (t < .42) {
+              const speed = Math.sqrt(vv);
+              // Signed miss distance at closest approach. Keep the side
+              // already opening up, yielding right for an exact head-on.
+              const miss = (ux*dy-uy*dx)/speed;
+              if (Math.abs(miss) < comfort) {
+                const urgency = (1-t/.42)*(1-Math.abs(miss)/comfort);
+                const bank = (miss > 0 ? -1 : 1)*urgency*.145;
+                tx -= uy*bank;
+                ty += ux*bank;
+              }
+            }
+          }
+          if (r2 < comfort*comfort) {
+            // Make breathing room even for parallel neighbors. Damp only
+            // inward relative speed so a separating pair can coast away.
+            const r = Math.sqrt(r2);
+            const push = (1-r/comfort)*(15 + .21*Math.max(0,closing/r))/r;
+            tx -= dx*push;
+            ty -= dy*push;
+          }
+          ax[i]+=tx; ay[i]+=ty;
+          ax[j]-=tx; ay[j]-=ty;
+        }
+      }
+    }
+  }
+  i=0;
+  for (const f of flocks) {
+    const a=f.data, limit=f.config.speed*.11, max=f.config.speed*1.35;
+    for (let k=0; k<a.length; k+=4) {
+      i++;
+      if (!ax[i] && !ay[i]) continue;
+      const gain = Math.min(1,limit/Math.sqrt(ax[i]*ax[i]+ay[i]*ay[i]));
+      const u=vx[i]+gain*ax[i], v=vy[i]+gain*ay[i];
+      // Prefer changing heading to losing lift in a crossing. Preserve
+      // part of the requested speed while retaining room to brake.
+      const wanted=Math.sqrt(vx[i]*vx[i]+vy[i]*vy[i]);
+      const steered=Math.sqrt(u*u+v*v);
+      const cap=steered>0 ? Math.min(max,steered+.46*(wanted-steered))/steered : 1;
+      const px=x[i]+u*cap*DT, py=y[i]+v*cap*DT;
+      if (px<0 || px>WIDTH || py<0 || py>HEIGHT) continue;
+      a[k]=px; a[k+1]=py; a[k+2]=u*cap; a[k+3]=v*cap;
+    }
+  }
+}
+
 // Reserve every old position before integrating. A bird may use its ideal
 // step, slide along a neighbor, or keep its own protected position. Every
 // accepted point is checked at Float32 precision. Even an entirely jammed
 // bird therefore has a legal fallback. No history outside a save is needed.
 export function stepScene(flocks) {
-  const {d, x, y, place, move, blocker} = reservations(flocks);
-  let i = 0;
-  for (const f of flocks) {
-    const a = f.data;
-    for (let k = 0; k < a.length; k += 4) place(++i,a[k],a[k+1]);
+  const {d, x, y, place, move, blocker, cell, stride} = reservations(flocks);
+  const {owner, parent, start} = grid;
+  let n = 0;
+  for (let index = 0; index < flocks.length; index++) {
+    const f = flocks[index], a = f.data;
+    start[index] = n + 1;
+    for (let k = 0; k < a.length; k += 4) {
+      place(++n,a[k],a[k+1]);
+      owner[n] = index;
+    }
     stepFlock(f);
   }
-  i = 0;
-  for (const f of flocks) {
-    const a = f.data;
-    for (let k = 0; k < a.length; k += 4) {
-      i++;
+  anticipate(flocks,n,d,cell,stride);
+
+  // A leader's old position is only a temporary obstacle. Resolve the bird
+  // ahead first, then check the follower against the space it actually left.
+  // The iterative stack handles long queues without recursion. Zero means
+  // unvisited, -1 is a stack root and -2 marks a committed position. Cycles
+  // use the protected positions below rather than trusting uncommitted moves.
+  parent.fill(0, 0, n + 1);
+  for (let first = 1; first <= n; first++) {
+    if (parent[first]) continue;
+    parent[first] = -1;
+    let i = first;
+    while (i > 0) {
+      const index = owner[i], a = flocks[index].data;
+      const k = 4 * (i - start[index]);
       let u = a[k], v = a[k+1];
       const j = blocker(i,u,v);
+      if (j && !parent[j]) {
+        parent[j] = i;
+        i = j;
+        continue;
+      }
       if (j) {
         const dx = u - x[i], dy = v - y[i];
         const nx = x[i] - x[j], ny = y[i] - y[j];
@@ -371,12 +482,24 @@ export function stepScene(flocks) {
         // the preferred lane is occupied, then brake without teleporting.
         const along = (dy*nx - dx*ny) / length;
         const speed = Math.sqrt(dx*dx + dy*dy);
-        const slide = (along <= 0 ? -1 : 1) * Math.max(Math.abs(along), speed*.65);
+        // Use most of the safe forward gap while leaving a little room to
+        // turn next tick. Round and check each candidate as it will be saved.
+        const advance = Math.min(Math.max(0, (length - d)*.8 - .0002), speed);
+        const lateral = Math.sqrt(Math.max(0, speed*speed - advance*advance));
+        const slide = (along <= 0 ? -1 : 1) * Math.min(lateral, Math.max(Math.abs(along), lateral*.65));
         let accepted = false;
-        for (let trial = 0; trial < 3; trial++) {
-          const t = (trial === 0 ? slide : trial === 1 ? -slide : slide*.35) / length;
-          u = Math.fround(x[i] - ny*t);
-          v = Math.fround(y[i] + nx*t);
+        // Try both sides while advancing, then a tangent at full and
+        // reduced speed. A half step can still fit in a narrow queue.
+        for (let trial = 0; trial < 7; trial++) {
+          if (trial === 6) {
+            u = Math.fround(x[i] + dx*.5);
+            v = Math.fround(y[i] + dy*.5);
+          } else {
+            const t = (trial % 2 ? -slide : slide) * (trial < 4 ? 1 : .45) / length;
+            const inward = trial < 2 ? advance / length : 0;
+            u = Math.fround(x[i] - nx*inward - ny*t);
+            v = Math.fround(y[i] - ny*inward + nx*t);
+          }
           if (u >= 0 && u <= WIDTH && v >= 0 && v <= HEIGHT && !blocker(i,u,v)) {
             accepted = true;
             break;
@@ -389,6 +512,9 @@ export function stepScene(flocks) {
         a[k+3] = (v-y[i]) / DT;
       }
       move(i,u,v);
+      const previous = parent[i];
+      parent[i] = -2;
+      i = previous;
     }
   }
 }

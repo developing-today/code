@@ -765,7 +765,10 @@ impl BindingRegistry {
             .bindings
             .get(&statement.account)
             .ok_or(BindingError::NotBound)?;
-        if statement.generation != current.statement.generation.saturating_add(1)
+        let Some(expected_generation) = current.statement.generation.checked_add(1) else {
+            return Err(BindingError::OutOfSequence);
+        };
+        if statement.generation != expected_generation
             || statement.prev != Some(current.statement_hash)
         {
             return Err(BindingError::OutOfSequence);
@@ -987,13 +990,17 @@ impl ChallengeIssuer {
         }
         let mut nonce = [0u8; NONCE_LEN];
         rand::rng().fill(&mut nonce);
+        let expires_at = now.checked_add(self.ttl_secs).ok_or(BindingError::Field {
+            field: "expires_at",
+            problem: "overflows timestamp range",
+        })?;
         let challenge = Challenge {
             nonce,
             audience: self.audience.clone(),
             account: account.clone(),
             purpose,
             issued_at: now,
-            expires_at: now.saturating_add(self.ttl_secs),
+            expires_at,
         };
         self.outstanding.insert(nonce, challenge.clone());
         Ok(challenge)
@@ -1016,7 +1023,7 @@ impl ChallengeIssuer {
             .outstanding
             .remove(&response.nonce)
             .ok_or(BindingError::UnknownChallenge)?;
-        if now >= challenge.expires_at {
+        if now < challenge.issued_at || now >= challenge.expires_at {
             return Err(BindingError::Expired);
         }
         let signer = registry
@@ -1991,5 +1998,72 @@ mod tests {
             ("signature", Value::Bytes(vec![2; 63])),
         ]);
         assert!(ChallengeResponse::from_wire(&short).is_err());
+    }
+
+    #[test]
+    fn test_challenge_rejects_backward_clock_skew_and_expiry_overflow() {
+        let (registry, k) = enrolled(1);
+        let mut issuer = ChallengeIssuer::new("https://id.example", 60).unwrap();
+
+        // Issuing near u64::MAX must fail closed rather than saturating to
+        // expires_at == issued_at.
+        assert_eq!(
+            issuer.issue(
+                &registry,
+                &account(),
+                ChallengePurpose::LoginAcceptance,
+                u64::MAX,
+            ),
+            Err(BindingError::Field {
+                field: "expires_at",
+                problem: "overflows timestamp range",
+            })
+        );
+
+        // Verifying before issued_at (backward clock step) must fail and
+        // still consume the single-use nonce.
+        let challenge = issuer
+            .issue(
+                &registry,
+                &account(),
+                ChallengePurpose::LoginAcceptance,
+                NOW,
+            )
+            .unwrap();
+        let response = challenge.sign(&k).unwrap();
+        assert_eq!(
+            issuer.verify(&registry, &response, NOW - 1),
+            Err(BindingError::Expired)
+        );
+        assert_eq!(
+            issuer.verify(&registry, &response, NOW),
+            Err(BindingError::UnknownChallenge)
+        );
+    }
+
+    #[test]
+    fn test_update_rejects_generation_u64_max_saturation() {
+        let (mut registry, k1) = enrolled(1);
+        let k2 = key(2);
+        let acc = account();
+        let current_hash = {
+            let entry = registry.bindings.get_mut(&acc).unwrap();
+            entry.statement.generation = u64::MAX;
+            entry.statement_hash = entry.statement.hash().unwrap();
+            entry.statement_hash
+        };
+        let saturated_stmt = BindingStatement {
+            account: acc,
+            id_public_key: k2.verifying_key().to_bytes(),
+            custody: CustodyProfile::UserHeld,
+            recovery_commitment: [9u8; 32],
+            generation: u64::MAX,
+            prev: Some(current_hash),
+        };
+        let signed = SignedBinding::update(saturated_stmt, &k2, &k1).unwrap();
+        assert_eq!(
+            registry.update(signed, &NoRecoveryThreshold),
+            Err(BindingError::OutOfSequence)
+        );
     }
 }

@@ -5,6 +5,8 @@ version = "0.1.0"
 description = "Pure recursive embed-only workspace layout meta-app with 12 presets, responsive XL/LG/MD/SM page splitting, and persistent background sessions."
 purity = "pure"
 default_composition_mode = "embed"
+primary_genre = "productivity"
+genres = ["productivity", "utility"]
 
 [program]
 kind = "roc-world"

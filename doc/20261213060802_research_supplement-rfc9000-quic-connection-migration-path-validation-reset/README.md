@@ -42,3 +42,8 @@ When a client migrates to a new local address (or experiences a NAT rebinding), 
 
 - [RFC 9000: QUIC: A UDP-Based Multiplexed and Secure Transport -- IETF Datatracker](https://datatracker.ietf.org/doc/html/rfc9000)
 - [RFC 10069: Managing Multiple Paths for a QUIC Connection -- RFC Editor](https://www.rfc-editor.org/info/rfc10069/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Cross-network user tracking across Wi-Fi/cellular handoff | Client reuses the same Destination Connection ID after changing local IP | Rotate to a fresh peer-issued Connection ID on every initiated path probe/migration (RFC 9000 Section 9.5) |
+  | Spurious connection teardown on delayed packets | Endpoint still honors Stateless Reset Tokens belonging to retired Connection IDs | Immediately stop matching Stateless Reset Tokens once their associated Connection ID is retired |
+  | Amplification via unvalidated migrated address | Server sends large bursts to a newly observed peer IP before receiving `PATH_RESPONSE` | Enforce the 3x anti-amplification limit until `PATH_CHALLENGE`/`PATH_RESPONSE` validation succeeds |

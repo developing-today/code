@@ -356,17 +356,35 @@ fn mixed_port_capabilities_are_refused_without_a_partial_grant() {
                 granted: vec![own],
             }),
         );
-        let requested = PORT_CONTRACT_VERSION - 1;
+        // Empty discovery is not an implicit grant of advertised capabilities.
         assert_eq!(
             adapter.negotiate(&OperationRequest {
-                required_capabilities: vec![own],
-                protocol_version: requested,
+                required_capabilities: vec![],
+                protocol_version: PORT_CONTRACT_VERSION,
             }),
-            Err(PortError::VersionMismatch {
-                declared: PORT_CONTRACT_VERSION,
-                requested
+            Ok(NegotiatedProfile {
+                kind,
+                contract_version: PORT_CONTRACT_VERSION,
+                granted: vec![],
             }),
         );
+
+        // Reject an incompatible contract before interpreting any capabilities.
+        for requested in [PORT_CONTRACT_VERSION - 1, PORT_CONTRACT_VERSION + 1] {
+            for required_capabilities in [vec![], vec![own], vec![own, foreign], vec![foreign, own]]
+            {
+                assert_eq!(
+                    adapter.negotiate(&OperationRequest {
+                        required_capabilities,
+                        protocol_version: requested,
+                    }),
+                    Err(PortError::VersionMismatch {
+                        declared: PORT_CONTRACT_VERSION,
+                        requested,
+                    }),
+                );
+            }
+        }
     }
 }
 
@@ -607,6 +625,11 @@ fn research_inventory_tracks_the_browser_record_io_and_its_conformance_test() {
         assert!(
             entry.contains(source),
             "IDEA-0014 must cite concrete record IO evidence: {source}"
+        );
+    }
+}
+
+#[test]
 fn record_atomic_commit_and_stream_ordering_do_not_grant_delivery_guarantees() {
     use id_core::port::{
         CapabilityId, OperationRequest, PORT_CONTRACT_VERSION, PortError, PortKind,

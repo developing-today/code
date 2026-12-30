@@ -5,6 +5,11 @@ app [program] {
 
 import skill.Roster
 
+# Host ABI contract: targets `../roc-stdio/platform.roc` (native `x64musl`
+# 3-callback stdio ABI: `roc_init`, `roc_update`, `roc_view`), driven by
+# `../roc-stdio/host/src/stdio_host.zig` with escape-free stdout framing.
+# Distinct from the 8-callback Wasm32 Plaza ABI v1 in `../roc-world/ABI.md`.
+
 Board : [Causeway, Sluice, Viaduct]
 Scores : { causeway : U64, sluice : U64, viaduct : U64 }
 Model : { board : Board, cell : I64, ticks : U64, window : U64, parcel : Bool, won : Bool,

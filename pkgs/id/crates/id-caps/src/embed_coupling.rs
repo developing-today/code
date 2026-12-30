@@ -57,6 +57,7 @@ impl CouplingDirection {
 
 /// One declared data channel between an embedding host and its child.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EmbedChannel {
     /// The channel's name (for example `props.selection` or `events.click`).
     pub name: String,
@@ -87,7 +88,7 @@ pub enum EmbedKind {
 
 /// What the user is shown before the embed runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "shape", rename_all = "snake_case")]
+#[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EmbedDisclosure {
     /// Viewport-only: the host's capabilities, and the child's in its own
     /// pane badge.
@@ -106,6 +107,7 @@ pub enum EmbedDisclosure {
 
 /// Host data that reaches a child able to send it off the device.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExfiltrationWarning {
     /// The channel carrying host data into the child.
     pub channel: String,
@@ -117,7 +119,7 @@ pub struct ExfiltrationWarning {
 
 /// Why an embed is not admitted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "reason", rename_all = "snake_case")]
+#[serde(tag = "reason", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EmbedRefusal {
     /// Capability names with no manifest in the registry, not waived.
     UnannotatedProviders {
@@ -133,6 +135,7 @@ pub enum EmbedRefusal {
 
 /// The evaluation of one host embedding one child.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EmbedEvaluation {
     /// Viewport-only or data-coupled.
     pub kind: EmbedKind,
@@ -477,5 +480,59 @@ mod tests {
         let json = serde_json::to_string(&eval).unwrap();
         let back: EmbedEvaluation = serde_json::from_str(&json).unwrap();
         assert_eq!(back, eval);
+    }
+
+    #[test]
+    fn embed_coupling_serde_types_reject_unknown_fields() {
+        let channel = EmbedChannel::new("props", CouplingDirection::Both);
+        let mut channel_val = serde_json::to_value(&channel).unwrap();
+        assert_eq!(
+            serde_json::from_value::<EmbedChannel>(channel_val.clone()).unwrap(),
+            channel
+        );
+        channel_val
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<EmbedChannel>(channel_val).is_err());
+
+        let host = profile(&["layout.self"]);
+        let child = profile(&["http.fetch", "odd.cap"]);
+        let channels = [EmbedChannel::new("props", CouplingDirection::Both)];
+        let eval = evaluate_embed(&host, &child, &channels, &none(), &PROVIDER_REGISTRY);
+
+        let mut eval_val = serde_json::to_value(&eval).unwrap();
+        assert_eq!(
+            serde_json::from_value::<EmbedEvaluation>(eval_val.clone()).unwrap(),
+            eval
+        );
+        eval_val
+            .as_object_mut()
+            .unwrap()
+            .insert("bypass_preflight".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<EmbedEvaluation>(eval_val).is_err());
+
+        let mut disclosure_val = serde_json::to_value(&eval.disclosure).unwrap();
+        disclosure_val
+            .as_object_mut()
+            .unwrap()
+            .insert("shadow_cap".to_owned(), serde_json::json!("*"));
+        assert!(serde_json::from_value::<EmbedDisclosure>(disclosure_val).is_err());
+
+        let warning = eval.exfiltration_warnings.first().unwrap();
+        let mut warning_val = serde_json::to_value(warning).unwrap();
+        warning_val
+            .as_object_mut()
+            .unwrap()
+            .insert("suppressed".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<ExfiltrationWarning>(warning_val).is_err());
+
+        let refusal = eval.refusals.first().unwrap();
+        let mut refusal_val = serde_json::to_value(refusal).unwrap();
+        refusal_val
+            .as_object_mut()
+            .unwrap()
+            .insert("waived".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<EmbedRefusal>(refusal_val).is_err());
     }
 }

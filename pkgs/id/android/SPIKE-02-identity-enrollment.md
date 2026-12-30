@@ -11,7 +11,8 @@ handling and no real user keys are involved anywhere in this slice.
 Sources: AOSP Android Keystore documentation and contemporaneous
 reports (notably the Android 13 Keystore-Ed25519 report placing
 `AndroidKeyStoreEdEC*` support on the Android 13 release branch, i.e.
-API 33). Executable form: `direct_keystore_ed25519_supported` in
+API 33). Executable form: `DOC_DERIVED_DIRECT_ED25519_API` (`33`) and
+`direct_keystore_ed25519_supported(api_level)` in
 `pkgs/id/crates/id-client/src/enrollment.rs`.
 
 | API level          | Direct Keystore Ed25519             | StrongBox Ed25519                         | Spike decision                                                                                                      | Provenance  |
@@ -23,9 +24,15 @@ API 33). Executable form: `direct_keystore_ed25519_supported` in
 Fallback decision: **the encrypted-key-envelope path is the default
 on every API level.** Direct hardware Ed25519 (`Ed25519` via
 `KeyGenParameterSpec`) is attempted only where a real-device spike
-has verified it, per design §2.1 rule 1. The `recommended_posture`
-function encodes exactly this: it never returns
-`DirectHardwareEd25519` on doc evidence alone.
+has verified it, per design §2.1 rule 1. The `recommended_posture(api_level, strongbox_present) -> StoragePosture`
+function encodes exactly this: it ignores `api_level` until on-device
+confirmation promotes a target, returning
+`StoragePosture::EnvelopedHardwareWrap(WrappingKeyLevel::StrongBox)` when
+`strongbox_present` is true and
+`StoragePosture::EnvelopedHardwareWrap(WrappingKeyLevel::Tee)` otherwise
+(never returning `StoragePosture::DirectHardwareEd25519` on doc evidence
+alone; `StoragePosture::EnvelopedSoftwareWrap` is reserved for explicit
+user-disclosed setup).
 
 Owed runs (promote doc-derived → emulator/device-proven): on
 representative API levels (21-class, 29-class, 33, 34/35) verify
@@ -42,9 +49,10 @@ behavior — the §2.1 confirmation list.
 - Plaintext exists only inside `SecretBuffer` (zeroized on drop, short
   lifetime, one signing operation); the Kotlin↔Rust boundary passes
   sign operations or a short-lived handle, never a long-lived seed.
-- `WrappingKeyLevel` is reported honestly end-to-end: software backing
-  is never labelled StrongBox, and permitting it is an explicit setup
-  choice, not a silent downgrade.
+- `WrappingKeyLevel` (`StrongBox`, `Tee`, `Software`) is reported honestly
+  end-to-end: software backing is never labelled StrongBox, and permitting
+  it (`StoragePosture::EnvelopedSoftwareWrap`) is an explicit setup choice,
+  not a silent downgrade.
 
 ## 3. Backup exclusions
 
@@ -53,7 +61,8 @@ excluded from Android cloud backup, device-to-device transfer, and
 auto-backup (`dataExtractionRules` / manifest exclusion; Keystore keys
 are non-exportable and never backed up regardless). Pinned as code in
 `BACKUP_EXCLUDED_SUFFIXES` (`.keyenvelope`, `.idkey`,
-`.recoverycodes`, `.delegation`). Local-journal backup/export is a
+`.recoverycodes`, `.delegation`) and checked by
+`is_backup_excluded(path)`. Local-journal backup/export is a
 separate user choice and never implies key recovery.
 
 ## 4. Biometric invalidation
@@ -69,8 +78,10 @@ recover the ID.
 
 ## 5. Key zeroization
 
-Rust side: `SecretBuffer` zeroizes on drop and on explicit `zeroize`;
-plaintext lifetime is one signing operation. Kotlin side (shell slice):
+Rust side: `SecretBuffer` (`new`, `expose`, `zeroize`, `is_zeroed`) zeroizes
+on drop and on explicit `zeroize`; plaintext lifetime is one signing
+operation (`is_zeroed` is a prototype test hook, not a proof against
+compiler retention). Kotlin side (shell slice):
 zero-fill key byte arrays after use; no seed in logs, bundles, or
 saved instance state.
 

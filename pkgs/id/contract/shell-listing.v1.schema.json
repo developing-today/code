@@ -5,16 +5,7 @@
   "description": "A third-party shell's registry listing: the payload of a signed program bundle with the id-shell-listing-v1 category. The bundle's author key is the publisher. A listing is discovery metadata; it grants nothing and is never executed.",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "profile",
-    "profile_version",
-    "artifact",
-    "source",
-    "targets",
-    "contract",
-    "statement",
-    "evidence"
-  ],
+  "required": ["profile", "profile_version", "artifact", "source", "targets", "contract", "statement", "evidence"],
   "properties": {
     "profile": { "const": "id-shell-listing" },
     "profile_version": { "const": 1 },

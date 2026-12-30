@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Argument contract (#3352): takes no arguments; reject unexpected args (exit 2).
+# ABI reference: builds native `x64musl` `targets/x64musl/libhost.a` from
+# `./host/src/native_worker.zig` (via `./host/build.zig`) for `./platform.roc`,
+# pairing with `./ABI.md` (Plaza ABI v1, `plaza_abi_version() -> 1`).
 set -euo pipefail
 if [ "$#" -gt 0 ]; then
   echo "usage: build-native.sh (takes no arguments)" >&2
@@ -16,6 +19,8 @@ if [ ! -f "host/src/native_worker.zig" ]; then
   echo "build-native.sh: missing host/src/native_worker.zig" >&2
   exit 1
 fi
+# shellcheck source=../roc-native-archive.sh
+source ../roc-native-archive.sh
 TARGET_DIR="targets/x64musl"
 PIECES=(crt1.o libc.a libzigc.a libcompiler_rt.a)
 if [ -n "${MUSL_PIECES:-}" ]; then
@@ -51,8 +56,9 @@ else
   fi
   trap 'rm -rf "$scratch"' EXIT
   printf 'int main(){return 0;}\n' >"$scratch/tiny.c"
+  # Exclude scratch-dependent DWARF paths in the generated musl pieces.
   ZIG_GLOBAL_CACHE_DIR="$scratch/cache" "$ZIG" cc \
-    -target x86_64-linux-musl -static "$scratch/tiny.c" -o "$scratch/tiny" >/dev/null
+    -s -target x86_64-linux-musl -static "$scratch/tiny.c" -o "$scratch/tiny" >/dev/null
   for piece in "${PIECES[@]}"; do
     found="$(find "$scratch/cache" -name "$piece" -type f | head -1)"
     if [ -z "$found" ]; then
@@ -60,6 +66,7 @@ else
       exit 1
     fi
     cp "$found" "$TARGET_DIR/$piece"
+    if [[ $piece == *.a ]]; then roc_native_archive "$TARGET_DIR/$piece"; fi
   done
 fi
 
@@ -69,4 +76,5 @@ if [ ! -s "$TARGET_DIR/libhost.a" ]; then
   echo "build-native.sh: expected non-empty $TARGET_DIR/libhost.a after zig build-lib" >&2
   exit 1
 fi
+roc_native_archive "$TARGET_DIR/libhost.a"
 echo "Built $TARGET_DIR/libhost.a (and the musl link pieces beside it)"

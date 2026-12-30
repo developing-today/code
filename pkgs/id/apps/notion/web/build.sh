@@ -13,3 +13,5 @@ wasm-tools strip notion-web.wasm -o notion-web.wasm.s
 mv notion-web.wasm.s notion-web.wasm
 wasm-tools validate notion-web.wasm
 echo "Built notion-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget notion notion-web.wasm

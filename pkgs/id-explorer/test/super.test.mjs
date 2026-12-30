@@ -98,7 +98,16 @@ test('Super release oracle • every local import is staged and cached, server a
     for(const [,path] of mod.matchAll(/(?:from\s*|import\s*\(\s*)['"]\.\/([^'"]+\.mjs)['"]/g))visit(path)
   }
   visit('main.mjs')
-  assert.deepEqual([...staged].filter(name=>!visited.has(name)).sort(),['hotel.css','index.html','sw.mjs'])
+  // Follow the HTML as well as JS imports. A missing CSS response makes
+  // Chromium reject the stylesheet and aborts the entire offline install.
+  const styles=[...source('super/index.html').matchAll(/<link\b[^>]*\bhref=["']\.\/([^"']+\.css)["'][^>]*>/gi)].map(match=>match[1])
+  assert.ok(styles.includes('hotel.css')&&styles.includes('fixtures.css'))
+  for(const name of styles){
+    assert.ok(staged.has(name),'Unstaged '+name)
+    assert.ok(sw.includes("'"+name+"'"),'Missing offline dependency '+name)
+    assert.ok(source('super/'+name).trim(),'Empty '+name)
+  }
+  assert.deepEqual([...staged].filter(name=>!visited.has(name)).sort(),[...styles,'index.html','sw.mjs'].sort())
   assert.doesNotMatch(sw,/store\/(?:api|saves|save-session)|world\.mjs/)
   const config=parseJsonc(source('wrangler.launchpad.jsonc'))
   assert.ok(config.durable_objects.bindings.some(b=>b.name==='SUPER_WORLD'&&b.class_name==='SuperWorld'))

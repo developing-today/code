@@ -40,3 +40,8 @@ Standard `Cache-Control` has limited target granularity (`s-maxage` distinguishe
 ## 5. Sources
 
 - [RFC 9213: Targeted HTTP Cache Control -- RFC Editor](https://www.rfc-editor.org/info/rfc9213/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | CDN silently ignores `CDN-Cache-Control` and falls back to `Cache-Control: no-store` | Malformed Structured Field syntax (e.g., unquoted string starting with non-alphabetic character or decimal `max-age`) | Serialize `CDN-Cache-Control` with a compliant RFC 9651 Structured Fields serializer and lint in CI |
+  | Stale content pinned in browsers after origin purge | Relying on `Cache-Control: max-age=600` instead of separating edge and client TTLs | Set short browser `Cache-Control` (or `no-cache`/`no-store`) and long `CDN-Cache-Control: max-age=...` paired with active CDN purges |
+  | Vendor-specific cache headers collide across multi-CDN deployments | Using proprietary headers (`Surrogate-Control`, vendor-prefixed headers) inconsistently | Standardize on `CDN-Cache-Control` (RFC 9213) as the portable baseline across CDN providers |

@@ -5,6 +5,11 @@ app [program] {
 
 import lib.Ui
 
+## ABI contract: binds ./platform.roc (8-callback Plaza program over
+## ../roc-world/targets/ host artifacts) and ../roc-world/package.roc (Ui).
+## See ../roc-world/ABI.md for Plaza ABI v1 exports, utf8-text-v1
+## snapshot/restore journal-trim probe invariants, and paired profile getters.
+
 Model : { count : U64 }
 
 program = { init, update, view, layout, records, wants, snapshot, restore }

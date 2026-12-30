@@ -29,6 +29,38 @@ pub enum JournalMode {
     PeerOnly(EndpointAddr),
 }
 
+impl JournalMode {
+    /// True when outbound sync and periodic probing are paused.
+    #[must_use]
+    pub const fn is_paused(&self) -> bool {
+        matches!(self, Self::Paused)
+    }
+
+    /// True when the mode dials the primary server (`PrimaryOnly` or `Automatic`).
+    #[must_use]
+    pub const fn uses_primary(&self) -> bool {
+        matches!(self, Self::PrimaryOnly | Self::Automatic(_))
+    }
+
+    /// Designated fallback peer when in [`JournalMode::Automatic`].
+    #[must_use]
+    pub const fn fallback_peer(&self) -> Option<&EndpointAddr> {
+        match self {
+            Self::Automatic(addr) => Some(addr),
+            Self::Paused | Self::PrimaryOnly | Self::PeerOnly(_) => None,
+        }
+    }
+
+    /// Exclusive replica address when in [`JournalMode::PeerOnly`].
+    #[must_use]
+    pub const fn peer_only(&self) -> Option<&EndpointAddr> {
+        match self {
+            Self::PeerOnly(addr) => Some(addr),
+            Self::Paused | Self::PrimaryOnly | Self::Automatic(_) => None,
+        }
+    }
+}
+
 /// Replace the plan on foregrounding, network changes or user choice.
 /// The watch channel coalesces changes made during an exchange.
 #[derive(Clone, Debug)]
@@ -58,6 +90,30 @@ pub struct JournalUpdate {
     pub timer_wakes: u64,
     /// Next planned probe delay. None while paused.
     pub next: Option<Duration>,
+}
+
+impl JournalUpdate {
+    /// True when the supervisor has no next probe scheduled.
+    #[must_use]
+    pub const fn is_paused(&self) -> bool {
+        self.next.is_none()
+    }
+
+    /// True when this update delivered a clean session with the primary server.
+    #[must_use]
+    pub fn is_primary_clean(&self) -> bool {
+        self.delivery
+            .as_ref()
+            .is_some_and(|report| report.destination == self.primary && report.sync.clean)
+    }
+
+    /// True when this update fell back from the primary server to a peer replica.
+    #[must_use]
+    pub fn fell_back(&self) -> bool {
+        self.delivery
+            .as_ref()
+            .is_some_and(|report| report.fell_back)
+    }
 }
 
 #[derive(Default)]
@@ -230,5 +286,95 @@ mod tests {
             clock += backoff.delay(false, base, 25);
         }
         assert_eq!(backoff.delay(false, base, 25), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn journal_mode_predicates_and_peer_accessors() {
+        let peer_id = iroh::SecretKey::from_bytes(&[7u8; 32]).public();
+        let peer_addr = EndpointAddr::from_parts(peer_id, std::iter::empty());
+
+        let paused = JournalMode::Paused;
+        assert!(paused.is_paused());
+        assert!(!paused.uses_primary());
+        assert!(paused.fallback_peer().is_none());
+        assert!(paused.peer_only().is_none());
+
+        let primary = JournalMode::PrimaryOnly;
+        assert!(!primary.is_paused());
+        assert!(primary.uses_primary());
+        assert!(primary.fallback_peer().is_none());
+        assert!(primary.peer_only().is_none());
+
+        let automatic = JournalMode::Automatic(peer_addr.clone());
+        assert!(!automatic.is_paused());
+        assert!(automatic.uses_primary());
+        assert_eq!(automatic.fallback_peer().map(|a| a.id), Some(peer_id));
+        assert!(automatic.peer_only().is_none());
+
+        let peer_only = JournalMode::PeerOnly(peer_addr);
+        assert!(!peer_only.is_paused());
+        assert!(!peer_only.uses_primary());
+        assert!(peer_only.fallback_peer().is_none());
+        assert_eq!(peer_only.peer_only().map(|a| a.id), Some(peer_id));
+    }
+
+    #[test]
+    fn journal_update_predicates_distinguish_paused_clean_and_fallback() {
+        let primary_id = iroh::SecretKey::from_bytes(&[1u8; 32]).public();
+        let peer_id = iroh::SecretKey::from_bytes(&[2u8; 32]).public();
+
+        let paused = JournalUpdate {
+            revision: 1,
+            primary: primary_id,
+            delivery: None,
+            elapsed: Duration::ZERO,
+            timer_wakes: 0,
+            next: None,
+        };
+        assert!(paused.is_paused());
+        assert!(!paused.is_primary_clean());
+        assert!(!paused.fell_back());
+
+        let clean_primary = JournalUpdate {
+            revision: 2,
+            primary: primary_id,
+            delivery: Some(RoutedSyncReport {
+                destination: primary_id,
+                fell_back: false,
+                sync: crate::journal::SyncReport {
+                    sessions: 1,
+                    sent: 1,
+                    received: 0,
+                    clean: true,
+                },
+            }),
+            elapsed: Duration::from_millis(20),
+            timer_wakes: 1,
+            next: Some(Duration::from_secs(5)),
+        };
+        assert!(!clean_primary.is_paused());
+        assert!(clean_primary.is_primary_clean());
+        assert!(!clean_primary.fell_back());
+
+        let fallback = JournalUpdate {
+            revision: 3,
+            primary: primary_id,
+            delivery: Some(RoutedSyncReport {
+                destination: peer_id,
+                fell_back: true,
+                sync: crate::journal::SyncReport {
+                    sessions: 1,
+                    sent: 0,
+                    received: 1,
+                    clean: true,
+                },
+            }),
+            elapsed: Duration::from_millis(50),
+            timer_wakes: 2,
+            next: Some(Duration::from_secs(5)),
+        };
+        assert!(!fallback.is_paused());
+        assert!(!fallback.is_primary_clean());
+        assert!(fallback.fell_back());
     }
 }

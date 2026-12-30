@@ -3,6 +3,8 @@ id = "holdem"
 name = "Texas Hold'em"
 version = "0.1.0"
 description = "Texas Hold'em for 2 to 6 seats with play chips, per-viewer hole cards, side pots, and a SHA-256 commitment to every shuffled deck checked by a post-hand reveal journal."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

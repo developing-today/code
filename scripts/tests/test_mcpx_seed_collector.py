@@ -65,6 +65,17 @@ case "$cmd" in
         cp "$src" "$dir/seed.json"
         ;;
       view)
+        id="$1"
+        marker="$STUB_DATA/view-$id-failed-once"
+        if [ "${FAIL_VIEW_ONCE_ID:-}" = "$id" ] && [ ! -f "$marker" ]; then
+          touch "$marker"
+          echo "temporary HTTP 500" >&2
+          exit 1
+        fi
+        if [ "${FAIL_VIEW_ALWAYS_ID:-}" = "$id" ]; then
+          echo "persistent HTTP 500" >&2
+          exit 1
+        fi
         echo 1
         ;;
       *) echo "stub: unexpected run subcommand $sub" >&2; exit 1 ;;
@@ -230,6 +241,27 @@ class SeedCollectorTest(unittest.TestCase):
             check=True,
         ).stdout
         self.assertIn("collect run seeds", log)
+
+    def test_retries_transient_metadata_error_and_skips_persistent_error(self):
+        self.env["FAIL_VIEW_ONCE_ID"] = "1001"
+        self.env["FAIL_VIEW_ALWAYS_ID"] = "1200"
+        proc = subprocess.run(
+            ["bash", str(SCRIPT)],
+            cwd=self.work,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        store = self.work / "pkgs" / "mcpx" / "testdata" / "seeds" / "v1"
+        self.assertTrue((store / "2026" / "12" / f"{SEED_NEWEST}.json").exists())
+        self.assertFalse((store / "2026" / "10" / f"{SEED_MIDDLE}.json").exists())
+        self.assertTrue((store / "2026" / "09" / f"{SEED_OLDEST}.json").exists())
+        self.assertIn(
+            "run 1200: could not fetch attempt metadata after 3 tries; skipping",
+            proc.stdout,
+        )
 
     def test_poisoned_git_env_does_not_redirect(self):
         """#24143: inherited GIT_* must not steer checkout/merge/

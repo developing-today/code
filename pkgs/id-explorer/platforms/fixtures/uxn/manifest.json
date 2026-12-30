@@ -1,0 +1,69 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "uxn/beacon",
+    "systemId": "uxn",
+    "profileId": "uxn-varvara-v1",
+    "title": "Beacon",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "f5beef74c1d68c8cc460bed4cec7a784a82852f4221382535096e31a9c1092f6",
+    "sizeBytes": 264,
+    "description": "Original clean-room Uxn/Varvara interactive fixture exercising palette, 2bpp sprite, pixel fill, Controller vector, Audio0 muted event metadata, and frame counter.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/uxn.json",
+    "quirks": {},
+    "keyMap": {
+      "ArrowLeft": "Move beacon left",
+      "ArrowRight": "Move beacon right",
+      "ArrowUp": "Move beacon up",
+      "ArrowDown": "Move beacon down",
+      "z": "Button A (muted audio ping)"
+    },
+    "deepLink": "/try/system/uxn/cart/beacon/?sha256=f5beef74c1d6"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "uxn/deny-probe",
+    "systemId": "uxn",
+    "profileId": "uxn-varvara-v1",
+    "title": "Device Deny Probe",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "db282de27b7bf50c8fbedfa169f92e95d329e15f8bcef433149ad06284a7b4d7",
+    "sizeBytes": 94,
+    "description": "Negative security fixture probing System/expansion, Console, File0/1, Datetime, and reserved device ports to confirm default-deny behavior.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/uxn.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/uxn/cart/deny-probe/?sha256=db282de27b7b"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "uxn/infinite-loop",
+    "systemId": "uxn",
+    "profileId": "uxn-varvara-v1",
+    "title": "Infinite Loop Guard",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "db6700ae6b7bf303931e503771ba5637b5c9553b52a7c28a4c1a77a292b906a1",
+    "sizeBytes": 3,
+    "description": "Negative fuel-budget fixture executing a self-jump loop to verify deterministic fuel_exhausted cutoff.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/uxn.json",
+    "quirks": {
+      "negativeFixture": true
+    },
+    "keyMap": {},
+    "deepLink": "/try/system/uxn/cart/infinite-loop/?sha256=db6700ae6b7b"
+  }
+]

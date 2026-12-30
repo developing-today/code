@@ -35,7 +35,9 @@ const EXPECTED_TABLE_COLUMNS: Record<string, readonly string[]> = {
 function freshDirectoryDb(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   const migrations = join(here, "..", "migrations");
-  for (const file of readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort()) {
+  for (const file of readdirSync(migrations)
+    .filter((name) => name.endsWith(".sql"))
+    .sort()) {
     db.exec(readFileSync(join(migrations, file), "utf8"));
   }
   return db;

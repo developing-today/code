@@ -72,8 +72,17 @@ fn vary_tokens(vary: &str) -> Vec<String> {
         .collect()
 }
 
+fn normalize_etag(etag: &str) -> &str {
+    etag.trim()
+}
+
+fn normalize_coding(coding: &str) -> String {
+    coding.trim().to_ascii_lowercase()
+}
+
 fn is_strong(etag: &str) -> bool {
-    !etag.starts_with("W/")
+    let trimmed = normalize_etag(etag);
+    !trimmed.is_empty() && !trimmed.starts_with("W/")
 }
 
 /// Audit one handler against every rule.
@@ -90,7 +99,12 @@ pub fn audit_handler(handler: &HandlerProfile) -> Vec<NegotiationFinding> {
             ),
         });
     } else {
+        let mut seen_dims = Vec::with_capacity(handler.negotiates.len());
         for dim in &handler.negotiates {
+            if seen_dims.contains(dim) {
+                continue;
+            }
+            seen_dims.push(*dim);
             if !tokens
                 .iter()
                 .any(|t| t == &dim.header_name().to_ascii_lowercase())
@@ -107,15 +121,22 @@ pub fn audit_handler(handler: &HandlerProfile) -> Vec<NegotiationFinding> {
         }
     }
     for (i, (coding_a, etag_a)) in handler.etags_by_coding.iter().enumerate() {
-        if !is_strong(etag_a) {
+        let norm_etag_a = normalize_etag(etag_a);
+        if !is_strong(norm_etag_a) {
             continue;
         }
+        let norm_coding_a = normalize_coding(coding_a);
         for (coding_b, etag_b) in handler.etags_by_coding.iter().skip(i + 1) {
-            if coding_a != coding_b && etag_a == etag_b {
+            let norm_etag_b = normalize_etag(etag_b);
+            if !is_strong(norm_etag_b) {
+                continue;
+            }
+            let norm_coding_b = normalize_coding(coding_b);
+            if norm_coding_a != norm_coding_b && norm_etag_a == norm_etag_b {
                 findings.push(NegotiationFinding {
                     rule: NegotiationRule::SharedStrongEtagAcrossCodings,
                     detail: format!(
-                        "{} serves codings {coding_a} and {coding_b} under the same strong ETag {etag_a}",
+                        "{} serves codings {coding_a} and {coding_b} under the same strong ETag {norm_etag_a}",
                         handler.name
                     ),
                 });
@@ -129,4 +150,76 @@ pub fn audit_handler(handler: &HandlerProfile) -> Vec<NegotiationFinding> {
 #[must_use]
 pub fn audit_handlers(handlers: &[HandlerProfile]) -> Vec<NegotiationFinding> {
     handlers.iter().flat_map(audit_handler).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_profile() -> HandlerProfile {
+        HandlerProfile {
+            name: "token".to_string(),
+            negotiates: vec![NegotiatedDimension::AcceptEncoding],
+            vary: Some("Accept-Encoding".to_string()),
+            etags_by_coding: vec![],
+        }
+    }
+
+    #[test]
+    fn ows_padded_strong_etag_across_codings_is_flagged() {
+        let mut h = base_profile();
+        h.etags_by_coding = vec![
+            ("identity".to_string(), "\"v1\"".to_string()),
+            ("gzip".to_string(), " \"v1\" ".to_string()),
+        ];
+        let found = audit_handler(&h);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].rule,
+            NegotiationRule::SharedStrongEtagAcrossCodings
+        );
+    }
+
+    #[test]
+    fn ows_padded_weak_etag_is_exempt() {
+        let mut h = base_profile();
+        h.etags_by_coding = vec![
+            ("identity".to_string(), " W/\"v1\"".to_string()),
+            ("gzip".to_string(), "W/\"v1\" ".to_string()),
+        ];
+        assert!(audit_handler(&h).is_empty());
+    }
+
+    #[test]
+    fn empty_or_blank_etag_is_not_treated_as_strong() {
+        let mut h = base_profile();
+        h.etags_by_coding = vec![
+            ("identity".to_string(), "   ".to_string()),
+            ("gzip".to_string(), "".to_string()),
+        ];
+        assert!(audit_handler(&h).is_empty());
+    }
+
+    #[test]
+    fn same_coding_different_case_is_not_flagged() {
+        let mut h = base_profile();
+        h.etags_by_coding = vec![
+            ("gzip".to_string(), "\"v1\"".to_string()),
+            (" GZIP ".to_string(), "\"v1\"".to_string()),
+        ];
+        assert!(audit_handler(&h).is_empty());
+    }
+
+    #[test]
+    fn duplicate_negotiated_dimension_emits_single_finding() {
+        let mut h = base_profile();
+        h.negotiates = vec![
+            NegotiatedDimension::AcceptEncoding,
+            NegotiatedDimension::AcceptEncoding,
+        ];
+        h.vary = None;
+        let found = audit_handler(&h);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].rule, NegotiationRule::MissingVaryDimension);
+    }
 }

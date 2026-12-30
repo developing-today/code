@@ -1,0 +1,10 @@
+[Unit]
+Description=github-backup Drive cold bundles (daily, proving leg beside R2)
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+RandomizedDelaySec=30m
+
+[Install]
+WantedBy=timers.target

@@ -3,6 +3,8 @@ id = "drive-time"
 name = "Drive Time"
 version = "0.1.0"
 description = "Estimate arrival time from departure, distance, average speed and planned stops."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

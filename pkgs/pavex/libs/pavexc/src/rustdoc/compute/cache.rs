@@ -23,9 +23,10 @@ const MAX_CACHE_BLOB_BYTES: u64 = 64 * 1024 * 1024;
 /// - `get_access_log`: `Vec<&str>`, 64 MiB cap and entry-count preflight below.
 /// - `CachedData::hydrate`: `item_id2delimiters`, `paths`, `external_crates`,
 ///   `import_path2id`, `re_exports`, `id2public_import_paths`, and
-///   `id2private_import_paths`; these still use bincode's legacy convenience
-///   decoder without an explicit byte limit (remaining follow-up scope).
-/// The access-log encoder/decoder pin the legacy convenience wire format:
+///   `id2private_import_paths`; each has a 64 MiB cap and uses the pinned
+///   legacy wire format (little-endian, fixed-width integers, trailing bytes
+///   allowed).
+/// The cache encoder/decoder pin the legacy convenience wire format:
 /// little-endian, fixed-width integers, and trailing bytes allowed.
 fn serialize_cache<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, bincode::Error> {
     bincode::DefaultOptions::new()
@@ -599,12 +600,12 @@ impl<'a> CachedData<'a> {
             item_id2delimiters.insert(item_id.0.as_str(), (start, end));
         }
 
-        let id2public_import_paths = bincode::serialize(&krate.id2public_import_paths)?;
-        let id2private_import_paths = bincode::serialize(&krate.id2private_import_paths)?;
-        let import_path2id = bincode::serialize(&krate.import_path2id)?;
-        let re_exports = bincode::serialize(&krate.re_exports)?;
-        let external_crates = bincode::serialize(&crate_data.external_crates)?;
-        let paths = bincode::serialize(&crate_data.paths)?;
+        let id2public_import_paths = serialize_cache(&krate.id2public_import_paths)?;
+        let id2private_import_paths = serialize_cache(&krate.id2private_import_paths)?;
+        let import_path2id = serialize_cache(&krate.import_path2id)?;
+        let re_exports = serialize_cache(&krate.re_exports)?;
+        let external_crates = serialize_cache(&crate_data.external_crates)?;
+        let paths = serialize_cache(&crate_data.paths)?;
 
         Ok(CachedData {
             root_item_id: crate_data.root_item_id.0.as_str(),
@@ -612,7 +613,7 @@ impl<'a> CachedData<'a> {
             paths: Cow::Owned(paths),
             format_version: crate_data.format_version as i64,
             items: Cow::Owned(items),
-            item_id2delimiters: Cow::Owned(bincode::serialize(&item_id2delimiters)?),
+            item_id2delimiters: Cow::Owned(serialize_cache(&item_id2delimiters)?),
             id2public_import_paths: Cow::Owned(id2public_import_paths),
             id2private_import_paths: Cow::Owned(id2private_import_paths),
             import_path2id: Cow::Owned(import_path2id),
@@ -631,18 +632,18 @@ impl<'a> CachedData<'a> {
         let span = tracing::trace_span!("Deserialize delimiters");
         let _guard = span.enter();
         let item_id2delimiters: HashMap<rustdoc_types::Id, (usize, usize)> =
-            bincode::deserialize(&self.item_id2delimiters)
+            deserialize_cache(&self.item_id2delimiters)
                 .context("Failed to deserialize item_id2delimiters")?;
         drop(_guard);
 
         let span = tracing::trace_span!("Deserialize paths");
         let _guard = span.enter();
-        let paths = bincode::deserialize(&self.paths)?;
+        let paths = deserialize_cache(&self.paths)?;
         drop(_guard);
 
         let crate_data = CrateData {
             root_item_id: rustdoc_types::Id(self.root_item_id.to_owned()),
-            external_crates: bincode::deserialize(&self.external_crates)?,
+            external_crates: deserialize_cache(&self.external_crates)?,
             paths,
             format_version: self.format_version.try_into()?,
             index: CrateItemIndex::Lazy(LazyCrateItemIndex {
@@ -658,16 +659,16 @@ impl<'a> CachedData<'a> {
         let span = tracing::trace_span!("Deserialize import_path2id");
         let _guard = span.enter();
         let import_path2id: HashMap<Vec<String>, rustdoc_types::Id> =
-            bincode::deserialize(&self.import_path2id)
+            deserialize_cache(&self.import_path2id)
                 .context("Failed to deserialize import_path2id")?;
         drop(_guard);
 
         let re_exports =
-            bincode::deserialize(&self.re_exports).context("Failed to deserialize re-exports")?;
+            deserialize_cache(&self.re_exports).context("Failed to deserialize re-exports")?;
 
-        let id2public_import_paths = bincode::deserialize(&self.id2public_import_paths)
+        let id2public_import_paths = deserialize_cache(&self.id2public_import_paths)
             .context("Failed to deserialize id2public_import_paths")?;
-        let id2private_import_paths = bincode::deserialize(&self.id2private_import_paths)
+        let id2private_import_paths = deserialize_cache(&self.id2private_import_paths)
             .context("Failed to deserialize id2private_import_paths")?;
 
         let krate = crate::rustdoc::Crate {
@@ -755,7 +756,7 @@ mod bincode_cache_tests {
     use super::{MAX_CACHE_BLOB_BYTES, deserialize_access_log, deserialize_cache, serialize_cache};
 
     #[test]
-    fn access_log_codec_is_pinned_to_legacy_fixed_integer_little_endian_bytes() {
+    fn cache_codec_is_pinned_to_legacy_fixed_integer_little_endian_bytes() {
         // Golden oracle: bincode's legacy convenience codec encodes u32(42) as four LE bytes.
         let encoded = serialize_cache(&42_u32).unwrap();
         assert_eq!(encoded, 42_u32.to_le_bytes());
@@ -771,5 +772,13 @@ mod bincode_cache_tests {
         // payload. The preflight must reject it before Serde reserves a Vec.
         let input = (MAX_CACHE_BLOB_BYTES + 1).to_le_bytes();
         assert!(deserialize_access_log(&input).is_err());
+    }
+
+    #[test]
+    fn bounded_legacy_decoder_rejects_an_oversized_sequence_before_allocation() {
+        // Invariant oracle: the pinned decoder must reject a sequence length
+        // above its byte budget before reserving the announced element count.
+        let input = (MAX_CACHE_BLOB_BYTES + 1).to_le_bytes();
+        assert!(deserialize_cache::<Vec<u8>>(&input).is_err());
     }
 }

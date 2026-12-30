@@ -73,3 +73,18 @@
 [data-paired] #keys:has(.pair-first) {
   grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
 }
+
+#pair-rooms select {
+  max-width: 100%;
+  min-height: 44px;
+  margin-top: 0.5rem;
+}
+#pair-rooms [role="status"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+:is(#pair-box, #pair-rooms) :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+}

@@ -116,7 +116,7 @@ For each: what it does · mechanism · pros · cons · **LEARN / COPY / AVOID** 
 
 ### 2.10 AWS Bedrock Intelligent Prompt Routing; Azure AI Foundry Model Router
 
-- **Bedrock IPR:** routes between models *within one family* (for example Claude Sonnet and Haiku, Llama 70B and 8B) by predicting each model's response quality for each prompt. Configured with a **response-quality-difference threshold** relative to a **fallback model** that defines 100% quality; the router picks the cheapest model whose predicted quality is within the threshold of the fallback. Raising the threshold makes it more aggressive about the cheap model ([AWS IPR docs](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-routing.html), [AWS ML blog](https://aws.amazon.com/blogs/machine-learning/use-amazon-bedrock-intelligent-prompt-routing-for-cost-and-latency-benefits) [the blog's example: a 10% threshold with Haiku as fallback]). Adds about 85 ms P90 overhead [third-party: [AWS Medium post](https://medium.com/aws-tip/amazon-bedrock-intelligent-prompt-routing-optimize-cost-and-quality-with-automatic-model-selection-4efa40bd8796)]. Not available in batch [AWS re:Post](https://repost.aws/questions/QUtUiffLebQvqjentL0AvX2w/technical-inquiry-intelligent-prompt-routing-in-amazon-bedrock-batch-interface).
+- **Bedrock IPR:** routes between models _within one family_ (for example Claude Sonnet and Haiku, Llama 70B and 8B) by predicting each model's response quality for each prompt. Configured with a **response-quality-difference threshold** relative to a **fallback model** that defines 100% quality; the router picks the cheapest model whose predicted quality is within the threshold of the fallback. Raising the threshold makes it more aggressive about the cheap model ([AWS IPR docs](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-routing.html), [AWS ML blog](https://aws.amazon.com/blogs/machine-learning/use-amazon-bedrock-intelligent-prompt-routing-for-cost-and-latency-benefits) [the blog's example: a 10% threshold with Haiku as fallback]). Adds about 85 ms P90 overhead [third-party: [AWS Medium post](https://medium.com/aws-tip/amazon-bedrock-intelligent-prompt-routing-optimize-cost-and-quality-with-automatic-model-selection-4efa40bd8796)]. Not available in batch [AWS re:Post](https://repost.aws/questions/QUtUiffLebQvqjentL0AvX2w/technical-inquiry-intelligent-prompt-routing-in-amazon-bedrock-batch-interface).
 - **Azure Model Router:** one deployment, a subset of models, and three modes. **Balanced** (default): cheapest model within about 1–2% quality of the best for that prompt. **Cost:** a wider band of about 5–6%. **Quality:** the best model regardless of cost. The effective context window is capped by the smallest model in the subset; the subset is also the fallback set; use at least two models in the subset ([Microsoft Learn: model router](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router), [how to use](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/model-router), [Foundry failover note](https://medium.com/@badrkacimi/the-model-router-explained-intelligent-cost-performance-optimization-in-azure-ai-foundry-c2614a403471) [third-party]). Mode changes take up to five minutes to apply ([how to use](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/model-router)).
 - **LEARN / COPY (most important in this section):** express equivalence as a **quality band relative to a reference model**, and make the band the tunable: `low = cheapest within wide band`, `high = best within narrow band`. This directly answers the brief's "summit low ≈ workhorse high" question: define the equivalence as "within δ of reference on the fleet's own measured quality", and calibrate δ per tier. **COPY:** the rule that the subset/pool's smallest context caps the whole pool (brief §3 already states this as "strictest limit"). **AVOID:** mixing routing modes and per-model rate limits; Azure says the TPM applies to the router as a whole, and per-model limits are a trap.
 - **Sources:** [AWS IPR](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-routing.html), [Microsoft model router](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-router), [Microsoft how-to](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/model-router)
@@ -137,19 +137,19 @@ The taxonomy in [Not Diamond](https://www.notdiamond.ai/blog/a-comprehensive-gui
 
 ### 3.1 Vendor vocabularies (what a `#high` actually is)
 
-| Provider / API | Control | Values and per-model constraints | Default | Source |
-|---|---|---|---|---|
-| OpenAI (Responses) | `reasoning.effort` | `none, minimal, low, medium, high, xhigh, max`; GPT-6 Astra rejects `none` (400); GPT-6.1 Sol rejects `none` and `minimal`; GPT-5.5 default `medium` | `medium` on GPT-6.1 Sol/Sol/Luna | [OpenAI reasoning](https://developers.openai.com/api/docs/guides/reasoning) |
-| OpenAI | `reasoning.mode` | `standard` / `pro` (independent of effort) on GPT-5.6+ | `standard` | [OpenAI reasoning](https://developers.openai.com/api/docs/guides/reasoning) |
-| OpenAI | `configuration_update` item | change effort (and text format) mid-conversation; keeps prefix cache; cannot be combined with auto-compaction/truncation | — | [OpenAI reasoning](https://developers.openai.com/api/docs/guides/reasoning) |
-| Anthropic (Messages) | `output_config.effort` | `low, medium, high, xhigh, max` (per model: Opus 4.6/Sonnet 4.6 low–max; Opus 4.7 low–max; Haiku 4.5 not supported); manual `thinking.budget_tokens` on Haiku 4.5 | model default (`medium` on Opus 5.5 per Bedrock) | [Bedrock adaptive thinking](https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html), [LiteLLM Anthropic effort](https://docs.litellm.ai/docs/providers/anthropic_effort), [iBuildWith](https://www.ibuildwith.ai/blog/effort-thinking-opus-4-7-changed-the-rules) |
-| Anthropic | `thinking.type` adaptive/enabled/disabled | Opus 4.7 adaptive-only; disabling thinking forbids `xhigh`/`max` on some models (400) | off on several | [Bedrock adaptive thinking](https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html) |
-| Google Gemini 3.x | `thinkingLevel` | Per model: 3.1 Pro `low/medium/high` (no `minimal`, 400); some models `MINIMAL..HIGH`; default `HIGH` on 3.1 Pro; cannot disable on 3.x | model-specific | [Google Cloud Thinking](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking), [LaoZhang](https://blog.laozhang.ai/en/posts/gemini-3-1-pro-thinking-level) [third-party] |
-| Google Gemini 2.5 | `thinkingBudget` | integer; 2.5 Flash 0–24,576 (0 disables); 2.5 Pro 128–32,768 (cannot disable) | dynamic (-1) | [Firebase AI Logic](https://firebase.google.com/docs/ai-logic/thinking) |
-| Google (combined) | — | `thinkingLevel` and `thinkingBudget` in one request → 400 | — | [Google Cloud Thinking](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking) |
-| Mistral | `reasoning_effort` | Docs say `low/medium/high` (recommended `high`); model cards for Medium 3.5 say `none`/`high` only | — | [Mistral reasoning](https://docs.mistral.ai/capabilities/reasoning), [Ollama model card](https://ollama.com/library/mistral-medium-3.5) [third-party: contradicts the Mistral doc, verify on the live API] |
-| DeepSeek | reasoning / effort | **[UNVERIFIED]** — not checked in this pass; the fleet's own note says `#medium` silently remaps to `#high` on two doors (brief §9) | — | — |
-| OpenRouter (normalised) | `reasoning.effort` / `max_tokens` | `max|xhigh|high|medium|low|minimal|none` → fraction of output budget (0.95/0.95/0.8/0.5/0.2/0.1); Anthropic budget = clamp(out×ratio, 1024, 128000) | — | [OpenRouter reasoning](https://openrouter.ai/docs/use-cases/reasoning-tokens) |
+| Provider / API          | Control                                   | Values and per-model constraints                                                                                                                                  | Default                                          | Source                                                                                                                                                                                                                                                                                                 |
+| ----------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| OpenAI (Responses)      | `reasoning.effort`                        | `none, minimal, low, medium, high, xhigh, max`; GPT-6 Astra rejects `none` (400); GPT-6.1 Sol rejects `none` and `minimal`; GPT-5.5 default `medium`              | `medium` on GPT-6.1 Sol/Sol/Luna                 | [OpenAI reasoning](https://developers.openai.com/api/docs/guides/reasoning)                                                                                                                                                                                                                            |
+| OpenAI                  | `reasoning.mode`                          | `standard` / `pro` (independent of effort) on GPT-5.6+                                                                                                            | `standard`                                       | [OpenAI reasoning](https://developers.openai.com/api/docs/guides/reasoning)                                                                                                                                                                                                                            |
+| OpenAI                  | `configuration_update` item               | change effort (and text format) mid-conversation; keeps prefix cache; cannot be combined with auto-compaction/truncation                                          | —                                                | [OpenAI reasoning](https://developers.openai.com/api/docs/guides/reasoning)                                                                                                                                                                                                                            |
+| Anthropic (Messages)    | `output_config.effort`                    | `low, medium, high, xhigh, max` (per model: Opus 4.6/Sonnet 4.6 low–max; Opus 4.7 low–max; Haiku 4.5 not supported); manual `thinking.budget_tokens` on Haiku 4.5 | model default (`medium` on Opus 5.5 per Bedrock) | [Bedrock adaptive thinking](https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html), [LiteLLM Anthropic effort](https://docs.litellm.ai/docs/providers/anthropic_effort), [iBuildWith](https://www.ibuildwith.ai/blog/effort-thinking-opus-4-7-changed-the-rules) |
+| Anthropic               | `thinking.type` adaptive/enabled/disabled | Opus 4.7 adaptive-only; disabling thinking forbids `xhigh`/`max` on some models (400)                                                                             | off on several                                   | [Bedrock adaptive thinking](https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html)                                                                                                                                                                               |
+| Google Gemini 3.x       | `thinkingLevel`                           | Per model: 3.1 Pro `low/medium/high` (no `minimal`, 400); some models `MINIMAL..HIGH`; default `HIGH` on 3.1 Pro; cannot disable on 3.x                           | model-specific                                   | [Google Cloud Thinking](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking), [LaoZhang](https://blog.laozhang.ai/en/posts/gemini-3-1-pro-thinking-level) [third-party]                                                                                                     |
+| Google Gemini 2.5       | `thinkingBudget`                          | integer; 2.5 Flash 0–24,576 (0 disables); 2.5 Pro 128–32,768 (cannot disable)                                                                                     | dynamic (-1)                                     | [Firebase AI Logic](https://firebase.google.com/docs/ai-logic/thinking)                                                                                                                                                                                                                                |
+| Google (combined)       | —                                         | `thinkingLevel` and `thinkingBudget` in one request → 400                                                                                                         | —                                                | [Google Cloud Thinking](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking)                                                                                                                                                                                                |
+| Mistral                 | `reasoning_effort`                        | Docs say `low/medium/high` (recommended `high`); model cards for Medium 3.5 say `none`/`high` only                                                                | —                                                | [Mistral reasoning](https://docs.mistral.ai/capabilities/reasoning), [Ollama model card](https://ollama.com/library/mistral-medium-3.5) [third-party: contradicts the Mistral doc, verify on the live API]                                                                                             |
+| DeepSeek                | reasoning / effort                        | **[UNVERIFIED]** — not checked in this pass; the fleet's own note says `#medium` silently remaps to `#high` on two doors (brief §9)                               | —                                                | —                                                                                                                                                                                                                                                                                                      |
+| OpenRouter (normalised) | `reasoning.effort` / `max_tokens`         | `max                                                                                                                                                              | xhigh                                            | high                                                                                                                                                                                                                                                                                                   | medium | low | minimal | none` → fraction of output budget (0.95/0.95/0.8/0.5/0.2/0.1); Anthropic budget = clamp(out×ratio, 1024, 128000) | —   | [OpenRouter reasoning](https://openrouter.ai/docs/use-cases/reasoning-tokens) |
 
 **What this means for the fleet:** (a) an effort rung must be stored as a pair `(model, provider-door, effort-string)` and validated against the model's advertised set, not a global `low/medium/high`; (b) "`xhigh`/`max`/`fast` → `high`" (brief §4) is a safe alias only if written as data per model, because on Opus `max` exists and on Haiku it does not; (c) on Gemini 3.x you cannot express "off", so "low" is the floor, which matters for the fleet's `#low` rungs; (d) on Anthropic, `effort` also changes tool-use behaviour, not only reasoning depth (see 3.3).
 
@@ -163,8 +163,8 @@ The taxonomy in [Not Diamond](https://www.notdiamond.ai/blog/a-comprehensive-gui
 
 - **AA v5 (vendor benchmark):** Opus 5.5 low 35 → max 58; cost per Intelligence Index task $0.98 (low) vs $10.04 (max); GPT-6.1 Sol (max) within 4 points of Opus 5.5 (max) at about one-eighth the cost; GPT-6 Astra (max) $6.24 per task ([AA v5](https://artificialanalysis.ai/articles/artificial-analysis-intelligence-index-v5)). Output tokens per task rose from a median 35k (v4.3) to 59k (v5), and agentic evaluations are a median ~90% of output tokens ([AA v5](https://artificialanalysis.ai/articles/artificial-analysis-intelligence-index-v5)). Implication: **the cost of an effort rung is dominated by the agentic evaluations**, so the fleet's own agentic task mix, not AA's average, sets the cost curve.
 - **AA GPT-5 effort study:** token usage varied 23× between high and minimal effort; GPT-5 high used 82M tokens to complete the index vs 3.5M for minimal ([AA GPT-5](https://artificialanalysis.ai/articles/gpt-5-benchmarks-and-analysis)).
-- **Third-party per-effort table for GPT-6 Sol:** low 50.3 / $0.175 per task; medium 51.3 / $0.271; high 54.7 / $0.387; xhigh 61.3 / $0.582; max 57.0 / $0.985 — note max scores *below* xhigh on this aggregator's measure [third-party: [AI Agent Store](https://aiagentstore.ai/ai-models/reasoning-effort), data reviewed 2026-11-10; **[UNVERIFIED]** against AA's own page]. This is the kind of non-monotonic point the fleet needs to measure itself: the curve can peak below the top rung.
-- **Overthinking:** on OptimalThinkingBench, most thinking models generate at least 100 thinking tokens on trivial queries, most more than 700 ([OptimalThinkingBench](https://arxiv.org/html/2508.13141v1)). Phi-4-reasoning used ~16× the tokens of Phi-4 for a 6.7-point accuracy deficit, and constraining it to 1,024 tokens dropped accuracy to 53% ([Do LLMs Overthink Basic Math, ACL Findings 2026](https://aclanthology.org/2026.findings-acl.1285.pdf)). A separate study finds accuracy has an inverted-U against chain-of-thought length and that extra budget can cause answers that were correct to be abandoned ([When More Thinking Hurts](https://arxiv.org/html/2604.10739v1)). **Consequence:** "high" can be *worse* on easy tasks, which is the quantitative basis for the brief's "low or medium, or don't overlay" rule.
+- **Third-party per-effort table for GPT-6 Sol:** low 50.3 / $0.175 per task; medium 51.3 / $0.271; high 54.7 / $0.387; xhigh 61.3 / $0.582; max 57.0 / $0.985 — note max scores _below_ xhigh on this aggregator's measure [third-party: [AI Agent Store](https://aiagentstore.ai/ai-models/reasoning-effort), data reviewed 2026-11-10; **[UNVERIFIED]** against AA's own page]. This is the kind of non-monotonic point the fleet needs to measure itself: the curve can peak below the top rung.
+- **Overthinking:** on OptimalThinkingBench, most thinking models generate at least 100 thinking tokens on trivial queries, most more than 700 ([OptimalThinkingBench](https://arxiv.org/html/2508.13141v1)). Phi-4-reasoning used ~16× the tokens of Phi-4 for a 6.7-point accuracy deficit, and constraining it to 1,024 tokens dropped accuracy to 53% ([Do LLMs Overthink Basic Math, ACL Findings 2026](https://aclanthology.org/2026.findings-acl.1285.pdf)). A separate study finds accuracy has an inverted-U against chain-of-thought length and that extra budget can cause answers that were correct to be abandoned ([When More Thinking Hurts](https://arxiv.org/html/2604.10739v1)). **Consequence:** "high" can be _worse_ on easy tasks, which is the quantitative basis for the brief's "low or medium, or don't overlay" rule.
 - **Test-time compute theory:** Snell et al. find that adaptive, per-prompt allocation of test-time compute can match a model ~14× larger on problems where the small model has non-trivial success, and that the best allocation depends on prompt difficulty ([arXiv:2408.03314](https://arxiv.org/abs/2408.03314), ICLR 2025 [PDF](https://proceedings.iclr.cc/paper_files/paper/2025/file/1b623663fd9b874366f3ce019fdfdd44-Paper-Conference.pdf)). Fleet reading: difficulty-aware effort is the right abstraction, and the fixed tier map is the baseline it must beat.
 - **Effort is not pure reasoning depth on Claude:** a practitioner analysis found that Anthropic's `effort` also governs how many tool calls Opus 4.6 issues and how thoroughly it cross-checks, and whether it follows methodology instructions, so low effort can look like laziness in agent loops [futuresearch.ai](https://futuresearch.ai/blog/claude-effort-parameter) [third-party, single-author analysis; **[UNVERIFIED]** beyond the author's own tests]. **Consequence:** equivalence for Claude effort rungs must be measured on task success and tool-call count, not tokens.
 
@@ -176,7 +176,7 @@ The taxonomy in [Not Diamond](https://www.notdiamond.ai/blog/a-comprehensive-gui
 
 - **Frontier:** for each (model, effort) point with a cost-per-task c and quality q, the achievable set is the convex hull of points, non-decreasing in q with c ([RouterBench](https://www.alphaxiv.org/abs/2403.12031)). Points strictly below the hull are **dominated** (another point is at least as good on q at lower or equal c).
 - **Dominated-model detection (for the brief's "replace clear successors or dominated models"):** a model M is dominated in pool P if there exists a model N in P such that q(N) ≥ q(M) − ε, c(N) ≤ c(M), and latency(N) ≤ latency(M) (for the fleet: N is at least as good on the success metric within the measurement's confidence interval). Use a non-inferiority test for ε rather than a point comparison; see §4.4.
-- **Per-task versus per-benchmark-point cost:** AA reports cost per Intelligence Index *task*, weighted across evaluations and using measured cache rates and provider token counts ([AA methodology](https://artificialanalysis.ai/methodology/intelligence-benchmarking)). The brief's "cost per point bracket" should be cost per task divided by the success-rate delta against a reference, and only reported where the delta is significant.
+- **Per-task versus per-benchmark-point cost:** AA reports cost per Intelligence Index _task_, weighted across evaluations and using measured cache rates and provider token counts ([AA methodology](https://artificialanalysis.ai/methodology/intelligence-benchmarking)). The brief's "cost per point bracket" should be cost per task divided by the success-rate delta against a reference, and only reported where the delta is significant.
 
 ### 4.2 Elo and Bradley–Terry for ranking
 
@@ -187,17 +187,19 @@ The taxonomy in [Not Diamond](https://www.notdiamond.ai/blog/a-comprehensive-gui
 
 - **FrugalGPT (Chen, Zaharia, Zou, 2023):** learns an ordered cascade and response scorers; reports matching GPT-4's performance with up to 98% cost reduction, or +4% accuracy at the same cost ([arXiv:2305.05176](https://arxiv.org/abs/2305.05176)). The method is prompt adaptation, LLM approximation, and LLM cascade.
 - **Mixture of Thoughts cascade (Yue et al., 2023/2024):** a weak model samples several reasoning chains; agreement among them is the escalation signal. Reported ~0.929 accuracy at ~40% of GPT-4's cost, versus 0.931 for GPT-4 alone, on six reasoning datasets ([arXiv:2310.03094](https://arxiv.org/abs/2310.03094)). A 2025 follow-up (C3PO) notes MoT incurs extra sampling cost and lacks budget guarantees ([C3PO arXiv:2511.07396](https://arxiv.org/html/2511.07396v1)).
-- **Fleet reading:** a cascade is precisely the fleet's second-pass fallback, but triggered by a *quality signal* (failed tests, low self-consistency, verifier rejection, a tool error loop) rather than by quota. The fleet's chain walks on quota/failure; cascades add a success-trigger. The cost of a cascade is the sum of attempts, so the escalation must be gated by a budget (C3PO's point). The 2026 survey classifies cascade routing as a unified framework combining routing and cascading ([survey](https://arxiv.org/html/2603.04445v2)).
+- **Fleet reading:** a cascade is precisely the fleet's second-pass fallback, but triggered by a _quality signal_ (failed tests, low self-consistency, verifier rejection, a tool error loop) rather than by quota. The fleet's chain walks on quota/failure; cascades add a success-trigger. The cost of a cascade is the sum of attempts, so the escalation must be gated by a budget (C3PO's point). The 2026 survey classifies cascade routing as a unified framework combining routing and cascading ([survey](https://arxiv.org/html/2603.04445v2)).
 
 ### 4.4 Trial methodology
 
 **4.4.1 Bandits (allocation).**
+
 - **Thompson sampling:** per arm keep a Beta posterior over success; sample each posterior and route to the highest sample; update per outcome. Early on traffic explores; later it concentrates on the best arm while still occasionally testing others ([Kalibr, Thompson for LLM routing](https://kalibr.systems/blog/thompson-sampling-llm-routing) [third-party]). Thompson is known to be asymptotically optimal-ish and self-correcting; it requires posterior sampling, which is more compute than UCB ([Wikipedia: Thompson sampling](https://en.wikipedia.org/wiki/Thompson_sampling); [MDPI nonstationary bandits](https://www.mdpi.com/2079-9292/12/13/2814) notes the compute cost).
 - **UCB:** pick the arm with the highest mean plus a confidence bonus √(log t / n); deterministic given the data; well-understood regret bounds in stationary settings ([MDPI](https://www.mdpi.com/2079-9292/12/13/2814); [UCB intro, Medium](https://medium.com/@reddyyashu20/what-is-thompson-sampling-and-upper-confidence-bound-d8088a703b02)).
 - **Non-stationarity:** model versions change, peak/off-peak windows change, and providers degrade. Thompson with discounting (or a sliding window) is the usual fix; the MDPI paper covers non-stationary bandit variants ([MDPI](https://www.mdpi.com/2079-9292/12/13/2814)).
 - **Fleet fit:** Thompson over (door, effort) arms **inside a pool**, with a hard guard that never routes to an arm whose lower confidence bound on success is below the pool's floor. Bandits give allocation, not a decision.
 
 **4.4.2 Decisions (swap or keep).**
+
 - **Peeking is invalid with fixed-horizon p-values.** Johari, Pekelis & Walsh define always-valid p-values and confidence sequences (mSPRT-based) that remain valid under continuous monitoring, at a power cost ([arXiv:1512.04922](https://arxiv.org/abs/1512.04922); published Operations Research 2022 per [Atticus Li summary](https://atticusli.com/replication-crisis/ab-testing-peeking-problem) [third-party]).
 - **Kohavi's advice:** prefer group-sequential interim analyses with a few pre-planned looks to continuous always-valid monitoring, because always-valid methods lose power ([Kohavi comment](https://www.linkedin.com/posts/aleksandermolak_can-you-peek-at-p-values-in-your-ab-test-activity-7366386909360590849-9g24) [third-party]). For the fleet: pre-register 2–3 looks.
 - **Sample sizes [derived]:** for two success proportions with two-sided α=0.05 and power 0.8, a standard approximation is n per arm ≈ (1.96+0.84)² · [p₁(1−p₁)+p₂(1−p₂)] / (p₁−p₂)² ≈ 7.84 · Σvar / Δ². Worked values:
@@ -251,17 +253,17 @@ The brief asks for: set any effort; remove a model-effort; replace a model or a 
 
 ### 5.5 Recommended overlay semantics (synthesis)
 
-| Operation | Semantics | Prior art |
-|---|---|---|
-| set E on (pool, model) | overlay at default priority; keyed by (pool, model, effort) | NixOS mkDefault; Kustomize SMP keyed merge |
-| remove (model, effort) | explicit tombstone; must name a priority | Kustomize `$patch: delete` |
-| replace (model, effort) → (model', effort') | keyed replace at a stated priority | Kustomize SMP replace |
-| replace model entirely in a pool | keyed by model, replaces its whole effort set | Kustomize strategic merge by merge key |
-| default to medium | base layer, priority 1000 | NixOS default |
-| xhigh/max/fast → high | alias table as data, per model, not code | — (fleet-specific) |
-| list ordering of legs | numeric order, equal = weighted | LiteLLM `order`; NixOS mkOrder |
-| two overlays, same key, same priority | **error** | NixOS |
-| unknown key | **error** (no silent drop) | OpenRouter 400 on unsupported effort |
+| Operation                                   | Semantics                                                   | Prior art                                  |
+| ------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------ |
+| set E on (pool, model)                      | overlay at default priority; keyed by (pool, model, effort) | NixOS mkDefault; Kustomize SMP keyed merge |
+| remove (model, effort)                      | explicit tombstone; must name a priority                    | Kustomize `$patch: delete`                 |
+| replace (model, effort) → (model', effort') | keyed replace at a stated priority                          | Kustomize SMP replace                      |
+| replace model entirely in a pool            | keyed by model, replaces its whole effort set               | Kustomize strategic merge by merge key     |
+| default to medium                           | base layer, priority 1000                                   | NixOS default                              |
+| xhigh/max/fast → high                       | alias table as data, per model, not code                    | — (fleet-specific)                         |
+| list ordering of legs                       | numeric order, equal = weighted                             | LiteLLM `order`; NixOS mkOrder             |
+| two overlays, same key, same priority       | **error**                                                   | NixOS                                      |
+| unknown key                                 | **error** (no silent drop)                                  | OpenRouter 400 on unsupported effort       |
 
 ---
 
@@ -298,75 +300,93 @@ Assumption (stated because the program's V2/V3/V4 meanings were not in my brief)
 For each option: what it is · pros · cons · scalability/reliability · suggested placement.
 
 **O1. Per-pool, per-tier explicit member lists** (brief: "entirely separate member lists per model").
+
 - Each pool has three ordered lists: low, medium, high, each a list of (model, door, effort).
 - Pros: explicit, auditable, zero magic. Cons: 3× the lists to maintain; drift between tiers; no shared equivalence.
 - Scale: O(pools × tiers × legs). Reliability: high (no inference). **Placement: V2** as the baseline; the fleet already uses this shape for class routes.
 
 **O2. Per-model effort vocabulary + canonical rung map (data, keyed by model).**
+
 - Each model lists its advertised efforts (from the vendor or `supported_efforts`) and maps each to a canonical rung (`low|medium|high`). Pools reference rungs, not raw efforts.
 - Pros: one mapping per model; handles OpenAI `minimal`, Gemini `LOW..HIGH`, Anthropic `xhigh/max` uniformly; the "xhigh/max/fast → high" alias becomes data. Cons: needs a per-model table kept current with vendor enums (which changed in 2026). Scale: O(models). Reliability: high if the table is validated against live `supported_efforts` on each sync. **Placement: V2**, and it is a prerequisite for everything else.
 
 **O3. Equivalence edges with provenance** ("summit low ≈ workhorse high").
+
 - An explicit table of (model, effort) → (model', effort') equivalence with: the reference, the measured quality delta, the cost ratio, the sample size, and a status (`measured` | `extrapolated-from-AA` | `aliased`).
 - Pros: directly expresses the brief's cross-pool equivalences; the status field stops extrapolations from being treated as measurements (the brief's §7 concern). Cons: O(n²) if naive; needs maintenance. **Placement: V2** (table + status), filled with measurements from V3.
 
 **O4. Pareto-frontier tiers from measured points.**
+
 - Each (model, effort) point gets cost-per-success and quality with CI; the frontier is computed; tiers are defined as frontier points: low = cheapest frontier point above floor A, high = best frontier point below cost ceiling B, medium = the midpoint in cost.
 - Pros: tiers become a computed function of data, which keeps them honest as prices change; dominated points fall out automatically. Cons: needs enough data per point; unstable when the frontier is flat. Scale: O(points log points). Reliability: high if smoothed with a minimum-n rule. **Placement: V3.**
 
 **O5. Quality-band tiers (Azure/Bedrock style).**
+
 - Tier = pick the cheapest point within band δ_tier of the pool's reference (the best point for the class). δ_low wide (5–6%), δ_medium mid, δ_high narrow (1–2%).
 - Pros: matches the brief's "equivalent within a band" directly; one tunable per tier; standard in production routers. Cons: depends on a per-prompt or per-class quality predictor, or on class-level averages; band widths need calibration. **Placement: V3** (class-level bands from measured data), V4 for per-prompt.
 
 **O6. Bradley–Terry strengths over (model, effort) points from pairwise judgments.**
+
 - Fit BT (or an extended BT with per-class strengths) on pairwise outcomes; use strength CIs for equivalence (two points equivalent if their CIs overlap within a margin).
 - Pros: one comparable strength across pools; handles missing shared tasks; principled uncertainty (Arena). Cons: needs a pairwise judge; agentic tasks may need per-class strengths; judge bias. **Placement: V3/V4**, depends on the stats store (brief §6).
 
 **O7. Overlay layer with explicit priorities and keyed merge.**
+
 - Base tier map (O1/O2) plus overlays `{op: set|remove|replace, key: (pool, model, effort), priority}`; equal-priority conflicts are errors; `remove` is a tombstone.
 - Pros: implements the brief's overlay requirement exactly, with NixOS/Kustomize-proven semantics; loud conflicts. Cons: a second source of truth needs a validator; users will reach for `force` too often (keep the priority set small). Scale: fine to hundreds. Reliability: high with the guard. **Placement: V2** (it is the requested feature).
 
 **O8. Index-addressed patch operations (JSON 6902 style).**
+
 - `replace /pools/x/legs/3` style patches.
 - Pros: precise. Cons: breaks when lists are reordered; not keyed. **Placement: avoid as default; V2 as escape hatch only.**
 
 **O9. Effort ladder on a token budget instead of an enum.**
+
 - For providers without an effort enum (or where it is coarse), express a rung as a `max_tokens` budget or a fraction of output (OpenRouter's 0.95/0.8/0.5/0.2/0.1 scheme).
 - Pros: works on Anthropic thinking budgets and Gemini 2.5 `thinkingBudget`; provider-independent. Cons: Gemini 3 maps budgets to levels internally, so precision is lost; the fraction scheme is OpenRouter's, not the vendor's. **Placement: V3** (per provider where the enum is absent).
 
 **O10. Cascade on quality signal (escalate only on failure).**
+
 - Start a task at low; escalate to medium/high on a verifier failure, self-consistency disagreement, or tool-loop detection; budget-gated.
 - Pros: strongest published cost result (FrugalGPT, MoT: ~40% of frontier cost at near-parity) ([arXiv:2310.03094](https://arxiv.org/abs/2310.03094), [arXiv:2305.05176](https://arxiv.org/abs/2305.05176)). Cons: needs a reliable success signal; total cost is the sum of attempts; latency grows. **Placement: V3**, with the escalation edges reusing the existing class second-pass walk.
 
 **O11. Trial bandit inside a pool (Thompson with a floor guard).**
+
 - Arms = (door, effort) inside a pool's safe set; Thompson on success; never route to an arm whose lower CI is below the floor.
 - Pros: allocates traffic to the best safe arm automatically; fits round-robin trial patterns the fleet already uses (PR #9018, #9381). Cons: non-stationarity (use discounting); no decision output on its own. **Placement: V3.**
 
 **O12. Mid-conversation effort switching (`configuration_update` style).**
+
 - Keep the request-level effort fixed for the session and change effort by a transcript item at the turn it applies to, so the prefix cache is preserved.
 - Pros: avoids cache loss when raising effort for one hard turn; vendor-supported on OpenAI GPT-6 and some Claude models via OpenRouter ([OpenRouter reasoning](https://openrouter.ai/docs/use-cases/reasoning-tokens), [OpenAI reasoning](https://developers.openai.com/api/docs/guides/reasoning)). Cons: the harness must support it; not all models; adjacent updates rejected. **Placement: V3** (only if the harness can emit it; otherwise sub-session per hard step).
 
 **O13. Sub-session effort at spawn, by task class.**
+
 - Each sub-session (the brief's "limited context" children) is launched with an effort rung chosen by its task class, instead of changing effort inside a session.
 - Pros: cache-friendly (fresh prefix per child); matches the brief's parallel-subsession guidance; the cheapest mechanism to ship. Cons: the parent must decide the class; children cannot escalate without a relaunch. **Placement: V2.**
 
 **O14. Dominated-model replacement rule (automated detector + human gate).**
+
 - Flag a point as dominated in pool P when non-inferiority holds for a successor at lower cost and latency; propose replacement; a trial with a revert condition confirms it.
 - Pros: operationalises the brief's "replace clear successors or dominated models". Cons: false positives on small n; needs §4.4 sample sizes. **Placement: V2 (report only), V3 (automated proposal).**
 
 **O15. Adaptive per-request effort (classifier picks the rung).**
+
 - A classifier (or the model itself, as the brief's self-switching suggests) chooses low/medium/high from the request. Azure Balanced and Bedrock IPR are the production precedents; OpenRouter `openrouter/auto` picks model and effort together ([OpenRouter Auto](https://openrouter.ai/openrouter/auto)).
 - Pros: highest potential savings. Cons: needs labelled data; the self-switch variant lets the model choose its own cost, which is a conflict of interest and a fallback-loop risk; hard to audit. **Placement: V4**, and gate self-chosen rungs behind the same overlay guard (O7). Keep the brief's constraint that a model may only switch to category or opencode-route pools, not to arbitrary models.
 
 **O16. Provider-normalised effort with a fail-loud policy.**
+
 - The fleet sends canonical rungs; the adapter translates to the provider's vocabulary; an unsupported value is an error recorded in stats, not silently remapped. (OpenRouter's 400 behaviour; the fleet's current silent `#medium→#high` is the counter-example.)
 - Pros: removes the hidden remap that corrupts the stats; keeps trial results attributable. Cons: a rung that is unavailable on one door now fails and must be handled by the chain. **Placement: V2 (mandatory before any effort trial is trusted).**
 
 **O17. Quality-floor scalar selection (Pareto-Router style).**
+
 - The caller states a minimum quality score; the router picks the cheapest point above it.
 - Pros: one knob, easy for agents to reason about. Cons: only as good as the score; the score must be the fleet's own. **Placement: V3** (after O4/O6 supply a score).
 
 **O18. Provenance and status on every equivalence (measured / extrapolated / aliased).**
+
 - Cross-cutting: every mapping entry carries its status, the AA version it was derived from, the sample size, and the review date (ties to brief §6 "AA version" tags and claim-model stamping).
 - Pros: stops AA extrapolation from being read as measurement; makes reviews possible. Cons: metadata discipline. **Placement: V2**, as a field from the start.
 
@@ -399,6 +419,7 @@ For each option: what it is · pros · cons · scalability/reliability · sugges
 ## 10. Source index (primary first)
 
 Primary (fetched or quoted from the vendor/paper page):
+
 - OpenRouter provider routing — https://openrouter.ai/docs/guides/routing/provider-selection
 - OpenRouter reasoning tokens — https://openrouter.ai/docs/use-cases/reasoning-tokens
 - OpenRouter Auto Router — https://openrouter.ai/openrouter/auto
@@ -446,6 +467,7 @@ Primary (fetched or quoted from the vendor/paper page):
 - MDPI nonstationary bandits (LLM-informed) — https://www.mdpi.com/2079-9292/12/13/2814
 
 Third-party (lead, not relied on alone):
+
 - Not Diamond guides — https://www.notdiamond.ai/blog/model-routing-vs-gateways-breaking-down-the-difference , https://www.notdiamond.ai/blog/a-comprehensive-guide-to-model-routing
 - IntuitionLabs routing review — https://intuitionlabs.ai/articles/ai-model-routing-cost-quality
 - Kalibr Thompson sampling — https://kalibr.systems/blog/thompson-sampling-llm-routing

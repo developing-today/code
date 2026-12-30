@@ -55,7 +55,9 @@ export interface DownloadMenuAction {
  * ProseMirror documents: plain-text documents have no ProseMirror JSON
  * form, so the action is absent rather than offered and failing.
  */
-export function downloadMenuActions(input: { savedHash?: string | null; isProseMirror?: boolean } = {}): DownloadMenuAction[] {
+export function downloadMenuActions(
+  input: { savedHash?: string | null; isProseMirror?: boolean } = {},
+): DownloadMenuAction[] {
   const actions: DownloadMenuAction[] = [];
   const savedHash = input.savedHash?.trim() ? input.savedHash.trim() : null;
   if (savedHash !== null) {

@@ -182,6 +182,33 @@ describe("AutoSaveManager serialization (#1440)", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(save.calls).toBe(1);
   });
+
+  it("flush waits for an in-flight save and the one follow-up for newer edits", async () => {
+    // Oracle: flush resolves only after the save for the newest edit generation.
+    const save = deferredSaveFn();
+    const mgr = new AutoSaveManager(save.fn);
+
+    mgr.onContentChange();
+    mgr.saveNow();
+    await flush();
+    expect(save.calls).toBe(1);
+
+    mgr.onContentChange();
+    let flushSettled = false;
+    const flushed = mgr.flush().then((result) => {
+      flushSettled = true;
+      return result;
+    });
+
+    save.resolveNext({ ok: true });
+    await flush();
+    expect(save.calls).toBe(2);
+    expect(flushSettled).toBe(false);
+
+    save.resolveNext({ ok: true });
+    await expect(flushed).resolves.toEqual({ ok: true });
+    expect(mgr.state).toBe("saved");
+  });
 });
 
 describe("AutoSaveManager.onNewVersion vs a pending rate-limit retry (#2466)", () => {

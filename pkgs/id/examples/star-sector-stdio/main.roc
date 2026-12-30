@@ -8,6 +8,11 @@ import sector.Sector
 import widgets.Meter
 import widgets.TradeReview
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Ignores the host `U64` seed/mode code in `init`, bounds `SS1` checkpoints to
+## 2307 UTF-8 bytes / 256 actions, and emits escape-free plain text from `view`.
+
 Staged : { dest : Sector.Port, goods : Sector.Goods, units : U64, word : Str, review : TradeReview.Review }
 Model : { state : Sector.State, completed : Bool, history : List(Str), pending : List(Staged), reply : Str }
 

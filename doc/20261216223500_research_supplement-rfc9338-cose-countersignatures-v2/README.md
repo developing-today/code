@@ -45,3 +45,7 @@ Both signing and verification construct a canonical CBOR array (`Countersign_str
 - Parse header labels `11` and `12` exclusively from the unprotected header bucket; reject them if placed in protected headers.
 - Enforce deterministic CBOR encoding when serializing `Countersign_structure` into `ToBeSigned`.
 - Require explicit policy allowlists before trusting countersignatures over encrypted or short-tag MAC structures.
+  | Header Parameter | Label | Form | Capabilities |
+  |---|---:|---|---|
+  | `Countersignature version 2` | `11` | Full (`COSE_Countersignature`) | Mirrors `COSE_Signature` with protected headers, unprotected headers, and signature bytes; supports one or multiple countersignatures. |
+  | `Countersignature0 version 2` | `12` | Abbreviated (`COSE_Countersignature0`) | Carries only raw signature bytes as a `bstr`; omits signer protected headers (`sign_protected`). |

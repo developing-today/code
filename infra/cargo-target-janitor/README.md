@@ -73,9 +73,14 @@ python3 ~/git/code/infra/cargo-target-janitor/bin/cargo_target_janitor.py
 python3 ~/git/code/infra/cargo-target-janitor/bin/cargo_target_janitor.py --apply
 ```
 
-The user timer runs hourly (persistent, up to 10 minutes randomized delay)
-and uses `--apply`; first run it manually in dry-run mode and inspect the
-report before enabling the timer. Install after merging/updating the primary:
+The user timer (`systemd/cargo-target-janitor.timer`: `OnCalendar=hourly`,
+`Persistent=true`, `RandomizedDelaySec=10m`) invokes
+`systemd/cargo-target-janitor.service` (`%h/.local/bin/cargo-target-janitor --apply`);
+first run it manually in dry-run mode and inspect the report before enabling
+the timer. Both the laptop timer and the nightly deletion-safety CI workflow
+(`.github/workflows/cargo-target-janitor.yml`, `17 7 * * *` UTC, 5-minute
+timeout) are tracked in `doc/fleet-schedule-registry.md`. Install after
+merging/updating the primary:
 
 ```sh
 ~/git/code/infra/cargo-target-janitor/systemd/install-units.sh
@@ -91,3 +96,18 @@ The cap and stale threshold can be overridden for a manual run with
 ```sh
 python3 ~/git/code/infra/cargo-target-janitor/tests/test_cargo_target_janitor.py
 ```
+
+## Schedule Registry
+
+Recurring schedules for `cargo-target-janitor` are inventoried in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
+
+- **Surface 2b (laptop user systemd timer):** `cargo-target-janitor.timer`
+  (`OnCalendar=hourly`, `Persistent=true`, `RandomizedDelaySec=10m`,
+  triggering `cargo-target-janitor.service`; unit
+  `systemd/cargo-target-janitor.timer`).
+- **Surface 4 (GitHub Actions):** `.github/workflows/cargo-target-janitor.yml`
+  (`17 7 * * *` daily UTC).
+
+Update `doc/fleet-schedule-registry.md` whenever the timer cadence or CI
+schedule changes.

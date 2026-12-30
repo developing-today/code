@@ -103,16 +103,11 @@ async function makeD1(): Promise<D1BridgeStore> {
 async function makePair() {
   const durable = makeDurable();
   const d1 = await makeD1();
-  const kindOf = (o: IngestOutcome): string =>
-    o.kind === "refused" ? `refused:${o.reason}` : o.kind;
+  const kindOf = (o: IngestOutcome): string => (o.kind === "refused" ? `refused:${o.reason}` : o.kind);
   const both = async (entries: SignedEvent[], nowMs: number): Promise<IngestOutcome[]> => {
     const expected = durable.ingestBatch(entries, nowMs);
     const actual = await d1.ingestBatch(entries, nowMs);
-    assert.deepEqual(
-      actual.map(kindOf),
-      expected.map(kindOf),
-      "hosted stores agree on outcome kinds at every cut",
-    );
+    assert.deepEqual(actual.map(kindOf), expected.map(kindOf), "hosted stores agree on outcome kinds at every cut");
     assert.deepEqual(await d1.canonical(), durable.canonical(), "and land on the same canonical shape");
     return expected;
   };

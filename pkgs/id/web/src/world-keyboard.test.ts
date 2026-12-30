@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { richTerminalBytesForKey, terminalBytesForKey } from "./world-keyboard";
+import { encodeWorldKey, isSupportedSpecialKey, richTerminalBytesForKey, terminalBytesForKey } from "./world-keyboard";
 
 function key(
   value: string,
@@ -293,5 +293,28 @@ describe("kitty-disambiguate-v1 rich world key input (Slice C)", () => {
     for (const name of Object.getOwnPropertyNames(Object.prototype)) {
       expect(rich(name), name).toBeNull();
     }
+  });
+});
+
+describe("encodeWorldKey and isSupportedSpecialKey profile helpers", () => {
+  it("dispatches legacy by default and kitty when requested", () => {
+    const esc = { key: "Escape", ctrlKey: false, altKey: false, metaKey: false, shiftKey: false };
+    expect(encodeWorldKey(esc)).toEqual(new TextEncoder().encode("\x1b"));
+    expect(encodeWorldKey(esc, "legacy")).toEqual(new TextEncoder().encode("\x1b"));
+    expect(encodeWorldKey(esc, "kitty")).toEqual(new TextEncoder().encode("\x1b[27u"));
+
+    const f1 = { key: "F1", ctrlKey: false, altKey: false, metaKey: false, shiftKey: false };
+    expect(encodeWorldKey(f1, "legacy")).toBeNull();
+    expect(encodeWorldKey(f1, "kitty")).toEqual(new TextEncoder().encode("\x1b[11~"));
+  });
+
+  it("reports profile-specific special key support and rejects prototype names", () => {
+    expect(isSupportedSpecialKey("Enter")).toBe(true);
+    expect(isSupportedSpecialKey("Insert", "legacy")).toBe(false);
+    expect(isSupportedSpecialKey("Insert", "kitty")).toBe(true);
+    expect(isSupportedSpecialKey("F12", "legacy")).toBe(false);
+    expect(isSupportedSpecialKey("F12", "kitty")).toBe(true);
+    expect(isSupportedSpecialKey("toString", "legacy")).toBe(false);
+    expect(isSupportedSpecialKey("toString", "kitty")).toBe(false);
   });
 });

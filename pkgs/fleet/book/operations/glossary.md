@@ -20,9 +20,11 @@ One-to-three sentence definitions, alphabetised. Chapters use these terms in the
 
 **outbox** — The creation outbox: the broker-side queue for GitHub object creation (issues, pull requests, comments) that must survive crashes and rate limits. Producers enqueue; a single drainer claims, creates, verifies by read-back, and resolves, pacing creates and backing off on rate limits.
 
-**placement** — The component that chooses where a dispatched job runs, from the surfaces registry, by live capacity and session history: a tiered cascade (free GitHub-hosted Actions, then budgeted Blacksmith, then the remaining surface kinds) with a hard-pin override and follow-up stickiness.
+**placement** — The component that chooses where a dispatched job runs, from the surfaces registry, by live capacity and session history: a tiered cascade (free GitHub-hosted Actions, then the remaining surface kinds; a budgeted Blacksmith tier sat between them until its 2026-12-28 disable) with a hard-pin override and follow-up stickiness.
 
 **rung** — One step of the `fleet agent next` intake ladder, tried in order: push (a bridge command addressed to the agent), queue (a queue claim), shortlist (the local file), priority (GitHub). A rung that is _down_ is skipped and recorded; a rung that is _empty_ is a different fact.
+
+**schedule registry** — The canonical cross-surface inventory of recurring fleet jobs (Muse cron, laptop `systemd` timers, GitHub Actions `on.schedule` workflows, launchd jobs, PM-stack process intervals, Cloudflare Worker crons, and Codex/OpenClaw tasks) maintained in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md).
 
 **seat** — One enrolled agent installation: a sandbox, a laptop, or another host running a fleet binary with its own identity, config, and token files. Rollout is verified per seat, because seats run whatever binary they were last given.
 

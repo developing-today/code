@@ -20,6 +20,13 @@ export type TenantStoreRoute =
 
 interface JurisdictionRow {
   jurisdiction: string;
+  database_id: string;
+}
+
+export interface BrowserTenantPin {
+  bindingId: string;
+  databaseId: string;
+  jurisdiction: string;
 }
 
 function isJurisdiction(value: unknown): value is TenantJurisdiction {
@@ -29,11 +36,12 @@ function isJurisdiction(value: unknown): value is TenantJurisdiction {
 /** Central lookup for an active hosted binding and its active tenant DB. */
 export function createD1TenantJurisdictionResolver(
   database: D1DatabaseLike,
+  pin?: BrowserTenantPin,
 ): (bindingId: string) => Promise<TenantJurisdiction | null> {
   return async (bindingId) => {
     if (typeof bindingId !== "string" || bindingId.length === 0) return null;
     const statement = database.prepare(
-      `SELECT tenant_db.jurisdiction AS jurisdiction
+      `SELECT tenant_db.jurisdiction AS jurisdiction, tenant_db.database_id AS database_id
        FROM tenant_db
        JOIN binding ON binding.binding_id = tenant_db.tenant_id
        JOIN account ON account.account_id = binding.account_id
@@ -42,6 +50,8 @@ export function createD1TenantJurisdictionResolver(
          AND account.state = 'active'
          AND tenant_db.participant_kind = 'user_hosted'
          AND tenant_db.state = 'active'
+         AND tenant_db.backend = 'd1'
+         AND tenant_db.deleted_at IS NULL
        LIMIT 1`,
     );
     const result = await statement.bind(bindingId).all<JurisdictionRow>();
@@ -49,6 +59,11 @@ export function createD1TenantJurisdictionResolver(
       throw new Error("central tenancy jurisdiction lookup failed or returned malformed results");
     }
     const value = result.results[0]?.jurisdiction;
+    if (
+      pin &&
+      (pin.bindingId !== bindingId || pin.jurisdiction !== value || pin.databaseId !== result.results[0]?.database_id)
+    )
+      return null;
     return isJurisdiction(value) ? value : null;
   };
 }

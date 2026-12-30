@@ -3,6 +3,8 @@ id = "telnet-viewer"
 name = "Telnet Viewer"
 version = "0.1.0"
 description = "RFC 854/857/858/1073/1091 Telnet IAC negotiation viewer with #13929 Q4 plaintext non-loopback security gate and clean NVT echo."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

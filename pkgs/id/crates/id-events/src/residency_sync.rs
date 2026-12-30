@@ -80,23 +80,29 @@ impl SyncResidency {
         transport: &'a ResourceId,
         evidence: &'a [Evidence],
     ) -> Vec<Hop<'a>> {
-        let find = |plane: Plane, resource: &ResourceId| {
-            evidence
+        let mut hops = Vec::new();
+        for (plane, resource) in [(Plane::Storage, store), (Plane::Transport, transport)] {
+            let mut matched = false;
+            for item in evidence
                 .iter()
-                .find(|e| e.plane == plane && &e.resource == resource)
-        };
-        vec![
-            Hop {
-                plane: Plane::Storage,
-                resource: store.clone(),
-                evidence: find(Plane::Storage, store),
-            },
-            Hop {
-                plane: Plane::Transport,
-                resource: transport.clone(),
-                evidence: find(Plane::Transport, transport),
-            },
-        ]
+                .filter(|e| e.plane == plane && &e.resource == resource)
+            {
+                matched = true;
+                hops.push(Hop {
+                    plane,
+                    resource: resource.clone(),
+                    evidence: Some(item),
+                });
+            }
+            if !matched {
+                hops.push(Hop {
+                    plane,
+                    resource: resource.clone(),
+                    evidence: None,
+                });
+            }
+        }
+        hops
     }
 
     /// Narrow the scope's policy to the planes this sync path
@@ -295,5 +301,25 @@ mod tests {
         gate.transport = ResourceId("relay-us".to_string());
         assert!(!gate.admit_receive(NOW).is_allow());
         assert!(!gate.admit_session(NOW).is_allow());
+    }
+
+    #[test]
+    fn duplicate_resource_evidence_cannot_shadow_revoked_or_expired_entry() {
+        let mut gate = residency(scoped());
+        let mut revoked_dup = evidence("peer-store", Plane::Storage, NOW + 3600);
+        revoked_dup.serial = "peer-store-revoked".to_string();
+        gate.peer_evidence.push(revoked_dup);
+        gate.verifier = Arc::new(Verifier {
+            revoked_serial: Some("peer-store-revoked".to_string()),
+        });
+        assert!(!gate.admit_send(NOW).is_allow());
+        assert!(!gate.admit_session(NOW).is_allow());
+
+        let mut expired_gate = residency(scoped());
+        expired_gate
+            .local_evidence
+            .push(evidence("relay-eu", Plane::Transport, NOW - 1));
+        assert!(!expired_gate.admit_receive(NOW).is_allow());
+        assert!(!expired_gate.admit_session(NOW).is_allow());
     }
 }

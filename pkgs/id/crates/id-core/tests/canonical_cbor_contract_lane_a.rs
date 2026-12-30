@@ -116,7 +116,10 @@ fn validate_record_enforces_critical_fields_and_text_keys() {
     // Unknown critical field -> UnknownCriticalField
     let unknown_critical = Value::Map(vec![
         (Value::Text(String::from("version")), Value::UInt(1)),
-        (Value::Text(String::from("sig_alg")), Value::Text(String::from("ed25519"))),
+        (
+            Value::Text(String::from("sig_alg")),
+            Value::Text(String::from("ed25519")),
+        ),
     ]);
     assert_eq!(
         validate_record(&unknown_critical, &spec),

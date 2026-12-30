@@ -451,7 +451,7 @@ if [ -z "$classes" ] || [ ! -d "$classes" ]; then
   exit 1
 fi
 trap 'rm -rf "$classes"' EXIT
-javac --release 8 -d "$classes" \
+javac --release 17 -d "$classes" \
   app/src/main/java/org/developingtoday/id/NdefUriDecoder.java
 javac -cp "$classes" -d "$classes" \
   app/src/test/java/org/developingtoday/id/NdefUriDecoderFixtureTest.java
@@ -506,4 +506,3 @@ print(
     f"PASS: Iroh relay ping allowlist parity verified ({len(expected_hosts)} hosts across contract, HostedLinks.java, iroh-relays.mjs)"
 )
 PY
-

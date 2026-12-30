@@ -2,11 +2,13 @@
 """Run the ID Meeting Planner from a terminal or a local browser."""
 
 import argparse
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import random
 import sqlite3
 import sys
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -70,6 +72,386 @@ def chosen(meeting, offset):
         if str(offset_for(meeting, start)) == offset:
             return start
     raise ValueError("Select one of the listed working-hour offsets, or 0 for the requested time.")
+
+
+# --- Arcade Quarter -------------------------------------------------------
+# A scheduling-puzzle mode built on the planner's own logic: the one correct
+# start in each round is drawn from plan(...).suggestions() (shared Mon-Fri
+# 09:00-17:00 working hours), and every distractor is a nearby start that
+# plan(...).times(...) shows falling outside those hours in at least one
+# zone. The prompt lists candidate local times only -- it never marks which
+# candidate fits -- and a hint costs points (score may go negative, so a
+# hint is never free), eliminates a seed-chosen wrong start (never simply
+# the first wrong one, whose identity would leak the answer by elimination
+# order), and refuses to narrow the field to a giveaway. Restarting keeps
+# the seed and level setup but reshuffles every round, so a memorised or
+# revealed answer cannot be farmed; restarting after a win raises the
+# level (pricier hints). The Buttons row is state-aware and verbatim: it
+# lists exactly the single-letter commands accepted in the current state.
+
+# (requested local start, origin zone, other zones, minutes, choice count)
+# Rounds escalate: more zones, longer meetings, more choices, DST-divergence
+# and date-line-adjacent zone sets.
+ARCADE_ROUND_SPECS = (
+    ("2026-03-12T08:30", "America/Chicago", "Europe/London", "30", 4),
+    ("2026-03-12T07:00", "America/New_York", "Europe/London,Europe/Berlin", "45", 4),
+    ("2026-03-09T08:00", "America/Chicago", "Europe/London,Europe/Berlin", "60", 5),
+    ("2026-01-15T07:30", "Europe/London", "Europe/Berlin,Asia/Dubai,Asia/Kolkata", "60", 5),
+    ("2026-06-15T06:00", "Asia/Tokyo", "Australia/Sydney,Pacific/Auckland,Asia/Singapore", "75", 6),
+)
+ARCADE_STARTING_LIVES = 3
+ARCADE_WRONG_PENALTY = 25
+# Win grades by final score (a perfect run scores 100+150+200+250+300 =
+# 1000; buying every hint costs 960 and two wrong picks 50 more, so every
+# band down to F is reachable even on a win). A loss caps at D however
+# many points were banked, and quitting an unfinished run grades F.
+ARCADE_GRADE_BANDS = (("S", 950), ("A", 800), ("B", 600), ("C", 400), ("D", 0))
+
+
+def _arcade_grade(score, won):
+    if not won:
+        return "D" if score >= 0 else "F"
+    for grade, floor in ARCADE_GRADE_BANDS:
+        if score >= floor:
+            return grade
+    return "F"
+
+
+@dataclass(frozen=True)
+class ArcadeChoice:
+    """One button-equivalent candidate start. Carries no correctness flag."""
+
+    label: str
+    offset_minutes: int
+    lines: tuple
+
+
+@dataclass
+class _ArcadeRound:
+    number: int
+    duration_minutes: int
+    choices: tuple
+    _answer_label: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class ArcadeResult:
+    message: str
+    score: int
+    lives: int
+    round_number: int
+    status: str
+    correct: bool | None = None
+    grade: str = "F"
+    level: int = 1
+
+
+def _arcade_fits(meeting, start):
+    """True when the full meeting fits Mon-Fri 09:00-17:00 in every zone."""
+    for _zone, begins, ends in meeting.times(start):
+        if begins.weekday() >= 5 or ends.date() != begins.date() or ends <= begins:
+            return False
+        if begins.hour * 60 + begins.minute < 9 * 60:
+            return False
+        if ends.hour * 60 + ends.minute > 17 * 60:
+            return False
+    return True
+
+
+def _arcade_lines(meeting, start):
+    lines = []
+    for zone, begins, ends in meeting.times(start):
+        end_text = ends.strftime("%H:%M") if ends.date() == begins.date() \
+            else ends.strftime("%a %Y-%m-%d %H:%M")
+        lines.append(f"{zone} {begins:%a %Y-%m-%d %H:%M}–{end_text}")
+    return tuple(lines)
+
+
+def _make_arcade_round(index, seed):
+    at, origin, zones, minutes, choice_count = ARCADE_ROUND_SPECS[index]
+    meeting = plan(at, origin, zones, minutes, "ask", f"Arcade round {index + 1}")
+    suggestions = [start for start in meeting.suggestions() if _arcade_fits(meeting, start)]
+    if not suggestions:
+        raise RuntimeError(f"Arcade round {index + 1} has no shared working-hour start.")
+    rng = random.Random(f"meeting-arcade:{seed}:{index}")
+    answer = rng.choice(suggestions)
+    distractors = []
+    step = 30
+    while len(distractors) < choice_count - 1 and step <= 2 * 24 * 60:
+        for delta in (-step, step):
+            candidate = answer + timedelta(minutes=delta)
+            if len(distractors) < choice_count - 1 and not _arcade_fits(meeting, candidate):
+                distractors.append(candidate)
+        step += 30
+    if len(distractors) < choice_count - 1:
+        raise RuntimeError(f"Arcade round {index + 1} lacks enough invalid starts.")
+    starts = [answer, *distractors]
+    rng.shuffle(starts)
+    choices = []
+    answer_label = None
+    for position, start in enumerate(starts):
+        label = chr(ord("A") + position)
+        if start == answer:
+            answer_label = label
+        choices.append(ArcadeChoice(label, offset_for(meeting, start),
+                                    _arcade_lines(meeting, start)))
+    return _ArcadeRound(index + 1, int(minutes), tuple(choices), answer_label)
+
+
+class ArcadeGame:
+    """Pure Arcade Quarter state machine; the CLI is a thin shell over act()."""
+
+    def __init__(self, seed=None):
+        # No seed means a fresh shuffle each launch, so answers cannot be
+        # memorised across sessions; an explicit seed is deterministic.
+        self.seed = random.randrange(1_000_000_000) if seed is None else int(seed)
+        self.level = 1
+        self._run = 0
+        self._reset("New game. Find the one start that fits everywhere.")
+
+    @property
+    def total_rounds(self):
+        return len(ARCADE_ROUND_SPECS)
+
+    @property
+    def round_number(self):
+        return self.round_index + 1
+
+    @property
+    def choices(self):
+        return self._round.choices
+
+    @property
+    def hint_cost(self):
+        # Escalates by round, with each hint bought in the round, and level.
+        return 30 + 10 * self.round_index + 15 * self.hints_used \
+            + 10 * (self.level - 1)
+
+    @property
+    def grade(self):
+        """Final grade once the run ends; F while it is still unfinished."""
+        return self._final_grade if self._final_grade is not None else "F"
+
+    def _round_seed(self):
+        # Run 0 keeps the legacy layout for an explicit seed; every restart
+        # reshuffles, so revealed/memorised answers cannot be replayed.
+        return self.seed if self._run == 0 else f"{self.seed}:{self._run}"
+
+    def _reset(self, message):
+        self.score = 0
+        self.lives = ARCADE_STARTING_LIVES
+        self.round_index = 0
+        self.status = "playing"
+        self.eliminated = set()
+        self.hints_used = 0
+        self._final_grade = None
+        self._won_run = False
+        self._round = _make_arcade_round(0, self._round_seed())
+        return self._result(message)
+
+    def restart(self):
+        """Fresh run on the same setup, reshuffled; a win raises the level."""
+        if self._won_run:  # also when quitting first, then restarting
+            self.level += 1
+        self._run += 1
+        return self._reset(
+            f"New game — level {self.level}, reshuffled. "
+            f"Find the one start that fits everywhere.")
+
+    def buttons(self):
+        """Exactly the commands accepted now, in Buttons-row order."""
+        if self.status == "playing":
+            remaining = [c.label for c in self.choices
+                         if c.label not in self.eliminated]
+            hint = ["H"] if len(remaining) > 2 else []
+            return tuple(remaining + hint + ["R", "Q"])
+        if self.status == "awaiting-next":
+            return ("N", "R", "Q")
+        if self.status in ("won", "lost"):
+            return ("R", "Q")
+        return ("R",)  # quit: only a reshuffled restart is accepted
+
+    def prompt(self):
+        bands = " ".join(f"{grade}≥{floor}" for grade, floor in ARCADE_GRADE_BANDS)
+        if self.status == "playing":
+            danger = (f"DANGER: a wrong start costs {ARCADE_WRONG_PENALTY} pts "
+                      f"and 1 life; at 0 lives the game ends and a loss grades "
+                      f"at best D. Hints cost points and stop at 2 starts left.")
+        elif self.status == "awaiting-next":
+            danger = ("DANGER: none — round solved. Advancing raises the "
+                      "stakes; restarting forfeits this run's score.")
+        elif self.status == "won":
+            danger = (f"DANGER: none — you won, grade {self.grade}. Restarting "
+                      f"starts level {self.level + 1} with pricier hints.")
+        elif self.status == "lost":
+            danger = (f"DANGER: out of lives — game over, grade {self.grade}. "
+                      f"Restarting reshuffles every round.")
+        else:
+            danger = "DANGER: none — run abandoned, grade F. Restart reshuffles."
+        lines = [
+            f"Arcade Quarter — level {self.level} · "
+            f"round {self.round_number}/{self.total_rounds} · "
+            f"score {self.score} · lives {self.lives}",
+            f"GOAL: solve all {self.total_rounds} rounds. Win grades: "
+            f"{bands}, F below 0.",
+            danger,
+            f"Exactly one listed start fits Monday–Friday 09:00–17:00 in every "
+            f"zone for the full {self._round.duration_minutes} minutes. Which one?",
+        ]
+        for choice in self.choices:
+            suffix = " (eliminated)" if choice.label in self.eliminated else ""
+            lines.append(f"[{choice.label}] " + " · ".join(choice.lines) + suffix)
+        legend = {
+            "H": f"H=hint (-{self.hint_cost} pts, eliminates one wrong start)",
+            "N": "N=next round",
+            "R": "R=restart (reshuffled)",
+            "Q": "Q=quit",
+        }
+        parts = []
+        if any(len(button) == 1 and button not in legend
+               for button in self.buttons()):
+            parts.append("letter=choose that start")
+        parts.extend(legend[button] for button in self.buttons()
+                     if button in legend)
+        lines.append("Type one button: " + " · ".join(parts) + ".")
+        lines.append("Buttons: " + " ".join(f"[{b}]" for b in self.buttons()))
+        return "\n".join(lines)
+
+    def _result(self, message, correct=None):
+        return ArcadeResult(message, self.score, self.lives,
+                            self.round_number, self.status, correct,
+                            self.grade, self.level)
+
+    def _invalid(self, message):
+        row = " ".join(f"[{b}]" for b in self.buttons())
+        return self._result(
+            f"Invalid: {message} No points or lives lost. Buttons: {row}.")
+
+    def act(self, action):
+        if not isinstance(action, str) or not action.strip():
+            return self._invalid("enter one of the listed buttons.")
+        # Single letters only: the Buttons row is the whole command set,
+        # with no hidden word aliases.
+        move = action.strip().upper()
+        if move == "R":
+            return self.restart()
+        if move == "Q":
+            if self.status == "quit":
+                return self._invalid("already quit; restart to play again.")
+            if self._final_grade is None:
+                self._final_grade = "F"  # abandoning a run never grades above F
+            self.status = "quit"
+            return self._result(
+                f"Quit. Final score {self.score}, grade {self.grade}.")
+        if self.status in ("won", "lost", "quit"):
+            return self._invalid("the game is over.")
+        if move == "N":
+            if self.status != "awaiting-next":
+                return self._invalid("solve this round before advancing.")
+            self.round_index += 1
+            self.status = "playing"
+            self.eliminated = set()
+            self.hints_used = 0
+            self._round = _make_arcade_round(self.round_index, self._round_seed())
+            return self._result(f"Round {self.round_number}. Harder zones, longer meeting.")
+        if move == "H":
+            return self._hint()
+        labels = {choice.label for choice in self.choices}
+        if move not in labels:
+            return self._invalid(f"{move!r} is not a button here.")
+        if self.status == "awaiting-next":
+            return self._invalid("this round is solved; press N for the next round.")
+        if move in self.eliminated:
+            return self._invalid(f"start {move} is already eliminated.")
+        if move == self._round._answer_label:
+            points = 100 + 50 * self.round_index
+            self.score += points
+            if self.round_index == self.total_rounds - 1:
+                self.status = "won"
+                self._won_run = True
+                self._final_grade = _arcade_grade(self.score, won=True)
+                return self._result(
+                    f"Correct (+{points}). You win Arcade Quarter level "
+                    f"{self.level} with {self.score} points, "
+                    f"{self.lives} lives left, grade {self.grade}.",
+                    correct=True)
+            self.status = "awaiting-next"
+            return self._result(
+                f"Correct (+{points}). Press N for round {self.round_number + 1}.",
+                correct=True)
+        self.lives -= 1
+        self.score -= ARCADE_WRONG_PENALTY
+        self.eliminated.add(move)
+        if self.lives <= 0:
+            self.status = "lost"
+            self._final_grade = _arcade_grade(self.score, won=False)
+            return self._result(
+                f"Wrong (-{ARCADE_WRONG_PENALTY}). Out of lives — game over. "
+                f"The fitting start was {self._round._answer_label}. "
+                f"Final score {self.score}, grade {self.grade}.",
+                correct=False)
+        return self._result(
+            f"Wrong (-{ARCADE_WRONG_PENALTY}). Start {move} is eliminated; "
+            f"{self.lives} lives left.", correct=False)
+
+    def _hint(self):
+        if self.status == "awaiting-next":
+            return self._invalid("this round is solved; press N instead of buying a hint.")
+        remaining = [c for c in self.choices if c.label not in self.eliminated]
+        if len(remaining) <= 2:
+            return self._invalid(
+                "hint refused at no charge: it would give the answer away.")
+        wrong = [c for c in remaining if c.label != self._round._answer_label]
+        # Seed-chosen, not first-in-list: eliminating the first wrong start
+        # every time would reveal that any earlier surviving start fits.
+        rng = random.Random(
+            f"meeting-arcade-hint:{self._round_seed()}:{self.level}:"
+            f"{self.round_index}:{self.hints_used}:"
+            f"{','.join(sorted(self.eliminated))}")
+        victim = rng.choice(wrong)
+        cost = self.hint_cost
+        self.score -= cost
+        self.hints_used += 1
+        self.eliminated.add(victim.label)
+        return self._result(
+            f"Hint (-{cost} pts): start {victim.label} does not fit everywhere "
+            f"and is eliminated.")
+
+    # Convenience wrappers over act(), for callers that prefer methods.
+    def choose(self, label):
+        return self.act(label)
+
+    def hint(self):
+        return self.act("H")
+
+    def next_round(self):
+        return self.act("N")
+
+
+def run_arcade(seed=None, actions=None, input_fn=input, print_fn=print):
+    """Play Arcade Quarter interactively, or from comma-separated actions.
+
+    The loop runs until quit (or input runs out), so the R/Q buttons shown
+    after a win or loss are live, not dead text.
+    """
+    game = ArcadeGame(seed)
+    print_fn(game.prompt())
+    scripted = None if actions is None else [a for a in actions.split(",") if a.strip()]
+    while game.status != "quit":
+        if scripted is not None:
+            if not scripted:
+                break
+            move = scripted.pop(0)
+        else:
+            try:
+                move = input_fn("> ")
+            except EOFError:
+                break
+        result = game.act(move)
+        print_fn(result.message)
+        if game.status != "quit":
+            print_fn(game.prompt())
+    return game
 
 
 def inputs(values):
@@ -343,6 +725,14 @@ def main():
     prune.add_argument("--apply", action="store_true", help="delete the expired batch instead of previewing")
     serve = modes.add_parser("serve")
     serve.add_argument("--port", type=int, default=18691)
+    arcade = modes.add_parser(
+        "arcade", help="play Arcade Quarter, a scheduling-puzzle challenge mode")
+    arcade.add_argument("--seed", type=int, default=None,
+                        help="deterministic round shuffle seed "
+                             "(default: a fresh shuffle each launch)")
+    arcade.add_argument("--actions",
+                        help="comma-separated button presses, e.g. 'A,H,N,R,Q' "
+                             "(default: read buttons interactively)")
     for command in (serve, review, draft):
         command.add_argument("--date-destinations", choices=tuple(LOCAL_DATE_DESTINATIONS), default="local",
                              help="enabled built-in date draft destinations. Use none for JSON export only.")
@@ -354,6 +744,9 @@ def main():
         command.add_argument("--recipient", help="explicit installed handler id")
         command.add_argument("--from-zone", dest="origin", help="time zone for the selected date (default UTC)")
     args = parser.parse_args()
+    if args.mode == "arcade":
+        run_arcade(args.seed, args.actions)
+        return
     handlers = LOCAL_DATE_DESTINATIONS[getattr(args, "date_destinations", "local")]
     journal = Handoffs(args.journal) if getattr(args, "journal", None) else None
     if args.mode == "prune-expired":

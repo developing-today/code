@@ -1,4 +1,7 @@
 // Usage: bun check.cjs NEW_FILE.html. Oracle: existing Flock.step from the same seed and Roc rows.
+// WebGPU-vs-CPU Playwright parity oracle (`standalone.mjs`, `probe.mjs`,
+// `../flock.mjs`); consumes text flight rows and invokes no Wasm exports
+// directly (see `../../roc-web-wasm/ABI.md` for guest Wasm ABI v1).
 if (process.argv.length !== 3 || !process.argv[2].endsWith(".html")) throw new Error("Usage: bun check.cjs NEW_FILE.html");
 const { pathToFileURL } = require("node:url");
 const { execFileSync } = require("node:child_process");

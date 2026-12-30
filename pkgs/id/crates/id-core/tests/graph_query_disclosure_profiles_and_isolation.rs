@@ -109,7 +109,7 @@ fn low_disclosure_hides_unauthorized_graph_existence_and_cost() {
         &Profile::INITIAL,
     )
     .unwrap();
-    assert!(p_with.rows.is_empty());
+    assert_eq!(p_with.rows, [] as [id_core::graph::query::Row; 0]);
     assert!(p_with.complete);
     assert_eq!(p_with.cost.scanned, 0);
     assert_eq!(p_with, p_without);

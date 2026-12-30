@@ -65,10 +65,10 @@ fn ensure_currency_accounts_is_idempotent_across_retries() {
         graph_object_id: None,
     };
 
-    let first = Factory::ensure_currency_accounts(&mut cluster, &currency, "lp-1", &["in", "out"])
-        .unwrap();
-    let second = Factory::ensure_currency_accounts(&mut cluster, &currency, "lp-1", &["in", "out"])
-        .unwrap();
+    let first =
+        Factory::ensure_currency_accounts(&mut cluster, &currency, "lp-1", &["in", "out"]).unwrap();
+    let second =
+        Factory::ensure_currency_accounts(&mut cluster, &currency, "lp-1", &["in", "out"]).unwrap();
     assert_eq!(first, second);
     assert_eq!(first.liquidity.len(), 2);
     assert_eq!(cluster.created.len(), 5);

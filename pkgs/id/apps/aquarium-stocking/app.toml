@@ -3,6 +3,8 @@ id = "aquarium-stocking"
 name = "Aquarium Stocking & Water-Change Calculator"
 version = "0.1.0"
 description = "Estimate water-change volume from a nitrate target; calculation only, not veterinary advice."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

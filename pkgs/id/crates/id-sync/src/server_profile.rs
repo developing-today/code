@@ -23,7 +23,9 @@ use crate::profile_negotiation::{
     EXT_CHUNK_META, FrameMetadata, NegotiatedSession, NegotiationError, QosTier, SyncState,
     WireProfile,
 };
-use crate::wire_frame::{FLAG_FRAGMENTED, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES, SCHEMA_MAJOR};
+use crate::wire_frame::{
+    FLAG_FRAGMENTED, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES, SCHEMA_MAJOR,
+};
 
 /// Default chunk payload size (512 KiB) leaving ample headroom below 1 MiB.
 pub const MAX_CHUNK_PAYLOAD_BYTES: usize = 512 * 1024;
@@ -178,8 +180,9 @@ pub fn chunk_payload(
         ));
     }
 
-    let total_bytes = u64::try_from(data.len())
-        .map_err(|_| ServerProfileError::InvalidChunkConfig("payload length overflow".to_owned()))?;
+    let total_bytes = u64::try_from(data.len()).map_err(|_| {
+        ServerProfileError::InvalidChunkConfig("payload length overflow".to_owned())
+    })?;
     let total_chunks_usize = data.len().div_ceil(effective_cap);
     let total_chunks = u32::try_from(total_chunks_usize)
         .map_err(|_| ServerProfileError::InvalidChunkConfig("too many chunks".to_owned()))?;
@@ -198,8 +201,9 @@ pub fn chunk_payload(
 
     let mut frames = Vec::with_capacity(total_chunks_usize);
     for (idx, slice) in data.chunks(effective_cap).enumerate() {
-        let chunk_index = u32::try_from(idx)
-            .map_err(|_| ServerProfileError::InvalidChunkConfig("chunk index overflow".to_owned()))?;
+        let chunk_index = u32::try_from(idx).map_err(|_| {
+            ServerProfileError::InvalidChunkConfig("chunk index overflow".to_owned())
+        })?;
         let chunk_blake3: [u8; 32] = *blake3::hash(slice).as_bytes();
         let header = ChunkHeader {
             stream_id,
@@ -212,9 +216,11 @@ pub fn chunk_payload(
         let mut extensions = Vec::with_capacity(4);
         meta.apply_to_extensions(&mut extensions)?;
         extensions.push((EXT_CHUNK_META, header.encode_canonical()?));
-        let sequence = start_seq.checked_add(u64::from(chunk_index)).ok_or_else(|| {
-            ServerProfileError::InvalidChunkConfig("sequence overflow".to_owned())
-        })?;
+        let sequence = start_seq
+            .checked_add(u64::from(chunk_index))
+            .ok_or_else(|| {
+                ServerProfileError::InvalidChunkConfig("sequence overflow".to_owned())
+            })?;
         let frame = FrameV1 {
             major: SCHEMA_MAJOR,
             minor: session.schema_minor(),
@@ -331,7 +337,7 @@ impl ChunkReassembler {
         self.streams.retain(|_, stream| {
             if now_ms.saturating_sub(stream.last_seen_ms) >= timeout {
                 freed = freed.saturating_add(stream.accounted_bytes);
-                evicted += 1;
+                evicted = evicted.saturating_add(1);
                 false
             } else {
                 true
@@ -361,9 +367,9 @@ impl ChunkReassembler {
                 "frame lacks FLAG_FRAGMENTED".to_owned(),
             ));
         }
-        let header_bytes = frame
-            .extension(EXT_CHUNK_META)?
-            .ok_or_else(|| ServerProfileError::InvalidChunkHeader("missing EXT_CHUNK_META".to_owned()))?;
+        let header_bytes = frame.extension(EXT_CHUNK_META)?.ok_or_else(|| {
+            ServerProfileError::InvalidChunkHeader("missing EXT_CHUNK_META".to_owned())
+        })?;
         let header = ChunkHeader::decode_canonical(header_bytes)?;
         if header.stream_id != frame.stream_id {
             return Err(ServerProfileError::InvalidChunkHeader(
@@ -447,10 +453,13 @@ impl ChunkReassembler {
                     "conflicting duplicate chunk bytes".to_owned(),
                 ));
             }
-            let new_stream_bytes = existing
-                .received_bytes
-                .checked_add(chunk_len)
-                .ok_or_else(|| ServerProfileError::ReassemblyRejected("byte overflow".to_owned()))?;
+            let new_stream_bytes =
+                existing
+                    .received_bytes
+                    .checked_add(chunk_len)
+                    .ok_or_else(|| {
+                        ServerProfileError::ReassemblyRejected("byte overflow".to_owned())
+                    })?;
             if u64::try_from(new_stream_bytes).unwrap_or(u64::MAX) > existing.total_bytes {
                 let freed = existing.accounted_bytes;
                 self.streams.remove(&stream_key);
@@ -462,17 +471,20 @@ impl ChunkReassembler {
             let new_accounted = existing
                 .accounted_bytes
                 .checked_add(chunk_cost)
-                .ok_or_else(|| ServerProfileError::ReassemblyRejected("buffer overflow".to_owned()))?;
-            let new_total = self
-                .buffered_bytes
-                .checked_add(chunk_cost)
-                .ok_or_else(|| ServerProfileError::ReassemblyRejected("buffer overflow".to_owned()))?;
+                .ok_or_else(|| {
+                    ServerProfileError::ReassemblyRejected("buffer overflow".to_owned())
+                })?;
+            let new_total = self.buffered_bytes.checked_add(chunk_cost).ok_or_else(|| {
+                ServerProfileError::ReassemblyRejected("buffer overflow".to_owned())
+            })?;
             if new_total > self.limits.max_total_buffered_bytes {
                 return Err(ServerProfileError::ReassemblyRejected(
                     "aggregate reassembly buffer limit exceeded".to_owned(),
                 ));
             }
-            existing.chunks.insert(header.chunk_index, frame.payload.clone());
+            existing
+                .chunks
+                .insert(header.chunk_index, frame.payload.clone());
             existing.received_bytes = new_stream_bytes;
             existing.accounted_bytes = new_accounted;
             existing.last_seen_ms = now_ms;
@@ -483,10 +495,9 @@ impl ChunkReassembler {
                     "max_concurrent_streams limit reached".to_owned(),
                 ));
             }
-            let new_total = self
-                .buffered_bytes
-                .checked_add(chunk_cost)
-                .ok_or_else(|| ServerProfileError::ReassemblyRejected("buffer overflow".to_owned()))?;
+            let new_total = self.buffered_bytes.checked_add(chunk_cost).ok_or_else(|| {
+                ServerProfileError::ReassemblyRejected("buffer overflow".to_owned())
+            })?;
             if new_total > self.limits.max_total_buffered_bytes {
                 return Err(ServerProfileError::ReassemblyRejected(
                     "aggregate reassembly buffer limit exceeded".to_owned(),
@@ -509,9 +520,10 @@ impl ChunkReassembler {
             self.buffered_bytes = new_total;
         }
 
-        let complete = self.streams.get(&stream_key).is_some_and(|s| {
-            u32::try_from(s.chunks.len()).ok() == Some(s.total_chunks)
-        });
+        let complete = self
+            .streams
+            .get(&stream_key)
+            .is_some_and(|s| u32::try_from(s.chunks.len()).ok() == Some(s.total_chunks));
         if !complete {
             return Ok(None);
         }
@@ -527,10 +539,9 @@ impl ChunkReassembler {
         }
         let mut assembled = Vec::with_capacity(stream.received_bytes);
         for index in 0..stream.total_chunks {
-            let part = stream
-                .chunks
-                .get(&index)
-                .ok_or_else(|| ServerProfileError::ReassemblyRejected("missing chunk index".to_owned()))?;
+            let part = stream.chunks.get(&index).ok_or_else(|| {
+                ServerProfileError::ReassemblyRejected("missing chunk index".to_owned())
+            })?;
             assembled.extend_from_slice(part);
         }
         let full_digest: [u8; 32] = *blake3::hash(&assembled).as_bytes();
@@ -570,7 +581,11 @@ pub struct FlowController {
 
 impl FlowController {
     /// Create a controller with an initial credit grant bounded by `max_window_bytes`.
-    pub fn new(stream_id: u64, initial_credit: u64, max_window_bytes: u64) -> Result<Self, ServerProfileError> {
+    pub fn new(
+        stream_id: u64,
+        initial_credit: u64,
+        max_window_bytes: u64,
+    ) -> Result<Self, ServerProfileError> {
         if max_window_bytes == 0 || initial_credit > max_window_bytes {
             return Err(ServerProfileError::InvalidBackpressure(
                 "initial_credit must be <= non-zero max_window_bytes".to_owned(),
@@ -656,7 +671,7 @@ impl FlowController {
         let next_consumed = self.total_consumed.checked_add(bytes).ok_or_else(|| {
             ServerProfileError::InvalidBackpressure("total_consumed overflow".to_owned())
         })?;
-        self.available_credit -= bytes;
+        self.available_credit = self.available_credit.saturating_sub(bytes);
         self.total_consumed = next_consumed;
         Ok(())
     }
@@ -795,7 +810,9 @@ impl BulkSyncSession {
             ));
         };
         if epoch != cur_epoch {
-            return Err(ServerProfileError::BulkSync("delta epoch mismatch".to_owned()));
+            return Err(ServerProfileError::BulkSync(
+                "delta epoch mismatch".to_owned(),
+            ));
         }
         if base_seq != cur_head || head_seq < base_seq {
             return Err(ServerProfileError::BulkSync(
@@ -848,13 +865,14 @@ impl BulkSyncSession {
                 self.max_cursor_limit
             )));
         }
-        let cursor = self
-            .cursors
-            .get(&cursor_id)
-            .cloned()
-            .ok_or_else(|| ServerProfileError::BulkSync("unknown or expired cursor".to_owned()))?;
+        let cursor =
+            self.cursors.get(&cursor_id).cloned().ok_or_else(|| {
+                ServerProfileError::BulkSync("unknown or expired cursor".to_owned())
+            })?;
         if cursor.token != token {
-            return Err(ServerProfileError::BulkSync("cursor token mismatch".to_owned()));
+            return Err(ServerProfileError::BulkSync(
+                "cursor token mismatch".to_owned(),
+            ));
         }
         if offset > total_items {
             return Err(ServerProfileError::BulkSync(
@@ -1016,7 +1034,9 @@ pub fn verify_gpu_commit(commit: &GpuWorkCommit) -> Result<(), ServerProfileErro
     let digest = gpu_commit_signing_digest(commit)?;
     verifying_key
         .verify_strict(&digest, &signature)
-        .map_err(|err| ServerProfileError::GpuCommit(format!("signature verification failed: {err}")))
+        .map_err(|err| {
+            ServerProfileError::GpuCommit(format!("signature verification failed: {err}"))
+        })
 }
 
 /// Monotonic per-worker ledger verifying and recording [`GpuWorkCommit`]s.

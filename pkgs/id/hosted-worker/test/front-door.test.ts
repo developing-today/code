@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker.ts";
-import { WORLD_CALLER_CONTEXT_HEADER } from "../src/world-caller-context.ts";
+import { verifyWorldCallerContext, WORLD_CALLER_CONTEXT_HEADER } from "../src/world-caller-context.ts";
 import { HDR_BINDING, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../src/user-do.ts";
 import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
@@ -255,7 +255,12 @@ test("activated D1 tenants dispatch only to the Worker bound to their registry d
   const dbB = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
   const bindingB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
   const tokenB = "front-door-test-caller-b";
-  const calls: Array<{ script: string; binding: string | null; database: string | null; authorization: string | null }> = [];
+  const calls: Array<{
+    script: string;
+    binding: string | null;
+    database: string | null;
+    authorization: string | null;
+  }> = [];
   const workers = {
     get(script: string) {
       return {
@@ -271,22 +276,25 @@ test("activated D1 tenants dispatch only to the Worker bound to their registry d
       };
     },
   };
-  const { env, calls: staticCalls } = makeEnv({}, registryDb((bindingId) => ({
-    binding_id: bindingId,
-    binding_status: "active",
-    account_state: "active",
-    tenant_state: "active",
-    tenant_backend: "d1",
-    tenant_database_id: bindingId === A ? dbA : dbB,
-    tenant_worker_activation: JSON.stringify({
-      databaseId: bindingId === A ? dbA : dbB,
-      scriptName: `tenant-d1-${bindingId === A ? dbA : dbB}`,
-      moduleDigest: "a".repeat(64),
-      stateDigest: "b".repeat(64),
-      migrationId: "tenant-worker-migration",
-      activatedAt: "2026-12-06T00:00:00.000Z",
-    }),
-  })));
+  const { env, calls: staticCalls } = makeEnv(
+    {},
+    registryDb((bindingId) => ({
+      binding_id: bindingId,
+      binding_status: "active",
+      account_state: "active",
+      tenant_state: "active",
+      tenant_backend: "d1",
+      tenant_database_id: bindingId === A ? dbA : dbB,
+      tenant_worker_activation: JSON.stringify({
+        databaseId: bindingId === A ? dbA : dbB,
+        scriptName: `tenant-d1-${bindingId === A ? dbA : dbB}`,
+        moduleDigest: "a".repeat(64),
+        stateDigest: "b".repeat(64),
+        migrationId: "tenant-worker-migration",
+        activatedAt: "2026-12-06T00:00:00.000Z",
+      }),
+    })),
+  );
   Object.assign(env, {
     FRONT_DOOR_CALLERS: JSON.stringify([
       { token: CALLER_TOKEN, bindingId: A, jurisdiction: "us" },
@@ -365,7 +373,10 @@ test("D1 dispatch isolates tenant event logs and refuses suspension before dispa
     };
   };
   const tenants = new Map<string, { bindingId: string; d1: D1Binding; userDo: UserDO }>();
-  for (const [bindingId, databaseId] of [[A, dbA], [bindingB, dbB]] as const) {
+  for (const [bindingId, databaseId] of [
+    [A, dbA],
+    [bindingB, dbB],
+  ] as const) {
     const d1 = d1Binding();
     const sql = fakeSql();
     const userDo = new UserDO(
@@ -377,20 +388,26 @@ test("D1 dispatch isolates tenant event logs and refuses suspension before dispa
       { BLOBS_US: fakeBucket(), TENANT_DB: d1 } as never,
     );
     installEmptyB02Snapshot(sql, bindingId);
-    const migrationRequest = (path: string) => new Request(`https://tenant.example${path}`, {
-      method: "POST",
-      headers: {
-        [HDR_BINDING]: bindingId,
-        [HDR_JURISDICTION]: "us",
-        [HDR_ROUTED]: "restricted",
-        [HDR_MIGRATION]: "1",
-      },
-    });
+    const migrationRequest = (path: string) =>
+      new Request(`https://tenant.example${path}`, {
+        method: "POST",
+        headers: {
+          [HDR_BINDING]: bindingId,
+          [HDR_JURISDICTION]: "us",
+          [HDR_ROUTED]: "restricted",
+          [HDR_MIGRATION]: "1",
+        },
+      });
     assert.equal((await userDo.fetch(migrationRequest("/v1/migration/rehome-d1"))).status, 200);
     assert.equal((await userDo.fetch(migrationRequest("/v1/migration/event-log/serve-d1"))).status, 200);
     tenants.set(databaseId, { bindingId, d1, userDo });
   }
-  const dispatches: Array<{ script: string; binding: string | null; database: string | null; authorization: string | null }> = [];
+  const dispatches: Array<{
+    script: string;
+    binding: string | null;
+    database: string | null;
+    authorization: string | null;
+  }> = [];
   let workerLookups = 0;
   const workers = {
     get(script: string) {
@@ -399,8 +416,12 @@ test("D1 dispatch isolates tenant event logs and refuses suspension before dispa
       const tenant = tenants.get(databaseId);
       assert.ok(tenant, `the dispatched script must have its own tenant Worker: ${script}`);
       const users = {
-        jurisdiction() { return users; },
-        idFromName(name: string) { return { name }; },
+        jurisdiction() {
+          return users;
+        },
+        idFromName(name: string) {
+          return { name };
+        },
         get(id: { name: string }) {
           assert.equal(id.name, tenant.bindingId);
           return { fetch: (req: Request) => tenant.userDo.fetch(req) };
@@ -423,14 +444,15 @@ test("D1 dispatch isolates tenant event logs and refuses suspension before dispa
       };
     },
   };
-  const activation = (databaseId: string) => JSON.stringify({
-    databaseId,
-    scriptName: `tenant-d1-${databaseId}`,
-    moduleDigest: "a".repeat(64),
-    stateDigest: "b".repeat(64),
-    migrationId: "tenant-worker-migration",
-    activatedAt: "2026-12-06T00:00:00.000Z",
-  });
+  const activation = (databaseId: string) =>
+    JSON.stringify({
+      databaseId,
+      scriptName: `tenant-d1-${databaseId}`,
+      moduleDigest: "a".repeat(64),
+      stateDigest: "b".repeat(64),
+      migrationId: "tenant-worker-migration",
+      activatedAt: "2026-12-06T00:00:00.000Z",
+    });
   const recordFor = (bindingId: string) => ({
     binding_id: bindingId,
     binding_status: "active",
@@ -440,7 +462,10 @@ test("D1 dispatch isolates tenant event logs and refuses suspension before dispa
     tenant_database_id: bindingId === A ? dbA : bindingId === bindingB ? dbB : dbSuspended,
     tenant_worker_activation: activation(bindingId === A ? dbA : bindingId === bindingB ? dbB : dbSuspended),
   });
-  const { env, calls: staticCalls } = makeEnv({}, registryDb((bindingId) => recordFor(bindingId)));
+  const { env, calls: staticCalls } = makeEnv(
+    {},
+    registryDb((bindingId) => recordFor(bindingId)),
+  );
   const keyA = await importIdKey(new Uint8Array(32).fill(91));
   const keyB = await importIdKey(new Uint8Array(32).fill(92));
   Object.assign(env, {
@@ -451,7 +476,14 @@ test("D1 dispatch isolates tenant event logs and refuses suspension before dispa
     ]),
     TENANT_WORKERS: workers,
   });
-  const requestFor = (bindingId: string, token: string, path: string, method = "GET", body?: Uint8Array, proof?: { nonce: string; signature: Uint8Array }) =>
+  const requestFor = (
+    bindingId: string,
+    token: string,
+    path: string,
+    method = "GET",
+    body?: Uint8Array,
+    proof?: { nonce: string; signature: Uint8Array },
+  ) =>
     new Request(`https://hosted.example${path}`, {
       method,
       headers: {
@@ -463,7 +495,13 @@ test("D1 dispatch isolates tenant event logs and refuses suspension before dispa
       },
       body: body as BodyInit | undefined,
     });
-  const bridge = async (bindingId: string, token: string, key: typeof keyA, context: "push" | "heads", body: Uint8Array) => {
+  const bridge = async (
+    bindingId: string,
+    token: string,
+    key: typeof keyA,
+    context: "push" | "heads",
+    body: Uint8Array,
+  ) => {
     const challenge = await worker.fetch(requestFor(bindingId, token, "/v1/bridge/challenge"), env as never);
     assert.equal(challenge.status, 200);
     const { nonce } = (await challenge.json()) as { nonce: string };
@@ -477,27 +515,48 @@ test("D1 dispatch isolates tenant event logs and refuses suspension before dispa
       env as never,
     );
   };
-  const eventA = await signEvent(keyA, { seq: 0, backlink: null, kind: "message", body: new TextEncoder().encode("tenant A") });
-  const eventB = await signEvent(keyB, { seq: 0, backlink: null, kind: "message", body: new TextEncoder().encode("tenant B") });
+  const eventA = await signEvent(keyA, {
+    seq: 0,
+    backlink: null,
+    kind: "message",
+    body: new TextEncoder().encode("tenant A"),
+  });
+  const eventB = await signEvent(keyB, {
+    seq: 0,
+    backlink: null,
+    kind: "message",
+    body: new TextEncoder().encode("tenant B"),
+  });
   const bodyA = encodeBatch([eventA.bytes]);
   const bodyB = encodeBatch([eventB.bytes]);
   assert.equal((await bridge(A, CALLER_TOKEN, keyA, "push", bodyA)).status, 200);
   assert.equal((await bridge(bindingB, tokenB, keyB, "push", bodyB)).status, 200);
   assert.equal(workerLookups, 4, "challenge and push requests reached each authenticated tenant Worker");
-  assert.ok(dispatches.every((call) => call.authorization === null), "credentials stop at the front door");
   assert.ok(
-    dispatches.filter((call) => call.binding === A).every((call) => call.script === `tenant-d1-${dbA}` && call.database === dbA),
+    dispatches.every((call) => call.authorization === null),
+    "credentials stop at the front door",
+  );
+  assert.ok(
+    dispatches
+      .filter((call) => call.binding === A)
+      .every((call) => call.script === `tenant-d1-${dbA}` && call.database === dbA),
     "the authenticated registry selects tenant A's database despite the caller-supplied database header",
   );
   assert.ok(
-    dispatches.filter((call) => call.binding === bindingB).every((call) => call.script === `tenant-d1-${dbB}` && call.database === dbB),
+    dispatches
+      .filter((call) => call.binding === bindingB)
+      .every((call) => call.script === `tenant-d1-${dbB}` && call.database === dbB),
     "the authenticated registry selects tenant B's database despite the caller-supplied database header",
   );
   const headsA = await bridge(A, CALLER_TOKEN, keyA, "heads", new Uint8Array(0));
   const headsB = await bridge(bindingB, tokenB, keyB, "heads", new Uint8Array(0));
   assert.equal(workerLookups, 8, "challenge, push, and heads reads traversed each tenant Worker");
-  assert.deepEqual(((await headsA.json()) as { heads: unknown[] }).heads, [{ author: keyA.publicHex, next_seq: 1, head: eventA.id }]);
-  assert.deepEqual(((await headsB.json()) as { heads: unknown[] }).heads, [{ author: keyB.publicHex, next_seq: 1, head: eventB.id }]);
+  assert.deepEqual(((await headsA.json()) as { heads: unknown[] }).heads, [
+    { author: keyA.publicHex, next_seq: 1, head: eventA.id },
+  ]);
+  assert.deepEqual(((await headsB.json()) as { heads: unknown[] }).heads, [
+    { author: keyB.publicHex, next_seq: 1, head: eventB.id },
+  ]);
   assert.deepEqual(await new D1BridgeStore(tenants.get(dbA)!.d1).heads(), [
     { author: keyA.publicHex, next_seq: 1, head: eventA.id },
   ]);
@@ -506,45 +565,58 @@ test("D1 dispatch isolates tenant event logs and refuses suspension before dispa
   ]);
 
   const lookupsBeforeSuspension = workerLookups;
-  const refused = await worker.fetch(requestFor(bindingSuspended, tokenSuspended, "/v1/bridge/push", "POST", new Uint8Array()), env as never);
+  const refused = await worker.fetch(
+    requestFor(bindingSuspended, tokenSuspended, "/v1/bridge/push", "POST", new Uint8Array()),
+    env as never,
+  );
   assert.equal(refused.status, 403);
   assert.equal(((await refused.json()) as { error: string }).error, "tenant_suspended");
-  assert.equal(workerLookups, lookupsBeforeSuspension, "a suspended D1 tenant is refused before the Workers for Platforms dispatch");
+  assert.equal(
+    workerLookups,
+    lookupsBeforeSuspension,
+    "a suspended D1 tenant is refused before the Workers for Platforms dispatch",
+  );
   assert.equal(staticCalls.stub, 0, "activated D1 tenants never fall back to the shared UserDO namespace");
 });
 
 test("a D1 tenant stays on the existing UserDO until central activation proof exists", async () => {
-  const { env, calls } = makeEnv({}, registryDb(() => ({
-    binding_id: A,
-    binding_status: "active",
-    account_state: "active",
-    tenant_state: "active",
-    tenant_backend: "d1",
-    tenant_database_id: "11111111-2222-3333-4444-555555555555",
-    tenant_worker_activation: null,
-  })));
+  const { env, calls } = makeEnv(
+    {},
+    registryDb(() => ({
+      binding_id: A,
+      binding_status: "active",
+      account_state: "active",
+      tenant_state: "active",
+      tenant_backend: "d1",
+      tenant_database_id: "11111111-2222-3333-4444-555555555555",
+      tenant_worker_activation: null,
+    })),
+  );
   const response = await worker.fetch(front("/v1/state"), env);
   assert.equal(response.status, 200);
   assert.equal(calls.stub, 1, "the previous shared UserDO remains authoritative until activation is recorded");
 });
 
 test("a D1 activation proof for another database fails closed before either namespace", async () => {
-  const { env, calls } = makeEnv({}, registryDb(() => ({
-    binding_id: A,
-    binding_status: "active",
-    account_state: "active",
-    tenant_state: "active",
-    tenant_backend: "d1",
-    tenant_database_id: "11111111-2222-3333-4444-555555555555",
-    tenant_worker_activation: JSON.stringify({
-      databaseId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-      scriptName: "tenant-d1-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-      moduleDigest: "a".repeat(64),
-      stateDigest: "b".repeat(64),
-      migrationId: "tenant-worker-migration",
-      activatedAt: "2026-12-06T00:00:00.000Z",
-    }),
-  })));
+  const { env, calls } = makeEnv(
+    {},
+    registryDb(() => ({
+      binding_id: A,
+      binding_status: "active",
+      account_state: "active",
+      tenant_state: "active",
+      tenant_backend: "d1",
+      tenant_database_id: "11111111-2222-3333-4444-555555555555",
+      tenant_worker_activation: JSON.stringify({
+        databaseId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        scriptName: "tenant-d1-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        moduleDigest: "a".repeat(64),
+        stateDigest: "b".repeat(64),
+        migrationId: "tenant-worker-migration",
+        activatedAt: "2026-12-06T00:00:00.000Z",
+      }),
+    })),
+  );
   const response = await worker.fetch(front("/v1/state"), env as never);
   assert.equal(response.status, 503);
   assert.equal(((await response.json()) as { error: string }).error, "invalid_tenancy_registry_record");
@@ -552,22 +624,25 @@ test("a D1 activation proof for another database fails closed before either name
 });
 
 test("a D1 tenant fails closed when its per-tenant Worker namespace is missing", async () => {
-  const { env, calls } = makeEnv({}, registryDb(() => ({
-    binding_id: A,
-    binding_status: "active",
-    account_state: "active",
-    tenant_state: "active",
-    tenant_backend: "d1",
-    tenant_database_id: "11111111-2222-3333-4444-555555555555",
-    tenant_worker_activation: JSON.stringify({
-      databaseId: "11111111-2222-3333-4444-555555555555",
-      scriptName: "tenant-d1-11111111-2222-3333-4444-555555555555",
-      moduleDigest: "a".repeat(64),
-      stateDigest: "b".repeat(64),
-      migrationId: "tenant-worker-migration",
-      activatedAt: "2026-12-06T00:00:00.000Z",
-    }),
-  })));
+  const { env, calls } = makeEnv(
+    {},
+    registryDb(() => ({
+      binding_id: A,
+      binding_status: "active",
+      account_state: "active",
+      tenant_state: "active",
+      tenant_backend: "d1",
+      tenant_database_id: "11111111-2222-3333-4444-555555555555",
+      tenant_worker_activation: JSON.stringify({
+        databaseId: "11111111-2222-3333-4444-555555555555",
+        scriptName: "tenant-d1-11111111-2222-3333-4444-555555555555",
+        moduleDigest: "a".repeat(64),
+        stateDigest: "b".repeat(64),
+        migrationId: "tenant-worker-migration",
+        activatedAt: "2026-12-06T00:00:00.000Z",
+      }),
+    })),
+  );
   const response = await worker.fetch(front("/v1/state"), env as never);
   assert.equal(response.status, 503);
   assert.equal(((await response.json()) as { error: string }).error, "tenant_worker_unavailable");
@@ -575,14 +650,17 @@ test("a D1 tenant fails closed when its per-tenant Worker namespace is missing",
 });
 
 test("an active D1 registry row without its database id fails closed", async () => {
-  const { env, calls } = makeEnv({}, registryDb(() => ({
-    binding_id: A,
-    binding_status: "active",
-    account_state: "active",
-    tenant_state: "active",
-    tenant_backend: "d1",
-    tenant_database_id: null,
-  })));
+  const { env, calls } = makeEnv(
+    {},
+    registryDb(() => ({
+      binding_id: A,
+      binding_status: "active",
+      account_state: "active",
+      tenant_state: "active",
+      tenant_backend: "d1",
+      tenant_database_id: null,
+    })),
+  );
   const response = await worker.fetch(front("/v1/state"), env as never);
   assert.equal(response.status, 503);
   assert.equal(((await response.json()) as { error: string }).error, "tenant_d1_database_missing");
@@ -663,12 +741,15 @@ test("the front door resolves account and binding state from the central tenancy
 });
 
 test("central tenant jurisdiction controls routing and rejects stale caller jurisdiction", async () => {
-  const { env, calls } = makeEnv({}, registryDb((bindingId) => ({
-    binding_id: bindingId,
-    binding_status: "active",
-    account_state: "active",
-    tenant_jurisdiction: "eu",
-  })));
+  const { env, calls } = makeEnv(
+    {},
+    registryDb((bindingId) => ({
+      binding_id: bindingId,
+      binding_status: "active",
+      account_state: "active",
+      tenant_jurisdiction: "eu",
+    })),
+  );
   Object.assign(env, {
     FRONT_DOOR_CALLERS: JSON.stringify([{ token: CALLER_TOKEN, bindingId: A, jurisdiction: "eu" }]),
   });
@@ -679,12 +760,15 @@ test("central tenant jurisdiction controls routing and rejects stale caller juri
   assert.equal(response.status, 200);
   assert.deepEqual(calls.jurisdiction, ["eu"]);
 
-  const stale = makeEnv({}, registryDb((bindingId) => ({
-    binding_id: bindingId,
-    binding_status: "active",
-    account_state: "active",
-    tenant_jurisdiction: "eu",
-  })));
+  const stale = makeEnv(
+    {},
+    registryDb((bindingId) => ({
+      binding_id: bindingId,
+      binding_status: "active",
+      account_state: "active",
+      tenant_jurisdiction: "eu",
+    })),
+  );
   const refused = await worker.fetch(front("/v1/state"), stale.env);
   assert.equal(refused.status, 403);
   assert.equal(((await refused.json()) as { error: string }).error, "registry_jurisdiction_mismatch");
@@ -1315,7 +1399,14 @@ test("GET /v1/capabilities reports unconfigured vs configured state without auth
   assert.equal(res.headers.get("content-type"), "application/json");
   assert.equal(res.headers.get("cache-control"), "no-store");
   const raw = await res.text();
-  for (const leaked of [secretToken, signedUrlSecret, callerSecret, pubCapKey, cdnUrl, "234b866b99ce2b142d7963d8d139cbfa"]) {
+  for (const leaked of [
+    secretToken,
+    signedUrlSecret,
+    callerSecret,
+    pubCapKey,
+    cdnUrl,
+    "234b866b99ce2b142d7963d8d139cbfa",
+  ]) {
     assert.ok(!raw.includes(leaked), `response must not leak ${leaked}`);
   }
   const body = JSON.parse(raw) as Record<string, any>;
@@ -1339,11 +1430,17 @@ test("GET /v1/capabilities reports unconfigured vs configured state without auth
   assert.equal(body.secrets_and_urls.publication_capability_key.status, "available");
 
   // HEAD returns identical status/headers with empty body; POST is rejected 405.
-  const head = await worker.fetch(new Request("https://hosted.example/v1/capabilities", { method: "HEAD" }), env as never);
+  const head = await worker.fetch(
+    new Request("https://hosted.example/v1/capabilities", { method: "HEAD" }),
+    env as never,
+  );
   assert.equal(head.status, 200);
   assert.equal(head.headers.get("cache-control"), "no-store");
   assert.equal(await head.text(), "");
-  const post = await worker.fetch(new Request("https://hosted.example/v1/capabilities", { method: "POST" }), env as never);
+  const post = await worker.fetch(
+    new Request("https://hosted.example/v1/capabilities", { method: "POST" }),
+    env as never,
+  );
   assert.equal(post.status, 405);
   assert.equal(post.headers.get("allow"), "GET, HEAD");
   assert.equal(post.headers.get("cache-control"), "no-store");
@@ -1372,7 +1469,10 @@ test("GET /v1/capabilities does not expose caller directory entries or alter 503
     message: "no front-door caller directory is configured; failing closed",
   });
 
-  const mig = await worker.fetch(new Request("https://hosted.example/v1/internal/migrations/status"), emptyEnv as never);
+  const mig = await worker.fetch(
+    new Request("https://hosted.example/v1/internal/migrations/status"),
+    emptyEnv as never,
+  );
   assert.equal(mig.status, 503);
   assert.deepEqual(await mig.json(), {
     error: "migration_operator_disabled",
@@ -1380,11 +1480,391 @@ test("GET /v1/capabilities does not expose caller directory entries or alter 503
   });
 
   // Per-tenant WFP scripts must not serve front-door diagnostics.
-  const tenantScript = await worker.fetch(
-    new Request("https://hosted.example/v1/capabilities"),
-    { ...emptyEnv, TENANT_DB_ID: "00000000-0000-4000-8000-000000000001" } as never,
-  );
+  const tenantScript = await worker.fetch(new Request("https://hosted.example/v1/capabilities"), {
+    ...emptyEnv,
+    TENANT_DB_ID: "00000000-0000-4000-8000-000000000001",
+  } as never);
   assert.equal(tenantScript.status, 503);
   assert.equal(((await tenantScript.json()) as { error: string }).error, "tenant_worker_mismatch");
 });
 
+test("the registry and migration directory reads start together", async () => {
+  const started: string[] = [];
+  let registryAnswered = false;
+  const tenancyDb: TenancyDatabase = {
+    prepare(_query: string) {
+      return {
+        bind(bindingId: string) {
+          return {
+            async first<T extends Record<string, unknown>>(): Promise<T | null> {
+              started.push("registry");
+              // Answer only once the next turn has run: a front door
+              // that waited for this read before asking the directory
+              // would show the directory starting after it.
+              await new Promise((r) => setTimeout(r, 5));
+              registryAnswered = true;
+              return {
+                binding_id: bindingId,
+                binding_status: "active",
+                account_state: "active",
+                tenant_jurisdiction: "us",
+              } as unknown as T;
+            },
+          };
+        },
+      };
+    },
+  };
+  const projection = migrationProjection({
+    subject_key: "subject-1",
+    binding_id: A,
+    jurisdiction: "us",
+    jurisdiction_pending: null,
+    migration_id: null,
+    phase: "stable",
+    routing_epoch: 0,
+  });
+  const directory: HostedDirectoryDatabase = {
+    prepare(query: string) {
+      const inner = projection.prepare(query);
+      return {
+        bind(...values: Array<string | number | null>) {
+          const bound = inner.bind(...values);
+          return {
+            async first<T extends Record<string, unknown>>(): Promise<T | null> {
+              started.push(registryAnswered ? "directory-after" : "directory");
+              return await bound.first<T>();
+            },
+            all: bound.all,
+          };
+        },
+      };
+    },
+  } as HostedDirectoryDatabase;
+  const { env, calls } = makeEnv({}, tenancyDb);
+  const response = await worker.fetch(front("/v1/state"), { ...env, HOSTED_DIRECTORY: directory } as never);
+  assert.equal(response.status, 200);
+  assert.equal(calls.stub, 1);
+  assert.deepEqual(started.sort(), ["directory", "directory", "registry"]);
+});
+
+test("a refused registry read does not leave the directory read unhandled", async () => {
+  const rejections: unknown[] = [];
+  const onRejection = (e: unknown) => rejections.push(e);
+  process.on("unhandledRejection", onRejection);
+  try {
+    const { env, calls } = makeEnv(
+      {},
+      registryDb(() => null),
+    );
+    const failing: HostedDirectoryDatabase = {
+      prepare() {
+        return {
+          bind() {
+            return {
+              async first(): Promise<never> {
+                throw new Error("directory offline");
+              },
+              async all(): Promise<never> {
+                throw new Error("directory offline");
+              },
+            };
+          },
+        };
+      },
+    } as unknown as HostedDirectoryDatabase;
+    const response = await worker.fetch(front("/v1/state"), { ...env, HOSTED_DIRECTORY: failing } as never);
+    assert.equal(response.status, 403);
+    assert.equal(((await response.json()) as { error: string }).error, "registry_binding_missing");
+    assert.equal(calls.stub, 0);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(rejections, []);
+  } finally {
+    process.off("unhandledRejection", onRejection);
+  }
+});
+
+test("the front door parses its caller directory once per isolate, not per request", async () => {
+  const { clearFrontDoorCallerCache, frontDoorCallerCacheStats } = await import("../src/front-door-auth.ts");
+  clearFrontDoorCallerCache();
+  const { env } = makeEnv();
+  for (let i = 0; i < 3; i++) assert.equal((await worker.fetch(front("/v1/state"), env)).status, 200);
+  const stats = frontDoorCallerCacheStats();
+  assert.equal(stats.misses, 1);
+  assert.equal(stats.hits, 2);
+});
+
+const graphContext = {
+  GRAPH_CALLER_CONTEXT_SECRET: "fixture-graph-secret-do-not-use-in-production",
+  GRAPH_CALLER_CONTEXT_ISSUER: "https://hosted.example",
+  GRAPH_CALLER_CONTEXT_AUDIENCE: "graph-session-service",
+};
+const pairId = "d".repeat(64);
+const graphHeaders = { upgrade: "websocket", "x-id-graph-pair": pairId };
+
+function graphEnv(vars: Record<string, string> = {}) {
+  const tenant: { tenant_state: string | null; tenant_jurisdiction: string | null } = {
+    tenant_state: "active",
+    tenant_jurisdiction: "us",
+  };
+  const db = registryDb((bindingId) => ({
+    binding_id: bindingId,
+    binding_status: "active",
+    account_state: "active",
+    ...tenant,
+  }));
+  return { ...makeEnv(vars, db), tenant };
+}
+
+test("graph capabilities agree with both upgrade gates without disclosing settings or probing services", async () => {
+  const { env, calls } = graphEnv();
+  let forwarded = 0;
+  const service = {
+    async fetch() {
+      forwarded++;
+      return new Response("private service refusal", { status: 409 });
+    },
+  };
+  const world = {
+    WORLD_SESSION_SERVICE: service,
+    WORLD_CALLER_CONTEXT_SECRET,
+    WORLD_CALLER_CONTEXT_ISSUER,
+    WORLD_CALLER_CONTEXT_AUDIENCE,
+  };
+  const configured = { ...graphContext, GRAPH_SESSION_SERVICE: service };
+  const scenarios = [
+    [{}, "unconfigured", "unconfigured"],
+    [graphContext, "unconfigured", "available"],
+    [{ GRAPH_SESSION_SERVICE: service }, "available", "unconfigured"],
+    [{ ...configured, GRAPH_SESSION_SERVICE: { fetch: 42 } }, "misconfigured", "available"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: undefined }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: " ".repeat(32) }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: WORLD_CALLER_CONTEXT_SECRET }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_AUDIENCE: WORLD_CALLER_CONTEXT_AUDIENCE }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_ISSUER: WORLD_CALLER_CONTEXT_ISSUER }, "available", "available"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: "é".repeat(15) + "a" }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_ISSUER: 42 }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_AUDIENCE: "   " }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: "é".repeat(16) }, "available", "available"],
+    [configured, "available", "available"],
+  ] as const;
+  for (const [settings, binding, context] of scenarios) {
+    const target = { ...env, ...world, ...settings } as never;
+    const before = forwarded;
+    const response = await worker.fetch(new Request("https://hosted.example/v1/capabilities"), target);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const raw = await response.text();
+    for (const marker of [...Object.values(graphContext), "é", CALLER_TOKEN, A, WORLD_CALLER_CONTEXT_SECRET]) {
+      assert.ok(!raw.includes(marker));
+    }
+    const report = JSON.parse(raw);
+    assert.equal(report.auth.front_door_callers.status, "available");
+    assert.equal(report.auth.world_caller_context.status, "available");
+    assert.equal(report.bindings.world_session_service.status, "available");
+    assert.equal(report.bindings.graph_session_service.status, binding);
+    assert.equal(report.bindings.graph_session_service.fail_closed, binding !== "available");
+    assert.equal(report.auth.graph_caller_context.status, context);
+    assert.equal(report.auth.graph_caller_context.fail_closed, context !== "available");
+    assert.equal(forwarded, before);
+    const ready = binding === "available" && context === "available";
+    for (const channel of ["data", "control"]) {
+      const upgrade = await worker.fetch(front("/ws/graph/" + channel, { headers: graphHeaders }), target);
+      assert.equal(upgrade.status, ready ? 409 : 503);
+      assert.equal((await upgrade.json()).error, ready ? "graph_session_stale" : "graph_session_unavailable");
+    }
+    assert.equal(forwarded, before + (ready ? 2 : 0));
+  }
+  assert.equal(calls.stub, 0);
+});
+
+test("graph audience and key remain dedicated during partial world provisioning", async () => {
+  // Oracle: both upgrades and the redacted report make the same decision
+  // before forwarding, regardless of the other service's readiness.
+  const { env } = graphEnv();
+  let forwarded = 0;
+  const service = {
+    async fetch() {
+      forwarded++;
+      return new Response(null, { status: 409 });
+    },
+  };
+  const partial = [
+    { WORLD_CALLER_CONTEXT_SECRET: graphContext.GRAPH_CALLER_CONTEXT_SECRET },
+    { WORLD_CALLER_CONTEXT_AUDIENCE: " " + graphContext.GRAPH_CALLER_CONTEXT_AUDIENCE + " " },
+    // Different JS strings with the same UTF-8 encoding.
+    { WORLD_CALLER_CONTEXT_SECRET: "a".repeat(32) + "\ud800", GRAPH_CALLER_CONTEXT_SECRET: "a".repeat(32) + "\ufffd" },
+  ];
+  for (const settings of partial) {
+    const target = { ...env, ...graphContext, GRAPH_SESSION_SERVICE: service, ...settings };
+    const report = await worker.fetch(new Request("https://hosted.example/v1/capabilities"), target);
+    const raw = await report.text();
+    const entry = JSON.parse(raw).auth.graph_caller_context;
+    assert.equal(entry.status, "misconfigured");
+    assert.equal(entry.reason, "graph_caller_context_misconfigured");
+    assert.equal(entry.fail_closed, true);
+    assert.ok(!raw.includes("a".repeat(32)));
+    for (const channel of ["data", "control"]) {
+      const result = await worker.fetch(front("/ws/graph/" + channel, { headers: graphHeaders }), target);
+      assert.equal(result.status, 503);
+      assert.equal((await result.json()).error, "graph_session_unavailable");
+    }
+    assert.equal(forwarded, 0);
+  }
+});
+
+test("both graph upgrades carry a fresh scoped principal and only the admitted headers", async () => {
+  const forwarded: Request[] = [];
+  const base = graphEnv();
+  const switched = { status: 101, webSocket: {} } as unknown as Response;
+  const env = {
+    ...base.env,
+    ...graphContext,
+    GRAPH_SESSION_SERVICE: {
+      async fetch(request: Request) {
+        forwarded.push(request);
+        return switched;
+      },
+    },
+  };
+  for (const channel of ["data", "control"]) {
+    const path = "/ws/graph/" + channel;
+    const response = await worker.fetch(
+      front(path, {
+        headers: {
+          ...graphHeaders,
+          cookie: "local",
+          "x-iroh-id": "untrusted",
+          "x-id-binding": "injected",
+          [WORLD_CALLER_CONTEXT_HEADER]: "spoofed",
+        },
+      }),
+      env,
+    );
+    assert.equal(response, switched);
+    const req = forwarded.at(-1)!;
+    assert.equal(req.url, "https://graph-session.internal" + path);
+    assert.equal(req.redirect, "manual");
+    assert.equal(req.headers.get("x-id-graph-pair"), pairId);
+    assert.deepEqual(
+      [...req.headers.keys()].sort(),
+      ["upgrade", "x-id-graph-pair", WORLD_CALLER_CONTEXT_HEADER].sort(),
+    );
+    const token = req.headers.get(WORLD_CALLER_CONTEXT_HEADER)!;
+    const config = {
+      secret: new TextEncoder().encode(graphContext.GRAPH_CALLER_CONTEXT_SECRET),
+      issuer: graphContext.GRAPH_CALLER_CONTEXT_ISSUER,
+      audience: graphContext.GRAPH_CALLER_CONTEXT_AUDIENCE,
+    };
+    const now = Math.floor(Date.now() / 1000);
+    const verified = await verifyWorldCallerContext(token, config, now);
+    assert.equal(verified?.bindingId, A);
+    assert.equal(verified?.jurisdiction, "us");
+    assert.equal(await verifyWorldCallerContext(token, { ...config, audience: "world-service" }, now), null);
+  }
+  assert.equal(forwarded.length, 2);
+  assert.equal(base.calls.stub, 0);
+});
+
+test("graph joins reject overrides, missing grants and unavailable bindings before either upgrade", async () => {
+  const { env, calls } = graphEnv();
+  let count = 0;
+  const bound = {
+    ...env,
+    ...graphContext,
+    GRAPH_SESSION_SERVICE: {
+      async fetch() {
+        count++;
+        return new Response("unexpected");
+      },
+    },
+  };
+  const path = "/ws/graph/data";
+  const join = () => front(path, { headers: graphHeaders });
+  const anon = join();
+  anon.headers.delete("authorization");
+  assert.equal((await worker.fetch(anon, bound)).status, 401);
+  assert.equal((await worker.fetch(join(), env)).status, 503);
+  assert.equal((await worker.fetch(join(), { ...bound, GRAPH_CALLER_CONTEXT_SECRET: undefined })).status, 503);
+  for (const bad of [
+    front("/ws/graph/other", { headers: graphHeaders }),
+    front(path + "?caller=other", { headers: graphHeaders }),
+    front(path, { method: "POST", headers: graphHeaders }),
+    front(path, { headers: { upgrade: "websocket" } }),
+    front(path, { headers: { ...graphHeaders, "x-id-graph-pair": "invalid" } }),
+    front(path),
+  ])
+    assert.equal((await worker.fetch(bad, bound)).status, 404);
+  assert.equal(count, 0);
+  assert.equal(calls.stub, 0);
+});
+
+test("graph sockets recheck lifecycle on each half even with the registry cache enabled", async () => {
+  let calls = 0;
+  const base = graphEnv({ REGISTRY_CACHE_TTL_MS: "30000" });
+  const env = {
+    ...base.env,
+    ...graphContext,
+    GRAPH_SESSION_SERVICE: {
+      async fetch() {
+        calls++;
+        return new Response("backend detail", { status: 409 });
+      },
+    },
+  };
+  const request = (part: string) => worker.fetch(front("/ws/graph/" + part, { headers: graphHeaders }), env);
+  const refused = await request("control");
+  assert.equal(refused.status, 409);
+  assert.equal(((await refused.json()) as { error: string }).error, "graph_session_stale");
+  for (const state of ["suspended", "export_only", "deleting", "deleted"]) {
+    base.tenant.tenant_state = state;
+    assert.equal((await request("data")).status, 403);
+    assert.equal((await request("control")).status, 403);
+  }
+  for (const [state, jurisdiction] of [
+    [null, null],
+    [null, "us"],
+    ["requested", "us"],
+    ["db_creating", "us"],
+    ["db_ready", "us"],
+    ["failed", "us"],
+    ["unknown", "us"],
+    ["active", null],
+    ["active", "eu"],
+  ] as const) {
+    base.tenant.tenant_state = state;
+    base.tenant.tenant_jurisdiction = jurisdiction;
+    for (const part of ["data", "control"]) {
+      const denied = await request(part);
+      assert.equal(denied.status, 403);
+      const expected = jurisdiction === "eu" ? "registry_jurisdiction_mismatch" : "graph_tenant_unavailable";
+      assert.equal(((await denied.json()) as { error: string }).error, expected);
+    }
+  }
+  assert.equal(calls, 1);
+  base.tenant.tenant_state = "active";
+  base.tenant.tenant_jurisdiction = "us";
+  assert.equal((await request("data")).status, 409);
+  assert.equal(calls, 2);
+  assert.equal(base.calls.stub, 0);
+});
+
+test("a graph service failure cannot disclose the caller context or redirect the editor", async () => {
+  const base = graphEnv();
+  for (const status of [200, 302, 403, 404, 409, 500]) {
+    const env = {
+      ...base.env,
+      ...graphContext,
+      GRAPH_SESSION_SERVICE: {
+        async fetch() {
+          return new Response("internal detail", { status, headers: { location: "https://other.example" } });
+        },
+      },
+    };
+    const result = await worker.fetch(front("/ws/graph/data", { headers: graphHeaders }), env);
+    assert.equal(result.status, [403, 404, 409].includes(status) ? status : 503);
+    assert.equal(result.headers.has("location"), false);
+    assert.ok(!(await result.text()).includes("internal detail"));
+  }
+  assert.equal(base.calls.stub, 0);
+});

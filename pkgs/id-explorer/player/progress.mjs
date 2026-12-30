@@ -1,3 +1,4 @@
+import {accountSuffix} from "./club/identity.mjs";
 // A versioned private working copy. Only the host can access the backup
 // API. The public host separately saves the user's named checkpoints.
 import { validProgress } from "./saves.mjs";
@@ -134,6 +135,15 @@ export async function progressOwner(refresh=false) {
   } catch { return undefined; }
 }
 
+export function gameBackupEnabled() {
+  try { return privateSaves?.backupsEnabled()===true; } catch { return false; }
+}
+
+export async function signedInDevice(owner) {
+  if (!/^u-[a-f0-9]{64}$/.test(owner)) return false;
+  try { return await account()===owner; } catch { return false; }
+}
+
 export async function deviceOwner(owner) {
   try { return !!owner && !!await privateSaves?.isDeviceOwner(owner); }
   catch { return false; }
@@ -163,12 +173,13 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
       owner && !allowed() ? (row.copy ? "Saved locally · " : "")+"Cloud backups paused" :
       clash ? "Changed on another device" :
       !row.copy && remote?.head ? "Backup available" :
-      !row.copy && enabled() ? "Private backup on" :
-      !row.copy ? owner && !row.enabled ? "Back up this app" : "On this device" :
-      row.enabled && row.earlier ? "Earlier version · Saved on device" :
-      row.enabled && !row.unsent && row.base && remote?.head === row.base ? "Backed up" :
-      row.enabled && row.unsent ? "Saved on device · Backup pending" :
-      previousSession ? "Checkpoint from "+when(row.copy.time) : "Saved on device");
+      !row.copy && enabled() ? "Cloudflare sync on" :
+      !row.copy ? owner && !row.enabled ? "Sync this app" : "Cached locally" :
+      row.enabled && row.earlier ? "Earlier version · Cached locally" :
+      row.enabled && !row.unsent && row.base && remote?.head === row.base ?
+        (meta.id==="abyss-ledger" ? "Synced to Cloudflare graph" : "Synced to Cloudflare") :
+      row.enabled && row.unsent ? "Cached locally · Sync pending" :
+      previousSession ? "Checkpoint from "+when(row.copy.time) : "Cached locally");
     if ($("note").textContent !== note) $("note").textContent = note;
     const openCloud=automatic && !row?.copy && !!latest();
     $("resume").textContent=openCloud ? "Open latest backup" : "Open checkpoint";
@@ -256,6 +267,7 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
     remote = data;
     $("history").replaceChildren(...remote.history.map(({id,savedAt,bytes},i)=>{
       const button = document.createElement("button");
+      button.type = "button";
       button.textContent = (i===0 ? "Latest" : "Version "+(i+1))+" · "+when(savedAt)+" · "+Math.ceil(bytes/1024)+" KB";
       button.onclick = ()=>restore({id,time:savedAt});
       return button;
@@ -449,7 +461,7 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
     if (manualOpened && row.enabled) persist({enabled:false,preference:false});
     ready = true;
     $("description").textContent =
-      (owner ? "Private to "+(device ? "device" : "Launchpad")+" ID · "+owner.slice(-8)+". "
+      (owner ? "Private to "+(device ? "device" : "Launchpad")+" ID"+accountSuffix(owner)+". "
         : "Anyone using this browser profile can open device saves. ")+
       "Open checkpoint restores the last committed changes. "+
       (namespace==="unverified" ? "Account unavailable. These offline saves stay separate." : "");

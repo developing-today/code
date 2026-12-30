@@ -168,6 +168,8 @@ var rawReadAllowed = map[string]string{
 	"MCPX_PATHS_CONFIG": "paths.config seeds the discovery pass that " +
 		"decides which files the settings are read from, so " +
 		"config.ResolveChainFrom cannot ask them either (issue #1842).",
+	"MCPX_PILOT_CONFIG": "the standalone Rust-pilot reference reads its test workload config before mcpx settings exist",
+	"MCPX_PILOT_ADDR":   "the standalone Rust-pilot reference receives its loopback test listener address from the replay harness",
 }
 
 // TestNoUndeclaredEnvRead is the guard facing inward, and the reason #172

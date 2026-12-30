@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { UserDO, HDR_BINDING, HDR_CSE, HDR_JURISDICTION, HDR_ROUTED, blobObjectKey } from "../src/user-do.ts";
 import worker from "../src/worker.ts";
+import { HDR_BLOB_HOLDER } from "../src/blob-holder-do.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -140,6 +141,53 @@ test("plaintext and client-encrypted copies of identical bytes are separate obje
   assert.equal((await doB.fetch(routed("/v1/blobs/" + hash, B, "1"))).status, 200);
 });
 
+test("deleting a client-encrypted blob reclaims its binding-scoped bytes (#22238)", async () => {
+  const bucket = fakeBucket();
+  const doA = makeDO(A, bucket);
+  const doB = makeDO(B, bucket);
+  const bytes = new TextEncoder().encode("ciphertext to reclaim");
+  const hash = await sha256Hex(bytes);
+  await doA.fetch(routed("/v1/blobs", A, "1", { method: "PUT", body: bytes }));
+  await doB.fetch(routed("/v1/blobs", B, "1", { method: "PUT", body: bytes }));
+  assert.equal(bucket.objects.size, 2);
+
+  const del = await doA.fetch(routed("/v1/blobs/" + hash, A, "1", { method: "DELETE" }));
+  assert.equal(del.status, 200);
+  assert.deepEqual(await del.json(), { hash, deleted: true, reclaimed: true });
+  assert.ok(!bucket.objects.has(`cse/${A}/${hash}`), "A's binding-scoped object is gone");
+  assert.ok(bucket.objects.has(`cse/${B}/${hash}`), "B's identical ciphertext is untouched");
+  assert.equal((await doA.fetch(routed("/v1/blobs/" + hash, A, "1"))).status, 404);
+  assert.equal((await doB.fetch(routed("/v1/blobs/" + hash, B, "1"))).status, 200);
+
+  // A re-upload after the delete stores the bytes again and reads back.
+  const again = await doA.fetch(routed("/v1/blobs", A, "1", { method: "PUT", body: bytes }));
+  assert.equal(((await again.json()) as { deduped: boolean }).deduped, false);
+  assert.ok(bucket.objects.has(`cse/${A}/${hash}`));
+  assert.equal((await doA.fetch(routed("/v1/blobs/" + hash, A, "1"))).status, 200);
+});
+
+test("plaintext deletes leave shared bytes for GC; a failed R2 delete is reported, not fatal", async () => {
+  const bucket = fakeBucket();
+  const doA = makeDO(A, bucket);
+  const bytes = new TextEncoder().encode("plaintext stays");
+  const hash = await sha256Hex(bytes);
+  await doA.fetch(routed("/v1/blobs", A, "0", { method: "PUT", body: bytes }));
+  const del = await doA.fetch(routed("/v1/blobs/" + hash, A, "0", { method: "DELETE" }));
+  assert.deepEqual(await del.json(), { hash, deleted: true, reclaimed: false });
+  assert.ok(bucket.objects.has(hash), "plaintext bytes may be shared, so delete never removes them");
+
+  const failing = fakeBucket();
+  failing.delete = async () => {
+    throw new Error("r2 unavailable");
+  };
+  const doC = makeDO(A, failing);
+  await doC.fetch(routed("/v1/blobs", A, "1", { method: "PUT", body: bytes }));
+  const failed = await doC.fetch(routed("/v1/blobs/" + hash, A, "1", { method: "DELETE" }));
+  assert.equal(failed.status, 200);
+  assert.deepEqual(await failed.json(), { hash, deleted: true, reclaimed: false });
+  assert.equal((await doC.fetch(routed("/v1/blobs/" + hash, A, "1"))).status, 404, "the reference is gone either way");
+});
+
 test("the bound CSE choice is immutable identity; an absent context keeps the bound choice", async () => {
   const bucket = fakeBucket();
   const doA = makeDO(A, bucket);
@@ -261,4 +309,13 @@ test("front door strips a client-supplied internal CSE header", async () => {
     false,
     "a client cannot turn on CSE scoping by naming the internal header",
   );
+});
+
+test("front door strips a client-supplied blob holder header (#29536)", async () => {
+  const env = makeFrontEnv(fakeBucket());
+  const res = await worker.fetch(
+    front("/v1/blob-holders/sync", { method: "POST", headers: { [HDR_BLOB_HOLDER]: "1" } }),
+    env as never,
+  );
+  assert.equal(res.status, 404, "the holder sync route is unreachable through the front door");
 });

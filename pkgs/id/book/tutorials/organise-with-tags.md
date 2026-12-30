@@ -61,48 +61,56 @@ The list for `photos.txt` now shows `kind` with value `photo`, and no `pinned` e
 
 ## Step 6: set claims, shared and local
 
-`id claim set <SUBJECT> <NAME> [VALUE]` records a claim about a subject. The default scope is `shared`. The flag `--scope <shared|local>` selects the scope explicitly, and a `local:` prefix on the name is shorthand for the local scope when `--scope` is absent.
+`id claim set <SUBJECT> <NAME> [VALUE]` records a claim about a subject. Unlike `id tag`, which accepts file names, `id claim` requires `<SUBJECT>` to be a 64-character hex hash (for example, a stored file's blob hash from `id list`). The default scope is `shared`. The flag `--scope <shared|local>` selects the scope explicitly, and a `local:` prefix on the name is shorthand for the local scope when `--scope` is absent.
+
+First list the stored files to get the 64-character hex hashes of `reading.txt` and `photos.txt` (substitute them as `<READING_HASH>` and `<PHOTOS_HASH>` below):
 
 ```sh
-id --data-dir .iroh/library claim set reading.txt status finished
-id --data-dir .iroh/library claim set reading.txt local:rating 5
-id --data-dir .iroh/library claim set photos.txt status unreviewed
+id --data-dir .iroh/library list
+```
+
+Then record the claims against those hashes:
+
+```sh
+id --data-dir .iroh/library claim set <READING_HASH> status finished
+id --data-dir .iroh/library claim set <READING_HASH> local:rating 5
+id --data-dir .iroh/library claim set <PHOTOS_HASH> status unreviewed
 ```
 
 Read them back and search them:
 
 ```sh
-id --data-dir .iroh/library claim list reading.txt
+id --data-dir .iroh/library claim list <READING_HASH>
 id --data-dir .iroh/library claim search status
 id --data-dir .iroh/library claim search status finished
 ```
 
-`claim list <SUBJECT>` prints every claim about one subject. `claim search <NAME> [VALUE]` finds claims by name, optionally narrowed to one value: the first search lists both `status` claims, the second lists only the claim about `reading.txt`. `id claim review` lists claims awaiting review and takes no arguments.
+`claim list <SUBJECT>` prints every claim about one subject (`subject=<HASH> name=<NAME> [value=<VALUE>] author=<KEY> scope=<shared|local> event=<HASH>`). `claim search <NAME> [VALUE]` finds claims by name, optionally narrowed to one value: the first search lists both `status` claims, the second lists only the claim about `<READING_HASH>`. `id claim review` lists claims awaiting review and takes no arguments.
 
 ## Step 7: move a claim between scopes, deliberately
 
 `id claim scope <SUBJECT> <NAME> <shared|local>` moves an existing claim. Moving a local claim to the shared scope publishes it, and that direction requires the confirmation flag `--yes`:
 
 ```sh
-id --data-dir .iroh/library claim scope reading.txt rating shared --yes
-id --data-dir .iroh/library claim clear photos.txt status
+id --data-dir .iroh/library claim scope <READING_HASH> rating shared --yes
+id --data-dir .iroh/library claim clear <PHOTOS_HASH> status
 ```
 
-`claim clear <SUBJECT> <NAME>` removes a claim outright; after the second command, `claim search status` lists only the claim about `reading.txt`.
+`claim clear <SUBJECT> <NAME>` removes a claim outright; after the second command, `claim search status` lists only the claim about `<READING_HASH>`.
 
 ## What success looks like
 
 - `tag search kind:list` lists exactly `shopping.txt` and `reading.txt`.
-- `tag list photos.txt` shows `kind = photo` and, after Step 5, no `pinned` entry.
-- `claim list reading.txt` shows `status = finished` and `rating = 5`, with `rating` in the shared scope after Step 7.
-- `claim search status` lists one claim: the one about `reading.txt`.
+- `tag list photos.txt` shows `photos.txt	kind=photo` and, after Step 5, no `pinned` entry.
+- `claim list <READING_HASH>` shows `name=status value=finished` and `name=rating value=5`, with `rating` in `scope=shared` after Step 7.
+- `claim search status` lists one claim: the one about `<READING_HASH>`.
 
 ## One failure shape
 
 Omit `--yes` in Step 7:
 
 ```sh
-id --data-dir .iroh/library claim scope reading.txt rating shared
+id --data-dir .iroh/library claim scope <READING_HASH> rating shared
 ```
 
-The handler refuses the move, because it would publish a local claim, and exits with code 1. The claim stays in the local scope — `claim list reading.txt` still shows it as local — and no partial move is recorded. Add `--yes` to confirm the publication and re-run. This refusal is the scope system's guard working as designed: a local claim never becomes shared as a side effect of a command that did not confirm publication.
+The handler refuses the move, because it would publish a local claim, and exits with code 1. The claim stays in the local scope — `claim list <READING_HASH>` still shows `scope=local` — and no partial move is recorded. Add `--yes` to confirm the publication and re-run. This refusal is the scope system's guard working as designed: a local claim never becomes shared as a side effect of a command that did not confirm publication.

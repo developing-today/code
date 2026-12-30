@@ -5,6 +5,8 @@ Linux smoke oracle. Under an isolated Xvfb display, locate the large teal start
 button by color, click it, then require a new set of controls and a changed frame.
 The headless Rust widget test checks the actual transition records separately.
 """
+# Desktop Xvfb smoke oracle for native `id-study-egui`; invokes no Wasm guest ABI
+# exports directly (see `../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 import os
 from pathlib import Path
 import subprocess

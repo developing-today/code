@@ -45,7 +45,7 @@ for example in examples/lounge examples/roc-chat examples/roc-counter \
   examples/roc-grid examples/roc-burrow examples/roc-mind-map \
   examples/roc-screen examples/roc-text-counter examples/territory \
   apps/tic-tac-toe/program apps/space-invaders/program \
-  apps/checkers/program; do
+  apps/checkers/program apps/loomdeep/program; do
   mkdir -p "$tmp/real/$example"
   printf '#!/usr/bin/env bash\necho "real %s" >>"$MARKER"\n' "$example" \
     >"$tmp/real/$example/build.sh"

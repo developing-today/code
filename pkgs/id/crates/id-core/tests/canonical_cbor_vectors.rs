@@ -27,7 +27,7 @@ fn unhex(text: &str) -> Vec<u8> {
 }
 
 fn text(value: &str) -> Value {
-    Value::Text(value.to_string())
+    Value::Text(value.to_owned())
 }
 
 fn fixture_value(value: &serde_json::Value) -> Value {
@@ -295,7 +295,7 @@ fn unknown_critical_fields_reject_and_others_tolerate() {
     assert_eq!(
         validate_record(&record, &strict).unwrap_err(),
         CborError::UnknownCriticalField {
-            field: "future_proof".to_string(),
+            field: "future_proof".to_owned(),
         }
     );
     // A reader that knows the critical field accepts the record;

@@ -220,7 +220,7 @@ describe("OpenDesign adoption guards", () => {
         baseUrl: "http://localhost",
         auth: { username: "u", password: "p" },
         expectedActiveCredential: "cred_key",
-        fetchImpl: fetchImpl as typeof fetch,
+        fetchImpl: Object.assign(fetchImpl, { preconnect: () => {} }),
       });
       expect(result).toEqual({ ok: false, guard: "schema-response" });
     }

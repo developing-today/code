@@ -144,7 +144,7 @@ fn rsa_public_key_cannot_be_reused_as_hmac_secret_and_jwe_is_not_unwrapped() {
     let public_modulus = URL_SAFE_NO_PAD
         .decode(include_str!("../test-data/oidc_rs256_fixture.n").trim())
         .unwrap();
-    let hmac_key = hmac::Key::new(&hmac::HMAC_SHA256, &public_modulus);
+    let hmac_key = hmac::Key::new(hmac::HMAC_SHA256, &public_modulus);
     let mac = hmac::sign(&hmac_key, signing_input.as_bytes());
     let confused = format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(mac.as_ref()));
     assert_eq!(

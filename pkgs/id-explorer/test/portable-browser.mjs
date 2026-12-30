@@ -64,7 +64,7 @@ const assets = {
     }
     assert.ok(req.url.startsWith(base),req.url);
     const path = req.url.slice(base.length) || "index.html";
-    const shared = ["runtime.mjs","live-session.mjs","midway.mjs","renderer.mjs","styles.css"];
+    const shared = ["runtime.mjs","live-session.mjs", "run-replay.mjs","midway.mjs","renderer.mjs","styles.css"];
     const root = shared.includes(path) || path.startsWith("apps/") ? web : "player/";
     const type = path.endsWith(".css") ? "text/css" : path.endsWith(".html") ? "text/html" : "application/json";
     const body = path==="catalog.json" ? JSON.stringify(selected) : await readFile(root+path);

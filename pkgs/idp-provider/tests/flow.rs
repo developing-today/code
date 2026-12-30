@@ -79,11 +79,13 @@ fn harness() -> Harness {
         allowlist: vec!["devtoday-local:drew".to_string()],
         clients: vec![
             Client {
+                binding_ids: [("drew".into(), "tenant-a".into())].into(),
                 client_id: CLIENT_ID.to_string(),
                 name: "Test RP".to_string(),
                 redirect_uris: vec![REDIRECT_URI.to_string()],
             },
             Client {
+                binding_ids: Default::default(),
                 client_id: "devtoday-local-door".to_string(),
                 name: "devtoday local door".to_string(),
                 redirect_uris: vec!["http://127.0.0.1:8913/callback".to_string()],
@@ -93,6 +95,10 @@ fn harness() -> Harness {
         audit_db_path: None,
         identity_db_path: None,
     };
+    // Oracle: a reviewed binding belongs to exactly one RP/account pair.
+    assert_eq!(registry.binding_id(CLIENT_ID, "drew"), Some("tenant-a"));
+    assert_eq!(registry.binding_id("devtoday-local-door", "drew"), None);
+    assert_eq!(registry.binding_id(CLIENT_ID, "unlinked"), None);
     let audit = Arc::new(AuditLog::open(None).expect("in-memory audit"));
     let identities = Arc::new(
         idp_provider::identities::IdentityStore::open(None).expect("in-memory identity store"),
@@ -264,6 +270,11 @@ async fn full_code_pkce_loop_with_role_claims_and_userinfo() {
     assert_eq!(claims["sub"], "drew");
     assert_eq!(claims["aud"], CLIENT_ID);
     assert_eq!(claims["nonce"], "nonce-456");
+    assert_eq!(claims["binding_id"], "tenant-a");
+    assert!(!claims["jti"].as_str().unwrap().is_empty());
+    let access = verify_id_token(&h, access_token);
+    assert!(access.get("binding_id").is_none());
+    assert_ne!(claims["jti"], access["jti"]);
     assert_eq!(
         claims["roles"],
         serde_json::json!(["owner", "orchestrator", "agent", "read-only"])

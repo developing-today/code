@@ -487,6 +487,145 @@ class DrivePatchToolsTests(unittest.TestCase):
                     ["gdrive", "mutate", "mv", "f2", dpt.DEFAULT_SUPERSEDED_FOLDER_ID],
                 )
 
+    def test_audit_patch_detects_prop_assert_macro_pitfalls(self) -> None:
+        rs_bad = (
+            "diff --git a/pkgs/id/crates/id-worlds/tests/p.rs b/pkgs/id/crates/id-worlds/tests/p.rs\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/pkgs/id/crates/id-worlds/tests/p.rs\n"
+            "@@ -0,0 +1,5 @@\n"
+            '+prop_assert!(seq.contains(&format!("i={image_id}")));\n'
+            "+prop_assert!(matches!(val, Foo::Bar { x: 1, .. }));\n"
+            '+let needle = format!("i={image_id}");\n'
+            "+prop_assert!(seq.contains(&needle));\n"
+            '+// prop_assert!(seq.contains(&format!("i={ignored}")));\n'
+        )
+        errs = dpt.audit_patch_bytes(rs_bad.encode("utf-8"), "p.patch")
+        self.assertEqual(len(errs), 2, f"unexpected errors: {errs}")
+        self.assertTrue(any("format!" in e for e in errs))
+        self.assertTrue(any("matches!" in e for e in errs))
+
+    def test_audit_patch_detects_android_java_minsdk_and_source8_violations(
+        self,
+    ) -> None:
+        java_app_bad = (
+            "diff --git a/pkgs/id/android/app/src/main/java/org/developingtoday/id/Foo.java b/pkgs/id/android/app/src/main/java/org/developingtoday/id/Foo.java\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/pkgs/id/android/app/src/main/java/org/developingtoday/id/Foo.java\n"
+            "@@ -0,0 +1,5 @@\n"
+            "+return decode(List.of(record));\n"
+            "+if (!(other instanceof Candidate that)) return false;\n"
+            "+return decode(Collections.singletonList(record));\n"
+            "+if (!(other instanceof Candidate)) return false;\n"
+            "+// return List.of(record); instanceof Candidate that\n"
+        )
+        errs = dpt.audit_patch_bytes(java_app_bad.encode("utf-8"), "foo.patch")
+        self.assertEqual(len(errs), 2, f"unexpected errors: {errs}")
+        self.assertTrue(any("minSdk 26" in e for e in errs))
+        self.assertTrue(any("-source 8" in e for e in errs))
+
+        # launchpad allows pattern-matching? Only -source 8 check is scoped to android/app/
+        java_lp = (
+            "diff --git a/pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/Bar.java b/pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/Bar.java\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/Bar.java\n"
+            "@@ -0,0 +1,2 @@\n"
+            '+Set<String> s = Set.of("a");\n'
+            "+if (x instanceof Bar b) return true;\n"
+        )
+        lp_errs = dpt.audit_patch_bytes(java_lp.encode("utf-8"), "bar.patch")
+        self.assertEqual(len(lp_errs), 1, f"unexpected errors: {lp_errs}")
+        self.assertIn("minSdk 26", lp_errs[0])
+
+    def test_cli_strict_args_reject_abbreviations_and_unpaired_archive_flags(
+        self,
+    ) -> None:
+        script = str(Path(__file__).resolve().parent / "drive_patch_tools.py")
+        missing = "/nonexistent/path/must-not-be-read.json"
+        for bad_args in (
+            ["audit-patch", "--req", missing],  # --require-manifest abbrev
+            ["audit-patch", "--man", missing, missing],  # --manifest abbrev
+            ["dedupe", "--repo", ".", missing],  # --repo-root abbrev
+            ["dedupe", "--pub", missing, missing],  # --published-json abbrev
+            ["verify-batch", "--carg", "."],  # --cargo-cwd abbrev
+            ["check-sheet-ops", "--form", missing, "--ops-json", missing],
+            ["archive", "--disp", missing],  # --disposition-json abbrev
+            ["archive", "--disposition-json", missing, "--exec"],  # --execute abbrev
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--formulas-json",
+                missing,
+            ],  # unpaired before I/O
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--ops-json",
+                missing,
+            ],  # unpaired before I/O
+            [
+                "archive",
+                "--disposition-json",
+                "",
+            ],  # empty --disposition-json before I/O
+            [
+                "archive",
+                "--disposition-json",
+                "   ",
+            ],  # whitespace --disposition-json before I/O
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--formulas-json",
+                "",
+                "--ops-json",
+                "",
+            ],  # both empty before I/O
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--formulas-json",
+                "   ",
+                "--ops-json",
+                "   ",
+            ],  # both whitespace before I/O
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--formulas-json",
+                "",
+                "--ops-json",
+                missing,
+            ],  # empty formulas before I/O
+            [
+                "archive",
+                "--disposition-json",
+                missing,
+                "--formulas-json",
+                missing,
+                "--ops-json",
+                "",
+            ],  # empty ops before I/O
+        ):
+            res = subprocess.run(
+                [sys.executable, script, *bad_args],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(
+                res.returncode,
+                2,
+                f"expected exit 2 for {bad_args}, got {res.returncode}: {res.stdout} {res.stderr}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

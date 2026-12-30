@@ -197,8 +197,52 @@ test("the env builder needs both bindings and a real account id", () => {
     cloudflareD1ProviderFromEnv({ D1_PROVISIONING_ACCOUNT_ID: "nope", D1_PROVISIONING_API_TOKEN: TOKEN }),
     null,
   );
+  assert.equal(
+    cloudflareD1ProviderFromEnv({ D1_PROVISIONING_ACCOUNT_ID: ACCOUNT, D1_PROVISIONING_API_TOKEN: "   " }),
+    null,
+  );
+  assert.equal(
+    cloudflareD1ProviderFromEnv({ D1_PROVISIONING_ACCOUNT_ID: ACCOUNT, D1_PROVISIONING_API_TOKEN: "tok\r\nX: y" }),
+    null,
+  );
   assert.ok(
     cloudflareD1ProviderFromEnv({ D1_PROVISIONING_ACCOUNT_ID: ACCOUNT, D1_PROVISIONING_API_TOKEN: TOKEN }) instanceof
       CloudflareD1Provider,
   );
+});
+
+test("provider rejects blank/CRLF tokens, normalizes apiBase, validates jurisdiction, and ignores null lookup rows", async () => {
+  assert.throws(() => new CloudflareD1Provider({ accountId: ACCOUNT, apiToken: "   " }), /no API token/);
+  assert.throws(() => new CloudflareD1Provider({ accountId: ACCOUNT, apiToken: "abc\ndef" }), /invalid header/);
+
+  const api = fakeApi();
+  const p = new CloudflareD1Provider({
+    accountId: ACCOUNT,
+    apiToken: TOKEN,
+    fetch: api.fetchFn,
+    apiBase: "https://api.cloudflare.com/client/v4///",
+  });
+
+  const badJurisdiction = await providerError(
+    p.createDatabase({
+      requestId: REQUEST,
+      tenantId: TENANT,
+      jurisdiction: "ap" as unknown as "us",
+      backend: "d1",
+    }),
+  );
+  assert.equal(badJurisdiction.retryable, false);
+  assert.equal(api.seen.length, 0);
+
+  const made = await p.createDatabase({ requestId: REQUEST, tenantId: TENANT, jurisdiction: "us", backend: "d1" });
+  assert.equal(api.seen[0]?.url, `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/d1/database`);
+
+  api.script.push(() =>
+    api.json({
+      success: true,
+      result: [null, "corrupt", [], { uuid: made.dbId, name: tenantDatabaseName(REQUEST) }],
+    }),
+  );
+  const found = await p.findDatabase(REQUEST);
+  assert.deepEqual(found, made);
 });

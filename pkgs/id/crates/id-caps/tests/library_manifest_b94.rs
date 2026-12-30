@@ -2,9 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::library_manifest::{
-    BuildMode, LibraryKind, LibraryManifest, PlatformRequirement,
-};
+use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest, PlatformRequirement};
 use id_caps::world_caps::ProviderRegistry;
 
 fn sample_manifest(reqs: Vec<PlatformRequirement>) -> LibraryManifest {

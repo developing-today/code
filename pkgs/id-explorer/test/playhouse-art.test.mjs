@@ -219,3 +219,65 @@ test("oracle: extractTextGrid handles 3-row Sokoban episode 1 via records.rows",
   assert.equal(grid.rows.length,3);
   assert.equal(grid.rows[0].length,8);
 });
+
+test("oracle: playhouse draw() falls back to dusk for non-string/null-proto/TOCTOU themes and tolerates non-string lines", () => {
+  const caveLines = [
+    "CAVE COPTER  Normal  0 pts",
+    "########################",
+    "#......................#",
+    "#..H...................#",
+    "#......................#",
+    "########################",
+  ];
+  const dusk = recorder();
+  draw(dusk.c, "cave-copter", caveLines, { tiles: "dusk" });
+  dusk.balanced();
+  const expected = [...dusk.colors].sort();
+
+  let calls = 0;
+  for (const badTheme of [
+    ["mint"],
+    { toString: () => "ember" },
+    Object.create(null),
+    { toString() { throw new Error("boom"); } },
+    { toString() { return calls++ === 0 ? "mint" : "missing"; } },
+    "__proto__",
+    "constructor",
+  ]) {
+    const rec = recorder();
+    assert.doesNotThrow(() => draw(rec.c, "cave-copter", caveLines, { tiles: badTheme }));
+    rec.balanced();
+    assert.deepEqual([...rec.colors].sort(), expected);
+  }
+
+  const hostileRec = recorder();
+  assert.doesNotThrow(() => draw(hostileRec.c, "cave-copter", [Object.create(null), ...caveLines.slice(1), Symbol("s")], { tiles: "dusk" }));
+  hostileRec.balanced();
+
+  // Case-insensitive EPIDEMIC-GRID must match lowercase epidemic-grid pixel sprite count on '.' cells
+  const epidemicLines = [
+    "EPIDEMIC GRID  Day 3",
+    " . . * . o .",
+    " . * . o . .",
+    ">o . . . * .",
+    " . . o . . .",
+  ];
+  const lowerRec = recorder();
+  const upperRec = recorder();
+  draw(lowerRec.c, "epidemic-grid", epidemicLines, { tiles: "dusk" });
+  draw(upperRec.c, "EPIDEMIC-GRID", epidemicLines, { tiles: "dusk" });
+  lowerRec.balanced();
+  upperRec.balanced();
+  const lowerZeroRadius = lowerRec.calls.filter(op => op[0] === "roundRect" && op[5] === 0).length;
+  const upperZeroRadius = upperRec.calls.filter(op => op[0] === "roundRect" && op[5] === 0).length;
+  assert.ok(lowerZeroRadius > 0, "epidemic-grid must render pixel sprites");
+  assert.equal(upperZeroRadius, lowerZeroRadius, "EPIDEMIC-GRID must render identical sprite count to epidemic-grid");
+
+  // Null-prototype / Symbol id must never throw in defaultBoard
+  const nullProtoIdRec = recorder();
+  assert.doesNotThrow(() => draw(nullProtoIdRec.c, Object.create(null), caveLines, { tiles: "dusk" }));
+  assert.doesNotThrow(() => draw(nullProtoIdRec.c, Symbol("id"), caveLines, { tiles: "dusk" }));
+  nullProtoIdRec.balanced();
+});
+
+

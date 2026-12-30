@@ -80,3 +80,7 @@ The queue domain is written out in full; other domains follow the same shape min
 6. **Tests.** Add oracle-named tests next to the code (see [Testing](testing.md)): parser invariants in the client tests, guard-mirror tests in `fallback.rs` where a twin exists, broker behaviour where the verb mutates state. Every test names its oracle and its issue.
 7. **Docs in the same change (DOC-01).** Update `pkgs/fleet/docs/verbs.md` and the matching chapter of this book in the same change — the same pull request, not a follow-up. The full contract is in [Keeping this book current](keeping-this-book-current.md).
 8. **Ship it.** A merged verb is not shipped until both live installs report it. Follow [Release and rollout](release-and-rollout.md) and verify by verb surface (`fleet queue --help`, the new verb's own `--help`), not by version string alone.
+
+## Related documentation
+
+- [Fleet schedule registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of recurring fleet automation, scheduled GitHub Actions workflows, and host timer cadences across the estate.

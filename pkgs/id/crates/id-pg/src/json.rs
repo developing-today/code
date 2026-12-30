@@ -16,7 +16,8 @@
 //! its members in source order and refuses a repeated key, so a row
 //! can never carry two values for one column.
 
-use std::fmt::Write as _;
+use std::collections::HashSet;
+use std::fmt::{self, Write as _};
 
 /// The deepest nesting the reader accepts. A deeper body is refused,
 /// so a hostile body cannot exhaust the stack.
@@ -83,18 +84,29 @@ impl Json {
 
 fn write_string(text: &str, out: &mut String) {
     out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if u32::from(c) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
-            }
-            c => out.push(c),
+    let mut run_start = 0;
+    for (idx, c) in text.char_indices() {
+        let escaped = match c {
+            '"' => Some("\\\""),
+            '\\' => Some("\\\\"),
+            '\n' => Some("\\n"),
+            '\r' => Some("\\r"),
+            '\t' => Some("\\t"),
+            _ if u32::from(c) < 0x20 => None,
+            _ => continue,
+        };
+        if run_start < idx {
+            out.push_str(&text[run_start..idx]);
         }
+        if let Some(lit) = escaped {
+            out.push_str(lit);
+        } else {
+            let _ = write!(out, "\\u{:04x}", u32::from(c));
+        }
+        run_start = idx + c.len_utf8();
+    }
+    if run_start < text.len() {
+        out.push_str(&text[run_start..]);
     }
     out.push('"');
 }
@@ -103,6 +115,14 @@ fn write_string(text: &str, out: &mut String) {
 /// so nothing from the body can reach an error (§9 invariant 6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotJson;
+
+impl fmt::Display for NotJson {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("invalid JSON")
+    }
+}
+
+impl std::error::Error for NotJson {}
 
 /// Parse one complete JSON text. Surrounding whitespace is allowed;
 /// anything else after the value is refused.
@@ -204,8 +224,14 @@ impl Reader<'_> {
         if depth > MAX_DEPTH {
             return Err(NotJson);
         }
+        // Switch from linear scan to a hash set on wide objects so
+        // duplicate-key detection stays O(K) instead of O(K^2) without
+        // penalizing small rows.
+        const LINEAR_KEY_CHECK_LIMIT: usize = 16;
+
         self.expect(b'{')?;
         let mut members: Vec<(String, Json)> = Vec::new();
+        let mut seen_keys: Option<HashSet<String>> = None;
         self.skip_whitespace();
         if self.peek() == Some(b'}') {
             self.pos += 1;
@@ -217,8 +243,19 @@ impl Reader<'_> {
                 return Err(NotJson);
             }
             let key = self.string()?;
-            if members.iter().any(|(existing, _)| *existing == key) {
+            if let Some(seen) = seen_keys.as_mut() {
+                if !seen.insert(key.clone()) {
+                    return Err(NotJson);
+                }
+            } else if members.iter().any(|(existing, _)| *existing == key) {
                 return Err(NotJson);
+            } else if members.len() >= LINEAR_KEY_CHECK_LIMIT {
+                let mut seen = HashSet::with_capacity(members.len() + 1);
+                for (existing, _) in &members {
+                    seen.insert(existing.clone());
+                }
+                seen.insert(key.clone());
+                seen_keys = Some(seen);
             }
             self.skip_whitespace();
             self.expect(b':')?;
@@ -454,5 +491,47 @@ mod tests {
             "{\"b\":[true,null,-1.5e3],\"a\":\"x\\\"\\n\u{e9}\"}"
         );
         assert_eq!(ok(&value.to_text()), value);
+    }
+
+    #[test]
+    fn wide_objects_enforce_unique_keys_and_preserve_order() {
+        let wide_ok = format!(
+            "{{{}}}",
+            (0..64)
+                .map(|i| format!(r#""col_{i}":{i}"#))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let parsed = ok(&wide_ok);
+        let Json::Object(members) = &parsed else {
+            panic!("not an object");
+        };
+        assert_eq!(members.len(), 64);
+        assert_eq!(members[0].0, "col_0");
+        assert_eq!(members[63].0, "col_63");
+
+        let wide_dup = format!(
+            "{{{}}}",
+            (0..64)
+                .map(|i| format!(r#""col_{i}":{i}"#))
+                .chain(std::iter::once(r#""col_7":999"#.to_owned()))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        bad(&wide_dup);
+    }
+
+    #[test]
+    fn write_string_escapes_control_chars_and_preserves_utf8_runs() {
+        let value = Json::String("plain αβγ \"quote\" \\ \n\r\t\u{0007} tail".to_owned());
+        let encoded = value.to_text();
+        assert_eq!(ok(&encoded), value);
+        assert!(encoded.contains("\\u0007"));
+    }
+
+    #[test]
+    fn not_json_implements_display_and_error_without_leaking_body() {
+        let err: &dyn std::error::Error = &NotJson;
+        assert_eq!(err.to_string(), "invalid JSON");
     }
 }

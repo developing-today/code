@@ -15,3 +15,5 @@ $WASM_TOOLS strip ant-colony-sim-web.wasm -o ant-colony-sim-web.wasm.stripped
 mv ant-colony-sim-web.wasm.stripped ant-colony-sim-web.wasm
 $WASM_TOOLS validate ant-colony-sim-web.wasm
 echo "Built ant-colony-sim-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget ant-colony-sim ant-colony-sim-web.wasm

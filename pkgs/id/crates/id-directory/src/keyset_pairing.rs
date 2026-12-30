@@ -45,6 +45,18 @@ const DEVICE_SCHEME: &str = "id:keyset-device?";
 const MAX_LABEL_CHARS: usize = 64;
 /// Longest paste form, matching the invitation paste budget.
 const MAX_PASTE_CHARS: usize = 512;
+/// Allowed query keys for an enrolment accept (and offer pre-check).
+const ENROL_ACCEPT_FIELDS: &[&str] = &[
+    "identity",
+    "author",
+    "prev",
+    "lamport",
+    "label",
+    "device",
+    "countersignature",
+];
+/// Allowed query keys for a device revocation QR payload.
+const DEVICE_QR_FIELDS: &[&str] = &["device"];
 
 /// An admin's invitation to enrol one more device.
 ///
@@ -127,11 +139,15 @@ impl EnrolOffer {
     /// or invalid, or device/accept fields are present (that is an
     /// accept, not an offer).
     pub fn parse(text: &str) -> Result<Self> {
-        let query = text
-            .trim()
+        let trimmed = text.trim();
+        ensure!(
+            trimmed.chars().count() <= MAX_PASTE_CHARS,
+            "the enrolment offer exceeds the {MAX_PASTE_CHARS}-character budget"
+        );
+        let query = trimmed
             .strip_prefix(ENROL_SCHEME)
             .context("a keyset enrolment offer starts with id:keyset-enrol?")?;
-        let fields = split_query(query)?;
+        let fields = split_query(query, ENROL_ACCEPT_FIELDS)?;
         ensure!(
             !fields.contains_key("device") && !fields.contains_key("countersignature"),
             "this is an enrolment accept, not an offer"
@@ -140,9 +156,7 @@ impl EnrolOffer {
             &field(&fields, "identity")?,
             &field(&fields, "author")?,
             &field(&fields, "prev")?,
-            field(&fields, "lamport")?
-                .parse::<u64>()
-                .context("lamport must be a number")?,
+            parse_canonical_lamport(&field(&fields, "lamport")?)?,
             &decode(&field(&fields, "label")?)?,
         )
     }
@@ -230,18 +244,20 @@ impl EnrolAccept {
     /// Fails if the scheme is wrong, a field is missing, duplicated,
     /// or invalid, or the countersignature does not verify.
     pub fn parse(text: &str) -> Result<Self> {
-        let query = text
-            .trim()
+        let trimmed = text.trim();
+        ensure!(
+            trimmed.chars().count() <= MAX_PASTE_CHARS,
+            "the enrolment accept exceeds the {MAX_PASTE_CHARS}-character budget"
+        );
+        let query = trimmed
             .strip_prefix(ENROL_SCHEME)
             .context("a keyset enrolment accept starts with id:keyset-enrol?")?;
-        let fields = split_query(query)?;
+        let fields = split_query(query, ENROL_ACCEPT_FIELDS)?;
         let offer = EnrolOffer::mint(
             &field(&fields, "identity")?,
             &field(&fields, "author")?,
             &field(&fields, "prev")?,
-            field(&fields, "lamport")?
-                .parse::<u64>()
-                .context("lamport must be a number")?,
+            parse_canonical_lamport(&field(&fields, "lamport")?)?,
             &decode(&field(&fields, "label")?)?,
         )?;
         Self::checked(
@@ -336,11 +352,15 @@ impl DeviceQr {
     /// Fails if the scheme is wrong or the device key is missing,
     /// duplicated, or invalid.
     pub fn parse(text: &str) -> Result<Self> {
-        let query = text
-            .trim()
+        let trimmed = text.trim();
+        ensure!(
+            trimmed.chars().count() <= MAX_PASTE_CHARS,
+            "the device payload exceeds the {MAX_PASTE_CHARS}-character budget"
+        );
+        let query = trimmed
             .strip_prefix(DEVICE_SCHEME)
             .context("a keyset device payload starts with id:keyset-device?")?;
-        let fields = split_query(query)?;
+        let fields = split_query(query, DEVICE_QR_FIELDS)?;
         Ok(Self {
             device_key: checked_key("device", &field(&fields, "device")?)?,
         })
@@ -393,21 +413,32 @@ fn hex_to_bytes<const N: usize>(field: &str, text: &str) -> Result<[u8; N]> {
     hex_to_array::<N>(text).with_context(|| format!("malformed {field}"))
 }
 
-fn split_query(query: &str) -> Result<std::collections::BTreeMap<String, String>> {
+fn parse_canonical_lamport(text: &str) -> Result<u64> {
+    ensure!(
+        !text.is_empty()
+            && !text.starts_with('0')
+            && text.bytes().all(|byte| byte.is_ascii_digit()),
+        "lamport must be a canonical positive integer"
+    );
+    text.parse::<u64>().context("lamport must be a number")
+}
+
+fn split_query(
+    query: &str,
+    allowed: &[&str],
+) -> Result<std::collections::BTreeMap<String, String>> {
     let mut fields = std::collections::BTreeMap::new();
-    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+    if query.is_empty() {
+        return Ok(fields);
+    }
+    for pair in query.split('&') {
+        ensure!(
+            !pair.is_empty(),
+            "empty query segment in keyset pairing payload"
+        );
         let (name, value) = pair.split_once('=').context("a query pair needs =")?;
         ensure!(
-            matches!(
-                name,
-                "identity"
-                    | "author"
-                    | "prev"
-                    | "lamport"
-                    | "label"
-                    | "device"
-                    | "countersignature"
-            ),
+            allowed.contains(&name),
             "unexpected field {name:?} in keyset pairing payload"
         );
         ensure!(
@@ -781,5 +812,61 @@ mod tests {
         let records: Vec<KeysetRecord> = file.records().cloned().collect();
         assert_eq!(file.merge_records(records).unwrap(), 0);
         assert_eq!(file.state().unwrap(), state);
+    }
+
+    #[test]
+    fn oversized_payloads_are_refused_before_parsing() {
+        let (_dir, file) = migrated();
+        let state = file.state().unwrap();
+        let padded_offer = format!(
+            "id:keyset-enrol?identity={}&author={}&prev={}&lamport=1&label={}",
+            state.identity_id,
+            public(1),
+            state.head_hash,
+            "a".repeat(MAX_PASTE_CHARS),
+        );
+        assert!(EnrolOffer::parse(&padded_offer).is_err());
+        assert!(EnrolAccept::parse(&padded_offer).is_err());
+        let padded_device = format!(
+            "id:keyset-device?device={}&extra={}",
+            public(2),
+            "a".repeat(MAX_PASTE_CHARS),
+        );
+        assert!(DeviceQr::parse(&padded_device).is_err());
+    }
+
+    #[test]
+    fn device_qr_refuses_smuggled_enrol_fields() {
+        let (_dir, file) = migrated();
+        let state = file.state().unwrap();
+        let smuggled = format!(
+            "id:keyset-device?device={}&identity={}&author={}",
+            public(2),
+            state.identity_id,
+            public(1),
+        );
+        assert!(DeviceQr::parse(&smuggled).is_err());
+    }
+
+    #[test]
+    fn non_canonical_query_segments_and_lamport_are_refused() {
+        let (_dir, file) = migrated();
+        let state = file.state().unwrap();
+        let trailing_amp = format!("id:keyset-device?device={}&", public(2));
+        assert!(DeviceQr::parse(&trailing_amp).is_err());
+        let double_amp = format!("id:keyset-device?&&device={}", public(2));
+        assert!(DeviceQr::parse(&double_amp).is_err());
+        for bad_lamport in ["+1", "01", "0001"] {
+            let payload = format!(
+                "id:keyset-enrol?identity={}&author={}&prev={}&lamport={bad_lamport}&label=phone",
+                state.identity_id,
+                public(1),
+                state.head_hash,
+            );
+            assert!(
+                EnrolOffer::parse(&payload).is_err(),
+                "non-canonical lamport {bad_lamport:?} must be refused"
+            );
+        }
     }
 }

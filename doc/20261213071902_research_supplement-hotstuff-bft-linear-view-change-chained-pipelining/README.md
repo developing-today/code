@@ -42,3 +42,7 @@ This supplement synthesizes HotStuff from [HotStuff: BFT Consensus in the Lens o
 
 - [HotStuff: BFT Consensus in the Lens of Blockchain (arXiv:1803.05069 PDF)](https://arxiv.org/pdf/1803.05069)
 - [HotStuff: BFT Consensus with Linearity and Responsiveness (PODC 2019)](https://www.researchgate.net/publication/334577305_HotStuff_BFT_Consensus_with_Linearity_and_Responsiveness)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Liveness stalls across asynchronous partitions | Pacemaker timeouts fail to overlap honest replicas in the same view after GST | Implement exponential view-timeout backoff and view-synchronization messages inside the Pacemaker |
+  | Leader bandwidth bottleneck on huge validator sets | Single leader still fans out proposals to `n` replicas (`O(n)` per leader) | Combine HotStuff with erasure-coded proposal dissemination or rotating leaders per view |

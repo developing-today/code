@@ -51,6 +51,9 @@ export function planStepBatch<T>(steps: readonly T[], sizeOf: (step: T) => numbe
   for (const step of steps) {
     if (batch.length >= MAX_STEPS_PER_MESSAGE) break;
     const size = sizeOf(step);
+    if (!Number.isFinite(size) || size < 0) {
+      throw new RangeError(`step size must be a finite non-negative number, got ${size}`);
+    }
     if (batch.length === 0 && size > MAX_STEPS_MESSAGE_BYTES) {
       return { kind: "resync-required", reason: "step-exceeds-byte-budget", stepBytes: size };
     }

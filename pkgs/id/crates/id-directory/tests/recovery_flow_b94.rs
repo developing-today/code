@@ -95,7 +95,14 @@ fn progress_reports_waiting_before_approvals_or_delay() {
         keyset_first_seen: &kfs,
     };
     let p = progress(&ev, &head, &req.hash, 1_050).unwrap();
-    assert!(matches!(p, Progress::Waiting { approvals: 0, threshold: 1, .. }));
+    assert!(matches!(
+        p,
+        Progress::Waiting {
+            approvals: 0,
+            threshold: 1,
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -127,5 +134,10 @@ fn progress_reports_cancelled_when_surviving_key_cancels() {
         keyset_first_seen: &kfs,
     };
     let p = progress(&ev, &head, &req.hash, 1_050).unwrap();
-    assert_eq!(p, Progress::Cancelled { by: hex_key(&admin) });
+    assert_eq!(
+        p,
+        Progress::Cancelled {
+            by: hex_key(&admin)
+        }
+    );
 }

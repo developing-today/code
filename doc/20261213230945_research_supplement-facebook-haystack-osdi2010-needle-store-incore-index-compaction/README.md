@@ -38,3 +38,8 @@ This supplement synthesizes the blob-storage architecture, POSIX metadata bottle
 
 - [Finding a Needle in Haystack: Facebook's Photo Storage (OSDI '10 Slides) -- USENIX](https://www.usenix.org/events/osdi10/tech/slides/beaver.pdf)
 - [9th USENIX Symposium on Operating Systems Design and Implementation (OSDI '10) Proceedings -- USENIX](https://www.usenix.org/event/osdi10/tech/full_papers/osdi10_proceedings.pdf)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | IOPS exhaustion on cold long-tail object reads | Storing millions of small blobs as individual POSIX files whose inodes overflow kernel dentry/inode caches | Pack immutable blobs into large append-only volume files with a compact in-memory `(key -> offset, len)` index |
+  | Slow node recovery after Store restart | Rebuilding the in-core index by scanning multi-terabyte volume files linearly | Maintain a compact append-only on-disk index file and replay only the unindexed volume tail on boot |
+  | Space amplification from deleted or overwritten blobs | Relying solely on tombstones (`DELETED` flags) without reclamation | Run periodic online compaction copying live needles into fresh volume files and swapping atomically |

@@ -1785,6 +1785,20 @@ export const ORACLE_VALIDATORS = Object.freeze({
         `${msg}: INITIALIZED emitted more than once`,
       );
     }
+    if (obs.mapAtOrigin !== undefined) {
+      checked++;
+      const map = obs.mapAtOrigin;
+      failOracle(
+        "ORA-WAREHOUSE-TUBE",
+        map?.heading === "MAP  /  0,0" && map.x === "0" && map.y === "0",
+        `${msg}: Warehouse map must open at (0,0) with a map heading`,
+      );
+      failOracle(
+        "ORA-WAREHOUSE-TUBE",
+        map?.searchVisible === true && map.canvasVisible === true,
+        `${msg}: Warehouse map search and canvas must be visible`,
+      );
+    }
     if (obs.irisLabel !== undefined) {
       checked++;
       failOracle(

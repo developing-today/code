@@ -3,6 +3,8 @@ id = "tic-tac-toe"
 name = "Tic Tac Toe"
 version = "0.1.0"
 description = "A two-player Roc world game."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"

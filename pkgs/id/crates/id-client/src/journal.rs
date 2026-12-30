@@ -70,6 +70,20 @@ pub enum SyncState {
     Synchronized,
 }
 
+impl SyncState {
+    /// True when a clean session has confirmed the event with a peer.
+    #[must_use]
+    pub const fn is_synchronized(self) -> bool {
+        matches!(self, Self::Synchronized)
+    }
+
+    /// True when the event is saved locally but still awaits peer confirmation.
+    #[must_use]
+    pub const fn is_pending(self) -> bool {
+        matches!(self, Self::SavedLocally)
+    }
+}
+
 /// Volatile counters for outbound range connections on this journal handle.
 ///
 /// The dialer samples Iroh's connection-wide UDP payload counters just
@@ -90,6 +104,18 @@ pub struct JournalTraffic {
 }
 
 impl JournalTraffic {
+    /// Combined outgoing and incoming UDP payload bytes, saturating on overflow.
+    #[must_use]
+    pub const fn total_bytes(&self) -> u64 {
+        self.sent_bytes.saturating_add(self.received_bytes)
+    }
+
+    /// True when no outbound range connections have been sampled yet.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.connections == 0
+    }
+
     fn record(&mut self, sent: u64, received: u64) {
         self.connections = self.connections.saturating_add(1);
         self.sent_bytes = self.sent_bytes.saturating_add(sent);
@@ -108,6 +134,26 @@ pub struct SyncReport {
     pub received: usize,
     /// Whether the last session was clean, confirming every earlier save.
     pub clean: bool,
+}
+
+impl SyncReport {
+    /// Combined sent and received event count, saturating on overflow.
+    #[must_use]
+    pub const fn total_events(&self) -> usize {
+        self.sent.saturating_add(self.received)
+    }
+
+    /// True when no events were sent or received during this sync.
+    #[must_use]
+    pub const fn is_idle(&self) -> bool {
+        self.sent == 0 && self.received == 0
+    }
+
+    /// True when the final session was clean and confirmed prior local saves.
+    #[must_use]
+    pub const fn is_confirmed(&self) -> bool {
+        self.clean
+    }
 }
 
 /// A caller-authorized replica selection for a single reconnect attempt.
@@ -139,6 +185,14 @@ pub struct RoutedSyncReport {
     pub fell_back: bool,
     /// The existing range-session accounting for that replica.
     pub sync: SyncReport,
+}
+
+impl RoutedSyncReport {
+    /// True when the routed replica completed a clean session.
+    #[must_use]
+    pub const fn is_confirmed(&self) -> bool {
+        self.sync.clean
+    }
 }
 
 /// The client's local journal: one [`LocalEvents`] store in an
@@ -200,7 +254,7 @@ fn dir_bytes(dir: &Path) -> Result<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{JournalTraffic, dir_bytes};
+    use super::{JournalTraffic, SyncReport, SyncState, dir_bytes};
 
     /// Oracle: direction-specific sums, saturating independently.
     #[test]
@@ -221,60 +275,99 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn storage_budget_ignores_symlinks_and_keeps_counting_nested_files() {
+    fn storage_budget_ignores_symlinks_and_keeps_counting_nested_files() -> anyhow::Result<()> {
         use std::os::unix::fs::symlink;
 
-        let journal = tempfile::tempdir().unwrap();
+        let journal = tempfile::tempdir()?;
         let nested = journal.path().join("nested");
-        std::fs::create_dir(&nested).unwrap();
-        std::fs::write(nested.join("event"), b"ordinary event").unwrap();
+        std::fs::create_dir(&nested)?;
+        std::fs::write(nested.join("event"), b"ordinary event")?;
 
-        let external = tempfile::tempdir().unwrap();
-        std::fs::write(external.path().join("large"), [0; 4096]).unwrap();
-        symlink(external.path(), journal.path().join("outside")).unwrap();
-        symlink(journal.path(), nested.join("ancestor")).unwrap();
+        let external = tempfile::tempdir()?;
+        std::fs::write(external.path().join("large"), [0; 4096])?;
+        symlink(external.path(), journal.path().join("outside"))?;
+        symlink(journal.path(), nested.join("ancestor"))?;
         symlink(
             external.path().join("large"),
             journal.path().join("external-file"),
-        )
-        .unwrap();
+        )?;
 
-        assert_eq!(
-            dir_bytes(journal.path()).unwrap(),
-            b"ordinary event".len() as u64
-        );
+        assert_eq!(dir_bytes(journal.path())?, b"ordinary event".len() as u64);
+        Ok(())
     }
 
     #[test]
-    fn storage_budget_measurement_fails_on_a_missing_directory() {
-        let journal = tempfile::tempdir().unwrap();
+    fn storage_budget_measurement_fails_on_a_missing_directory() -> anyhow::Result<()> {
+        let journal = tempfile::tempdir()?;
         assert!(dir_bytes(&journal.path().join("missing")).is_err());
+        Ok(())
     }
 
     #[cfg(unix)]
     #[test]
-    fn storage_budget_measurement_fails_on_an_unreadable_subtree() {
+    fn storage_budget_measurement_fails_on_an_unreadable_subtree() -> anyhow::Result<()> {
         use std::os::unix::fs::PermissionsExt;
 
-        let journal = tempfile::tempdir().unwrap();
+        let journal = tempfile::tempdir()?;
         let locked = journal.path().join("locked");
-        std::fs::create_dir(&locked).unwrap();
-        std::fs::write(locked.join("event"), b"hidden event").unwrap();
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::fs::create_dir(&locked)?;
+        std::fs::write(locked.join("event"), b"hidden event")?;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))?;
 
         // Portable seam: a privileged runner (root) can still list a
         // mode-000 directory, so the failure cannot be reproduced
         // there; skip the oracle instead of asserting a lie.
         if std::fs::read_dir(&locked).is_ok() {
-            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
-            return;
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))?;
+            return Ok(());
         }
         let measured = dir_bytes(journal.path());
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))?;
         assert!(
             measured.is_err(),
             "an unreadable subtree measured as complete"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn sync_state_predicates() {
+        assert!(SyncState::Synchronized.is_synchronized());
+        assert!(!SyncState::Synchronized.is_pending());
+        assert!(SyncState::SavedLocally.is_pending());
+        assert!(!SyncState::SavedLocally.is_synchronized());
+    }
+
+    #[test]
+    fn journal_traffic_total_bytes_and_empty() {
+        let mut traffic = JournalTraffic::default();
+        assert!(traffic.is_empty());
+        assert_eq!(traffic.total_bytes(), 0);
+
+        traffic.record(120, 80);
+        assert!(!traffic.is_empty());
+        assert_eq!(traffic.total_bytes(), 200);
+
+        traffic.record(u64::MAX, 50);
+        assert_eq!(traffic.total_bytes(), u64::MAX);
+    }
+
+    #[test]
+    fn sync_report_totals_idle_and_confirmed() {
+        let idle = SyncReport::default();
+        assert_eq!(idle.total_events(), 0);
+        assert!(idle.is_idle());
+        assert!(!idle.is_confirmed());
+
+        let clean = SyncReport {
+            sessions: 2,
+            sent: 3,
+            received: 4,
+            clean: true,
+        };
+        assert_eq!(clean.total_events(), 7);
+        assert!(!clean.is_idle());
+        assert!(clean.is_confirmed());
     }
 }
 

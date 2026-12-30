@@ -92,7 +92,10 @@ fn audio_surface_validates_formats_bounds_and_projects_text() {
         "Harbor Score\n1. Wake Rush (midi; 45000 ms; bus music; 65%; 124 BPM; at 12, -3, 4; repeats)"
     );
     let round_trip = serde_json::to_string(&WorldSurface::Audio(rich.clone())).unwrap();
-    assert_eq!(parse_surface(&round_trip).unwrap(), Some(WorldSurface::Audio(rich)));
+    assert_eq!(
+        parse_surface(&round_trip).unwrap(),
+        Some(WorldSurface::Audio(rich))
+    );
 
     let mut bad_gain = ok.clone();
     bad_gain.cues[0].gain_percent = Some(101);

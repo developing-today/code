@@ -1,4 +1,4 @@
-//! BlockList oracle: cross-kind isolation for identical byte values.
+//! `BlockList` oracle: cross-kind isolation for identical byte values.
 //!
 //! Refs #10192
 

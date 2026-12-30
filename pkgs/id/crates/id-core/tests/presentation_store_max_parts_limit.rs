@@ -11,7 +11,7 @@ fn publish_allows_exact_max_parts_and_deduplicates_before_limit_check() {
     let parts = (0..MAX_PARTS)
         .chain(0..MAX_PARTS)
         .map(|i| PartName::new(&format!("p{i}")).unwrap());
-    let v1 = store.publish(hero.clone(), parts).unwrap();
+    let v1 = store.publish(hero, parts).unwrap();
     assert_eq!(v1.revision, 1);
     assert_eq!(store.get(&v1).unwrap().parts().len(), MAX_PARTS);
 }

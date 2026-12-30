@@ -250,3 +250,34 @@ test("an unconfigured deployment fails closed on doors but still answers health"
   const health = await dispatch(new Request("https://fleet-hosted.test/health"), deps);
   assert.equal(health.status, 200);
 });
+
+test("a bearer token containing internal whitespace is refused", async () => {
+  const e = await refusal(authenticate(bearerReq("/v1/stamps", "tok-part-1 tok-part-2"), h.deps));
+  assert.equal(e.status, 401);
+  assert.equal(e.code, "invalid_token");
+});
+
+test("an agent credential with whitespace-only or padded lane/session is refused", async () => {
+  const blank = await h.sign(
+    h.rpPayload({ sub: "agent-sub-1", roles: ["agent"], lane: "   ", session_id: "sess-123" }),
+  );
+  const e1 = await refusal(authenticate(bearerReq("/v1/queue", blank), h.deps));
+  assert.equal(e1.status, 401);
+  assert.equal(e1.code, "agent_claims_incomplete");
+
+  const padded = await h.sign(
+    h.rpPayload({ sub: "agent-sub-1", roles: ["agent"], lane: "code-a ", session_id: "sess-123" }),
+  );
+  const e2 = await refusal(authenticate(bearerReq("/v1/queue", padded), h.deps));
+  assert.equal(e2.status, 401);
+  assert.equal(e2.code, "agent_claims_incomplete");
+});
+
+test("an agent credential with control characters in lane/session is refused", async () => {
+  const ctrl = await h.sign(
+    h.rpPayload({ sub: "agent-sub-1", roles: ["agent"], lane: "code-a\n", session_id: "sess-123" }),
+  );
+  const e = await refusal(authenticate(bearerReq("/v1/queue", ctrl), h.deps));
+  assert.equal(e.status, 401);
+  assert.equal(e.code, "agent_claims_incomplete");
+});

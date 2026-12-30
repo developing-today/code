@@ -154,6 +154,7 @@ fn app_with_signer(signer: TokenSigner, jwks: Jwks) -> axum::Router {
         },
         allowlist: vec!["devtoday-local:drew".to_string()],
         clients: vec![Client {
+            binding_ids: Default::default(),
             client_id: "test-rp".to_string(),
             name: "Test RP".to_string(),
             redirect_uris: vec!["http://127.0.0.1:8912/callback".to_string()],

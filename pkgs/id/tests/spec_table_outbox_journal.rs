@@ -99,10 +99,7 @@ fn sample_pending(event_id: &str, hook: &str, attempts: u32, last_error: &str) -
     }
 }
 
-fn run_journal_table(
-    journal: Arc<dyn OutboxJournal>,
-    reopen: impl Fn() -> Arc<dyn OutboxJournal>,
-) {
+fn run_journal_table(journal: Arc<dyn OutboxJournal>, reopen: impl Fn() -> Arc<dyn OutboxJournal>) {
     // 1. Empty journal
     assert!(journal.pending().unwrap().is_empty());
 
@@ -237,7 +234,12 @@ fn spec_table_stable_event_id_format_and_retry_attempt_progression() {
 
     let env = envelope(b"stable-event-id-body".to_vec());
     let outcome = pipeline
-        .run(OperationId::new("op-ev-1").unwrap(), &env, &context(), |_| Ok(()))
+        .run(
+            OperationId::new("op-ev-1").unwrap(),
+            &env,
+            &context(),
+            |_| Ok(()),
+        )
         .unwrap();
     let expected_prefix: String = env
         .id(id_core::id_shape::HashProfile::RawBlake3_256)
@@ -251,7 +253,10 @@ fn spec_table_stable_event_id_format_and_retry_attempt_progression() {
 
     match outcome {
         PipelineOutcome::Committed { pending_outbox, .. } => {
-            assert_eq!(pending_outbox, vec![HookId::new("webhook/primary").unwrap()]);
+            assert_eq!(
+                pending_outbox,
+                vec![HookId::new("webhook/primary").unwrap()]
+            );
         }
         other => panic!("expected Committed, got {other:?}"),
     }
@@ -285,10 +290,22 @@ fn spec_table_stable_event_id_format_and_retry_attempt_progression() {
 fn spec_table_file_outbox_read_path_fail_closed_preserves_corrupt_bytes() {
     let cases: &[(&str, &str)] = &[
         ("bad_header", "adm-outbox-v9 kind=cleared evid=61 hook=62\n"),
-        ("unknown_kind", "adm-outbox-v1 kind=mystery evid=61 hook=62\n"),
-        ("cleared_trailing_token", "adm-outbox-v1 kind=cleared evid=61 hook=62 extra=1\n"),
-        ("invalid_hook_id_space", "adm-outbox-v1 kind=cleared evid=61 hook=20\n"),
-        ("truncated_pending", "adm-outbox-v1 kind=pending evid=61 hook=62 op=63\n"),
+        (
+            "unknown_kind",
+            "adm-outbox-v1 kind=mystery evid=61 hook=62\n",
+        ),
+        (
+            "cleared_trailing_token",
+            "adm-outbox-v1 kind=cleared evid=61 hook=62 extra=1\n",
+        ),
+        (
+            "invalid_hook_id_space",
+            "adm-outbox-v1 kind=cleared evid=61 hook=20\n",
+        ),
+        (
+            "truncated_pending",
+            "adm-outbox-v1 kind=pending evid=61 hook=62 op=63\n",
+        ),
     ];
 
     for (name, content) in cases {

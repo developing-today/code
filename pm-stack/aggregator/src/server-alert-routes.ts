@@ -240,7 +240,7 @@ export async function handleAlertIntakeRoutes(
       }
       const { incident, created } = await store.postIncident(parsed.value, healthHook ? { healthHook } : undefined);
       const status = created ? 201 : 200;
-      if (needsUserCheck?.ok) {
+      if (needsUserExtension.kind === "selected" && needsUserCheck?.ok) {
         const v = needsUserCheck;
         try {
           const item = await raiseNeedsUser(cfg.needsDrewFile, v.value, parsed.value.source, parsed.value.key);

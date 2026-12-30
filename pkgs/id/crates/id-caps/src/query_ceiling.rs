@@ -89,6 +89,19 @@ impl CeilingQueryCap {
         now >= self.expires_at
     }
 
+    /// Seconds remaining until expiry at `now` (unix seconds), or `0` when
+    /// already expired.
+    #[must_use]
+    pub const fn remaining_ttl_secs(&self, now: u64) -> u64 {
+        self.expires_at.saturating_sub(now)
+    }
+
+    /// Whether `query` matches the query digest pinned by this cap.
+    #[must_use]
+    pub fn matches_query(&self, query: &Query) -> bool {
+        query.digest() == self.query_digest
+    }
+
     /// Whether a snapshot at freshness frontier `frontier` is within
     /// this cap's ceiling: comparable with it and at or below it.
     #[must_use]
@@ -157,6 +170,18 @@ pub enum CeilingAttenuateError {
     /// The requested ceiling cannot be compared with the original's,
     /// so it cannot be shown to narrow it.
     IncomparableCeiling,
+}
+
+impl CeilingAttenuateError {
+    /// A stable refusal code for structured logs and telemetry.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::LaterExpiry { .. } => "cap_later_expiry",
+            Self::RaisedCeiling => "cap_raised_ceiling",
+            Self::IncomparableCeiling => "cap_incomparable_ceiling",
+        }
+    }
 }
 
 impl fmt::Display for CeilingAttenuateError {
@@ -240,6 +265,20 @@ impl CeilingServeError {
             Self::IncomparableFrontier => "cap_frontier_incomparable",
             Self::Query(error) => error.class(),
         }
+    }
+
+    /// Whether this refusal happened at the pre-engine capability boundary
+    /// rather than inside the query engine.
+    #[must_use]
+    pub const fn is_cap_refusal(&self) -> bool {
+        !matches!(self, Self::Query(_))
+    }
+
+    /// Whether this refusal was caused by a freshness-ceiling violation
+    /// (`AboveCeiling` or `IncomparableFrontier`).
+    #[must_use]
+    pub const fn is_frontier_refusal(&self) -> bool {
+        matches!(self, Self::AboveCeiling | Self::IncomparableFrontier)
     }
 }
 
@@ -546,5 +585,37 @@ mod tests {
         let policy = cap.policy();
         assert!(policy.may_read(&graph(7)));
         assert!(!policy.may_read(&graph(8)));
+    }
+
+    #[test]
+    fn ttl_query_match_and_error_diagnostic_helpers() {
+        let cap = cap_with_ceiling(10, 1_000);
+        assert_eq!(cap.remaining_ttl_secs(250), 750);
+        assert_eq!(cap.remaining_ttl_secs(1_000), 0);
+        assert_eq!(cap.remaining_ttl_secs(1_500), 0);
+        assert!(cap.matches_query(&query_for(7)));
+        assert!(!cap.matches_query(&query_for(8)));
+
+        assert!(CeilingServeError::Expired.is_cap_refusal());
+        assert!(!CeilingServeError::Expired.is_frontier_refusal());
+        assert!(CeilingServeError::AboveCeiling.is_frontier_refusal());
+        assert!(CeilingServeError::IncomparableFrontier.is_frontier_refusal());
+
+        assert_eq!(
+            CeilingAttenuateError::LaterExpiry {
+                cap_expires_at: 10,
+                requested: 20,
+            }
+            .code(),
+            "cap_later_expiry"
+        );
+        assert_eq!(
+            CeilingAttenuateError::RaisedCeiling.code(),
+            "cap_raised_ceiling"
+        );
+        assert_eq!(
+            CeilingAttenuateError::IncomparableCeiling.code(),
+            "cap_incomparable_ceiling"
+        );
     }
 }

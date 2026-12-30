@@ -13,3 +13,5 @@ wasm-tools strip obsidian-web.wasm -o obsidian-web.wasm.s
 mv obsidian-web.wasm.s obsidian-web.wasm
 wasm-tools validate obsidian-web.wasm
 echo "Built obsidian-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget obsidian obsidian-web.wasm

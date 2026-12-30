@@ -3,6 +3,8 @@ id = "fence-post-calc"
 name = "Fence Post & Railing Spacing Calculator"
 version = "0.1.0"
 description = "Post counts and even spacing for fence runs and railing balusters under a maximum-gap rule, with gate deductions."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

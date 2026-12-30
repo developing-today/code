@@ -30,6 +30,7 @@
 import type { SqlDb } from "../tenant-store/migrate.ts";
 import { deriveGenealogy } from "./genealogy.ts";
 import { eventsProjectionJson } from "./events-projection.ts";
+import { conflictsProjectionJson, discussProjectionJson, sessionsProjectionJson } from "./heavy-projections.ts";
 import { loadBoardSummaries, loadPool, loadQuotaProjection, loadReleaseSnapshots, loadRoadmapRows } from "./store.ts";
 import { freshnessFromSummaries, overviewFromPool, programFromPool, queueFromPool } from "./waves.ts";
 
@@ -136,12 +137,14 @@ export function quotaJson(deps: ReadApiDeps): { status: number; body: unknown } 
 }
 
 const ITEM_PATH = /^\/api\/item\/(.+)\.json$/;
+const DISCUSS_PATH = /^\/api\/discuss\/(.+)\.json$/;
 
 /** The fetch handler the Worker entry mounts. It is GET-only; other
  * methods and unknown paths are JSON 404s. */
 export function createReadApiHandler(deps: ReadApiDeps): (req: Request) => Promise<Response> {
   return async (req) => {
-    const path = new URL(req.url).pathname;
+    const url = new URL(req.url);
+    const path = url.pathname;
     if (req.method === "GET" && path === "/api/projects.json") return json(projectsJson(deps));
     const itemMatch = ITEM_PATH.exec(path);
     if (req.method === "GET" && itemMatch) {
@@ -154,12 +157,44 @@ export function createReadApiHandler(deps: ReadApiDeps): (req: Request) => Promi
       const { status, body } = itemJson(deps, ref);
       return json(body, status);
     }
+    if (req.method === "GET" && path === "/api/sessions.json") {
+      const { status, body } = await sessionsProjectionJson(
+        deps.db,
+        url.searchParams,
+        deps.now ?? (() => new Date().toISOString()),
+      );
+      return json(body, status);
+    }
+    const discussMatch = DISCUSS_PATH.exec(path);
+    if (req.method === "GET" && discussMatch) {
+      let ref: string;
+      try {
+        ref = decodeURIComponent(discussMatch[1] as string);
+      } catch {
+        return json({ error: `malformed percent-encoding in path segment: ${discussMatch[1]}` }, 400);
+      }
+      const { status, body } = await discussProjectionJson(
+        deps.db,
+        ref,
+        url.searchParams,
+        deps.now ?? (() => new Date().toISOString()),
+      );
+      return json(body, status);
+    }
+    if (req.method === "GET" && path === "/api/conflicts.json") {
+      const { status, body } = await conflictsProjectionJson(
+        deps.db,
+        url.searchParams,
+        deps.now ?? (() => new Date().toISOString()),
+      );
+      return json(body, status);
+    }
     if (req.method === "GET" && path === "/api/roadmap.json") return json(roadmapJson(deps));
     if (req.method === "GET" && path === "/api/releases.json") return json(releasesJson(deps));
     if (req.method === "GET" && path === "/api/events.json") {
       const { status, body } = await eventsProjectionJson(
         deps.db,
-        new URL(req.url).searchParams,
+        url.searchParams,
         deps.now ?? (() => new Date().toISOString()),
       );
       return json(body, status);

@@ -361,7 +361,11 @@ def run_round(sessions, *, bindings, active_ids, pools, prior_state, now_ms):
             now_ms=now_ms,
         )
         if entry is None:
-            unclassified.append({"session_id": sid, "reason": "timing unreadable"})
+            unknown = {"session_id": sid, "reason": "timing unreadable"}
+            public = public_binding((bindings or {}).get(sid))
+            if public is not None:
+                unknown["binding"] = public
+            unclassified.append(unknown)
             continue
         verdicts[sid] = entry
         timing = poll._session_timing(s)

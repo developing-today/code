@@ -149,3 +149,33 @@ expect List.all([1.U64, 2, 3], |interval|
         List.all([d(2, 1), d(2, 28), d(4, 1)], |from|
             List.all([d(2, 27), d(2, 28), d(4, 29), d(4, 30), d(6, 30)], |stop|
                 List.all([1.U64, 2, 5], |limit| until_case(interval, policy, from, stop, limit))))))
+
+expect {
+    clamp_rule = {
+        start: { year: 2024, month: 1, day: 31 },
+        interval: 1,
+        month_end: Recurrence.MonthEnd.LastDay,
+        ending: Monthly.Ending.Count(3),
+        excluded: [],
+    }
+    skip_rule = {
+        start: { year: 2024, month: 1, day: 31 },
+        interval: 1,
+        month_end: Recurrence.MonthEnd.SkipMonth,
+        ending: Monthly.Ending.Count(2),
+        excluded: [],
+    }
+    feb_clamped = match Monthly.occurs_on(clamp_rule, { year: 2024, month: 2, day: 29 }) {
+        Ok(hit) => hit
+        Err(_) => Bool.False
+    }
+    skip_jumps_to_mar = match Monthly.next_on_or_after(skip_rule, { year: 2024, month: 2, day: 1 }, { year: 2024, month: 5, day: 31 }) {
+        Ok(Monthly.Next.On(date)) => date.year == 2024 and date.month == 3 and date.day == 31
+        _ => Bool.False
+    }
+    past_end = match Monthly.next_on_or_after(clamp_rule, { year: 2024, month: 4, day: 1 }, { year: 2024, month: 6, day: 30 }) {
+        Ok(Monthly.Next.None) => Bool.True
+        _ => Bool.False
+    }
+    feb_clamped and skip_jumps_to_mar and past_end
+}

@@ -40,3 +40,6 @@ CROSS JOIN LATERAL pg_get_logical_snapshot_info(f.name) AS i;
 
 - PostgreSQL Documentation -- `pg_logicalinspect`: https://www.postgresql.org/docs/current/pglogicalinspect.html
 - PostgreSQL Source Code Globals (`pg_logicalinspect.c`): https://doxygen.postgresql.org/globals_func_p.html
+  | Function | Arguments | Key Output Fields | Purpose |
+  | --- | --- | --- | --- |
+  | `pg_get_logical_snapshot_meta(filename text)` | Snapshot filename in `pg_logical/snapshots/` | `magic` (integer), `checksum` (integer), `version` (integer) | Validates snapshot file header metadata, format version (e.g., version 6), and on-disk checksum integrity. |

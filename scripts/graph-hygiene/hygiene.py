@@ -268,7 +268,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_p0a.add_argument(
         "--allow-close",
         action="store_true",
-        help="Allow P0.3 close_issue planning ONLY when --repo-dir verifies commit on main.",
+        help="Retired. P0.3 is always audit-only (#10136).",
     )
     p_p0a.add_argument(
         "--post-decision-comment",

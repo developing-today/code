@@ -1,0 +1,46 @@
+LK12;OSGame;C=1;name=scout;
+___spritesheet___
+8x8
+000ee000
+00e99e00
+0e9ff9e0
+e9f88f9e
+e9f88f9e
+0e9ff9e0
+00e99e00
+000ee000
+___luacode___
+x = 40
+y = 48
+pings = 0
+
+function _init()
+  local s = load_data(0)
+  if s > 0 then
+    pings = s
+  end
+end
+
+function _update(dt)
+  if btn(1) then x = x - 2 end
+  if btn(2) then x = x + 2 end
+  if btn(3) then y = y - 2 end
+  if btn(4) then y = y + 2 end
+  if btnp(5) then
+    pings = pings + 1
+    save_data(0, pings)
+    sfx(0)
+  end
+end
+
+function _draw()
+  clear(2)
+  rectFill(10, 10, 24, 16, 11)
+  rect(10, 10, 24, 16, 15)
+  circleFill(140, 36, 10, 13)
+  circle(140, 36, 10, 15)
+  line(0, 118, 191, 118, 7)
+  spr(0, x, y)
+  print("SCOUT", 8, 96, 15)
+  print(string.format("P:%d", pings), 8, 106, 14)
+end

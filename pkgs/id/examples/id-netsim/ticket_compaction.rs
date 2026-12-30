@@ -1,4 +1,7 @@
 //! Synthetic comparison only. Neither ticket encoding is a wire format.
+//! ABI boundary: standalone pure-Rust simulation benchmark in `id-netsim`;
+//! invokes no Wasm guest exports from `../roc-world/ABI.md` (`plaza_*`, v1)
+//! or `../roc-web-wasm/ABI.md` (`web_*`, v1).
 use std::collections::BTreeMap;
 
 type Stream = (u32, u32); // shard, verified history
@@ -81,6 +84,8 @@ fn a_different_history_never_satisfies_a_position() {
     assert!(satisfies((0, 8), 2, &only_newer));
     assert!(!satisfies((0, 7), 5, &only_newer));
     assert!(
-        !floors.iter().all(|(&stream, &floor)| satisfies(stream, floor, &only_newer))
+        !floors
+            .iter()
+            .all(|(&stream, &floor)| satisfies(stream, floor, &only_newer))
     );
 }

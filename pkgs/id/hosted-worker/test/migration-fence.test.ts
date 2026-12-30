@@ -381,13 +381,19 @@ test("readEpochFloor, readFence, and planFreeze fail closed on malformed numeric
   assert.equal(readEpochFloor("0"), 0);
   assert.equal(readEpochFloor("42"), 42);
   for (const bad of ["", "   ", "01", "0x10", "1e2", "-1", " 5", "5 ", "NaN", "9007199254740992"]) {
-    assert.throws(() => readEpochFloor(bad), (e: unknown) => e instanceof FailClosed && e.code === "fence_corrupt");
+    assert.throws(
+      () => readEpochFloor(bad),
+      (e: unknown) => e instanceof FailClosed && e.code === "fence_corrupt",
+    );
   }
   for (const badFence of [
     "[]",
     JSON.stringify({ v: 1, migration_id: "m", routing_epoch: 1, state: "frozen", frozen_at_ms: -1, watermark: 0 }),
   ]) {
-    assert.throws(() => readFence(badFence), (e: unknown) => e instanceof FailClosed && e.code === "fence_corrupt");
+    assert.throws(
+      () => readFence(badFence),
+      (e: unknown) => e instanceof FailClosed && e.code === "fence_corrupt",
+    );
   }
   assert.throws(
     () => planFreeze(null, 0, { migrationId: "m-1", routingEpoch: 1 }, -1, 1000),

@@ -13,3 +13,5 @@ wasm-tools strip notebook-web.wasm -o notebook-web.wasm.s
 mv notebook-web.wasm.s notebook-web.wasm
 wasm-tools validate notebook-web.wasm
 echo "Built notebook-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget notebook notebook-web.wasm

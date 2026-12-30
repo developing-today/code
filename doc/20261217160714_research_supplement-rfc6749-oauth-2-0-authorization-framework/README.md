@@ -36,3 +36,5 @@
 - Enforce PKCE (`S256`) on all Authorization Code flows, including confidential clients (per RFC 9700).
 - Disable Implicit (Section 4.2) and Resource Owner Password (Section 4.3) grants in new deployments.
 - Use `state` or `iss` (RFC 9207) protections against CSRF and authorization server mix-up attacks.
+
+3. **Client**: An application making protected resource requests on behalf of the resource owner and with its authorization (classified as _confidential_ or _public_ depending on its ability to maintain client authentication integrity).

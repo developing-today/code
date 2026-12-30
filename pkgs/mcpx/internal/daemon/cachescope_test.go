@@ -73,6 +73,37 @@ func TestSaveCacheSkipsPrivatePools(t *testing.T) {
 	}
 }
 
+func TestSaveCacheReplacesPublicEntryWhenPoolBecomesPrivate(t *testing.T) {
+	dir := t.TempDir()
+	r, cfg := cacheScopeRegistry(t, dir)
+	fetched := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
+	deadline := fetched.Add(2 * time.Hour)
+
+	pub, _ := r.Pool("pub")
+	pub.SetSchemas([]mcpclient.Tool{{Name: "public-tool"}}, nil, nil, "", fetched, deadline, false)
+	if err := r.SaveCache(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A private refresh supersedes the prior public catalogue. Saving
+	// again must replace that file even though no entry is eligible.
+	privateFetched := fetched.Add(time.Minute)
+	pub.SetSchemas([]mcpclient.Tool{{Name: "private-tool"}}, nil, nil, "", privateFetched, privateFetched.Add(time.Hour), true)
+	if err := r.SaveCache(); err != nil {
+		t.Fatal(err)
+	}
+
+	next, err := NewRegistry(cfg, Paths{State: dir, Cache: dir}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, _ := next.Pool("pub")
+	tools, _, _, at, _, _ := loaded.CachedAll()
+	if !at.IsZero() || len(tools) != 0 {
+		t.Fatalf("restarted registry seeded stale public catalogue: tools=%v fetchedAt=%v", tools, at)
+	}
+}
+
 func TestLoadCacheNeverSeedsPrivateEntry(t *testing.T) {
 	dir := t.TempDir()
 	r, cfg := cacheScopeRegistry(t, dir)

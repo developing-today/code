@@ -3,6 +3,8 @@ id = "guildhall-frontier"
 name = "Guildhall Frontier"
 version = "0.1.0"
 description = "Online multiplayer sandbox RPG with safe atomic escrow trades, multi-currency auction house, quest DAGs, boss/duel/team combat, guilds, and multi-channel chat."
+primary_genre = "mmorpg"
+genres = ["mmorpg", "sandbox", "economy"]
 
 [program]
 kind = "roc-world"

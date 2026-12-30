@@ -1,5 +1,8 @@
 // Browser-local equivalent of the synthetic-reader scenario in
 // pkgs/id/apps/atlas-notes. Demo readers are a UI model, never ID credentials.
+import { createBm25Index, searchBm25 } from "./bm25.mjs";
+import { tokenizeWikilinks } from "./wikilinks.mjs";
+
 const $ = id => document.getElementById(id);
 const notes = new Map();
 let grant, epoch = 0;
@@ -7,6 +10,34 @@ const author = () => $("reader").value === "reader-a";
 const readable = note => !!note && (author() || note === grant);
 const label = note => note.source.source_id + "@" + note.source.revision_id;
 const status = message => { $("status").textContent = message; };
+const isOffline = () =>
+  (typeof navigator !== "undefined" && navigator.onLine === false) ||
+  (typeof location !== "undefined" && location.protocol === "file:");
+
+function createWikilinkAnchor(tok) {
+  const a = document.createElement("a");
+  a.className = "wikilink wikilink-" + tok.kind;
+  a.href = tok.href;
+  a.dataset.wikilink = tok.target;
+  if (tok.fallbackHref) {
+    a.dataset.fallbackHref = tok.fallbackHref;
+    a.title = tok.fallbackHref;
+  }
+  a.textContent = tok.label;
+  return a;
+}
+
+function renderTextWithWikilinks(container, text) {
+  container.replaceChildren();
+  const tokens = tokenizeWikilinks(text, { offline: isOffline() });
+  for (const tok of tokens) {
+    if (tok.type === "wikilink") {
+      container.append(createWikilinkAnchor(tok));
+    } else {
+      container.append(document.createTextNode(tok.text));
+    }
+  }
+}
 
 function record(id, revision, text, provenance = "pub-local-" + id + "-r" + revision) {
   return {
@@ -20,7 +51,8 @@ function clearResults() {
   epoch++;
   $("hits").replaceChildren();
   $("results").hidden = $("opened").hidden = true;
-  for (const id of ["identity", "provenance", "text"]) $(id).textContent = "";
+  for (const id of ["identity", "provenance"]) $(id).textContent = "";
+  $("text").replaceChildren();
 }
 
 function refresh(message) {
@@ -76,7 +108,7 @@ $("revoke").onclick = () => {
   refresh("Revoked the grant.");
 };
 
-function displayHit(note, terms) {
+function displayHit(note, terms, score) {
   const row = document.createElement("article");
   const generation = epoch;
   function add(tag, text) {
@@ -86,15 +118,26 @@ function displayHit(note, terms) {
     return el;
   }
   add("strong", label(note));
-  add("small", "Matched " + terms.join(", ") + " · " + note.provenance_id);
+  add("small", "Matched " + terms.join(", ") + " · score " + score.toFixed(2) + " · " + note.provenance_id);
   const other = notes.get("note-b");
   if (note.provenance_id === "pub-a2" && other?.provenance_id === "pub-b1" && readable(other)) {
     add("small", "Linked revision · " + label(other));
+  }
+  const links = tokenizeWikilinks(note.text, { offline: isOffline() }).filter(tok => tok.type === "wikilink");
+  if (links.length) {
+    const refs = document.createElement("small");
+    refs.append(document.createTextNode("Links · "));
+    links.forEach((tok, idx) => {
+      if (idx > 0) refs.append(document.createTextNode(", "));
+      refs.append(createWikilinkAnchor(tok));
+    });
+    row.append(refs);
   }
   const actions = add("div", "");
   actions.className = "row";
   function action(title, callback) {
     const button = document.createElement("button");
+    button.type = "button";
     button.textContent = title;
     button.onclick = () => {
       if (generation !== epoch || notes.get(note.source.source_id) !== note || !readable(note)) {
@@ -108,7 +151,7 @@ function displayHit(note, terms) {
   action("Open exact revision", () => {
     $("identity").textContent = label(note);
     $("provenance").textContent = note.provenance_id;
-    $("text").textContent = note.text;
+    renderTextWithWikilinks($("text"), note.text);
     $("opened").hidden = false;
     $("identity").focus();
   });
@@ -122,21 +165,30 @@ function displayHit(note, terms) {
   $("hits").append(row);
 }
 
-const words = text => new Set(text.normalize("NFC").toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []);
 $("query").oninput = clearResults;
 $("search").onsubmit = event => {
   event.preventDefault();
   clearResults();
-  const query = words($("query").value);
-  const hits = [];
+  const noteById = new Map();
+  const docs = [];
   for (const note of notes.values()) {
     if (!readable(note)) continue;
-    const tokens = words(note.text);
-    const terms = [...query].filter(word => tokens.has(word));
-    if (terms.length) hits.push({note, terms});
+    const id = label(note);
+    noteById.set(id, note);
+    docs.push({
+      id,
+      kind: "note",
+      slug: note.source.source_id,
+      title: note.source.source_id,
+      tags: [note.provenance_id],
+      body: note.text,
+      provenance_id: note.provenance_id,
+    });
   }
-  hits.sort((a,b) => b.terms.length - a.terms.length || label(a.note).localeCompare(label(b.note)));
-  for (const hit of hits) displayHit(hit.note, hit.terms);
+  // Build index strictly over readable notes so IDF/avgdl never leak hidden notes.
+  const index = createBm25Index(docs, { k1: 1.2, b: 0.75 });
+  const hits = searchBm25(index, $("query").value);
+  for (const hit of hits) displayHit(noteById.get(hit.id), hit.terms, hit.score);
   $("results").hidden = hits.length === 0;
   status(hits.length ? hits.length + (hits.length === 1 ? " result." : " results.") : "No matching notes.");
 };

@@ -9,6 +9,11 @@ import caplib.Greeter
 # result arrives. All capability protocol handling — issuing the
 # request, announcing it in wants, routing the result, retiring it —
 # lives in the library; this app only decodes host events and renders.
+#
+# ABI reference: targets `../roc-world/platform.roc` and implements the
+# 8-callback Plaza ABI v1 + `## Capability protocol` in `../roc-world/ABI.md`
+# (enforcing `pid == 0` for host `{"cap":"result",...}` delivery and delegating
+# `wants` and replay-safe `snapshot`/`restore` state to `./lib/Greeter.roc`).
 
 Model : { greeter : Greeter }
 

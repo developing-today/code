@@ -50,7 +50,6 @@ SUPPORTED_MUTATING_ACTION_TYPES: frozenset[str] = frozenset(
         "remove_labels",
         "replace_labels",
         "add_comment",
-        "close_issue",
     }
 )
 
@@ -202,11 +201,6 @@ def _execute_single_action(
         return responses
     if atype == "add_comment":
         return client.add_comment(action.issue_id, str(p["body"]))
-    if atype == "close_issue":
-        return client.close_issue(
-            action.issue_id, state_reason=str(p.get("state_reason", "COMPLETED"))
-        )
-
     raise ValueError(f"Unsupported mutating action_type: {atype!r}")
 
 

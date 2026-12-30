@@ -441,7 +441,7 @@ func finishedAsk(req request, out Outcome, peer Peer, pass bool) *response {
 	if pass && out.Upstream != nil && req.Method == "tools/call" {
 		return out.Upstream.relay(req.ID)
 	}
-	if req.Method == "tools/call" && errors.Is(out.Err, ErrInvalidParams) {
+	if req.Method == "tools/call" && errors.Is(out.Err, ErrInvalidParams) && !peer.argumentErrorsAreResults() {
 		return fail(codeInvalidParams, out.Text)
 	}
 	if out.IsError && req.Method != "tools/call" {

@@ -11,6 +11,11 @@
 # node, python3 >= 3.11, and an existing `id` binary with the protocol shells
 # (ID_BIN, default pkgs/id/target/debug/id). Build outputs are
 # gitignored (*.wasm, *-stdio) and never committed.
+#
+# ABI reference: verifies all three Roc platform targets — `./program/build.sh`
+# (`../../roc-world/ABI.md`, Plaza ABI v1), `./web/build.sh`
+# (`../../roc-web-wasm/ABI.md`, Web Wasm ABI v1), and `./stdio/build.sh`
+# (`../../roc-stdio/platform.roc`, native `x64musl` 3-callback stdio ABI).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"

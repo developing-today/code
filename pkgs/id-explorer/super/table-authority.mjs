@@ -8,7 +8,9 @@ import {
 
 const pair=(a,b)=>a===b||!!(a&&b&&a[0]===b[0]&&a[1]===b[1])
 const nearPair=(a,b,tol)=>a===b||!!(a&&b&&Math.hypot(a[0]-b[0],a[1]-b[1])<tol)
-const sameBalls=(a,b)=>a.every((point,i)=>pair(point,b[i]))
+const finitePair=p=>Array.isArray(p)&&p.length===2&&Number.isFinite(p[0])&&Number.isFinite(p[1])
+const sameBalls=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&
+  a.every((point,i)=>pair(point,b[i]))
 const ballsWithin=(a,b,tol)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&
   a.every((point,i)=>nearPair(point,b[i],tol))
 
@@ -102,7 +104,7 @@ function dualChess(previous,next,meta) {
   }
   if(next.mode==='chess') {
     if(!sameCheckers(next.checkers,prev.checkers))return null
-    const fresh=chessStart()
+    const fresh={...chessStart(),flipped:prev.chess.flipped}
     if(chessMatches(next.chess,fresh)) {
       const history=nextDualHistory(prev.history,next.history,'reset','chess',null,meta)
       if(!history)return null
@@ -149,9 +151,11 @@ function chess(previous,next,meta) {
 }
 
 function pool(previous,next) {
+  if(!next||typeof next!=='object')return null
   const from=previous?.balls??rack().balls
   if(next.id&&next.id===previous?.id)return null
   if(next.shot) {
+    if(typeof next.shot!=='object')return null
     const {angle,power}=next.shot
     if(next.racked||!from[0]||!Number.isFinite(angle)||!(power>0&&power<=1)||
        !sameBalls(from,next.shot.from))return null
@@ -162,6 +166,7 @@ function pool(previous,next) {
     if(!ballsWithin(balls,next.balls,0.5))delete result.id
     return result
   }
+  if(!Array.isArray(next.balls)||next.balls.length!==from.length)return null
   const initial=rack()
   if(sameBalls(initial.balls,next.balls))return {...next,...initial}
   if(next.racked)return null
@@ -170,8 +175,8 @@ function pool(previous,next) {
   const n=from.findIndex((point,i)=>!pair(point,next.balls[i]))
   if(n<0)return {...next,balls:from}
   const point=next.balls[n]
-  if(!point)return null
-  const balls=place(from,n,...point)
+  if(!finitePair(point))return null
+  const balls=place(from,n,point[0],point[1])
   return sameBalls(balls,next.balls)?{...next,balls}:null
 }
 

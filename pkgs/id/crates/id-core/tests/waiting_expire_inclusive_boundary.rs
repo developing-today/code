@@ -11,7 +11,7 @@ use id_core::waiting::{
     WaitingPool,
 };
 
-fn author(id: u8) -> AuthorKey {
+const fn author(id: u8) -> AuthorKey {
     [id; 32]
 }
 
@@ -21,11 +21,11 @@ fn expire_drops_events_at_exact_max_age_and_returns_once() {
     pool.insert(author(1), 1, [99], "early", 1_000).unwrap();
     pool.insert(author(2), 2, [99], "later", 1_200).unwrap();
 
-    assert!(pool.expire(1_499).is_empty());
+    assert_eq!(pool.expire(1_499), [] as [([u8; 32], &str); 0]);
     assert_eq!(pool.len(), 2);
 
     assert_eq!(pool.expire(1_500), vec![(author(1), "early")]);
-    assert!(pool.expire(1_500).is_empty());
+    assert_eq!(pool.expire(1_500), [] as [([u8; 32], &str); 0]);
     assert_eq!(pool.len(), 1);
 
     assert_eq!(pool.expire(1_700), vec![(author(2), "later")]);

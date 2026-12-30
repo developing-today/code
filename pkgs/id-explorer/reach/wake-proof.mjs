@@ -19,6 +19,7 @@ export async function checkWakeProof(row, board, { file, receipt }, registry, co
     receipt.abi === file.rules && hash(file.build) && file.build === receipt.buildSha256 &&
     file.build === receipt.validatorSha256 && receipt.evidenceSha256 === digest(file) &&
     receipt.runId === receipt.evidenceSha256 && receipt.finalStateHash === sha256HexSync(file.end) &&
+    Number.isSafeInteger(receipt.receivedAt) && receipt.receivedAt > 0 && receipt.receivedAt === row.posted &&
     receipt.seed === file.seed && receipt.playerId === row.id && receipt.score === row.score &&
     receipt.frames === row.frames && receipt.elapsedMs === Math.round(row.frames * 1000 / 60) &&
     receipt.settingsHash === digest(receipt.settings) && receipt.settings.difficulty === board.level &&
@@ -76,10 +77,11 @@ export async function fetchWakeProof(row, { signal, board }) {
   const timeout = AbortSignal.timeout(20000);
   const stop = signal ? AbortSignal.any([timeout, signal]) : timeout;
   const json = async (path, limit) => JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(await read(path, stop, limit)));
-  const [bundle, keys, codec, proof] = await Promise.all([
+  const [bundle, codec, proof] = await Promise.all([
     json("/try/league/api?game=wake-rush&trust=verified&receipt=" + row.artifactId, 160 * 1024),
-    json("/.well-known/id-run-keys.json", 16384), import(codecUrl), import(proofUrl),
+    import(codecUrl), import(proofUrl),
   ]);
+  const keys = await proof.readRunKeys(path => json(path, 16384));
   await checkWakeProof(row, board, bundle, keys, codec, proof.verifyScoreReceipt);
   const { file, receipt } = bundle;
   const bytes = await read(archive + "sha256/" + file.build + ".wasm", stop, 16 << 20);

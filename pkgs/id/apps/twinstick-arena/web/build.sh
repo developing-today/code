@@ -15,3 +15,5 @@ $WASM_TOOLS strip twinstick-arena-web.wasm -o twinstick-arena-web.wasm.stripped
 mv twinstick-arena-web.wasm.stripped twinstick-arena-web.wasm
 $WASM_TOOLS validate twinstick-arena-web.wasm
 echo "Built twinstick-arena-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget twinstick-arena twinstick-arena-web.wasm

@@ -3,6 +3,8 @@ id = "text-counter"
 name = "Text Counter"
 version = "0.1.0"
 description = "Count words, characters, sentences and reading time for pasted text."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

@@ -11,13 +11,15 @@ use std::ops::Bound;
 
 use id_core::canonical_cbor::{Value, decode_canonical, encode_canonical};
 use id_core::graph::cursor::{AssertionRef, Cursor, CursorError, Frontier, KeysetCursorV2};
-use id_core::graph::datalog::{DatalogError, DatalogLimits, Evaluation, Program, compile, evaluate_with_source};
+use id_core::graph::datalog::{
+    DatalogError, DatalogLimits, Evaluation, Program, compile, evaluate_with_source,
+};
 use id_core::graph::query::{
     ByteTriplePattern, DisclosureProfile, GraphReadPolicy, MAX_PATTERNS, Matched, PatternScanPage,
     Profile, Query as CoreQuery, QueryError as CoreQueryError, QueryPage as CoreQueryPage,
-    Row as CoreRow, StoredAssertion, TermPattern as CoreTermPattern, TriplePattern as CoreTriplePattern,
-    TriplePatternSource, canonical_term_bytes, encode_keyset_disambig_cursor,
-    fold_frontiers, raw_triple_digest, resume_keyset_maybe_disambig,
+    Row as CoreRow, StoredAssertion, TermPattern as CoreTermPattern,
+    TriplePattern as CoreTriplePattern, TriplePatternSource, canonical_term_bytes,
+    encode_keyset_disambig_cursor, fold_frontiers, raw_triple_digest, resume_keyset_maybe_disambig,
     scope_hash as core_scope_hash,
 };
 use id_core::graph::term::{Term as CoreTerm, Triple as CoreTriple};
@@ -282,7 +284,8 @@ impl GraphQueryIR {
         }
         let graph = LogicalGraphId::new(self.pattern.graph);
         let readable_target = policy.may_read(&graph);
-        if !readable_target && policy.disclosure_profile() == DisclosureProfile::DiscloseUnauthorized
+        if !readable_target
+            && policy.disclosure_profile() == DisclosureProfile::DiscloseUnauthorized
         {
             return Err(QueryError::UnauthorizedGraph);
         }
@@ -296,8 +299,7 @@ impl GraphQueryIR {
 
         let continuation = match after {
             Some(bytes) => {
-                let cursor =
-                    check_keyset_v2_cursor(bytes, &digest, &anchor, policy_epoch, &scope)?;
+                let cursor = check_keyset_v2_cursor(bytes, &digest, &anchor, policy_epoch, &scope)?;
                 if cursor.last_key.is_empty() {
                     None
                 } else {
@@ -626,8 +628,7 @@ impl JoinQuery {
 
         let last_binding: Option<JoinBinding> = match after {
             Some(bytes) => {
-                let cursor =
-                    check_keyset_v2_cursor(bytes, &digest, &anchor, policy_epoch, &scope)?;
+                let cursor = check_keyset_v2_cursor(bytes, &digest, &anchor, policy_epoch, &scope)?;
                 if cursor.last_key.is_empty() {
                     return Err(QueryError::CursorMismatch);
                 }
@@ -661,8 +662,8 @@ impl JoinQuery {
         let next_cursor = if more {
             match rows.last() {
                 Some(last_row) => {
-                    let encoded = postcard::to_allocvec(last_row)
-                        .map_err(|_| QueryError::CursorMismatch)?;
+                    let encoded =
+                        postcard::to_allocvec(last_row).map_err(|_| QueryError::CursorMismatch)?;
                     Some(
                         KeysetCursorV2 {
                             query_digest: digest,
@@ -832,10 +833,7 @@ mod join_tests {
 
     fn join_index_path() -> PathBuf {
         let id = NEXT_JOIN_PATH.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!(
-            "id-graph-join-ir-{}-{id}.redb",
-            std::process::id()
-        ))
+        std::env::temp_dir().join(format!("id-graph-join-ir-{}-{id}.redb", std::process::id()))
     }
 
     fn triple(rec: u8, idx: u32, graph: [u8; 32], s: &[u8], p: &[u8], o: &[u8]) -> IndexedTriple {
@@ -1088,10 +1086,20 @@ impl GraphJoinIR {
     ///
     /// [`QueryError::InvalidPattern`] on empty/oversized patterns or unbound projections.
     pub fn new(query: CoreQuery) -> Result<Self, QueryError> {
-        if query.patterns.is_empty() { return Err(QueryError::InvalidPattern("a query needs a pattern")); }
-        if query.patterns.len() > MAX_PATTERNS { return Err(QueryError::InvalidPattern("too many patterns")); }
-        if !query.projection.iter().all(|v| pattern_binds_var(&query.patterns, v.name())) {
-            return Err(QueryError::InvalidPattern("projected variable is not in any pattern"));
+        if query.patterns.is_empty() {
+            return Err(QueryError::InvalidPattern("a query needs a pattern"));
+        }
+        if query.patterns.len() > MAX_PATTERNS {
+            return Err(QueryError::InvalidPattern("too many patterns"));
+        }
+        if !query
+            .projection
+            .iter()
+            .all(|v| pattern_binds_var(&query.patterns, v.name()))
+        {
+            return Err(QueryError::InvalidPattern(
+                "projected variable is not in any pattern",
+            ));
         }
         Ok(Self {
             query,
@@ -1108,10 +1116,14 @@ impl GraphJoinIR {
     /// [`HARD_MAX_INTERMEDIATE_ROWS`].
     pub fn with_max_intermediate_rows(mut self, max_rows: usize) -> Result<Self, QueryError> {
         if max_rows == 0 {
-            return Err(QueryError::InvalidPattern("max_intermediate_rows must be at least 1"));
+            return Err(QueryError::InvalidPattern(
+                "max_intermediate_rows must be at least 1",
+            ));
         }
         if max_rows > HARD_MAX_INTERMEDIATE_ROWS {
-            return Err(QueryError::InvalidPattern("max_intermediate_rows exceeds hard cap"));
+            return Err(QueryError::InvalidPattern(
+                "max_intermediate_rows exceeds hard cap",
+            ));
         }
         self.max_intermediate_rows = max_rows;
         Ok(self)
@@ -1129,7 +1141,9 @@ impl GraphJoinIR {
     /// [`QueryError::InvalidPattern`] when `sort.variable` is not bound in any pattern.
     pub fn with_sort(mut self, sort: JoinSortSpec) -> Result<Self, QueryError> {
         if !pattern_binds_var(&self.query.patterns, &sort.variable) {
-            return Err(QueryError::InvalidPattern("sort variable is not in any pattern"));
+            return Err(QueryError::InvalidPattern(
+                "sort variable is not in any pattern",
+            ));
         }
         self.sort = Some(sort);
         Ok(self)
@@ -1137,15 +1151,21 @@ impl GraphJoinIR {
 
     /// Underlying [`id_core::graph::query::Query`].
     #[must_use]
-    pub const fn query(&self) -> &CoreQuery { &self.query }
+    pub const fn query(&self) -> &CoreQuery {
+        &self.query
+    }
 
     /// Configured bounded cap on intermediate join rows (and sorted-mode buffer rows).
     #[must_use]
-    pub const fn max_intermediate_rows(&self) -> usize { self.max_intermediate_rows }
+    pub const fn max_intermediate_rows(&self) -> usize {
+        self.max_intermediate_rows
+    }
 
     /// Configured optional deterministic sort specification.
     #[must_use]
-    pub const fn sort(&self) -> Option<&JoinSortSpec> { self.sort.as_ref() }
+    pub const fn sort(&self) -> Option<&JoinSortSpec> {
+        self.sort.as_ref()
+    }
 
     /// Executes one bounded page against `index` under `policy` and `profile`.
     ///
@@ -1153,21 +1173,45 @@ impl GraphJoinIR {
     ///
     /// [`QueryError`] on invalid limits, unauthorized graphs, expired/mismatched cursors,
     /// step-budget or intermediate-row exceedance, or term/index failure.
-    pub fn execute(&self, index: &GraphIndex, policy: &dyn GraphReadPolicy, profile: &Profile) -> Result<CoreQueryPage, QueryError> {
+    pub fn execute(
+        &self,
+        index: &GraphIndex,
+        policy: &dyn GraphReadPolicy,
+        profile: &Profile,
+    ) -> Result<CoreQueryPage, QueryError> {
         let limit_u32 = self.query.limit.unwrap_or(profile.page_default);
         if limit_u32 == 0 || limit_u32 > profile.row_ceiling {
-            return Err(QueryError::InvalidPattern("limit must be 1 to the profile's row ceiling"));
+            return Err(QueryError::InvalidPattern(
+                "limit must be 1 to the profile's row ceiling",
+            ));
         }
         let limit = usize::try_from(limit_u32).unwrap_or(ROW_CEILING);
-        if limit > ROW_CEILING { return Err(IndexError::LimitOutOfRange(limit).into()); }
+        if limit > ROW_CEILING {
+            return Err(IndexError::LimitOutOfRange(limit).into());
+        }
         if policy.disclosure_profile() == DisclosureProfile::DiscloseUnauthorized
-            && self.query.patterns.iter().filter_map(|p| p.graph).any(|g| !policy.may_read(&g))
+            && self
+                .query
+                .patterns
+                .iter()
+                .filter_map(|p| p.graph)
+                .any(|g| !policy.may_read(&g))
         {
             return Err(QueryError::UnauthorizedGraph);
         }
 
-        let compiled = self.query.patterns.iter().map(compile_join_pattern).collect::<Result<Vec<_>, _>>()?;
-        let proj: Vec<String> = self.query.projection.iter().map(|v| v.name().to_owned()).collect();
+        let compiled = self
+            .query
+            .patterns
+            .iter()
+            .map(compile_join_pattern)
+            .collect::<Result<Vec<_>, _>>()?;
+        let proj: Vec<String> = self
+            .query
+            .projection
+            .iter()
+            .map(|v| v.name().to_owned())
+            .collect();
         let session = index.open_read_session()?;
         let readable = session.readable_graphs(policy)?;
         let frontier = readable_core_frontier(&session, &readable)?;
@@ -1198,7 +1242,9 @@ impl GraphJoinIR {
             Some(cursor) => {
                 let (refs, disambig) =
                     resume_keyset_maybe_disambig(cursor, frontier, digest, policy_epoch, scope)?;
-                if refs.len() != compiled.len() { return Err(QueryError::CursorMismatch); }
+                if refs.len() != compiled.len() {
+                    return Err(QueryError::CursorMismatch);
+                }
                 let (mut bounds, mut check_b) = (Vec::with_capacity(refs.len()), BTreeMap::new());
                 for (idx, aref) in refs.iter().enumerate() {
                     if aref.tag != HashProfile::RawBlake3_256.tag()
@@ -1208,18 +1254,27 @@ impl GraphJoinIR {
                     }
                     let cands = session.lookup_assertions(
                         &aref.graph,
-                        AssertionKey { record: aref.digest, index: aref.index },
+                        AssertionKey {
+                            record: aref.digest,
+                            index: aref.index,
+                        },
                     )?;
                     let triple = match disambig.as_ref().map(|d| d[idx]) {
                         Some(expected) => cands
                             .into_iter()
-                            .find(|t| raw_triple_digest(&t.subject, &t.predicate, &t.object) == expected)
+                            .find(|t| {
+                                raw_triple_digest(&t.subject, &t.predicate, &t.object) == expected
+                            })
                             .ok_or(QueryError::CursorMismatch)?,
-                        None if cands.len() == 1 => cands.into_iter().next().ok_or(QueryError::CursorMismatch)?,
+                        None if cands.len() == 1 => {
+                            cands.into_iter().next().ok_or(QueryError::CursorMismatch)?
+                        }
                         None => return Err(QueryError::CursorMismatch),
                     };
                     let (order, _) = plan(&pattern_for(&compiled[idx], triple.graph, &check_b));
-                    if !bind_join_pattern(&compiled[idx], &triple, &mut check_b) { return Err(QueryError::CursorMismatch); }
+                    if !bind_join_pattern(&compiled[idx], &triple, &mut check_b) {
+                        return Err(QueryError::CursorMismatch);
+                    }
                     bounds.push((triple.graph, row_key(&triple, order)));
                 }
                 Some(bounds)
@@ -1227,37 +1282,85 @@ impl GraphJoinIR {
             None => None,
         };
 
-        let (mut rows, mut chosen, mut cost) = (Vec::with_capacity((limit + 1).min(128)), Vec::with_capacity(compiled.len()), ScanCost::default());
-        let mut last_refs: Vec<Vec<(AssertionRef, [u8; 32])>> = Vec::with_capacity((limit + 1).min(128));
+        let (mut rows, mut chosen, mut cost) = (
+            Vec::with_capacity((limit + 1).min(128)),
+            Vec::with_capacity(compiled.len()),
+            ScanCost::default(),
+        );
+        let mut last_refs: Vec<Vec<(AssertionRef, [u8; 32])>> =
+            Vec::with_capacity((limit + 1).min(128));
         let mut bindings = BTreeMap::new();
         let mut intermediate_rows = 0_u64;
-        let _ = dfs_join(&session, &compiled, &proj, &readable, policy, resume_bounds.as_deref(), 0, resume_bounds.is_some(), &mut bindings, &mut chosen, &mut rows, &mut last_refs, limit, profile.max_steps, max_intermediate, &mut intermediate_rows, &mut cost)?;
+        let _ = dfs_join(
+            &session,
+            &compiled,
+            &proj,
+            &readable,
+            policy,
+            resume_bounds.as_deref(),
+            0,
+            resume_bounds.is_some(),
+            &mut bindings,
+            &mut chosen,
+            &mut rows,
+            &mut last_refs,
+            limit,
+            profile.max_steps,
+            max_intermediate,
+            &mut intermediate_rows,
+            &mut cost,
+        )?;
         let more = rows.len() > limit;
-        if more { rows.truncate(limit); last_refs.truncate(limit); }
+        if more {
+            rows.truncate(limit);
+            last_refs.truncate(limit);
+        }
         let next_cursor = if more {
             match last_refs.last() {
                 Some(entries) => {
                     let refs: Vec<AssertionRef> = entries.iter().map(|(r, _)| *r).collect();
                     let mut has_collision = false;
                     for aref in &refs {
-                        if session.lookup_assertions(&aref.graph, AssertionKey { record: aref.digest, index: aref.index })?.len() > 1 {
+                        if session
+                            .lookup_assertions(
+                                &aref.graph,
+                                AssertionKey {
+                                    record: aref.digest,
+                                    index: aref.index,
+                                },
+                            )?
+                            .len()
+                            > 1
+                        {
                             has_collision = true;
                             break;
                         }
                     }
                     if has_collision {
                         let digests: Vec<[u8; 32]> = entries.iter().map(|(_, d)| *d).collect();
-                        Some(encode_keyset_disambig_cursor(frontier, digest, policy_epoch, scope, &refs, &digests))
+                        Some(encode_keyset_disambig_cursor(
+                            frontier,
+                            digest,
+                            policy_epoch,
+                            scope,
+                            &refs,
+                            &digests,
+                        ))
                     } else {
                         Some(Cursor::keyset(frontier, digest, policy_epoch, scope, &refs))
                     }
                 }
                 None => None,
             }
-        } else { None };
+        } else {
+            None
+        };
         Ok(CoreQueryPage {
             complete: !more,
-            cost: id_core::graph::query::Cost { scanned: cost.scanned_rows, returned: u32::try_from(rows.len()).unwrap_or(u32::MAX) },
+            cost: id_core::graph::query::Cost {
+                scanned: cost.scanned_rows,
+                returned: u32::try_from(rows.len()).unwrap_or(u32::MAX),
+            },
             rows,
             next_cursor,
             snapshot: frontier,
@@ -1283,9 +1386,13 @@ impl GraphJoinIR {
     ) -> Result<CoreQueryPage, QueryError> {
         let sort_digest = sorted_query_digest(base_digest, sort);
         let after_count = match &self.query.cursor {
-            Some(cursor) => {
-                decode_sorted_cursor(cursor.as_bytes(), sort_digest, frontier, policy_epoch, scope)?
-            }
+            Some(cursor) => decode_sorted_cursor(
+                cursor.as_bytes(),
+                sort_digest,
+                frontier,
+                policy_epoch,
+                scope,
+            )?,
             None => 0,
         };
 
@@ -1400,7 +1507,10 @@ fn decode_bytes32(value: &Value) -> Result<[u8; 32], QueryError> {
     let Value::Bytes(bytes) = value else {
         return Err(QueryError::CursorMismatch);
     };
-    bytes.as_slice().try_into().map_err(|_| QueryError::CursorMismatch)
+    bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| QueryError::CursorMismatch)
 }
 
 fn decode_sorted_cursor(
@@ -1446,13 +1556,14 @@ struct SortedCandidate {
 }
 
 fn compile_join_pattern(p: &CoreTriplePattern) -> Result<CompiledJoinPattern, QueryError> {
-    let conv = |pos: Option<&CoreTermPattern>| -> Result<Option<Result<Vec<u8>, String>>, QueryError> {
-        Ok(match pos {
-            None => None,
-            Some(CoreTermPattern::Exact(t)) => Some(Ok(canonical_term_bytes(t)?)),
-            Some(CoreTermPattern::Var(v)) => Some(Err(v.name().to_owned())),
-        })
-    };
+    let conv =
+        |pos: Option<&CoreTermPattern>| -> Result<Option<Result<Vec<u8>, String>>, QueryError> {
+            Ok(match pos {
+                None => None,
+                Some(CoreTermPattern::Exact(t)) => Some(Ok(canonical_term_bytes(t)?)),
+                Some(CoreTermPattern::Var(v)) => Some(Err(v.name().to_owned())),
+            })
+        };
     Ok(CompiledJoinPattern {
         graph: p.graph.map(|g| *g.as_bytes()),
         subject: conv(p.subject.as_ref())?,
@@ -1461,22 +1572,49 @@ fn compile_join_pattern(p: &CoreTriplePattern) -> Result<CompiledJoinPattern, Qu
     })
 }
 
-fn pattern_for(jp: &CompiledJoinPattern, graph: [u8; 32], b: &BTreeMap<String, Vec<u8>>) -> Pattern {
+fn pattern_for(
+    jp: &CompiledJoinPattern,
+    graph: [u8; 32],
+    b: &BTreeMap<String, Vec<u8>>,
+) -> Pattern {
     let res = |pos: Option<&Result<Vec<u8>, String>>| -> Option<Vec<u8>> {
-        match pos { None => None, Some(Ok(bytes)) => Some(bytes.clone()), Some(Err(name)) => b.get(name).cloned() }
+        match pos {
+            None => None,
+            Some(Ok(bytes)) => Some(bytes.clone()),
+            Some(Err(name)) => b.get(name).cloned(),
+        }
     };
-    Pattern { graph, subject: res(jp.subject.as_ref()), predicate: res(jp.predicate.as_ref()), object: res(jp.object.as_ref()) }
-}
-
-fn bind_join_pos(pos: Option<&Result<Vec<u8>, String>>, val: &[u8], b: &mut BTreeMap<String, Vec<u8>>) -> bool {
-    match pos {
-        None => true,
-        Some(Ok(e)) => e.as_slice() == val,
-        Some(Err(n)) => match b.get(n) { Some(ex) => ex.as_slice() == val, None => { b.insert(n.clone(), val.to_vec()); true } },
+    Pattern {
+        graph,
+        subject: res(jp.subject.as_ref()),
+        predicate: res(jp.predicate.as_ref()),
+        object: res(jp.object.as_ref()),
     }
 }
 
-fn bind_join_pattern(jp: &CompiledJoinPattern, t: &IndexedTriple, b: &mut BTreeMap<String, Vec<u8>>) -> bool {
+fn bind_join_pos(
+    pos: Option<&Result<Vec<u8>, String>>,
+    val: &[u8],
+    b: &mut BTreeMap<String, Vec<u8>>,
+) -> bool {
+    match pos {
+        None => true,
+        Some(Ok(e)) => e.as_slice() == val,
+        Some(Err(n)) => match b.get(n) {
+            Some(ex) => ex.as_slice() == val,
+            None => {
+                b.insert(n.clone(), val.to_vec());
+                true
+            }
+        },
+    }
+}
+
+fn bind_join_pattern(
+    jp: &CompiledJoinPattern,
+    t: &IndexedTriple,
+    b: &mut BTreeMap<String, Vec<u8>>,
+) -> bool {
     jp.graph.is_none_or(|g| g == t.graph)
         && bind_join_pos(jp.subject.as_ref(), &t.subject, b)
         && bind_join_pos(jp.predicate.as_ref(), &t.predicate, b)
@@ -1517,25 +1655,56 @@ fn bind_join_pattern_undo(
 
 #[allow(clippy::too_many_arguments)]
 fn dfs_join(
-    session: &GraphReadSession<'_>, patterns: &[CompiledJoinPattern], projection: &[String],
-    readable: &[[u8; 32]], policy: &dyn GraphReadPolicy, resume_bounds: Option<&[([u8; 32], Vec<u8>)]>,
-    depth: usize, tight: bool, bindings: &mut BTreeMap<String, Vec<u8>>, chosen: &mut Vec<IndexedTriple>,
-    out: &mut Vec<CoreRow>, out_refs: &mut Vec<Vec<(AssertionRef, [u8; 32])>>, limit: usize, max_steps: u64,
-    max_intermediate: u64, intermediate_rows: &mut u64, cost: &mut ScanCost,
+    session: &GraphReadSession<'_>,
+    patterns: &[CompiledJoinPattern],
+    projection: &[String],
+    readable: &[[u8; 32]],
+    policy: &dyn GraphReadPolicy,
+    resume_bounds: Option<&[([u8; 32], Vec<u8>)]>,
+    depth: usize,
+    tight: bool,
+    bindings: &mut BTreeMap<String, Vec<u8>>,
+    chosen: &mut Vec<IndexedTriple>,
+    out: &mut Vec<CoreRow>,
+    out_refs: &mut Vec<Vec<(AssertionRef, [u8; 32])>>,
+    limit: usize,
+    max_steps: u64,
+    max_intermediate: u64,
+    intermediate_rows: &mut u64,
+    cost: &mut ScanCost,
 ) -> Result<bool, QueryError> {
     if depth == patterns.len() {
-        let values = projection.iter().map(|n| CoreTerm::from_bytes(&bindings[n]).map_err(|_| QueryError::InvalidTermEncoding)).collect::<Result<Vec<_>, _>>()?;
-        let matched = chosen.iter().map(|t| Matched {
-            record: EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, t.key.record)),
-            index: t.key.index,
-            source_record: None,
-        }).collect();
-        let refs = chosen.iter().map(|t| {
-            (
-                AssertionRef { graph: t.graph, tag: HashProfile::RawBlake3_256.tag(), digest: t.key.record, index: t.key.index },
-                raw_triple_digest(&t.subject, &t.predicate, &t.object),
-            )
-        }).collect();
+        let values = projection
+            .iter()
+            .map(|n| {
+                CoreTerm::from_bytes(&bindings[n]).map_err(|_| QueryError::InvalidTermEncoding)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let matched = chosen
+            .iter()
+            .map(|t| Matched {
+                record: EnvelopeId::from_content_id(ContentId::new(
+                    HashProfile::RawBlake3_256,
+                    t.key.record,
+                )),
+                index: t.key.index,
+                source_record: None,
+            })
+            .collect();
+        let refs = chosen
+            .iter()
+            .map(|t| {
+                (
+                    AssertionRef {
+                        graph: t.graph,
+                        tag: HashProfile::RawBlake3_256.tag(),
+                        digest: t.key.record,
+                        index: t.key.index,
+                    },
+                    raw_triple_digest(&t.subject, &t.predicate, &t.object),
+                )
+            })
+            .collect();
         out.push(CoreRow { values, matched });
         out_refs.push(refs);
         return Ok(out.len() > limit);
@@ -1543,37 +1712,75 @@ fn dfs_join(
     let pattern = &patterns[depth];
     let single;
     let graphs: &[[u8; 32]] = match pattern.graph {
-        Some(g) => { if !policy.may_read(&LogicalGraphId::new(g)) { return Ok(false); } single = [g]; &single[..] }
+        Some(g) => {
+            if !policy.may_read(&LogicalGraphId::new(g)) {
+                return Ok(false);
+            }
+            single = [g];
+            &single[..]
+        }
         None => readable,
     };
-    if graphs.is_empty() { return Ok(false); }
-    let bound = if tight { resume_bounds.map(|b| &b[depth]) } else { None };
+    if graphs.is_empty() {
+        return Ok(false);
+    }
+    let bound = if tight {
+        resume_bounds.map(|b| &b[depth])
+    } else {
+        None
+    };
     let start_idx = bound.map_or(0, |(bg, _)| graphs.binary_search(bg).unwrap_or_else(|i| i));
     let is_last = depth + 1 == patterns.len();
 
     for &graph in &graphs[start_idx..] {
         let (order, prefix) = plan(&pattern_for(pattern, graph, bindings));
-        let bound_key = bound.filter(|(bg, _)| *bg == graph).map(|(_, k)| k.as_slice());
+        let bound_key = bound
+            .filter(|(bg, _)| *bg == graph)
+            .map(|(_, k)| k.as_slice());
         let (mut next_start, mut first_chunk) = (None::<Vec<u8>>, true);
         let mut inserted: Vec<String> = Vec::with_capacity(3);
         loop {
-            let lower = if let Some(ref lk) = next_start { Bound::Excluded(lk.as_slice()) }
-                else if first_chunk && let Some(bk) = bound_key { if is_last { Bound::Excluded(bk) } else { Bound::Included(bk) } }
-                else { Bound::Included(prefix.as_slice()) };
+            let lower = if let Some(ref lk) = next_start {
+                Bound::Excluded(lk.as_slice())
+            } else if first_chunk && let Some(bk) = bound_key {
+                if is_last {
+                    Bound::Excluded(bk)
+                } else {
+                    Bound::Included(bk)
+                }
+            } else {
+                Bound::Included(prefix.as_slice())
+            };
             first_chunk = false;
             let rem = max_steps.saturating_sub(cost.scanned_rows);
             let chunk_limit = if is_last {
-                (limit + 1).saturating_sub(out.len()).min(usize::try_from(rem.saturating_add(1)).unwrap_or(256)).clamp(1, 256)
-            } else { usize::try_from(rem.saturating_add(1).clamp(1, 256)).unwrap_or(256) };
-            let (pairs, more, seek_cost) = session.seek_after(order, &prefix, lower, chunk_limit)?;
-            let retracted_rows = seek_cost.scanned_rows.saturating_sub(pairs.len() as u64 + u64::from(more));
+                (limit + 1)
+                    .saturating_sub(out.len())
+                    .min(usize::try_from(rem.saturating_add(1)).unwrap_or(256))
+                    .clamp(1, 256)
+            } else {
+                usize::try_from(rem.saturating_add(1).clamp(1, 256)).unwrap_or(256)
+            };
+            let (pairs, more, seek_cost) =
+                session.seek_after(order, &prefix, lower, chunk_limit)?;
+            let retracted_rows = seek_cost
+                .scanned_rows
+                .saturating_sub(pairs.len() as u64 + u64::from(more));
             cost.scanned_rows = cost.scanned_rows.saturating_add(retracted_rows);
             cost.scanned_bytes = cost.scanned_bytes.saturating_add(seek_cost.scanned_bytes);
-            if cost.scanned_rows > max_steps { return Err(QueryError::BudgetExceeded { scanned: cost.scanned_rows }); }
+            if cost.scanned_rows > max_steps {
+                return Err(QueryError::BudgetExceeded {
+                    scanned: cost.scanned_rows,
+                });
+            }
             let last_key = pairs.last().map(|(k, _)| k.clone());
             for (raw_key, triple) in pairs {
                 cost.scanned_rows = cost.scanned_rows.saturating_add(1);
-                if cost.scanned_rows > max_steps { return Err(QueryError::BudgetExceeded { scanned: cost.scanned_rows }); }
+                if cost.scanned_rows > max_steps {
+                    return Err(QueryError::BudgetExceeded {
+                        scanned: cost.scanned_rows,
+                    });
+                }
                 inserted.clear();
                 let matched = bind_join_pattern_undo(pattern, &triple, bindings, &mut inserted);
                 if matched {
@@ -1588,19 +1795,41 @@ fn dfs_join(
                     }
                     let child_tight = bound_key == Some(raw_key.as_slice());
                     chosen.push(triple);
-                    let res = dfs_join(session, patterns, projection, readable, policy, resume_bounds, depth + 1, child_tight, bindings, chosen, out, out_refs, limit, max_steps, max_intermediate, intermediate_rows, cost);
+                    let res = dfs_join(
+                        session,
+                        patterns,
+                        projection,
+                        readable,
+                        policy,
+                        resume_bounds,
+                        depth + 1,
+                        child_tight,
+                        bindings,
+                        chosen,
+                        out,
+                        out_refs,
+                        limit,
+                        max_steps,
+                        max_intermediate,
+                        intermediate_rows,
+                        cost,
+                    );
                     chosen.pop();
                     for key in inserted.drain(..) {
                         bindings.remove(&key);
                     }
-                    if res? { return Ok(true); }
+                    if res? {
+                        return Ok(true);
+                    }
                 } else {
                     for key in inserted.drain(..) {
                         bindings.remove(&key);
                     }
                 }
             }
-            if !more || last_key.is_none() { break; }
+            if !more || last_key.is_none() {
+                break;
+            }
             next_start = last_key;
         }
     }
@@ -1628,20 +1857,24 @@ fn dfs_join_collect(
     if depth == patterns.len() {
         if out.len() >= max_candidates {
             return Err(QueryError::IntermediateRowsExceeded {
-                rows: u64::try_from(out.len()).unwrap_or(u64::MAX).saturating_add(1),
+                rows: u64::try_from(out.len())
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(1),
                 limit: max_intermediate,
             });
         }
         let sort_key = bindings
             .get(sort_var)
             .cloned()
-            .ok_or(QueryError::InvalidPattern("sort variable is not in any pattern"))?;
+            .ok_or(QueryError::InvalidPattern(
+                "sort variable is not in any pattern",
+            ))?;
         let values = projection
             .iter()
             .map(|n| {
-                let bytes = bindings
-                    .get(n)
-                    .ok_or(QueryError::InvalidPattern("projected variable is not in any pattern"))?;
+                let bytes = bindings.get(n).ok_or(QueryError::InvalidPattern(
+                    "projected variable is not in any pattern",
+                ))?;
                 CoreTerm::from_bytes(bytes).map_err(|_| QueryError::InvalidTermEncoding)
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -1703,9 +1936,11 @@ fn dfs_join_collect(
             };
             let rem = max_steps.saturating_sub(cost.scanned_rows);
             let chunk_limit = usize::try_from(rem.saturating_add(1).clamp(1, 256)).unwrap_or(256);
-            let (pairs, more, seek_cost) = session.seek_after(order, &prefix, lower, chunk_limit)?;
-            let retracted_rows =
-                seek_cost.scanned_rows.saturating_sub(pairs.len() as u64 + u64::from(more));
+            let (pairs, more, seek_cost) =
+                session.seek_after(order, &prefix, lower, chunk_limit)?;
+            let retracted_rows = seek_cost
+                .scanned_rows
+                .saturating_sub(pairs.len() as u64 + u64::from(more));
             cost.scanned_rows = cost.scanned_rows.saturating_add(retracted_rows);
             cost.scanned_bytes = cost.scanned_bytes.saturating_add(seek_cost.scanned_bytes);
             if cost.scanned_rows > max_steps {
@@ -1778,19 +2013,30 @@ fn dfs_join_collect(
 /// # Errors
 ///
 /// See [`GraphJoinIR::execute`].
-pub fn run_core_query(query: &CoreQuery, index: &GraphIndex, policy: &dyn GraphReadPolicy, profile: &Profile) -> Result<CoreQueryPage, QueryError> {
+pub fn run_core_query(
+    query: &CoreQuery,
+    index: &GraphIndex,
+    policy: &dyn GraphReadPolicy,
+    profile: &Profile,
+) -> Result<CoreQueryPage, QueryError> {
     GraphJoinIR::new(query.clone())?.execute(index, policy, profile)
 }
 
 fn indexed_to_stored(t: &IndexedTriple) -> Result<StoredAssertion, CoreQueryError> {
     Ok(StoredAssertion {
-        record: EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, t.key.record)),
+        record: EnvelopeId::from_content_id(ContentId::new(
+            HashProfile::RawBlake3_256,
+            t.key.record,
+        )),
         index: t.key.index,
         graph: LogicalGraphId::new(t.graph),
         triple: CoreTriple::new(
-            CoreTerm::from_bytes(&t.subject).map_err(|_| CoreQueryError::InvalidPattern("bad subject CBOR"))?,
-            CoreTerm::from_bytes(&t.predicate).map_err(|_| CoreQueryError::InvalidPattern("bad predicate CBOR"))?,
-            CoreTerm::from_bytes(&t.object).map_err(|_| CoreQueryError::InvalidPattern("bad object CBOR"))?,
+            CoreTerm::from_bytes(&t.subject)
+                .map_err(|_| CoreQueryError::InvalidPattern("bad subject CBOR"))?,
+            CoreTerm::from_bytes(&t.predicate)
+                .map_err(|_| CoreQueryError::InvalidPattern("bad predicate CBOR"))?,
+            CoreTerm::from_bytes(&t.object)
+                .map_err(|_| CoreQueryError::InvalidPattern("bad object CBOR"))?,
         ),
         source_record: None,
     })
@@ -1801,14 +2047,28 @@ fn encode_source_seek(mode: u8, graph: [u8; 32], key: &[u8]) -> Vec<u8> {
 }
 
 fn decode_source_seek(bytes: &[u8]) -> Result<(bool, [u8; 32], &[u8]), CoreQueryError> {
-    if bytes.len() < 33 || bytes[0] > 1 { return Err(CoreQueryError::CursorMismatch); }
-    Ok((bytes[0] == SOURCE_SEEK_INCLUDED, bytes[1..33].try_into().map_err(|_| CoreQueryError::CursorMismatch)?, &bytes[33..]))
+    if bytes.len() < 33 || bytes[0] > 1 {
+        return Err(CoreQueryError::CursorMismatch);
+    }
+    Ok((
+        bytes[0] == SOURCE_SEEK_INCLUDED,
+        bytes[1..33]
+            .try_into()
+            .map_err(|_| CoreQueryError::CursorMismatch)?,
+        &bytes[33..],
+    ))
 }
 
-fn session_scoped_graphs(session: &GraphReadSession<'_>, graph: Option<[u8; 32]>, policy: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, CoreQueryError> {
+fn session_scoped_graphs(
+    session: &GraphReadSession<'_>,
+    graph: Option<[u8; 32]>,
+    policy: &dyn GraphReadPolicy,
+) -> Result<Vec<[u8; 32]>, CoreQueryError> {
     match graph {
         Some(g) if !policy.may_read(&LogicalGraphId::new(g)) => {
-            if policy.disclosure_profile() == DisclosureProfile::DiscloseUnauthorized { return Err(CoreQueryError::UnauthorizedGraph); }
+            if policy.disclosure_profile() == DisclosureProfile::DiscloseUnauthorized {
+                return Err(CoreQueryError::UnauthorizedGraph);
+            }
             Ok(Vec::new())
         }
         Some(g) => Ok(vec![g]),
@@ -1817,108 +2077,274 @@ fn session_scoped_graphs(session: &GraphReadSession<'_>, graph: Option<[u8; 32]>
 }
 
 impl TriplePatternSource for GraphReadSession<'_> {
-    fn readable_graphs(&self, policy: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, CoreQueryError> {
-        self.readable_graphs(policy).map_err(|_| CoreQueryError::InvalidPattern("graph index unavailable"))
+    fn readable_graphs(
+        &self,
+        policy: &dyn GraphReadPolicy,
+    ) -> Result<Vec<[u8; 32]>, CoreQueryError> {
+        self.readable_graphs(policy)
+            .map_err(|_| CoreQueryError::InvalidPattern("graph index unavailable"))
     }
     fn visible_frontier(&self, policy: &dyn GraphReadPolicy) -> Result<Frontier, CoreQueryError> {
-        let readable = self.readable_graphs(policy).map_err(|_| CoreQueryError::InvalidPattern("graph index unavailable"))?;
-        readable_core_frontier(self, &readable).map_err(|_| CoreQueryError::InvalidPattern("graph index unavailable"))
+        let readable = self
+            .readable_graphs(policy)
+            .map_err(|_| CoreQueryError::InvalidPattern("graph index unavailable"))?;
+        readable_core_frontier(self, &readable)
+            .map_err(|_| CoreQueryError::InvalidPattern("graph index unavailable"))
     }
-    fn scan_pattern(&self, pattern: &ByteTriplePattern<'_>, policy: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize) -> Result<PatternScanPage, CoreQueryError> {
-        if limit == 0 { return Err(CoreQueryError::InvalidPattern("limit must be at least 1")); }
+    fn scan_pattern(
+        &self,
+        pattern: &ByteTriplePattern<'_>,
+        policy: &dyn GraphReadPolicy,
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<PatternScanPage, CoreQueryError> {
+        if limit == 0 {
+            return Err(CoreQueryError::InvalidPattern("limit must be at least 1"));
+        }
         let graphs = session_scoped_graphs(self, pattern.graph, policy)?;
         let seek = after.map(decode_source_seek).transpose()?;
-        let start_idx = seek.map_or(0, |(_, bg, _)| graphs.binary_search(&bg).unwrap_or_else(|i| i));
-        let (mut rows, mut scanned_steps, mut last_pos, mut has_more) = (Vec::new(), 0_u64, None, false);
+        let start_idx = seek.map_or(0, |(_, bg, _)| {
+            graphs.binary_search(&bg).unwrap_or_else(|i| i)
+        });
+        let (mut rows, mut scanned_steps, mut last_pos, mut has_more) =
+            (Vec::new(), 0_u64, None, false);
         'graphs: for (offset, &graph) in graphs[start_idx..].iter().enumerate() {
-            let (order, prefix) = plan(&Pattern { graph, subject: pattern.subject.map(<[u8]>::to_vec), predicate: pattern.predicate.map(<[u8]>::to_vec), object: pattern.object.map(<[u8]>::to_vec) });
+            let (order, prefix) = plan(&Pattern {
+                graph,
+                subject: pattern.subject.map(<[u8]>::to_vec),
+                predicate: pattern.predicate.map(<[u8]>::to_vec),
+                object: pattern.object.map(<[u8]>::to_vec),
+            });
             let mut cur_lower_owned: Option<Vec<u8>> = None;
             let mut first_chunk = true;
             loop {
                 let need = limit.saturating_sub(rows.len());
                 if need == 0 {
-                    let (exists, cost) = self.prefix_exists(order, &prefix).map_err(|_| CoreQueryError::InvalidPattern("scan failed"))?;
+                    let (exists, cost) = self
+                        .prefix_exists(order, &prefix)
+                        .map_err(|_| CoreQueryError::InvalidPattern("scan failed"))?;
                     scanned_steps = scanned_steps.saturating_add(cost.scanned_rows);
-                    if exists { has_more = true; break 'graphs; }
+                    if exists {
+                        has_more = true;
+                        break 'graphs;
+                    }
                     break;
                 }
                 let lower = if let Some(ref last) = cur_lower_owned {
                     Bound::Excluded(last.as_slice())
-                } else if first_chunk && offset == 0 && let Some((inc, bg, bk)) = seek && bg == graph {
-                    if inc { Bound::Included(bk) } else { Bound::Excluded(bk) }
+                } else if first_chunk
+                    && offset == 0
+                    && let Some((inc, bg, bk)) = seek
+                    && bg == graph
+                {
+                    if inc {
+                        Bound::Included(bk)
+                    } else {
+                        Bound::Excluded(bk)
+                    }
                 } else {
                     Bound::Included(prefix.as_slice())
                 };
                 first_chunk = false;
-                let (pairs, graph_more, cost) = self.seek_after(order, &prefix, lower, need.min(ROW_CEILING)).map_err(|_| CoreQueryError::InvalidPattern("scan failed"))?;
+                let (pairs, graph_more, cost) = self
+                    .seek_after(order, &prefix, lower, need.min(ROW_CEILING))
+                    .map_err(|_| CoreQueryError::InvalidPattern("scan failed"))?;
                 let continuing_same_graph = graph_more && rows.len() + pairs.len() < limit;
-                scanned_steps = scanned_steps.saturating_add(cost.scanned_rows.saturating_sub(u64::from(continuing_same_graph)));
-                for (raw_key, triple) in pairs { rows.push(indexed_to_stored(&triple)?); last_pos = Some((graph, raw_key)); }
-                if !graph_more { break; }
-                if rows.len() >= limit { has_more = true; break 'graphs; }
+                scanned_steps = scanned_steps.saturating_add(
+                    cost.scanned_rows
+                        .saturating_sub(u64::from(continuing_same_graph)),
+                );
+                for (raw_key, triple) in pairs {
+                    rows.push(indexed_to_stored(&triple)?);
+                    last_pos = Some((graph, raw_key));
+                }
+                if !graph_more {
+                    break;
+                }
+                if rows.len() >= limit {
+                    has_more = true;
+                    break 'graphs;
+                }
                 cur_lower_owned = last_pos.as_ref().map(|(_, k)| k.clone());
-                if cur_lower_owned.is_none() { break; }
+                if cur_lower_owned.is_none() {
+                    break;
+                }
             }
         }
         Ok(PatternScanPage {
             rows,
-            next_after: if has_more { last_pos.map(|(g, k)| encode_source_seek(SOURCE_SEEK_EXCLUDED, g, &k)) } else { None },
+            next_after: if has_more {
+                last_pos.map(|(g, k)| encode_source_seek(SOURCE_SEEK_EXCLUDED, g, &k))
+            } else {
+                None
+            },
             scanned_steps,
         })
     }
-    fn contains_pattern(&self, pattern: &ByteTriplePattern<'_>, policy: &dyn GraphReadPolicy) -> Result<(bool, u64), CoreQueryError> {
+    fn contains_pattern(
+        &self,
+        pattern: &ByteTriplePattern<'_>,
+        policy: &dyn GraphReadPolicy,
+    ) -> Result<(bool, u64), CoreQueryError> {
         let graphs = session_scoped_graphs(self, pattern.graph, policy)?;
         let mut scanned_steps = 0_u64;
         for graph in graphs {
-            let (order, prefix) = plan(&Pattern { graph, subject: pattern.subject.map(<[u8]>::to_vec), predicate: pattern.predicate.map(<[u8]>::to_vec), object: pattern.object.map(<[u8]>::to_vec) });
-            let (exists, cost) = self.prefix_exists(order, &prefix).map_err(|_| CoreQueryError::InvalidPattern("probe failed"))?;
+            let (order, prefix) = plan(&Pattern {
+                graph,
+                subject: pattern.subject.map(<[u8]>::to_vec),
+                predicate: pattern.predicate.map(<[u8]>::to_vec),
+                object: pattern.object.map(<[u8]>::to_vec),
+            });
+            let (exists, cost) = self
+                .prefix_exists(order, &prefix)
+                .map_err(|_| CoreQueryError::InvalidPattern("probe failed"))?;
             scanned_steps = scanned_steps.saturating_add(cost.scanned_rows);
-            if exists { return Ok((true, scanned_steps)); }
+            if exists {
+                return Ok((true, scanned_steps));
+            }
         }
         Ok((false, scanned_steps))
     }
-    fn lookup_assertion(&self, id: &AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Option<StoredAssertion>, CoreQueryError> {
-        if id.tag != HashProfile::RawBlake3_256.tag() || !policy.may_read(&LogicalGraphId::new(id.graph)) { return Ok(None); }
-        self.lookup_assertion(&id.graph, AssertionKey { record: id.digest, index: id.index })
-            .map_err(|_| CoreQueryError::InvalidPattern("lookup failed"))?
-            .as_ref().map(indexed_to_stored).transpose()
+    fn lookup_assertion(
+        &self,
+        id: &AssertionRef,
+        policy: &dyn GraphReadPolicy,
+    ) -> Result<Option<StoredAssertion>, CoreQueryError> {
+        if id.tag != HashProfile::RawBlake3_256.tag()
+            || !policy.may_read(&LogicalGraphId::new(id.graph))
+        {
+            return Ok(None);
+        }
+        self.lookup_assertion(
+            &id.graph,
+            AssertionKey {
+                record: id.digest,
+                index: id.index,
+            },
+        )
+        .map_err(|_| CoreQueryError::InvalidPattern("lookup failed"))?
+        .as_ref()
+        .map(indexed_to_stored)
+        .transpose()
     }
-    fn lookup_assertions(&self, id: &AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Vec<StoredAssertion>, CoreQueryError> {
-        if id.tag != HashProfile::RawBlake3_256.tag() || !policy.may_read(&LogicalGraphId::new(id.graph)) { return Ok(Vec::new()); }
-        self.lookup_assertions(&id.graph, AssertionKey { record: id.digest, index: id.index })
-            .map_err(|_| CoreQueryError::InvalidPattern("lookup failed"))?
-            .iter().map(indexed_to_stored).collect()
+    fn lookup_assertions(
+        &self,
+        id: &AssertionRef,
+        policy: &dyn GraphReadPolicy,
+    ) -> Result<Vec<StoredAssertion>, CoreQueryError> {
+        if id.tag != HashProfile::RawBlake3_256.tag()
+            || !policy.may_read(&LogicalGraphId::new(id.graph))
+        {
+            return Ok(Vec::new());
+        }
+        self.lookup_assertions(
+            &id.graph,
+            AssertionKey {
+                record: id.digest,
+                index: id.index,
+            },
+        )
+        .map_err(|_| CoreQueryError::InvalidPattern("lookup failed"))?
+        .iter()
+        .map(indexed_to_stored)
+        .collect()
     }
-    fn resume_token(&self, a: &StoredAssertion, pat: &ByteTriplePattern<'_>, inc: bool) -> Result<Option<Vec<u8>>, CoreQueryError> {
+    fn resume_token(
+        &self,
+        a: &StoredAssertion,
+        pat: &ByteTriplePattern<'_>,
+        inc: bool,
+    ) -> Result<Option<Vec<u8>>, CoreQueryError> {
         let t = IndexedTriple {
-            key: AssertionKey { record: *a.record.content_id().digest(), index: a.index },
+            key: AssertionKey {
+                record: *a.record.content_id().digest(),
+                index: a.index,
+            },
             graph: *a.graph.as_bytes(),
             subject: canonical_term_bytes(&a.triple.subject)?,
             predicate: canonical_term_bytes(&a.triple.predicate)?,
             object: canonical_term_bytes(&a.triple.object)?,
         };
-        let (order, _) = plan(&Pattern { graph: t.graph, subject: pat.subject.map(<[u8]>::to_vec), predicate: pat.predicate.map(<[u8]>::to_vec), object: pat.object.map(<[u8]>::to_vec) });
-        Ok(Some(encode_source_seek(if inc { SOURCE_SEEK_INCLUDED } else { SOURCE_SEEK_EXCLUDED }, t.graph, &row_key(&t, order))))
+        let (order, _) = plan(&Pattern {
+            graph: t.graph,
+            subject: pat.subject.map(<[u8]>::to_vec),
+            predicate: pat.predicate.map(<[u8]>::to_vec),
+            object: pat.object.map(<[u8]>::to_vec),
+        });
+        Ok(Some(encode_source_seek(
+            if inc {
+                SOURCE_SEEK_INCLUDED
+            } else {
+                SOURCE_SEEK_EXCLUDED
+            },
+            t.graph,
+            &row_key(&t, order),
+        )))
     }
 }
 
 impl TriplePatternSource for GraphIndex {
     fn readable_graphs(&self, p: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, CoreQueryError> {
-        let session = self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?;
+        let session = self
+            .open_read_session()
+            .map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?;
         TriplePatternSource::readable_graphs(&session, p)
     }
-    fn visible_frontier(&self, p: &dyn GraphReadPolicy) -> Result<Frontier, CoreQueryError> { self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?.visible_frontier(p) }
-    fn scan_pattern(&self, pat: &ByteTriplePattern<'_>, p: &dyn GraphReadPolicy, a: Option<&[u8]>, l: usize) -> Result<PatternScanPage, CoreQueryError> { self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?.scan_pattern(pat, p, a, l) }
-    fn contains_pattern(&self, pat: &ByteTriplePattern<'_>, p: &dyn GraphReadPolicy) -> Result<(bool, u64), CoreQueryError> { self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?.contains_pattern(pat, p) }
-    fn lookup_assertion(&self, id: &AssertionRef, p: &dyn GraphReadPolicy) -> Result<Option<StoredAssertion>, CoreQueryError> {
-        let session = self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?;
+    fn visible_frontier(&self, p: &dyn GraphReadPolicy) -> Result<Frontier, CoreQueryError> {
+        self.open_read_session()
+            .map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?
+            .visible_frontier(p)
+    }
+    fn scan_pattern(
+        &self,
+        pat: &ByteTriplePattern<'_>,
+        p: &dyn GraphReadPolicy,
+        a: Option<&[u8]>,
+        l: usize,
+    ) -> Result<PatternScanPage, CoreQueryError> {
+        self.open_read_session()
+            .map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?
+            .scan_pattern(pat, p, a, l)
+    }
+    fn contains_pattern(
+        &self,
+        pat: &ByteTriplePattern<'_>,
+        p: &dyn GraphReadPolicy,
+    ) -> Result<(bool, u64), CoreQueryError> {
+        self.open_read_session()
+            .map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?
+            .contains_pattern(pat, p)
+    }
+    fn lookup_assertion(
+        &self,
+        id: &AssertionRef,
+        p: &dyn GraphReadPolicy,
+    ) -> Result<Option<StoredAssertion>, CoreQueryError> {
+        let session = self
+            .open_read_session()
+            .map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?;
         TriplePatternSource::lookup_assertion(&session, id, p)
     }
-    fn lookup_assertions(&self, id: &AssertionRef, p: &dyn GraphReadPolicy) -> Result<Vec<StoredAssertion>, CoreQueryError> {
-        let session = self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?;
+    fn lookup_assertions(
+        &self,
+        id: &AssertionRef,
+        p: &dyn GraphReadPolicy,
+    ) -> Result<Vec<StoredAssertion>, CoreQueryError> {
+        let session = self
+            .open_read_session()
+            .map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?;
         TriplePatternSource::lookup_assertions(&session, id, p)
     }
-    fn resume_token(&self, a: &StoredAssertion, pat: &ByteTriplePattern<'_>, inc: bool) -> Result<Option<Vec<u8>>, CoreQueryError> { self.open_read_session().map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?.resume_token(a, pat, inc) }
+    fn resume_token(
+        &self,
+        a: &StoredAssertion,
+        pat: &ByteTriplePattern<'_>,
+        inc: bool,
+    ) -> Result<Option<Vec<u8>>, CoreQueryError> {
+        self.open_read_session()
+            .map_err(|_| CoreQueryError::InvalidPattern("unavailable"))?
+            .resume_token(a, pat, inc)
+    }
 }
 
 /// Evaluates a stratified Datalog [`Program`] directly against [`GraphIndex`] inside one [`GraphReadSession`].
@@ -1926,9 +2352,16 @@ impl TriplePatternSource for GraphIndex {
 /// # Errors
 ///
 /// [`DatalogError`] on invalid/unstratified programs, blown limits, or unavailable index.
-pub fn evaluate_datalog(program: &Program, index: &GraphIndex, policy: &dyn GraphReadPolicy, limits: &DatalogLimits) -> Result<Evaluation, DatalogError> {
+pub fn evaluate_datalog(
+    program: &Program,
+    index: &GraphIndex,
+    policy: &dyn GraphReadPolicy,
+    limits: &DatalogLimits,
+) -> Result<Evaluation, DatalogError> {
     let compiled = compile(program)?;
-    let session = index.open_read_session().map_err(|_| DatalogError::InvalidProgram("graph index unavailable"))?;
+    let session = index
+        .open_read_session()
+        .map_err(|_| DatalogError::InvalidProgram("graph index unavailable"))?;
     evaluate_with_source(&compiled, &session, policy, limits)
 }
 
@@ -1996,7 +2429,10 @@ fn execute_scoped_secondary<T>(
     digest: [u8; 32],
     after: Option<&[u8]>,
     limit: usize,
-    scan: impl FnOnce(&GraphReadSession<'_>, Option<&Continuation>) -> Result<SecondaryScanPage<T>, IndexError>,
+    scan: impl FnOnce(
+        &GraphReadSession<'_>,
+        Option<&Continuation>,
+    ) -> Result<SecondaryScanPage<T>, IndexError>,
 ) -> Result<PolicySecondaryPage<T>, QueryError> {
     if limit == 0 || limit > ROW_CEILING {
         return Err(IndexError::LimitOutOfRange(limit).into());
@@ -2013,19 +2449,36 @@ fn execute_scoped_secondary<T>(
     let cont = match after {
         Some(bytes) => {
             let c = check_keyset_v2_cursor(bytes, &digest, &anchor, policy_epoch, &scope)?;
-            if c.last_key.is_empty() { return Err(QueryError::CursorMismatch); }
+            if c.last_key.is_empty() {
+                return Err(QueryError::CursorMismatch);
+            }
             Some(Continuation::from_bytes(c.last_key))
         }
         None => None,
     };
     if !readable_target {
-        return Ok(PolicySecondaryPage { rows: Vec::new(), next_cursor: None, cost: ScanCost::default() });
+        return Ok(PolicySecondaryPage {
+            rows: Vec::new(),
+            next_cursor: None,
+            cost: ScanCost::default(),
+        });
     }
     let page = scan(&session, cont.as_ref())?;
-    let next_cursor = page.next.map(|c| KeysetCursorV2 {
-        query_digest: digest, snapshot_anchor: anchor, policy_epoch, cap_scope_hash: scope, last_key: c.as_bytes().to_vec(),
-    }.encode());
-    Ok(PolicySecondaryPage { rows: page.rows, next_cursor, cost: page.cost })
+    let next_cursor = page.next.map(|c| {
+        KeysetCursorV2 {
+            query_digest: digest,
+            snapshot_anchor: anchor,
+            policy_epoch,
+            cap_scope_hash: scope,
+            last_key: c.as_bytes().to_vec(),
+        }
+        .encode()
+    });
+    Ok(PolicySecondaryPage {
+        rows: page.rows,
+        next_cursor,
+        cost: page.cost,
+    })
 }
 
 /// Executes [`TypeTimeQuery`] with `GraphReadPolicy`, `LowDisclosure`, and `KeysetCursorV2`.
@@ -2034,19 +2487,39 @@ fn execute_scoped_secondary<T>(
 ///
 /// [`QueryError`] on invalid limit, unauthorized graph, bad/expired cursor, or index error.
 pub fn execute_type_time(
-    query: &TypeTimeQuery, index: &GraphIndex, policy: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize,
+    query: &TypeTimeQuery,
+    index: &GraphIndex,
+    policy: &dyn GraphReadPolicy,
+    after: Option<&[u8]>,
+    limit: usize,
 ) -> Result<PolicySecondaryPage<TypeTimeEntry>, QueryError> {
     let mut h = blake3::Hasher::new_derive_key(TYPE_TIME_DOMAIN);
     h.update(&query.graph);
     h.update(&(query.type_tag.len() as u64).to_be_bytes());
     h.update(&query.type_tag);
     h.update(&[u8::from(query.time_start.is_some())]);
-    if let Some(s) = query.time_start { h.update(&s.to_be_bytes()); }
+    if let Some(s) = query.time_start {
+        h.update(&s.to_be_bytes());
+    }
     h.update(&[u8::from(query.time_end.is_some())]);
-    if let Some(e) = query.time_end { h.update(&e.to_be_bytes()); }
-    h.update(&[match query.direction { crate::graph_index::ScanDirection::Asc => 0, crate::graph_index::ScanDirection::Desc => 1 }]);
+    if let Some(e) = query.time_end {
+        h.update(&e.to_be_bytes());
+    }
+    h.update(&[match query.direction {
+        crate::graph_index::ScanDirection::Asc => 0,
+        crate::graph_index::ScanDirection::Desc => 1,
+    }]);
     h.update(&[u8::from(query.include_retracted)]);
-    execute_scoped_secondary(index, policy, query.graph, SecondaryKind::TypeTime, *h.finalize().as_bytes(), after, limit, |s, c| s.scan_type_time(query, c, limit))
+    execute_scoped_secondary(
+        index,
+        policy,
+        query.graph,
+        SecondaryKind::TypeTime,
+        *h.finalize().as_bytes(),
+        after,
+        limit,
+        |s, c| s.scan_type_time(query, c, limit),
+    )
 }
 
 /// Executes [`AuthorSeqQuery`] with `GraphReadPolicy`, `LowDisclosure`, and `KeysetCursorV2`.
@@ -2055,18 +2528,38 @@ pub fn execute_type_time(
 ///
 /// [`QueryError`] on invalid limit, unauthorized graph, bad/expired cursor, or index error.
 pub fn execute_author_seq(
-    query: &AuthorSeqQuery, index: &GraphIndex, policy: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize,
+    query: &AuthorSeqQuery,
+    index: &GraphIndex,
+    policy: &dyn GraphReadPolicy,
+    after: Option<&[u8]>,
+    limit: usize,
 ) -> Result<PolicySecondaryPage<AuthorSeqEntry>, QueryError> {
     let mut h = blake3::Hasher::new_derive_key(AUTHOR_SEQ_DOMAIN);
     h.update(&query.graph);
     h.update(&query.author_pk);
     h.update(&[u8::from(query.seq_start.is_some())]);
-    if let Some(s) = query.seq_start { h.update(&s.to_be_bytes()); }
+    if let Some(s) = query.seq_start {
+        h.update(&s.to_be_bytes());
+    }
     h.update(&[u8::from(query.seq_end.is_some())]);
-    if let Some(e) = query.seq_end { h.update(&e.to_be_bytes()); }
-    h.update(&[match query.direction { crate::graph_index::ScanDirection::Asc => 0, crate::graph_index::ScanDirection::Desc => 1 }]);
+    if let Some(e) = query.seq_end {
+        h.update(&e.to_be_bytes());
+    }
+    h.update(&[match query.direction {
+        crate::graph_index::ScanDirection::Asc => 0,
+        crate::graph_index::ScanDirection::Desc => 1,
+    }]);
     h.update(&[u8::from(query.include_retracted)]);
-    execute_scoped_secondary(index, policy, query.graph, SecondaryKind::AuthorSeq, *h.finalize().as_bytes(), after, limit, |s, c| s.scan_author_seq(query, c, limit))
+    execute_scoped_secondary(
+        index,
+        policy,
+        query.graph,
+        SecondaryKind::AuthorSeq,
+        *h.finalize().as_bytes(),
+        after,
+        limit,
+        |s, c| s.scan_author_seq(query, c, limit),
+    )
 }
 
 /// Executes [`Willow3dQuery`] with `GraphReadPolicy`, `LowDisclosure`, and `KeysetCursorV2`.
@@ -2075,20 +2568,45 @@ pub fn execute_author_seq(
 ///
 /// [`QueryError`] on invalid limit, unauthorized namespace, bad/expired cursor, or index error.
 pub fn execute_willow_3d(
-    query: &Willow3dQuery, index: &GraphIndex, policy: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize,
+    query: &Willow3dQuery,
+    index: &GraphIndex,
+    policy: &dyn GraphReadPolicy,
+    after: Option<&[u8]>,
+    limit: usize,
 ) -> Result<PolicySecondaryPage<WillowEntry>, QueryError> {
     let mut h = blake3::Hasher::new_derive_key(WILLOW_3D_DOMAIN);
     h.update(&query.namespace_id);
-    match query.subspace_id { Some(sub) => { h.update(&[1]); h.update(&sub); } None => { h.update(&[0]); } }
+    match query.subspace_id {
+        Some(sub) => {
+            h.update(&[1]);
+            h.update(&sub);
+        }
+        None => {
+            h.update(&[0]);
+        }
+    }
     h.update(&(query.path_prefix.len() as u64).to_be_bytes());
     h.update(&query.path_prefix);
     h.update(&[u8::from(query.exact_path)]);
     h.update(&[u8::from(query.time_start.is_some())]);
-    if let Some(s) = query.time_start { h.update(&s.to_be_bytes()); }
+    if let Some(s) = query.time_start {
+        h.update(&s.to_be_bytes());
+    }
     h.update(&[u8::from(query.time_end.is_some())]);
-    if let Some(e) = query.time_end { h.update(&e.to_be_bytes()); }
+    if let Some(e) = query.time_end {
+        h.update(&e.to_be_bytes());
+    }
     h.update(&[u8::from(query.include_retracted)]);
-    execute_scoped_secondary(index, policy, query.namespace_id, SecondaryKind::Willow3d, *h.finalize().as_bytes(), after, limit, |s, c| s.scan_willow_3d(query, c, limit))
+    execute_scoped_secondary(
+        index,
+        policy,
+        query.namespace_id,
+        SecondaryKind::Willow3d,
+        *h.finalize().as_bytes(),
+        after,
+        limit,
+        |s, c| s.scan_willow_3d(query, c, limit),
+    )
 }
 
 #[cfg(test)]
@@ -2125,10 +2643,15 @@ mod regression_tests {
             NEXT_PATH.fetch_add(1, Ordering::Relaxed)
         ))
     }
-    fn term(s: &str) -> Term { Term::typed(1, s.as_bytes().to_vec()) }
+    fn term(s: &str) -> Term {
+        Term::typed(1, s.as_bytes().to_vec())
+    }
     fn idx(rec: u8, idx_pos: u32, g: [u8; 32], s: &str, p: &str, o: &str) -> IndexedTriple {
         IndexedTriple {
-            key: AssertionKey { record: [rec; 32], index: idx_pos },
+            key: AssertionKey {
+                record: [rec; 32],
+                index: idx_pos,
+            },
             graph: g,
             subject: term(s).to_bytes().unwrap(),
             predicate: term(p).to_bytes().unwrap(),
@@ -2137,9 +2660,15 @@ mod regression_tests {
     }
     struct Pol(BTreeSet<[u8; 32]>, u64, DisclosureProfile);
     impl GraphReadPolicy for Pol {
-        fn may_read(&self, g: &LogicalGraphId) -> bool { self.0.contains(g.as_bytes()) }
-        fn authority_generation(&self) -> u64 { self.1 }
-        fn disclosure_profile(&self) -> DisclosureProfile { self.2 }
+        fn may_read(&self, g: &LogicalGraphId) -> bool {
+            self.0.contains(g.as_bytes())
+        }
+        fn authority_generation(&self) -> u64 {
+            self.1
+        }
+        fn disclosure_profile(&self) -> DisclosureProfile {
+            self.2
+        }
     }
 
     /// Regression test (Wave 1 Reviewer 2 Finding 1 / Challenger 1 FAIL-4 / Challenger 2 FAIL-3):
@@ -2150,44 +2679,194 @@ mod regression_tests {
         let g1 = [1u8; 32];
         let path = tmp_path("sec");
         let index = GraphIndex::open(&path).unwrap();
-        index.rebuild_all(IndexBatch {
-            type_time: vec![
-                TypeTimeEntry { graph: g1, type_tag: b"t".to_vec(), created_or_seq: 10, subject_id: b"a".to_vec(), key: AssertionKey { record: [1; 32], index: 0 }, summary_bytes: b"s1".to_vec() },
-                TypeTimeEntry { graph: g1, type_tag: b"t".to_vec(), created_or_seq: 20, subject_id: b"b".to_vec(), key: AssertionKey { record: [2; 32], index: 0 }, summary_bytes: b"s2".to_vec() },
-            ],
-            author_seq: vec![
-                AuthorSeqEntry { graph: g1, author_pk: [7; 32], seq: 1, key: AssertionKey { record: [3; 32], index: 0 } },
-                AuthorSeqEntry { graph: g1, author_pk: [7; 32], seq: 3, key: AssertionKey { record: [4; 32], index: 0 } },
-            ],
-            willow_3d: vec![
-                WillowEntry { namespace_id: g1, subspace_id: [8; 32], path: b"a".to_vec(), timestamp: 10, record: [5; 32], payload_digest: [1; 32], payload_len: 1, auth_ref: [1; 32] },
-                WillowEntry { namespace_id: g1, subspace_id: [8; 32], path: b"b".to_vec(), timestamp: 20, record: [6; 32], payload_digest: [2; 32], payload_len: 2, auth_ref: [2; 32] },
-                WillowEntry { namespace_id: g1, subspace_id: [8; 32], path: b"c".to_vec(), timestamp: 30, record: [7; 32], payload_digest: [3; 32], payload_len: 3, auth_ref: [3; 32] },
-            ],
-            ..IndexBatch::default()
-        }).unwrap();
+        index
+            .rebuild_all(IndexBatch {
+                type_time: vec![
+                    TypeTimeEntry {
+                        graph: g1,
+                        type_tag: b"t".to_vec(),
+                        created_or_seq: 10,
+                        subject_id: b"a".to_vec(),
+                        key: AssertionKey {
+                            record: [1; 32],
+                            index: 0,
+                        },
+                        summary_bytes: b"s1".to_vec(),
+                    },
+                    TypeTimeEntry {
+                        graph: g1,
+                        type_tag: b"t".to_vec(),
+                        created_or_seq: 20,
+                        subject_id: b"b".to_vec(),
+                        key: AssertionKey {
+                            record: [2; 32],
+                            index: 0,
+                        },
+                        summary_bytes: b"s2".to_vec(),
+                    },
+                ],
+                author_seq: vec![
+                    AuthorSeqEntry {
+                        graph: g1,
+                        author_pk: [7; 32],
+                        seq: 1,
+                        key: AssertionKey {
+                            record: [3; 32],
+                            index: 0,
+                        },
+                    },
+                    AuthorSeqEntry {
+                        graph: g1,
+                        author_pk: [7; 32],
+                        seq: 3,
+                        key: AssertionKey {
+                            record: [4; 32],
+                            index: 0,
+                        },
+                    },
+                ],
+                willow_3d: vec![
+                    WillowEntry {
+                        namespace_id: g1,
+                        subspace_id: [8; 32],
+                        path: b"a".to_vec(),
+                        timestamp: 10,
+                        record: [5; 32],
+                        payload_digest: [1; 32],
+                        payload_len: 1,
+                        auth_ref: [1; 32],
+                    },
+                    WillowEntry {
+                        namespace_id: g1,
+                        subspace_id: [8; 32],
+                        path: b"b".to_vec(),
+                        timestamp: 20,
+                        record: [6; 32],
+                        payload_digest: [2; 32],
+                        payload_len: 2,
+                        auth_ref: [2; 32],
+                    },
+                    WillowEntry {
+                        namespace_id: g1,
+                        subspace_id: [8; 32],
+                        path: b"c".to_vec(),
+                        timestamp: 30,
+                        record: [7; 32],
+                        payload_digest: [3; 32],
+                        payload_len: 3,
+                        auth_ref: [3; 32],
+                    },
+                ],
+                ..IndexBatch::default()
+            })
+            .unwrap();
         let allow = Pol(BTreeSet::from([g1]), 1, DisclosureProfile::LowDisclosure);
         let deny = Pol(BTreeSet::new(), 1, DisclosureProfile::LowDisclosure);
 
-        let ttq = TypeTimeQuery { graph: g1, type_tag: b"t".to_vec(), time_start: None, time_end: None, direction: ScanDirection::Asc, include_retracted: false };
-        let tt_cur = execute_type_time(&ttq, &index, &allow, None, 1).unwrap().next_cursor.unwrap();
-        assert!(matches!(execute_type_time(&ttq, &index, &deny, Some(&tt_cur), 1), Err(QueryError::CursorExpired)));
-        index.append_type_time([TypeTimeEntry { graph: g1, type_tag: b"t".to_vec(), created_or_seq: 15, subject_id: b"m".to_vec(), key: AssertionKey { record: [9; 32], index: 0 }, summary_bytes: b"sm".to_vec() }]).unwrap();
-        assert!(matches!(execute_type_time(&ttq, &index, &allow, Some(&tt_cur), 1), Err(QueryError::CursorExpired)));
+        let ttq = TypeTimeQuery {
+            graph: g1,
+            type_tag: b"t".to_vec(),
+            time_start: None,
+            time_end: None,
+            direction: ScanDirection::Asc,
+            include_retracted: false,
+        };
+        let tt_cur = execute_type_time(&ttq, &index, &allow, None, 1)
+            .unwrap()
+            .next_cursor
+            .unwrap();
+        assert!(matches!(
+            execute_type_time(&ttq, &index, &deny, Some(&tt_cur), 1),
+            Err(QueryError::CursorExpired)
+        ));
+        index
+            .append_type_time([TypeTimeEntry {
+                graph: g1,
+                type_tag: b"t".to_vec(),
+                created_or_seq: 15,
+                subject_id: b"m".to_vec(),
+                key: AssertionKey {
+                    record: [9; 32],
+                    index: 0,
+                },
+                summary_bytes: b"sm".to_vec(),
+            }])
+            .unwrap();
+        assert!(matches!(
+            execute_type_time(&ttq, &index, &allow, Some(&tt_cur), 1),
+            Err(QueryError::CursorExpired)
+        ));
 
-        let asq = AuthorSeqQuery { graph: g1, author_pk: [7; 32], seq_start: None, seq_end: None, direction: ScanDirection::Asc, include_retracted: false };
-        let as_cur = execute_author_seq(&asq, &index, &allow, None, 1).unwrap().next_cursor.unwrap();
-        index.append_author_seq([AuthorSeqEntry { graph: g1, author_pk: [7; 32], seq: 2, key: AssertionKey { record: [10; 32], index: 0 } }]).unwrap();
-        assert!(matches!(execute_author_seq(&asq, &index, &allow, Some(&as_cur), 1), Err(QueryError::CursorExpired)));
+        let asq = AuthorSeqQuery {
+            graph: g1,
+            author_pk: [7; 32],
+            seq_start: None,
+            seq_end: None,
+            direction: ScanDirection::Asc,
+            include_retracted: false,
+        };
+        let as_cur = execute_author_seq(&asq, &index, &allow, None, 1)
+            .unwrap()
+            .next_cursor
+            .unwrap();
+        index
+            .append_author_seq([AuthorSeqEntry {
+                graph: g1,
+                author_pk: [7; 32],
+                seq: 2,
+                key: AssertionKey {
+                    record: [10; 32],
+                    index: 0,
+                },
+            }])
+            .unwrap();
+        assert!(matches!(
+            execute_author_seq(&asq, &index, &allow, Some(&as_cur), 1),
+            Err(QueryError::CursorExpired)
+        ));
 
-        let wq = Willow3dQuery { namespace_id: g1, subspace_id: None, path_prefix: Vec::new(), exact_path: false, time_start: None, time_end: None, include_retracted: false };
-        let w_cur = execute_willow_3d(&wq, &index, &allow, None, 1).unwrap().next_cursor.unwrap();
-        assert_eq!(index.prune_willow_prefix(g1, None, b"b", false, 25).unwrap(), 1);
-        assert!(matches!(execute_willow_3d(&wq, &index, &allow, Some(&w_cur), 1), Err(QueryError::CursorExpired)));
+        let wq = Willow3dQuery {
+            namespace_id: g1,
+            subspace_id: None,
+            path_prefix: Vec::new(),
+            exact_path: false,
+            time_start: None,
+            time_end: None,
+            include_retracted: false,
+        };
+        let w_cur = execute_willow_3d(&wq, &index, &allow, None, 1)
+            .unwrap()
+            .next_cursor
+            .unwrap();
+        assert_eq!(
+            index
+                .prune_willow_prefix(g1, None, b"b", false, 25)
+                .unwrap(),
+            1
+        );
+        assert!(matches!(
+            execute_willow_3d(&wq, &index, &allow, Some(&w_cur), 1),
+            Err(QueryError::CursorExpired)
+        ));
 
-        let tt_cur2 = execute_type_time(&ttq, &index, &allow, None, 1).unwrap().next_cursor.unwrap();
-        index.retract(RetractionEntry::assertion(g1, AssertionKey { record: [2; 32], index: 0 }, [99; 32])).unwrap();
-        assert!(matches!(execute_type_time(&ttq, &index, &allow, Some(&tt_cur2), 1), Err(QueryError::CursorExpired)));
+        let tt_cur2 = execute_type_time(&ttq, &index, &allow, None, 1)
+            .unwrap()
+            .next_cursor
+            .unwrap();
+        index
+            .retract(RetractionEntry::assertion(
+                g1,
+                AssertionKey {
+                    record: [2; 32],
+                    index: 0,
+                },
+                [99; 32],
+            ))
+            .unwrap();
+        assert!(matches!(
+            execute_type_time(&ttq, &index, &allow, Some(&tt_cur2), 1),
+            Err(QueryError::CursorExpired)
+        ));
 
         drop(index);
         let _ = std::fs::remove_file(path);
@@ -2197,6 +2876,7 @@ mod regression_tests {
     /// colliding (graph, record, index) rows paginate completely in GraphJoinIR and run_with_source,
     /// and forged non-RawBlake3_256 HashProfile tags are rejected as CursorMismatch.
     #[test]
+    #[expect(clippy::panic)]
     fn colliding_assertion_keys_paginate_completely_and_forged_tag_rejected() {
         let g1 = [1u8; 32];
         let s = Variable::new("s").unwrap();
@@ -2206,13 +2886,20 @@ mod regression_tests {
         // PROBE 2A: [t1, t2, t3] where t1 and t2 share (g1, [5;32], 0).
         let path = tmp_path("col-a");
         let index = GraphIndex::open(&path).unwrap();
-        index.rebuild([
-            idx(5, 0, g1, "s00", "p", "v"),
-            idx(5, 0, g1, "s01", "p", "v"),
-            idx(6, 0, g1, "s99", "p", "v"),
-        ]).unwrap();
+        index
+            .rebuild([
+                idx(5, 0, g1, "s00", "p", "v"),
+                idx(5, 0, g1, "s01", "p", "v"),
+                idx(6, 0, g1, "s99", "p", "v"),
+            ])
+            .unwrap();
         let q = CoreQuery {
-            patterns: vec![TriplePattern { graph: Some(LogicalGraphId::new(g1)), subject: Some(TermPattern::Var(s.clone())), predicate: Some(TermPattern::Exact(term("p"))), object: Some(TermPattern::Exact(term("v"))) }],
+            patterns: vec![TriplePattern {
+                graph: Some(LogicalGraphId::new(g1)),
+                subject: Some(TermPattern::Var(s.clone())),
+                predicate: Some(TermPattern::Exact(term("p"))),
+                object: Some(TermPattern::Exact(term("v"))),
+            }],
             projection: vec![s.clone()],
             limit: Some(1),
             cursor: None,
@@ -2224,7 +2911,10 @@ mod regression_tests {
             let page = run_core_query(&qq, &index, &pol, &Profile::INITIAL).unwrap();
             ir_iters += 1;
             ir_rows.extend(page.rows.into_iter().map(|r| r.values[0].clone()));
-            match page.next_cursor { Some(c) => cur = Some(c), None => break }
+            match page.next_cursor {
+                Some(c) => cur = Some(c),
+                None => break,
+            }
         }
         assert_eq!(ir_rows.len(), 3);
         assert_eq!(ir_iters, 3);
@@ -2237,7 +2927,10 @@ mod regression_tests {
             let page = run_with_source(&qq, &session, &pol, &Profile::INITIAL).unwrap();
             src_iters += 1;
             src_rows.extend(page.rows.into_iter().map(|r| r.values[0].clone()));
-            match page.next_cursor { Some(c) => cur = Some(c), None => break }
+            match page.next_cursor {
+                Some(c) => cur = Some(c),
+                None => break,
+            }
         }
         assert_eq!(src_rows.len(), 3);
         assert_eq!(src_iters, 3);
@@ -2252,12 +2945,16 @@ mod regression_tests {
         ] {
             let path = tmp_path(tag);
             let index = GraphIndex::open(&path).unwrap();
-            index.rebuild([
-                idx(1, 0, g1, a.0, a.1, a.2),
-                idx(1, 0, g1, b.0, b.1, b.2),
-            ]).unwrap();
+            index
+                .rebuild([idx(1, 0, g1, a.0, a.1, a.2), idx(1, 0, g1, b.0, b.1, b.2)])
+                .unwrap();
             let q = CoreQuery {
-                patterns: vec![TriplePattern { graph: Some(LogicalGraphId::new(g1)), subject: Some(TermPattern::Var(s.clone())), predicate: Some(TermPattern::Exact(term("p"))), object: Some(TermPattern::Var(o.clone())) }],
+                patterns: vec![TriplePattern {
+                    graph: Some(LogicalGraphId::new(g1)),
+                    subject: Some(TermPattern::Var(s.clone())),
+                    predicate: Some(TermPattern::Exact(term("p"))),
+                    object: Some(TermPattern::Var(o.clone())),
+                }],
                 projection: vec![s.clone(), o.clone()],
                 limit: Some(1),
                 cursor: None,
@@ -2266,9 +2963,15 @@ mod regression_tests {
             loop {
                 let mut qq = q.clone();
                 qq.cursor = cur;
-                let page = GraphJoinIR::new(qq).unwrap().execute(&index, &pol, &Profile::INITIAL).unwrap();
+                let page = GraphJoinIR::new(qq)
+                    .unwrap()
+                    .execute(&index, &pol, &Profile::INITIAL)
+                    .unwrap();
                 rows += page.rows.len();
-                match page.next_cursor { Some(c) => cur = Some(c), None => break }
+                match page.next_cursor {
+                    Some(c) => cur = Some(c),
+                    None => break,
+                }
             }
             assert_eq!(rows, 2, "{tag} dropped a colliding row");
             drop(index);
@@ -2278,23 +2981,39 @@ mod regression_tests {
         // Forged HashProfile::AtlasChunkSha256Utf8 tag bypass (PROBE 2D / FAIL-7)
         let path = tmp_path("tag");
         let index = GraphIndex::open(&path).unwrap();
-        index.rebuild([idx(1, 0, g1, "a", "p", "1"), idx(2, 0, g1, "b", "p", "2")]).unwrap();
+        index
+            .rebuild([idx(1, 0, g1, "a", "p", "1"), idx(2, 0, g1, "b", "p", "2")])
+            .unwrap();
         let q = CoreQuery {
-            patterns: vec![TriplePattern { graph: Some(LogicalGraphId::new(g1)), subject: Some(TermPattern::Var(s.clone())), predicate: Some(TermPattern::Exact(term("p"))), object: Some(TermPattern::Var(o)) }],
+            patterns: vec![TriplePattern {
+                graph: Some(LogicalGraphId::new(g1)),
+                subject: Some(TermPattern::Var(s.clone())),
+                predicate: Some(TermPattern::Exact(term("p"))),
+                object: Some(TermPattern::Var(o)),
+            }],
             projection: vec![s],
             limit: Some(1),
             cursor: None,
         };
         let p1 = run_core_query(&q, &index, &pol, &Profile::INITIAL).unwrap();
-        let Value::Array(mut fields) = decode_canonical(p1.next_cursor.unwrap().as_bytes()).unwrap() else { panic!("expected array"); };
+        let Value::Array(mut fields) =
+            decode_canonical(p1.next_cursor.unwrap().as_bytes()).unwrap()
+        else {
+            panic!("expected array");
+        };
         if let Value::Array(ref mut refs) = fields[5]
             && let Value::Array(ref mut aref) = refs[0]
         {
             aref[1] = Value::UInt(u64::from(HashProfile::AtlasChunkSha256Utf8.tag()));
         }
         let mut forged = q;
-        forged.cursor = Some(Cursor::from_bytes(encode_canonical(&Value::Array(fields)).unwrap()));
-        assert!(matches!(run_core_query(&forged, &index, &pol, &Profile::INITIAL), Err(QueryError::CursorMismatch)));
+        forged.cursor = Some(Cursor::from_bytes(
+            encode_canonical(&Value::Array(fields)).unwrap(),
+        ));
+        assert!(matches!(
+            run_core_query(&forged, &index, &pol, &Profile::INITIAL),
+            Err(QueryError::CursorMismatch)
+        ));
         drop(index);
         let _ = std::fs::remove_file(path);
     }
@@ -2313,27 +3032,55 @@ mod regression_tests {
             let s = format!("a{i:03}");
             let r = [(i + 1) as u8; 32];
             triples.push(IndexedTriple {
-                key: AssertionKey { record: r, index: 0 },
+                key: AssertionKey {
+                    record: r,
+                    index: 0,
+                },
                 graph: g1,
                 subject: term(&s).to_bytes().unwrap(),
                 predicate: term("p").to_bytes().unwrap(),
                 object: term("v").to_bytes().unwrap(),
             });
-            retractions.push(RetractionEntry::assertion(g1, AssertionKey { record: r, index: 0 }, [99; 32]));
+            retractions.push(RetractionEntry::assertion(
+                g1,
+                AssertionKey {
+                    record: r,
+                    index: 0,
+                },
+                [99; 32],
+            ));
         }
         triples.push(idx(200, 0, g1, "z999", "p", "v"));
-        index.rebuild_all(IndexBatch { triples, retractions, ..IndexBatch::default() }).unwrap();
+        index
+            .rebuild_all(IndexBatch {
+                triples,
+                retractions,
+                ..IndexBatch::default()
+            })
+            .unwrap();
 
         let s = Variable::new("s").unwrap();
         let q = CoreQuery {
-            patterns: vec![TriplePattern { graph: Some(LogicalGraphId::new(g1)), subject: Some(TermPattern::Var(s.clone())), predicate: Some(TermPattern::Exact(term("p"))), object: Some(TermPattern::Exact(term("v"))) }],
+            patterns: vec![TriplePattern {
+                graph: Some(LogicalGraphId::new(g1)),
+                subject: Some(TermPattern::Var(s.clone())),
+                predicate: Some(TermPattern::Exact(term("p"))),
+                object: Some(TermPattern::Exact(term("v"))),
+            }],
             projection: vec![s],
             limit: Some(1),
             cursor: None,
         };
         let pol = Pol(BTreeSet::from([g1]), 1, DisclosureProfile::LowDisclosure);
-        let tight = Profile { page_default: 1, row_ceiling: 10, max_steps: 10 };
-        assert!(matches!(run_core_query(&q, &index, &pol, &tight), Err(QueryError::BudgetExceeded { .. })));
+        let tight = Profile {
+            page_default: 1,
+            row_ceiling: 10,
+            max_steps: 10,
+        };
+        assert!(matches!(
+            run_core_query(&q, &index, &pol, &tight),
+            Err(QueryError::BudgetExceeded { .. })
+        ));
         drop(index);
         let _ = std::fs::remove_file(path);
 
@@ -2344,7 +3091,10 @@ mod regression_tests {
             let mut rec = [0u8; 32];
             rec[..4].copy_from_slice(&i.to_be_bytes());
             rows2.push(IndexedTriple {
-                key: AssertionKey { record: rec, index: 0 },
+                key: AssertionKey {
+                    record: rec,
+                    index: 0,
+                },
                 graph: g1,
                 subject: term(&format!("s{i:04}")).to_bytes().unwrap(),
                 predicate: term("p").to_bytes().unwrap(),
@@ -2353,12 +3103,19 @@ mod regression_tests {
         }
         index2.rebuild(rows2).unwrap();
         let session = index2.open_read_session().unwrap();
-        let page = session.scan_pattern(
-            &ByteTriplePattern { graph: Some(g1), subject: None, predicate: None, object: None },
-            &pol,
-            None,
-            2000,
-        ).unwrap();
+        let page = session
+            .scan_pattern(
+                &ByteTriplePattern {
+                    graph: Some(g1),
+                    subject: None,
+                    predicate: None,
+                    object: None,
+                },
+                &pol,
+                None,
+                2000,
+            )
+            .unwrap();
         assert_eq!(page.rows.len(), 2000);
         assert_eq!(page.scanned_steps, 2000);
         assert!(page.next_after.is_none());
@@ -2514,12 +3271,23 @@ mod regression_tests {
         assert!(matches!(
             GraphJoinIR::new(q.clone())
                 .unwrap()
-                .with_sort(super::JoinSortSpec::new("missing", super::SortDirection::Asc)),
+                .with_sort(super::JoinSortSpec::new(
+                    "missing",
+                    super::SortDirection::Asc
+                )),
             Err(QueryError::InvalidPattern(_))
         ));
 
         // Expected oracle rows: join has 2 triples for s1's score × 2 tags = 4 rows for s1, + 4 others = 8 total.
-        let mut expected: Vec<(Vec<u8>, std::collections::BTreeMap<String, Vec<u8>>, [u8; 32], u32, [u8; 32], u32, String)> = Vec::new();
+        let mut expected: Vec<(
+            Vec<u8>,
+            std::collections::BTreeMap<String, Vec<u8>>,
+            [u8; 32],
+            u32,
+            [u8; 32],
+            u32,
+            String,
+        )> = Vec::new();
         for (i1, (s1, sc1, _)) in data.iter().enumerate() {
             for (i2, (s2, _, tg2)) in data.iter().enumerate() {
                 if s1 == s2 {
@@ -2602,9 +3370,11 @@ mod regression_tests {
 
             // v5 cursor refused by unsorted query.
             assert!(matches!(
-                GraphJoinIR::new(q_with_v5.clone())
-                    .unwrap()
-                    .execute(&index, &pol, &Profile::INITIAL),
+                GraphJoinIR::new(q_with_v5.clone()).unwrap().execute(
+                    &index,
+                    &pol,
+                    &Profile::INITIAL
+                ),
                 Err(QueryError::CursorMismatch)
             ));
 
@@ -2691,6 +3461,7 @@ mod regression_tests {
     ///
     /// Oracle: cursor emitter only sets `next_after = end` when `end < candidates.len()`.
     #[test]
+    #[expect(clippy::panic)]
     fn sorted_cursor_rejects_end_of_stream_after_count_and_allows_empty_unpaged() {
         let g1 = [13u8; 32];
         let path = tmp_path("sorted-eos-cursor");

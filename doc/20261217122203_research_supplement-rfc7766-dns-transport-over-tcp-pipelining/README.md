@@ -38,3 +38,9 @@ Because pipelined responses may arrive out of order on a shared TCP stream, clie
 ## 4. Relationship to Encrypted and Modern DNS Transports
 
 RFC 7766's connection-oriented semantics (pipelining, out-of-order responses, idle timeout management, and concurrent server dispatch) directly underpin DNS-over-TLS (RFC 7858) and pair with `edns-tcp-keepalive` (RFC 7828) for explicit idle-timeout negotiation between persistent TCP/TLS peers.
+
+| Mechanism                          | RFC 7766 Requirement                                                                                                        | Operational Impact                                                               |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Connection reuse (Section 6.2.1)   | Clients and servers SHOULD support multiple queries/responses per TCP connection.                                           | Eliminates per-query 3-way handshake latency and reduces TIME_WAIT socket churn. |
+| Query pipelining (Section 6.2.1.1) | Clients SHOULD pipeline queries without waiting for prior responses; servers SHOULD process pipelined queries concurrently. | Prevents head-of-line stalling when one query triggers slow upstream recursion.  |
+| Out-of-order responses (Section 7) | Servers are RECOMMENDED to prepare responses in parallel and transmit them as soon as ready, even out of order.             | Eliminates strict FIFO blocking on multiplexed recursive-to-authoritative links. |

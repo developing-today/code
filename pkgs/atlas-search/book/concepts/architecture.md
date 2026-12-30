@@ -213,9 +213,12 @@ boundaries, in the order data crosses them:
    no Turso token, no shard list. Fan-out, embedding, and merging live in the
    fleet search service, which the Worker calls over a tunnel hostname with a
    Cloudflare Access service token, presenting its own client token as the
-   `cf-worker` identity (ceiling `personal`). The Worker pins that ceiling
-   and its disclosure context as compile-time constants and verifies the
-   service's reported effective ceiling before any result enters its cache.
+   `cf-worker` identity (ceiling `personal`). The Worker pins the `personal`
+   upper bound and `hosted-per-user` disclosure context as compile-time
+   constants, optionally narrows `/mcp` callers to `shareable` and/or scoped
+   `corpora` via `AGENT_POLICY` (#8625, #16880), and verifies the service's
+   reported `effective_ceiling` and `effective_corpora` before any result enters
+   its cache.
 7. **The output boundary.** Even after retrieval, results pass the disclosure
    check: the destination surface's ceiling intersects the caller's, and
    cached or paged payloads inherit the filter because the served set is

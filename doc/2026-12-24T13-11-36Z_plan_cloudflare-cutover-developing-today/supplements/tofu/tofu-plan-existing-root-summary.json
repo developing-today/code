@@ -1,0 +1,32 @@
+{
+  "allow_destroy": false,
+  "changes": [
+    {
+      "actions": ["create"],
+      "address": "cloudflare_r2_custom_domain.pki_primary",
+      "classification": "create",
+      "importing": false,
+      "mode": "managed",
+      "type": "cloudflare_r2_custom_domain"
+    }
+  ],
+  "counts": {
+    "create": 1,
+    "delete": 0,
+    "forget": 0,
+    "no-op": 37,
+    "other": 0,
+    "read": 0,
+    "replace": 0,
+    "update": 0
+  },
+  "destructive_addresses": [],
+  "destructive_count": 0,
+  "environment": "production",
+  "format_version": "1.2",
+  "non_noop_count": 1,
+  "require_empty": false,
+  "schema_version": 1,
+  "total_resource_changes": 38,
+  "verdict": "safe"
+}

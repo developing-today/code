@@ -102,7 +102,7 @@ runs:
             https://*) ;;
             *) echo "::error::pm-dispatch-queue: prompt-url must be an https URL, got: $INPUT_PROMPT_URL" >&2; exit 1 ;;
           esac
-          if ! resolved_prompt="$(curl -fsS "$INPUT_PROMPT_URL")"; then
+          if ! resolved_prompt="$(curl -fsS --connect-timeout 10 --max-time 60 "$INPUT_PROMPT_URL")"; then
             echo "::error::pm-dispatch-queue: failed to fetch prompt-url: $INPUT_PROMPT_URL" >&2
             exit 1
           fi

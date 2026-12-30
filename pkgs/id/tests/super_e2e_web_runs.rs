@@ -145,17 +145,32 @@ async fn live_web_v1_sessions_input_and_ws_replay_ora_ws_binary() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(accepted, "POST /v1/sessions/{{sid}}/input never accepted seq=1");
+    assert!(
+        accepted,
+        "POST /v1/sessions/{{sid}}/input never accepted seq=1"
+    );
 
     let sse_text = tokio::time::timeout(Duration::from_secs(15), run_task)
         .await
         .unwrap()
         .unwrap();
-    assert!(sse_text.contains("event: exit"), "missing exit event: {sse_text}");
-    assert!(sse_text.contains("\"exit_code\":0"), "expected exit_code 0 in SSE: {sse_text}");
-    assert!(sse_text.contains("ids"), "expected graph eval ids stdout in SSE: {sse_text}");
+    assert!(
+        sse_text.contains("event: exit"),
+        "missing exit event: {sse_text}"
+    );
+    assert!(
+        sse_text.contains("\"exit_code\":0"),
+        "expected exit_code 0 in SSE: {sse_text}"
+    );
+    assert!(
+        sse_text.contains("ids"),
+        "expected graph eval ids stdout in SSE: {sse_text}"
+    );
     let sse_ids = parse_sse_event_ids(&sse_text);
-    assert!(sse_ids.len() >= 2, "expected multiple SSE ids, got {sse_ids:?}");
+    assert!(
+        sse_ids.len() >= 2,
+        "expected multiple SSE ids, got {sse_ids:?}"
+    );
     assert!(
         sse_ids.windows(2).all(|w| w[1] > w[0]),
         "SSE event IDs must be strictly monotonic: {sse_ids:?}"
@@ -173,10 +188,14 @@ async fn live_web_v1_sessions_input_and_ws_replay_ora_ws_binary() {
     assert!(replay_text.contains("event: app"));
     assert!(replay_text.contains("event: exit"));
 
-    let ws_url = format!("ws://127.0.0.1:{}/v1/sessions/{sid}/socket", srv.web_port.unwrap());
+    let ws_url = format!(
+        "ws://127.0.0.1:{}/v1/sessions/{sid}/socket",
+        srv.web_port.unwrap()
+    );
     let (mut socket, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
     let mut ws_ids = Vec::new();
-    while let Ok(Some(Ok(msg))) = tokio::time::timeout(Duration::from_secs(5), socket.next()).await {
+    while let Ok(Some(Ok(msg))) = tokio::time::timeout(Duration::from_secs(5), socket.next()).await
+    {
         if let Ok(text) = msg.to_text()
             && let Ok(val) = serde_json::from_str::<Value>(text)
             && let Some(id) = val["id"].as_u64()
@@ -187,7 +206,10 @@ async fn live_web_v1_sessions_input_and_ws_replay_ora_ws_binary() {
             }
         }
     }
-    assert!(ws_ids.len() >= 2, "expected >=2 WS replay events, got {ws_ids:?}");
+    assert!(
+        ws_ids.len() >= 2,
+        "expected >=2 WS replay events, got {ws_ids:?}"
+    );
     assert_eq!(ws_ids[0], 1);
     assert!(
         ws_ids.windows(2).all(|w| w[1] > w[0]),
@@ -252,7 +274,12 @@ async fn live_web_token_gate_fail_closed_ora_port_cap() {
             "{method} {path} without token must be 401"
         );
         assert_eq!(
-            req_builder(Some("wrong-token")).send().await.unwrap().status().as_u16(),
+            req_builder(Some("wrong-token"))
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16(),
             401,
             "{method} {path} with wrong token must be 401"
         );
@@ -286,7 +313,14 @@ async fn live_web_token_gate_fail_closed_ora_port_cap() {
 
     // Valid Bearer token admits every route (with X-Forwarded-For still returning 403 on /v1/runs & /v1/sessions).
     assert_eq!(
-        client.get(format!("{base}/api/files")).bearer_auth(token).send().await.unwrap().status().as_u16(),
+        client
+            .get(format!("{base}/api/files"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16(),
         200
     );
     assert_eq!(
@@ -397,22 +431,40 @@ async fn live_web_token_gate_fail_closed_ora_port_cap() {
 #[tokio::test]
 async fn live_web_world_preflight_and_ws_subprotocols_ora_ws_binary() {
     let mut tracker = OracleTracker::new("T1-A2-15-WS-WORLD", OracleId::OraWsBinary);
-    let srv = SuperIdServer::spawn(&["--web", "--port", "0", "--world", "--world-admin-token", "adm"]);
+    let srv = SuperIdServer::spawn(&[
+        "--web",
+        "--port",
+        "0",
+        "--world",
+        "--world-admin-token",
+        "adm",
+    ]);
     let client = http_client();
 
     let pf = client
-        .get(format!("{}/.well-known/id/world/lobby/preflight", srv.base_url()))
+        .get(format!(
+            "{}/.well-known/id/world/lobby/preflight",
+            srv.base_url()
+        ))
         .send()
         .await
         .unwrap();
     assert_eq!(pf.status().as_u16(), 200);
     assert_eq!(
-        pf.headers().get("x-content-type-options").and_then(|v| v.to_str().ok()),
+        pf.headers()
+            .get("x-content-type-options")
+            .and_then(|v| v.to_str().ok()),
         Some("nosniff")
     );
     let pf_json: Value = pf.json().await.unwrap();
-    assert!(pf_json.get("highest_divergence").is_some(), "missing highest_divergence: {pf_json}");
-    assert!(pf_json.get("host_ceiling").is_some(), "missing host_ceiling: {pf_json}");
+    assert!(
+        pf_json.get("highest_divergence").is_some(),
+        "missing highest_divergence: {pf_json}"
+    );
+    assert!(
+        pf_json.get("host_ceiling").is_some(),
+        "missing host_ceiling: {pf_json}"
+    );
     tracker.record_assertion();
 
     let invite = client
@@ -428,17 +480,15 @@ async fn live_web_world_preflight_and_ws_subprotocols_ora_ws_binary() {
 
     let ws_url = format!("ws://127.0.0.1:{}/ws/world", srv.web_port.unwrap());
     let mut req = ws_url.clone().into_client_request().unwrap();
-    req.headers_mut().insert(
-        "Sec-WebSocket-Protocol",
-        HeaderValue::from_static("id.v1"),
-    );
-    req.headers_mut().insert(
-        "Origin",
-        HeaderValue::from_str(&srv.base_url()).unwrap(),
-    );
+    req.headers_mut()
+        .insert("Sec-WebSocket-Protocol", HeaderValue::from_static("id.v1"));
+    req.headers_mut()
+        .insert("Origin", HeaderValue::from_str(&srv.base_url()).unwrap());
     let (mut ws, resp) = tokio_tungstenite::connect_async(req).await.unwrap();
     assert_eq!(
-        resp.headers().get("sec-websocket-protocol").and_then(|v| v.to_str().ok()),
+        resp.headers()
+            .get("sec-websocket-protocol")
+            .and_then(|v| v.to_str().ok()),
         Some("id.v1")
     );
     ws.send(Message::Text(
@@ -463,14 +513,16 @@ async fn live_web_world_preflight_and_ws_subprotocols_ora_ws_binary() {
         "Sec-WebSocket-Protocol",
         HeaderValue::from_static("id.postcard.v1"),
     );
-    pc_req.headers_mut().insert(
-        "Origin",
-        HeaderValue::from_str(&srv.base_url()).unwrap(),
-    );
+    pc_req
+        .headers_mut()
+        .insert("Origin", HeaderValue::from_str(&srv.base_url()).unwrap());
     let (mut pc_ws, pc_resp) = tokio_tungstenite::connect_async(pc_req).await.unwrap();
     assert_eq!(pc_resp.status().as_u16(), 101);
     assert_eq!(
-        pc_resp.headers().get("sec-websocket-protocol").and_then(|v| v.to_str().ok()),
+        pc_resp
+            .headers()
+            .get("sec-websocket-protocol")
+            .and_then(|v| v.to_str().ok()),
         Some("id.postcard.v1")
     );
     let _ = pc_ws.close(None).await;
@@ -492,13 +544,20 @@ async fn m1_streaming_blob_upload_ora_bao_stream() {
         .collect();
 
     let res = client
-        .post(format!("{}/api/blobs/upload?filename=evil.html", srv.base_url()))
+        .post(format!(
+            "{}/api/blobs/upload?filename=evil.html",
+            srv.base_url()
+        ))
         .header("Content-Type", "text/html")
         .body(payload.clone())
         .send()
         .await
         .unwrap();
-    assert_eq!(res.status().as_u16(), 200, "POST /api/blobs/upload must return 200");
+    assert_eq!(
+        res.status().as_u16(),
+        200,
+        "POST /api/blobs/upload must return 200"
+    );
     let body: Value = res.json().await.unwrap();
     let expected_hex = blake3::hash(&payload).to_hex().to_string();
     let expected_size = u64::try_from(payload.len()).unwrap();
@@ -532,23 +591,33 @@ async fn m1_streaming_blob_upload_ora_bao_stream() {
         .unwrap();
     assert_eq!(dl.status().as_u16(), 200);
     assert_eq!(
-        dl.headers().get("x-content-type-options").and_then(|v| v.to_str().ok()),
+        dl.headers()
+            .get("x-content-type-options")
+            .and_then(|v| v.to_str().ok()),
         Some("nosniff")
     );
     assert_eq!(
-        dl.headers().get("content-security-policy").and_then(|v| v.to_str().ok()),
+        dl.headers()
+            .get("content-security-policy")
+            .and_then(|v| v.to_str().ok()),
         Some("default-src 'none'; sandbox")
     );
     assert_eq!(
-        dl.headers().get("content-disposition").and_then(|v| v.to_str().ok()),
+        dl.headers()
+            .get("content-disposition")
+            .and_then(|v| v.to_str().ok()),
         Some("attachment")
     );
     assert_eq!(
-        dl.headers().get("content-type").and_then(|v| v.to_str().ok()),
+        dl.headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok()),
         Some("application/octet-stream")
     );
     assert_eq!(
-        dl.headers().get("accept-ranges").and_then(|v| v.to_str().ok()),
+        dl.headers()
+            .get("accept-ranges")
+            .and_then(|v| v.to_str().ok()),
         Some("bytes")
     );
     let dl_bytes = dl.bytes().await.unwrap();
@@ -570,7 +639,10 @@ async fn m1_streaming_blob_upload_ora_bao_stream() {
     mp_body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     let mp_res = client
         .post(format!("{}/api/blobs/upload", srv.base_url()))
-        .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
+        .header(
+            "Content-Type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
         .body(mp_body)
         .send()
         .await
@@ -578,10 +650,16 @@ async fn m1_streaming_blob_upload_ora_bao_stream() {
     assert_eq!(mp_res.status().as_u16(), 200);
     let mp_json: Value = mp_res.json().await.unwrap();
     assert_eq!(mp_json["name"].as_str(), Some("mp.bin"));
-    assert_eq!(mp_json["size"].as_u64(), Some(u64::try_from(mp_bytes.len()).unwrap()));
+    assert_eq!(
+        mp_json["size"].as_u64(),
+        Some(u64::try_from(mp_bytes.len()).unwrap())
+    );
     assert_eq!(mp_json["hash"].as_str(), Some(mp_hex.as_str()));
     assert_eq!(mp_json["baoRoot"].as_str(), Some(mp_hex.as_str()));
-    assert_eq!(mp_json["url"].as_str(), Some(format!("/blob/{mp_hex}?filename=mp.bin").as_str()));
+    assert_eq!(
+        mp_json["url"].as_str(),
+        Some(format!("/blob/{mp_hex}?filename=mp.bin").as_str())
+    );
     tracker.assert_content_id(&mp_bytes, mp_json["contentId"].as_str().unwrap());
     tracker.finish();
 }
@@ -610,7 +688,11 @@ async fn m1_blob_byte_range_206_and_416_ora_bao_stream() {
         ],
         None,
     );
-    assert_eq!(put.exit_code, 0, "id put to running ephemeral serve failed: {}", put.stderr);
+    assert_eq!(
+        put.exit_code, 0,
+        "id put to running ephemeral serve failed: {}",
+        put.stderr
+    );
     let hash_hex = blake3::hash(&payload).to_hex().to_string();
 
     let client = http_client();
@@ -621,14 +703,43 @@ async fn m1_blob_byte_range_206_and_416_ora_bao_stream() {
         .await
         .unwrap();
     let status = r206.status().as_u16();
-    let accept_ranges = r206.headers().get("accept-ranges").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let content_range = r206.headers().get("content-range").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let etag = r206.headers().get("etag").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    assert_eq!(r206.headers().get("content-length").and_then(|v| v.to_str().ok()), Some("3072"));
-    assert_eq!(r206.headers().get("content-disposition").and_then(|v| v.to_str().ok()), Some("attachment"));
-    assert_eq!(r206.headers().get("x-content-type-options").and_then(|v| v.to_str().ok()), Some("nosniff"));
+    let accept_ranges = r206
+        .headers()
+        .get("accept-ranges")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let content_range = r206
+        .headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let etag = r206
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     assert_eq!(
-        r206.headers().get("content-security-policy").and_then(|v| v.to_str().ok()),
+        r206.headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok()),
+        Some("3072")
+    );
+    assert_eq!(
+        r206.headers()
+            .get("content-disposition")
+            .and_then(|v| v.to_str().ok()),
+        Some("attachment")
+    );
+    assert_eq!(
+        r206.headers()
+            .get("x-content-type-options")
+            .and_then(|v| v.to_str().ok()),
+        Some("nosniff")
+    );
+    assert_eq!(
+        r206.headers()
+            .get("content-security-policy")
+            .and_then(|v| v.to_str().ok()),
         Some("default-src 'none'; sandbox")
     );
     let etag = etag.expect("206 response must include ETag");
@@ -651,9 +762,22 @@ async fn m1_blob_byte_range_206_and_416_ora_bao_stream() {
         .await
         .unwrap();
     let rx_status = rx.status().as_u16();
-    let rx_ar = rx.headers().get("accept-ranges").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let rx_cr = rx.headers().get("content-range").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    assert_eq!(rx.headers().get("content-length").and_then(|v| v.to_str().ok()), Some("4000"));
+    let rx_ar = rx
+        .headers()
+        .get("accept-ranges")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let rx_cr = rx
+        .headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    assert_eq!(
+        rx.headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok()),
+        Some("4000")
+    );
     let rx_bytes = rx.bytes().await.unwrap();
     tracker.assert_http_range_206(
         rx_status,
@@ -673,8 +797,18 @@ async fn m1_blob_byte_range_206_and_416_ora_bao_stream() {
         .await
         .unwrap();
     assert_eq!(head.status().as_u16(), 206);
-    assert_eq!(head.headers().get("content-length").and_then(|v| v.to_str().ok()), Some("10"));
-    assert_eq!(head.headers().get("content-range").and_then(|v| v.to_str().ok()), Some("bytes 0-9/65536"));
+    assert_eq!(
+        head.headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok()),
+        Some("10")
+    );
+    assert_eq!(
+        head.headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok()),
+        Some("bytes 0-9/65536")
+    );
     assert!(head.bytes().await.unwrap().is_empty());
 
     // Conditional caching: If-None-Match -> 304, If-Range mismatch -> 200 full body.
@@ -695,7 +829,10 @@ async fn m1_blob_byte_range_206_and_416_ora_bao_stream() {
         .await
         .unwrap();
     assert_eq!(ifr.status().as_u16(), 200);
-    assert_eq!(blake3::hash(&ifr.bytes().await.unwrap()), blake3::hash(&payload));
+    assert_eq!(
+        blake3::hash(&ifr.bytes().await.unwrap()),
+        blake3::hash(&payload)
+    );
     tracker.record_assertion();
 
     // 416 Range Not Satisfiable with required headers and empty body.
@@ -706,11 +843,31 @@ async fn m1_blob_byte_range_206_and_416_ora_bao_stream() {
         .await
         .unwrap();
     let s416 = r416.status().as_u16();
-    let ar416 = r416.headers().get("accept-ranges").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let cr416 = r416.headers().get("content-range").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let cl416 = r416.headers().get("content-length").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let ns416 = r416.headers().get("x-content-type-options").and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let csp416 = r416.headers().get("content-security-policy").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let ar416 = r416
+        .headers()
+        .get("accept-ranges")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let cr416 = r416
+        .headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let cl416 = r416
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let ns416 = r416
+        .headers()
+        .get("x-content-type-options")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let csp416 = r416
+        .headers()
+        .get("content-security-policy")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     let b416 = r416.bytes().await.unwrap();
     tracker.assert_http_range_416(
         s416,

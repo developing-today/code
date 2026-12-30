@@ -3,6 +3,8 @@ id = "switchback"
 name = "Switchback"
 version = "0.1.0"
 description = "Race a ribbon of road over the void. Line up jumps, collect stars and choose when to shift gears."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

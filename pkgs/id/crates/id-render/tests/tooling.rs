@@ -656,14 +656,23 @@ fn lint_embellishment_only_conditional_is_clean_control() {
 fn preview_role_parity_reports_only_one_sided_or_changed_roles() {
     use id_render::tooling::compare_web_native_roles;
 
-    fn pair(preview: &Preview) -> (&id_render::lower::WebArtefact, &id_render::lower_native::NativeArtefact) {
-        let Some(TargetOutcome::Rendered { artefact: Artefact::Web(web), .. }) =
-            preview.outcome("web")
+    fn pair(
+        preview: &Preview,
+    ) -> (
+        &id_render::lower::WebArtefact,
+        &id_render::lower_native::NativeArtefact,
+    ) {
+        let Some(TargetOutcome::Rendered {
+            artefact: Artefact::Web(web),
+            ..
+        }) = preview.outcome("web")
         else {
             panic!("web must render");
         };
-        let Some(TargetOutcome::Rendered { artefact: Artefact::Native(native), .. }) =
-            preview.outcome("mac")
+        let Some(TargetOutcome::Rendered {
+            artefact: Artefact::Native(native),
+            ..
+        }) = preview.outcome("mac")
         else {
             panic!("mac must render");
         };
@@ -688,14 +697,23 @@ fn preview_role_parity_reports_only_one_sided_or_changed_roles() {
     let conditional = preview(CONDITIONAL_DOC, &plans).unwrap();
     let (web, native) = pair(&conditional);
     let missing = compare_web_native_roles(web, native);
-    assert!(missing.iter().any(|row| row.path == HINT_PATH && row.web_role.is_some()
-        && row.native_role.is_none()), "{missing:?}");
-    assert!(missing.iter().all(|row| row.path.starts_with("document/page[0]/conditional[0]/")));
+    assert!(
+        missing.iter().any(|row| row.path == HINT_PATH
+            && row.web_role.is_some()
+            && row.native_role.is_none()),
+        "{missing:?}"
+    );
+    assert!(
+        missing
+            .iter()
+            .all(|row| row.path.starts_with("document/page[0]/conditional[0]/"))
+    );
 }
 
 #[test]
 fn stripped_preformatted_comments_do_not_change_semantic_source() {
-    let plain = "<document version=\"1\"><page title=\"T\"><pre>start\n  next</pre></page></document>";
+    let plain =
+        "<document version=\"1\"><page title=\"T\"><pre>start\n  next</pre></page></document>";
     let annotated = plain.replace("start", "start<!-- note -->");
     let reindented = plain.replace("  next", "   next");
     let duplicate = |variant: &str| {

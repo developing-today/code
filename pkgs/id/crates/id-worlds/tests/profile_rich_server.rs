@@ -40,11 +40,15 @@ fn negotiate_pair(
         false,
     )
     .unwrap();
-    let hello = cli.start_hello([1; 32], Some([2; 32]), 10, [0x77; 16]).unwrap();
+    let hello = cli
+        .start_hello([1; 32], Some([2; 32]), 10, [0x77; 16])
+        .unwrap();
     let (srv_sess, accept) = srv
         .accept_hello_bytes(&hello.encode().unwrap(), [2; 32], Some([1; 32]), 11)
         .unwrap();
-    let cli_sess = cli.handle_response_bytes(&accept.encode().unwrap()).unwrap();
+    let cli_sess = cli
+        .handle_response_bytes(&accept.encode().unwrap())
+        .unwrap();
     assert_eq!(cli_sess, srv_sess);
     (cli_sess, srv_sess)
 }
@@ -139,10 +143,17 @@ fn rich_profile_replica_convergence_prefetch_and_assets() {
     assert_eq!(tracker_a.state_blake3(), tracker_b.state_blake3());
     assert_eq!(tracker_a.head_seq(), 11);
     assert_eq!(tracker_a.sync_state(), SyncState::OfflineAuthored);
-    assert_eq!(tracker_a.apply_replica(early_delta), Err(WorldProfileError::Sequence("delta base_seq is non-contiguous")));
+    assert_eq!(
+        tracker_a.apply_replica(early_delta),
+        Err(WorldProfileError::Sequence(
+            "delta base_seq is non-contiguous"
+        ))
+    );
 
     // Prefetch queue stays capped at MAX_PREFETCH_ROOMS and evicts lowest priority first.
-    let low_rooms: Vec<String> = (0..MAX_PREFETCH_ROOMS).map(|i| format!("low-{i}")).collect();
+    let low_rooms: Vec<String> = (0..MAX_PREFETCH_ROOMS)
+        .map(|i| format!("low-{i}"))
+        .collect();
     tracker_a
         .enqueue_prefetch(PrefetchHint {
             room_ids: low_rooms,
@@ -158,7 +169,12 @@ fn rich_profile_replica_convergence_prefetch_and_assets() {
         })
         .unwrap();
     assert_eq!(tracker_a.prefetch_rooms().len(), MAX_PREFETCH_ROOMS);
-    assert!(tracker_a.prefetch_rooms().iter().any(|e| e.id == "high-vip"));
+    assert!(
+        tracker_a
+            .prefetch_rooms()
+            .iter()
+            .any(|e| e.id == "high-vip")
+    );
     assert!(!tracker_a.prefetch_rooms().iter().any(|e| e.id == "low-0"));
 
     // Asset registration: strict HTTPS + immutable digest conflict refusal.
@@ -244,20 +260,35 @@ fn server_profile_4mib_chunk_transfer_backpressure_cursor_and_gpu_commit() {
             .unwrap();
         }
         fc.try_consume(len).unwrap();
-        if let Some(completed) = reassembler.ingest_frame(frame, 1_000 + u64::try_from(idx).unwrap()).unwrap() {
+        if let Some(completed) = reassembler
+            .ingest_frame(frame, 1_000 + u64::try_from(idx).unwrap())
+            .unwrap()
+        {
             done = Some(completed);
         }
     }
     let completed = done.expect("4 MiB snapshot must reassemble completely");
     assert_eq!(completed.data, snapshot_4mib);
-    assert_eq!(completed.blake3_digest, *blake3::hash(&snapshot_4mib).as_bytes());
+    assert_eq!(
+        completed.blake3_digest,
+        *blake3::hash(&snapshot_4mib).as_bytes()
+    );
     assert_eq!(reassembler.buffered_bytes(), 0);
-    assert_eq!(fc.available_credit(), fc.total_granted() - fc.total_consumed());
+    assert_eq!(
+        fc.available_credit(),
+        fc.total_granted() - fc.total_consumed()
+    );
 
     // Streaming cursor pagination after snapshot commit.
     let mut bulk = BulkSyncSession::new(2);
     bulk.apply_snapshot(3, 500).unwrap();
-    assert_eq!(bulk.state(), BulkSyncState::Synced { epoch: 3, head_seq: 500 });
+    assert_eq!(
+        bulk.state(),
+        BulkSyncState::Synced {
+            epoch: 3,
+            head_seq: 500
+        }
+    );
     let token = completed.blake3_digest;
     bulk.open_cursor(StreamingCursor {
         cursor_id: 1,
@@ -366,7 +397,9 @@ fn rich_replica_tracker_r2_regression_guards() {
     .unwrap();
     assert_eq!(
         tracker.apply_replica(zero_prog),
-        Err(WorldProfileError::Sequence("delta head_seq must advance past base_seq"))
+        Err(WorldProfileError::Sequence(
+            "delta head_seq must advance past base_seq"
+        ))
     );
 
     // 2-step immutability downgrade rejected even with identical digest.
@@ -383,7 +416,9 @@ fn rich_replica_tracker_r2_regression_guards() {
     downgrade.immutable = false;
     assert_eq!(
         tracker.register_asset(downgrade),
-        Err(WorldProfileError::ImmutableAssetConflict("000-pinned".to_owned()))
+        Err(WorldProfileError::ImmutableAssetConflict(
+            "000-pinned".to_owned()
+        ))
     );
 
     // Fill remaining 255 slots with mutable entries, then insert 256th mutable entry:

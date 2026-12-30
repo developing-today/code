@@ -3,6 +3,8 @@ id = "instagram"
 name = "Photo Feed"
 version = "0.1.0"
 description = "Photo and media feed with albums, BLAKE3 media hash refs, captions, likes/comments, and strict MIME validation."
+primary_genre = "social"
+genres = ["social", "collaboration"]
 
 [program]
 kind = "roc-world"

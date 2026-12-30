@@ -13,7 +13,7 @@ use crate::diagnostic::{ParsedSourceFile, ProcMacroSpanExt, convert_proc_macro_s
 /// `.` in the method invocation for `route` and `constructor`.
 /// E.g.
 ///
-/// ```rust,ignore
+/// ```text
 /// bp.route(GET, "/home", f!(crate::stream_file::<std::path::PathBuf>))
 /// //^ `location` points here!
 /// ```
@@ -21,7 +21,7 @@ use crate::diagnostic::{ParsedSourceFile, ProcMacroSpanExt, convert_proc_macro_s
 /// We build a `SourceSpan` that matches the `f!` invocation.
 /// E.g.
 ///
-/// ```rust,ignore
+/// ```text
 /// bp.route(GET, "/home", f!(crate::stream_file::<std::path::PathBuf>))
 /// //                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 /// //                     We want a SourceSpan that points at this for routes
@@ -63,7 +63,7 @@ pub(crate) fn get_f_macro_invocation_span(
 /// `.` in the method invocation for `route`.
 /// E.g.
 ///
-/// ```rust,ignore
+/// ```text
 /// bp.route(GET, "/home", f!(crate::stream_file::<std::path::PathBuf>))
 /// //^ `location` points here!
 /// ```
@@ -71,7 +71,7 @@ pub(crate) fn get_f_macro_invocation_span(
 /// We build a `SourceSpan` that matches the path argument.
 /// E.g.
 ///
-/// ```rust,ignore
+/// ```text
 /// bp.route(GET, "/home", f!(crate::stream_file::<std::path::PathBuf>))
 /// //            ^^^^^^^
 /// //            We want a SourceSpan that points at this for routes
@@ -122,7 +122,7 @@ pub(crate) fn get_route_path_span(
 /// `.` in the method invocation for `nest_at`.
 /// E.g.
 ///
-/// ```rust,ignore
+/// ```text
 /// bp.nest_at("/home", sub_bp)
 /// //^ `location` points here!
 /// ```
@@ -130,7 +130,7 @@ pub(crate) fn get_route_path_span(
 /// We build a `SourceSpan` that matches the prefix path argument.
 /// E.g.
 ///
-/// ```rust,ignore
+/// ```text
 /// bp.nest_at("/home", sub_bp)
 /// //         ^^^^^^^
 /// //         We want a SourceSpan that points at this for nest_at
@@ -184,7 +184,7 @@ pub(crate) fn get_nest_at_prefix_span(
 /// `(` in the method invocation for `Blueprint::new`.
 /// E.g.
 ///
-/// ```rust,ignore
+/// ```text
 /// let bp = Blueprint::new()
 ///                      //^ `location` points here!
 /// ```
@@ -192,7 +192,7 @@ pub(crate) fn get_nest_at_prefix_span(
 /// We build a `SourceSpan` that matches the method call.
 /// E.g.
 ///
-/// ```rust,ignore
+/// ```text
 /// let bp = Blueprint::new()
 /// //       ^^^^^^^^^^^^^^
 /// //       We want a SourceSpan that points here

@@ -39,15 +39,8 @@
       "loc": 2263,
       "surface": "text",
       "purity": "pure",
-      "permissions": [
-        "graph",
-        "graph.read"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["graph", "graph.read"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -101,14 +94,8 @@
       "loc": 616,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -163,11 +150,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -221,9 +204,7 @@
       "loc": 907,
       "surface": "screen",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
+      "permissions": ["time.tick"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -287,14 +268,8 @@
       "loc": 283,
       "surface": "text",
       "purity": "pure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -467,11 +442,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -526,11 +497,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -585,11 +552,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-web-wasm",
-        "roc-world",
-        "roc-stdio"
-      ],
+      "supported": ["roc-web-wasm", "roc-world", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": false,
@@ -644,11 +607,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -830,14 +789,8 @@
       "loc": 313,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -956,11 +909,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -1078,10 +1027,7 @@
       "loc": 1114,
       "surface": "semantic",
       "purity": "pure",
-      "permissions": [
-        "graph",
-        "graph.read"
-      ],
+      "permissions": ["graph", "graph.read"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -1146,11 +1092,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -1204,14 +1146,8 @@
       "loc": 567,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -1329,14 +1265,8 @@
       "loc": 543,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -1391,11 +1321,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -1450,11 +1376,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -1572,14 +1494,8 @@
       "loc": 292,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -1634,11 +1550,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -1692,11 +1604,7 @@
       "loc": 3000,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "time.now",
-        "schedule.at",
-        "schedule.cancel"
-      ],
+      "permissions": ["time.now", "schedule.at", "schedule.cancel"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -2272,16 +2180,8 @@
       "loc": 508,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick",
-        "graph",
-        "graph.read"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick", "graph", "graph.read"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -2399,9 +2299,7 @@
       "loc": 1580,
       "surface": "screen",
       "purity": "impure",
-      "permissions": [
-        "players"
-      ],
+      "permissions": ["players"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -2465,10 +2363,7 @@
       "loc": 1587,
       "surface": "semantic",
       "purity": "pure",
-      "permissions": [
-        "graph",
-        "graph.read"
-      ],
+      "permissions": ["graph", "graph.read"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -2532,9 +2427,7 @@
       "loc": 1965,
       "surface": "screen",
       "purity": "impure",
-      "permissions": [
-        "players"
-      ],
+      "permissions": ["players"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -2727,11 +2620,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -2786,11 +2675,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -2845,11 +2730,7 @@
       "surface": "screen",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -2904,11 +2785,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": true,
       "has_readme": true,
@@ -3091,11 +2968,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -3149,16 +3022,8 @@
       "loc": 505,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick",
-        "graph",
-        "graph.read"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick", "graph", "graph.read"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -3213,11 +3078,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -3336,11 +3197,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -3395,11 +3252,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -3454,11 +3307,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -3577,11 +3426,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -3635,15 +3480,8 @@
       "loc": 1698,
       "surface": "text",
       "purity": "pure",
-      "permissions": [
-        "graph",
-        "graph.read"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["graph", "graph.read"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -3697,10 +3535,7 @@
       "loc": 667,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "graph",
-        "graph.read"
-      ],
+      "permissions": ["graph", "graph.read"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -3764,14 +3599,8 @@
       "loc": 253,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -3826,11 +3655,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -3885,11 +3710,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -4008,11 +3829,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -4067,11 +3884,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -4126,11 +3939,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -4185,11 +3994,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -4243,15 +4048,8 @@
       "loc": 1780,
       "surface": "text",
       "purity": "pure",
-      "permissions": [
-        "graph",
-        "graph.read"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["graph", "graph.read"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -4369,9 +4167,7 @@
       "loc": 797,
       "surface": "semantic",
       "purity": "pure",
-      "permissions": [
-        "layout.self"
-      ],
+      "permissions": ["layout.self"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -4436,11 +4232,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -4558,14 +4350,8 @@
       "loc": 347,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -4684,11 +4470,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -4742,14 +4524,8 @@
       "loc": 501,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -4803,14 +4579,8 @@
       "loc": 309,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -4928,15 +4698,8 @@
       "loc": 1710,
       "surface": "text",
       "purity": "pure",
-      "permissions": [
-        "graph",
-        "graph.read"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["graph", "graph.read"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -4991,11 +4754,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -5050,11 +4809,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -5109,11 +4864,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -5168,11 +4919,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -5227,11 +4974,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -5286,11 +5029,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -5345,11 +5084,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -5467,16 +5202,8 @@
       "loc": 928,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick",
-        "graph",
-        "graph.read"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick", "graph", "graph.read"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -5531,11 +5258,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -5590,11 +5313,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -5777,11 +5496,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -5835,9 +5550,7 @@
       "loc": 906,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "client.file.read"
-      ],
+      "permissions": ["client.file.read"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -5902,11 +5615,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -5960,14 +5669,8 @@
       "loc": 464,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -6022,11 +5725,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -6401,11 +6100,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -6460,11 +6155,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -6518,9 +6209,7 @@
       "loc": 1501,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "net.connect"
-      ],
+      "permissions": ["net.connect"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -6585,11 +6274,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -6707,14 +6392,8 @@
       "loc": 411,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "players"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["players"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -6769,11 +6448,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -6828,11 +6503,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -6886,10 +6557,7 @@
       "loc": 1474,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "net.connect",
-        "net.send"
-      ],
+      "permissions": ["net.connect", "net.send"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -7081,14 +6749,8 @@
       "loc": 647,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -7142,17 +6804,8 @@
       "loc": 2577,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "players",
-        "graph",
-        "graph.read",
-        "chat.say"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["players", "graph", "graph.read", "chat.say"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -7271,11 +6924,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -7330,11 +6979,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": false,
@@ -7389,11 +7034,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -7575,14 +7216,8 @@
       "loc": 288,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -7636,15 +7271,8 @@
       "loc": 2552,
       "surface": "text",
       "purity": "pure",
-      "permissions": [
-        "graph",
-        "graph.read"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["graph", "graph.read"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -7698,9 +7326,7 @@
       "loc": 1717,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "http.fetch"
-      ],
+      "permissions": ["http.fetch"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -7765,11 +7391,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -7824,11 +7446,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -7946,9 +7564,7 @@
       "loc": 513,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "media.put"
-      ],
+      "permissions": ["media.put"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -8012,12 +7628,7 @@
       "loc": 639,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "chat.say",
-        "chat.history",
-        "players",
-        "layout.self"
-      ],
+      "permissions": ["chat.say", "chat.history", "players", "layout.self"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -8081,10 +7692,7 @@
       "loc": 659,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "issues",
-        "layout.self"
-      ],
+      "permissions": ["issues", "layout.self"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -8149,11 +7757,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -8272,11 +7876,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -8331,11 +7931,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -8389,14 +7985,8 @@
       "loc": 349,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -8451,11 +8041,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -8510,11 +8096,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -8569,12 +8151,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio",
-        "roc-html"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -8692,9 +8269,7 @@
       "loc": 1007,
       "surface": "semantic",
       "purity": "pure",
-      "permissions": [
-        "layout.self"
-      ],
+      "permissions": ["layout.self"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -8759,11 +8334,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -8881,14 +8452,8 @@
       "loc": 716,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -8943,11 +8508,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -9001,15 +8562,8 @@
       "loc": 1883,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "players",
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["players", "time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -9063,12 +8617,7 @@
       "loc": 238,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "players",
-        "time.tick:5000",
-        "chat.say",
-        "time.now"
-      ],
+      "permissions": ["players", "time.tick:5000", "chat.say", "time.now"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -9133,11 +8682,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -9192,11 +8737,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -9250,14 +8791,8 @@
       "loc": 493,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -9312,11 +8847,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -9498,14 +9029,8 @@
       "loc": 434,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -9678,11 +9203,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -9865,11 +9386,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -9924,11 +9441,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -9983,11 +9496,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -10042,11 +9551,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -10101,11 +9606,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -10159,14 +9660,8 @@
       "loc": 317,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -10221,11 +9716,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -10279,11 +9770,7 @@
       "loc": 2077,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "exec.python",
-        "graph",
-        "graph.read"
-      ],
+      "permissions": ["exec.python", "graph", "graph.read"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -10347,10 +9834,7 @@
       "loc": 650,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "notes",
-        "layout.self"
-      ],
+      "permissions": ["notes", "layout.self"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -10414,12 +9898,7 @@
       "loc": 802,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "notes",
-        "graph",
-        "graph.read",
-        "layout.self"
-      ],
+      "permissions": ["notes", "graph", "graph.read", "layout.self"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -10675,14 +10154,8 @@
       "loc": 441,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -10736,14 +10209,8 @@
       "loc": 271,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -10798,11 +10265,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -10856,9 +10319,7 @@
       "loc": 922,
       "surface": "screen",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
+      "permissions": ["time.tick"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -10922,14 +10383,8 @@
       "loc": 597,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -11048,11 +10503,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -11107,11 +10558,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -11165,14 +10612,8 @@
       "loc": 941,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -11290,14 +10731,8 @@
       "loc": 485,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -11416,11 +10851,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -11475,11 +10906,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -11534,11 +10961,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -11720,10 +11143,7 @@
       "loc": 689,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "boards",
-        "stream.post"
-      ],
+      "permissions": ["boards", "stream.post"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -11788,11 +11208,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -11846,14 +11262,8 @@
       "loc": 783,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -11971,14 +11381,8 @@
       "loc": 301,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -12032,14 +11436,8 @@
       "loc": 442,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -12094,11 +11492,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -12409,11 +11803,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -12468,11 +11858,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -12527,11 +11913,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -12714,11 +12096,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -12836,14 +12214,8 @@
       "loc": 275,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -13154,11 +12526,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -13213,11 +12581,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -13400,11 +12764,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -13458,14 +12818,8 @@
       "loc": 549,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -13519,14 +12873,8 @@
       "loc": 289,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -13580,14 +12928,8 @@
       "loc": 403,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -13769,15 +13111,8 @@
       "loc": 717,
       "surface": "text",
       "purity": "pure",
-      "permissions": [
-        "graph",
-        "graph.read"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["graph", "graph.read"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -13895,15 +13230,8 @@
       "loc": 2446,
       "surface": "text",
       "purity": "pure",
-      "permissions": [
-        "graph",
-        "graph.read"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["graph", "graph.read"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -14341,9 +13669,7 @@
       "loc": 1877,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "exec.python"
-      ],
+      "permissions": ["exec.python"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -14472,11 +13798,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -14595,11 +13917,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -14654,11 +13972,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -14841,11 +14155,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -14900,11 +14210,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -14959,11 +14265,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -15017,15 +14319,8 @@
       "loc": 842,
       "surface": "text",
       "purity": "pure",
-      "permissions": [
-        "graph",
-        "graph.read"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["graph", "graph.read"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -15207,9 +14502,7 @@
       "loc": 940,
       "surface": "screen",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
+      "permissions": ["time.tick"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -15401,14 +14694,8 @@
       "loc": 629,
       "surface": "screen",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -15462,9 +14749,7 @@
       "loc": 917,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "net.connect"
-      ],
+      "permissions": ["net.connect"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -15592,9 +14877,7 @@
       "loc": 588,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "document.put"
-      ],
+      "permissions": ["document.put"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -15658,15 +14941,8 @@
       "loc": 2232,
       "surface": "text",
       "purity": "pure",
-      "permissions": [
-        "graph",
-        "graph.read"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["graph", "graph.read"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -15785,11 +15061,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -15844,11 +15116,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -15902,14 +15170,8 @@
       "loc": 335,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -15963,9 +15225,7 @@
       "loc": 830,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "net.connect"
-      ],
+      "permissions": ["net.connect"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -16030,11 +15290,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -16088,9 +15344,7 @@
       "loc": 646,
       "surface": "screen",
       "purity": "impure",
-      "permissions": [
-        "players"
-      ],
+      "permissions": ["players"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -16283,11 +15537,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -16341,14 +15591,8 @@
       "loc": 367,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "players"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["players"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -16403,11 +15647,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -16525,11 +15765,7 @@
       "loc": 1151,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "time.now",
-        "schedule.at",
-        "schedule.cancel"
-      ],
+      "permissions": ["time.now", "schedule.at", "schedule.cancel"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -16593,14 +15829,8 @@
       "loc": 540,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -16654,14 +15884,8 @@
       "loc": 651,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -16716,11 +15940,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -16774,14 +15994,8 @@
       "loc": 671,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -16899,14 +16113,8 @@
       "loc": 615,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -16961,11 +16169,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -17020,11 +16224,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -17078,14 +16278,8 @@
       "loc": 890,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -17139,10 +16333,7 @@
       "loc": 550,
       "surface": "semantic",
       "purity": "impure",
-      "permissions": [
-        "feed",
-        "stream.post"
-      ],
+      "permissions": ["feed", "stream.post"],
       "supported": [
         "roc-world",
         "roc-web-wasm",
@@ -17335,11 +16526,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -17458,11 +16645,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -17517,11 +16700,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -17575,14 +16754,8 @@
       "loc": 806,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -17637,11 +16810,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -17695,14 +16864,8 @@
       "loc": 300,
       "surface": "text",
       "purity": "impure",
-      "permissions": [
-        "time.tick"
-      ],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "permissions": ["time.tick"],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -17885,11 +17048,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -17944,11 +17103,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -18003,11 +17158,7 @@
       "surface": "semantic",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -18062,11 +17213,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,
@@ -18121,11 +17268,7 @@
       "surface": "text",
       "purity": "pure",
       "permissions": [],
-      "supported": [
-        "roc-world",
-        "roc-web-wasm",
-        "roc-stdio"
-      ],
+      "supported": ["roc-world", "roc-web-wasm", "roc-stdio"],
       "has_web_iface": true,
       "has_cli_iface": false,
       "has_readme": true,

@@ -19,3 +19,5 @@ mv gemini-viewer-web.wasm.opt gemini-viewer-web.wasm
 mv gemini-viewer-web.wasm.s gemini-viewer-web.wasm
 "$WASM_TOOLS" validate gemini-viewer-web.wasm
 echo "Built gemini-viewer-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget gemini-viewer gemini-viewer-web.wasm

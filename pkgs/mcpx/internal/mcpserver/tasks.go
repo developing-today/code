@@ -106,7 +106,8 @@ func (s *Server) startTask(ctx context.Context, owner string, ttl int64, fn func
 	if identity == "" {
 		identity = owner
 	}
-	t, err := s.tasks().Start(tasks.Caller(identity), ttl, func(ctx context.Context) (any, *tasks.Fault) {
+	store := s.tasks()
+	t, err := store.StartWithMCPConnectionOwner(tasks.Caller(identity), owner, ttl, func(ctx context.Context) (any, *tasks.Fault) {
 		result, err := fn(ctx)
 		if err != nil {
 			return nil, &tasks.Fault{Code: err.Code, Message: err.Message, Data: err.Data, Relayed: err.relayed}
@@ -134,10 +135,30 @@ func (s *Server) startTask(ctx context.Context, owner string, ttl int64, fn func
 // unguessable: that is the tasks extension's whole model. One with an owner
 // is reachable only from that owner, whoever else learns the id.
 func (s *Server) visible(taskID string, c *Conn) bool {
+	owner, owned := s.taskOwner(taskID)
+	return !owned || owner == c.id
+}
+
+// taskOwner reads the in-process cache first, then the shared task store.
+// The persisted fallback restores access restrictions after a daemon restart.
+func (s *Server) taskOwner(taskID string) (owner string, owned bool) {
 	s.mu.Lock()
-	owner := s.taskOwners[taskID]
+	owner, owned = s.taskOwners[taskID]
 	s.mu.Unlock()
-	return owner == "" || owner == c.id
+	if owned {
+		return owner, owner != ""
+	}
+	owner, owned = s.tasks().MCPConnectionOwner(taskID)
+	if !owned {
+		return "", false
+	}
+	s.mu.Lock()
+	if s.taskOwners == nil {
+		s.taskOwners = map[string]string{}
+	}
+	s.taskOwners[taskID] = owner
+	s.mu.Unlock()
+	return owner, true
 }
 
 // runInner is how a request becomes the body of a task: the same dispatch,
@@ -708,9 +729,7 @@ func (s *Server) handleTask(ctx context.Context, c *Conn, req request, peer Peer
 	case "tasks/list":
 		var mine []Task
 		for _, t := range st.List() {
-			s.mu.Lock()
-			owner := s.taskOwners[t.TaskID]
-			s.mu.Unlock()
+			owner, _ := s.taskOwner(t.TaskID)
 			// Only a connection with an identity lists anything, and only
 			// its own. One without an identity has no "own" to list.
 			if c.id != "" && owner == c.id {

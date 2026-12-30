@@ -28,7 +28,9 @@ name: github-backup tests
 # glob; it runs in its own step below with the same fail-if-missing
 # discipline, so it cannot silently drop out of CI either. The
 # rehost Worker's suites (rehost/worker/test/, #17840 — pkt-line
-# protocol framing + version) run the same way in their own step.
+# protocol framing + version; #32332 — query API in api.test.mjs and
+# PR-ref / multi-pack selection in rehost-refs-packs.test.mjs) run
+# the same way in their own step.
 #
 # Trigger policy matches the house pattern since 5a94833ea3:
 # dispatch/schedule only, no push/pull_request triggers. The schedule
@@ -101,7 +103,9 @@ jobs:
       - name: Run the github-backup rehost Worker tests (node --test)
         run: |
           for test_file in \
+            infra/github-backup/rehost/worker/test/api.test.mjs \
             infra/github-backup/rehost/worker/test/protocol.test.mjs \
+            infra/github-backup/rehost/worker/test/rehost-refs-packs.test.mjs \
             infra/github-backup/rehost/worker/test/version.test.mjs; do
             if [ ! -f "$test_file" ]; then
               echo "::error::rehost Worker test file missing: $test_file — the suite was not run."
@@ -109,7 +113,9 @@ jobs:
             fi
           done
           node --test \
+            infra/github-backup/rehost/worker/test/api.test.mjs \
             infra/github-backup/rehost/worker/test/protocol.test.mjs \
+            infra/github-backup/rehost/worker/test/rehost-refs-packs.test.mjs \
             infra/github-backup/rehost/worker/test/version.test.mjs
           echo "github-backup rehost Worker tests passed."
 

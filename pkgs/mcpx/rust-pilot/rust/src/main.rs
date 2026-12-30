@@ -15,12 +15,12 @@ use axum::{
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::{process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
     sync::Mutex,
 };
-use std::{process::Stdio, time::Duration};
 
 #[derive(Clone, Deserialize)]
 struct PilotConfig {
@@ -47,13 +47,20 @@ impl StdioUpstream {
     async fn exchange(&mut self, request: &Value) -> Result<Value, String> {
         let mut frame = serde_json::to_vec(request).map_err(|e| e.to_string())?;
         frame.push(b'\n');
-        self.input.write_all(&frame).await.map_err(|e| e.to_string())?;
+        self.input
+            .write_all(&frame)
+            .await
+            .map_err(|e| e.to_string())?;
         self.input.flush().await.map_err(|e| e.to_string())?;
         if request.get("id").is_none() {
             return Ok(Value::Null);
         }
         loop {
-            let line = self.output.next_line().await.map_err(|e| e.to_string())?
+            let line = self
+                .output
+                .next_line()
+                .await
+                .map_err(|e| e.to_string())?
                 .ok_or("stdio upstream EOF")?;
             let value: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
             if value.get("id") == request.get("id") {
@@ -386,7 +393,12 @@ async fn get_prompt(state: &AppState, params: &Value) -> Result<Value, String> {
     Ok(json!({"messages":[{"role":"user","content":{"type":"text","text":text}}]}))
 }
 
-async fn upstream(state: &AppState, name: &str, method: &str, params: Value) -> Result<Value, String> {
+async fn upstream(
+    state: &AppState,
+    name: &str,
+    method: &str,
+    params: Value,
+) -> Result<Value, String> {
     tokio::time::timeout(Duration::from_secs(30), async {
         let config = state.config.mcp_servers.get(name).ok_or("unknown upstream")?;
         let request = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params});
@@ -426,12 +438,20 @@ async fn upstream(state: &AppState, name: &str, method: &str, params: Value) -> 
 }
 
 async fn http_exchange(state: &AppState, url: &str, request: &Value) -> Result<Value, String> {
-    let response = state.client.post(url)
+    let response = state
+        .client
+        .post(url)
         .header("accept", "application/json, text/event-stream")
         .header("MCP-Protocol-Version", "2025-11-25")
-        .json(request).send().await.map_err(|e| e.to_string())?
-        .error_for_status().map_err(|e| e.to_string())?;
-    if request.get("id").is_none() { return Ok(Value::Null); }
+        .json(request)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?;
+    if request.get("id").is_none() {
+        return Ok(Value::Null);
+    }
     response.json().await.map_err(|e| e.to_string())
 }
 
@@ -482,7 +502,7 @@ mod tests {
             contract: Arc::new(json!({})),
             client: Client::new(),
             initialized: Arc::new(Mutex::new(HashSet::new())),
-        stdio: Arc::new(Mutex::new(HashMap::new())),
+            stdio: Arc::new(Mutex::new(HashMap::new())),
         };
         let full = json!({"_meta":{"dev.mcpx/session":"full"}});
         let limited = json!({"_meta":{"dev.mcpx/session":"limited"}});

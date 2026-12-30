@@ -3,6 +3,8 @@ id = "poll"
 name = "Poll"
 version = "0.1.0"
 description = "Standalone poll with one ballot per participant and plurality, approval or ranked-choice (instant runoff) counting, open and close, and anonymous counts."
+primary_genre = "social"
+genres = ["social", "collaboration"]
 
 [program]
 kind = "roc-world"

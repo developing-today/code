@@ -49,6 +49,8 @@ impl Invitation {
     ///
     /// Fails if the link's paste form exceeds the budget.
     pub fn link(group: [u8; 32], by: [u8; 32], ticket: EndpointTicket) -> Result<Self> {
+        ensure!(group != [0u8; 32], "the group ID cannot be all zeros");
+        ensure!(by != [0u8; 32], "the inviter key cannot be all zeros");
         let invitation = Self::Link { group, by, ticket };
         invitation.check_paste_budget()?;
         Ok(invitation)
@@ -71,6 +73,11 @@ impl Invitation {
     /// Fails if the text is neither a standard endpoint ticket nor a well-formed link.
     pub fn parse(text: &str) -> Result<Self> {
         let text = text.trim();
+        let chars = text.chars().count();
+        ensure!(
+            chars <= MAX_PASTE_CHARS,
+            "an invitation's paste form is {chars} characters, over the {MAX_PASTE_CHARS}-character budget"
+        );
         if let Some(query) = text.strip_prefix(SCHEME) {
             return parse_link(query);
         }
@@ -156,6 +163,8 @@ fn parse_link(query: &str) -> Result<Invitation> {
         by.context("a link needs by=, the inviter's key")?,
         "the inviter key",
     )?;
+    ensure!(group != [0u8; 32], "the group ID cannot be all zeros");
+    ensure!(by != [0u8; 32], "the inviter key cannot be all zeros");
     let ticket = parse_ticket(ticket.context("a link needs ticket=")?)
         .context("the link's ticket is not an endpoint ticket")?;
     Ok(Invitation::Link { group, by, ticket })
@@ -173,4 +182,58 @@ fn parse_hex32(text: &str, what: &str) -> Result<[u8; 32]> {
         *slot = u8::from_str_radix(std::str::from_utf8(pair)?, 16)?;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use iroh_base::{EndpointAddr, SecretKey, TransportAddr};
+
+    fn make_ticket(seed: u8) -> EndpointTicket {
+        let id = SecretKey::from_bytes(&[seed; 32]).public();
+        let ip = format!("203.0.113.{seed}:4433").parse().unwrap();
+        EndpointTicket::new(EndpointAddr::from_parts(id, [TransportAddr::Ip(ip)]))
+    }
+
+    #[test]
+    fn parse_refuses_oversized_padded_link() {
+        let ticket = make_ticket(7);
+        let link = Invitation::link([0x11u8; 32], [0x22u8; 32], ticket).unwrap();
+        let padded = format!("{link}&pad={}", "x".repeat(MAX_PASTE_CHARS));
+        assert!(padded.chars().count() > MAX_PASTE_CHARS);
+        let err = Invitation::parse(&padded).unwrap_err();
+        assert!(format!("{err:#}").contains("budget"), "{err:#}");
+    }
+
+    #[test]
+    fn link_and_parse_refuse_all_zero_group_or_inviter() {
+        let ticket = make_ticket(9);
+        assert!(Invitation::link([0u8; 32], [0x22u8; 32], ticket.clone()).is_err());
+        assert!(Invitation::link([0x11u8; 32], [0u8; 32], ticket.clone()).is_err());
+
+        let zero_hex = "00".repeat(32);
+        let nonzero_hex = "22".repeat(32);
+        let bad_group = format!("{SCHEME}group={zero_hex}&ticket={ticket}&by={nonzero_hex}");
+        assert!(Invitation::parse(&bad_group).is_err());
+
+        let bad_by = format!("{SCHEME}group={nonzero_hex}&ticket={ticket}&by={zero_hex}");
+        assert!(Invitation::parse(&bad_by).is_err());
+    }
+
+    #[test]
+    fn parse_refuses_duplicate_link_fields() {
+        let ticket = make_ticket(13);
+        let g1 = "11".repeat(32);
+        let g2 = "22".repeat(32);
+        let by = "33".repeat(32);
+        let dup_group = format!("{SCHEME}group={g1}&group={g2}&ticket={ticket}&by={by}");
+        assert!(Invitation::parse(&dup_group).is_err());
+
+        let dup_by = format!("{SCHEME}group={g1}&ticket={ticket}&by={by}&by={g2}");
+        assert!(Invitation::parse(&dup_by).is_err());
+
+        let dup_ticket = format!("{SCHEME}group={g1}&ticket={ticket}&ticket={ticket}&by={by}");
+        assert!(Invitation::parse(&dup_ticket).is_err());
+    }
 }

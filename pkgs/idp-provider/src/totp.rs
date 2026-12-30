@@ -106,11 +106,7 @@ fn check_digits(digits: u32) -> Result<u32, OtpError> {
 /// The truncated numeric code for one counter (RFC 4226 §5.3,
 /// before the decimal reduction) — exposed so tests can pin the
 /// truncation and mask directly.
-pub fn hotp_value(
-    secret: &[u8],
-    counter: u64,
-    alg: OtpAlgorithm,
-) -> u32 {
+pub fn hotp_value(secret: &[u8], counter: u64, alg: OtpAlgorithm) -> u32 {
     let digest = hmac(alg, secret, &counter.to_be_bytes());
     dynamic_truncate(&digest)
 }
@@ -248,8 +244,8 @@ pub fn verify_totp(
     let last = current.saturating_add(policy.skew_steps);
     let mut matched: Option<u64> = None;
     for step in first..=last {
-        let candidate = hotp(secret, step, policy.digits, policy.alg)
-            .map_err(VerifyRejection::Policy)?;
+        let candidate =
+            hotp(secret, step, policy.digits, policy.alg).map_err(VerifyRejection::Policy)?;
         if constant_time_eq(candidate.as_bytes(), code.as_bytes()) {
             matched = Some(step);
             break;
@@ -318,8 +314,8 @@ pub fn verify_hotp(
     let start = state.last_accepted_step.map(|w| w + 1).unwrap_or(0);
     let end = start.saturating_add(policy.look_ahead);
     for counter in start..=end {
-        let candidate = hotp(secret, counter, policy.digits, policy.alg)
-            .map_err(VerifyRejection::Policy)?;
+        let candidate =
+            hotp(secret, counter, policy.digits, policy.alg).map_err(VerifyRejection::Policy)?;
         if constant_time_eq(candidate.as_bytes(), code.as_bytes()) {
             state.last_accepted_step = Some(counter);
             return Ok(counter);

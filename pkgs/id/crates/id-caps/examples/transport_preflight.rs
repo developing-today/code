@@ -241,10 +241,14 @@ mod tests {
     #[test]
     fn matrix_uses_explicit_hypothetical_rtt_without_claiming_observations()
     -> Result<(), Box<dyn Error>> {
-        let source = "[platforms.transport]\nlatency_class = \"async\"\nmax_comfortable_rtt_ms = 80";
+        let source =
+            "[platforms.transport]\nlatency_class = \"async\"\nmax_comfortable_rtt_ms = 80";
         let plain = inspect_matrix(source, None)?;
         assert!(plain.get("assumed_rtt_ms").is_none());
-        assert!(matches!(inspection(&["--matrix", "--assume-rtt-ms", "81"])?, Inspection::Matrix(Some(81))));
+        assert!(matches!(
+            inspection(&["--matrix", "--assume-rtt-ms", "81"])?,
+            Inspection::Matrix(Some(81))
+        ));
         assert!(inspection(&["--matrix", "--assume-rtt-ms"]).is_err());
         assert!(inspection(&["--matrix", "--assume-rtt-ms", "-1"]).is_err());
 
@@ -256,7 +260,10 @@ mod tests {
         for index in 0..4 {
             assert_eq!(plain["carriers"][index]["warnings"], json!([]));
             assert_eq!(at_limit["carriers"][index]["warnings"], json!([]));
-            assert_eq!(above["carriers"][index]["warnings"][0]["kind"], "rtt_above_comfort");
+            assert_eq!(
+                above["carriers"][index]["warnings"][0]["kind"],
+                "rtt_above_comfort"
+            );
         }
         Ok(())
     }

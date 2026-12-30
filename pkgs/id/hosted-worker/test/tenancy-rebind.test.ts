@@ -31,7 +31,9 @@ const migrationsDir = join(here, "..", "tenancy", "migrations");
 function freshTenancyDb(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
-  const files = readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort();
+  const files = readdirSync(migrationsDir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
   db.exec(files.map((f) => readFileSync(join(migrationsDir, f), "utf8")).join("\n"));
   return db;
 }
@@ -208,7 +210,10 @@ test("failed authorization leaves the binding row unchanged", async () => {
   const impostor = await signer();
   const otherNew = await signer();
   const cases: Array<[string, SignedRebindRecord]> = [
-    ["signed by another service key", await signedRecord(impostor, newKey, { bindingId: BINDING_A, oldIrohId: oldKey.publicHex })],
+    [
+      "signed by another service key",
+      await signedRecord(impostor, newKey, { bindingId: BINDING_A, oldIrohId: oldKey.publicHex }),
+    ],
     [
       "countersigned by a key other than the new key",
       { ...good, newKeyCountersignature: await otherNew.sign(rebindRecordCountersignBytes(good)) },
@@ -283,5 +288,8 @@ test("a verified record the registry no longer matches changes nothing", async (
 test("without a configured registry a verified rebind fails closed", async () => {
   const { service, oldKey, newKey } = await setup();
   const record = await signedRecord(service, newKey, { bindingId: BINDING_A, oldIrohId: oldKey.publicHex });
-  await assert.rejects(new TenancyRegistry().applyRebind(record, service.publicRaw), code("tenancy_registry_unavailable"));
+  await assert.rejects(
+    new TenancyRegistry().applyRebind(record, service.publicRaw),
+    code("tenancy_registry_unavailable"),
+  );
 });

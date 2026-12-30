@@ -30,6 +30,7 @@ function startServer(dir: string, port: number, feedFile: string): Subprocess {
       PM_AGG_PORT: String(port),
       PM_AGG_FRESHNESS_PORT: String(port + 1000),
       PM_AGG_FEED_FILE: feedFile,
+      PM_CORE_FEED_PAUSE_FILE: join(dir, "fleet-feed.pause"),
       PM_AGG_REGISTRY_FILE: join(dir, "registry.json"),
       PM_AGG_COMMENTS_FILE: join(dir, "comments.json"),
       PM_AGG_ACTIONS_FILE: join(dir, "actions.json"),
@@ -78,11 +79,15 @@ beforeAll(async () => {
       orchestration: { ...ORCHESTRATION, generatedAt },
     }),
   );
+  // The in-process collector otherwise races the cold first request
+  // and can replace the seeded orchestration with a runner-local feed.
+  await writeFile(join(liveDir, "fleet-feed.pause"), "keep the seeded feed stable\n");
   liveProc = startServer(liveDir, livePort, join(liveDir, "fleet-feed.json"));
   liveShell = await firstShell(livePort);
 
   const missingDir = await mkdtemp(join(tmpdir(), "pm-today-orchestration-24789-missing-"));
   const missingPort = livePort + 5_000;
+  await writeFile(join(missingDir, "fleet-feed.pause"), "keep the missing feed absent\n");
   missingProc = startServer(missingDir, missingPort, join(missingDir, "unreadable-feed.json"));
   missingShell = await firstShell(missingPort);
 }, 60_000);

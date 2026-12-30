@@ -36,3 +36,4 @@ A Rust crate is a tree of modules rooted at the crate root (`src/lib.rs` or `src
   2. Verify a child module can access a private `fn` or `struct` field of its parent module, while the parent cannot access a private item of the child.
   3. Verify `#[path = "alt/custom.rs"] mod bar;` loads `alt/custom.rs` relative to the declaring file's directory rather than `bar.rs`.
   4. Verify an inline `mod a { mod b; }` looks for `a/b.rs` or `a/b/mod.rs` rather than sibling `b.rs`.
+- **Primary Source**: The Rust Reference, _Modules_ -- https://doc.rust-lang.org/reference/items/modules.html

@@ -41,3 +41,7 @@ RFC 7692 defines four `Sec-WebSocket-Extensions` parameters to bound per-connect
 ## 5. Sources
 
 - [RFC 7692: Compression Extensions for WebSocket -- RFC Editor](https://www.rfc-editor.org/info/rfc7692/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Protocol violation disconnects during fragmented sends | Setting `RSV1=1` on continuation frames or on control frames (`Ping`/`Pong`) | Set `RSV1=1` strictly on the initial data frame of a compressed message and `RSV1=0` on all continuation and control frames |
+  | Interop failure with `zlib >= 1.2.9` | Advertising or enforcing `max_window_bits=8` when the peer uses raw `zlib` | Use `9`-`15` for negotiated `max_window_bits` values and explicitly test `0x00 0x00 0xff 0xff` sync-flush round trips |

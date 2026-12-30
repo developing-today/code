@@ -42,12 +42,12 @@ Source reads for this design were made read-only: `~/git/openchamber-fork` and `
 
 ## 1. Scope
 
-| Theme (inventory) | Brief / supplement sections | Statements (brief §-ids) |
-|---|---|---|
-| T1 OpenChamber categories, pools, Auto | brief §1 | B1.1 set pools for all categories; B1.2 "clef jev opencodego free then paid then cloudflare"; B1.3 ensure Auto works; B1.4 customisations |
-| T2 self-switching, sub-sessions, guidance, Auto default | brief §2 | B2.1 suggest/switch own pool (category or route pools only); B2.2 parallel sub-sessions with limited context, when not to use Auto, when to change own model; B2.3 sub-sessions make sub-sessions; B2.4 default Auto, fallback workhorse / general / build, small options scout / speed |
-| Supplement touch-points | supplement §0 (Jev = decision model), §6 (effort as a tie-break lean for Auto), §9 (decision record) | S0, S6.1, S6.2, S9 (recording only) |
-| Binding decisions | main AD5 (Auto's classifier is a decision), AD10 (self-switching bounded and recorded) | — |
+| Theme (inventory)                                       | Brief / supplement sections                                                                          | Statements (brief §-ids)                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T1 OpenChamber categories, pools, Auto                  | brief §1                                                                                             | B1.1 set pools for all categories; B1.2 "clef jev opencodego free then paid then cloudflare"; B1.3 ensure Auto works; B1.4 customisations                                                                                                                                               |
+| T2 self-switching, sub-sessions, guidance, Auto default | brief §2                                                                                             | B2.1 suggest/switch own pool (category or route pools only); B2.2 parallel sub-sessions with limited context, when not to use Auto, when to change own model; B2.3 sub-sessions make sub-sessions; B2.4 default Auto, fallback workhorse / general / build, small options scout / speed |
+| Supplement touch-points                                 | supplement §0 (Jev = decision model), §6 (effort as a tie-break lean for Auto), §9 (decision record) | S0, S6.1, S6.2, S9 (recording only)                                                                                                                                                                                                                                                     |
+| Binding decisions                                       | main AD5 (Auto's classifier is a decision), AD10 (self-switching bounded and recorded)               | —                                                                                                                                                                                                                                                                                       |
 
 Not in scope: the decision pool and its leg order (D5), the decision record store and feedback gauges (D6), effort-tier
 resolution and overlays (D1), the stats store (D3). D2 names the interfaces it needs from them (§2.4, §4.4).
@@ -62,13 +62,13 @@ Built-in categories and their Jev criteria text: `oc-ui:packages/web/server/lib/
 the choice criteria, `jev.js` `buildRoutingRequest`). Shipped set: `trivial`, `research`, `implement`, `review`, `hard`.
 `routing.json` stores only deviations, and this machine's file (`~/.config/openchamber/routing.json`) stores all five:
 
-| id | model (machine) | variant (machine) | agent | enabled | Pool exists in `opencode.jsonc`? |
-|---|---|---|---|---|---|
-| trivial | `opencode-route/speed` | `high` | build | yes | yes (`speed`, 3544) |
-| research | `opencode-route/workhorse` | `max` | build | yes | yes (`workhorse`, 3176) |
-| implement | `opencode-route/workhorse` | `high` | build | yes | yes |
-| review | `opencode-route/specialist` | `high` | build | yes | yes (`specialist`, 3445) |
-| hard | `opencode-route/summit` | `high` | build | yes | yes (`summit`, 3490) |
+| id        | model (machine)             | variant (machine) | agent | enabled | Pool exists in `opencode.jsonc`? |
+| --------- | --------------------------- | ----------------- | ----- | ------- | -------------------------------- |
+| trivial   | `opencode-route/speed`      | `high`            | build | yes     | yes (`speed`, 3544)              |
+| research  | `opencode-route/workhorse`  | `max`             | build | yes     | yes (`workhorse`, 3176)          |
+| implement | `opencode-route/workhorse`  | `high`            | build | yes     | yes                              |
+| review    | `opencode-route/specialist` | `high`            | build | yes     | yes (`specialist`, 3445)         |
+| hard      | `opencode-route/summit`     | `high`            | build | yes     | yes (`summit`, 3490)             |
 
 No user categories. Global flags: `enabled: true`, `minConfidence: 0.6` (defaults.js), `preserveCache: true`,
 `safetyNet.enabled: false`, `stickiness` default (`defaults.js` `DEFAULT_STICKINESS`: enter 2, exit 3, strong 0.9).
@@ -110,12 +110,12 @@ most important fact for effort, and it is inferred from source. The first live c
 
 ### 2.5 Defaults and where they live
 
-| Key | Value (machine) | Where | Read by |
-|---|---|---|---|
-| OpenCode `model` (no model chosen) | `opencode-route/workhorse` | `.opencode/opencode.jsonc:254` | OpenCode; non-OpenChamber surfaces. VS Code never offers Auto (routing DOCUMENTATION.md) |
-| OpenChamber `defaultModel` (global) | `opencode-route/workhorse`, variant unset | `~/.config/openchamber/settings.json` (keys `defaultModel`, `smallModelOverride: opencode-route/speed`) | `DefaultsSettings.tsx` `handleModelChange` → `updateDesktopSettings` |
-| OpenChamber `defaultModel` (per project) | `/home/user/git/code`: `opencode-route/workhorse`, variant `low`; `/home/user`: none | `settings.json` `projects[]` | `resolveProviderModelSelection` (project wins over global, `useConfigStore.ts` ~3600) |
-| preferences | `defaultModel: opencode-route/workhorse` | `~/.config/openchamber/preferences.json` (baseline) | UI defaults |
+| Key                                      | Value (machine)                                                                      | Where                                                                                                   | Read by                                                                                  |
+| ---------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| OpenCode `model` (no model chosen)       | `opencode-route/workhorse`                                                           | `.opencode/opencode.jsonc:254`                                                                          | OpenCode; non-OpenChamber surfaces. VS Code never offers Auto (routing DOCUMENTATION.md) |
+| OpenChamber `defaultModel` (global)      | `opencode-route/workhorse`, variant unset                                            | `~/.config/openchamber/settings.json` (keys `defaultModel`, `smallModelOverride: opencode-route/speed`) | `DefaultsSettings.tsx` `handleModelChange` → `updateDesktopSettings`                     |
+| OpenChamber `defaultModel` (per project) | `/home/user/git/code`: `opencode-route/workhorse`, variant `low`; `/home/user`: none | `settings.json` `projects[]`                                                                            | `resolveProviderModelSelection` (project wins over global, `useConfigStore.ts` ~3600)    |
+| preferences                              | `defaultModel: opencode-route/workhorse`                                             | `~/.config/openchamber/preferences.json` (baseline)                                                     | UI defaults                                                                              |
 
 Cascade for a session with no model (`useConfigStore.ts` ~320–345 and the `dropStaleAutoSelection` comment at ~3600): project
 default → global default → agent's preferred → `opencode config.model` → last pick → first. A **stale** Auto (routing not ready)
@@ -141,24 +141,24 @@ new guidance cannot go in the index. It goes in the topic file (§7).
 
 ### 3.1 Category set and pool mapping
 
-| Option | Description | Pros | Cons | Prior art |
-|---|---|---|---|---|
-| **A. Keep 5, retune pools and tiers** (recommended as the base) | Same 5 categories; fix pools and tiers; no new criteria text | Smallest change; Jev criteria stable; the 5 already have pools | Gaps: no docs or ops category, so those requests land in `implement` or `hard` | OpenRouter Pareto bands (R1 §2.11): few bands, tuned by data |
-| B. Keep 5 + `docs` + `ops` (recommended addition) | Add two categories with their own criteria | Cheap writing and infra work stop hitting `hard`; clearer cost | Two more criteria for Jev to separate; more confusion at edges | RouteLLM-style binary → multi-class; R1 §2.5 |
-| C. Keep 5 + `docs` + `ops` + `review-light` + `classify` | Seven+ categories | Finest cost control | Jev confusion grows; `classify` recurses (the classifier classifies with a classifier) | Not Pareto-tuned; no measured basis |
-| D. Pools keyed by effort only (one category per tier) | low / medium / high categories | Maps straight to D1 tiers | Loses the task-type signal Jev is good at; over-routes to cheap tiers | Supplement §6 "low/medium/high is a tie-break, not a category" |
-| E. Single category, effort chosen by Jev | One category, Jev picks effort | Simple UI | Jev is not asked about effort; criteria fight; no measured basis | — |
+| Option                                                          | Description                                                  | Pros                                                           | Cons                                                                                   | Prior art                                                      |
+| --------------------------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| **A. Keep 5, retune pools and tiers** (recommended as the base) | Same 5 categories; fix pools and tiers; no new criteria text | Smallest change; Jev criteria stable; the 5 already have pools | Gaps: no docs or ops category, so those requests land in `implement` or `hard`         | OpenRouter Pareto bands (R1 §2.11): few bands, tuned by data   |
+| B. Keep 5 + `docs` + `ops` (recommended addition)               | Add two categories with their own criteria                   | Cheap writing and infra work stop hitting `hard`; clearer cost | Two more criteria for Jev to separate; more confusion at edges                         | RouteLLM-style binary → multi-class; R1 §2.5                   |
+| C. Keep 5 + `docs` + `ops` + `review-light` + `classify`        | Seven+ categories                                            | Finest cost control                                            | Jev confusion grows; `classify` recurses (the classifier classifies with a classifier) | Not Pareto-tuned; no measured basis                            |
+| D. Pools keyed by effort only (one category per tier)           | low / medium / high categories                               | Maps straight to D1 tiers                                      | Loses the task-type signal Jev is good at; over-routes to cheap tiers                  | Supplement §6 "low/medium/high is a tie-break, not a category" |
+| E. Single category, effort chosen by Jev                        | One category, Jev picks effort                               | Simple UI                                                      | Jev is not asked about effort; criteria fight; no measured basis                       | —                                                              |
 
 Decision: **A + B** (7 categories, 2 new), with `review-light` as an option (§4.2, default off), `classify` rejected.
 
 ### 3.2 Effort on a category
 
-| Option | Mechanism | Pros | Cons |
-|---|---|---|---|
-| **A. Category `variant` as the tier (today's field)** | `variant ∈ {low, medium, high}`; resolved by D1 when the pool advertises tiers | No new key; the same field `model#variant` already means effort (AD1) | Dropped today on pools (§2.4). Needs D1 to make pools advertise tiers |
-| B. Pin the tier in the model string (`opencode-route/speed#low`) | Route pin | Works with today's fork | A pin makes the pool advertise no variants (`model-routes.ts:1269`), so the category is a pin again. This is the problem D1 removes |
-| C. New `effort` key beside `variant` | Separate key, mapped at routing time | Clear naming | Two fields for one thing; migration cost. Only worth it if `variant` must keep a per-model meaning |
-| D. Tier chosen per send by Jev | Jev answers effort too | Adapts per request | Second question, no measured basis, adds latency; supplement §6 says effort is a lean, not a per-send answer |
+| Option                                                           | Mechanism                                                                      | Pros                                                                  | Cons                                                                                                                                |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **A. Category `variant` as the tier (today's field)**            | `variant ∈ {low, medium, high}`; resolved by D1 when the pool advertises tiers | No new key; the same field `model#variant` already means effort (AD1) | Dropped today on pools (§2.4). Needs D1 to make pools advertise tiers                                                               |
+| B. Pin the tier in the model string (`opencode-route/speed#low`) | Route pin                                                                      | Works with today's fork                                               | A pin makes the pool advertise no variants (`model-routes.ts:1269`), so the category is a pin again. This is the problem D1 removes |
+| C. New `effort` key beside `variant`                             | Separate key, mapped at routing time                                           | Clear naming                                                          | Two fields for one thing; migration cost. Only worth it if `variant` must keep a per-model meaning                                  |
+| D. Tier chosen per send by Jev                                   | Jev answers effort too                                                         | Adapts per request                                                    | Second question, no measured basis, adds latency; supplement §6 says effort is a lean, not a per-send answer                        |
 
 Decision: **A**, the category `variant` holds the D1 tier. Validation accepts `low|medium|high` and maps `xhigh|max|ultra|fast`
 to `high` (AD1). Until D1 ships, the only safe value is **unset**, which means the pool's medium (AD2). That is a change from the
@@ -166,58 +166,58 @@ current machine config (see §4.1).
 
 ### 3.3 Auto's classifier source (V2 vs V3)
 
-| Option | Description | Pros | Cons |
-|---|---|---|---|
-| **A. Keep Jev through OpenChamber's own sources** (V2, recommended) | Current code paths; add decision recording and call-time failover | Works now; no fork work; the classifier stays cheap | Not the D5 decision pool; the default answer is the fallback, not a pooled decision |
-| B. Route Auto's classifier through the D5 decision pool | `decision` key, `/v1/systemone` façade, leg order free→plan→PAYG | Single decision machinery (AD5); recorded per AD7 | Needs D5 and the façade; the decider LLM protocol does not exist (`baseline` "LLM adaptation: not implemented") |
-| C. Use a chat LLM as the classifier (Luna @100k #medium, last resort) | Prompted JSON via `/v1/chat/completions` | Works on any provider | Slower; the protocol has no validation loop yet (supplement §4) |
-| D. Local classifier (`route-local-model.js`) | Local model answers | No quota | Quality unmeasured; hardware-dependent |
+| Option                                                                | Description                                                       | Pros                                                | Cons                                                                                                            |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **A. Keep Jev through OpenChamber's own sources** (V2, recommended)   | Current code paths; add decision recording and call-time failover | Works now; no fork work; the classifier stays cheap | Not the D5 decision pool; the default answer is the fallback, not a pooled decision                             |
+| B. Route Auto's classifier through the D5 decision pool               | `decision` key, `/v1/systemone` façade, leg order free→plan→PAYG  | Single decision machinery (AD5); recorded per AD7   | Needs D5 and the façade; the decider LLM protocol does not exist (`baseline` "LLM adaptation: not implemented") |
+| C. Use a chat LLM as the classifier (Luna @100k #medium, last resort) | Prompted JSON via `/v1/chat/completions`                          | Works on any provider                               | Slower; the protocol has no validation loop yet (supplement §4)                                                 |
+| D. Local classifier (`route-local-model.js`)                          | Local model answers                                               | No quota                                            | Quality unmeasured; hardware-dependent                                                                          |
 
 Decision: **A in V2**, **B in V3** once D5 exists (AD5 says the classifier is a decision; V2 keeps its existing call and records it).
 
 ### 3.4 Auto as the default
 
-| Option | Description | Pros | Cons |
-|---|---|---|---|
-| **A. Auto as the OpenChamber default (global + the `/home/user/git/code` project entry)** (recommended) | Settings UI sets `openchamber/auto`; the project entry is cleared or set to Auto | Brief B2.4; a stale Auto falls through; the UI already hides Auto when not ready | Adds a classifier call (≤4 s) per send; the default's behaviour depends on the classifier |
-| B. Auto as default for new sessions only | `defaultModel` only; existing sessions keep their model | Lower risk | Existing project entry overrides global, so the code project would still not default to Auto |
-| C. Keep workhorse as default; Auto opt-in | Status quo | No latency | Contradicts B2.4 |
-| D. Auto default in OpenCode `model` too | `opencode.jsonc` `model: openchamber/auto` | One place | Breaks VS Code, CLI and fleet automation, which cannot use Auto (routing DOCUMENTATION.md) |
+| Option                                                                                                  | Description                                                                      | Pros                                                                             | Cons                                                                                         |
+| ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| **A. Auto as the OpenChamber default (global + the `/home/user/git/code` project entry)** (recommended) | Settings UI sets `openchamber/auto`; the project entry is cleared or set to Auto | Brief B2.4; a stale Auto falls through; the UI already hides Auto when not ready | Adds a classifier call (≤4 s) per send; the default's behaviour depends on the classifier    |
+| B. Auto as default for new sessions only                                                                | `defaultModel` only; existing sessions keep their model                          | Lower risk                                                                       | Existing project entry overrides global, so the code project would still not default to Auto |
+| C. Keep workhorse as default; Auto opt-in                                                               | Status quo                                                                       | No latency                                                                       | Contradicts B2.4                                                                             |
+| D. Auto default in OpenCode `model` too                                                                 | `opencode.jsonc` `model: openchamber/auto`                                       | One place                                                                        | Breaks VS Code, CLI and fleet automation, which cannot use Auto (routing DOCUMENTATION.md)   |
 
 Decision: **A**, applied in OpenChamber settings only. `opencode.jsonc` `model` stays `opencode-route/workhorse` (option D rejected).
 
 ### 3.5 Self-switching
 
-| Option | Mechanism | Pros | Cons | Prior art |
-|---|---|---|---|---|
-| **A. Guidance only** | Text tells the model when to change; no tool | Free; zero new code | Unbounded; nothing recorded; the model can pick anything | AGENTS-style rules |
-| **B. Suggest tool** `pool_switch(mode: "suggest")` | Validated, recorded recommendation; no switch | Bounded and recorded; safe | The human or parent must act | MCP advisory tools; R1 §6.3 sticky advice |
-| **C. Subsession launch** `pool_switch(mode: "subsession")` (recommended V2) | Validated, recorded; launches a subagent with `model: opencode-route/<pool>[#effort]` | Works today (the `subagent` tool takes `model`); the child gets a fresh context, so no cache is lost in the parent; depth cap applies | Child cost and latency; the parent must read its result |
-| D. In-place `session_switch_model` (fork tool, exists) | The session switches its own model next turn | One session, no child | Not in this catalog; top-level sessions unchecked (`session.ts:137-160`); prompt cache lost (the tool's own text says so); needs a fork allow-list | Anthropic prompt-cache economics, R1 §6.2 |
-| E. Parent-side switch by OpenChamber on a model's request | UI applies the switch after a `pool_switch` suggestion | Human in the loop | UI work; same cache cost as D | — |
+| Option                                                                      | Mechanism                                                                             | Pros                                                                                                                                  | Cons                                                                                                                                               | Prior art                                 |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| **A. Guidance only**                                                        | Text tells the model when to change; no tool                                          | Free; zero new code                                                                                                                   | Unbounded; nothing recorded; the model can pick anything                                                                                           | AGENTS-style rules                        |
+| **B. Suggest tool** `pool_switch(mode: "suggest")`                          | Validated, recorded recommendation; no switch                                         | Bounded and recorded; safe                                                                                                            | The human or parent must act                                                                                                                       | MCP advisory tools; R1 §6.3 sticky advice |
+| **C. Subsession launch** `pool_switch(mode: "subsession")` (recommended V2) | Validated, recorded; launches a subagent with `model: opencode-route/<pool>[#effort]` | Works today (the `subagent` tool takes `model`); the child gets a fresh context, so no cache is lost in the parent; depth cap applies | Child cost and latency; the parent must read its result                                                                                            |
+| D. In-place `session_switch_model` (fork tool, exists)                      | The session switches its own model next turn                                          | One session, no child                                                                                                                 | Not in this catalog; top-level sessions unchecked (`session.ts:137-160`); prompt cache lost (the tool's own text says so); needs a fork allow-list | Anthropic prompt-cache economics, R1 §6.2 |
+| E. Parent-side switch by OpenChamber on a model's request                   | UI applies the switch after a `pool_switch` suggestion                                | Human in the loop                                                                                                                     | UI work; same cache cost as D                                                                                                                      | —                                         |
 
 Decision: **B + C in V2**; **D with a fork allow-list and the cache gate in V3** (§4.5). **E** is a later UI option.
 
 ### 3.6 Provider order for the classifier
 
-| Option | Order | Pros | Cons |
-|---|---|---|---|
-| A. Keep code order: typesafe → custom → openrouter → vercel → zen-key, promo never a fallback | Config-time only | Matches code; no behaviour change | Not the brief's free → paid → Cloudflare; no call-time failover; with the promo the machine's only usable source, a failure has no fallback |
-| **B. User pick first, then free → paid, Cloudflare excluded** (recommended) | pick → zen-promo (if promo active) → zen-key → typesafe → openrouter → vercel | Honours the user's pick; free first in failover; the brief's order; a failed call moves on at call time | Reverses the "promo never a fallback" rule (§6 Q6); adds up to 3 extra calls, so the budget must be capped |
-| C. Pure free → paid → Cloudflare | zen-promo → zen-key → typesafe → openrouter → vercel → custom | Simple | Overrides the user's pick on every send; the promo is the default for any user |
-| D. Add Cloudflare Clef now | … → custom (façade) | Brief's wording | Dead by ruling (#1651, 2026-11-04); the façade probe returned 401 |
+| Option                                                                                        | Order                                                                         | Pros                                                                                                    | Cons                                                                                                                                        |
+| --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Keep code order: typesafe → custom → openrouter → vercel → zen-key, promo never a fallback | Config-time only                                                              | Matches code; no behaviour change                                                                       | Not the brief's free → paid → Cloudflare; no call-time failover; with the promo the machine's only usable source, a failure has no fallback |
+| **B. User pick first, then free → paid, Cloudflare excluded** (recommended)                   | pick → zen-promo (if promo active) → zen-key → typesafe → openrouter → vercel | Honours the user's pick; free first in failover; the brief's order; a failed call moves on at call time | Reverses the "promo never a fallback" rule (§6 Q6); adds up to 3 extra calls, so the budget must be capped                                  |
+| C. Pure free → paid → Cloudflare                                                              | zen-promo → zen-key → typesafe → openrouter → vercel → custom                 | Simple                                                                                                  | Overrides the user's pick on every send; the promo is the default for any user                                                              |
+| D. Add Cloudflare Clef now                                                                    | … → custom (façade)                                                           | Brief's wording                                                                                         | Dead by ruling (#1651, 2026-11-04); the façade probe returned 401                                                                           |
 
 Decision: **B**, with a total budget across the chain of **5 s** (one attempt is 4 s today). Cloudflare Clef stays out of the chain
 until Drew re-rules (§6 Q4).
 
 ### 3.7 Failure path
 
-| Option | Behaviour | Pros | Cons |
-|---|---|---|---|
-| A. Keep today's: keep current model, else workhorse | — | Works | No call-time source failover; no record of which source failed |
-| **B. Call-time failover along the chain (§3.6 B), then fallback model + build agent** (recommended) | Next source inside the 5 s budget; then `fallback` = `opencode-route/workhorse` with `build`; then recorded `error` | Auto keeps working through one provider outage | More code; needs the decision record to show the source used |
-| C. Fallback to `small` or `speed` on failure | Cheapest on failure | Cheap | `speed` is the small-model slot: compaction needs real capability (`opencode.jsonc:255-259`). Fallback should not be the cheapest tier |
-| D. Fallback to `general` agent | — | — | `general` is a subagent type, not a composer agent; the brief lists it with `build` but it is not a sending agent. Default: `build` (§6 Q5) |
+| Option                                                                                              | Behaviour                                                                                                           | Pros                                           | Cons                                                                                                                                        |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Keep today's: keep current model, else workhorse                                                 | —                                                                                                                   | Works                                          | No call-time source failover; no record of which source failed                                                                              |
+| **B. Call-time failover along the chain (§3.6 B), then fallback model + build agent** (recommended) | Next source inside the 5 s budget; then `fallback` = `opencode-route/workhorse` with `build`; then recorded `error` | Auto keeps working through one provider outage | More code; needs the decision record to show the source used                                                                                |
+| C. Fallback to `small` or `speed` on failure                                                        | Cheapest on failure                                                                                                 | Cheap                                          | `speed` is the small-model slot: compaction needs real capability (`opencode.jsonc:255-259`). Fallback should not be the cheapest tier      |
+| D. Fallback to `general` agent                                                                      | —                                                                                                                   | —                                              | `general` is a subagent type, not a composer agent; the brief lists it with `build` but it is not a sending agent. Default: `build` (§6 Q5) |
 
 Decision: **B**. The fallback model is `opencode-route/workhorse` (brief B2.4). The brief's "small, scout, speed as small-model
 options": `speed` stays the `small_model` slot; `scout` is the `docs` pool and the `explore` pool; `small` is the `trivial` pool.
@@ -225,11 +225,11 @@ All three are listed as options, not one default.
 
 ### 3.8 Recording the decision (V2)
 
-| Option | Store | Pros | Cons |
-|---|---|---|---|
-| **A. Append-only JSONL, one line per decision, in the OpenChamber data dir** (recommended V2) | `auto-decisions.jsonl` next to `routing.json` | No new DB access from OpenChamber; trivially greppable; append-only (AD7) | Not joinable to `route_attempt` without a key (it carries `decision_id` and the session id) |
-| B. Row in `opencode.db` `route_decision` | Fork write path | Joins the ledger | OpenChamber has no DB write path; the table is written by OpenCode (`route_decision` 2.43 M rows, `candidates`, `chosen`, `reason`) |
-| C. `decision_record` table (D6) | New table (AD7) | The target shape | Owned by D6; not ready |
+| Option                                                                                        | Store                                         | Pros                                                                      | Cons                                                                                                                                |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **A. Append-only JSONL, one line per decision, in the OpenChamber data dir** (recommended V2) | `auto-decisions.jsonl` next to `routing.json` | No new DB access from OpenChamber; trivially greppable; append-only (AD7) | Not joinable to `route_attempt` without a key (it carries `decision_id` and the session id)                                         |
+| B. Row in `opencode.db` `route_decision`                                                      | Fork write path                               | Joins the ledger                                                          | OpenChamber has no DB write path; the table is written by OpenCode (`route_decision` 2.43 M rows, `candidates`, `chosen`, `reason`) |
+| C. `decision_record` table (D6)                                                               | New table (AD7)                               | The target shape                                                          | Owned by D6; not ready                                                                                                              |
 
 Decision: **A in V2**, with the schema chosen to map onto AD7 `decision_record` so D6 can import it (§4.4).
 
@@ -241,17 +241,17 @@ Decision: **A in V2**, with the schema chosen to map onto AD7 `decision_record` 
 
 Each row: category, criteria source, pool, tier, and why. Tier = D1 vocabulary. "medium" means the pool as written (AD2).
 
-| Category | Pool (`opencode-route/…`) | Tier (`variant`) | Today | Why |
-|---|---|---|---|---|
-| `trivial` | `small` (limited → speed chain) | `low` | `speed`, `high` | Mechanical work. `small` is the light tier with per-member caps (`limited` 3597); the class fallback `small → speed` already exists, so escalation is free. `high` is dropped today anyway |
-| `research` | `workhorse` | `medium` | `workhorse`, `max` | Read-only explanation. Workhorse is cost-first (brief §7), and `max` is dropped today. Alternative: `scout` (§3.1) |
-| `implement` | `workhorse` | `medium` | `workhorse`, `high` | Pool as written. The `high` variant is dropped today; a real `high` comes from D1 overlays |
-| `review` | `specialist` | `high` | `specialist`, `high` | Keep. Review needs judgement, and specialist is the sink (route-fallbacks.md) |
-| `hard` | `summit` | `high` | `summit`, `high` | Keep. Summit already carries high-tier members (`fable-plan#medium`, `opus-plan#high`) |
-| **`docs`** (new) | `scout` | `medium` | — | Writing prose and docs. Scout is the cheap-diversity pool (Beam, DeepSeek #low, Haiku #low); its class fallback is `workhorse` |
-| **`ops`** (new) | `workhorse` | `high` | — | Infra, CI, git operations and deploys: real blast radius, not design. Destructive operations stay in `hard` by criteria text |
-| `review-light` (option, default **off**) | `speed` | `medium` | — | Quick review of a small diff. Only worth adding if `review` is over-used on small diffs (measure first, D3) |
-| `decision` / `classify` (**rejected**) | — | — | — | Not a chat category. Decisions belong to D5. A classifier that classifies classifier work recurses (§3.1 C) |
+| Category                                 | Pool (`opencode-route/…`)       | Tier (`variant`) | Today                | Why                                                                                                                                                                                        |
+| ---------------------------------------- | ------------------------------- | ---------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `trivial`                                | `small` (limited → speed chain) | `low`            | `speed`, `high`      | Mechanical work. `small` is the light tier with per-member caps (`limited` 3597); the class fallback `small → speed` already exists, so escalation is free. `high` is dropped today anyway |
+| `research`                               | `workhorse`                     | `medium`         | `workhorse`, `max`   | Read-only explanation. Workhorse is cost-first (brief §7), and `max` is dropped today. Alternative: `scout` (§3.1)                                                                         |
+| `implement`                              | `workhorse`                     | `medium`         | `workhorse`, `high`  | Pool as written. The `high` variant is dropped today; a real `high` comes from D1 overlays                                                                                                 |
+| `review`                                 | `specialist`                    | `high`           | `specialist`, `high` | Keep. Review needs judgement, and specialist is the sink (route-fallbacks.md)                                                                                                              |
+| `hard`                                   | `summit`                        | `high`           | `summit`, `high`     | Keep. Summit already carries high-tier members (`fable-plan#medium`, `opus-plan#high`)                                                                                                     |
+| **`docs`** (new)                         | `scout`                         | `medium`         | —                    | Writing prose and docs. Scout is the cheap-diversity pool (Beam, DeepSeek #low, Haiku #low); its class fallback is `workhorse`                                                             |
+| **`ops`** (new)                          | `workhorse`                     | `high`           | —                    | Infra, CI, git operations and deploys: real blast radius, not design. Destructive operations stay in `hard` by criteria text                                                               |
+| `review-light` (option, default **off**) | `speed`                         | `medium`         | —                    | Quick review of a small diff. Only worth adding if `review` is over-used on small diffs (measure first, D3)                                                                                |
+| `decision` / `classify` (**rejected**)   | —                               | —                | —                    | Not a chat category. Decisions belong to D5. A classifier that classifies classifier work recurses (§3.1 C)                                                                                |
 
 Criteria text for the two new categories (the Jev `criteria` string; written to match the style of `defaults.js:132-158`, about
 the reasoning demanded, not reply length):
@@ -277,24 +277,28 @@ Machine config after approval (for `~/.config/openchamber/routing.json`, applied
   "preserveCache": true,
   "fallback": { "model": { "providerID": "opencode-route", "modelID": "workhorse" }, "agent": "build" },
   "categories": {
-    "trivial":   { "builtin": true, "model": { "providerID": "opencode-route", "modelID": "small" },      "variant": "low", "agent": "build" },
-    "research":  { "builtin": true, "model": { "providerID": "opencode-route", "modelID": "workhorse" }, "variant": "medium", "agent": "build" },
+    "trivial": { "builtin": true, "model": { "providerID": "opencode-route", "modelID": "small" }, "variant": "low", "agent": "build" },
+    "research": { "builtin": true, "model": { "providerID": "opencode-route", "modelID": "workhorse" }, "variant": "medium", "agent": "build" },
     "implement": { "builtin": true, "model": { "providerID": "opencode-route", "modelID": "workhorse" }, "variant": "medium", "agent": "build" },
-    "review":    { "builtin": true, "model": { "providerID": "opencode-route", "modelID": "specialist" }, "variant": "high", "agent": "build" },
-    "hard":      { "builtin": true, "model": { "providerID": "opencode-route", "modelID": "summit" },     "variant": "high", "agent": "build" },
+    "review": { "builtin": true, "model": { "providerID": "opencode-route", "modelID": "specialist" }, "variant": "high", "agent": "build" },
+    "hard": { "builtin": true, "model": { "providerID": "opencode-route", "modelID": "summit" }, "variant": "high", "agent": "build" },
     "docs": {
       "builtin": false,
       "name": "Docs",
       "description": "Writing or editing prose that explains or documents: ...",
-      "model": { "providerID": "opencode-route", "modelID": "scout" }, "variant": "medium", "agent": "build"
+      "model": { "providerID": "opencode-route", "modelID": "scout" },
+      "variant": "medium",
+      "agent": "build",
     },
     "ops": {
       "builtin": false,
       "name": "Ops",
       "description": "Operating infrastructure or the repository itself: ...",
-      "model": { "providerID": "opencode-route", "modelID": "workhorse" }, "variant": "high", "agent": "build"
-    }
-  }
+      "model": { "providerID": "opencode-route", "modelID": "workhorse" },
+      "variant": "high",
+      "agent": "build",
+    },
+  },
 }
 ```
 
@@ -338,25 +342,27 @@ like the other stores). Fields map onto AD7 `decision_record`:
 
 ```ts
 type AutoDecisionLine = {
-  decision_id: string;              // "dec_" + ULID, minted per Auto send or self-switch
+  decision_id: string; // "dec_" + ULID, minted per Auto send or self-switch
   kind: "auto-send" | "self-switch";
-  at: string;                       // ISO 8601 UTC
+  at: string; // ISO 8601 UTC
   session_id: string;
   directory: string;
-  prompt_version: string;           // sha256 of ROUTING_INSTRUCTIONS + criteria, first 12 hex, plus "2026-11-13"-style date
-  categories_enabled: string[];     // ids
+  prompt_version: string; // sha256 of ROUTING_INSTRUCTIONS + criteria, first 12 hex, plus "2026-11-13"-style date
+  categories_enabled: string[]; // ids
   classifier: { source: string; model: string; attempt: number; ms: number };
   answer: { category: string | null; confidence: number };
   reason: "routed" | "unknown-category" | "low-confidence" | "error" | "not-ready" | "no-signal";
   held: boolean;
-  held_reason?: string;             // stickiness reason
+  held_reason?: string; // stickiness reason
   cache_hold?: { requested: string };
   chosen: { pool: string; variant: string | null; agent: string | null };
   variant_dropped?: { requested: string; pool: string };
   error?: string;
   // self-switch only:
   requested_by?: { parent_session: string; reason: string };
-  to?: string; effort?: "low" | "medium" | "high"; mode?: "suggest" | "subsession";
+  to?: string;
+  effort?: "low" | "medium" | "high";
+  mode?: "suggest" | "subsession";
   validator?: "ok" | "not-allowed" | "self-target" | "rate-limited" | "depth-exhausted";
   child_session_id?: string;
 };
@@ -423,12 +429,12 @@ index line may go in `AGENTS.md` under "Subagent-first workflow" if budget allow
 
 ### 4.7 Auto as default: exact changes
 
-| Where | Change | How |
-|---|---|---|
-| `~/.config/openchamber/settings.json` `defaultModel` | `openchamber/auto` | Settings → Defaults → Default model (`DefaultsSettings.tsx` `handleModelChange`, which also clears `defaultVariant`) |
+| Where                                                    | Change                                             | How                                                                                                                    |
+| -------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `~/.config/openchamber/settings.json` `defaultModel`     | `openchamber/auto`                                 | Settings → Defaults → Default model (`DefaultsSettings.tsx` `handleModelChange`, which also clears `defaultVariant`)   |
 | `settings.json` `projects[]` entry `/home/user/git/code` | clear `defaultModel`/`defaultVariant`, or set Auto | Settings → Project → Defaults. Without this the project entry wins over the global default (`useConfigStore.ts` ~3600) |
-| `.opencode/opencode.jsonc` `model` | **no change** (`opencode-route/workhorse`) | Non-OpenChamber surfaces cannot use Auto |
-| `small_model` | **no change** (`opencode-route/speed`) | Compaction needs capability (`opencode.jsonc:255-259`); `small` is a category pool, not the summary model |
+| `.opencode/opencode.jsonc` `model`                       | **no change** (`opencode-route/workhorse`)         | Non-OpenChamber surfaces cannot use Auto                                                                               |
+| `small_model`                                            | **no change** (`opencode-route/speed`)             | Compaction needs capability (`opencode.jsonc:255-259`); `small` is a category pool, not the summary model              |
 
 Safety: a stale Auto is skipped (`isStaleAutoSelection`), so if Jev and every source are down and routing reports not ready, the
 cascade lands on the project or global default. If both are Auto, it lands on `opencode config.model` (workhorse). `D2-S8` tests that
@@ -451,16 +457,16 @@ The brief's failure order "workhorse / general / build" is the model `workhorse`
 
 ### 4.9 Code changes (V2, all in `developing-today-forks/openchamber` unless stated)
 
-| File (fork) | Change |
-|---|---|
-| `packages/web/server/lib/routing/runtime.js` | Call-time chain (§4.8); `variant_dropped`; decision line write |
-| `packages/web/server/lib/routing/classifier.js` | `FALLBACK_ORDER` becomes the call-time chain; the pick first; promo included when active |
-| `packages/web/server/lib/routing/defaults.js` | Add `docs`, `ops` built-ins (criteria text §4.1); `fallback.agent` default `build` |
-| `packages/web/server/lib/routing/store.js` | Read/write `auto-decisions.jsonl` (append, 0600), size gate |
-| `packages/web/server/lib/routing/*.test.js` | Smoke and invariant tests (§5, §8) |
-| `packages/ui` settings | Category `variant` validation against advertised tiers (after D1) |
-| `code` repo: `bin/routing-pool-switch.mjs` (new) | `pool_switch` validator and launcher (§4.5), tested with fixtures |
-| `code` repo: `bin/check-routing-categories.mjs` (new) | Guard `D2-S7` (§5); same family as `bin/check-opencode-route-rules.mjs` |
+| File (fork)                                           | Change                                                                                   |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `packages/web/server/lib/routing/runtime.js`          | Call-time chain (§4.8); `variant_dropped`; decision line write                           |
+| `packages/web/server/lib/routing/classifier.js`       | `FALLBACK_ORDER` becomes the call-time chain; the pick first; promo included when active |
+| `packages/web/server/lib/routing/defaults.js`         | Add `docs`, `ops` built-ins (criteria text §4.1); `fallback.agent` default `build`       |
+| `packages/web/server/lib/routing/store.js`            | Read/write `auto-decisions.jsonl` (append, 0600), size gate                              |
+| `packages/web/server/lib/routing/*.test.js`           | Smoke and invariant tests (§5, §8)                                                       |
+| `packages/ui` settings                                | Category `variant` validation against advertised tiers (after D1)                        |
+| `code` repo: `bin/routing-pool-switch.mjs` (new)      | `pool_switch` validator and launcher (§4.5), tested with fixtures                        |
+| `code` repo: `bin/check-routing-categories.mjs` (new) | Guard `D2-S7` (§5); same family as `bin/check-opencode-route-rules.mjs`                  |
 
 ### 4.10 Interfaces D2 needs from other components
 
@@ -573,21 +579,21 @@ Session `ses_A` (Auto), `/home/user/git/code`, prompt "why does the workhorse ro
 
 Each question has the default I chose. Nothing here calls the `question` tool (detached).
 
-| # | Question | Default chosen | Why / what would change it |
-|---|---|---|---|
-| Q1 | Make Auto the default? | **Yes**, OpenChamber only (§3.4 A) | Brief B2.4. Revert = set `defaultModel` back to workhorse |
-| Q2 | Add `docs` and `ops`? | **Yes** (§4.1). `review-light` **off**, `classify` rejected | Measure first (D3). Two additions keep Jev's criteria distinct |
-| Q3 | Which provider order? | **Proposal B** (§3.6) | Drew's ruling |
-| Q4 | Cloudflare Clef in the chain? | **No** | Dead by ruling (#1651, 2026-11-04). Re-open only on Drew's new ruling |
-| Q5 | Fallback agent: `build` or `general`? | **`build`**. `general` is a subagent type, not a composer agent | Brief lists both. Confirm |
-| Q6 | Promo as a fallback? | **Yes while active**, UI notice kept | Reverses the code's rule (`classifier.js:17-20`). Needs Drew's and Dax's agreement; see §6 |
-| Q7 | Self-switch modes in V2? | **suggest + subsession** (§3.5 B, C). In-place is V3 | AD10 correction below |
-| Q8 | Is `session_switch_model` exposed to sessions in the running build? | **Unknown**: absent from this session's catalog. Default: treat as not exposed | `D2-S10` checks a fresh session's catalog |
-| Q9 | Does a route pool advertise tiers today? | **Probably not** (§2.4, source-derived) | `D2-S1` confirms with one live send and a `model.list` read |
-| Q10 | Cross-component slice ids (`D1-S*`, `D5-S*`, `D6-S*`) | **Provisional**; reconcile when those designs land | Blocked-by only names D2 slices plus the ones marked "reconcile" in the JSON |
-| Q11 | Jev and "clef jev" | Jev = the TypeSafe / Zen / OpenRouter / Vercel System One decision model (supplement §0 decoded; code confirms); Clef = Cloudflare façade, dead | Supplement §0 says Command Code; code does not (baseline Q1) |
-| Q12 | Should Auto's effort be a lean (supplement §6)? | **Not in V2**: Jev returns one category and one confidence, no probability vector | V3-b / V4 with D5 probabilities |
-| Q13 | Is 4 s per attempt the right budget? | **5 s total** across the chain | Measure with `D2-S1` (`ms` in each line) |
+| #   | Question                                                            | Default chosen                                                                                                                                  | Why / what would change it                                                                 |
+| --- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Q1  | Make Auto the default?                                              | **Yes**, OpenChamber only (§3.4 A)                                                                                                              | Brief B2.4. Revert = set `defaultModel` back to workhorse                                  |
+| Q2  | Add `docs` and `ops`?                                               | **Yes** (§4.1). `review-light` **off**, `classify` rejected                                                                                     | Measure first (D3). Two additions keep Jev's criteria distinct                             |
+| Q3  | Which provider order?                                               | **Proposal B** (§3.6)                                                                                                                           | Drew's ruling                                                                              |
+| Q4  | Cloudflare Clef in the chain?                                       | **No**                                                                                                                                          | Dead by ruling (#1651, 2026-11-04). Re-open only on Drew's new ruling                      |
+| Q5  | Fallback agent: `build` or `general`?                               | **`build`**. `general` is a subagent type, not a composer agent                                                                                 | Brief lists both. Confirm                                                                  |
+| Q6  | Promo as a fallback?                                                | **Yes while active**, UI notice kept                                                                                                            | Reverses the code's rule (`classifier.js:17-20`). Needs Drew's and Dax's agreement; see §6 |
+| Q7  | Self-switch modes in V2?                                            | **suggest + subsession** (§3.5 B, C). In-place is V3                                                                                            | AD10 correction below                                                                      |
+| Q8  | Is `session_switch_model` exposed to sessions in the running build? | **Unknown**: absent from this session's catalog. Default: treat as not exposed                                                                  | `D2-S10` checks a fresh session's catalog                                                  |
+| Q9  | Does a route pool advertise tiers today?                            | **Probably not** (§2.4, source-derived)                                                                                                         | `D2-S1` confirms with one live send and a `model.list` read                                |
+| Q10 | Cross-component slice ids (`D1-S*`, `D5-S*`, `D6-S*`)               | **Provisional**; reconcile when those designs land                                                                                              | Blocked-by only names D2 slices plus the ones marked "reconcile" in the JSON               |
+| Q11 | Jev and "clef jev"                                                  | Jev = the TypeSafe / Zen / OpenRouter / Vercel System One decision model (supplement §0 decoded; code confirms); Clef = Cloudflare façade, dead | Supplement §0 says Command Code; code does not (baseline Q1)                               |
+| Q12 | Should Auto's effort be a lean (supplement §6)?                     | **Not in V2**: Jev returns one category and one confidence, no probability vector                                                               | V3-b / V4 with D5 probabilities                                                            |
+| Q13 | Is 4 s per attempt the right budget?                                | **5 s total** across the chain                                                                                                                  | Measure with `D2-S1` (`ms` in each line)                                                   |
 
 ### 9.1 Challenges to main.md
 
@@ -604,21 +610,21 @@ Each question has the default I chose. Nothing here calls the `question` tool (d
 
 ## 10. Statement coverage
 
-| Statement | Section | Slice(s) |
-|---|---|---|
-| B1.1 pools for all categories | §2.1, §4.1, §3.1 | D2-S5, D2-S12 |
-| B1.2 provider order free → paid → Cloudflare | §3.6, §4.8, §6 | D2-S4, D2-S13 |
-| B1.3 ensure Auto works | §2.2, §4.3, §5, §8 | D2-S1, D2-S2, D2-S3, D2-S6 |
-| B1.4 customisations (new categories, effort, variants) | §3.2, §4.1, §4.2 | D2-S3, D2-S5, D2-S7 |
-| B2.1 suggest/switch own pool (category or route pools) | §3.5, §4.5, §8.2 | D2-S10, D2-S11, D2-S7 |
-| B2.2 parallel sub-sessions, limited context, when not to use Auto, when to change own model | §4.6, Appendix A | D2-S9 |
-| B2.3 sub-sessions make sub-sessions | Appendix A, §4.5 (depth) | D2-S9, D2-S11 |
-| B2.4 Auto default; fallback workhorse / build; small options | §3.4, §3.7, §4.7, §4.8 | D2-S4, D2-S8 |
-| S0 Jev is the decision model | §9 Q11 | — (decision recorded) |
-| S6.1 / S6.2 effort as lean; defaults change under Auto | §9 Q12 | D2-S17 (V3 seed) |
-| S9 decision record | §4.4 | D2-S3, D2-S6, D2-S18 |
-| AD5, AD10 | §9.1, §4.11 V3-b, §4.12 | D2-S14, D2-S17 |
-| Q8 / Q9 facts (session catalog, variant drop) | §2.4, §9 | D2-S1, D2-S10 |
+| Statement                                                                                   | Section                  | Slice(s)                   |
+| ------------------------------------------------------------------------------------------- | ------------------------ | -------------------------- |
+| B1.1 pools for all categories                                                               | §2.1, §4.1, §3.1         | D2-S5, D2-S12              |
+| B1.2 provider order free → paid → Cloudflare                                                | §3.6, §4.8, §6           | D2-S4, D2-S13              |
+| B1.3 ensure Auto works                                                                      | §2.2, §4.3, §5, §8       | D2-S1, D2-S2, D2-S3, D2-S6 |
+| B1.4 customisations (new categories, effort, variants)                                      | §3.2, §4.1, §4.2         | D2-S3, D2-S5, D2-S7        |
+| B2.1 suggest/switch own pool (category or route pools)                                      | §3.5, §4.5, §8.2         | D2-S10, D2-S11, D2-S7      |
+| B2.2 parallel sub-sessions, limited context, when not to use Auto, when to change own model | §4.6, Appendix A         | D2-S9                      |
+| B2.3 sub-sessions make sub-sessions                                                         | Appendix A, §4.5 (depth) | D2-S9, D2-S11              |
+| B2.4 Auto default; fallback workhorse / build; small options                                | §3.4, §3.7, §4.7, §4.8   | D2-S4, D2-S8               |
+| S0 Jev is the decision model                                                                | §9 Q11                   | — (decision recorded)      |
+| S6.1 / S6.2 effort as lean; defaults change under Auto                                      | §9 Q12                   | D2-S17 (V3 seed)           |
+| S9 decision record                                                                          | §4.4                     | D2-S3, D2-S6, D2-S18       |
+| AD5, AD10                                                                                   | §9.1, §4.11 V3-b, §4.12  | D2-S14, D2-S17             |
+| Q8 / Q9 facts (session catalog, variant drop)                                               | §2.4, §9                 | D2-S1, D2-S10              |
 
 ---
 
@@ -640,6 +646,7 @@ convenience. Count your remaining depth before you launch, and keep the last lev
 
 **Auto is for the unknown, not the known.** Use Auto (`openchamber/auto`) for a request whose difficulty you cannot tell from the
 first line. Do not use Auto:
+
 - for a sub-session with a task already scoped: launch it on its pool (`subagent` with `model: opencode-route/<pool>`), which avoids the
   classifier call and keeps the cache warm;
 - for a long run on one category: pin the model; Auto's hold and stickiness are for changing topics, not for steady work;
@@ -648,11 +655,12 @@ first line. Do not use Auto:
 
 **Change your own model only for a real change of kind of work.** A session cannot switch its own model in place in this build, and a
 switch loses the prompt cache. Use `pool_switch` instead:
+
 - `mode: "suggest"` when you think the work has moved to another category and want the record of your reason;
 - `mode: "subsession"` with a `prompt` when one step needs another pool (for example a multi-module design inside a `workhorse` task
   goes to `hard`); read its result and continue.
-Do not change pools to chase a cheaper or faster answer for steady work; that costs the cache and the reasoning state.
-A `validator` refusal is an answer: read it, and do the work on your own pool or on the one it names.
+  Do not change pools to chase a cheaper or faster answer for steady work; that costs the cache and the reasoning state.
+  A `validator` refusal is an answer: read it, and do the work on your own pool or on the one it names.
 
 **Every routing call is recorded.** `pool_switch` and each Auto send write a decision line with your session id and reason. Give a real
 reason; the reason is what the review reads.

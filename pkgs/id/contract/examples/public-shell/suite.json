@@ -3,8 +3,8 @@
   "version": 1,
   "contract": {
     "version": 1,
-    "revision": 29,
-    "digest": "blake3:9af00f03ceaa84b9f4a4da036bf510ed7938fff61d60e5ac512ba8cc3ecc9145"
+    "revision": 30,
+    "digest": "blake3:10f683d906c09611102b5e507cfee7512a7767192c3218f232012bd553da3069"
   },
   "workflow_evidence": "workflow-evidence.json",
   "shells": [

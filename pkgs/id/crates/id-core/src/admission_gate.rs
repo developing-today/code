@@ -1,3 +1,5 @@
+//! Universal signed-and-validated admission gate for both cores.
+//!
 //! Universal signed-and-validated admission gate for both cores
 //! (slice A9120-signature-gate, issue #10275; design part A,
 //! cross-cutting invariants 1, 6 and 7 — statements S1.12–S1.20,
@@ -62,7 +64,9 @@ pub const MAX_CONTEXT_BYTES: usize = 255;
 
 /// The authenticated tenant/scope context an admission is judged
 /// against (the #9083 contract shape, mirroring A9116's
-/// `MutationContext` field for field). Authentication itself
+/// `MutationContext` field for field).
+///
+/// Authentication itself
 /// happens outside the gate; the gate consumes its result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmissionContext {
@@ -132,7 +136,9 @@ impl AdmissionContext {
 }
 
 /// Gate policy: which signing domains are admitted and how large a
-/// payload may be. Mechanism, not behaviour — a deployment narrows
+/// payload may be.
+///
+/// Mechanism, not behaviour — a deployment narrows
 /// it, never widens it past the hard budget compiled into the
 /// profile dispatch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,8 +148,7 @@ pub struct GatePolicy {
 }
 
 impl Default for GatePolicy {
-    /// Admits every domain; payload budget is the profile
-    /// dispatch's default content budget.
+    /// Admits every valid signing domain with the profile's default payload budget.
     fn default() -> Self {
         Self {
             admitted_domains: BTreeSet::new(),
@@ -153,8 +158,8 @@ impl Default for GatePolicy {
 }
 
 impl GatePolicy {
-    /// A policy admitting only `domains` (an empty set admits
-    /// every domain) with the default payload budget.
+    /// Restrict valid signing domains to exact members of `domains`.
+    /// An empty set admits every valid domain. Uses the default payload budget.
     #[must_use]
     pub fn admitting(domains: impl IntoIterator<Item = String>) -> Self {
         Self {
@@ -178,11 +183,14 @@ impl GatePolicy {
         self
     }
 
-    /// Whether `domain` is admitted (every domain is, when the
-    /// admitted set is empty).
+    /// A signing domain must be nonempty and contain only graphic ASCII bytes
+    /// (0x21 through 0x7e), even if explicitly listed. An empty set admits all
+    /// valid domains. Otherwise membership is exact.
     #[must_use]
     pub fn admits_domain(&self, domain: &str) -> bool {
-        self.admitted_domains.is_empty() || self.admitted_domains.contains(domain)
+        !domain.is_empty()
+            && domain.bytes().all(|byte| byte.is_ascii_graphic())
+            && (self.admitted_domains.is_empty() || self.admitted_domains.contains(domain))
     }
 
     /// The payload size budget in bytes.
@@ -244,6 +252,8 @@ pub trait AdmissionAuthorizer: Send + Sync {
     fn authorize(&self, context: &AdmissionContext, body: &Body) -> Result<(), AdmissionRejection>;
 }
 
+/// The shipped authorizer: requested scope must equal the authenticated tenant scope.
+///
 /// The shipped authorizer: the body's context (its requested
 /// namespace/tenant scope) must equal the authenticated tenant
 /// scope exactly (invariant 6 — requested tenant/scope must match
@@ -348,7 +358,7 @@ impl fmt::Display for AdmissionRejection {
 
 impl std::error::Error for AdmissionRejection {}
 
-fn unsupported_envelope_feature(error: &EnvelopeError) -> bool {
+const fn unsupported_envelope_feature(error: &EnvelopeError) -> bool {
     matches!(
         error,
         EnvelopeError::UnsupportedVersion(_)
@@ -357,7 +367,7 @@ fn unsupported_envelope_feature(error: &EnvelopeError) -> bool {
     )
 }
 
-fn map_decode_error(error: EnvelopeError) -> AdmissionRejection {
+const fn map_decode_error(error: EnvelopeError) -> AdmissionRejection {
     if unsupported_envelope_feature(&error) {
         AdmissionRejection::Unsupported(error)
     } else {
@@ -375,16 +385,18 @@ fn map_verify_error(error: EnvelopeError, signer_id: &str) -> AdmissionRejection
         },
         other if unsupported_envelope_feature(&other) => AdmissionRejection::Unsupported(other),
         EnvelopeError::PayloadLength { .. } => AdmissionRejection::Payload(error),
-        EnvelopeError::Id(IdShapeError::DigestMismatch)
-        | EnvelopeError::Id(IdShapeError::InvalidProfileParameters { .. })
-        | EnvelopeError::Id(IdShapeError::ResourceLimit { .. }) => {
-            AdmissionRejection::Payload(error)
-        }
+        EnvelopeError::Id(
+            IdShapeError::DigestMismatch
+            | IdShapeError::InvalidProfileParameters { .. }
+            | IdShapeError::ResourceLimit { .. },
+        ) => AdmissionRejection::Payload(error),
         other => AdmissionRejection::Malformed(other),
     }
 }
 
-/// Proof of admission. Minted only by [`AdmissionGate::admit`],
+/// Proof of admission.
+///
+/// Minted only by [`AdmissionGate::admit`],
 /// [`AdmissionGate::admit_canonical`], or the explicit
 /// [`AdmissionGate::admit_transport_verified`] adapter after its
 /// external transport proof and every shared check passed; the fields
@@ -449,7 +461,7 @@ impl AdmissionReceipt {
     /// only as the `AlreadyCommitted` readback of an operation
     /// the gate has just re-judged in the same call.
     #[must_use]
-    pub fn from_recorded(
+    pub const fn from_recorded(
         envelope_id: EnvelopeId,
         payload_id: PayloadId,
         signer_id: String,
@@ -475,6 +487,14 @@ pub struct AdmissionGate {
     directory: Box<dyn SignerDirectory>,
     authorizer: Box<dyn AdmissionAuthorizer>,
     dispatch: ProfileDispatch,
+}
+
+impl fmt::Debug for AdmissionGate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AdmissionGate")
+            .field("policy", &self.policy)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AdmissionGate {
@@ -554,7 +574,7 @@ impl AdmissionGate {
         let canonical = envelope
             .canonical_bytes()
             .map_err(AdmissionRejection::Malformed)?;
-        let decoded = Envelope::decode(&canonical).map_err(AdmissionRejection::Malformed)?;
+        let decoded = Envelope::decode(&canonical).map_err(map_decode_error)?;
         if decoded != *envelope {
             return Err(AdmissionRejection::Malformed(EnvelopeError::Field {
                 field: "envelope",
@@ -653,24 +673,28 @@ impl AdmissionGate {
         let canonical = envelope
             .canonical_bytes()
             .map_err(AdmissionRejection::Malformed)?;
-        let decoded = Envelope::decode(&canonical).map_err(AdmissionRejection::Malformed)?;
+        let decoded = Envelope::decode(&canonical).map_err(map_decode_error)?;
         if decoded != *envelope {
             return Err(AdmissionRejection::Malformed(EnvelopeError::Field {
                 field: "envelope",
                 problem: "is not in canonical form",
             }));
         }
+        // Payload verification reports through the same stage mapping
+        // as `admit`, so a length or digest failure is a `payload`
+        // rejection on both paths (#22990).
         if body.payload_length != envelope.payload.len() as u64 {
-            return Err(AdmissionRejection::Malformed(
+            return Err(map_verify_error(
                 EnvelopeError::PayloadLength {
                     declared: body.payload_length,
                     actual: envelope.payload.len() as u64,
                 },
+                &body.signer_id,
             ));
         }
         self.dispatch
             .verify_bytes(body.payload_id.content_id(), &envelope.payload)
-            .map_err(|error| AdmissionRejection::Malformed(EnvelopeError::from(error)))?;
+            .map_err(|error| map_verify_error(EnvelopeError::from(error), &body.signer_id))?;
         if context.principal() != body.signer_id {
             return Err(AdmissionRejection::SignerBinding {
                 signer_id: body.signer_id.clone(),
@@ -707,7 +731,10 @@ impl AdmissionGate {
 
 #[cfg(test)]
 mod gate_policy_budget_tests {
-    use super::{DEFAULT_MAX_CONTENT_BYTES, GatePolicy};
+    use super::{
+        AdmissionGate, DEFAULT_MAX_CONTENT_BYTES, GatePolicy, ScopeBindingAuthorizer,
+        StaticSignerDirectory,
+    };
 
     #[test]
     fn policy_budget_cannot_exceed_the_hard_budget() {
@@ -723,6 +750,29 @@ mod gate_policy_budget_tests {
         assert_eq!(policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
         let policy = GatePolicy::default().with_max_payload_bytes(1024);
         assert_eq!(policy.max_payload_bytes(), 1024);
+    }
+
+    #[test]
+    fn policy_rejects_empty_and_non_graphic_domains_even_under_wildcard() {
+        let policy = GatePolicy::default();
+        assert!(policy.admits_domain("id.events/v1"));
+        for bad in ["", " ", " id.events", "id.events ", "id.events\n", "id\0"] {
+            assert!(
+                !policy.admits_domain(bad),
+                "bad domain {bad:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn admission_gate_implements_debug() {
+        let gate = AdmissionGate::new(
+            GatePolicy::default(),
+            StaticSignerDirectory::new(),
+            ScopeBindingAuthorizer,
+        );
+        let formatted = format!("{gate:?}");
+        assert!(formatted.contains("AdmissionGate"));
     }
 }
 
@@ -761,5 +811,21 @@ mod wire_diagnostic_tests {
             map_verify_error(EnvelopeError::BadSignature, "synthetic-reader"),
             AdmissionRejection::BadSignature,
         );
+    }
+
+    #[test]
+    fn test_payload_and_digest_errors_classify_as_payload() {
+        let len_err = EnvelopeError::PayloadLength {
+            declared: 10,
+            actual: 9,
+        };
+        let mapped_len = map_verify_error(len_err.clone(), "carrier-peer");
+        assert_eq!(mapped_len, AdmissionRejection::Payload(len_err));
+        assert_eq!(mapped_len.class(), "payload");
+
+        let digest_err = EnvelopeError::Id(IdShapeError::DigestMismatch);
+        let mapped_digest = map_verify_error(digest_err.clone(), "carrier-peer");
+        assert_eq!(mapped_digest, AdmissionRejection::Payload(digest_err));
+        assert_eq!(mapped_digest.class(), "payload");
     }
 }

@@ -31,11 +31,26 @@ public class OfflineAssetsTest {
             assertEquals("try/player/" + asset, OfflineAssets.resolve(ROOT + asset, false, IDS));
             assertNull(OfflineAssets.resolve(ROOT + asset, true, IDS));
         }
+        assertEquals("try/player/touch/view.mjs", OfflineAssets.resolve(ROOT + "touch/view.mjs", false, IDS));
+        assertNull(OfflineAssets.resolve(ROOT + "touch/view.mjs", true, IDS));
+        assertNull(OfflineAssets.resolve(ROOT + "touch/../view.mjs", false, IDS));
         String target = "https://appassets.androidplatform.net/try/community/target.mjs";
         assertEquals("try/community/target.mjs", OfflineAssets.resolve(target, false, IDS));
         assertNull(OfflineAssets.resolve(target, true, IDS));
         assertEquals("application/wasm", OfflineAssets.mime("apps/chess-web.wasm"));
         assertEquals("text/javascript", OfflineAssets.mime("club/openings.mjs"));
+    }
+
+    @Test public void onlyThePinnedPeerImportResolvesAsABundledScript() {
+        // Oracle: the exact cache pin from pair.mjs resolves only as a local subresource.
+        String versioned = ROOT + "club/peers.mjs?v=public1";
+        assertEquals("try/player/club/peers.mjs", OfflineAssets.resolve(versioned, false, IDS));
+        assertNull(OfflineAssets.resolve(versioned, true, IDS));
+        for (String url : Arrays.asList(versioned + "&extra=1", versioned + "#x",
+                ROOT + "club/peers.mjs?v=public2", ROOT + "club/gallery.mjs?v=public1",
+                ROOT + "club/%70eers.mjs?v=public1", "https://example.org/try/player/club/peers.mjs?v=public1")) {
+            assertNull(OfflineAssets.resolve(url, false, IDS));
+        }
     }
 
     @Test public void unrelatedDocumentsAndUnknownAppsStayOutsideThePlayer() {
@@ -82,5 +97,13 @@ public class OfflineAssetsTest {
         assertFalse(OfflineAssets.isValidId("chess&room=1"));
         assertFalse(OfflineAssets.isValidId("../chess"));
         assertFalse(OfflineAssets.isValidId("a".repeat(81)));
+    }
+
+    @Test public void localOriginHelperMatchesOnlyAppAssetsOrigin() {
+        assertTrue(OfflineAssets.isLocalOrigin(OfflineAssets.page("chess")));
+        assertTrue(OfflineAssets.isLocalOrigin("https://appassets.androidplatform.net/try/community/target.mjs"));
+        assertFalse(OfflineAssets.isLocalOrigin("https://example.org/try/player/"));
+        assertFalse(OfflineAssets.isLocalOrigin(""));
+        assertFalse(OfflineAssets.isLocalOrigin(null));
     }
 }

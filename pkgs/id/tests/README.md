@@ -12,9 +12,9 @@ in the
   Roc binary is missing.
 - `remote_write_access.rs`: remote writes over QUIC on loopback, with write
   authorization.
-- `tuple_properties.rs`: property tests for the tuple encoding in `src/tuple.rs`,
+- `tuple_properties.rs`: property tests for the tuple encoding in `crates/id-core/src/tuple.rs`,
   and a fixed-seed fuzz run.
-- `chain_properties.rs`: property tests for the event header in `src/chain.rs`:
+- `chain_properties.rs`: property tests for the event header in `crates/id-store/src/chain.rs`:
   round trips, canonical re-encoding, the `after` limit, and a decoder that never
   panics.
 - `regression_replay.rs`: replays every case in `regressions/`.
@@ -23,10 +23,28 @@ in the
   workload, and the oracle checks the reopened state. `corpus.tsv` is the static
   replay list. See `crash/main.rs`. `crash/store.rs` is the event store's first
   creation (plan P1.3): a simulated directory with its directory steps as crash
-  points, and the in-place control that must fail.
+  points, and the in-place control that must fail. `crash/identity.rs` and
+  `crash/identity_corpus.tsv` run the same crash gate for the identity store
+  (plan P1.10; requires `--features web`).
 - `common/mod.rs`: the tuple checker shared by the property tests and the replay.
 - `common/chain.rs`: the event decoder's contract, shared the same way.
 - `regressions/`: checked-in failing cases. See its [README](regressions/README.md).
+- `e2e_multiplatform/`: zero-dependency Node 22 multi-platform opaque-box E2E harness. See its [README](e2e_multiplatform/README.md).
+- `operation-path-inventory.md`: operation-path gating inventory for admission/bypass coverage.
+- **Major integration test families (`902` top-level `*.rs` suites total):**
+  - `spec_table_*.rs` (`168`): spec-table contract tests across `id-core`, `id-store`, `id-caps`, `id-sync`, `id-events`, and `id-worlds`.
+  - `events_*.rs` (`137`): event-store admission, batch, body, and shared-pipeline suites.
+  - `admission_*.rs` (`102`): admission gate, policy epoch, durable ledger, prepare/outbox hook, and rebind/reauth suites.
+  - `backup_*.rs` (`70`): backup and delete admission, durable outbox, and replay suites.
+  - `meta_protocol_*.rs` (`66`): meta-protocol admission and hook suites.
+  - `sync_*.rs` (`66`): sync admission and shared-pipeline suites.
+  - `friend_envelope_*.rs` (`65`): friend-envelope admission and lifecycle suites.
+  - `hosted_*.rs` (`63`): hosted import/export admission and binding attestation suites.
+  - `signed_envelope_*.rs` (`35`): canonical CBOR wire separation, tamper, and conformance suites.
+  - `config_*.rs` (`13`): configuration precedence, namespaces, rollout, and storage suites.
+  - `malformed_corpus_*.rs` (`7`): malformed wire, CBOR, and truncation corpus suites.
+  - `super_e2e_*.rs` (`6`): end-to-end core, pairwise, scale, web-runs, and selftest suites.
+  - Standalone contract/conformance suites (`104` others, including `embedder_boundary.rs`, `mcp_bridge_e2e.rs`, `mcp_spike_e2e.rs`, `shared_worlds_conformance.rs`, `postgres_conformance.rs`, `store_authority_contract.rs`, `first_app_poc.rs`, `voiding_scenarios.rs`, `delegation_voiding_scenarios.rs`, `membership_properties.rs`, `tag_claims.rs`, and `tag_index.rs`).
 
 ## Planted-bug check (#1395, #1421)
 
@@ -45,14 +63,14 @@ suites cannot silently pass a broken implementation.
     concurrent operations of a removed member take effect instead of
     being voided. Caught by `voiding_scenarios` (seven S2 tests fail
     with it planted). Plant history (task 6582): mutations at
-    `Engine::void` in `src/groups/delegation.rs` SURVIVED these suites —
+    `Engine::void` in `crates/id-events/src/groups/delegation.rs` SURVIVED these suites —
     they exercise authority voiding through the event store (membership
     adds and content) and have no delegation-grant coverage, so they
     never reach `Engine::void`; the plant moved to the exercised path.
     The delegation-grant gap was closed by #7071: see the
     `delegation-voiding` plant below.
   - `delegation-voiding.patch`: the strong-removal gate at
-    `Engine::void` (`src/groups/delegation.rs`) is inverted, so a grant
+    `Engine::void` (`crates/id-events/src/groups/delegation.rs`) is inverted, so a grant
     concurrent with its grantor's removal stands under strong remove and
     is voided under weak remove. Caught by `delegation_voiding_scenarios`
     (#7071), which judge a grant, its grantor's concurrent removal, and
@@ -64,10 +82,10 @@ suites cannot silently pass a broken implementation.
     Caught by the `membership::frontier` unit tests and
     `membership_properties` / `membership_scenarios`.
   - `tag-fold-clear.patch`: the causal-past filter in `live_claims`
-    (`src/tag_claims.rs`) is inverted, so a clear removes exactly the
+    (`crates/id-store/src/tag_claims.rs`) is inverted, so a clear removes exactly the
     claims its author had NOT seen and keeps the ones it had — both
     halves of the tag observed-remove rule (plan P5.1, §13 layer 11,
-    #1421). Caught by the `tag_claims` unit tests in `src/tag_claims.rs`
+    #1421). Caught by the `tag_claims` unit tests in `crates/id-store/src/tag_claims.rs`
     (the compacted-fold pair) and by the `tag_claims` / `tag_index`
     integration suites (the live-set oracle property under any delivery
     order and the compacted-fold agreement property).
@@ -95,3 +113,27 @@ suites cannot silently pass a broken implementation.
   `clippy::expect_used`.
 - A test that touches the network or starts a process must have a deadline, so a
   hang fails the test instead of blocking the run.
+
+## Scheduled CI
+
+In GitHub Actions, [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) (inventoried in
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 4) runs daily at 08:41 UTC
+(`41 8 * * *`) and on `workflow_dispatch` (5–60 minute per-job timeout;
+no `push` or `pull_request` triggers). It executes `guard`, `world-snapshot-arm64`
+(native arm64 snapshot determinism test on scheduled runs), `no-world`, `preflight`,
+and parallel Nix flake checks ([`pkgs/id/flake.nix`](../flake.nix)) covering all 47
+checks in `.github/scripts/id-pr-checks.txt` across `lint-and-static` (15 fast checks)
+and `check-matrix` (29 checks), aggregated by `full-flake-check` (the 7 heavy checks
+`test-e2e`, `planted-bug-check`, `nixos-serve`, `nixos-world-host`, `nixos-e2e`,
+`nixos-playwright-e2e`, and `nixos-integration` run in `.github/workflows/id-e2e-nightly.yml`),
+plus `source-contracts` (10 min, Sprite Studio node tests, CHIP-8 /
+fantasy-console / license / Roc UX / Roc package module checks, and
+`test_collab_graph_schema.py`). On `workflow_dispatch`, it also runs four
+dispatch-only jobs: `native-formats` (45 min, `id-wire`, `id-pcap`, and
+`id-import-local` manifest intake tests), `firmware-host` (45 min,
+FakeDevice firmware conformance), `atlas-notes-hosts` (60 min, Atlas Notes
+browser and terminal hosts), and `app-browsers` (60 min, Playwright Meeting
+Planner and Study Cards checks).
+
+Update [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass
+whenever this schedule or entrypoint changes.

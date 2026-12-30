@@ -387,6 +387,42 @@ describe("match count refresh on document edits", () => {
 // ── Keyboard operability (#26284) ──────────────────────────────────
 
 describe("search panel keyboard operability", () => {
+  // Oracle: the visible field, plugin query and count agree after reopening.
+  it("restores the query and recounts edits made while search was closed", () => {
+    const { view, container } = createViewWithDoc("foo foo");
+    activeView = view;
+    activeContainer = container;
+    openAndSearch(view, container, "foo");
+    container.querySelector<HTMLButtonElement>("#search-close")!.click();
+    expect(getSearchState(view.state)?.query.search).toBe("");
+    view.dispatch(view.state.tr.delete(5, 9));
+
+    triggerSearchKey(view, "f");
+    expect(container.querySelector<HTMLInputElement>("#search-input")!.value).toBe("foo");
+    expect(getSearchState(view.state)?.query.search).toBe("foo");
+    expect(matchCountText(container)).toBe("1 match");
+  });
+
+  // Oracle: IME candidate keys have no editor side effects and retain their browser defaults.
+  it("leaves composing keys to the input method in both fields", () => {
+    const { view, container } = createViewWithDoc("foo foo");
+    activeView = view;
+    activeContainer = container;
+    openAndSearch(view, container, "foo");
+    triggerSearchKey(view, "h");
+    const before = view.state;
+    for (const selector of ["#search-input", "#replace-input"]) {
+      const field = container.querySelector<HTMLInputElement>(selector)!;
+      for (const key of ["Enter", "ArrowDown", "Escape"]) {
+        const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, isComposing: true });
+        field.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(false);
+        expect(view.state).toBe(before);
+      }
+    }
+    expect(container.querySelector<HTMLElement>(".search-panel")!.style.display).not.toBe("none");
+  });
+
   it("match count is announced through an aria-live region", () => {
     const { view, container } = createViewWithDoc("foo foo");
     activeView = view;
@@ -452,6 +488,60 @@ describe("search panel keyboard operability", () => {
     const panel = container.querySelector(".search-panel") as HTMLElement;
     expect(panel.style.display).toBe("none");
     expect(document.activeElement).toBe(view.dom);
+  });
+
+  it("Escape closes the panel from #search-next, #search-close, #search-case, and #replace-all", () => {
+    const { view, container } = createViewWithSearch();
+    activeView = view;
+    activeContainer = container;
+
+    for (const selector of ["#search-next", "#search-close", "#search-case", "#replace-all"]) {
+      triggerSearchKey(view, "h");
+      const panel = container.querySelector(".search-panel") as HTMLElement;
+      expect(panel.style.display).not.toBe("none");
+
+      const target = container.querySelector(selector) as HTMLElement;
+      target.focus();
+      expect(document.activeElement).toBe(target);
+
+      const ev = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      target.dispatchEvent(ev);
+
+      expect(ev.defaultPrevented).toBe(true);
+      expect(panel.style.display).toBe("none");
+      expect(document.activeElement).toBe(view.dom);
+    }
+  });
+
+  it("#search-case and #search-regex remain reachable in the Tab cycle", () => {
+    const { view, container } = createViewWithSearch();
+    activeView = view;
+    activeContainer = container;
+
+    triggerSearchKey(view, "f");
+    const caseBox = container.querySelector("#search-case") as HTMLInputElement;
+    const regexBox = container.querySelector("#search-regex") as HTMLInputElement;
+    const close = container.querySelector("#search-close") as HTMLButtonElement;
+    const input = container.querySelector("#search-input") as HTMLInputElement;
+
+    for (const toggle of [caseBox, regexBox]) {
+      expect(toggle.disabled).toBe(false);
+      expect(toggle.getAttribute("tabindex")).not.toBe("-1");
+      expect(toggle.style.display).not.toBe("none");
+      expect(window.getComputedStyle(toggle).display).not.toBe("none");
+      toggle.focus();
+      expect(document.activeElement).toBe(toggle);
+
+      // Middle controls let the browser advance Tab naturally (not trapped early).
+      const tabEv = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+      toggle.dispatchEvent(tabEv);
+      expect(tabEv.defaultPrevented).toBe(false);
+    }
+
+    // Wrap boundaries still cycle cleanly between first and last focusables.
+    close.focus();
+    close.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(input);
   });
 });
 

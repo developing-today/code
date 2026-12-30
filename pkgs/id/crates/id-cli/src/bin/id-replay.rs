@@ -31,6 +31,9 @@ struct Cli {
     /// Explicit Iroh relay. By default only direct addresses are used.
     #[arg(long)]
     relay: Option<RelayUrl>,
+    /// Use only the named relay for serve, pull or deposit. No direct IP or DHT.
+    #[arg(long, requires = "relay")]
+    relay_only: bool,
     #[command(subcommand)]
     action: Action,
 }
@@ -158,8 +161,28 @@ fn read_key(path: &Path) -> Result<SecretKey> {
     Ok(value.trim().parse()?)
 }
 
-fn builder(relay: Option<RelayUrl>) -> Result<iroh::endpoint::Builder> {
+fn validate_transport(cli: &Cli) -> Result<()> {
+    if cli.relay_only {
+        let compatible = match &cli.action {
+            Action::Serve { listen, dht, .. } => listen.is_none() && !dht,
+            Action::Pull { target, .. } | Action::Deposit { target, .. } => target.addr.is_none(),
+            _ => false,
+        };
+        ensure!(
+            compatible,
+            "--relay-only requires serve, pull or deposit without --listen, --addr or --dht"
+        );
+    }
+    Ok(())
+}
+
+fn builder(relay: Option<RelayUrl>, relay_only: bool) -> Result<iroh::endpoint::Builder> {
     let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled);
+    let builder = if relay_only {
+        builder.clear_ip_transports()
+    } else {
+        builder
+    };
     match relay {
         Some(url) => directory::custom_relay(builder, &url),
         None => Ok(builder),
@@ -241,7 +264,7 @@ async fn find(cli: &Cli, service: &str, id: &str) -> Result<()> {
         .relay
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("find requires an explicit --relay"))?;
-    let builder = builder(Some(relay.clone()))?;
+    let builder = builder(Some(relay.clone()), false)?;
     let graph = ReplayGraph::open(&cli.store, &cli.pin)?;
     let (provider, evidence) =
         id_core::connectivity::within(Duration::from_secs(120), "finding a public replay", async {
@@ -280,6 +303,7 @@ mod find_tests;
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    validate_transport(&cli)?;
     let include = cli.include_untrusted;
     if include {
         eprintln!("WARNING: untrusted evidence enabled. Do not execute or score it.");
@@ -318,7 +342,7 @@ async fn main() -> Result<()> {
             .then(|| Directory::new(advertise))
             .transpose()?;
         let key = read_key(&key_file)?;
-        let mut builder = builder(cli.relay.clone())?.secret_key(key.clone());
+        let mut builder = builder(cli.relay.clone(), cli.relay_only)?.secret_key(key.clone());
         if let Some(addr) = listen {
             builder = builder.clear_ip_transports().bind_addr(addr)?;
         }
@@ -405,7 +429,7 @@ async fn main() -> Result<()> {
             public: true,
         } => {
             let peer = target.address(cli.relay.clone())?;
-            let endpoint = builder(cli.relay)?
+            let endpoint = builder(cli.relay, cli.relay_only)?
                 .secret_key(read_key(&key_file)?)
                 .bind()
                 .await?;
@@ -416,7 +440,7 @@ async fn main() -> Result<()> {
             target, id, after, ..
         } => {
             let peer = target.address(cli.relay.clone())?;
-            let endpoint = builder(cli.relay)?.bind().await?;
+            let endpoint = builder(cli.relay, cli.relay_only)?.bind().await?;
             if let Some(id) = id {
                 report(&replay::pull(&graph, &endpoint, peer, &id, include).await?)?;
             } else {
@@ -449,6 +473,7 @@ mod tests {
 
     // Oracle: CLI requires publication consent and exactly one replication scope.
     #[test]
+    #[expect(clippy::unwrap_used)]
     fn test_replay_arguments() {
         let parse = |args: &[&str]| {
             Cli::try_parse_from(
@@ -484,5 +509,16 @@ mod tests {
         assert!(parse(&["pull", "--peer", &peer]).is_err());
         assert!(parse(&["pull", "--peer", &peer, "--mirror", "--id", "x"]).is_err());
         assert!(parse(&["pull", "--peer", &peer, "--mirror"]).is_ok());
+        assert!(parse(&["--relay-only", "serve", "--key-file", "key"]).is_err());
+        let strict = |args: &[&str]| {
+            let mut full = vec!["--relay", "https://relay.example/", "--relay-only"];
+            full.extend_from_slice(args);
+            validate_transport(&parse(&full).unwrap())
+        };
+        assert!(strict(&["serve", "--key-file", "key"]).is_ok());
+        assert!(strict(&["serve", "--key-file", "key", "--listen", "127.0.0.1:0"]).is_err());
+        assert!(strict(&["pull", "--peer", &peer, "--mirror"]).is_ok());
+        assert!(strict(&["pull", "--peer", &peer, "--mirror", "--addr", "127.0.0.1:1"]).is_err());
+        assert!(strict(&["list"]).is_err());
     }
 }

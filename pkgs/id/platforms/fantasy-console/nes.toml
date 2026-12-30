@@ -1,0 +1,87 @@
+# Nintendo Entertainment System (NES) Homebrew cartridge machine declaration
+# (Epic #31813, issue #31719; classified as a cartridge machine under #32083).
+#
+# Written in the provider declaration format family (IDEA-0524):
+# clean-room MIT Zig 0.16.0 wasm32-freestanding core implementing the
+# Ricoh 2A03 (MOS 6502 without BCD), PPU (256x240 RGBA8888), standard
+# 8-button controller, and 8 KiB PRG battery SRAM for Mapper 0 (NROM),
+# Mapper 2 (UxROM), and Mapper 3 (CNROM) homebrew cartridges. Not an ID/Roc
+# app execution platform (roc_app_platform = false).
+#
+# Audio (APU) is explicitly omitted in v1 (capabilities/audio omitted from
+# required capabilities; JS adapter reports audio = "none").
+
+format_version = 1
+kind = "cartridge-machine"
+roc_app_platform = false
+name = "nes"
+display_name = "Nintendo Entertainment System (Homebrew)"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[compatibility]
+upstream_name = "Nintendo Entertainment System (NES)"
+tier = "homebrew-subset"
+guest_format = "iNES 1.0 / NES 2.0 homebrew ROM (.nes)"
+scope = "Clean-room Zig WASM 2A03/2C02 homebrew subset (256x240 RGBA8888, mappers 0/2/3 only, no trainer, APU audio omitted). Runs supported NES homebrew ROMs only; not an ID/Roc app platform."
+
+[components.display]
+kind = "framebuffer"
+width = 256
+height = 240
+bits_per_pixel = 32
+format = "rgba8888"
+palette_entries = 64
+frame_rate_hz = 60
+
+[components.cartridge]
+kind = "program"
+format = "ines"
+extensions = [".nes"]
+max_bytes = 1048576
+supported_mappers = [0, 2, 3]
+nes2_supported = true
+trainer_supported = false
+
+[components.memory]
+kind = "address-space"
+wram_bytes = 2048
+vram_bytes = 2048
+oam_bytes = 256
+palette_bytes = 32
+chr_ram_bytes = 8192
+max_linear_memory_bytes = 4194304
+
+[components.input]
+kind = "gamepad"
+players = 2
+buttons_per_pad = 8
+button_names = ["a", "b", "select", "start", "up", "down", "left", "right"]
+
+[components.storage]
+kind = "sram"
+bytes = 8192
+address_range = "0x6000-0x7FFF"
+battery_backed = true
+
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "storage.sram",
+  "program.cartridge",
+]
+optional = []
+
+[specializations]
+optional = []
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+cpu_cycles_per_frame = 29780
+max_fuel_per_frame = 60000
+iteration = "scanline-stepped-6502-frame"

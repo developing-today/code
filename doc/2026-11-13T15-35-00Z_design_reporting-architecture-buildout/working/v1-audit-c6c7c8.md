@@ -78,7 +78,7 @@ all OPEN. C6=#9574, C7=#9575, C8=#9576.
 Covered in §2. Short version: /attention, /quota (+/quota/service/:id), /today, /queue,
 /board, /activity, decisions page, health page, quota-actions derivation — all in
 `pm-stack/aggregator/src/` (server.ts, render.ts, derive.ts, decisions.ts, today-cache.ts,
-quota-*.ts, health.ts, freshness*.ts, snapshots.ts).
+quota-_.ts, health.ts, freshness_.ts, snapshots.ts).
 
 ---
 
@@ -159,20 +159,20 @@ quota-*.ts, health.ts, freshness*.ts, snapshots.ts).
 Searched: `pm-stack/**`, `doc/living/`, intake docs, aggregator routes/views.
 The C7 scope (`#9575` body) describes the target; essentially none of it exists:
 
-| C7 item | Exists? | Path / evidence or where absence was checked |
-|---|---|---|
-| Daily pages (midnight–midnight CT prose) | NO | No daily-page route, template, or generator in `pm-stack/aggregator/src/`; no `daily-*` docs outside dated design notes; grep for "midnight" in pm-stack + doc/living: zero relevant hits |
-| Weekly pages (Mon–Mon CT) | NO | Same; `weekly-token-usage-review` is a quota cron, not an activity page |
-| Monthly / quarterly pages | NO | Same; monthly usage files are raw JSONL (see snapshots row), not prose rollups |
-| "What did we do today?" prose (per-project, pivots, remediations) | NO | `/today` page EXISTS (`renderTodayBody`, `today-cache.ts`, `server.ts:2489`) but is a live current-day view (today + quota + coverage + health + queue), not a frozen dated record; no pivot/remediation prose |
-| Soft edit windows + restricted post-window edit forms | NO | No edit-window code, no quote-block/append/banner/event-log-injection forms anywhere in aggregator |
-| Period snapshot library spaces (dated, frozen, unpinned) | NO | `snapshots.ts`/`snapshot-records.ts` are the **usage-metrics** JSONL store (`usage-YYYY-MM.jsonl`, 13-mo retention → `.rollup.jsonl` compaction) — unrelated to period page snapshots; no page-snapshot mechanism |
-| Per-project spaces (Fleet / PM stack / Atlas / ID) | NO in-repo | Spaces are external (OpenChamber); only owner-chat pointers in-repo (`audit-side-chats.md:180-190`); no space definitions, no exists/wanted/in-progress/designed content in this checkout |
-| Per-design pages + status ladders (idea→…→fully-designed+issues) | NO as pages | Data substrate exists: `design-register-2026-11-11.md` (register entries w/ states), `lineage-manifest-2026-11-12.md`, `project-tracking-evaluation-2026-10-23.md`; no rendered per-design pages or ladders |
-| Implementation rollups (done/in-progress/blocked/queued → roadmap/epic) | NO as rollups | Board shows 95/107 cards Done per #1184 (a "completion log", not a rollup); `epic-graph.ts`, `spend-rollups.ts`, `flow-analytics.ts` are adjacent analytics, not design→epic→roadmap rollups |
-| Reports timeline page (quarter→month→week→day) | NO | No timeline route/view; `activity.ts`, `assembly-deadline.ts`, `roadmap-horizon.ts` are not it |
-| Sitemap / tree + full search over reports | NO | No sitemap; search exists only as `search-view.ts` (stack search) and Atlas (separate corpus); no all-reports index page (the "question-sets list" is cited as shape precedent only, S3.17/C7) |
-| Stored PM-stack records as permanent report records | PARTIAL | Usage snapshots JSONL + comments/registry stores exist and are append-only; but report *pages* are not stored records |
+| C7 item                                                                 | Exists?       | Path / evidence or where absence was checked                                                                                                                                                                      |
+| ----------------------------------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Daily pages (midnight–midnight CT prose)                                | NO            | No daily-page route, template, or generator in `pm-stack/aggregator/src/`; no `daily-*` docs outside dated design notes; grep for "midnight" in pm-stack + doc/living: zero relevant hits                         |
+| Weekly pages (Mon–Mon CT)                                               | NO            | Same; `weekly-token-usage-review` is a quota cron, not an activity page                                                                                                                                           |
+| Monthly / quarterly pages                                               | NO            | Same; monthly usage files are raw JSONL (see snapshots row), not prose rollups                                                                                                                                    |
+| "What did we do today?" prose (per-project, pivots, remediations)       | NO            | `/today` page EXISTS (`renderTodayBody`, `today-cache.ts`, `server.ts:2489`) but is a live current-day view (today + quota + coverage + health + queue), not a frozen dated record; no pivot/remediation prose    |
+| Soft edit windows + restricted post-window edit forms                   | NO            | No edit-window code, no quote-block/append/banner/event-log-injection forms anywhere in aggregator                                                                                                                |
+| Period snapshot library spaces (dated, frozen, unpinned)                | NO            | `snapshots.ts`/`snapshot-records.ts` are the **usage-metrics** JSONL store (`usage-YYYY-MM.jsonl`, 13-mo retention → `.rollup.jsonl` compaction) — unrelated to period page snapshots; no page-snapshot mechanism |
+| Per-project spaces (Fleet / PM stack / Atlas / ID)                      | NO in-repo    | Spaces are external (OpenChamber); only owner-chat pointers in-repo (`audit-side-chats.md:180-190`); no space definitions, no exists/wanted/in-progress/designed content in this checkout                         |
+| Per-design pages + status ladders (idea→…→fully-designed+issues)        | NO as pages   | Data substrate exists: `design-register-2026-11-11.md` (register entries w/ states), `lineage-manifest-2026-11-12.md`, `project-tracking-evaluation-2026-10-23.md`; no rendered per-design pages or ladders       |
+| Implementation rollups (done/in-progress/blocked/queued → roadmap/epic) | NO as rollups | Board shows 95/107 cards Done per #1184 (a "completion log", not a rollup); `epic-graph.ts`, `spend-rollups.ts`, `flow-analytics.ts` are adjacent analytics, not design→epic→roadmap rollups                      |
+| Reports timeline page (quarter→month→week→day)                          | NO            | No timeline route/view; `activity.ts`, `assembly-deadline.ts`, `roadmap-horizon.ts` are not it                                                                                                                    |
+| Sitemap / tree + full search over reports                               | NO            | No sitemap; search exists only as `search-view.ts` (stack search) and Atlas (separate corpus); no all-reports index page (the "question-sets list" is cited as shape precedent only, S3.17/C7)                    |
+| Stored PM-stack records as permanent report records                     | PARTIAL       | Usage snapshots JSONL + comments/registry stores exist and are append-only; but report _pages_ are not stored records                                                                                             |
 
 Net: C7 is greenfield except (a) the `/today` live view, (b) usage-metrics JSONL history,
 (c) design-register/lineage data that rollup pages could render from.
@@ -189,16 +189,16 @@ Net: C7 is greenfield except (a) the `/today` live view, (b) usage-metrics JSONL
   V2–V4 direction: `doc/2026-11-11T03-45-00Z_design_atlas_v2_v4/` (capability roadmap with
   stage gates; explicitly "not… proof of running software").
 
-| C8-relevant V1 fact (proto §0, verified 2026-11-12) | Status |
-|---|---|
-| Ingestion cadence | Manual/script-driven ONLY; the sole Atlas schedule on the laptop is the daily backup. No always-on ingestion; aggregator/embedder + session-close hook unbuilt (#7969, #6018) |
-| Corpus | Canonical publish 2026-10-31: 18,325 sessions / 122,124 msgs / 107,639 chunks; Turso monolith since grown to 7.3 GB **without verified recount**; 29 topic shards partition the same chunk set; 638 secret-bearing chunks in prod monolith (#8479, remediation undecided) |
-| Recency / dataset bias | NONE. Planner/spell/query-class flags accepted-but-unimplemented; hosted search caches **indefinitely, no TTL/eviction/invalidation** (#6805, #8312) |
-| Metadata links (page→item) | NONE. VFS #9100 unbuilt; §H location-index future. Fleet Reports Space, ask-ledger logs, quota records, laptop state explicitly NOT in corpus (§E sources-inventory is a deliverable) |
-| Cross-linked embeddings (1–2-step skips) | NONE. §G query-as-data + result archive unbuilt |
-| Page metadata schema | DESIGNED, not implemented: §C doctrine (version-always, additive-only, extras, strict enums, optionality) + amendments binding #9073/#9074 (comments 6839361945/6839362599). V2–V4 doc notes staging schema/code exist but aggregator/embedder, merge-on-close, sensitivity stores are outside implementation |
-| Query-planner boosts | NONE. Depends on #5773/#5774 query-understanding; §A "kill the dead contract or implement it" is future work |
-| Error-driven investigation recipe | NONE. C8's recipe (first-appearance → time range → issues/PRs/commits → queue attempts/models/worktrees → unpushed-commit check → session transcripts → rhyming class fixes) is entirely new; no part exists as tooling |
+| C8-relevant V1 fact (proto §0, verified 2026-11-12) | Status                                                                                                                                                                                                                                                                                                        |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ingestion cadence                                   | Manual/script-driven ONLY; the sole Atlas schedule on the laptop is the daily backup. No always-on ingestion; aggregator/embedder + session-close hook unbuilt (#7969, #6018)                                                                                                                                 |
+| Corpus                                              | Canonical publish 2026-10-31: 18,325 sessions / 122,124 msgs / 107,639 chunks; Turso monolith since grown to 7.3 GB **without verified recount**; 29 topic shards partition the same chunk set; 638 secret-bearing chunks in prod monolith (#8479, remediation undecided)                                     |
+| Recency / dataset bias                              | NONE. Planner/spell/query-class flags accepted-but-unimplemented; hosted search caches **indefinitely, no TTL/eviction/invalidation** (#6805, #8312)                                                                                                                                                          |
+| Metadata links (page→item)                          | NONE. VFS #9100 unbuilt; §H location-index future. Fleet Reports Space, ask-ledger logs, quota records, laptop state explicitly NOT in corpus (§E sources-inventory is a deliverable)                                                                                                                         |
+| Cross-linked embeddings (1–2-step skips)            | NONE. §G query-as-data + result archive unbuilt                                                                                                                                                                                                                                                               |
+| Page metadata schema                                | DESIGNED, not implemented: §C doctrine (version-always, additive-only, extras, strict enums, optionality) + amendments binding #9073/#9074 (comments 6839361945/6839362599). V2–V4 doc notes staging schema/code exist but aggregator/embedder, merge-on-close, sensitivity stores are outside implementation |
+| Query-planner boosts                                | NONE. Depends on #5773/#5774 query-understanding; §A "kill the dead contract or implement it" is future work                                                                                                                                                                                                  |
+| Error-driven investigation recipe                   | NONE. C8's recipe (first-appearance → time range → issues/PRs/commits → queue attempts/models/worktrees → unpushed-commit check → session transcripts → rhyming class fixes) is entirely new; no part exists as tooling                                                                                       |
 
 ### 4b. #9060 hierarchy/genealogy + children — epic CLOSED, 12 sub-issues all OPEN
 
@@ -250,20 +250,20 @@ Net: C7 is greenfield except (a) the `/today` live view, (b) usage-metrics JSONL
 
 ## 6. Collision-state table (consume / extend — never duplicate)
 
-| Program / surface | State | This program's posture (per intake `note.md:116-143`) |
-|---|---|---|
-| #1184 PM-stack coherence | OPEN, 100/100 subs (81 closed) | C6 builds on its pages; cross-link, never parent |
-| #9196 orchestration | (not audited in this pass) | C2/C5 consume dispatch/lifecycle; no second dispatcher |
-| #9060 hierarchy/genealogy | CLOSED epic, 12 open children (#9070/#9073/#9074/#9075) | C7 renders #9070; metadata/session joins consumed as-is |
-| #9091 Atlas v1 | OPEN starter, workstreams under #8983 (79 subs) | C8 is an input to its E/G threads, not a parallel search program |
-| #9106 federation/namespaces | CLOSED program, 6 open children | C8 metadata-link model stays triple/link-compatible; identity material already routed to #9132/#9121/#9127 |
-| #9178 queue semantics | OPEN | C2 assumes its claim surface |
-| #9180 fleet decision records | OPEN, no records yet | This program's rulings recorded as early FDRs |
-| Fleet Reports Space (17 streams) | Live, external impl | C6 builds on it; display defect is C6 input |
-| page-health-push (5-min, main-chat urgency) | Live per audit | Precedent for high-urgency path; keep |
-| Questions/decision machinery (ledger, decisions page, decision-events-worker) | Shipped + running | C6 generalizes; no second questions system |
-| 6 space-owner chats + 3 refresh jobs | Live, external | C6 makes them freshness owners |
-| Quota actions (`buildQuotaActions`) | Live derivation, read-only | C5/C6 extend toward confirmable actions; reset machinery rides pool steward's existing audibles |
+| Program / surface                                                             | State                                                   | This program's posture (per intake `note.md:116-143`)                                                      |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| #1184 PM-stack coherence                                                      | OPEN, 100/100 subs (81 closed)                          | C6 builds on its pages; cross-link, never parent                                                           |
+| #9196 orchestration                                                           | (not audited in this pass)                              | C2/C5 consume dispatch/lifecycle; no second dispatcher                                                     |
+| #9060 hierarchy/genealogy                                                     | CLOSED epic, 12 open children (#9070/#9073/#9074/#9075) | C7 renders #9070; metadata/session joins consumed as-is                                                    |
+| #9091 Atlas v1                                                                | OPEN starter, workstreams under #8983 (79 subs)         | C8 is an input to its E/G threads, not a parallel search program                                           |
+| #9106 federation/namespaces                                                   | CLOSED program, 6 open children                         | C8 metadata-link model stays triple/link-compatible; identity material already routed to #9132/#9121/#9127 |
+| #9178 queue semantics                                                         | OPEN                                                    | C2 assumes its claim surface                                                                               |
+| #9180 fleet decision records                                                  | OPEN, no records yet                                    | This program's rulings recorded as early FDRs                                                              |
+| Fleet Reports Space (17 streams)                                              | Live, external impl                                     | C6 builds on it; display defect is C6 input                                                                |
+| page-health-push (5-min, main-chat urgency)                                   | Live per audit                                          | Precedent for high-urgency path; keep                                                                      |
+| Questions/decision machinery (ledger, decisions page, decision-events-worker) | Shipped + running                                       | C6 generalizes; no second questions system                                                                 |
+| 6 space-owner chats + 3 refresh jobs                                          | Live, external                                          | C6 makes them freshness owners                                                                             |
+| Quota actions (`buildQuotaActions`)                                           | Live derivation, read-only                              | C5/C6 extend toward confirmable actions; reset machinery rides pool steward's existing audibles            |
 
 ---
 

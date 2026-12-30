@@ -3,6 +3,8 @@ id = "screen-dpi-aspect"
 name = "Screen DPI and Aspect Ratio"
 version = "0.1.0"
 description = "Calculate pixel density, aspect, physical size, and scaled resolution."
+primary_genre = "dev-tool"
+genres = ["dev-tool", "productivity"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "river-crossing"
 name = "River Crossing"
 version = "0.1.0"
 description = "Hop across three lanes of traffic, then ride logs and turtles over the river to fill three home bays before each life's clock runs out. Lanes, diving turtles and the bonus fly all follow the beat."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

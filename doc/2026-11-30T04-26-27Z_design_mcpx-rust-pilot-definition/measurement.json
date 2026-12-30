@@ -477,24 +477,11 @@
   "tool_call_p99_improvement_at_50": 0.0326,
   "workload": {
     "client_policies": {
-      "full": [
-        "echo",
-        "fanout",
-        "upstream-error",
-        "resource",
-        "prompt"
-      ],
-      "limited": [
-        "echo",
-        "resource"
-      ]
+      "full": ["echo", "fanout", "upstream-error", "resource", "prompt"],
+      "limited": ["echo", "resource"]
     },
     "format": "mcpx-rust-pilot-workload/v1",
-    "load_points": [
-      1,
-      10,
-      50
-    ],
+    "load_points": [1, 10, 50],
     "measured_requests_per_load_point": 10000,
     "policy": "The `limited` client may echo and read; fanout and upstream-error calls require `full`.",
     "protocol_version": "2026-07-28",
@@ -511,10 +498,7 @@
       "prompt-get"
     ],
     "upstream": {
-      "fanout_servers": [
-        "alpha",
-        "beta"
-      ],
+      "fanout_servers": ["alpha", "beta"],
       "prompt_name": "summary",
       "resource_bytes": 4096,
       "resource_uri": "stub://doc/1",

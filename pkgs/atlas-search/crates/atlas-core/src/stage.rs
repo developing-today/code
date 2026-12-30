@@ -575,6 +575,33 @@ pub fn stage_sweep_item(
     sensitivity: Tier,
     now: &str,
 ) -> Result<bool> {
+    stage_sweep_item_with_owner(
+        conn,
+        unit_id,
+        source_class,
+        source_ref,
+        content_address,
+        text,
+        sensitivity,
+        now,
+        None,
+    )
+}
+
+// Only the ID leg supplies a stamp, from an admitted event. A source
+// string received through the generic sweep API never asserts ownership.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stage_sweep_item_with_owner(
+    conn: &Connection,
+    unit_id: &str,
+    source_class: &str,
+    source_ref: &str,
+    content_address: &str,
+    text: &str,
+    sensitivity: Tier,
+    now: &str,
+    owner: Option<&str>,
+) -> Result<bool> {
     check_stage_schema(conn)?;
     if sensitivity == Tier::Secret {
         return Err(Error::fatal(
@@ -615,13 +642,21 @@ pub fn stage_sweep_item(
             now,
             SWEEP_CLASSIFICATION_METHOD,
         );
-        let legacy_metadata = serde_json::json!({
+        let mut legacy_metadata = serde_json::json!({
             "source_class": source_class,
             "source_ref": source_ref,
             "content_address": content_address,
             "chunks": chunks.len(),
             "classification": classification,
         });
+        // Stage v1 has a fixed table set. Keep the generic dimension
+        // in the same item transaction until the publisher knows the
+        // session ID for this event's message.
+        if let Some(author) = owner {
+            legacy_metadata["generic_labels"] = serde_json::json!({
+                (crate::launchpad::OWNER_DIMENSION): [author]
+            });
+        }
         let meta = write_item_metadata_v1(
             ItemMetadataV1Input {
                 unit_id,

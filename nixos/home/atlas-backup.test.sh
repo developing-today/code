@@ -44,7 +44,7 @@ cat >"$LOG" <<'EOF'
 2026-11-01 | sha256=aaa111 | ok laptop/r2/drive | size=10 | counts x
 2026-11-02 | sha256=bbb222 | PARTIAL laptop=ok r2=FAIL drive=ok | size=11
 2026-11-03 | sha256=ccc333 | unchanged — legs skipped | size=11
-2026-11-04 | sha256=ddd444 | OK laptop/r2/drive | size=12 | counts y
+2026-11-04 | sha256=ddd444 | OK laptop/backupdrive/drive | size=12 | counts y
 2026-11-05 | sha256=ddd444 | unchanged — legs skipped | size=12
 EOF
 
@@ -113,7 +113,7 @@ SHAS = ["aaa111", "bbb222", "ccc333"]
 
 def render(kind, date, sha):
     if kind == "OK":
-        return f"{date} | sha256={sha} | OK laptop/r2/drive | size=10 | counts x"
+        return f"{date} | sha256={sha} | OK laptop/backupdrive/drive | size=10 | counts x"
     if kind == "ok":
         return f"{date} | sha256={sha} | ok laptop/r2/drive | size=10 | counts x"
     if kind == "PARTIAL":
@@ -124,7 +124,7 @@ def model(rows):
     sha, dates = "", []
     for kind, date, s in rows:
         if kind in ("OK", "ok"):
-            sha = s
+            sha = s if kind == "OK" else ""
             dates.append(date)
     return sha, " ".join(dates)
 

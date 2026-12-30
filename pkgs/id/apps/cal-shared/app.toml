@@ -3,6 +3,8 @@ id = "cal-shared"
 name = "Shared Calendar"
 version = "0.1.0"
 description = "Multi-writer shared calendar on a mergeable operation log, with concurrent-edit conflicts kept visible and per-viewer free/busy projection exported as RFC 5545 VFREEBUSY."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

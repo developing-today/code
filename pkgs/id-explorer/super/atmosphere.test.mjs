@@ -141,7 +141,7 @@ test('render oracle • gentle atrium and occupied floor preserve caller state a
     fillRect(...args){assert.ok(args.every(Number.isFinite));draws++},
     createRadialGradient(){return {addColorStop(){}}}
   },{get:(o,key)=>o[key]??(()=>{})})
-  env.effects(c,0,0,320,500)
+  env.effects(c,0,-100,320,500)
   assert.equal(draws,0)
   env.draw(c,-710,2240,390,844)
   env.effects(c,-710,2240,390,844)
@@ -307,8 +307,11 @@ test('Warehouse ball draw oracle (#27723) • atmo.draw renders loose ball north
     read:(k,d)=>k==='ball0'?{x:0,y:120,z:0,vx:0,vy:0,vz:0,t:0}:d,
   })
   env.step()
-  env.effects(c,0,0,320,500)
+  env.effects(c,0,-100,320,500)
   assert.equal(draws,0)
+  env.effects(c,0,100,320,500)
+  assert.ok(draws>0,'overlapping viewport with y+h/2>=220 must keep hotel effects active')
+  draws=0
   env.draw(c,0,120,320,240)
   assert.ok(draws>0)
 })
@@ -586,4 +589,569 @@ test('gate alarm & lockout oracle (#28270) • closing occupied Arcade escalates
   assert.equal(env.roomLightLevel('arcade'),0,'room lights must reach pitch black')
   assert.deepEqual(reloads,['Arcade'])
 })
+
+test('sound timing oracle (#28327) • stepAutoClose and act defer gate cue until confirmed and suppress rejected optimistic writes',t=>{
+  const played=[]
+  class FakeAudioContext{
+    constructor(){this.currentTime=0;this.state='running';this.destination={}}
+    createGain(){return {gain:{value:1,setValueAtTime(){},exponentialRampToValueAtTime(){},setTargetAtTime(){}},connect(){}}}
+    createOscillator(){
+      return {type:'triangle',frequency:{setValueAtTime(hz){played.push(hz)},exponentialRampToValueAtTime(){}},connect(){},start(){},stop(){}}
+    }
+    resume(){return Promise.resolve()}
+  }
+  const listeners=new Map()
+  const prevWin=globalThis.window,prevCtx=globalThis.AudioContext,prevNow=Date.now
+  let fakeNow=1_700_000_000_000
+  Date.now=()=>fakeNow
+  globalThis.AudioContext=FakeAudioContext
+  globalThis.window={addEventListener:(k,fn)=>listeners.set(k,fn),removeEventListener:k=>listeners.delete(k)}
+  t.after(()=>{
+    Date.now=prevNow
+    if(prevWin===undefined)delete globalThis.window;else globalThis.window=prevWin
+    if(prevCtx===undefined)delete globalThis.AudioContext;else globalThis.AudioContext=prevCtx
+  })
+
+  const confirmed={breakroom:false,rails1:true,gate1s:false}
+  const optimistic={}
+  const hotel=floor({read:(k,f)=>optimistic[k]??confirmed[k]??f,catalog:[]})
+  const door=hotel.objects.find(o=>o.kind==='shutter'&&o.key==='breakroom')
+  const env=atmosphere({
+    player:{x:door.x+80,y:door.y},
+    people:()=>[],
+    objects:hotel.objects,
+    room:hotel.room,
+    online:()=>true,
+    read:(k,f)=>optimistic[k]??confirmed[k]??f,
+    confirmed:(k,f)=>confirmed[k]??f,
+    local:(_k,d)=>d,
+    save(){},
+    say(){},
+    write:(k,v)=>{optimistic[k]=v;return true},
+  })
+  listeners.get('pointerdown')()
+  const gatePlays=()=>played.filter(hz=>hz===196||hz===247)
+  // Clear any ambient oscillator started by pointerdown/initial step.
+  played.length=0
+
+  // 1. stepAutoClose optimistic write must not fire gate sound before confirmation.
+  env.step(0.1)
+  fakeNow+=1100
+  env.step(0.1)
+  assert.equal(optimistic.breakroom,true,'auto-close wrote optimistic true')
+  assert.deepEqual(gatePlays(),[],'unconfirmed auto-close must not fire gate sound prematurely')
+
+  // Server rejects optimistic write -> reverts without firing any gate sound.
+  delete optimistic.breakroom
+  env.step(0.1)
+  assert.deepEqual(gatePlays(),[],'rejected auto-close must never fire gate sound')
+
+  // After retry backoff, optimistic write succeeds and server confirms -> fires gate cue once.
+  fakeNow+=2600
+  env.step(0.1)
+  fakeNow+=1100
+  env.step(0.1)
+  assert.equal(optimistic.breakroom,true)
+  assert.deepEqual(gatePlays(),[],'still waiting for server confirmation')
+  delete optimistic.breakroom
+  confirmed.breakroom=true
+  env.step(0.1)
+  assert.deepEqual(gatePlays(),[196,247],'confirmed auto-close must fire gate sound cue')
+  env.step(0.1)
+  assert.deepEqual(gatePlays(),[196,247],'gate sound cue must fire exactly once')
+
+  // 2. act() opening breakroom also waits for confirmation before firing gate cue.
+  played.length=0
+  assert.equal(env.act(door),true)
+  assert.equal(optimistic.breakroom,false)
+  assert.deepEqual(gatePlays(),[],'unconfirmed act() open must not fire gate sound prematurely')
+  delete optimistic.breakroom
+  confirmed.breakroom=false
+  env.step(0.1)
+  assert.deepEqual(gatePlays(),[196,247],'confirmed act() open must fire gate sound cue once')
+  env.dispose()
+})
+
+
+
+test('kick echo oracle • server restamping never replays the start and converges to a spectator',t=>{
+  let now=10000
+  t.mock.method(Date,'now',()=>now)
+  const {x,y}=pitches[0]
+  const position=env=>Number(env.ballSignature().split(':')[1].split(',')[0])
+  for(const lob of [false,true])for(const latency of [35,110,240]){
+    let live
+    const api={player:{x:x-25,y},objects:[],local:(k,d)=>d,
+      read:(k,d)=>k==='ball0'?live:d,write:(_,shot)=>{live=shot;return true}}
+    const local=atmosphere(api)
+    assert.ok(local.kick(lob))
+    now+=latency*2
+    local.step()
+    const predicted=position(local)
+    assert.ok(predicted>x)
+    live={...live,t:live.t+latency}
+    local.step()
+    assert.equal(position(local),predicted,'receipt must not rewind a moving shot')
+    const spectator=atmosphere(api)
+    spectator.step()
+    assert.ok(position(spectator)<predicted)
+    let previous=predicted
+    for(let elapsed=0;elapsed<latency*4;elapsed+=20){
+      now+=20
+      local.step()
+      assert.ok(position(local)>previous,'catch-up must not freeze or reverse the ball')
+      previous=position(local)
+    }
+    spectator.step()
+    assert.equal(local.ballSignature(),spectator.ballSignature())
+  }
+})
+
+test('kick correction oracle • remote changes and rejected predictions take effect immediately',t=>{
+  let now=10000,live
+  t.mock.method(Date,'now',()=>now)
+  const {x,y}=pitches[0]
+  const api={player:{x:x-25,y},objects:[],local:(k,d)=>d,
+    read:(k,d)=>k==='ball0'?live:d,write:(_,shot)=>{live=shot;return true}}
+  const env=atmosphere(api)
+  const home=env.ballSignature()
+  assert.ok(env.kick())
+  now+=160
+  env.step()
+  live={...live,t:now,vx:-620}
+  env.step()
+  const peer=atmosphere(api)
+  peer.step()
+  assert.equal(env.ballSignature(),peer.ballSignature())
+  assert.ok(env.kick())
+  now+=100
+  env.step()
+  live=null
+  env.step()
+  assert.equal(env.ballSignature(),home)
+})
+
+test('Stage oracle • effects increase by degree, still mode suppresses motion, color changes and storm shadows',async()=>{
+  const {alcoholStage}=await import('./atmosphere.mjs')
+  let prev=alcoholStage(0)
+  for(let i=0;i<=100;i++){
+    const fx=alcoholStage(i/100),still=alcoholStage(i/100,true)
+    for(const key of ['blurPx','swayX','swayY','brightness','saturate']){
+      assert.ok(fx[key]>=prev[key])
+      assert.equal(still[key],key==='brightness'||key==='saturate'?1:0)
+    }
+    prev=fx
+  }
+  assert.ok(prev.blurPx>0&&prev.swayX>0&&prev.swayY>0)
+  const storm={night:true,storm:true}
+  for(let i=0;i<3;i++){
+    const start=(367-i*37)*1000
+    assert.equal(overflight(start-1,i,storm),null)
+    assert.equal(overflight(start+599,i,storm).kind,'shadow')
+    assert.equal(overflight(start+601,i,storm),null)
+    assert.equal(overflight(start+300,i,storm,true),null)
+  }
+})
+
+test('Android id.audio/v1 bridge oracle • handshake, setPrefs, mute, haptics, channel preservation, and clean detach',t=>{
+  const saved=new Map(),oscillators=[]
+  const gainNodes=[]
+  for(const key of ['window','AudioContext','__idAudioPort','__idAudioPortStringMode']){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key)
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else delete globalThis[key]})
+  }
+  const win=new EventTarget()
+  globalThis.window=win
+  const mkParam=v=>{
+    const p={value:v,targets:[],setValueAtTime(x){p.value=x},exponentialRampToValueAtTime(){},setTargetAtTime(x){p.value=x;p.targets.push(x)}}
+    return p
+  }
+  globalThis.AudioContext=class{
+    state='running'
+    currentTime=0
+    createGain(){const g={gain:mkParam(1),connect(){}};gainNodes.push(g);return g}
+    createOscillator(){return {frequency:mkParam(440),connect(){},start(){oscillators.push(this.type)},stop(){}}}
+  }
+
+  const sent=[]
+  let portListener=null
+  const fakePort={
+    postMessage(msg){sent.push(msg)},
+    addEventListener(type,fn){if(type==='message')portListener=fn},
+    removeEventListener(type,fn){if(type==='message'&&portListener===fn)portListener=null},
+    start(){},
+  }
+
+  const env=atmosphere({
+    player:{x:0,y:0},objects:[],read:(k,d)=>d,local:(k,d)=>d,save:(k,v)=>saved.set(k,v),
+  })
+  assert.equal(env.androidStatus().attached,false)
+
+  // Window MessageEvent handshake in string JSON mode (matches Android WebView.postWebMessage).
+  const evt=new Event('message')
+  evt.data='id.audio/v1'
+  evt.ports=[fakePort]
+  win.dispatchEvent(evt)
+
+  assert.equal(env.androidStatus().attached,true)
+  assert.equal(env.androidStatus().stringMode,true)
+  assert.equal(JSON.parse(sent[0]).type,'prefs')
+  assert.equal(JSON.parse(sent[0]).userInitiated,undefined)
+
+  // Unlock AudioContext via pointerdown -> gainNodes: [0]=master, [1]=music, [2]=ambience, [3]=actions
+  win.dispatchEvent(new Event('pointerdown'))
+  assert.equal(gainNodes.length,4)
+
+  // Malformed and oversized messages are safely ignored.
+  portListener({data:'{not json'})
+  portListener({data:'x'.repeat(5000)})
+  assert.equal(env.muted(),false)
+
+  // hello with handlesSfx skips duplicate Web Audio oscillators and forwards cue + haptic.
+  portListener({data:JSON.stringify({type:'hello',handlesSfx:true,handlesMusic:false})})
+  assert.equal(env.androidStatus().handlesSfx,true)
+  env.sound('goal',0.8)
+  assert.equal(oscillators.length,0)
+  const sentMsgs=sent.map(s=>JSON.parse(s))
+  assert.ok(sentMsgs.some(m=>m.type==='cue'&&m.name==='goal'))
+  assert.ok(sentMsgs.some(m=>m.type==='haptic'&&m.style==='medium'))
+
+  // Android setPrefs updates gains, mutes SFX while keeping music, clamps NaN/out-of-range.
+  portListener({data:JSON.stringify({type:'setPrefs',prefs:{sfx:false,music:true,sfxVolume:2,musicVolume:0.5,haptics:false}})})
+  assert.equal(env.androidStatus().sfx,false)
+  assert.equal(env.androidStatus().music,true)
+  assert.equal(env.androidStatus().sfxVolume,1)
+  assert.equal(env.androidStatus().musicVolume,0.5)
+  assert.equal(env.androidStatus().haptics,false)
+  assert.equal(gainNodes[1].gain.value,env.prefs.music*0.5)
+  assert.equal(gainNodes[3].gain.value,0)
+  assert.equal(env.muted(),false)
+
+  // Local sound() is suppressed while SFX is muted by Android; local mute() syncs userInitiated: true back to Android.
+  env.sound('kick')
+  const prevSentLen=sent.length
+  env.mute()
+  assert.equal(env.muted(),true)
+  assert.equal(JSON.parse(sent[prevSentLen]).type,'prefs')
+  assert.equal(JSON.parse(sent[prevSentLen]).userInitiated,true)
+  env.mute()
+  assert.equal(env.muted(),false)
+
+  // Android mute message silences master gain.
+  portListener({data:JSON.stringify({type:'mute'})})
+  assert.equal(env.muted(),true)
+  assert.equal(gainNodes[0].gain.value,0)
+
+  // Clean detach restores un-scaled local channel gains and removes message listener.
+  env.detachAndroidPort()
+  assert.equal(env.androidStatus().attached,false)
+  assert.equal(portListener,null)
+  assert.equal(gainNodes[1].gain.value,env.prefs.music)
+  env.dispose()
+})
+
+test('regression: Android adapter preserves channel mute/reducedMotion, rejects null/empty volumes, guards malformed/huge messages, clears onmessage, and skips muted/handled oscillators',t=>{
+  // The sky follows the real clock. Stay between thunderclaps, which add their own sound.
+  t.mock.method(Date,'now',()=>38000*46_000_000+20_000)
+  const oscillators=[]
+  const gainNodes=[]
+  for(const key of ['window','AudioContext','__idAudioPort','__idAudioPortStringMode']){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key)
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else delete globalThis[key]})
+  }
+  const win=new EventTarget()
+  globalThis.window=win
+  const mkParam=v=>({value:v,setValueAtTime(x){this.value=x},exponentialRampToValueAtTime(){},setTargetAtTime(x){this.value=x}})
+  globalThis.AudioContext=class{
+    state='running'
+    currentTime=0
+    createGain(){const g={gain:mkParam(1),connect(){}};gainNodes.push(g);return g}
+    createOscillator(){return {frequency:mkParam(440),connect(){},start(){oscillators.push(this.type)},stop(){}}}
+  }
+
+  // onWindowMessage must ignore >4096-char strings.
+  const env=atmosphere({player:{x:2480,y:770},objects:[],read:(k,d)=>d,local:(k,d)=>d,save(){}})
+  const ignoredPort={postMessage(){throw new Error('should not attach')},addEventListener(){},start(){}}
+  const hugeEvt=new Event('message')
+  hugeEvt.data=JSON.stringify({channel:'id.audio/v1',pad:'x'.repeat(4200)})
+  hugeEvt.ports=[ignoredPort]
+  win.dispatchEvent(hugeEvt)
+  assert.equal(env.androidStatus().attached,false)
+
+  // Attach object-mode onmessage-only port.
+  const sent=[]
+  const omPort={postMessage(m){sent.push(m)},onmessage:null}
+  env.attachAndroidPort(omPort,{stringMode:false})
+  assert.equal(env.androidStatus().stringMode,false)
+  assert.equal(typeof omPort.onmessage,'function')
+
+  // Malformed string must NOT flip stringMode.
+  omPort.onmessage({data:'{not json'})
+  assert.equal(env.androidStatus().stringMode,false)
+
+  // Unlock AudioContext.
+  win.dispatchEvent(new Event('pointerdown'))
+
+  // setPrefs with null / empty-string volumes preserves prior values.
+  omPort.onmessage({data:{type:'setPrefs',prefs:{sfx:false,music:true,sfxVolume:0.72,musicVolume:0.42,reducedMotion:true}}})
+  omPort.onmessage({data:{type:'setPrefs',prefs:{sfxVolume:null,musicVolume:''}}})
+  assert.equal(env.androidStatus().sfxVolume,0.72)
+  assert.equal(env.androidStatus().musicVolume,0.42)
+  assert.equal(env.androidStatus().sfx,false)
+  assert.equal(env.androidStatus().music,true)
+  assert.equal(env.androidStatus().reducedMotion,true)
+
+  // Local mute() double-toggle preserves Android sfx:false and reducedMotion:true.
+  env.mute()
+  assert.equal(env.muted(),true)
+  env.mute()
+  assert.equal(env.muted(),false)
+  assert.equal(env.androidStatus().sfx,false)
+  assert.equal(env.androidStatus().music,true)
+  const lastPrefs=sent.filter(m=>m.type==='prefs').at(-1)
+  assert.equal(lastPrefs.type,'prefs')
+  assert.equal(lastPrefs.prefs.sfx,false)
+  assert.equal(lastPrefs.prefs.music,true)
+  assert.equal(lastPrefs.prefs.reducedMotion,true)
+
+  // handlesSfx=true with android.sfx=false must allocate 0 wasted oscillators.
+  omPort.onmessage({data:{type:'hello',handlesSfx:true,handlesMusic:true}})
+  oscillators.length=0
+  env.sound('goal',1)
+  assert.equal(oscillators.length,0)
+
+  // handlesMusic=true suppresses music-bus oscillators in play() (den source at player x/y).
+  env.step(1/60)
+  assert.equal(oscillators.length,0)
+
+  // Detach clears onmessage and prevents post-detach mutation.
+  env.detachAndroidPort()
+  assert.equal(omPort.onmessage,null)
+  assert.equal(env.androidStatus().attached,false)
+  env.dispose()
+})
+
+test('regression (r3): savedAndroidMute syncs setPrefs while muted, detach resets haptics/captions, stringMode checks type, and clampUnit rejects arrays',t=>{
+  for(const key of ['window','AudioContext']){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key)
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else delete globalThis[key]})
+  }
+  globalThis.window=new EventTarget()
+  const mkParam=v=>({value:v,setValueAtTime(x){this.value=x},exponentialRampToValueAtTime(){},setTargetAtTime(x){this.value=x}})
+  globalThis.AudioContext=class{
+    state='running'
+    currentTime=0
+    createGain(){return {gain:mkParam(1),connect(){}}}
+    createOscillator(){return {frequency:mkParam(440),connect(){},start(){},stop(){}}}
+  }
+
+  const sent1=[]
+  const port1={postMessage(m){sent1.push(m)},onmessage:null}
+  const env=atmosphere({player:{x:2480,y:770},objects:[],read:(k,d)=>d,local:(k,d)=>d,save(){}})
+  env.attachAndroidPort(port1,{stringMode:false})
+
+  // Arrays and objects without string type must NOT flip stringMode.
+  for(const payload of ['[]',JSON.stringify([{type:'hello'}]),'{}',JSON.stringify({foo:1})]){
+    port1.onmessage({data:payload})
+    assert.equal(env.androidStatus().stringMode,false,`payload ${payload} must not flip stringMode`)
+  }
+
+  // Valid protocol JSON message flips stringMode.
+  port1.onmessage({data:JSON.stringify({type:'hello',handlesSfx:false,handlesMusic:false})})
+  assert.equal(env.androidStatus().stringMode,true)
+
+  // clampUnit must reject arrays ([] -> 0, [0.4] -> 0.4).
+  port1.onmessage({data:{type:'setPrefs',prefs:{sfxVolume:0.72,musicVolume:0.42}}})
+  port1.onmessage({data:{type:'setPrefs',prefs:{sfxVolume:[],musicVolume:[0.4]}}})
+  assert.equal(env.androidStatus().sfxVolume,0.72)
+  assert.equal(env.androidStatus().musicVolume,0.42)
+
+  // savedAndroidMute must reflect Android setPrefs({sfx:false,music:false}) sent while locally muted.
+  port1.onmessage({data:{type:'setPrefs',prefs:{sfx:false,music:true,haptics:false,captions:true,reducedMotion:true}}})
+  env.mute()
+  assert.equal(env.muted(),true)
+  port1.onmessage({data:{type:'setPrefs',prefs:{sfx:false,music:false}}})
+  env.mute()
+  assert.equal(env.androidStatus().sfx,false)
+  assert.equal(env.androidStatus().music,false)
+
+  // Detach resets haptics, captions, and reducedMotion so the next port receives defaults.
+  env.detachAndroidPort()
+  assert.equal(env.androidStatus().haptics,true)
+  assert.equal(env.androidStatus().captions,false)
+  assert.equal(env.androidStatus().reducedMotion,false)
+
+  const sent2=[]
+  const port2={postMessage(m){sent2.push(m)},onmessage:null}
+  env.attachAndroidPort(port2,{stringMode:false})
+  assert.equal(sent2[0].type,'prefs')
+  assert.equal(sent2[0].prefs.haptics,true)
+  assert.equal(sent2[0].prefs.captions,false)
+  assert.equal(sent2[0].prefs.reducedMotion,false)
+
+  env.detachAndroidPort()
+  env.dispose()
+})
+
+
+test('Alarm, steady-state dim-out, adminFlags, and hideBackroom oracle',()=>{
+  const state=new Map([['arcade',false],['arcadeAlarm',false],['den',true]])
+  const confirmed=new Map([['arcade',false],['den',true]])
+  const player={x:-304,y:1880}
+  const occupants=[{id:'occ',x:-700,y:1000}]
+  const h=floor({catalog:[],read:(k,f)=>state.has(k)?state.get(k):f})
+  const reloaded=[]
+  const api={
+    player,objects:h.objects,room:h.room,palette:{},
+    people:()=>occupants,
+    online:()=>false,
+    read:(k,f)=>state.has(k)?state.get(k):f,
+    confirmed:(k,f)=>confirmed.has(k)?confirmed.get(k):f,
+    write:(k,v)=>{state.set(k,v);return true},
+    local:(_k,f)=>f,save:()=>{},
+    say:()=>{},
+    onRoomEmptyReload:r=>reloaded.push(r),
+  }
+  const atmo=atmosphere(api)
+  // Step 1: already-locked empty Den dims smoothly to 0 even with no triggerAlarm call.
+  for(let i=0;i<20;i++) atmo.step(0.1)
+  assert.equal(atmo.roomLightLevel('Den'),0,'locked empty Den must dim out to 0')
+  assert.ok(reloaded.includes('Den'))
+  // Unlocking Den restores lights to 1.
+  state.set('den',false)
+  for(let i=0;i<15;i++) atmo.step(0.1)
+  assert.equal(atmo.roomLightLevel('Den'),1)
+
+  // Step 2: offline alarm closes Arcade even though api.confirmed('arcade') stays false.
+  const shutterBtn=h.objects.find(o=>o.kind==='button'&&o.key==='arcade')
+  atmo.act(shutterBtn)
+  assert.equal(atmo.alarmState().active,true)
+  assert.match(atmo.alarmState().banner,/Arcade closing/)
+  atmo.step(0.1)
+  assert.equal(atmo.alarmState().active,true,'warning stays active while user is inside')
+  // Occupant leaves Arcade -> offline auto-close fires immediately and clears alarm.
+  occupants.length=0
+  atmo.step(0.1)
+  assert.equal(state.get('arcade'),true,'offline Arcade shutter must close when room empties')
+  assert.equal(atmo.alarmState().active,false)
+  for(let i=0;i<20;i++) atmo.step(0.1)
+  assert.equal(atmo.roomLightLevel('Arcade'),0)
+
+  // Step 3: adminFlags overrides weather/time and hotel lighting.
+  state.set('adminFlags',{timeOverride:'night',weatherOverride:'storm',lightsOff:{hotel:'off',arcade:'on'}})
+  for(let i=0;i<20;i++) atmo.step(0.1)
+  assert.equal(atmo.weather().night,true)
+  assert.equal(atmo.weather().storm,true)
+  assert.equal(atmo.roomLightLevel('Reception'),0)
+  assert.equal(atmo.roomLightLevel('Arcade'),1)
+
+  // Step 4: effects() with hideBackroom skips Backroom pool glows and uses evenodd clip.
+  const clips=[],poolGrads=[]
+  const ctx=new Proxy({
+    fillStyle:'',globalCompositeOperation:'source-over',globalAlpha:1,
+    clip(rule){clips.push(rule)},
+    createRadialGradient(x,y){poolGrads.push([x,y]);return {addColorStop(){}}},
+  },{get:(o,k)=>o[k]??(()=>{})})
+  atmo.setHideBackroom(true)
+  atmo.effects(ctx,538,1200,1200,900)
+  assert.ok(clips.includes('evenodd'),'hideBackroom must clip out Backroom with evenodd')
+  assert.ok(!poolGrads.some(([x,y])=>x===538&&y===1170),'Backroom pool lamp must not glow through shroud')
+})
+
+test('Alarm clear, shrouded Backroom ball culling, and hotel blackout blending oracle',()=>{
+  const state=new Map([['arcade',false],['arcadeAlarm',true]])
+  const occupants=[{id:'p1',x:-764,y:1200}]
+  const atmo=atmosphere({
+    player:occupants[0],
+    people:()=>occupants,
+    online:()=>true,
+    objects:[
+      {kind:'shutter',key:'arcade',x:-764,y:1840,w:832,h:20,solid:false},
+      {kind:'button',key:'arcade',x:-304,y:1880,w:32,h:24},
+    ],
+    room:(x,y)=>x>=-1460&&x<-72&&y>=220&&y<1840?'Arcade':'Atrium',
+    read:(k,d)=>k==='ball0'?{x:400,y:1200,z:0,vx:0,vy:0,vz:0,t:0}:(state.has(k)?state.get(k):d),
+    confirmed:(k,d)=>state.has(k)?state.get(k):d,
+    write:(k,v)=>state.set(k,v),
+    local:(_k,d)=>d,
+  })
+  atmo.step(0.1)
+  assert.equal(atmo.alarmState().active,true)
+  // Server clears arcadeAlarm back to false -> client clears local alarm cleanly.
+  state.set('arcadeAlarm',false)
+  atmo.step(0.1)
+  assert.equal(atmo.alarmState().active,false)
+
+  // Shrouded Backroom hides soccer balls inside (-72..840, 220..1840).
+  let ballDraws=0
+  const drawCtx=new Proxy({
+    fillRect(){ballDraws++},
+    createRadialGradient(){return {addColorStop(){}}},
+  },{get:(o,k)=>o[k]??(()=>{})})
+  atmo.setHideBackroom(true)
+  atmo.draw(drawCtx,400,1200,800,600)
+  assert.equal(ballDraws,0,'soccer ball inside shrouded Backroom must not render')
+
+  // Hotel blackout blends smoothly and honors explicit arcade='on' override.
+  occupants[0].x=-550; occupants[0].y=2240
+  occupants.length=0
+  state.set('arcade',true)
+  for(let i=0;i<20;i++) atmo.step(0.1)
+  assert.equal(atmo.roomLightLevel('Arcade'),0)
+  state.set('adminFlags',{lightsOff:{hotel:'off',arcade:'on'}})
+  atmo.step(0.1)
+  const fills=[]
+  const fxCtx=new Proxy({
+    fillStyle:'',globalCompositeOperation:'source-over',globalAlpha:1,
+    fillRect(x,y,w,h){fills.push({x,y,w,h,style:this.fillStyle})},
+    createRadialGradient(){return {addColorStop(){}}},
+  },{get:(o,k)=>o[k]??(()=>{})})
+  atmo.effects(fxCtx,0,1600,2400,2000)
+  assert.ok(fills.some(f=>typeof f.style==='string'&&f.style.startsWith('rgba(0,0,0,')),'hotel blackout draws dimming overlay')
+})
+
+test('regression: manual gate toggle and offline triggerAlarm clear synced so subsequent offline alarm survives step()',()=>{
+  const state=new Map([['arcade',false],['arcadeAlarm',false]])
+  let isOnline=true
+  const occupants=[{id:'occ',x:-764,y:1200}]
+  const arcadeBtn={kind:'button',key:'arcade',x:-304,y:1880,w:32,h:24}
+  const atmo=atmosphere({
+    player:{x:-304,y:1880},
+    people:()=>occupants,
+    online:()=>isOnline,
+    objects:[
+      {kind:'shutter',key:'arcade',x:-764,y:1840,w:832,h:20,solid:false},
+      arcadeBtn,
+    ],
+    room:(x,y)=>x>=-1460&&x<-72&&y>=220&&y<1840?'Arcade':'Atrium',
+    read:(k,d)=>state.has(k)?state.get(k):d,
+    confirmed:(k,d)=>state.has(k)?state.get(k):d,
+    write:(k,v)=>{state.set(k,v);return true},
+    local:(_k,d)=>d,
+    say:()=>{},
+  })
+
+  // 1. Trigger online alarm while Arcade is occupied (sets st.synced = true).
+  atmo.act(arcadeBtn)
+  assert.equal(atmo.alarmState().arcade.active,true)
+
+  // 2. Room empties and alarm cleared via manual gate toggle (close then re-open).
+  occupants.length=0
+  state.set('arcadeAlarm',false)
+  atmo.act(arcadeBtn)
+  assert.equal(state.get('arcade'),true)
+  assert.equal(atmo.alarmState().arcade.active,false)
+  atmo.act(arcadeBtn)
+  assert.equal(state.get('arcade'),false)
+  assert.equal(atmo.alarmState().arcade.active,false)
+
+  // 3. Go offline, re-occupy Arcade, call triggerAlarm('arcade'), then step(0.1).
+  isOnline=false
+  occupants.push({id:'occ2',x:-764,y:1200})
+  assert.equal(atmo.triggerAlarm('arcade'),true)
+  assert.equal(atmo.alarmState().arcade.active,true)
+  atmo.step(0.1)
+  assert.equal(atmo.alarmState().arcade.active,true,'stale synced=true from earlier online alarm must not cancel offline alarm on step()')
+})
+
 

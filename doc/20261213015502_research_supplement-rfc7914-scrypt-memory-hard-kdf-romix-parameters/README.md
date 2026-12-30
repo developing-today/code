@@ -58,3 +58,9 @@ Given passphrase `P`, salt `S`, CPU/memory cost `N`, block size `r`, paralleliza
 ## 5. Sources
 
 - [RFC 7914: The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/info/rfc7914/)
+  | Hazard | Impact | Guardrail |
+  | --- | --- | --- |
+  | Unbounded user-supplied `N`/`r`/`p` during verification | Denial-of-service OOM (`128 * N * r` allocation) or CPU exhaustion | Enforce strict upper bounds on `N`, `r`, `p` and total `128 * N * r * p` memory before allocating |
+  | Reusing or omitting salt `S` | Rainbow-table / cross-account precomputation | Generate a unique >= 128-bit CSPRNG salt per password and store `(N, r, p, salt, dk)` together |
+  | Cache-timing side channels on `V[j]` | Data-dependent index `j = Integerify(X) mod N` leaks memory access patterns on shared-hardware multi-tenant hosts | Prefer Argon2id (`RFC 9106`) for new greenfield password hashing when side-channel isolation matters, or isolate scrypt verification workers |
+  | Integer overflow in `128 * N * r` | Truncated heap allocation leading to UB or panics | Use checked arithmetic (`checked_mul`) on 64-bit sizes when computing buffer lengths |

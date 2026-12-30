@@ -57,7 +57,10 @@ fn signed_announcement(seed: u8, name: &str, node_id: [u8; 32]) -> Vec<u8> {
         seq: 1,
         facts_hash: None,
     };
-    SignedAnnouncement::sign(&key, ann).unwrap().to_bytes().unwrap()
+    SignedAnnouncement::sign(&key, ann)
+        .unwrap()
+        .to_bytes()
+        .unwrap()
 }
 
 /// Oracle: two real loopback `iroh::Endpoint`s with `RelayMode::Disabled`,
@@ -66,7 +69,9 @@ fn signed_announcement(seed: u8, name: &str, node_id: [u8; 32]) -> Vec<u8> {
 #[tokio::test]
 async fn two_node_loopback_gossip_discovers_peers_without_dht() {
     if !udp_loopback_available() {
-        eprintln!("skipping two_node_loopback_gossip_discovers_peers_without_dht: UDP loopback blocked");
+        eprintln!(
+            "skipping two_node_loopback_gossip_discovers_peers_without_dht: UDP loopback blocked"
+        );
         return;
     }
 
@@ -125,13 +130,19 @@ async fn two_node_loopback_gossip_discovers_peers_without_dht() {
     forged_sig_parsed.signature[63] ^= 0xFF;
     let forged_sig = forged_sig_parsed.to_bytes().unwrap();
     let parsed_sig = SignedAnnouncement::from_bytes(&forged_sig).unwrap();
-    assert!(parsed_sig.verify().is_err(), "tampered signature must fail verify()");
+    assert!(
+        parsed_sig.verify().is_err(),
+        "tampered signature must fail verify()"
+    );
 
     let mut forged_name_parsed = SignedAnnouncement::from_bytes(&ann_a_bytes).unwrap();
     forged_name_parsed.announcement.name = "node-a-tampered".to_owned();
     let forged_name = forged_name_parsed.to_bytes().unwrap();
     let parsed_name = SignedAnnouncement::from_bytes(&forged_name).unwrap();
-    assert!(parsed_name.verify().is_err(), "tampered name must fail verify()");
+    assert!(
+        parsed_name.verify().is_err(),
+        "tampered name must fail verify()"
+    );
 
     // Send forged frames first, then valid signed announcements.
     tx_a.broadcast(forged_sig.into()).await.unwrap();
@@ -139,40 +150,41 @@ async fn two_node_loopback_gossip_discovers_peers_without_dht() {
     tx_a.broadcast(ann_a_bytes.clone().into()).await.unwrap();
     tx_b.broadcast(ann_b_bytes.clone().into()).await.unwrap();
 
-    let (saw_a_on_b, rejected_sig, rejected_name) = tokio::time::timeout(Duration::from_secs(10), async {
-        let mut saw_valid = false;
-        let mut saw_bad_sig = false;
-        let mut saw_bad_name = false;
-        while let Some(evt) = rx_b.next().await {
-            if let Ok(Event::Received(msg)) = evt {
-                let parsed = SignedAnnouncement::from_bytes(&msg.content)
-                    .expect("all broadcast test frames must deserialize cleanly");
-                match parsed.verify() {
-                    Ok(()) if parsed.announcement.name == "node-a" => {
-                        assert_eq!(
-                            parsed.announcement.subject,
-                            Subject::Endpoint {
-                                node_id: *ep_a.id().as_bytes(),
-                                relay: None,
-                            }
-                        );
-                        saw_valid = true;
+    let (saw_a_on_b, rejected_sig, rejected_name) =
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut saw_valid = false;
+            let mut saw_bad_sig = false;
+            let mut saw_bad_name = false;
+            while let Some(evt) = rx_b.next().await {
+                if let Ok(Event::Received(msg)) = evt {
+                    let parsed = SignedAnnouncement::from_bytes(&msg.content)
+                        .expect("all broadcast test frames must deserialize cleanly");
+                    match parsed.verify() {
+                        Ok(()) if parsed.announcement.name == "node-a" => {
+                            assert_eq!(
+                                parsed.announcement.subject,
+                                Subject::Endpoint {
+                                    node_id: *ep_a.id().as_bytes(),
+                                    relay: None,
+                                }
+                            );
+                            saw_valid = true;
+                        }
+                        Err(_) if parsed.announcement.name == "node-a-tampered" => {
+                            saw_bad_name = true;
+                        }
+                        Err(_) => saw_bad_sig = true,
+                        Ok(()) => {}
                     }
-                    Err(_) if parsed.announcement.name == "node-a-tampered" => {
-                        saw_bad_name = true;
+                    if saw_valid && saw_bad_sig && saw_bad_name {
+                        break;
                     }
-                    Err(_) => saw_bad_sig = true,
-                    Ok(()) => {}
-                }
-                if saw_valid && saw_bad_sig && saw_bad_name {
-                    break;
                 }
             }
-        }
-        (saw_valid, saw_bad_sig, saw_bad_name)
-    })
-    .await
-    .expect("node-b timed out waiting for node-a gossip announcement");
+            (saw_valid, saw_bad_sig, saw_bad_name)
+        })
+        .await
+        .expect("node-b timed out waiting for node-a gossip announcement");
 
     let saw_b_on_a = tokio::time::timeout(Duration::from_secs(10), async {
         while let Some(evt) = rx_a.next().await {
@@ -197,8 +209,14 @@ async fn two_node_loopback_gossip_discovers_peers_without_dht() {
     .expect("node-a timed out waiting for node-b gossip announcement");
 
     assert!(saw_a_on_b);
-    assert!(rejected_sig, "forged signature announcement should have failed verify()");
-    assert!(rejected_name, "forged name announcement should have failed verify()");
+    assert!(
+        rejected_sig,
+        "forged signature announcement should have failed verify()"
+    );
+    assert!(
+        rejected_name,
+        "forged name announcement should have failed verify()"
+    );
     assert!(saw_b_on_a);
 
     router_a.shutdown().await.unwrap();

@@ -77,19 +77,19 @@ impl CommittedCatalog {
     pub fn snapshot_material(&self) -> String {
         let mut by_name: BTreeMap<&str, &CommittedShard> = BTreeMap::new();
         for s in &self.shards {
-            by_name.insert(s.name.as_str(), s);
+            by_name.entry(s.name.as_str()).or_insert(s);
         }
         by_name
             .values()
             .map(|s| {
                 format!(
                     "{}\t{}\t{}\t{}",
-                    s.name,
+                    escape_snapshot_field(&s.name),
                     s.tier,
                     s.expected_chunks
                         .map(|n| n.to_string())
                         .unwrap_or_else(|| "-".to_string()),
-                    s.embedding_model.as_deref().unwrap_or("-")
+                    escape_snapshot_field(s.embedding_model.as_deref().unwrap_or("-"))
                 )
             })
             .collect::<Vec<_>>()
@@ -103,11 +103,100 @@ impl CommittedCatalog {
     /// writes.
     pub fn snapshot_id(&self) -> String {
         let mut h = Sha256::new();
-        h.update(CATALOG_FORMAT.as_bytes());
+        h.update(self.format.as_bytes());
         h.update([0]);
         h.update(self.generation.to_le_bytes());
         h.update([0]);
         h.update(self.snapshot_material().as_bytes());
         h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
+
+/// Escape field and record delimiters (`\`, `\t`, `\n`, `\r`) so
+/// untrusted shard names or model identifiers cannot forge or collide
+/// rows in `snapshot_material`. Normal identifiers without control
+/// characters or backslashes remain byte-identical.
+fn escape_snapshot_field(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shard(name: &str, chunks: Option<u64>, model: Option<&str>) -> CommittedShard {
+        CommittedShard {
+            name: name.to_string(),
+            tier: Tier::Internal,
+            topic: "docs".to_string(),
+            part: 0,
+            expected_chunks: chunks,
+            embedding_model: model.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn duplicate_shard_name_matches_lookup_semantics() {
+        let first = shard("atlas-core-internal-docs-00", Some(100), Some("model-a"));
+        let shadow = shard("atlas-core-internal-docs-00", Some(999), Some("model-b"));
+        let with_dup = CommittedCatalog {
+            format: CATALOG_FORMAT.to_string(),
+            generation: 7,
+            shards: vec![first.clone(), shadow],
+        };
+        let canonical = CommittedCatalog {
+            format: CATALOG_FORMAT.to_string(),
+            generation: 7,
+            shards: vec![first],
+        };
+        assert_eq!(
+            with_dup
+                .lookup("atlas-core-internal-docs-00")
+                .and_then(|s| s.expected_chunks),
+            Some(100)
+        );
+        assert_eq!(with_dup.snapshot_material(), canonical.snapshot_material());
+        assert_eq!(with_dup.snapshot_id(), canonical.snapshot_id());
+    }
+
+    #[test]
+    fn format_tampering_changes_snapshot_id() {
+        let valid = CommittedCatalog {
+            format: CATALOG_FORMAT.to_string(),
+            generation: 3,
+            shards: vec![shard("atlas-core-internal-docs-00", Some(42), Some("m1"))],
+        };
+        let mut tampered = valid.clone();
+        tampered.format = "atlas-committed-catalog/v999".to_string();
+        assert_ne!(valid.snapshot_id(), tampered.snapshot_id());
+    }
+
+    #[test]
+    fn control_char_injection_cannot_collide_snapshot_id() {
+        let injected = CommittedCatalog {
+            format: CATALOG_FORMAT.to_string(),
+            generation: 5,
+            shards: vec![shard("a", Some(1), Some("m1\nb\tinternal\t2\tm2"))],
+        };
+        let two_shards = CommittedCatalog {
+            format: CATALOG_FORMAT.to_string(),
+            generation: 5,
+            shards: vec![
+                shard("a", Some(1), Some("m1")),
+                shard("b", Some(2), Some("m2")),
+            ],
+        };
+        assert_ne!(injected.snapshot_material(), two_shards.snapshot_material());
+        assert_ne!(injected.snapshot_id(), two_shards.snapshot_id());
     }
 }

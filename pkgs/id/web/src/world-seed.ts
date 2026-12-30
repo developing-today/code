@@ -15,3 +15,17 @@ export function parseWorldSeed(raw: string): number | null {
   const seed = Number(trimmed);
   return Number.isSafeInteger(seed) && seed >= 0 ? seed : null;
 }
+
+/** Type guard for a valid non-negative safe integer world seed. */
+export function isValidWorldSeed(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+/**
+ * Format a world seed for display in a form input.
+ * Returns "" for nullish or invalid seeds so NaN, Infinity, or negatives
+ * never leak into the UI field.
+ */
+export function formatWorldSeed(seed: number | null | undefined): string {
+  return isValidWorldSeed(seed) ? String(seed) : "";
+}

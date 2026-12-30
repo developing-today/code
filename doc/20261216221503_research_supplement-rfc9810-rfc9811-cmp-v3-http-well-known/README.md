@@ -36,3 +36,4 @@ RFC 9811 replaces RFC 6712 and Section 3 of RFC 9480 with clean HTTP transport r
 - [RFC 9811: Internet X.509 Public Key Infrastructure -- HTTP Transfer for CMP](https://www.rfc-editor.org/info/rfc9811/)
 - [RFC 9480: Certificate Management Protocol (CMP) Updates (Obsoleted by RFC 9810 and RFC 9811)](https://www.rfc-editor.org/info/rfc9480/)
 - [RFC Editor CMP Subject Index (RFC 9810 / RFC 9811)](https://www.rfc-editor.org/subjects/cmp/)
+- **Well-Known URI Prefix**: Standardizes the HTTP path prefix **`/.well-known/cmp`**, with extensible URI path segments (such as `/p/<profile>`) backed by the IANA _CMP Well-Known URI Path Segments_ registry.

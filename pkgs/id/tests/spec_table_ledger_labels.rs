@@ -93,7 +93,8 @@ fn spec_table_operation_id_and_hook_id_validation() {
         let hook_res = HookId::new(case.input.clone());
 
         if case.expect_ok {
-            let op = op_res.unwrap_or_else(|e| panic!("OperationId case {} failed: {e}", case.name));
+            let op =
+                op_res.unwrap_or_else(|e| panic!("OperationId case {} failed: {e}", case.name));
             assert_eq!(op.as_str(), case.input, "case {}", case.name);
             assert_eq!(op.to_string(), case.input, "case {}", case.name);
 
@@ -105,7 +106,13 @@ fn spec_table_operation_id_and_hook_id_validation() {
             assert_eq!(op_err.stage(), "input", "case {}", case.name);
             assert_eq!(op_err.class(), "malformed", "case {}", case.name);
             assert!(
-                matches!(op_err, LifecycleRejection::InvalidLabel { field: "operation_id", .. }),
+                matches!(
+                    op_err,
+                    LifecycleRejection::InvalidLabel {
+                        field: "operation_id",
+                        ..
+                    }
+                ),
                 "case {}: unexpected {op_err:?}",
                 case.name
             );
@@ -114,7 +121,13 @@ fn spec_table_operation_id_and_hook_id_validation() {
             assert_eq!(hook_err.stage(), "input", "case {}", case.name);
             assert_eq!(hook_err.class(), "malformed", "case {}", case.name);
             assert!(
-                matches!(hook_err, LifecycleRejection::InvalidLabel { field: "hook_id", .. }),
+                matches!(
+                    hook_err,
+                    LifecycleRejection::InvalidLabel {
+                        field: "hook_id",
+                        ..
+                    }
+                ),
                 "case {}: unexpected {hook_err:?}",
                 case.name
             );
@@ -305,9 +318,7 @@ fn spec_table_lifecycle_rejection_stage_and_class_exhaustive() {
         ),
         (
             "reentrant",
-            LifecycleRejection::ReentrantOperation {
-                operation_id: op,
-            },
+            LifecycleRejection::ReentrantOperation { operation_id: op },
             "replay",
             "reentrant",
         ),
@@ -366,6 +377,9 @@ fn spec_table_lifecycle_rejection_stage_and_class_exhaustive() {
     for (name, rejection, expected_stage, expected_class) in table {
         assert_eq!(rejection.stage(), expected_stage, "case {name}");
         assert_eq!(rejection.class(), expected_class, "case {name}");
-        assert!(!rejection.to_string().is_empty(), "display non-empty for {name}");
+        assert!(
+            !rejection.to_string().is_empty(),
+            "display non-empty for {name}"
+        );
     }
 }

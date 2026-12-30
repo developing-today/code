@@ -14,3 +14,5 @@ mv masyu-web.wasm.opt masyu-web.wasm
 $WASM_TOOLS strip masyu-web.wasm -o masyu-web.wasm.stripped
 mv masyu-web.wasm.stripped masyu-web.wasm
 $WASM_TOOLS validate masyu-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget masyu masyu-web.wasm

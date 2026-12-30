@@ -3,6 +3,8 @@ id = "oh-hell"
 name = "Oh Hell"
 version = "0.1.0"
 description = "Oh Hell for 3 to 5 seats over a 19-hand ladder: exact bids, trump from the up-card, per-viewer hands, and a SHA-256 commitment to every shuffled deck checked by a post-hand reveal journal."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

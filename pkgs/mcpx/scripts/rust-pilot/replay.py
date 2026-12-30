@@ -50,7 +50,9 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+            request = json.loads(
+                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            )
             if "id" not in request:
                 self.send_response(202)
                 self.send_header("Content-Length", "0")
@@ -77,24 +79,54 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
             name = params.get("name", "")
             value = (params.get("arguments") or {}).get("payload", "")
             if name == "upstream-error":
-                return {"content": [{"type": "text", "text": "fixed upstream error"}], "isError": True}
-            return {"content": [{"type": "text", "text": f"{name}:{value}"}], "isError": False}
+                return {
+                    "content": [{"type": "text", "text": "fixed upstream error"}],
+                    "isError": True,
+                }
+            return {
+                "content": [{"type": "text", "text": f"{name}:{value}"}],
+                "isError": False,
+            }
         if method == "resources/read":
             uri = params.get("uri", "stub://doc/1")
-            return {"contents": [{"uri": uri, "mimeType": "text/plain", "text": "R" * 4096}]}
+            return {
+                "contents": [{"uri": uri, "mimeType": "text/plain", "text": "R" * 4096}]
+            }
         if method == "prompts/get":
             topic = (params.get("arguments") or {}).get("topic", "")
-            return {"messages": [{"role": "user", "content": {"type": "text", "text": f"summary:{topic}"}}]}
+            return {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": {"type": "text", "text": f"summary:{topic}"},
+                    }
+                ]
+            }
         if method == "initialize":
             # The Go reference currently speaks legacy upstream MCP only;
             # keep the stub within its supported upstream protocol range.
-            return {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}, "resources": {}, "prompts": {}}, "serverInfo": {"name": "pilot-stub", "version": "1"}}
+            return {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+                "serverInfo": {"name": "pilot-stub", "version": "1"},
+            }
         if method == "tools/list":
             return {"tools": []}
         if method == "resources/list":
-            return {"resources": [{"uri": "stub://doc/1", "name": "doc", "mimeType": "text/plain"}]}
+            return {
+                "resources": [
+                    {"uri": "stub://doc/1", "name": "doc", "mimeType": "text/plain"}
+                ]
+            }
         if method == "prompts/list":
-            return {"prompts": [{"name": "summary", "arguments": [{"name": "topic", "required": True}]}]}
+            return {
+                "prompts": [
+                    {
+                        "name": "summary",
+                        "arguments": [{"name": "topic", "required": True}],
+                    }
+                ]
+            }
         raise ValueError("unsupported stub method")
 
 
@@ -102,20 +134,34 @@ def stub_response(request):
     if "id" not in request:
         return None
     try:
-        result = StubHandler.answer(None, request.get("method"), request.get("params") or {})
+        result = StubHandler.answer(
+            None, request.get("method"), request.get("params") or {}
+        )
         return {"jsonrpc": "2.0", "id": request["id"], "result": result}
     except ValueError:
-        return {"jsonrpc": "2.0", "id": request["id"], "error": {"code": -32601, "message": "unsupported stub method"}}
+        return {
+            "jsonrpc": "2.0",
+            "id": request["id"],
+            "error": {"code": -32601, "message": "unsupported stub method"},
+        }
 
 
 def stdio_frame(request):
     # Both stubs use exactly the same sorted JSON bytes, including embedded strings.
-    return json.dumps(stub_response(request), sort_keys=True, separators=(",", ":")) + "\n"
+    return (
+        json.dumps(stub_response(request), sort_keys=True, separators=(",", ":")) + "\n"
+    )
 
 
 def upstream_config(urls):
-    config = {name: {"url": url, "protocol": "force-initialize"} for name, url in urls.items()}
-    config["beta"] = {"command": sys.executable, "args": ["-I", str(Path(__file__).resolve()), "--stdio-stub"], "protocol": "force-initialize"}
+    config = {
+        name: {"url": url, "protocol": "force-initialize"} for name, url in urls.items()
+    }
+    config["beta"] = {
+        "command": sys.executable,
+        "args": ["-I", str(Path(__file__).resolve()), "--stdio-stub"],
+        "protocol": "force-initialize",
+    }
     return config
 
 
@@ -125,6 +171,7 @@ def transport_for(index):
 
 class StdioConnection:
     """One process/pipe shared by every logical client; IDs multiplex replies."""
+
     def __init__(self, process):
         self.process = process
         self.lock = threading.Lock()
@@ -174,7 +221,9 @@ class StdioConnection:
 class MixedConnection:
     def __init__(self, endpoint):
         self.stdio = endpoint.stdio
-        self.http = http.client.HTTPConnection(endpoint.url.split("://", 1)[-1], timeout=30)
+        self.http = http.client.HTTPConnection(
+            endpoint.url.split("://", 1)[-1], timeout=30
+        )
         self.session = None
 
     def request(self, body):
@@ -200,11 +249,16 @@ class Endpoint:
         self.schedule = schedule
 
     def connect(self, client_id):
-        selected = self.schedule or transport_for(int(client_id.rsplit("-", 1)[-1]) if "-" in client_id else 0)
+        selected = self.schedule or transport_for(
+            int(client_id.rsplit("-", 1)[-1]) if "-" in client_id else 0
+        )
         if selected == "stdio":
             return self.stdio
-        return MixedConnection(self) if self.schedule == "mixed" else http.client.HTTPConnection(self.url.split("://", 1)[-1], timeout=30)
-
+        return (
+            MixedConnection(self)
+            if self.schedule == "mixed"
+            else http.client.HTTPConnection(self.url.split("://", 1)[-1], timeout=30)
+        )
 
 
 def free_addr():
@@ -264,7 +318,9 @@ def request(conn, body, session=None):
             headers["Mcp-Name"] = encode_header(name)
     if session:
         headers["Mcp-Session-Id"] = session
-    conn.request("POST", "/mcp", body=json.dumps(body, separators=(",", ":")), headers=headers)
+    conn.request(
+        "POST", "/mcp", body=json.dumps(body, separators=(",", ":")), headers=headers
+    )
     response = conn.getresponse()
     payload = response.read()
     new_session = response.getheader("Mcp-Session-Id") or session
@@ -272,16 +328,30 @@ def request(conn, body, session=None):
         return response.status, None, new_session
     content_type = response.getheader("Content-Type", "")
     if content_type.startswith("text/event-stream"):
-        lines = [line[6:] for line in payload.decode().splitlines() if line.startswith("data: ")]
+        lines = [
+            line[6:]
+            for line in payload.decode().splitlines()
+            if line.startswith("data: ")
+        ]
         payload = (lines[-1] if lines else "{}").encode()
     return response.status, json.loads(payload), new_session
 
 
 def initialize(url, client_id):
-    conn = url.connect(client_id) if isinstance(url, Endpoint) else http.client.HTTPConnection(url.split("://", 1)[-1], timeout=30)
+    conn = (
+        url.connect(client_id)
+        if isinstance(url, Endpoint)
+        else http.client.HTTPConnection(url.split("://", 1)[-1], timeout=30)
+    )
     init = {
-        "jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "pilot-replay", "version": "1"}},
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": PROTOCOL,
+            "capabilities": {},
+            "clientInfo": {"name": "pilot-replay", "version": "1"},
+        },
     }
     status, result, session = request(conn, init)
     if status != 200 or not result or "result" not in result:
@@ -295,27 +365,89 @@ def corpus(index, client_id):
     client_id = client_id.split("-", 1)[0]
     payload = "x" * (1024 if index % 4 == 0 else 32)
     meta = {META_KEY: client_id, META_PROTOCOL: PROTOCOL, META_CAPABILITIES: {}}
-    classes = ["tools-list", "resources-list", "prompts-list", "tool-echo-small", "tool-echo-large", "tool-fanout", "tool-upstream-error", "tool-policy-denied", "resource-read", "prompt-get"]
+    classes = [
+        "tools-list",
+        "resources-list",
+        "prompts-list",
+        "tool-echo-small",
+        "tool-echo-large",
+        "tool-fanout",
+        "tool-upstream-error",
+        "tool-policy-denied",
+        "resource-read",
+        "prompt-get",
+    ]
     kind = classes[index % len(classes)]
     request_id = index + 10
     if kind == "tools-list":
-        body = {"jsonrpc": "2.0", "id": request_id, "method": "tools/list", "params": {"_meta": meta}}
+        body = {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "tools/list",
+            "params": {"_meta": meta},
+        }
     elif kind == "resources-list":
-        body = {"jsonrpc": "2.0", "id": request_id, "method": "resources/list", "params": {"_meta": meta}}
+        body = {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "resources/list",
+            "params": {"_meta": meta},
+        }
     elif kind == "prompts-list":
-        body = {"jsonrpc": "2.0", "id": request_id, "method": "prompts/list", "params": {"_meta": meta}}
-    elif kind in ("tool-echo-small", "tool-echo-large", "tool-fanout", "tool-upstream-error", "tool-policy-denied"):
+        body = {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "prompts/list",
+            "params": {"_meta": meta},
+        }
+    elif kind in (
+        "tool-echo-small",
+        "tool-echo-large",
+        "tool-fanout",
+        "tool-upstream-error",
+        "tool-policy-denied",
+    ):
         tool = {
-            "tool-echo-small": "echo", "tool-echo-large": "echo", "tool-fanout": "fanout",
-            "tool-upstream-error": "upstream-error", "tool-policy-denied": "fanout",
+            "tool-echo-small": "echo",
+            "tool-echo-large": "echo",
+            "tool-fanout": "fanout",
+            "tool-upstream-error": "upstream-error",
+            "tool-policy-denied": "fanout",
         }[kind]
         if kind == "tool-policy-denied":
             meta = {META_KEY: "limited", META_PROTOCOL: PROTOCOL, META_CAPABILITIES: {}}
-        body = {"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": {"name": "mcpx_call", "arguments": {"namespace": "stub", "tool": tool, "arguments": {"payload": payload}}, "_meta": meta}}
+        body = {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "tools/call",
+            "params": {
+                "name": "mcpx_call",
+                "arguments": {
+                    "namespace": "stub",
+                    "tool": tool,
+                    "arguments": {"payload": payload},
+                },
+                "_meta": meta,
+            },
+        }
     elif kind == "resource-read":
-        body = {"jsonrpc": "2.0", "id": request_id, "method": "resources/read", "params": {"uri": "stub://doc/1", "_meta": meta}}
+        body = {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "resources/read",
+            "params": {"uri": "stub://doc/1", "_meta": meta},
+        }
     else:
-        body = {"jsonrpc": "2.0", "id": request_id, "method": "prompts/get", "params": {"name": "summary", "arguments": {"topic": "pilot"}, "_meta": meta}}
+        body = {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "prompts/get",
+            "params": {
+                "name": "summary",
+                "arguments": {"topic": "pilot"},
+                "_meta": meta,
+            },
+        }
     return kind, body
 
 
@@ -367,11 +499,15 @@ def contract_transport_check(go_endpoint, rust_endpoint):
             client = "limited" if index % 10 == 7 else "full"
             kind, body = corpus(index, client)
             go_status, go_result, go_session = request(go_conn, body, go_session)
-            rust_status, rust_result, rust_session = request(rust_conn, body, rust_session)
+            rust_status, rust_result, rust_session = request(
+                rust_conn, body, rust_session
+            )
             if go_status != rust_status or compare_results(go_result, rust_result):
                 left = response_digest(go_result)
                 right = response_digest(rust_result)
-                raise RuntimeError(f"response mismatch in {kind}: Go {left}, Rust {right}")
+                raise RuntimeError(
+                    f"response mismatch in {kind}: Go {left}, Rust {right}"
+                )
     finally:
         # Never close the shared stdio pipe: only HTTP clients own their connection.
         for conn in (go_conn, rust_conn):
@@ -386,7 +522,13 @@ def proc_stats(process):
     pid = process.pid
     try:
         status = Path(f"/proc/{pid}/status").read_text()
-        rss_kb = int(next(line.split()[1] for line in status.splitlines() if line.startswith("VmHWM:")))
+        rss_kb = int(
+            next(
+                line.split()[1]
+                for line in status.splitlines()
+                if line.startswith("VmHWM:")
+            )
+        )
         stat = Path(f"/proc/{pid}/stat").read_text().split()
         ticks = int(stat[13]) + int(stat[14])
         return rss_kb * 1024, ticks / os.sysconf("SC_CLK_TCK")
@@ -412,7 +554,7 @@ def tool_call_p99(latencies):
         if request_class.startswith("tool-")
         for sample in values
     ]
-    return percentile(samples, .99) if samples else None
+    return percentile(samples, 0.99) if samples else None
 
 
 def missing_required_transports(workload):
@@ -466,16 +608,30 @@ def client_run(url, client_id, start_index, total, warmup, measured_barrier):
 
 
 def benchmark_point(endpoint, process, clients, warmup, requests):
-    end = endpoint if isinstance(endpoint, Endpoint) else Endpoint(endpoint, process, "http")
+    end = (
+        endpoint
+        if isinstance(endpoint, Endpoint)
+        else Endpoint(endpoint, process, "http")
+    )
     per_warmup = warmup // clients
     per_request = requests // clients
     before_rss, before_cpu = proc_stats(process)
     # Barrier action samples CPU only after ALL warmup requests finish.
     measured_start = []
-    measured_barrier = threading.Barrier(clients, action=lambda: measured_start.append(proc_stats(process)[1]))
+    measured_barrier = threading.Barrier(
+        clients, action=lambda: measured_start.append(proc_stats(process)[1])
+    )
     with concurrent.futures.ThreadPoolExecutor(max_workers=clients) as executor:
         futures = [
-            executor.submit(client_run, end, ("limited" if i % 5 == 4 else "full"), i * (per_warmup + per_request), per_request, per_warmup, measured_barrier)
+            executor.submit(
+                client_run,
+                end,
+                ("limited" if i % 5 == 4 else "full"),
+                i * (per_warmup + per_request),
+                per_request,
+                per_warmup,
+                measured_barrier,
+            )
             for i in range(clients)
         ]
         results = [future.result() for future in futures]
@@ -501,9 +657,16 @@ def benchmark_point(endpoint, process, clients, warmup, requests):
         "cpu_seconds": round(cpu_seconds, 6),
         "peak_rss_bytes": max(before_rss, rss),
         "errors": errors,
-        "tool_call_p99_ms": round(pooled_tool_p99, 6) if pooled_tool_p99 is not None else None,
+        "tool_call_p99_ms": round(pooled_tool_p99, 6)
+        if pooled_tool_p99 is not None
+        else None,
         "latency_ms": {
-            kind: {"n": len(values), "p50": round(percentile(values, .50), 6), "p95": round(percentile(values, .95), 6), "p99": round(percentile(values, .99), 6)}
+            kind: {
+                "n": len(values),
+                "p50": round(percentile(values, 0.50), 6),
+                "p95": round(percentile(values, 0.95), 6),
+                "p99": round(percentile(values, 0.99), 6),
+            }
             for kind, values in sorted(latencies.items())
         },
     }
@@ -527,11 +690,22 @@ def parse_args(argv=None):
     parser.add_argument("--clients", default="1,10,50")
     parser.add_argument("--warmup", type=int, default=500)
     parser.add_argument("--requests", type=int, default=10_000)
-    parser.add_argument("--contract-only", action="store_true", help="run only the response-equivalence corpus")
-    parser.add_argument("--go-source-commit", help="exact Go-source commit for shallow runner checkouts")
+    parser.add_argument(
+        "--contract-only",
+        action="store_true",
+        help="run only the response-equivalence corpus",
+    )
+    parser.add_argument(
+        "--go-source-commit", help="exact Go-source commit for shallow runner checkouts"
+    )
     args = parser.parse_args(argv)
-    if args.go_source_commit and (len(args.go_source_commit) != 40 or any(c not in "0123456789abcdef" for c in args.go_source_commit)):
-        parser.error("--go-source-commit must be a full lowercase 40-character commit SHA")
+    if args.go_source_commit and (
+        len(args.go_source_commit) != 40
+        or any(c not in "0123456789abcdef" for c in args.go_source_commit)
+    ):
+        parser.error(
+            "--go-source-commit must be a full lowercase 40-character commit SHA"
+        )
     try:
         args.client_counts = [int(value) for value in args.clients.split(",")]
     except ValueError:
@@ -539,7 +713,9 @@ def parse_args(argv=None):
     if not args.contract_only and args.client_counts != [1, 10, 50]:
         parser.error("pre-registered load points are exactly 1,10,50 clients")
     if not args.contract_only and (args.warmup != 500 or args.requests != 10_000):
-        parser.error("pre-registered run requires 500 warm-up and 10000 measured requests per point")
+        parser.error(
+            "pre-registered run requires 500 warm-up and 10000 measured requests per point"
+        )
     for binary in (args.go_bin, args.rust_bin):
         if not Path(binary).is_file():
             parser.error(f"binary does not exist: {binary}")
@@ -563,43 +739,86 @@ def main(argv=None):
     with tempfile.TemporaryDirectory(prefix="mcpx-rust-pilot-") as temp:
         root = Path(temp)
         config_path = root / "config.json"
-        config_path.write_text(json.dumps({
-            "mcpServers": upstream_config(upstreams),
-            "pilot": {"clients": policy},
-        }, sort_keys=True))
+        config_path.write_text(
+            json.dumps(
+                {
+                    "mcpServers": upstream_config(upstreams),
+                    "pilot": {"clients": policy},
+                },
+                sort_keys=True,
+            )
+        )
         processes = []
         results = {}
         response_digests = {}
         try:
             go_addr = free_addr()
             go_env = os.environ.copy()
-            go_env.update({
-                "MCPX_PILOT_CONFIG": str(config_path),
-                "MCPX_PILOT_ADDR": go_addr,
-                "NO_PROXY": "localhost,127.0.0.1",
-                "no_proxy": "localhost,127.0.0.1",
-            })
+            go_env.update(
+                {
+                    "MCPX_PILOT_CONFIG": str(config_path),
+                    "MCPX_PILOT_ADDR": go_addr,
+                    "NO_PROXY": "localhost,127.0.0.1",
+                    "no_proxy": "localhost,127.0.0.1",
+                }
+            )
             go_start = time.perf_counter()
-            go_process = subprocess.Popen([args.go_bin, "--transport", "mixed"], env=go_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            go_process = subprocess.Popen(
+                [args.go_bin, "--transport", "mixed"],
+                env=go_env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
             processes.append(go_process)
             go_startup = (wait_ready("http://" + go_addr, go_process) - go_start) * 1000
-            with urllib.request.urlopen("http://" + go_addr + "/_pilot/contract", timeout=10) as response:
+            with urllib.request.urlopen(
+                "http://" + go_addr + "/_pilot/contract", timeout=10
+            ) as response:
                 contract = json.loads(response.read())
             contract_path = root / "contract.json"
             contract_path.write_text(json.dumps(contract, sort_keys=True))
             rust_addr = free_addr()
             rust_start = time.perf_counter()
-            rust_process = subprocess.Popen([args.rust_bin, "--transport", "mixed", "--addr", rust_addr, "--config", str(config_path), "--contract", str(contract_path)], env=go_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            rust_process = subprocess.Popen(
+                [
+                    args.rust_bin,
+                    "--transport",
+                    "mixed",
+                    "--addr",
+                    rust_addr,
+                    "--config",
+                    str(config_path),
+                    "--contract",
+                    str(contract_path),
+                ],
+                env=go_env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
             processes.append(rust_process)
-            rust_startup = (wait_ready("http://" + rust_addr, rust_process) - rust_start) * 1000
+            rust_startup = (
+                wait_ready("http://" + rust_addr, rust_process) - rust_start
+            ) * 1000
 
-            corpus_cases = contract_check(Endpoint("http://" + go_addr, go_process, "mixed"), Endpoint("http://" + rust_addr, rust_process, "mixed"))
+            corpus_cases = contract_check(
+                Endpoint("http://" + go_addr, go_process, "mixed"),
+                Endpoint("http://" + rust_addr, rust_process, "mixed"),
+            )
             if args.contract_only:
-                print(json.dumps({
-                    "format": "mcpx-rust-pilot-contract/v1",
-                    "cases": corpus_cases,
-                    "equivalence": "canonical outer JSON; all string values compared exactly",
-                }, sort_keys=True))
+                print(
+                    json.dumps(
+                        {
+                            "format": "mcpx-rust-pilot-contract/v1",
+                            "cases": corpus_cases,
+                            "equivalence": "canonical outer JSON; all string values compared exactly",
+                        },
+                        sort_keys=True,
+                    )
+                )
                 return 0
             stop(rust_process)
             processes.remove(rust_process)
@@ -610,18 +829,53 @@ def main(argv=None):
                 addr = free_addr()
                 start = time.perf_counter()
                 if name == "go":
-                    process = subprocess.Popen([binary, "--transport", "mixed"], env={**go_env, "MCPX_PILOT_ADDR": addr}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                    process = subprocess.Popen(
+                        [binary, "--transport", "mixed"],
+                        env={**go_env, "MCPX_PILOT_ADDR": addr},
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,
+                        text=True,
+                    )
                 else:
-                    process = subprocess.Popen([binary, "--transport", "mixed", "--addr", addr, "--config", str(config_path), "--contract", str(contract_path)], env=go_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                    process = subprocess.Popen(
+                        [
+                            binary,
+                            "--transport",
+                            "mixed",
+                            "--addr",
+                            addr,
+                            "--config",
+                            str(config_path),
+                            "--contract",
+                            str(contract_path),
+                        ],
+                        env=go_env,
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,
+                        text=True,
+                    )
                 processes.append(process)
                 startup_ms = (wait_ready("http://" + addr, process) - start) * 1000
                 endpoint = Endpoint("http://" + addr, process, "mixed")
                 idle_status = Path(f"/proc/{process.pid}/status").read_text()
-                idle_rss = int(next(line.split()[1] for line in idle_status.splitlines() if line.startswith("VmRSS:"))) * 1024
+                idle_rss = (
+                    int(
+                        next(
+                            line.split()[1]
+                            for line in idle_status.splitlines()
+                            if line.startswith("VmRSS:")
+                        )
+                    )
+                    * 1024
+                )
                 points = []
                 digests = {}
                 for clients in args.client_counts:
-                    point, hashes = benchmark_point(endpoint, process, clients, args.warmup, args.requests)
+                    point, hashes = benchmark_point(
+                        endpoint, process, clients, args.warmup, args.requests
+                    )
                     points.append(point)
                     digests[clients] = hashes
                 rss, cpu = proc_stats(process)
@@ -639,7 +893,9 @@ def main(argv=None):
 
             for name in ("go", "rust"):
                 if any(point["errors"] for point in results[name]["load_points"]):
-                    raise RuntimeError(f"{name} pilot had transport errors in the measured workload")
+                    raise RuntimeError(
+                        f"{name} pilot had transport errors in the measured workload"
+                    )
 
             digest_summaries = {}
             for clients in args.client_counts:
@@ -652,47 +908,91 @@ def main(argv=None):
                 ).hexdigest()
             go50 = results["go"]["load_points"][-1]
             rust50 = results["rust"]["load_points"][-1]
-            throughput_ratio = rust50["throughput_rps"] / go50["throughput_rps"] if go50["throughput_rps"] else 0
+            throughput_ratio = (
+                rust50["throughput_rps"] / go50["throughput_rps"]
+                if go50["throughput_rps"]
+                else 0
+            )
             go_tool = go50["tool_call_p99_ms"] or 0
             rust_tool = rust50["tool_call_p99_ms"] or 0
             p99_improvement = 1 - rust_tool / go_tool if go_tool else 0
-            rss_ratio = rust50["peak_rss_bytes"] / go50["peak_rss_bytes"] if go50["peak_rss_bytes"] else 0
-            threshold_outcome = decision_for(throughput_ratio, p99_improvement, rss_ratio)
+            rss_ratio = (
+                rust50["peak_rss_bytes"] / go50["peak_rss_bytes"]
+                if go50["peak_rss_bytes"]
+                else 0
+            )
+            threshold_outcome = decision_for(
+                throughput_ratio, p99_improvement, rss_ratio
+            )
             missing_transports = missing_required_transports(workload)
-            missing_requirements = missing_acceptance_requirements(workload, results["rust"]["binary"]["build_mode"])
+            missing_requirements = missing_acceptance_requirements(
+                workload, results["rust"]["binary"]["build_mode"]
+            )
             acceptance_eligible = not missing_requirements
-            decision = threshold_outcome if acceptance_eligible else "not-evaluable-requirement-gap"
-            go_source_sha = args.go_source_commit or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-            pilot_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+            decision = (
+                threshold_outcome
+                if acceptance_eligible
+                else "not-evaluable-requirement-gap"
+            )
+            go_source_sha = (
+                args.go_source_commit
+                or subprocess.check_output(
+                    ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+                ).strip()
+            )
+            pilot_sha = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+            ).strip()
             workload_sha = hashlib.sha256(WORKLOAD.read_bytes()).hexdigest()
-            print(json.dumps({
-                "format": "mcpx-rust-pilot-report/v1",
-                "workload": workload,
-                "contract_cases": corpus_cases,
-                "workload_response_sha256_by_clients": digest_summaries,
-                "go_reference_source_commit": go_source_sha,
-                "pilot_harness_commit": pilot_sha,
-                "rust_pilot_source_commit": pilot_sha,
-                "workload_sha256": workload_sha,
-                "command_line": sys.argv,
-                "host": {"platform": platform.platform(), "cpu_count": os.cpu_count()},
-                "toolchain": {
-                    "go": subprocess.check_output(["go", "version"], text=True).strip(),
-                    "rustc": subprocess.check_output(["rustc", "-Vv"], text=True).strip(),
-                    "cargo": subprocess.check_output(["cargo", "-V"], text=True).strip(),
-                },
-                "response_equivalence": "canonical outer JSON; all string values compared exactly",
-                "acceptance_eligible": acceptance_eligible,
-                "missing_required_transports": missing_transports,
-                "missing_acceptance_requirements": missing_requirements,
-                "threshold_outcome": threshold_outcome,
-                "decision": decision,
-                "thresholds": {"adopt_throughput_ratio_50": 2.0, "adopt_p99_improvement": 0.40, "max_rss_ratio": 1.25, "reject_throughput_ratio": 1.25, "reject_p99_improvement": 0.15},
-                "throughput_ratio_at_50": round(throughput_ratio, 3),
-                "tool_call_p99_improvement_at_50": round(p99_improvement, 4),
-                "peak_rss_ratio_at_50": round(rss_ratio, 3),
-                "implementations": results,
-            }, sort_keys=True, indent=2))
+            print(
+                json.dumps(
+                    {
+                        "format": "mcpx-rust-pilot-report/v1",
+                        "workload": workload,
+                        "contract_cases": corpus_cases,
+                        "workload_response_sha256_by_clients": digest_summaries,
+                        "go_reference_source_commit": go_source_sha,
+                        "pilot_harness_commit": pilot_sha,
+                        "rust_pilot_source_commit": pilot_sha,
+                        "workload_sha256": workload_sha,
+                        "command_line": sys.argv,
+                        "host": {
+                            "platform": platform.platform(),
+                            "cpu_count": os.cpu_count(),
+                        },
+                        "toolchain": {
+                            "go": subprocess.check_output(
+                                ["go", "version"], text=True
+                            ).strip(),
+                            "rustc": subprocess.check_output(
+                                ["rustc", "-Vv"], text=True
+                            ).strip(),
+                            "cargo": subprocess.check_output(
+                                ["cargo", "-V"], text=True
+                            ).strip(),
+                        },
+                        "response_equivalence": "canonical outer JSON; all string values compared exactly",
+                        "acceptance_eligible": acceptance_eligible,
+                        "missing_required_transports": missing_transports,
+                        "missing_acceptance_requirements": missing_requirements,
+                        "threshold_outcome": threshold_outcome,
+                        "decision": decision,
+                        "thresholds": {
+                            "adopt_throughput_ratio_50": 2.0,
+                            "adopt_p99_improvement": 0.40,
+                            "max_rss_ratio": 1.25,
+                            "reject_throughput_ratio": 1.25,
+                            "reject_p99_improvement": 0.15,
+                        },
+                        "throughput_ratio_at_50": round(throughput_ratio, 3),
+                        "tool_call_p99_improvement_at_50": round(p99_improvement, 4),
+                        "peak_rss_ratio_at_50": round(rss_ratio, 3),
+                        "implementations": results,
+                    },
+                    sort_keys=True,
+                    indent=2,
+                )
+            )
         finally:
             for process in reversed(processes):
                 stop(process)

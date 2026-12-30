@@ -615,6 +615,40 @@ mod tests {
     }
 
     #[test]
+    fn completion_attribution_counts_unique_completed_tasks_including_unstamped() {
+        // #16904 oracle: the completion denominator is the unique
+        // completed task ids, including tasks with no model_stamp;
+        // duplicate events and duplicate stamps never inflate it.
+        let ev = |task: i64, kind: &str, provider: Option<&str>, model: Option<&str>| RollupEvent {
+            task_id: task,
+            ev: TimelineEvent {
+                id: task,
+                kind: kind.to_string(),
+                session_id: None,
+                provider: provider.map(str::to_string),
+                model: model.map(str::to_string),
+                variant: None,
+                trigger: Some("claim".to_string()),
+                created_at: "2026-12-26T00:00:00Z".to_string(),
+                created_us: 0,
+            },
+        };
+        let events = vec![
+            ev(1, "model_stamp", Some("_openai.main"), Some("gpt-6-luna")),
+            ev(1, "model_stamp", Some("_openai.main"), Some("gpt-6-luna")),
+            ev(2, "model_stamp", None, None),
+            ev(3, "session_bound", Some("_openai.main"), Some("gpt-6-luna")),
+        ];
+        let completed: std::collections::BTreeSet<i64> = [1, 2, 3].into_iter().collect();
+
+        let out = completion_attribution(&events, &completed);
+
+        assert_eq!(out.completed, 3);
+        assert_eq!(out.attributed, 1);
+        assert_eq!(out.unattributed, 2);
+    }
+
+    #[test]
     fn rollup_served_aggregates_windows_and_calls() {
         let key = |p: &str, m: &str| ModelKey {
             provider: p.to_string(),

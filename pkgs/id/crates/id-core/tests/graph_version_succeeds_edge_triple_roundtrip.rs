@@ -6,7 +6,7 @@ use id_core::graph::version::{
 };
 use id_core::id_shape::{ContentId, HashProfile};
 
-fn cref(byte: u8) -> ObjectRef {
+const fn cref(byte: u8) -> ObjectRef {
     ObjectRef::Content(ContentId::new(HashProfile::RawBlake3_256, [byte; 32]))
 }
 

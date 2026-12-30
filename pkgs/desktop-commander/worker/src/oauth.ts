@@ -19,6 +19,9 @@
 
 export interface OAuthEnv {
   OAUTH_KV: KVNamespace;
+  REGISTRATION_LIMITER?: {
+    limit(options: { key: string }): Promise<{ success: boolean }>;
+  };
   // Audience (AUD) of the Access application scoped to /authorize.
   ACCESS_AUD: string;
   // Access team domain hosting the JWKS, e.g.
@@ -35,6 +38,12 @@ const CODE_TTL_S = 600;
 const PENDING_TTL_S = 600;
 const ACCESS_TOKEN_TTL_S = 3600;
 const REFRESH_TOKEN_TTL_S = 30 * 24 * 3600;
+const MAX_REGISTRATION_BODY_BYTES = 8 * 1024;
+const MAX_REDIRECT_URIS = 8;
+const MAX_REDIRECT_URI_BYTES = 2048;
+const MAX_CLIENT_NAME_BYTES = 128;
+const MAX_METADATA_ARRAY_ITEMS = 4;
+const MAX_METADATA_ITEM_BYTES = 64;
 
 interface ClientRecord {
   client_name?: string;
@@ -172,6 +181,8 @@ function isRegistrableRedirectUri(value: string): boolean {
   } catch {
     return false;
   }
+  // OAuth 2.1 §2.3.1 / RFC 6749 §3.1.2 forbid fragments; also reject embedded userinfo.
+  if (url.hash !== "" || url.username !== "" || url.password !== "") return false;
   if (url.protocol === "https:") return true;
   // Loopback http is allowed for native / desktop clients (RFC 8252).
   if (url.protocol === "http:") {
@@ -180,10 +191,59 @@ function isRegistrableRedirectUri(value: string): boolean {
   return false;
 }
 
+async function readBoundedBody(request: Request, maxBytes: number): Promise<string | null> {
+  const declaredLength = request.headers.get("content-length");
+  if (declaredLength !== null && /^\d+$/.test(declaredLength) && Number(declaredLength) > maxBytes) return null;
+  if (!request.body) return "";
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let byteLength = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(byteLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 export async function registerClient(request: Request, env: OAuthEnv): Promise<Response> {
+  if (!env.REGISTRATION_LIMITER) {
+    return oauthError("temporarily_unavailable", "client registration is not available", 503);
+  }
+  const source = request.headers.get("cf-connecting-ip")?.trim();
+  const quota = await env.REGISTRATION_LIMITER.limit({ key: `oauth-register:${source || "unknown"}` });
+  if (!quota.success) {
+    return oauthError("rate_limited", "client registration limit exceeded", 429);
+  }
+
   let body: Record<string, unknown>;
   try {
-    body = (await request.json()) as Record<string, unknown>;
+    const rawBody = await readBoundedBody(request, MAX_REGISTRATION_BODY_BYTES);
+    if (rawBody === null) {
+      return oauthError("invalid_client_metadata", "request body exceeds the registration size limit");
+    }
+    body = JSON.parse(rawBody) as Record<string, unknown>;
   } catch {
     return oauthError("invalid_client_metadata", "request body must be a JSON object");
   }
@@ -195,12 +255,34 @@ export async function registerClient(request: Request, env: OAuthEnv): Promise<R
   if (
     !Array.isArray(redirectUris) ||
     redirectUris.length === 0 ||
+    redirectUris.length > MAX_REDIRECT_URIS ||
+    !redirectUris.every((u) => typeof u === "string" && encoder.encode(u).byteLength <= MAX_REDIRECT_URI_BYTES) ||
     !redirectUris.every((u) => typeof u === "string" && isRegistrableRedirectUri(u))
   ) {
     return oauthError(
       "invalid_redirect_uri",
       "redirect_uris must be a non-empty array of absolute https (or loopback http) URIs",
     );
+  }
+  for (const field of ["grant_types", "response_types"] as const) {
+    const value = body[field];
+    if (
+      value !== undefined &&
+      (!Array.isArray(value) ||
+        value.length > MAX_METADATA_ARRAY_ITEMS ||
+        !value.every((item) => typeof item === "string" && encoder.encode(item).byteLength <= MAX_METADATA_ITEM_BYTES))
+    ) {
+      return oauthError(
+        "invalid_client_metadata",
+        `${field} must contain at most ${MAX_METADATA_ARRAY_ITEMS} short strings`,
+      );
+    }
+  }
+  if (
+    body.client_name !== undefined &&
+    (typeof body.client_name !== "string" || encoder.encode(body.client_name).byteLength > MAX_CLIENT_NAME_BYTES)
+  ) {
+    return oauthError("invalid_client_metadata", `client_name must be at most ${MAX_CLIENT_NAME_BYTES} bytes`);
   }
   if (body.token_endpoint_auth_method !== undefined && body.token_endpoint_auth_method !== "none") {
     return oauthError("invalid_client_metadata", 'only token_endpoint_auth_method "none" (public client) is supported');
@@ -211,7 +293,7 @@ export async function registerClient(request: Request, env: OAuthEnv): Promise<R
   const responseTypes = Array.isArray(body.response_types)
     ? body.response_types.filter((g) => typeof g === "string")
     : ["code"];
-  const clientName = typeof body.client_name === "string" ? body.client_name : undefined;
+  const clientName = body.client_name as string | undefined;
 
   const clientId = randomHex(16);
   const record: ClientRecord = {
@@ -254,6 +336,7 @@ interface AccessClaims {
   email?: string;
   aud?: string | string[];
   exp?: number;
+  nbf?: number;
   iss?: string;
   [key: string]: unknown;
 }
@@ -274,6 +357,7 @@ async function fetchJwks(teamDomain: string): Promise<JsonWebKey[] | null> {
 }
 
 export async function verifyAccessAssertion(request: Request, env: OAuthEnv): Promise<AccessClaims | null> {
+  if (!env.ACCESS_AUD || !env.ACCESS_TEAM_DOMAIN) return null;
   const jwt = request.headers.get("Cf-Access-Jwt-Assertion");
   if (!jwt) return null;
   const parts = jwt.split(".");
@@ -311,7 +395,13 @@ export async function verifyAccessAssertion(request: Request, env: OAuthEnv): Pr
   if (!verified) return null;
 
   const now = Math.floor(Date.now() / 1000);
-  if (typeof claims.exp !== "number" || claims.exp <= now) return null;
+  if (typeof claims.exp !== "number" || !Number.isFinite(claims.exp) || claims.exp <= now) return null;
+  if (
+    claims.nbf !== undefined &&
+    (typeof claims.nbf !== "number" || !Number.isFinite(claims.nbf) || claims.nbf > now)
+  ) {
+    return null;
+  }
   const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (!audiences.includes(env.ACCESS_AUD)) return null;
   if (claims.iss !== `https://${env.ACCESS_TEAM_DOMAIN}`) return null;
@@ -483,7 +573,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       return oauthError("invalid_grant", "client_id does not match the authorization request");
     if (record.redirect_uri !== redirectUri)
       return oauthError("invalid_grant", "redirect_uri does not match the authorization request");
-    if ((await sha256Base64url(verifier)) !== record.code_challenge) {
+    if (!timingSafeEqual(await sha256Base64url(verifier), record.code_challenge)) {
       return oauthError("invalid_grant", "PKCE code_verifier does not match the challenge");
     }
     return issueTokens(env, clientId, record.scope);
@@ -512,6 +602,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
 // /mcp bearer validation.
 
 export async function isValidAccessToken(env: OAuthEnv, token: string): Promise<boolean> {
+  if (!token || /[\s\x00-\x1f\x7f]/.test(token)) return false;
   const record = await env.OAUTH_KV.get<TokenRecord>(`at:${await sha256Hex(token)}`, "json");
   return record !== null && record.exp > Math.floor(Date.now() / 1000);
 }

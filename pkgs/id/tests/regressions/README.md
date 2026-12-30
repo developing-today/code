@@ -18,7 +18,7 @@ area<TAB>input<TAB>expected
 - `input` uses the area's syntax. For `tuple` it is two elements separated by one
   space. Each element is `s:<escaped>` (a UTF-8 string) or `b:<escaped>` (a byte
   string). For `chainext` it is one `b:<escaped>` element: the bytes given to the
-  event decoder in `src/chain.rs`. For `ingest` it is one or more `b:<escaped>`
+  event decoder in `crates/id-store/src/chain.rs`. For `ingest` it is one or more `b:<escaped>`
   elements separated by spaces: the events of one delivery. The check delivers them
   in three orders, with repeats, and requires the same applied state in each.
 - `expected` is `ok`: the property must hold for that input.
@@ -44,3 +44,11 @@ Other characters stand for themselves.
    class of error, not only the instance that was found.
 
 Do not remove a line when its bug is fixed. The list only grows.
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

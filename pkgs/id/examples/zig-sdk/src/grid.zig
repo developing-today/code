@@ -1,8 +1,9 @@
 //! Bounded row-major grids for Zig guest programs.
 //!
 //! A Zig port of the Roc `RocGrid` module
-//! (`pkgs/id/examples/roc-world/RocGrid.roc`): a width, a height, and a
-//! row-major cell buffer. `get` and `set` are bounds-checked and never
+//! (`pkgs/id/examples/roc-world/RocGrid.roc`) for Plaza ABI v1 guests
+//! (`../roc-world/ABI.md`): a width, a height, and a row-major cell
+//! buffer. `get` and `set` are bounds-checked and never
 //! trap: a read outside the grid returns `fallback`, and a write
 //! outside it is a no-op. Game and data programs build their boards,
 //! canvases, and inventories on this instead of re-deriving index

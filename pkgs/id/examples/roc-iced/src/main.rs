@@ -1,4 +1,7 @@
 //! A keyboard-first Iced review window for the unchanged Study Cards Wasm.
+//!
+//! Hosts `study-web.wasm` via `id_roc_web_guest::Guest`; invokes no raw Wasm
+//! guest ABI exports directly (see `../../roc-web-wasm/ABI.md` for ABI v1).
 use anyhow::{Context, Result, ensure};
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Element, Fill, Subscription, Task, Theme, clipboard, keyboard};

@@ -31,3 +31,5 @@ Maglev hashes packet 5-tuples into a fixed-size lookup table of prime length `M`
 
 - Daniel E. Eisenbud et al., _Maglev: A Fast and Reliable Software Network Load Balancer_, USENIX NSDI 2016: https://files.usenix.org/s3fs-public/cdn/nsdi16-paper-eisenbud.pdf
 - Adrian Colyer, _the morning paper -- Maglev_: https://blog.acolyer.org/2016/03/21/maglev-a-fast-and-reliable-software-network-load-balancer/
+- Daniel E. Eisenbud et al., _Maglev: A Fast and Reliable Software Network Load Balancer_, USENIX NSDI 2016: https://files.usenix.org/s3fs-public/cdn/nsdi16-paper-eisenbud.pdf
+- Adrian Colyer, _the morning paper -- Maglev_: https://blog.acolyer.org/2016/03/21/maglev-a-fast-and-reliable-software-network-load-balancer/

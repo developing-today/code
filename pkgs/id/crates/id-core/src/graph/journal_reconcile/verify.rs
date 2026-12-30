@@ -264,10 +264,11 @@ fn validate_and_summarize_branch(
             detail: err.to_string(),
         })?;
 
-    let mut seen_in_branch = BTreeSet::new();
+    let mut seen_in_branch: BTreeMap<[u8; DIGEST_BYTES], u64> = BTreeMap::new();
     let mut branch_digests = Vec::with_capacity(entries.len());
     let mut diverging_infos = Vec::with_capacity(entries.len());
     let mut max_seq = 0u64;
+    let mut head_entry_id = first.id;
 
     for (idx, opened) in entries.iter().enumerate() {
         if opened.entry.journal_id != genesis.id {
@@ -317,16 +318,16 @@ fn validate_and_summarize_branch(
                     }
                 }
                 JournalMode::CausalDag => {
-                    let links_prior = opened
-                        .entry
-                        .prev
-                        .iter()
-                        .any(|p| seen_in_branch.contains(p.content_id().digest()));
-                    if !links_prior {
+                    let links_advancing_prior = opened.entry.prev.iter().any(|p| {
+                        seen_in_branch
+                            .get(p.content_id().digest())
+                            .is_some_and(|parent_seq| opened.entry.seq > *parent_seq)
+                    });
+                    if !links_advancing_prior {
                         return Err(ReconcileError::InvalidBranch {
                             branch: label,
                             detail: format!(
-                                "CausalDag branch entry at index {idx} does not link any prior branch entry"
+                                "CausalDag branch entry at index {idx} must link a prior branch entry with strictly lower seq"
                             ),
                         });
                     }
@@ -334,14 +335,15 @@ fn validate_and_summarize_branch(
             }
         }
 
-        if !seen_in_branch.insert(id_bytes) {
+        if seen_in_branch.insert(id_bytes, opened.entry.seq).is_some() {
             return Err(ReconcileError::InvalidBranch {
                 branch: label,
                 detail: format!("duplicate entry {:?} within branch", opened.id),
             });
         }
-        if opened.entry.seq > max_seq {
+        if opened.entry.seq >= max_seq {
             max_seq = opened.entry.seq;
+            head_entry_id = opened.id;
         }
         let info = entry_payload_info(opened);
         branch_digests.push(BranchEntryDigest {
@@ -355,7 +357,6 @@ fn validate_and_summarize_branch(
 
     let branch_digest =
         compute_branch_digest(&genesis.id, proof_digest, selector, &branch_digests)?;
-    let head_entry_id = entries[entries.len() - 1].id;
     let summary = BranchSummary {
         selector,
         head_seq: max_seq,
@@ -408,6 +409,9 @@ fn derive_common_ancestor(
                 return Err(ReconcileError::DisjointForkParents);
             }
             if proof.seq == 1 {
+                if !shared.contains(&genesis.id) {
+                    return Err(ReconcileError::DisjointForkParents);
+                }
                 return Ok((0, genesis.id));
             }
             let ancestor_id = shared[0];
@@ -900,5 +904,58 @@ pub fn evaluate_fenced_entry(
         Ok(FencedEntryDecision::Allowed)
     } else {
         Ok(FencedEntryDecision::RejectedArchivedOrUnselected)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod verify_hardening_tests {
+    use super::*;
+    use crate::id_shape::ContentId;
+
+    fn raw_id(byte: u8) -> EnvelopeId {
+        EnvelopeId::from_content_id(ContentId::new(
+            HashProfile::RawBlake3_256,
+            [byte; DIGEST_BYTES],
+        ))
+    }
+
+    #[test]
+    fn compute_branch_digest_rejects_empty_branch() {
+        let err = compute_branch_digest(
+            &raw_id(1),
+            &[2u8; DIGEST_BYTES],
+            ForkBranchSelector::BranchA,
+            &[],
+        )
+        .expect_err("empty branch must fail closed");
+        assert!(matches!(err, ReconcileError::InvalidBranch { .. }));
+    }
+
+    #[test]
+    fn compute_branch_digest_distinguishes_branch_selectors() {
+        let entry = BranchEntryDigest {
+            seq: 1,
+            entry_id: raw_id(3),
+            signer_key: ed25519_dalek::SigningKey::from_bytes(&[4u8; 32])
+                .verifying_key()
+                .to_bytes(),
+            payload_digest: [5u8; DIGEST_BYTES],
+        };
+        let da = compute_branch_digest(
+            &raw_id(1),
+            &[2u8; DIGEST_BYTES],
+            ForkBranchSelector::BranchA,
+            std::slice::from_ref(&entry),
+        )
+        .unwrap();
+        let db = compute_branch_digest(
+            &raw_id(1),
+            &[2u8; DIGEST_BYTES],
+            ForkBranchSelector::BranchB,
+            &[entry],
+        )
+        .unwrap();
+        assert_ne!(da, db);
     }
 }

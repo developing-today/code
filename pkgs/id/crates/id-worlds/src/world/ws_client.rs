@@ -1008,3 +1008,108 @@ mod tests {
         assert_eq!(clients.open_count(), 0);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn arb_socket_kind() -> impl Strategy<Value = SocketKind> {
+        prop_oneof![Just(SocketKind::Ws), Just(SocketKind::Net)]
+    }
+
+    fn arb_ws_inbound() -> impl Strategy<Value = WsInbound> {
+        prop_oneof![
+            ".{0,64}".prop_map(WsInbound::Text),
+            prop::collection::vec(any::<u8>(), 0..64).prop_map(WsInbound::Binary),
+            prop_oneof![
+                Just("peer_closed"),
+                Just("idle_timeout"),
+                Just("message_too_large"),
+                Just("protocol_error"),
+            ]
+            .prop_map(WsInbound::Closed),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn socket_kind_capability_names_are_stable_and_distinct(kind in arb_socket_kind()) {
+            match kind {
+                SocketKind::Ws => {
+                    prop_assert_eq!(kind.connect_cap(), "ws.connect");
+                    prop_assert_eq!(kind.event_cap(), "ws");
+                }
+                SocketKind::Net => {
+                    prop_assert_eq!(kind.connect_cap(), "net.connect");
+                    prop_assert_eq!(kind.event_cap(), "net");
+                }
+            }
+            prop_assert_ne!(SocketKind::Ws.connect_cap(), SocketKind::Net.connect_cap());
+            prop_assert_ne!(SocketKind::Ws.event_cap(), SocketKind::Net.event_cap());
+        }
+
+        #[test]
+        fn empty_clients_ignore_unknown_notices_and_reject_unknown_closes(
+            socket in 1_u64..=u64::MAX,
+            inbound in arb_ws_inbound(),
+        ) {
+            let mut clients = WsClients::default();
+            prop_assert_eq!(clients.open_count(), 0);
+            prop_assert_eq!(clients.kind_of(socket), None);
+            prop_assert_eq!(clients.event_for(WsNotice { socket, inbound }), None);
+
+            let ws_err = clients
+                .close(&serde_json::json!({ "socket": socket }))
+                .unwrap_err();
+            prop_assert_eq!(ws_err.reason().map(String::as_str), Some("unknown_socket"));
+
+            let net_err = clients
+                .close_net(&serde_json::json!({ "socket": socket }))
+                .unwrap_err();
+            prop_assert_eq!(net_err.reason().map(String::as_str), Some("unknown_socket"));
+
+            clients.close_all();
+            prop_assert_eq!(clients.open_count(), 0);
+        }
+
+        #[test]
+        fn empty_clients_reject_valid_ws_and_net_sends_as_unknown_socket(
+            socket in 1_u64..=1_000_000_u64,
+            text in "[a-zA-Z0-9 _-]{0,64}",
+            payload in prop::collection::vec(any::<u8>(), 0..48),
+        ) {
+            let mut clients = WsClients::default();
+            let ws_text_err = clients
+                .send(&serde_json::json!({ "socket": socket, "text": text }))
+                .unwrap_err();
+            prop_assert_eq!(
+                ws_text_err.reason().map(String::as_str),
+                Some("unknown_socket")
+            );
+
+            let encoded = super::super::blob_encode(&payload);
+            let net_err = clients
+                .send_net(&serde_json::json!({ "socket": socket, "data": encoded }))
+                .unwrap_err();
+            prop_assert_eq!(net_err.reason().map(String::as_str), Some("unknown_socket"));
+            prop_assert_eq!(clients.open_count(), 0);
+        }
+
+        #[test]
+        fn closed_event_roundtrips_json_fields(
+            kind in arb_socket_kind(),
+            socket in any::<u64>(),
+            reason in "[a-z_]{1,32}",
+        ) {
+            let raw = closed_event(kind.event_cap(), socket, &reason);
+            let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            prop_assert_eq!(parsed["cap"].as_str(), Some(kind.event_cap()));
+            prop_assert_eq!(parsed["socket"].as_u64(), Some(socket));
+            prop_assert_eq!(parsed["type"].as_str(), Some("closed"));
+            prop_assert_eq!(parsed["reason"].as_str(), Some(reason.as_str()));
+        }
+    }
+}

@@ -3,6 +3,8 @@ id = "irc"
 name = "Chat"
 version = "0.1.0"
 description = "Join rooms, catch up on unread messages and reply to a conversation."
+primary_genre = "social"
+genres = ["social", "collaboration"]
 
 [program]
 kind = "roc-world"

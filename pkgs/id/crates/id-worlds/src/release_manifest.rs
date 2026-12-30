@@ -240,4 +240,77 @@ mod tests {
         assert_eq!(window["new_journal_version"], JOURNAL_VERSION);
         assert_eq!(window["max_write"], MAX_JOURNAL_VERSION);
     }
+
+    proptest::proptest! {
+        #[test]
+        fn window_contains_and_check_agree_for_all_bounds_and_versions(
+            min_read in proptest::num::u32::ANY,
+            max_read in proptest::num::u32::ANY,
+            new_journal_version in proptest::num::u32::ANY,
+            max_write in proptest::num::u32::ANY,
+            version in proptest::num::u32::ANY,
+        ) {
+            let window = JournalFormatWindow {
+                min_read,
+                max_read,
+                new_journal_version,
+                max_write,
+            };
+            let expected = version >= min_read && version <= max_read;
+            proptest::prop_assert_eq!(window.contains(version), expected);
+            match window.check(version) {
+                Ok(()) => proptest::prop_assert!(expected),
+                Err(err) => {
+                    proptest::prop_assert!(!expected);
+                    proptest::prop_assert_eq!(err.version, version);
+                    proptest::prop_assert_eq!(err.window, window);
+                    let msg = err.to_string();
+                    proptest::prop_assert!(msg.contains(&version.to_string()));
+                    proptest::prop_assert!(msg.contains(&min_read.to_string()));
+                    proptest::prop_assert!(msg.contains(&max_read.to_string()));
+                    proptest::prop_assert!(msg.contains("outside this release's support window"));
+                }
+            }
+        }
+
+        #[test]
+        fn check_journal_version_matches_current_window_for_all_u32(
+            version in proptest::prop_oneof![
+                proptest::strategy::Just(0u32),
+                JOURNAL_VERSION..=MAX_JOURNAL_VERSION,
+                proptest::num::u32::ANY,
+            ]
+        ) {
+            let current = JournalFormatWindow::current();
+            proptest::prop_assert_eq!(check_journal_version(version), current.check(version));
+        }
+
+        #[test]
+        fn release_manifest_to_json_preserves_all_window_fields(
+            min_read in proptest::num::u32::ANY,
+            max_read in proptest::num::u32::ANY,
+            new_journal_version in proptest::num::u32::ANY,
+            max_write in proptest::num::u32::ANY,
+        ) {
+            let manifest = ReleaseManifest {
+                journal_format: JournalFormatWindow {
+                    min_read,
+                    max_read,
+                    new_journal_version,
+                    max_write,
+                },
+            };
+            let json = manifest.to_json().expect("manifest serializes");
+            let value: serde_json::Value =
+                serde_json::from_str(&json).expect("manifest JSON parses");
+            let wf = &value["journal_format"];
+            proptest::prop_assert_eq!(wf["min_read"].as_u64(), Some(u64::from(min_read)));
+            proptest::prop_assert_eq!(wf["max_read"].as_u64(), Some(u64::from(max_read)));
+            proptest::prop_assert_eq!(
+                wf["new_journal_version"].as_u64(),
+                Some(u64::from(new_journal_version))
+            );
+            proptest::prop_assert_eq!(wf["max_write"].as_u64(), Some(u64::from(max_write)));
+        }
+    }
 }
