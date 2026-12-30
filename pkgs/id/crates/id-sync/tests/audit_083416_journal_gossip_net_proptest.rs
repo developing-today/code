@@ -167,8 +167,13 @@ proptest! {
         let b_malformed = state_with(j, &BTreeSet::new(), |_| true);
         let malformed_outcome = rt.block_on(async {
             let (left, right) = tokio::io::duplex(1 << 16);
-            let (_left_recv, mut left_send) = tokio::io::split(left);
+            let (left_recv, mut left_send) = tokio::io::split(left);
             let (mut right_recv, mut right_send) = tokio::io::split(right);
+            // Both peer halves must drop for the stream to close: split
+            // halves share one DuplexStream, so holding left_recv open
+            // keeps the answerer's read side alive forever (the same
+            // defect class as xmod_r174's mid-turn-EOF test, round 4).
+            drop(left_recv);
             write_frame_to(&mut left_send, &bad_payload).await.unwrap();
             write_frame_to(&mut left_send, &[]).await.unwrap();
             answer_exchange(&b_malformed, &mut right_recv, &mut right_send).await
@@ -179,10 +184,11 @@ proptest! {
         let b_truncated = state_with(j, &BTreeSet::new(), |_| true);
         let truncated_outcome = rt.block_on(async {
             let (left, right) = tokio::io::duplex(1 << 16);
-            let (_left_recv, mut left_send) = tokio::io::split(left);
+            let (left_recv, mut left_send) = tokio::io::split(left);
             let (mut right_recv, mut right_send) = tokio::io::split(right);
             write_frame_to(&mut left_send, &[0x01, 0x02]).await.unwrap();
             drop(left_send);
+            drop(left_recv);
             answer_exchange(&b_truncated, &mut right_recv, &mut right_send).await
         });
         prop_assert!(truncated_outcome.is_err());
