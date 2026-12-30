@@ -9,7 +9,7 @@ use id_core::graph::live_query::SubQuerySpec;
 use id_core::graph::live_sub::{HostConfig, SubError, SubId, VisKey};
 use id_core::graph::live_sub_wire::{ClientFrame, HostFrame, Refusal};
 use id_store::graph_index::GraphIndex;
-use id_store::graph_index::{SubId, VisKey};
+use id_core::graph::live_sub::{SubId, VisKey};
 use id_store::graph_live_feed::{
     AuthorizedSubscription, CommitDispatch, GraphIndexLiveAdapter, LiveFeedError,
     LiveSubAuthorizer, SessionHandle,
@@ -160,7 +160,7 @@ proptest! {
         for (err, expected_class) in cases {
             prop_assert_eq!(err.class(), expected_class);
             prop_assert!(!err.to_string().is_empty());
-            prop_assert!(!format!("{err:?}").is_empty());
+            { let err_debug = format!("{err:?}"); prop_assert!(!err_debug.is_empty()); }
         }
     }
 }

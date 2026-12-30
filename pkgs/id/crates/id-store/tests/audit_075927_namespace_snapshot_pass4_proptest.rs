@@ -29,9 +29,9 @@ proptest! {
         reversed.reverse();
         let snap2 = export(&namespace, head, &reversed).unwrap();
 
-        prop_assert_eq!(snap1.bytes, snap2.bytes);
-        prop_assert_eq!(snap1.digest, snap2.digest);
-        prop_assert_eq!(snap1.digest, snapshot_digest(&snap1.bytes));
+        prop_assert_eq!(&snap1.bytes, &snap2.bytes);
+        prop_assert_eq!(&snap1.digest, &snap2.digest);
+        prop_assert_eq!(&snap1.digest, &snapshot_digest(&snap1.bytes));
         prop_assert_eq!(snap1.rows, entries.len());
 
         let contents = read(&snap1.bytes).unwrap().unwrap();

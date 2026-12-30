@@ -150,7 +150,7 @@ proptest! {
             with_recovery.reverse();
         }
         let resolved = fold_rotation_chain(&root_id, &currency, Some(&commitment), &with_recovery);
-        prop_assert_eq!(resolved.status, ChainStatus::Settled);
+        prop_assert_eq!(&resolved.status, &ChainStatus::Settled);
         prop_assert_eq!(resolved.active_generation(), 1);
         prop_assert_eq!(resolved.active_key(), &issuer_id(&safe_succ));
         prop_assert_eq!(resolved.recoveries.len(), 1);

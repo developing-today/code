@@ -87,6 +87,7 @@ proptest! {
 
         prop_assert!(serde_json::from_str::<History>("null").is_err());
         prop_assert!(serde_json::from_str::<History>("[]").is_err());
-        prop_assert!(serde_json::from_str::<History>("{}").is_err());
+        let empty_obj = "{}";
+        prop_assert!(serde_json::from_str::<History>(empty_obj).is_err());
     }
 }

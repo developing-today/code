@@ -29,8 +29,8 @@ proptest! {
         prop_assert_eq!(format!("{tv}"), s);
         prop_assert!(tv == *s.as_str());
         prop_assert!(tv == s.as_str());
-        prop_assert_eq!(TagValue::from(s.as_str()), tv);
-        prop_assert_eq!(TagValue::from(s.clone()), tv);
+        prop_assert_eq!(&TagValue::from(s.as_str()), &tv);
+        prop_assert_eq!(&TagValue::from(s.clone()), &tv);
 
         let json = serde_json::to_string(&tv).unwrap();
         let expected_json = serde_json::to_string(&s).unwrap();
