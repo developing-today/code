@@ -52,8 +52,8 @@ just that it fails.
   memory/length/error helpers, `plaza_abi_version() -> 1`, and paired profile getters
   `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) and its
   capability protocol (`pid == 0` host `{"cap":"result",...}` delivery and
-  `wants` `{"v":1,"requests":[...]}` emission in `lib/Greeter.roc:62-67` /
-  `main.roc:60-62`) specified in
+  `wants` `{"v":1,"requests":[...]}` emission in `lib/Greeter.roc:62-68` /
+  `main.roc:61-62`) specified in
   [`../roc-world/ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol)
   and [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
   via [`../roc-world/platform.roc`](../roc-world/platform.roc).
@@ -64,6 +64,6 @@ just that it fails.
 
 ## Fleet Schedule & CI References
 
-- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
-- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`95` scheduled workflows across `187` workflow files).
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + manual `workflow_dispatch`).
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.
