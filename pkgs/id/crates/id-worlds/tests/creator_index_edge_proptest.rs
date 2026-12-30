@@ -171,8 +171,8 @@ proptest! {
         let signer = SigningKey::from_bytes(&key_seed);
         let author = encode_hex(&signer.verifying_key().to_bytes());
 
-        let p1 = make_bundle(&signer, "prog-a", 1, b"payload-1", Some("First"), &["TagOne"])?;
-        let p2 = make_bundle(&signer, "prog-b", 1, b"payload-2", Some("Second"), &["TagTwo"])?;
+        let p1 = make_bundle(&signer, "prog-a", 1, b"payload-1", Some("First"), &["tag-one"])?;
+        let p2 = make_bundle(&signer, "prog-b", 1, b"payload-2", Some("Second"), &["tag-two"])?;
         let p3 = make_bundle(&signer, "prog-c", 1, b"payload-3", None, &[])?;
 
         let mut rec_active = Records::default();
