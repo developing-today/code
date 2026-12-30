@@ -255,7 +255,10 @@ proptest! {
         event_id_ok in any::<EventId>(),
         event_id_bad1 in any::<EventId>(),
         event_id_bad2 in any::<EventId>(),
-        payload in prop::collection::vec(any::<u8>(), 0..=32),
+        // Production's gate refuses empty payloads as SemanticInvalid
+        // (b32_ingest_gate.rs step 4), so the "valid envelope" premise
+        // needs a non-empty payload.
+        payload in prop::collection::vec(any::<u8>(), 1..=32),
         path in arb_ingress_path(),
     ) {
         prop_assume!(event_id_ok != event_id_bad1 && event_id_bad1 != event_id_bad2);

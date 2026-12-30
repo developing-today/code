@@ -67,7 +67,7 @@ proptest! {
         };
         let pre = req.preimage();
         prop_assert!(pre.starts_with(REQUEST_DOMAIN));
-        prop_assert_eq!(pre, req.preimage());
+        prop_assert_eq!(&pre, &req.preimage());
 
         let mut flipped_nonce = nonce;
         flipped_nonce[flip_idx] ^= 0x01;

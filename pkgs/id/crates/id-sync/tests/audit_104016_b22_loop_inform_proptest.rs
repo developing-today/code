@@ -69,7 +69,7 @@ proptest! {
             ..n_direct.clone()
         };
         prop_assert_eq!(n_same_sender.recipients(), vec![origin]);
-        prop_assert_ne!(n_same_sender.preimage(), pre_direct);
+        prop_assert!(n_same_sender.preimage() != pre_direct);
 
         let n_relay_sender = Notice {
             sender: Some(other_sender),
@@ -83,7 +83,7 @@ proptest! {
             kind: NoticeKind::Loop,
             ..n_direct
         };
-        prop_assert_ne!(n_loop.preimage(), pre_direct);
+        prop_assert!(n_loop.preimage() != pre_direct);
     }
 
     #[test]
