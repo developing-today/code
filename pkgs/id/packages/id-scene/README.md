@@ -53,6 +53,8 @@ from a shared tick sequence. Rendering frequency remains a host choice.
 Run both manifests from the repository root with the pinned Roc compiler:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-scene/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-scene/tests/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-scene/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-scene/tests/package.roc
 ```
