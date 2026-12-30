@@ -194,8 +194,8 @@ proptest! {
     #[test]
     fn ledger_capacity_and_prune_respect_cleanup_grace(
         origin in any::<[u8; 32]>(),
-        nonce_a in any::<[u8; 16]>(),
-        nonce_b in any::<[u8; 16]>(),
+        nonce_a in any::<[u8; 32]>(),
+        nonce_b in any::<[u8; 32]>(),
         digest_a in any::<[u8; 32]>(),
         digest_b in any::<[u8; 32]>(),
         grace in 1u64..1_000u64,

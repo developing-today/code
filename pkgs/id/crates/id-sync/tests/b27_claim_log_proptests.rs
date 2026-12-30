@@ -255,11 +255,11 @@ proptest! {
             &make_body(event_id, EventKind::Claim, String::from("server-a"), key.verifying_key().to_bytes(), String::from("server-b"), None, vec![0x61; MAX_STATEMENT_BYTES], 10, policy_digest, 20),
             &key,
         );
-        prop_assert!(matches!(
+        let binding_refused = matches!(
             log.append(&empty_registry, &valid_claim.encode()),
-            Err(ClaimError::Binding(BindingError::UnknownIdentity(_) | BindingError::UnboundKey { .. })),
-            "expected a binding refusal"
+            Err(ClaimError::Binding(BindingError::UnknownIdentity(_) | BindingError::UnboundKey { .. }))
         );
+        prop_assert!(binding_refused, "expected a binding refusal");
 
         // Exact MAX_STATEMENT_BYTES boundary succeeds under bound registry.
         prop_assert_eq!(log.append(&registry, &valid_claim.encode()), Ok(event_id));

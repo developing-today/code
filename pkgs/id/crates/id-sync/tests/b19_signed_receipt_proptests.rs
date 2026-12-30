@@ -205,11 +205,11 @@ proptest! {
 
         // Unbound key fails with BindingError before signature verification.
         let empty_registry = BindingRegistry::new();
-        prop_assert!(matches!(
+        let binding_refused = matches!(
             verify(&empty_registry, &receipt, 150),
-            Err(ReceiptError::Binding(BindingError::UnknownIdentity(_) | BindingError::UnboundKey { .. })),
-            "expected a binding refusal"
+            Err(ReceiptError::Binding(BindingError::UnknownIdentity(_) | BindingError::UnboundKey { .. }))
         );
+        prop_assert!(binding_refused, "expected a binding refusal");
 
         // Key bound to a different identity fails with IdentityMismatch.
         let mut wrong_registry = BindingRegistry::new();
