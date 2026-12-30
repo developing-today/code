@@ -47,7 +47,7 @@ proptest! {
         bad_version in (MAX_JOURNAL_VERSION.saturating_add(1))..(MAX_JOURNAL_VERSION.saturating_add(50)),
     ) {
         prop_assume!(world_a != world_b);
-        prop_assert!(matches!(AuthorIndexBuilder::new("not-hex", 0), Err(IndexError::Author)), "expected the asserted error variant");;
+        prop_assert!(matches!(AuthorIndexBuilder::new("not-hex", 0), Err(IndexError::Author)), "expected the asserted error variant");
 
         let mut builder = match AuthorIndexBuilder::new(&author, 1_000) {
             Ok(b) => b,
@@ -59,21 +59,21 @@ proptest! {
         prop_assert!(matches!(
             builder.add_world(&world_a, Cursor::new(b""), &empty),
             Err(IndexError::MissingHeader { .. })
-        ), "expected the asserted error variant");;
+        ), "expected the asserted error variant");
 
         // Wrong world in header -> WrongWorld.
         let wrong_j = journal_created(&world_b, 1)?;
         prop_assert!(matches!(
             builder.add_world(&world_a, Cursor::new(wrong_j.as_bytes()), &empty),
             Err(IndexError::WrongWorld { found, .. }) if found == world_b
-        ), "expected the asserted error variant");;
+        ), "expected the asserted error variant");
 
         // Unsupported version -> UnsupportedJournalVersion.
         let bad_ver_j = journal_created(&world_a, bad_version)?;
         prop_assert!(matches!(
             builder.add_world(&world_a, Cursor::new(bad_ver_j.as_bytes()), &empty),
             Err(IndexError::UnsupportedJournalVersion { version, .. }) if version == bad_version
-        ), "expected the asserted error variant");;
+        ), "expected the asserted error variant");
 
         // Valid world adds cleanly; adding it a second time yields DuplicateWorld.
         let ok_j = journal_created(&world_a, 1)?;
@@ -81,7 +81,7 @@ proptest! {
         prop_assert!(matches!(
             builder.add_world(&world_a, Cursor::new(ok_j.as_bytes()), &empty),
             Err(IndexError::DuplicateWorld(w)) if w == world_a
-        ), "expected the asserted error variant");;
+        ), "expected the asserted error variant");
 
         let idx = builder.finish();
         prop_assert_eq!(idx.schema_version, AUTHOR_INDEX_SCHEMA_VERSION);
@@ -191,6 +191,6 @@ proptest! {
         grown.insert(world_id, u64::try_from(j.len()).unwrap_or(0).saturating_add(10));
         let res_stale: Result<(AuthorIndex, IndexStatus), ()> =
             fresh_or_rebuild(Some(&json), &author_a, &grown, || Ok(idx.clone()));
-        prop_assert!(matches!(res_stale, Ok((_, IndexStatus::Rebuilt(RebuildReason::Stale(_))))), "expected the asserted error variant");;
+        prop_assert!(matches!(res_stale, Ok((_, IndexStatus::Rebuilt(RebuildReason::Stale(_))))), "expected the asserted error variant");
     }
 }

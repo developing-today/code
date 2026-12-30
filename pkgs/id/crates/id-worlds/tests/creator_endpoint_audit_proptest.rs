@@ -90,7 +90,7 @@ proptest! {
         bad_version in 2u32..100,
     ) {
         prop_assert_eq!(OPT_OUT_SCHEMA_VERSION, 1);
-        prop_assert!(matches!(OptOutList::new("not-hex"), Err(EndpointError::Unauthenticated)), "expected the asserted error variant");;
+        prop_assert!(matches!(OptOutList::new("not-hex"), Err(EndpointError::Unauthenticated)), "expected the asserted error variant");
 
         let mut list = match OptOutList::new(&author) {
             Ok(l) => l,
@@ -144,7 +144,7 @@ proptest! {
         };
 
         // Missing or malformed credentials -> Unauthenticated.
-        prop_assert!(matches!(serve(&dash, None, &opt_out), Err(EndpointError::Unauthenticated)), "expected the asserted error variant");;
+        prop_assert!(matches!(serve(&dash, None, &opt_out), Err(EndpointError::Unauthenticated)), "expected the asserted error variant");
         let bad_caller = CallerAuth {
             author: "short".to_owned(),
             role: EndpointRole::Author,
@@ -152,7 +152,7 @@ proptest! {
         prop_assert!(matches!(
             serve(&dash, Some(&bad_caller), &opt_out),
             Err(EndpointError::Unauthenticated)
-        ), "expected the asserted error variant");;
+        ), "expected the asserted error variant");
 
         // Non-author role -> WrongRole even with matching author key.
         let wrong_role = CallerAuth {
@@ -162,7 +162,7 @@ proptest! {
         prop_assert!(matches!(
             serve(&dash, Some(&wrong_role), &opt_out),
             Err(EndpointError::WrongRole { role }) if role == non_author_role
-        ), "expected the asserted error variant");;
+        ), "expected the asserted error variant");
 
         // Different author with Author role -> NotAuthor.
         let other_author = CallerAuth {
@@ -172,7 +172,8 @@ proptest! {
         prop_assert!(matches!(
             serve(&dash, Some(&other_author), &opt_out),
             Err(EndpointError::NotAuthor)
-        ), "expected the asserted error variant");rop_assert!(matches!(
+        ), "expected the asserted error variant");
+        prop_assert!(matches!(
                 serve_world(&dash, Some(&caller), &opt_out, "beta"),
                 Err(EndpointError::WorldNotServed)
             ));

@@ -220,11 +220,15 @@ proptest! {
             Some(d) => d,
             None => return Err(TestCaseError::fail("expected divergence")),
         };
+        // Display text captured BEFORE the field compares: `first` and
+        // `second` are Option<Value> (not Copy), so the by-value
+        // prop_assert_eq!s move them out of `div`.
+        let div_display = div.to_string();
         prop_assert_eq!(div.sequence, diverge_seq);
         prop_assert_eq!(&div.key, &k1);
         prop_assert_eq!(div.first, Some(Value::from(v1)));
         prop_assert_eq!(div.second, Some(Value::from(v2)));
-        prop_assert!(div.to_string().contains(div.key.as_str()));
+        prop_assert!(div_display.contains(&k1));
     }
 
     #[test]

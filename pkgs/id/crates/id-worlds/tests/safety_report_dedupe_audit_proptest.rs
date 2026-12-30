@@ -138,7 +138,7 @@ proptest! {
         prop_assert!(matches!(
             intake(&signed_out, &scope, now_ms),
             Err(ReportError::OutOfScope(_))
-        ), "expected the asserted error variant");;
+        ), "expected the asserted error variant");
     }
 
     #[test]
@@ -226,7 +226,7 @@ proptest! {
             received_at_ms: now_ms,
             signed: signed.clone(),
         };
-        prop_assert!(matches!(bad_id_fact.report(), Err(ReportError::Malformed(_))), "expected the asserted error variant");;
+        prop_assert!(matches!(bad_id_fact.report(), Err(ReportError::Malformed(_))), "expected the asserted error variant");
 
         let mut bad_sig = signed;
         bad_sig.signature = flip_first_hex_nibble(&bad_sig.signature);
@@ -257,7 +257,7 @@ proptest! {
                 &key,
             ),
             Err(ReportError::Malformed(_))
-        ), "expected the asserted error variant");;
+        ), "expected the asserted error variant");
 
         let ctrl_detail = format!("ok{ctrl_byte}bad");
         prop_assert!(matches!(
@@ -269,7 +269,7 @@ proptest! {
                 &key,
             ),
             Err(ReportError::Malformed(_))
-        ), "expected the asserted error variant");;
+        ), "expected the asserted error variant");
 
         let oversized_world = "w".repeat(MAX_WORLD_ID_BYTES.saturating_add(1));
         prop_assert!(matches!(
@@ -281,6 +281,6 @@ proptest! {
                 &key,
             ),
             Err(ReportError::Malformed(_))
-        ), "expected the asserted error variant");;
+        ), "expected the asserted error variant");
     }
 }
