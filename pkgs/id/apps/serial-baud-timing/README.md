@@ -108,3 +108,4 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/serial-baud-timing/stdio/build
   and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol);
   exports `program` (`L27`), `stdio_program` (`L34`), `layout` (`L132`),
   `records` (`L138`), `snapshot` (`L284`), and `restore` (`L296`).
+- **Manifest Census (`app.toml:22-23`)**: audited against [`../../scripts/roc_app_census.py`](../../scripts/roc_app_census.py) (`purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:72` and 61 inline `expect` checks); run `python3 pkgs/id/scripts/roc_app_census.py` from the repository root to re-verify.
