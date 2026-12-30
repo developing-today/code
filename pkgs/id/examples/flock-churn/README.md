@@ -16,9 +16,9 @@ Run this optional Cargo workspace from `pkgs/id/examples/flock-churn` on
 x86-64 Linux, with the ID Rust toolchain, a C compiler and Python 3.10+.
 
 ```sh
-cargo test --release --locked
-cargo build --release --locked
-cargo run --release --locked -- shipyard 1000 10 8
+nix develop ../../ --command cargo test --release --locked
+nix develop ../../ --command cargo build --release --locked
+nix develop ../../ --command cargo run --release --locked -- shipyard 1000 10 8
 python3 -I measure.py > samples.ndjson
 python3 -I summarize.py < samples.ndjson
 ```
