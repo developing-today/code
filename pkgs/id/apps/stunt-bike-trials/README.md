@@ -143,14 +143,16 @@ independent JavaScript port after every command.
   `"{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"` while
   `model.running and model.state == riding` and `"{}"` otherwise (100 ms `time.tick`
   subscription per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
-  matching `app.toml:22-23` (`purity = "impure"`, `permissions = ["time.tick"]`;
+  matching [`app.toml`](app.toml) (`app.toml:22-23`: `purity = "impure"`, `permissions = ["time.tick"]`;
   `Game.program` at `game/Game.roc:58-68`, `Game.stdio_program` at `game/Game.roc:69-74`,
   38 inline `expect` checks; see [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 
 ## Scheduled CI coverage
 
 - [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) —
-  authoritative inventory of scheduled CI workflows and cron cadences.
+  authoritative inventory of scheduled CI workflows and cron cadences (manifest census via
+  [`roc_app_census.py`](../../scripts/roc_app_census.py); flat `r3` patch-series handoff follows
+  [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)).
 - [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) —
   nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
 - [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) —

@@ -32,3 +32,11 @@ Hand-offs: real machines and BMCs go to #1086. The Cozystack install goes to #14
 ## Render proof
 
 `talm template -f nodes/EXAMPLE-<class>.yaml --offline` exits 0 for each drive class when `endpoint` is set. With `endpoint` empty it fails loudly by design.
+
+## Automation & Schedule Registry
+
+Recurring repository CI and fleet delivery schedules covering infrastructure
+definitions—including `.github/workflows/nix-ci.yml` (`17 8 * * *`, daily
+08:17 UTC) and `.github/workflows/fleet-delivery.yml` (`7,37 * * * *`, every
+30 min UTC)—are tracked in the central
+[Fleet Schedule Registry](../../../doc/fleet-schedule-registry.md).
