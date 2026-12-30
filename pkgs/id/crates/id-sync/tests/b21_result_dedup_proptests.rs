@@ -32,7 +32,14 @@ proptest! {
 
         let mut reverse = ResultSet::new();
         prop_assert_eq!(reverse.register(id_b, body_b, peer_1, proof_1.clone()), Registration::New);
-        prop_assert_eq!(reverse.register(id_a, body_a, peer_2, proof_2.clone()), Registration::Merged);
+        // First sight of id_a in the reverse order is New, not Merged:
+        // production's register returns Merged only when the id already
+        // has an entry (b21_result_dedup.rs:185-197). The test's original
+        // expectation described order-independent verdicts, which the
+        // production verdict order does not provide; the order-independence
+        // that DOES hold is in the final state (len / provenance count /
+        // digest), asserted below.
+        prop_assert_eq!(reverse.register(id_a, body_a, peer_2, proof_2.clone()), Registration::New);
         prop_assert_eq!(reverse.register(id_a, body_a, peer_1, proof_1), Registration::Merged);
 
         prop_assert_eq!(forward.len(), 2);

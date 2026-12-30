@@ -123,8 +123,8 @@ proptest! {
         let peer_a_id = peer_a_key.verifying_key().to_bytes();
         let peer_b_id = peer_b_key.verifying_key().to_bytes();
 
-        let query = make_query(&origin_key, nonce, query_digest, String::from("scope.loop"), 100, 500, 4);
-        let other_query = make_query(&origin_key, other_nonce, query_digest, String::from("scope.loop"), 100, 500, 4);
+        let query = make_query(&origin_key, nonce, query_digest, b"scope.loop".to_vec(), 100, 500, 4);
+        let other_query = make_query(&origin_key, other_nonce, query_digest, b"scope.loop".to_vec(), 100, 500, 4);
 
         // Build chain: peer_a grants peer_b, then peer_b grants peer_a back (loop at peer_a).
         let g1 = RelayGrant::issue(&peer_a_key, &query, None, peer_b_id, 400);
@@ -176,7 +176,7 @@ proptest! {
         let peer_a_id = peer_a_key.verifying_key().to_bytes();
         let peer_b_id = peer_b_key.verifying_key().to_bytes();
 
-        let query = make_query(&origin_key, nonce, query_digest, String::from("scope.refuse"), 100, 500, 4);
+        let query = make_query(&origin_key, nonce, query_digest, b"scope.refuse".to_vec(), 100, 500, 4);
 
         let self_grant = RelayGrant::issue(&peer_a_key, &query, None, peer_a_id, 400);
         let mut informer_a = LoopInformer::new(peer_a_key, 4, 30);

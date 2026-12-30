@@ -160,7 +160,7 @@ proptest! {
         let req = RequestIdentity::new(
             origin,
             nonce,
-            make_binding(query_digest, String::from("scope.err"), 10, 200, 2),
+            make_binding(query_digest, b"scope.err".to_vec(), 10, 200, 2),
         );
         let mut ledger = DedupLedger::new(4, 10);
 
@@ -205,12 +205,12 @@ proptest! {
         let req_a = RequestIdentity::new(
             origin,
             nonce_a,
-            make_binding(digest_a, String::from("scope.cap"), 100, 200, 2),
+            make_binding(digest_a, b"scope.cap".to_vec(), 100, 200, 2),
         );
         let req_b = RequestIdentity::new(
             origin,
             nonce_b,
-            make_binding(digest_b, String::from("scope.cap"), 100, 300, 2),
+            make_binding(digest_b, b"scope.cap".to_vec(), 100, 300, 2),
         );
 
         let mut ledger = DedupLedger::new(1, grace);
