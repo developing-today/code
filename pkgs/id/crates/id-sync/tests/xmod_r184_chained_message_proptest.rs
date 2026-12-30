@@ -113,7 +113,7 @@ proptest! {
         prop_assert!(bad_group.verify().is_err());
 
         // Empty group or class rejected
-        prop_assert!(ChainedEnvelope::signed(
+        let sign_attempt_0 = ChainedEnvelope::signed(
             &key,
             "",
             sequence,
@@ -121,8 +121,9 @@ proptest! {
             &class,
             ChainedContent::Inline { bytes: Vec::new() },
             at,
-        ).is_err());
-        prop_assert!(ChainedEnvelope::signed(
+        );
+        prop_assert!(sign_attempt_0.is_err());;
+        let sign_attempt_1 = ChainedEnvelope::signed(
             &key,
             &group,
             sequence,
@@ -130,11 +131,12 @@ proptest! {
             "",
             ChainedContent::Inline { bytes: Vec::new() },
             at,
-        ).is_err());
+        );
+        prop_assert!(sign_attempt_1.is_err());;
 
         // Over-length text rejected
         let long_group = "g".repeat(MAX_TEXT_BYTES + 1);
-        prop_assert!(ChainedEnvelope::signed(
+        let sign_attempt_2 = ChainedEnvelope::signed(
             &key,
             &long_group,
             sequence,
@@ -142,11 +144,12 @@ proptest! {
             &class,
             ChainedContent::Inline { bytes: Vec::new() },
             at,
-        ).is_err());
+        );
+        prop_assert!(sign_attempt_2.is_err());;
 
         // Over-length inline content rejected
         let oversized = vec![0u8; MAX_INLINE_CONTENT_BYTES + 1];
-        prop_assert!(ChainedEnvelope::signed(
+        let sign_attempt_3 = ChainedEnvelope::signed(
             &key,
             &group,
             sequence,
@@ -154,11 +157,12 @@ proptest! {
             &class,
             ChainedContent::Inline { bytes: oversized },
             at,
-        ).is_err());
+        );
+        prop_assert!(sign_attempt_3.is_err());;
 
         // Duplicate predecessor rejected
         let p_hex = to_hex_64(&pred);
-        prop_assert!(ChainedEnvelope::signed(
+        let sign_attempt_4 = ChainedEnvelope::signed(
             &key,
             &group,
             sequence,
@@ -166,7 +170,8 @@ proptest! {
             &class,
             ChainedContent::Inline { bytes: Vec::new() },
             at,
-        ).is_err());
+        );
+        prop_assert!(sign_attempt_4.is_err());;
 
         // Too many predecessors rejected
         let too_many: Vec<String> = (0..=(MAX_PREDECESSORS))
@@ -176,7 +181,7 @@ proptest! {
                 to_hex_64(&b)
             })
             .collect();
-        prop_assert!(ChainedEnvelope::signed(
+        let sign_attempt_5 = ChainedEnvelope::signed(
             &key,
             &group,
             sequence,
@@ -184,7 +189,8 @@ proptest! {
             &class,
             ChainedContent::Inline { bytes: Vec::new() },
             at,
-        ).is_err());
+        );
+        prop_assert!(sign_attempt_5.is_err());;
     }
 
     #[test]
