@@ -19,10 +19,14 @@ From the repository root inside the pinned `pkgs/id` Nix development shell:
 ```sh
 nix develop ./pkgs/id --command roc check pkgs/id/apps/pyramid-sun/game/Game.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/pyramid-sun/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pyramid-sun/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pyramid-sun/stdio/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/pyramid-sun/web/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/pyramid-sun/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/pyramid-sun/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/pyramid-sun/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/pyramid-sun/stdio/build.sh
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app pyramid-sun
 ```
 
 ## Host ABI & Platform Contracts
@@ -50,3 +54,12 @@ Recurring CI verification covering the `pyramid-sun` Roc Plaza puzzle app (`pkgs
 
 - [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
 - [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+
+## Manifest Drift & Census Verification
+
+Line-by-line audit of [`app.toml`](app.toml) against [`game/Game.roc`](game/Game.roc) and platform entrypoints confirms zero manifest/source drift:
+
+- **Identity & routing:** `id = "pyramid-sun"`, `name = "Pyramid Sun"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/pyramid-sun"`.
+- **Platforms & purity:** `supported` lists all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/pyramid-sun-web.wasm"`, `purity = "pure"`, `permissions = []`.
+- **Source anchors:** `Game.program` (`game/Game.roc:10-20`), `records` (`452-453`), `layout` (`456-457`), `wants = |_m| "{}"` (`459-460`), `snapshot` (`469-470`), `restore` (`476-477`), and `27` inline `expect` checks.
+- **Census verification:** Run `python3 -I pkgs/id/scripts/roc_app_census.py --check --app pyramid-sun` alongside the `roc check` and `roc test` commands above.
