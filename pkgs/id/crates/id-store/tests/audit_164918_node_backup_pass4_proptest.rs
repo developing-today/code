@@ -18,7 +18,9 @@ fn arb_node_id() -> impl Strategy<Value = String> {
 }
 
 fn arb_filename() -> impl Strategy<Value = String> {
-    "[a-z0-9_-]{1,16}\\.txt"
+    // .json: only .redb/.json/.jsonl/.toml top-level files are collected
+    // (src/node_backup/archive.rs:411-428); .txt would be silently skipped.
+    "[a-z0-9_-]{1,16}\\.json"
 }
 
 proptest! {
@@ -58,6 +60,7 @@ proptest! {
                 .unwrap();
         prop_assert_eq!(&restore_summary.backup_id, &summary.backup_id);
         prop_assert_eq!(&restore_summary.manifest_digest, &summary.manifest_digest);
+        prop_assert_eq!(restore_summary.restored_entries, files.len());
 
         for (name, expected) in &files {
             let actual = fs::read(restore_root.join(name)).unwrap();
@@ -75,7 +78,7 @@ proptest! {
         let dir = tempdir().unwrap();
         let data_root = dir.path().join("data");
         fs::create_dir_all(&data_root).unwrap();
-        fs::write(data_root.join("payload.bin"), &payload).unwrap();
+        fs::write(data_root.join("payload.json"), &payload).unwrap();
 
         let archive_path = dir.path().join("node.idb2");
         let opts = NodeBackupOptions::new(node_id, 42);
@@ -98,7 +101,7 @@ proptest! {
             ..NodeRestoreOptions::default()
         };
         restore_node_backup(&archive_path, &target_root, &overwrite_opts).unwrap();
-        prop_assert_eq!(fs::read(target_root.join("payload.bin")).unwrap(), payload);
+        prop_assert_eq!(fs::read(target_root.join("payload.json")).unwrap(), payload);
     }
 
     #[test]

@@ -254,7 +254,8 @@ proptest! {
         prop_assert_eq!(record.revisions.len(), 3);
         prop_assert_eq!(record.heads.len(), 2);
         prop_assert_eq!(record.policy.as_ref(), Some(&access));
-        prop_assert_eq!(record.policy_heads, vec![pol_id]);
+        // policy_heads: Vec<Hash> behind &record is non-Copy; compare by reference.
+        prop_assert_eq!(&record.policy_heads, &vec![pol_id]);
         prop_assert_eq!(accepting_edits(&folded_fwd).len(), 1);
 
         // Duplicate event ID is rejected
