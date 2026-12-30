@@ -117,7 +117,7 @@ proptest! {
             let pid2 = store.admit_page(page.envelope.clone()).unwrap();
             prop_assert_eq!(pid1, pid2);
 
-            let fetched = store.page("tenant-alpha", &snap.id, cur.position).unwrap();
+            let fetched = store.page("tenant-alpha", cur).unwrap().unwrap();
             prop_assert_eq!(&fetched.content, &page.content);
             reconstructed.extend(fetched.content.entries.clone());
             pages_admitted += 1;
