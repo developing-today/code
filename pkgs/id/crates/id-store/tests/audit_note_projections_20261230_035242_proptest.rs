@@ -19,7 +19,7 @@ use id_store::note_projections::{
     capture_target, database_view, describe_cell_edit, folded_entries, hoisted_entries,
     journal_view, outline_entries, readable_outline, render_transclusion,
 };
-use iroh_blobs::Hash;
+use p2panda_core::Hash;
 use proptest::prelude::*;
 
 fn hash_from_byte(byte: u8) -> Hash {

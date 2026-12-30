@@ -409,12 +409,15 @@ proptest! {
 
         // Authorized after grant: StorageError propagates unchanged for all 5 ops.
         broker.grant(principal, tenant, BucketOp::ALL);
-        let expected_err = Err(BrokerError::Storage(StorageError::Unavailable(reason)));
-        prop_assert_eq!(broker.get(&req, &key), expected_err.clone());
-        prop_assert_eq!(broker.head(&req, &key), expected_err.clone());
-        prop_assert_eq!(broker.list(&req), expected_err.clone());
-        prop_assert_eq!(broker.put(&req, key, payload), expected_err.clone());
-        prop_assert_eq!(broker.delete(&req, &key), expected_err);
+        // Each op returns its own payload type on current production
+        // (get Vec<u8>, head u64, list Vec<ObjectKey>, put/delete ()),
+        // so the shared error is materialised per op.
+        let storage_err = || BrokerError::Storage(StorageError::Unavailable(reason.clone()));
+        prop_assert_eq!(broker.get(&req, &key), Err(storage_err()));
+        prop_assert_eq!(broker.head(&req, &key), Err(storage_err()));
+        prop_assert_eq!(broker.list(&req), Err(storage_err()));
+        prop_assert_eq!(broker.put(&req, key, payload), Err(storage_err()));
+        prop_assert_eq!(broker.delete(&req, &key), Err(storage_err()));
         prop_assert_eq!(broker.storage().calls, 5);
     }
 

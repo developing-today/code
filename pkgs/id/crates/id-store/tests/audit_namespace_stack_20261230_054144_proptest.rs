@@ -154,7 +154,7 @@ proptest! {
         prop_assert!(matches!(
             manifest.insert(entry_conflict),
             Err(NamespaceStackError::ConflictingPin { .. })
-        ));
+        ), "expected the conflicting pin to be refused");
         prop_assert_eq!(manifest.get(&exact_path), Ok(Some(&entry_a)));
 
         // Opposite ComparisonProfile returns ProfileMismatch on both insert and get.
@@ -391,8 +391,8 @@ proptest! {
         if let Ok(items) = reports {
             prop_assert_eq!(items.len(), 1);
             match channel_state {
-                0 => prop_assert_eq!(items[0].channel_update, ChannelUpdateStatus::NoChannelBinding),
-                1 => prop_assert_eq!(items[0].channel_update, ChannelUpdateStatus::UpToDate),
+                0 => prop_assert_eq!(&items[0].channel_update, &ChannelUpdateStatus::NoChannelBinding),
+                1 => prop_assert_eq!(&items[0].channel_update, &ChannelUpdateStatus::UpToDate),
                 _ => prop_assert!(matches!(
                     items[0].channel_update,
                     ChannelUpdateStatus::UpdateAvailable(_)

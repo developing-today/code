@@ -69,9 +69,10 @@ proptest! {
             path_a.extension().and_then(|s| s.to_str()),
             Some(GENESIS_RECORD_EXTENSION)
         );
+        let expected_stem_a = hex::encode(id_a);
         prop_assert_eq!(
             path_a.file_stem().and_then(|s| s.to_str()),
-            Some(hex::encode(id_a).as_str())
+            Some(expected_stem_a.as_str())
         );
     }
 
