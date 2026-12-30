@@ -49,7 +49,11 @@ fn ranked_find_window_bounds_and_sync_direction_serde() {
     );
 
     let empty = RankedFind::new("abc", true, None, &[]).expect("unbounded RankedFind");
-    assert_eq!(empty.finish(), (0, Vec::new()));
+    {
+        let (total, matches) = empty.finish();
+        assert_eq!(total, 0);
+        assert!(matches.is_empty());
+    }
 
     for dir in [SyncDirection::Push, SyncDirection::Pull, SyncDirection::Both] {
         let encoded = serde_json::to_string(&dir).expect("serialize SyncDirection");
