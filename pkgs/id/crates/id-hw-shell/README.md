@@ -104,6 +104,12 @@ Run from the repository root with the pinned `pkgs/id` dev shell:
 nix develop ./pkgs/id --command cargo test --manifest-path pkgs/id/Cargo.toml -p id-hw-shell
 ```
 
+## Host ABI & Capability Boundary
+
+- **Transport-free Rust shell crate:** [`Cargo.toml`](./Cargo.toml) declares a workspace member (excluded from default members) with no `app.toml` manifest and no direct embedded transport or Roc host runtime.
+- **Host ABI boundary:** Roc world host entrypoints and ABI rules are specified in [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md); `id-hw-shell` speaks the F13.1 shell contract and `WireProfile::Thin` postcard-v1 frames via `id-wire`.
+- **Capability & wants protocol:** App capability negotiation (`wants`) is governed by [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../id-caps/WANTS_PROTOCOL.md) on host applications; this crate advertises its fixed F13.1 capability statement (`capability_statement()` in [`src/lib.rs`](./src/lib.rs)) with empty `providers_declared`.
+
 ## Nightly CI schedule
 
 `pkgs/id/crates/id-hw-shell` is a `pkgs/id` workspace member exercised by
@@ -111,4 +117,4 @@ nix develop ./pkgs/id --command cargo test --manifest-path pkgs/id/Cargo.toml -p
 on the nightly `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch`
 (`5–60 min` timeout per job). This schedule is inventoried in
 [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-under Surface 4.
+under Surface 4. Producer patch series targeting this crate follow the flat `r3` contract in [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md).
