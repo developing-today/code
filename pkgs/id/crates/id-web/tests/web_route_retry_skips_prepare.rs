@@ -1,4 +1,12 @@
 //! Commit retry prepare-cursor resume oracle for `WebRouteAdmission` (P-ING-04, issue #10192).
+//!
+//! ## ABI.md Boundary Note
+//! Web route retry integration tests in `id-web` exercise Rust HTTP route handling only and do not define or invoke Roc host ABI shims.
+//! Canonical Roc host ABI specifications and platform bindings live in:
+//! - `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`)
+//! - `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`)
+//! - `pkgs/id/examples/roc-stdio/platform.roc`
+//! Verified zero FFI/binding drift at commit `6dab0209f153d4d6e52760216f618251ede3eb76` (Refs #20792, Refs #20785).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
