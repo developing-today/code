@@ -78,7 +78,9 @@ proptest! {
                 payload: Vec::new(),
             };
             let err = frame.endpoint_kind().unwrap_err();
-            prop_assert_eq!(err, FrameError::UnknownKind(wire_val));
+            // By-ref compare: FrameError is Clone, not Copy (wire_frame.rs:110),
+            // and code() borrows &self (wire_frame.rs:145), so err must survive.
+            prop_assert_eq!(&err, &FrameError::UnknownKind(wire_val));
             prop_assert_eq!(err.code(), ErrorCode::UnknownType);
         }
     }
@@ -99,7 +101,7 @@ proptest! {
     ) {
         frame.extensions.push((0, val));
         let err = frame.encode().unwrap_err();
-        prop_assert_eq!(err, FrameError::ReservedExtension);
+        prop_assert_eq!(&err, &FrameError::ReservedExtension);
         prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
     }
 
@@ -111,7 +113,7 @@ proptest! {
         frame.major = bad_major;
         let encoded = frame.encode().expect("encode allows non-v1 major under cap");
         let err = FrameV1::decode(&encoded).unwrap_err();
-        prop_assert_eq!(err, FrameError::UnsupportedMajor(bad_major));
+        prop_assert_eq!(&err, &FrameError::UnsupportedMajor(bad_major));
         prop_assert_eq!(err.code(), ErrorCode::UnsupportedVersion);
     }
 
@@ -126,7 +128,7 @@ proptest! {
         let mut with_trailing = encoded.clone();
         with_trailing.extend_from_slice(&extra);
         let trailing_err = FrameV1::decode(&with_trailing).unwrap_err();
-        prop_assert_eq!(trailing_err, FrameError::Trailing(extra.len()));
+        prop_assert_eq!(&trailing_err, &FrameError::Trailing(extra.len()));
         prop_assert_eq!(trailing_err.code(), ErrorCode::TruncatedFrame);
 
         let cut = cut_frac.min(encoded.len());
