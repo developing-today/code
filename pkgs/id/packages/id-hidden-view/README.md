@@ -67,6 +67,7 @@ Run the external consumer test suite from the repository root with the pinned Ro
 
 ```sh
 nix develop ./pkgs/id --command roc check pkgs/id/packages/id-hidden-view/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-hidden-view/tests/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-hidden-view/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-hidden-view/tests/package.roc
 ```
@@ -89,3 +90,4 @@ Package-wide `pkgs/id` validation runs in:
 
 - [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) — `id`, daily at `08:41 UTC` (`41 8 * * *`), plus `workflow_dispatch` (`5`–`60` minute per-job timeouts).
 - [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — `id roc game`, daily at `07:17 UTC` (`17 7 * * *`), plus `workflow_dispatch` (`5`–`180` minute per-job timeouts).
+- [Patch-Series Exchange Protocol](../../../../doc/living/patch-series-exchange.md) — governs producer/consumer patch bundles for `pkgs/id/` changes.

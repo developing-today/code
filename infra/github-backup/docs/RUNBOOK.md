@@ -356,6 +356,8 @@ All `github-backup` laptop user systemd timers (`infra/github-backup/systemd/*.t
 | `github-backup-hosted-watchdog.yml`          | GitHub Actions      | `23 */6 * * *` (every 6h :23 UTC) + `workflow_dispatch`                  | Missed-run watchdog over the hosted freshness private Drive heartbeat (temporary read-only `--r2-fallback`, `#15001`)           |
 | `github-backup-archive-developing-today.yml` | GitHub Actions      | `47 5 * * 1` (weekly Mon 05:47 UTC) + `workflow_dispatch`                | Archive caller for owner developing-today (fleet reusable workflow); cron owned by the manager — MANAGED SCHEDULE banners (§15) |
 | `github-backup-manager.yml`                  | GitHub Actions      | `23 7 * * 1` (weekly Mon 07:23 UTC) + `workflow_dispatch`                | Manager weekly check: green-run verdict per enabled owner, posted to the standing tracking issue (§15)                          |
+| `github-backup-rehost-sync.yml`              | GitHub Actions      | `workflow_dispatch` only (no cron)                                       | Event-driven coalesced single-repo Cloudflare R2 rehost sync for the 4 allowlisted fleet repos (`#32234` Phase 2 / F12)         |
+| `github-backup-cold-bundle-drive-repair.yml` | GitHub Actions      | `workflow_dispatch` only (`main`, no cron)                               | Manual repair copying the allowlisted historical Code bundle gap to private Drive (shares `github-backup-hosted-publisher` lock) |
 
 ## 15. The manager — hosted archive schedules (#34346)
 
