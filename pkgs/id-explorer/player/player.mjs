@@ -435,7 +435,7 @@ function sendCommands(list) {
 const drawClub = game?.family ? clubBoard(id,sendKeys) : null;
 const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true, guided = true;
-const dockyardModes = new Map([["solo", "Solo"], ["launch", "Launch"]]);
+const dockyardActions = new Map([["solo", "Solo"], ["launch", "Launch"], ["next", "Next"]]);
 const orchardActions = {
   a:"left", w:"up", s:"down", d:"right", x:"pane-x", z:"pane-z", p:"pair", h:"hint",
 };
@@ -447,7 +447,7 @@ const pad = id === "glass-orchard" ? {
 } : id === "dockyard-dash" ? {
   ...game,
   hint: "Solo races the CPU. Launch starts two-player. A uses WASD and X, B uses IJKL and M.",
-  keys: [...game.keys, ...dockyardModes],
+  keys: [...game.keys, ...dockyardActions],
 } : game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta, scorebook, cpuTimer, table, checklistLocalization, playerAudio, rhythmView, gridCanvas, touch;
@@ -1366,12 +1366,13 @@ function syncOrchardControls(view) {
 
 function syncDockyardControls(view) {
   // Follow the guest after a reset, rematch or restored race.
-  const choosing = view.includes("[solo]");
-  const twoPlayers = view.includes("[b-left]");
+  const row = view.split("\n").find(line => line.includes("Buttons:")) ?? "";
+  const choosing = row.includes("[solo]");
+  const twoPlayers = row.includes("[b-left]");
   for (const button of keyPad.querySelectorAll("button[data-key]")) {
     const key = button.dataset.key;
     if (key === "reset") continue;
-    button.hidden = dockyardModes.has(key) ? !choosing
+    button.hidden = dockyardActions.has(key) ? !row.includes(`[${key}]`)
       : choosing || (!twoPlayers && "ijklm".includes(key));
   }
 }
@@ -2141,7 +2142,7 @@ function input(text,repeating=false,computerSeat) {
     }
     join();
     if (game) {
-      const key = id === "dockyard-dash" && dockyardModes.has(text) ? text
+      const key = id === "dockyard-dash" && dockyardActions.has(text) ? text
         : id === "crank-castle" && Object.hasOwn(castleActions,text) ? text
         : id==="glass-orchard" && (text === "cpu" || text === "concede" || /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text))
         ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)

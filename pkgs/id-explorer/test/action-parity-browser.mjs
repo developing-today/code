@@ -103,9 +103,10 @@ async function run(page,app,width,fault=false) {
     const final = await records();
     if (final.app_result.outcome === "in_progress") throw Error("Race did not finish");
     await inspect("terminal",{});
-    await page.fill("#command","next");
-    await page.press("#command","Enter");
-    await inspect("command-next",{level:final.level+1});
+    const next = await activate("next","next",{level:final.level+1,course:(final.course+1)%5,mode:"2p"});
+    assert.deepEqual(next.mismatch,[]);
+    assert.equal((await records()).app_result.outcome,"in_progress");
+    assert.equal(await button("Next").count(),0);
   } else if (app === "crank-castle") {
     await inspect("initial",{solo:false,hints:0,debt:0});
     await activate("solo","cpu",{solo:true});

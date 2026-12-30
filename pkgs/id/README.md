@@ -511,6 +511,12 @@ crates/                       # Workspace crates in pkgs/id/Cargo.toml
 
 firmware/                     # ESP32 firmware skeleton (non-default member)
 
+examples/                     # Non-default physics/flock workspace members in pkgs/id/Cargo.toml
+├── flock-rapier-replay/      # Same-build Rapier contact replay slice for the ID flock lab (non-default)
+├── flock-avian/              # Headless Avian contact replay from a bounded Roc policy trace (non-default)
+├── flock-comparison/         # Headless normalized Rapier/Avian measurements over FLOCK1 trace (non-default)
+└── flock-component/          # `flock-component-contract` Wasmtime component-model replay crate (non-default)
+
 web/                     # TypeScript frontend
 ├── src/                 # ProseMirror editor, collab, themes, editor features,
 │                        # world surface
@@ -540,8 +546,9 @@ nix/tests/                               # NixOS VM integration tests
 ├── signed-world-services-contract.nix   # Signed world services contract test
 └── world-host-test.nix                  # World host VM test
 
-tests/
-└── cli_integration.rs   # Integration tests
+tests/                        # Integration, e2e, and contract test suite (see tests/README.md)
+├── README.md                 # Test suite layout, fixtures, and execution notes
+└── cli_integration.rs        # CLI integration tests (alongside e2e, MCP, world, and protocol suites)
 ```
 
 ## Documentation

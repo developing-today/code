@@ -4,7 +4,7 @@ Multi-platform Roc microblog feed with capped-length Unicode scalar posts, repli
 
 ## Host & Manifest Contract
 
-From `app.toml`:
+From [`app.toml`](app.toml):
 
 - **Identity:** `id = "twitter"`, `name = "Microblog"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/twitter"`
@@ -67,6 +67,8 @@ Initial reply is `READY twitter posts=0`:
 From the repository root (remote CI is the supported verification path):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/core/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/twitter/core/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/twitter/web/main.roc
@@ -96,4 +98,4 @@ Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without
 
 ## Scheduled CI coverage
 
-Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts).
+Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `5`–`60` minute per-job timeouts). Flat `r3` Drive patch-series publication and verification follow the [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md).
