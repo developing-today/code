@@ -4096,6 +4096,11 @@ async function start() {
       if (lastCalculation) return lastCalculation;
       try {
         const snapshot=app.snapshot();
+        // Only the applied network from the guest's v1 header belongs in
+        // the form. Keep peer and endpoint commands out of activity metadata.
+        if (id==="wireguard-planner") {
+          return /^wireguard-planner 1\n(subnet (?:\d{1,3}\.){3}\d{1,3}\/\d{1,2})\n/.exec(snapshot)?.[1] ?? "";
+        }
         const value=JSON.parse(snapshot);
         if (id==="ohms-led-divider") return legacyLedFormCommand(value);
         return value?.app_id===id && typeof value.command==="string" ? value.command : "";
