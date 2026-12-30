@@ -8,6 +8,11 @@
 - **Dedupe evidence**: Checked open GitHub issues via `repo:developing-today/code is:issue is:open IDEA-0684 OR LeasePolicyTable OR DrfScheduler`. Found direct umbrella tracker `#27653` (total=1).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (2026-12-30, verified at `3c6094b878`)**: All three pure-core foundations remain present and verified on `main`, while live runtime wiring (`IDEA-0684` / `#27653`) remains open:
+>
+> - **Pure-core modules verified**: `pkgs/id/crates/id-core/src/jini_lease/mod.rs` (1,269 lines; `LEASE_WIRE_VERSION`, `LEASE_TOKEN_SIGNING_DOMAIN`, `LEASE_CANCEL_SIGNING_DOMAIN`, `LEASE_DELEGATE_SIGNING_DOMAIN`), `pkgs/id/crates/id-caps/src/lease_policy/mod.rs` (1,389 lines; `MAX_POLICY_TTL_MS`, `MAX_POLICY_BATCH_SIZE`, `MAX_POLICY_RENEWAL_DELEGATION_DEPTH`, `OwnershipScope`), and `pkgs/id/crates/id-caps/src/quota_cap/drf.rs` (601 lines; `DrfScheduler`, `AllocationGrant`, `ReclaimReason`, `ReclaimedTenant`, `conservation_invariant_holds`).
+> - **Confirmed still open**: Zero references to `LeaseMap`, `LeasePolicyTable`, or `DrfScheduler` exist in `pkgs/id/crates/id-worlds/src/` or `pkgs/id/crates/id-cli/src/` at `3c6094b878`, and `IDEA-0684` in `pkgs/id/book/research/idea-inventory.toml` still carries `status = "recorded"` with no `issues` link.
+
 ## 1. Entry Accounting Table (1 Entry)
 
 | Entry ID    | Tier | Disposition                                             | Target Packet / Existing Issue / Reason                                                                                                                                                                                                                 |

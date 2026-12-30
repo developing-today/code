@@ -118,7 +118,7 @@ only one read path.
 
 ## What exists today
 
-Grounding, from the surveys for this book (checkout `1ccb4a19457`, 2026-11-23):
+Grounding, from the surveys for this book (originally checkout `1ccb4a19457`, 2026-11-23; shipped modules re-verified at `3e085b864d67`, 2026-12-30):
 
 - Shipped: the substrate the design builds on — signed document events, blob-backed content, tag claims, aliases, the web collaborative editor with transient live sessions and signed saves, and tag-metadata search. The #2048 record itself documents this baseline from the code.
 - Shipped (notes and links, #2048 Phases 1–2): `crates/id-store/src/notes.rs` (#3814) implements stable logical notes over an immutable revision graph (`note.create`, `note.revise`, `note.set_access`, and `fold_notes`), and `crates/id-store/src/note_links.rs` (#3816) implements signed `note.link` references and the derived `project_links` backlink projection.
@@ -132,3 +132,8 @@ Grounding, from the surveys for this book (checkout `1ccb4a19457`, 2026-11-23):
   - `crates/id-core/src/history_read.rs` (`HistoryGate`, `HistoryCursor`, `HistoryRefusal`, `RetainedRange`; IDEA-0333 / IDEA-0319, #22966 / #31523) and `crates/id-core/src/fork_quarantine.rs` (`Quarantine`, `Outcome`, `QuarantineError`; IDEA-0301, #22966 / #31523) separate historical content cuts from current authorization positions and add manager-approved fork quarantine with timeout fallback to removal.
   - `crates/id-core/src/schema_lens.rs` (`SchemaPlan`, `MapLens`, `HeadLens`; #23177, #22021, #32202), `crates/id-core/src/schema_lens_graph.rs` (`LensGraph`, `Hop`, `MAX_HOPS = 16`, `GraphError`, `TranslateError`, `BlobError`, `plan_blob`, `plan_from_blob`; #22021, #23177, #32206), and `crates/id-core/src/graph/lens_migration.rs` (`LensMigration`, `RoutedWrite`, `LensRecordError`, `MAX_RECORD_BYTES = 4 * 1024 * 1024`; #32180) add array-element `map` and single-element `head` schema lenses, shortest deterministic forward/backward translation chains with content-addressed plan blobs, and background migration execution with bidirectional write routing.
   - `crates/id-store/src/lens_catalog.rs` (`LensCatalog`, `CatalogEntry`, `CatalogError`, `CATALOG_VERSION = 1`, `MAX_ENTRIES = 4096`, `publish`, `encode`, `decode`, `load_graph`; #22021, #23177, #32223) stores schema lens plan v1 wire bytes in any `BlobBackend`, encodes one canonical CBOR catalog sorted by schema pair, and verifies every blob hash and `plan_hash` when rebuilding a `LensGraph`.
+
+## Living specifications and CI contract
+
+- Capability-scoped graph reads and guest host boundaries follow the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and the [Roc world Host ABI](../../examples/roc-world/ABI.md).
+- Scheduled checks and automation cadences are tracked in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md), with workspace verification wired in [id-check.yml](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC plus `workflow_dispatch`).
