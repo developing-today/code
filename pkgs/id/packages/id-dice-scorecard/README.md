@@ -134,6 +134,11 @@ nix develop ./pkgs/id --command roc test pkgs/id/packages/id-dice-scorecard/test
 - [package.roc](package.roc) exports `[Scorecard, Turns, TurnsText]` with 45 inline `expect` assertions (`25` in [Scorecard.roc](Scorecard.roc), `11` in [Turns.roc](Turns.roc), and `9` in [TurnsText.roc](TurnsText.roc)).
 - [tests/package.roc](tests/package.roc) imports this package via the `dice` alias and runs [tests/Consumer.roc](tests/Consumer.roc) (`15` `expect` assertions; `60` total across package and consumer tests).
 
+## Host ABI & Platform Contract
+
+- **Pure Roc library boundary:** [`package.roc`](package.roc) declares `package [Scorecard, Turns, TurnsText] {}` with zero external package dependencies, zero host imports, and zero runtime capabilities.
+- **Distinct from host-bound app contracts:** Unlike Wasm guests targeting [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1) or [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (Web Wasm ABI v1), or native stdio apps targeting [`pkgs/id/examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), this package exports no host entry points (`layout`, `records`, `snapshot`, `restore`) and declares no capability `wants` (see [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+
 ## Scheduled CI coverage
 
 Scheduled validation for `pkgs/id` is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
