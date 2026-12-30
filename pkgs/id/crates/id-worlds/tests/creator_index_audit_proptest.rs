@@ -88,7 +88,11 @@ proptest! {
         prop_assert_eq!(idx.worlds.len(), 1);
         prop_assert!(idx.world(&world_a).is_some());
         prop_assert!(idx.by_world().contains_key(world_a.as_str()));
-        prop_assert!(idx.search(&IndexQuery { order: IndexOrder::RecentActivity, ..IndexQuery::default() }).is_empty());
+        // The IndexQuery struct literal is bound first: prop_assert!
+        // stringifies its condition, so the literal's braces would be
+        // read as format-string braces.
+        let recent_query = IndexQuery { order: IndexOrder::RecentActivity, ..IndexQuery::default() };
+        prop_assert!(idx.search(&recent_query).is_empty());
     }
 
     #[test]
