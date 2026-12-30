@@ -68,18 +68,18 @@ proptest! {
             if idx % 2 == 0 {
                 // Present in target epoch (and duplicated to verify deduplication).
                 expected.insert(bind);
-                announcements.push(PioAnnouncement::new(bind, epoch));
-                announcements.push(PioAnnouncement::new(bind, epoch));
+                announcements.push(PioAnnouncement { bind, epoch });
+                announcements.push(PioAnnouncement { bind, epoch });
             } else {
                 // Present only in a different epoch; must be ignored.
-                announcements.push(PioAnnouncement::new(bind, wrong_epoch));
+                announcements.push(PioAnnouncement { bind, epoch: wrong_epoch });
             }
         }
 
         for raw in extra_binds {
             let bind = BindHash(raw);
             if !my_items.iter().any(|(i, c)| bind_hash(i, c) == bind) {
-                announcements.push(PioAnnouncement::new(bind, epoch));
+                announcements.push(PioAnnouncement { bind, epoch });
             }
         }
 

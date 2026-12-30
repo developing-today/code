@@ -102,7 +102,7 @@ proptest! {
         let retired = SuiteRegistry::with_allowlist(&[]);
         prop_assert!(retired.is_empty());
         let retired_err = retired.verify(&valid, &vk).unwrap_err();
-        prop_assert_eq!(retired_err, SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1));
+        prop_assert_eq!(&retired_err, &SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1));
         prop_assert!(retired_err.is_policy_rejection());
 
         // Unknown suite fails closed before signature work.
@@ -118,7 +118,7 @@ proptest! {
             Some(vec![0u8; 64]),
         );
         let unknown_err = v1.verify(&unknown_env, &vk).unwrap_err();
-        prop_assert_eq!(unknown_err, SuiteError::UnknownSuite(unknown_suite));
+        prop_assert_eq!(&unknown_err, &SuiteError::UnknownSuite(unknown_suite));
         prop_assert!(unknown_err.is_policy_rejection());
 
         // Bad signature length fails cleanly with BadSignatureLength.

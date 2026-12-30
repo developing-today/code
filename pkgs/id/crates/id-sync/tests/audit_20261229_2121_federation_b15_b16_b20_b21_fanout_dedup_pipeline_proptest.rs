@@ -211,7 +211,7 @@ proptest! {
         prop_assert!(outcome.is_stopped());
         prop_assert_eq!(outcome.result_count(), 2);
         prop_assert!(!outcome.local_not_found);
-        prop_assert_eq!(outcome.absent_at, vec!["r-two".to_owned()]);
+        prop_assert_eq!(&outcome.absent_at, &vec!["r-two".to_owned()]);
         prop_assert!(outcome.failed_at.is_empty());
         prop_assert!(!outcome.has_gaps());
         let r1_sources = outcome.results.get(&r1);

@@ -112,7 +112,7 @@ proptest! {
 
         let events = observed.log().events();
         prop_assert_eq!(events[0].visibility, Visibility::LocalOnly);
-        prop_assert_eq!(events[1].key_status, KeyStatus::Unbound);
+        prop_assert_eq!(&events[1].key_status, &KeyStatus::Unbound);
         prop_assert_eq!(events[2].prev, events[1].digest());
 
         // Tampering with a recorded event breaks chain verification at the next link.
@@ -220,7 +220,7 @@ proptest! {
             payload_digest: payload_digest(&content),
             observed_at: now,
             location: "disk".to_owned(),
-        }).admits_content());
+        }).admits_content(), "stored-unverified holding must not admit content");
 
         let mut ledger = ReceiptLedger::new();
         prop_assert_eq!(ledger.record(verified_acc.clone()), Ok(()));

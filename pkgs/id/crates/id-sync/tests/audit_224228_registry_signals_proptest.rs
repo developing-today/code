@@ -77,8 +77,10 @@ proptest! {
         reg_b.include(make_announcement(seq, issued_at, expires_at), issued_at + 3).unwrap();
         let list_b = reg_b.publish(issued_at + 4).unwrap();
 
-        let sig_ab = SignalLists::verified(&[list_a.clone(), list_b.clone()]).unwrap();
-        let sig_ba = SignalLists::verified(&[list_b, list_a]).unwrap();
+        let lists_ab = [list_a.clone(), list_b.clone()];
+        let sig_ab = SignalLists::verified(&lists_ab).unwrap();
+        let lists_ba = [list_b, list_a];
+        let sig_ba = SignalLists::verified(&lists_ba).unwrap();
 
         let before_expiry = expires_at - 1;
         let curators_ab = sig_ab.curators(&world_id(), before_expiry);
@@ -126,9 +128,9 @@ proptest! {
         prop_assert_eq!(entry.events[0].published_at, base_time + 20 + republish_delta);
 
         if do_relist {
-            prop_assert!(matches!(entry.current(), Some(HistoryState::Listed { announcement_seq: 2, .. })));
+            prop_assert!(matches!(entry.current(), Some(HistoryState::Listed { announcement_seq: 2, .. })), "expected Listed with announcement_seq 2");
         } else {
-            prop_assert!(matches!(entry.current(), Some(HistoryState::Delisted { .. })));
+            prop_assert!(matches!(entry.current(), Some(HistoryState::Delisted { .. })), "expected Delisted");
         }
     }
 
