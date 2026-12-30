@@ -128,8 +128,8 @@ proptest! {
         prop_assert!(forward.rounds >= 1);
 
         let reverse = reconcile(&remote, &local, leaf_size);
-        prop_assert_eq!(reverse.only_local, forward.only_remote);
-        prop_assert_eq!(reverse.only_remote, forward.only_local);
+        prop_assert_eq!(&reverse.only_local, &forward.only_remote);
+        prop_assert_eq!(&reverse.only_remote, &forward.only_local);
         prop_assert_eq!(reverse.rounds, forward.rounds);
 
         let mut synced_local = local.clone();
