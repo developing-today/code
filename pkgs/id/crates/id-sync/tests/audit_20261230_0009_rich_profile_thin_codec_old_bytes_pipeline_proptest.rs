@@ -170,7 +170,7 @@ proptest! {
         prop_assert_eq!(record.original(), bytes.as_slice());
 
         let derived = record
-            .derive::<usize, std::convert::Infallible>("byte-len", |raw| Ok(raw.len()))
+            .derive::<usize, std::convert::Infallible>("byte-len", |_profile, raw| Ok(raw.len()))
             .unwrap();
         prop_assert!(derived.derived_from(&record));
         prop_assert_eq!(derived.view, bytes.len());

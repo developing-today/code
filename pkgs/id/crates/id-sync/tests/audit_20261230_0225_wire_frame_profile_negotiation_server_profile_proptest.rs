@@ -102,16 +102,16 @@ proptest! {
         prop_assert_eq!(&unwrapped, &encoded);
 
         // Trailing bytes are rejected fail-closed.
-        let mut with_trailing = encoded;
+        let mut with_trailing = encoded.clone();
         with_trailing.push(0x42);
         let trailing_err = FrameV1::decode(&with_trailing);
-        prop_assert_eq!(trailing_err, Err(FrameError::Trailing(1)));
+        prop_assert_eq!(&trailing_err, &Err(FrameError::Trailing(1)));
         if let Err(err) = trailing_err {
             prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
         }
 
         // Reserved extension type 0x0000 is refused.
-        let mut reserved = frame;
+        let mut reserved = frame.clone();
         reserved.extensions.push((0, vec![1, 2]));
         prop_assert_eq!(reserved.encode(), Err(FrameError::ReservedExtension));
 
@@ -219,7 +219,7 @@ proptest! {
             let Some(done) = completed else {
                 return Err(TestCaseError::fail("all chunks ingested must complete stream"));
             };
-            prop_assert_eq!(&done.payload, &payload);
+            prop_assert_eq!(&done.data, &payload);
             prop_assert_eq!(done.stream_id, stream_id);
             prop_assert_eq!(reassembler.active_streams(), 0);
             prop_assert_eq!(reassembler.buffered_bytes(), 0);

@@ -324,8 +324,8 @@ proptest! {
             FactsState::Verified(_)
         ));
         prop_assert_eq!(
-            resolve(&world_id, &facts_payload, issued_sec + 2).unwrap(),
-            signed
+            &resolve(&world_id, &facts_payload, issued_sec + 2).unwrap(),
+            &signed
         );
 
         // Expired timestamp fails resolution.

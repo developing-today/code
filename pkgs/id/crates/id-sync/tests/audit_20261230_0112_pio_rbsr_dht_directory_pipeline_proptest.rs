@@ -230,11 +230,11 @@ proptest! {
         prop_assert!(Directory::new(too_many).is_err());
 
         // Invalid kinds, missing colons, uppercase chars, empty names, and >64-byte names fail closed.
-        prop_assert!(validate(&format!("{bad_kind}:valid")).is_err());
+        { let candidate = format!("{bad_kind}:valid"); prop_assert!(validate(&candidate).is_err()); }
         prop_assert!(validate("room").is_err());
         prop_assert!(validate("room:").is_err());
-        prop_assert!(validate(&format!("room:{bad_name_upper}")).is_err());
-        prop_assert!(validate(&format!("room:{overlong_name}")).is_err());
+        { let candidate = format!("room:{bad_name_upper}"); prop_assert!(validate(&candidate).is_err()); }
+        { let candidate = format!("room:{overlong_name}"); prop_assert!(validate(&candidate).is_err()); }
         prop_assert!(validate("room:bad/path").is_err());
         prop_assert!(validate("room:bad space").is_err());
     }

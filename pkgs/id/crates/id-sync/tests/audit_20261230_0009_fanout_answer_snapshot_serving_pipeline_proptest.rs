@@ -31,7 +31,7 @@ proptest! {
         .finish();
         prop_assert!(local_only.is_local_only());
         prop_assert_eq!(local_only.completeness, None);
-        prop_assert_eq!(local_only.results, local_vals);
+        prop_assert_eq!(&local_only.results, &local_vals);
         prop_assert_eq!(local_only.unanswered_count(), 0);
         prop_assert_eq!(local_only.provenance.len(), 1);
         prop_assert_eq!(local_only.provenance[0].hop_index, 0);

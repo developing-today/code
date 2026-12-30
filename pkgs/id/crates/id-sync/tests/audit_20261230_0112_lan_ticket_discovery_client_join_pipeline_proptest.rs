@@ -328,8 +328,12 @@ proptest! {
             ) else {
                 return Err(TestCaseError::fail("capacity test ticket must sign"));
             };
+            // format! hoisted out of prop_assert!: the macro stringifies
+            // its condition, so the {idx} capture inside would be read as
+            // a prop_assert! format argument (same class as the vfs hoists).
+            let room_name = format!("Room {idx}");
             prop_assert!(
-                dir.upsert_ticket(tk, format!("Room {idx}"), 0, 4, base_now + 6_000 + idx as u64)
+                dir.upsert_ticket(tk, room_name, 0, 4, base_now + 6_000 + idx as u64)
                     .is_ok()
             );
             prop_assert!(dir.len() <= expected_cap);
@@ -396,7 +400,7 @@ proptest! {
                 let Ok(route) = route_res else {
                     return Err(TestCaseError::fail("direct-allowed route must succeed"));
                 };
-                prop_assert_eq!(route, JoinRoute::DirectAllowed { relay: hint });
+                prop_assert_eq!(&route, &JoinRoute::DirectAllowed { relay: hint });
                 prop_assert!(route.opens_direct());
                 prop_assert_eq!(route.disclosure(), DIRECT_DISCLOSURE);
             }
@@ -404,7 +408,7 @@ proptest! {
                 let Ok(route) = route_res else {
                     return Err(TestCaseError::fail("relay-only route with hint must succeed"));
                 };
-                prop_assert_eq!(route, JoinRoute::RelayOnly { relay: hint });
+                prop_assert_eq!(&route, &JoinRoute::RelayOnly { relay: hint });
                 prop_assert!(!route.opens_direct());
                 prop_assert_eq!(route.disclosure(), RELAY_REQUIRED_DISCLOSURE);
             }

@@ -46,8 +46,8 @@ proptest! {
         prop_assert_eq!(sf.join(&key), Flight::Lead);
         let w1 = sf.join(&key);
         let w2 = sf.join(&key);
-        prop_assert!(matches!(w1, Flight::Wait(_)));
-        prop_assert!(matches!(w2, Flight::Wait(_)));
+        prop_assert!(matches!(w1, Flight::Wait(_)), "expected the asserted variant");;
+        prop_assert!(matches!(w2, Flight::Wait(_)), "expected the asserted variant");;
         prop_assert_ne!(w1, w2);
         prop_assert!(sf.in_flight(&key));
         let landed = sf.land(&key);
@@ -62,9 +62,9 @@ proptest! {
             ttl_ms,
         };
         let within = offline_answer(Some(&verified), granted_at + ttl_ms - 1).unwrap();
-        prop_assert!(matches!(within.staleness, Staleness::WithinLease { .. }));
+        prop_assert!(matches!(within.staleness, Staleness::WithinLease { .. }), "expected the asserted variant");;
         let stale = offline_answer(Some(&verified), granted_at + ttl_ms).unwrap();
-        prop_assert!(matches!(stale.staleness, Staleness::Stale { .. }));
+        prop_assert!(matches!(stale.staleness, Staleness::Stale { .. }), "expected the asserted variant");;
         prop_assert_eq!(offline_answer::<u64>(None, granted_at), None);
 
         // 4. Signed NamespaceSnapshot enforces digest, signature, registry, and monotonic generation.
@@ -140,7 +140,7 @@ proptest! {
         prop_assert_eq!(front.in_flight(), 1);
 
         // Second caller while in-flight becomes Wait.
-        prop_assert!(matches!(front.lookup(&key, now), Lookup::Wait { serve: None, .. }));
+        prop_assert!(matches!(front.lookup(&key, now), Lookup::Wait { serve: None, .. }), "expected the asserted variant");;
 
         let comp = front.complete(&key, Fetched::Found { value: val, ttl_ms }, now);
         prop_assert_eq!(comp.waiters.len(), 1);
@@ -159,7 +159,7 @@ proptest! {
         prop_assert!(matches!(
             offline.answer,
             Answer::Offline(ref ans) if ans.value == val && matches!(ans.staleness, Staleness::Stale { .. })
-        ));
+        ), "expected the asserted variant");;
         prop_assert!(!is_current(&offline.answer));
 
         // Negative result is cached as Absent during its TTL.

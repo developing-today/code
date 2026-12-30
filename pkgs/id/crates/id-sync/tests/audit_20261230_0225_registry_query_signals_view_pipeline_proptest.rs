@@ -117,8 +117,8 @@ proptest! {
         prop_assert_eq!(raw_rows[0].attribution.len(), 2);
         prop_assert_eq!(raw_rows[0].attribution[0].0, pubkey_for(1));
         prop_assert_eq!(raw_rows[0].attribution[1].0, pubkey_for(2));
-        prop_assert!(matches!(raw_rows[0].attribution[0].1, Standing::Listed { seq, .. } if seq == seq_low));
-        prop_assert!(matches!(raw_rows[0].attribution[1].1, Standing::Listed { seq, .. } if seq == seq_high));
+        prop_assert!(matches!(raw_rows[0].attribution[0].1, Standing::Listed { seq, .. } if seq == seq_low), "expected the asserted variant");;
+        prop_assert!(matches!(raw_rows[0].attribution[1].1, Standing::Listed { seq, .. } if seq == seq_high), "expected the asserted variant");;
     }
 
     #[test]
@@ -176,14 +176,14 @@ proptest! {
             return Err(TestCaseError::fail("registry A history must be present"));
         };
         prop_assert!(hist_a.relisted());
-        prop_assert!(matches!(hist_a.current(), Some(HistoryState::Listed { .. })));
+        prop_assert!(matches!(hist_a.current(), Some(HistoryState::Listed { .. })), "expected the asserted variant");;
 
         // Registry B history shows relisted() == false and current Delisted.
         let Some(hist_b) = sig.history.iter().find(|h| h.registry_key == pubkey_for(5)) else {
             return Err(TestCaseError::fail("registry B history must be present"));
         };
         prop_assert!(!hist_b.relisted());
-        prop_assert!(matches!(hist_b.current(), Some(HistoryState::Delisted { .. })));
+        prop_assert!(matches!(hist_b.current(), Some(HistoryState::Delisted { .. })), "expected the asserted variant");;
     }
 
     #[test]
