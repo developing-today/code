@@ -22,3 +22,8 @@ namespace separation, paging and bounded graph-pack parsing. On a device, open
 an app graph, follow its platform to a sibling, go Back, and open a room or
 collection. Verify the selected relationship and destination against the web
 listing and confirm that the Android share sheet offers only the public URL.
+
+## Implementation Sync & Scheduled CI
+
+- **Graph projection & pack bounds ([`LaunchGraph.java`](../../src/main/java/today/developing/id/launchpad/LaunchGraph.java))**: Root node `ROOT = "home"`, public API prefix `API = "/try/graph/api?"` (references-only `full=0`), room regex `ROOM = [a-z0-9][a-z0-9_-]{0,47}`, object ID regex `ID = content/raw-blake3-256.[0-9a-f]{64}`, pack headers `id.graph-pack/v1\n` and `id.graph-pack/v2\n`, bounded by `MAX_PACK_BYTES = 8 MiB` (`8 << 20`), `MAX_PACK_OBJECTS = 250`, and `MAX_PAGE_CACHE_BYTES = 2 MiB` (`2 << 20`).
+- **Scheduled CI & governance**: Verified nightly by [`.github/workflows/id-launchpad-android-tests.yml`](../../../../../../.github/workflows/id-launchpad-android-tests.yml) (`29 7 * * *` / daily `07:29 UTC` + `workflow_dispatch`, `30 min` timeout; Surface 4 in [`doc/fleet-schedule-registry.md`](../../../../../../doc/fleet-schedule-registry.md)); flat `r3` patch-series handoff follows [`doc/living/patch-series-exchange.md`](../../../../../../doc/living/patch-series-exchange.md).
