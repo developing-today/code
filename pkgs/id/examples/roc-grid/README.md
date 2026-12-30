@@ -62,7 +62,7 @@ Join with SSH or the web page and send the input `set` to claim the centre.
 
 ## Scheduled CI & Fleet Registry
 
-Automated schedules covering `pkgs/id` examples are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+Automated schedules covering `pkgs/id` examples are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md) (and patch exchanges follow [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)):
 
-- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch`.
+- [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`60` min).

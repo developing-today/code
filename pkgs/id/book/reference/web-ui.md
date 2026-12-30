@@ -337,3 +337,9 @@ POST /api/save                 → 200  (editor content written to the blob stor
 GET  /hash/0123abcd…           → 302  (redirect to the named file for that hash)
 GET  /blob/0123abcd…           → 200  (raw bytes, Content-Type set)
 ```
+## Canonical living specifications and CI
+
+- **Wants and capability protocol:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) is the normative specification for declared capability wants and ceilings exposed over the web UI world bridge.
+- **Host ABI:** [`ABI.md`](../../examples/roc-world/ABI.md) defines the Roc guest/host ABI boundary backing worlds surfaced by `id serve --web`.
+- **CI & schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) tracks the scheduled check inventory, including [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC, plus `workflow_dispatch`).
+- **Patch-series exchange:** [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md) governs how doc and code patch series are produced, audited, and exchanged.

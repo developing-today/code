@@ -111,3 +111,16 @@ expect match Monthly.preview(rule, date(1, 31), date(5, 31), 3) {
     Err(_) => Bool.False
 }
 ```
+
+## Host ABI & Platform Contract
+
+- **Pure zero-dependency Roc package:** [`Weekly.roc`](Weekly.roc) and [`Monthly.roc`](Monthly.roc) under [`package.roc`](package.roc) (18 pure modules, zero external imports); exposes no standalone Wasm or native host ABI and declares no runtime capabilities.
+- **Downstream host ABIs:** Apps importing `id-calendar-recurrence` compile through one of the three living platform contracts: the 16-export [Plaza ABI v1](../../examples/roc-world/ABI.md) (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`), the 14-export [`roc-web-wasm` ABI v1](../../examples/roc-web-wasm/ABI.md) (`web_abi_version() -> 1`), or the 3-callback native `x64musl` stdio platform ([`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)).
+- **Capability governance:** Runtime capability negotiation (`wants`) for host-bound apps is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
+
+## Fleet Schedule & CI References
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [Scripts Test Workflow](../../../../.github/workflows/scripts-test.yml) — scheduled daily at `17 7 * * *` (`07:17 UTC`) plus `workflow_dispatch`.
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (`08:41 UTC`) plus `workflow_dispatch`.
+- [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification contract.

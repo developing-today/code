@@ -42,7 +42,7 @@ When creating plans for this project:
    - Create folder: `docs/<UTC_RFC_DATETIME>_<kind>_<name>/`
    - Create document explaining features, design, intent, and architecture in technical detail
    - Limit raw code listings; prefer explanations and file references
-   - Near the top, add a relative markdown link to the source plan file (e.g., `See [original plan](../../.opencode/plans/<plan-file>.md)`)
+   - Near the top, add a relative markdown link to the source plan file (e.g., a `[original plan]` link pointing to `../../.opencode/plans/<plan-file>.md`)
    - Add a "References" section at the bottom that also links to the plan file
 3. Plans in `.opencode/plans/` are working drafts; docs files are the comprehensive historical record
 
@@ -173,3 +173,9 @@ For significant changes, **document first, then implement**. See [`doc/DOCUMENTA
 **Remote operations:** Check if first argument is a 64-char hex node ID to determine local vs remote mode.
 
 **Type definitions:** Define options structs for commands with multiple parameters.
+
+## Workspace & Scheduled CI Governance
+
+- **Cargo workspace (`Cargo.toml`)**: [`Cargo.toml`](Cargo.toml) declares **38** workspace members (root `.`, 33 `crates/*`, and 4 non-default `examples/flock-*` crates), with **26** in `default-members`.
+- **Scheduled CI workflows**: Recurring UTC cron workflows (plus `workflow_dispatch`) are tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md), including [`.github/workflows/id-check.yml`](../../.github/workflows/id-check.yml) (`41 8 * * *` / daily `08:41 UTC`) and [`.github/workflows/id-roc-game.yml`](../../.github/workflows/id-roc-game.yml) (`17 7 * * *` / daily `07:17 UTC`).
+- **Patch-series exchange**: Flat `r3` patch-series handoff follows [`doc/living/patch-series-exchange.md`](../../doc/living/patch-series-exchange.md).
