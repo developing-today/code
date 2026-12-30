@@ -192,6 +192,8 @@ restore = |text| HistorySave.keep_list(text, "audio_cues", restore_body(text), |
 Run with the repository-pinned Roc compiler from the repository root:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-midway-kit/package.roc
+nix develop ./pkgs/id --command roc test pkgs/id/packages/id-midway-kit/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-midway-kit/tests/package.roc
 ```
 

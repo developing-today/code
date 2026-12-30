@@ -16,8 +16,8 @@ established.
 From the repository root:
 
 ```sh
-cargo test --locked --manifest-path pkgs/id/examples/flock-comparison/Cargo.toml
-cargo run --locked --manifest-path pkgs/id/examples/flock-comparison/Cargo.toml
+nix develop ./pkgs/id --command cargo test --locked --manifest-path pkgs/id/examples/flock-comparison/Cargo.toml
+nix develop ./pkgs/id --command cargo run --locked --manifest-path pkgs/id/examples/flock-comparison/Cargo.toml
 ```
 
 ## Public API, report schema, and test bounds

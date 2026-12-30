@@ -95,7 +95,7 @@ From this directory, with stable Rust and the verification prerequisites below,
 ```sh
 bash verify.sh
 cd ../flock-lab
-RAYON_NUM_THREADS=4 cargo run --locked --release --features roc --example feedback
+RAYON_NUM_THREADS=4 nix develop ../../ --command cargo run --locked --release --features roc --example feedback
 ```
 
 The headless example starts from a synthetic post-tick-31 world. It drives
