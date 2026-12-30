@@ -261,7 +261,16 @@ proptest! {
         };
         let outcome = audit_offer(&mut audit_ledger, &memo_key, &truth, &mixed_offer)
             .ok_or_else(|| TestCaseError::fail("valid key should audit"))?;
-        prop_assert_eq!(outcome.quarantined, vec![vk2]);
+        // Production: AuditOutcome.quarantined is Vec<FraudProof>
+        // (crates/id-core/src/memo_trust.rs:292; FraudProof.receipt:256-262),
+        // not Vec<BuilderKey> — compare the proofs' receipt builders.
+        let quarantined_builders: Vec<[u8; 32]> = outcome
+            .quarantined
+            .iter()
+            .map(|proof| proof.receipt.builder)
+            .collect();
+        prop_assert_eq!(quarantined_builders, vec![vk2]);
+        prop_assert_eq!(outcome.confirmed, vec![vk1]);
 
         // After b2 is quarantined, 2-of-2 quorum can no longer serve even with two honest receipts.
         prop_assert!(matches!(
