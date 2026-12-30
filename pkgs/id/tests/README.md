@@ -29,6 +29,22 @@ in the
 - `common/mod.rs`: the tuple checker shared by the property tests and the replay.
 - `common/chain.rs`: the event decoder's contract, shared the same way.
 - `regressions/`: checked-in failing cases. See its [README](regressions/README.md).
+- `e2e_multiplatform/`: zero-dependency Node 22 multi-platform opaque-box E2E harness. See its [README](e2e_multiplatform/README.md).
+- `operation-path-inventory.md`: operation-path gating inventory for admission/bypass coverage.
+- **Major integration test families (`902` top-level `*.rs` suites total):**
+  - `spec_table_*.rs` (`168`): spec-table contract tests across `id-core`, `id-store`, `id-caps`, `id-sync`, `id-events`, and `id-worlds`.
+  - `events_*.rs` (`137`): event-store admission, batch, body, and shared-pipeline suites.
+  - `admission_*.rs` (`102`): admission gate, policy epoch, durable ledger, prepare/outbox hook, and rebind/reauth suites.
+  - `backup_*.rs` (`70`): backup and delete admission, durable outbox, and replay suites.
+  - `meta_protocol_*.rs` (`66`): meta-protocol admission and hook suites.
+  - `sync_*.rs` (`66`): sync admission and shared-pipeline suites.
+  - `friend_envelope_*.rs` (`65`): friend-envelope admission and lifecycle suites.
+  - `hosted_*.rs` (`63`): hosted import/export admission and binding attestation suites.
+  - `signed_envelope_*.rs` (`35`): canonical CBOR wire separation, tamper, and conformance suites.
+  - `config_*.rs` (`13`): configuration precedence, namespaces, rollout, and storage suites.
+  - `malformed_corpus_*.rs` (`7`): malformed wire, CBOR, and truncation corpus suites.
+  - `super_e2e_*.rs` (`6`): end-to-end core, pairwise, scale, web-runs, and selftest suites.
+  - Standalone contract/conformance suites (`104` others, including `embedder_boundary.rs`, `mcp_bridge_e2e.rs`, `mcp_spike_e2e.rs`, `shared_worlds_conformance.rs`, `postgres_conformance.rs`, `store_authority_contract.rs`, `first_app_poc.rs`, `voiding_scenarios.rs`, `delegation_voiding_scenarios.rs`, `membership_properties.rs`, `tag_claims.rs`, and `tag_index.rs`).
 
 ## Planted-bug check (#1395, #1421)
 
@@ -103,10 +119,14 @@ suites cannot silently pass a broken implementation.
 In GitHub Actions, [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) (inventoried in
 [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 4) runs daily at 08:41 UTC
 (`41 8 * * *`) and on `workflow_dispatch` (5–60 minute per-job timeout;
-no `push` or `pull_request` triggers). It executes the guard, the native
-arm64 snapshot determinism test on scheduled runs, the no-world build, the
-full `pkgs/id` Nix flake check ([`pkgs/id/flake.nix`](../flake.nix)), and
-`source-contracts` (10 min, Sprite Studio node tests, CHIP-8 /
+no `push` or `pull_request` triggers). It executes `guard`, `world-snapshot-arm64`
+(native arm64 snapshot determinism test on scheduled runs), `no-world`, `preflight`,
+and parallel Nix flake checks ([`pkgs/id/flake.nix`](../flake.nix)) covering all 47
+checks in `.github/scripts/id-pr-checks.txt` across `lint-and-static` (15 fast checks)
+and `check-matrix` (29 checks), aggregated by `full-flake-check` (the 7 heavy checks
+`test-e2e`, `planted-bug-check`, `nixos-serve`, `nixos-world-host`, `nixos-e2e`,
+`nixos-playwright-e2e`, and `nixos-integration` run in `.github/workflows/id-e2e-nightly.yml`),
+plus `source-contracts` (10 min, Sprite Studio node tests, CHIP-8 /
 fantasy-console / license / Roc UX / Roc package module checks, and
 `test_collab_graph_schema.py`). On `workflow_dispatch`, it also runs four
 dispatch-only jobs: `native-formats` (45 min, `id-wire`, `id-pcap`, and

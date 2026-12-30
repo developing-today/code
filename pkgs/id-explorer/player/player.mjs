@@ -435,11 +435,19 @@ function sendCommands(list) {
 const drawClub = game?.family ? clubBoard(id,sendKeys) : null;
 const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true, guided = true;
-const dockyardModes = new Map([["solo", "Solo"], ["launch", "Launch"]]);
-const pad = id === "dockyard-dash" ? {
+const dockyardActions = new Map([["solo", "Solo"], ["launch", "Launch"], ["next", "Next"]]);
+const orchardActions = {
+  a:"left", w:"up", s:"down", d:"right", x:"pane-x", z:"pane-z", p:"pair", h:"hint",
+};
+const pad = id === "glass-orchard" ? {
+  ...game,
+  hint: "Move the cursor with arrows or WASD. Place a pane with X or Z. Each hint raises the grade bar by 2. Concede forfeits the match.",
+  keys: [...game.keys.slice(0,4), ["x","Place →"], ["z","Place ↓"], ["p","Pair"], ["cpu","CPU"],
+    ["h","Hint"], ["concede","Concede"], ["next","Next"]],
+} : id === "dockyard-dash" ? {
   ...game,
   hint: "Solo races the CPU. Launch starts two-player. A uses WASD and X, B uses IJKL and M.",
-  keys: [...game.keys, ...dockyardModes],
+  keys: [...game.keys, ...dockyardActions],
 } : game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta, scorebook, cpuTimer, table, checklistLocalization, playerAudio, rhythmView, gridCanvas, touch;
@@ -1306,6 +1314,27 @@ keyPad.addEventListener("touchstart", event => {
   if (event.cancelable && event.target.closest("button[data-held]")) event.preventDefault();
 }, {passive:false});
 
+// Read allowances from the guest so paid reveals survive reload and undo.
+function syncFleetControls(view) {
+  const state = app.records();
+  const finished = state.app_result.outcome !== "in_progress";
+  const advisor = view.includes("FLEET FIVE - TACTICAL INTEL");
+  const remaining = { t: state.tacks_left, s: state.scouts_left, u: state.undos_left };
+  for (const [key, label] of game.keys) {
+    const button = keyPad.querySelector(`[data-key="${key}"]`);
+    if (!button) continue;
+    if (key === "i") {
+      button.textContent = advisor ? "Close hint" : finished ? "Hint (free)" : `Hint (${state.hints_left})`;
+      button.disabled = !advisor && !finished && !state.hints_left;
+    } else if (key === "h" || key === "l") {
+      button.textContent = view.includes("FLEET FIVE - " + label.toUpperCase()) ? "Close " + label.toLowerCase() : label;
+    } else if (key !== "m" && key !== "next") {
+      if (key in remaining) button.textContent = `${label} (${remaining[key]})`;
+      button.disabled = finished || remaining[key] === 0 || (key === "b" && !state.cargo);
+    }
+  }
+}
+
 // Read the active seat's allowance from Roc, including after a restore.
 function syncDominoHint(view) {
   const button = keyPad.querySelector('[data-key="hint"]');
@@ -1325,14 +1354,25 @@ function syncWindowTaxLevel(view) {
   if (level) level.disabled = !view.includes("V level before play");
 }
 
+function syncOrchardControls(view) {
+  const available = new Set(view.match(/^Buttons: (.+)$/m)?.[1].split(" | "));
+  for (const button of keyPad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    button.hidden = !available.has(orchardActions[key] ?? key);
+    if (key === "x") button.textContent = view.includes("x down-right") ? "Place ↘" : "Place →";
+    if (key === "z") button.textContent = view.includes("z down-left") ? "Place ↙" : "Place ↓";
+  }
+}
+
 function syncDockyardControls(view) {
   // Follow the guest after a reset, rematch or restored race.
-  const choosing = view.includes("[solo]");
-  const twoPlayers = view.includes("[b-left]");
+  const row = view.split("\n").find(line => line.includes("Buttons:")) ?? "";
+  const choosing = row.includes("[solo]");
+  const twoPlayers = row.includes("[b-left]");
   for (const button of keyPad.querySelectorAll("button[data-key]")) {
     const key = button.dataset.key;
     if (key === "reset") continue;
-    button.hidden = dockyardModes.has(key) ? !choosing
+    button.hidden = dockyardActions.has(key) ? !row.includes(`[${key}]`)
       : choosing || (!twoPlayers && "ijklm".includes(key));
   }
 }
@@ -1621,6 +1661,7 @@ function controls(kind) {
   }
   $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
   if (id === "dockyard-dash") syncDockyardControls(viewText);
+  if (id === "glass-orchard") syncOrchardControls(viewText);
   pilot?.mount();
   quakeTerminal?.destroy(); quakeTerminal = undefined;
   document.body.classList.toggle("deck-top", deckPosition(localStorage.getItem(DECK_POSITION_KEY)) === "top");
@@ -1774,6 +1815,7 @@ function controls(kind) {
   }
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
   if (id==="domino-docks") syncDominoHint(app.view());
+  if (id==="fleet-five") syncFleetControls(app.view());
   if (id==="drift-salvage") syncDriftControls();
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
   if (id==="pacifism") {
@@ -2100,9 +2142,9 @@ function input(text,repeating=false,computerSeat) {
     }
     join();
     if (game) {
-      const key = id === "dockyard-dash" && dockyardModes.has(text) ? text
+      const key = id === "dockyard-dash" && dockyardActions.has(text) ? text
         : id === "crank-castle" && Object.hasOwn(castleActions,text) ? text
-        : id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
+        : id==="glass-orchard" && (text === "cpu" || text === "concede" || /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text))
         ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
             ? text : id==="cave-copter" && (text==="thrust-on" || text==="thrust-off") ? text : gameKey(text);
@@ -2651,8 +2693,10 @@ function paint(preserve = false, steering = false) {
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
   if (id === "dockyard-dash") syncDockyardControls(view);
+  if (id === "glass-orchard") syncOrchardControls(view);
   if (id === "crank-castle") syncCastleControls(view);
   if (id==="domino-docks") syncDominoHint(view);
+  if (id==="fleet-five") syncFleetControls(view);
   syncDeclaredDeck(view);
   quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
@@ -2796,7 +2840,7 @@ function paint(preserve = false, steering = false) {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
     const pre = surface.querySelector(".plain-pre");
-    if (game && id!=="river-crossing") {
+    if (game && id!=="river-crossing" && id!=="fleet-five") {
       const availableArt = drawClub ? drawClub(pre,id,game.family,illustrated,scorebook?.style())
         : id === "loomdeep" || drawTiles(pre,id,illustrated);
       if (id === "loomdeep" && illustrated) drawLoom(surface,app.records(),player,input);

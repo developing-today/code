@@ -51,7 +51,7 @@ malformed quest saves are clamped to reachable states or discarded with a
 
 ## Host ABI & Platform Contracts
 
-Declared in `app.toml` and `core/App.roc`:
+Declared in [`app.toml`](app.toml) and [`core/App.roc`](core/App.roc):
 
 - **App metadata**: `id = "html-viewer"`, `name = "HTML Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program & web interface**: `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/html-viewer"`
@@ -69,6 +69,8 @@ From the repository root inside `nix develop ./pkgs/id`:
 
 ```bash
 nix develop ./pkgs/id --command roc test pkgs/id/apps/html-viewer/core/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/core/App.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/core/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/html-viewer/stdio/main.roc
@@ -87,3 +89,4 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.

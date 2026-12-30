@@ -16,6 +16,7 @@ import {checkParlor} from "./parlor-browser.mjs";
 import {checkRetro} from "./retro-browser.mjs";
 import {checkPair} from "./pair-browser.mjs";
 import {checkDockyard} from "./dockyard-browser.mjs";
+import {checkOrchard} from "./orchard-browser.mjs";
 import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
 
 // Optional --midway runs the same tests against the focused staging tree.
@@ -67,6 +68,7 @@ async function exercise() {
     await page.press("#command","Enter");
   };
   await checkDockyard(page, base);
+  await checkOrchard(page, base);
   await page.setViewportSize({width:360,height:820});
   // Each scenario below starts with a fresh position, retaining the
   // independent manual checkpoints. checkpoint-browser covers auto-resume.
