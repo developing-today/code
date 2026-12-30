@@ -28,7 +28,7 @@ Declared in [`app.toml`](app.toml) (`id = "capacitor-code"`, `name = "Capacitor 
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/capacitor-code-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+- **Purity & permissions (`app.toml:22-23`):** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:31-32`)
 
 ## Checks
 
@@ -51,9 +51,9 @@ python3 -I ../../scripts/roc_app_census.py --check --app capacitor-code
 
 ## Host ABI & Platform Contracts
 
-- **`program/main.roc` (`roc-world`):** Binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) with `program = App.program` (`core/App.roc:7-17`), targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`, including `plaza_abi_version() -> 1` and paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md). `wants = |_model| "{}"` at `core/App.roc:31-32` (per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)) matches [`app.toml`](app.toml) lines 22–23 (`purity = "pure"`, `permissions = []`). Built by standalone `program/build.sh` to `program/capacitor-code.wasm`.
-- **`web/main.roc` (`roc-web-wasm`):** Binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) with `program = App.program` (`core/App.roc:7-17`), targeting the Web Wasm ABI v1 (14 `web_*` exports plus `memory`, with `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports) in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md). Built by standalone `web/build.sh` to `web/capacitor-code-web.wasm`, matching `app.toml` `wasm_bundle`.
-- **`stdio/main.roc` (`roc-stdio`):** Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) with `program = App.stdio_program` (`core/App.roc:19-28`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/capacitor-code-stdio`.
+- **[`program/main.roc`](program/main.roc) (`roc-world`):** Binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) with `program = App.program` ([`core/App.roc`](core/App.roc) `core/App.roc:7-17`), targeting the Wasm32 8-callback Plaza ABI v1 (16 `plaza_*` exports plus `memory`, including `plaza_abi_version() -> 1` and paired profile getters `plaza_compiler_dialect_version() -> 1` for `roc-v1` and `plaza_state_codec_version() -> 1` for `utf8-text-v1`) in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md). `wants = |_model| "{}"` at `core/App.roc:31-32` (per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)) matches [`app.toml`](app.toml) (`app.toml:22-23`, `purity = "pure"`, `permissions = []`). Built by standalone `program/build.sh` to `program/capacitor-code.wasm`.
+- **[`web/main.roc`](web/main.roc) (`roc-web-wasm`):** Binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) with `program = App.program` (`core/App.roc:7-17`), targeting the Web Wasm ABI v1 (14 `web_*` exports plus `memory`, with `web_abi_version() -> 1`, 12 required and 2 optional diagnostic exports) in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md). Built by standalone `web/build.sh` to `web/capacitor-code-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **[`stdio/main.roc`](stdio/main.roc) (`roc-stdio`):** Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) with `program = App.stdio_program` (`core/App.roc:19-28`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/capacitor-code-stdio`.
 - **Semantic-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "semantic"` and `line_mode = true`.
 - **Repo-root verification commands (`27` inline `expect` checks in `core/App.roc`):**
   - `nix develop ./pkgs/id --command roc check pkgs/id/apps/capacitor-code/core/App.roc`
@@ -65,7 +65,7 @@ python3 -I ../../scripts/roc_app_census.py --check --app capacitor-code
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/capacitor-code/program/build.sh`
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/capacitor-code/web/build.sh`
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/capacitor-code/stdio/build.sh`
-  - `python3 -I pkgs/id/scripts/roc_app_census.py --check --app capacitor-code`
+  - `nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app capacitor-code`
 
 ## Fleet Schedule & CI References
 
