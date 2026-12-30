@@ -140,7 +140,7 @@ proptest! {
         prop_assert_eq!(&endpoints.token_endpoint, &token_ep);
         prop_assert_eq!(&endpoints.jwks_uri, &jwks_uri);
         prop_assert_eq!(endpoints.clone(), endpoints);
-        prop_assert!(format!("{endpoints:?}").contains("ProviderEndpoints"));
+        prop_assert!(format!("{:?}", endpoints).contains("ProviderEndpoints"));
     }
 
     #[test]
