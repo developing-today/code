@@ -1,4 +1,11 @@
 //! Property-based tests for `id_sync::envelope` (Run 155, Refs #10192).
+//!
+//! ABI boundary note (Refs #20792, Refs #20785): This host-side property test
+//! suite runs strictly above the Roc guest ABI boundaries documented in
+//! `pkgs/id/examples/roc-world/ABI.md` (`pkgs/id/examples/roc-world/platform.roc`),
+//! `pkgs/id/examples/roc-web-wasm/ABI.md` (`pkgs/id/examples/roc-web-wasm/platform.roc`),
+//! and `pkgs/id/examples/roc-stdio/platform.roc`; it defines no C/WASM FFI
+//! exports or Roc platform shims.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;

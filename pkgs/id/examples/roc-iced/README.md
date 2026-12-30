@@ -55,8 +55,8 @@ Node and Rust available, run this command body on Fleet.
 set -euo pipefail
 bash pkgs/id/apps/study/verify.sh
 cd pkgs/id/examples/roc-iced
-cargo build --locked
-cargo test --locked -- --ignored --nocapture
+nix develop ../../ --command cargo build --locked
+nix develop ../../ --command cargo test --locked -- --ignored --nocapture
 xvfb-run -a -s "-screen 0 960x920x24" python3 smoke-window.py target/debug/id-study-iced
 ```
 

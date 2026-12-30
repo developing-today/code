@@ -74,6 +74,8 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 Run unit tests, type checks, and host builds from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cells/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/cells/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/cells/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/cells/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/cells/web/main.roc
@@ -111,5 +113,6 @@ python3 pkgs/id/scripts/roc_app_census.py --check --app cells
 ## Fleet Schedule & CI References
 
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — authoritative inventory of scheduled CI workflows and cron cadences (`94/94` workflows verified across `187` workflow files).
-- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — repository CI workflow covering `pkgs/id` checks.
+- [ID CI Check Workflow](../../../../.github/workflows/id-check.yml) — nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
+- [ID Roc Game Workflow](../../../../.github/workflows/id-roc-game.yml) — nightly Roc game app build and contract checks (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`).
 - [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` Drive patch-series publication and verification protocol.

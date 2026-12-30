@@ -216,7 +216,8 @@ proptest! {
             LocatorError::ForeignLocator,
         ];
         for err in errs {
-            prop_assert!(!format!("{err}").is_empty());
+            let err_text = format!("{err}");
+            prop_assert!(!err_text.is_empty());
         }
     }
 }
