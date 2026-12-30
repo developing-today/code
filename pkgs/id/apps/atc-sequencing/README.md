@@ -83,6 +83,8 @@ Commands are canonicalised before anything is recorded: case-insensitive, surrou
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/atc-sequencing/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/atc-sequencing/stdio/main.roc
@@ -127,3 +129,4 @@ Automated checks and scheduled runs covering `pkgs/id` components are tracked in
 - [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
 - [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
 - [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).
+- [Patch Series Exchange Contract](../../../../doc/living/patch-series-exchange.md) — flat `r3` handoff rules for producer patch series.
