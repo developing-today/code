@@ -1601,6 +1601,7 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   background: #15243a;
 }
 #surface .touch-screen .touch-cell.shade {
+  color: #fff;
   background: #04070d;
   border-color: #1d2b40;
 }
