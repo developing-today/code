@@ -102,3 +102,10 @@ An unchecked line is pending evidence, including where code already exists. Reco
 
 - [x] Inspect main, existing issue titles, Launchpad staging and Worker bindings. Dedicated worktree and epic established.
 - [ ] Exercise unit and model checks on Fleet, review diff and upstream, merge tested slices, verify deployed revision, first paint, two sockets, interactions and rollback path.
+
+## Automation & Schedule Registry
+
+Scheduled workflows covering this area are indexed in the [Fleet Schedule Registry](../fleet-schedule-registry.md):
+
+- [`fleet-delivery.yml`](../../.github/workflows/fleet-delivery.yml) (`7,37 * * * *`, every 30 minutes at :07 and :37 UTC): Drives scheduled fleet delivery and automation dispatch.
+- [`nix-ci.yml`](../../.github/workflows/nix-ci.yml) (`17 8 * * *`, daily at 08:17 UTC): Runs scheduled Nix flake builds and cross-package checks.
