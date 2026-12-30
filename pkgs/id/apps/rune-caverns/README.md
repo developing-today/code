@@ -148,14 +148,16 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/stdio/build.sh
 - **Wants & capability parity**: `game/Game.roc:809-810` returns `wants = |_m| "{}"`
   (zero runtime host subscriptions or capability requests per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
-  while `app.toml:22-23` declares `purity = "pure"` alongside
+  while [`app.toml`](app.toml) (`app.toml:22-23`) declares `purity = "pure"` alongside
   `permissions = ["graph", "graph.read"]` (`Game.program` at `game/Game.roc:27-37`,
   63 inline `expect` checks; see [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)).
 
 ## Scheduled CI coverage
 
 - [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md) —
-  authoritative inventory of scheduled CI workflows and cron cadences.
+  authoritative inventory of scheduled CI workflows and cron cadences (manifest census via
+  [`roc_app_census.py`](../../scripts/roc_app_census.py); flat `r3` patch-series handoff follows
+  [`doc/living/patch-series-exchange.md`](../../../../doc/living/patch-series-exchange.md)).
 - [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) —
   nightly `pkgs/id` workspace checks (`41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`).
 - [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) —
