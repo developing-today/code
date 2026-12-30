@@ -87,7 +87,7 @@ proptest! {
         let sb = b.lock().unwrap().log().summary(&j);
 
         prop_assert_eq!(sa, sb);
-        prop_assert_eq!(sa.count, union.len());
+        prop_assert_eq!(sa.count, union.len() as u64);
         prop_assert_eq!(opened.admitted, missing_on_a);
         prop_assert_eq!(answered.admitted, missing_on_b);
         prop_assert_eq!(opened.refused, 0);
@@ -118,7 +118,7 @@ proptest! {
         let (_opened, answered) = run_exchange(&a, &b);
         prop_assert_eq!(answered.admitted, 0);
         prop_assert_eq!(answered.refused, missing_on_b);
-        prop_assert_eq!(b.lock().unwrap().log().summary(&j).count, seqs_b.len());
+        prop_assert_eq!(b.lock().unwrap().log().summary(&j).count, seqs_b.len() as u64);
     }
 
     #[test]
@@ -147,7 +147,7 @@ proptest! {
         prop_assert_eq!(answered.refused, expected_refused);
         prop_assert_eq!(
             b.lock().unwrap().log().summary(&j).count,
-            seqs_b.len() + expected_admitted
+            (seqs_b.len() + expected_admitted) as u64
         );
     }
 

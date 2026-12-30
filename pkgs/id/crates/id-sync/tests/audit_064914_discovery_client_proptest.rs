@@ -59,7 +59,7 @@ proptest! {
         let hosted = ClientDiscoveryConfig::hosted_with_curated(curated);
         prop_assert!(!hosted.is_invite_only());
         prop_assert_eq!(hosted.subscription_count(), 1);
-        prop_assert_eq!(hosted.subscribed_registries, vec![curated]);
+        prop_assert_eq!(&hosted.subscribed_registries, &vec![curated]);
         prop_assert!(hosted.is_subscribed(&curated));
         prop_assert_eq!(hosted.is_subscribed(&other), other == curated);
         prop_assert!(!hosted.relay_required);

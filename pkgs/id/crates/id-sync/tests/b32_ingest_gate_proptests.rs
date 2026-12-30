@@ -81,7 +81,7 @@ proptest! {
         // Re-submitting the same event_id on ANY ingress path is rejected as Replay.
         for replay_path in IngressPath::ALL {
             let err = gate.admit(replay_path, &env, now);
-            prop_assert_eq!(err, Err(RejectReason::Replay));
+            prop_assert_eq!(&err, &Err(RejectReason::Replay));
             if let Err(reason) = err {
                 prop_assert!(reason.is_replay());
                 prop_assert!(!reason.is_freshness_error());
@@ -172,7 +172,7 @@ proptest! {
         prop_assert!(!win.is_within(future_ts, now));
         let env_future = sign_envelope(&sk_good, "peer-good", "scope/ok", &payload, event_id, future_ts);
         let future_err = gate.admit(IngressPath::Remote, &env_future, now);
-        prop_assert_eq!(future_err, Err(RejectReason::FutureSkew));
+        prop_assert_eq!(&future_err, &Err(RejectReason::FutureSkew));
         if let Err(reason) = future_err {
             prop_assert!(reason.is_freshness_error());
             prop_assert!(!reason.is_replay());
@@ -183,7 +183,7 @@ proptest! {
             prop_assert!(!win.is_within(stale_ts, now));
             let env_stale = sign_envelope(&sk_good, "peer-good", "scope/ok", &payload, event_id, stale_ts);
             let stale_err = gate.admit(IngressPath::Remote, &env_stale, now);
-            prop_assert_eq!(stale_err, Err(RejectReason::Stale));
+            prop_assert_eq!(&stale_err, &Err(RejectReason::Stale));
             if let Err(reason) = stale_err {
                 prop_assert!(reason.is_freshness_error());
             }

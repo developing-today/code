@@ -64,7 +64,7 @@ proptest! {
         prop_assert_eq!(decoded.object_id, object_id);
         prop_assert_eq!(decoded.resolves, resolves);
         prop_assert_eq!(decoded.parents, expected_parents);
-        prop_assert_eq!(decoded.body, body);
+        prop_assert_eq!(&decoded.body, &body);
         prop_assert_eq!(decoded.encode(), encoded);
     }
 
@@ -334,16 +334,18 @@ proptest! {
         prop_assert_eq!(summary.diverged_objects, 0);
         prop_assert_eq!(summary.open_reports, 0);
         prop_assert_eq!(summary.resolved_reports, 1);
-        prop_assert!(store.audit().contains(&AuditEntry::ReportCreated {
+        let expected_entry_0 = &AuditEntry::ReportCreated {
             object_id: obj_a,
             report_id,
             supersedes: None,
-        }));
-        prop_assert!(store.audit().contains(&AuditEntry::Resolved {
+        };
+        prop_assert!(store.audit().contains(&expected_entry_0));
+        let expected_entry_1 = &AuditEntry::Resolved {
             object_id: obj_a,
             report_id,
             by: e_resolve,
-        }));
+        };
+        prop_assert!(store.audit().contains(&expected_entry_1));
 
         // Once closed, expire at report_expires_at drops the report.
         prop_assert_eq!(store.expire(report_expires_at), 1);
@@ -388,10 +390,11 @@ proptest! {
         );
         prop_assert!(store.is_held(&e_child));
         prop_assert_eq!(store.held_count(), 1);
-        prop_assert!(store.audit().contains(&AuditEntry::Held {
+        let expected_entry_2 = &AuditEntry::Held {
             object_id: obj_a,
             event_id: e_child,
-        }));
+        };
+        prop_assert!(store.audit().contains(&expected_entry_2));
 
         // Parent arrival drains held child cleanly.
         let p_parent = VersionHeader {
