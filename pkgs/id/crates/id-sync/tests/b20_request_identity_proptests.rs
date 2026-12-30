@@ -17,7 +17,7 @@ fn make_binding(
         scope,
         issued_at,
         expires_at,
-        initial_max_hops,
+        initial_max_hops: u32::from(initial_max_hops),
     }
 }
 

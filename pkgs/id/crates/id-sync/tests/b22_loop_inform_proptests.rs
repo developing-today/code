@@ -22,7 +22,7 @@ fn make_query(
         scope,
         issued_at,
         expires_at,
-        initial_max_hops: max_hops,
+        initial_max_hops: u32::from(max_hops),
     };
     OriginQuery::sign(origin_key, nonce, binding)
 }
