@@ -379,9 +379,9 @@ proptest! {
         // Exact unexpired disclosure succeeds and is logged.
         prop_assert_eq!(gate.send(first_peer, &disc, now), Ok(()));
         prop_assert_eq!(gate.sent().len(), 1);
-        prop_assert_eq!(gate.sent()[0].peer, first_peer);
-        prop_assert_eq!(gate.sent()[0].request_id, query.request_id);
-        prop_assert_eq!(gate.sent()[0].fields, disc.fields());
+        prop_assert_eq!(&gate.sent()[0].peer, &first_peer);
+        prop_assert_eq!(&gate.sent()[0].request_id, &query.request_id);
+        prop_assert_eq!(&gate.sent()[0].fields, &disc.fields());
 
         let snap_active = gate.snapshot_at(now);
         prop_assert_eq!(snap_active.held_releases, gate.held());

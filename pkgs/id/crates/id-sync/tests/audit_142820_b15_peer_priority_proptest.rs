@@ -55,7 +55,7 @@ fn policy_strategy(peer_id: PeerId) -> impl Strategy<Value = PeerPolicy> {
 
 fn policies_strategy() -> impl Strategy<Value = BTreeMap<PeerId, PeerPolicy>> {
     prop::collection::vec(
-        peer_id_strategy().prop_flat_map(|pid| policy_strategy(pid.clone()).prop_map(move |p| (pid, p))),
+        peer_id_strategy().prop_flat_map(|pid| policy_strategy(pid.clone()).prop_map(move |p| (pid.clone(), p))),
         0..8,
     )
     .prop_map(|pairs| pairs.into_iter().collect())
@@ -373,7 +373,7 @@ proptest! {
         prop_assert_eq!(search.is_stopped(), out.is_stopped());
         prop_assert_eq!(search.result_count(), out.result_count());
         prop_assert_eq!(out.result_count(), out.results.len());
-        prop_assert_eq!(out.results, expected_sources);
+        prop_assert_eq!(&out.results, &expected_sources);
         prop_assert_eq!(out.local_not_found, local_ans == Answer::NotFound);
         prop_assert_eq!(search.remaining_remotes(), out.not_asked.len());
         prop_assert!(out.pending.is_none());

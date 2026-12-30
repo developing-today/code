@@ -89,7 +89,7 @@ proptest! {
             let sa = a.lock().unwrap().log().summary(&j);
             let sb = b.lock().unwrap().log().summary(&j);
             assert_eq!(sa, sb);
-            assert_eq!(sa.count, expected_union);
+            assert_eq!(sa.count, expected_union as u64);
             assert_eq!(opened.admitted, missing_on_a);
             assert_eq!(answered.admitted, missing_on_b);
             assert_eq!(opened.refused, 0);
@@ -127,7 +127,7 @@ proptest! {
 
             assert_eq!(answered.admitted, 0);
             assert_eq!(answered.refused, expected_refused);
-            assert_eq!(b.lock().unwrap().log().summary(&j).count, seqs_b.len());
+            assert_eq!(b.lock().unwrap().log().summary(&j).count, seqs_b.len() as u64);
         });
     }
 

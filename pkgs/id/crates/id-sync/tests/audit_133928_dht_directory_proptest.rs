@@ -41,7 +41,7 @@ proptest! {
         prop_assert!(validate(&valid).is_ok());
 
         // Missing name is rejected.
-        prop_assert!(validate(&format!("{kind}:")).is_err());
+        { let candidate = format!("{kind}:"); prop_assert!(validate(&candidate).is_err()); }
 
         // Missing colon separator is rejected.
         prop_assert!(validate(&name).is_err());
@@ -56,7 +56,7 @@ proptest! {
 
         // Unknown kinds are rejected.
         if !VALID_KINDS.contains(&bad_kind.as_str()) {
-            prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err());
+            { let candidate = format!("{bad_kind}:{name}"); prop_assert!(validate(&candidate).is_err()); }
         }
     }
 
