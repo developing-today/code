@@ -193,6 +193,7 @@ Run with the repository-pinned Roc compiler from the repository root:
 
 ```sh
 nix develop ./pkgs/id --command roc check pkgs/id/packages/id-midway-kit/package.roc
+nix develop ./pkgs/id --command roc check pkgs/id/packages/id-midway-kit/tests/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-midway-kit/package.roc
 nix develop ./pkgs/id --command roc test pkgs/id/packages/id-midway-kit/tests/package.roc
 ```
@@ -203,5 +204,6 @@ The [package manifest](package.roc) has 0 inline `expect` checks across its 5 li
 
 Recurring CI verification covering the shared `id-midway-kit` Roc package (`pkgs/id/packages/id-midway-kit`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
 
-- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
-- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily and on `workflow_dispatch`)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily and on `workflow_dispatch`)
+- [Patch-Series Exchange Protocol](../../../../doc/living/patch-series-exchange.md) — governs producer/consumer patch bundles for `pkgs/id/` changes.

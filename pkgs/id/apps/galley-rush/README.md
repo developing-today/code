@@ -28,7 +28,7 @@ Inputs are ASCII-trimmed before matching:
 
 ## Host ABI & Platform Contracts
 
-Declared in `pkgs/id/apps/galley-rush/app.toml` and verified against `game/Game.roc` and the host adapters (see `../../docs/ABI.md` and `../../docs/WANTS_PROTOCOL.md`):
+Declared in [`app.toml`](app.toml) (`app.toml:22-23`) and verified against `game/Game.roc` and the host adapters (see [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):
 
 - **Manifest & Routing**: `id = "galley-rush"`, `name = "Galley Rush"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/galley-rush"`), `wasm_bundle = "web/galley-rush-web.wasm"`.
 - **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`). Hotseat only in this slice; it does not claim paired network seats.
@@ -38,7 +38,10 @@ Declared in `pkgs/id/apps/galley-rush/app.toml` and verified against `game/Game.
 Build and test commands (from repository root):
 
 ```sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/galley-rush/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/galley-rush/game/main.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/galley-rush/game/main.roc
+python3 pkgs/id/scripts/roc_app_census.py
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/galley-rush/program && ./build.sh'
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/galley-rush/web && ./build.sh'
 nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/galley-rush/stdio && ./build.sh'
@@ -55,3 +58,10 @@ invalid text input explains the choices. Snapshot v3 carries solo;
 v1/v2 saves restore as two-cook.
 
 Arcade-quarter pass (lane AAA): state-aware verbatim `Buttons:` rows (no unaffordable/spent `[Hint]`, no locked `[Swap]`/`[Solo]`), capped escalating hints, restart/hint debt surviving reset and snapshot restore, level escalation/ease on `next`, loss grade capped D/F (S needs 1450 effective pts), `records` shows only the clue in rush rounds, and loud zero-change `ERROR` for junk input. Snapshot v4; v1–v3 still restore.
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `galley-rush` Roc Plaza arcade app (`pkgs/id/apps/galley-rush`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (manifest census via [`roc_app_census.py`](../../scripts/roc_app_census.py); patch-series handoff follows the [Patch-Series Exchange Contract](../../../../doc/living/patch-series-exchange.md)):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

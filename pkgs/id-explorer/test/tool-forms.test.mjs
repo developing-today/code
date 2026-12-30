@@ -310,6 +310,36 @@ test("oracle: guest records own only the viewer navigation field", () => {
   });
 });
 
+test("oracle: navigation mirrors only exact fixture records and never dispatches query secrets", () => {
+  withFormDocument(() => {
+    for (const [id, key, value] of [
+      ["gemini-viewer", "url", "gemini://capsule.local:1965/about"],
+      ["gopher-viewer", "selector", "/"],
+      ["html-viewer", "path", "/apps/docs-viewer"],
+    ]) {
+      const sent = [];
+      const viewer = createToolForm(id, commands => sent.push(commands));
+      const sync = (location, preserve) => viewer.syncViewer({ app_id: id, [key]: location }, preserve);
+      const field = viewer.querySelector("input");
+      sync(value);
+      assert.equal(field.value, value);
+      field.value = "draft";
+      sync(value, true);
+      assert.equal(field.value, "draft");
+      for (const bad of [null, 1, value + "?token=test", value + "#private", "gemini://user:pw@capsule.local:1965/"]) {
+        sync(bad);
+        assert.equal(field.value, "");
+        assert.match(field.placeholder, /hidden/);
+      }
+      sync(value);
+      field.value = value + "?token=test";
+      viewer.querySelector("form").dispatchEvent({ type: "submit", preventDefault() {} });
+      assert.deepEqual(sent, []);
+      assert.equal(field.value, value);
+    }
+  });
+});
+
 test("oracle: restored snapshot commands select matching tool jobs and inputs", () => {
   withFormDocument(() => {
     for (const [id, command, jobName, values] of [

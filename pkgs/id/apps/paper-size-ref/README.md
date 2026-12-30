@@ -69,11 +69,11 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/paper-size-ref/stdio/build.sh
   host subscriptions or outbound requests) per
   [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
   [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
-  and [`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol).
+  and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 
 ## Scheduled Checks & Fleet Registry
 
-Recurring CI verification covering the `paper-size-ref` Roc Plaza app (`pkgs/id/apps/paper-size-ref`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (patch-series handoff follows the [Patch-Series Exchange Contract (`r3`)](../../../../doc/living/patch-series-exchange.md#r3)):
+Recurring CI verification covering the `paper-size-ref` Roc Plaza app (`pkgs/id/apps/paper-size-ref`, manifest tracked by [`roc_app_census.py`](../../scripts/roc_app_census.py)) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) (patch-series handoff follows the [Patch-Series Exchange Contract (`r3`)](../../../../doc/living/patch-series-exchange.md#the-published-folder-layout-and-lifecycle)):
 
 - [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
 - [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
