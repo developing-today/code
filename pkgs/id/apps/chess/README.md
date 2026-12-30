@@ -128,7 +128,7 @@ and the Actions/Blacksmith/laptop game remain outstanding under #15112.
 ## Build and test
 
 ```sh
-# Run the 126 inline `expect` tests in game/Game.roc
+# Run the 130 inline `expect` tests in game/Game.roc
 roc test game/main.roc
 
 cd program

@@ -37,7 +37,7 @@ Your first move starts the race. The pilots keep moving and your craft cruises s
 - **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/comet-rally-web.wasm`
-- **Source & WANTS contract:** `purity = "impure"`, `permissions = ["time.tick", "graph", "graph.read"]`; `game/Game.roc` (50 inline `expect` checks) defines `wants` at `game/Game.roc:41` via `RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress" and !m.paused, ms)` with `ms = 720` on Easy (`difficulty == 1`), `540` on Normal (`difficulty == 2`), and `420` on Hard (`difficulty == 3`), conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Source & WANTS contract:** `purity = "impure"`, `permissions = ["time.tick", "graph", "graph.read"]`; `game/Game.roc` (51 inline `expect` checks) defines `wants` at `game/Game.roc:41` via `RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress" and !m.paused, ms)` with `ms = 720` on Easy (`difficulty == 1`), `540` on Normal (`difficulty == 2`), and `420` on Hard (`difficulty == 3`), conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Host adapters:**
   - `program/main.roc` (`roc-world`): binds `Game.program`
   - `web/main.roc` (`roc-web-wasm`, bundle `web/comet-rally-web.wasm`): binds `Game.program`
@@ -45,7 +45,7 @@ Your first move starts the race. The pilots keep moving and your craft cruises s
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 50 inline `expect` tests):
+From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 51 inline `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/comet-rally/game/main.roc
