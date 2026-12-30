@@ -82,6 +82,12 @@ on Node, and tests drafts, stale callbacks and queued clipboard isolation.
 Neither test certifies physical displays, assistive technology, IME or
 other desktop operating systems. See [#22795](https://github.com/developing-today/code/issues/22795).
 
+## Host ABI & Platform Contract
+
+- **Bound Wasm guest ABI:** [`src/main.rs`](src/main.rs) drives trusted local guest modules via `id_roc_web_guest::Guest` against the 14-export [`roc-web-wasm` ABI v1](../roc-web-wasm/ABI.md) ([`../roc-web-wasm/platform.roc`](../roc-web-wasm/platform.roc), linear `memory` plus 14 `web_*` exports with `web_abi_version() -> 1`).
+- **Capability boundary:** Guest capability negotiation (`wants`) is governed by [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`ABI.md#capability-protocol`](../roc-world/ABI.md#capability-protocol); `roc-semantic-desk` exposes no ambient host I/O to Wasm guests beyond its local semantic desktop bridge.
+- **Peer platform contracts:** Distinct from the 16-export [Plaza ABI v1](../roc-world/ABI.md) (`plaza_abi_version() -> 1`, `plaza_compiler_dialect_version() -> 1`, `plaza_state_codec_version() -> 1`) and the 3-callback native `x64musl` stdio platform ([`../roc-stdio/platform.roc`](../roc-stdio/platform.roc)).
+
 ## Scheduled Checks & Fleet Registry
 
 Recurring CI verification covering the `roc-semantic-desk` desktop host example (`pkgs/id/examples/roc-semantic-desk`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
