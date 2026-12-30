@@ -145,7 +145,7 @@ environment variable `ID_ROC_BIN`, then the pinned nightly, falling back
 to `roc` on the `PATH`)
 and the Roc platform (flag `--platform`, environment variable
 `ID_ROC_PLATFORM`, falling back to `./examples/roc-world`) — and prints
-a report. Add `--json` for the machine-readable form. The exit rule is
+a report. Optional flags also validate a world journal (`--journal <FILE>`), a comma-separated or repeatable capability ceiling (`--ceiling <CAP,...>`, known capabilities only, no `*`), or a `WorldExecutionProfile` JSON file (`--profile <FILE>`). Add `--json` for the machine-readable form. The exit rule is
 exact: the command exits non-zero only when a check fails; warnings do
 not fail it.
 
@@ -166,3 +166,8 @@ two names, one metadata tag, and the node's own key file — plus the five
 commands (`put`, `list`, `get`, `tag`, `find`/`search`) that every other
 file workflow in this book is built from. The reference for the whole
 family is [File commands: put, get, find and kin](../reference/cli-files.md).
+
+## Living specifications and CI contract
+
+- World capability ceilings and guest-host contracts are specified in the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and the [Roc world Host ABI](../../examples/roc-world/ABI.md).
+- Scheduled checks and automation cadences are tracked in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md), with workspace verification wired in [id-check.yml](../../../../.github/workflows/id-check.yml) (daily at `41 8 * * *` UTC plus `workflow_dispatch`).
