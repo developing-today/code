@@ -28,8 +28,8 @@ fn hotness(band: HotnessBand, samples: usize) -> HotnessReport {
 fn host_with_backlog(frames: usize, bytes: usize, age_ms: u64) -> HostCapacitySnapshot {
     HostCapacitySnapshot {
         outbound: OutboundSnapshot {
-            queued_frames: frames,
-            queued_bytes: bytes,
+            queued_frames: u64::try_from(frames).unwrap_or(u64::MAX),
+            queued_bytes: u64::try_from(bytes).unwrap_or(u64::MAX),
             ..OutboundSnapshot::default()
         },
         oldest_session_queued_age_ms: age_ms,
