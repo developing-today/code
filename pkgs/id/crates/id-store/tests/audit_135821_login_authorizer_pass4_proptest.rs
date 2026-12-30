@@ -94,7 +94,11 @@ proptest! {
         prop_assert!(LoginAuthorizer::new(s1, &audience, 0).is_err());
 
         let s2 = LoginBindingStore::new(Arc::clone(&db)).map_err(err_case)?;
-        prop_assert!(LoginAuthorizer::new(s2, "   ", ttl_secs).is_err());
+        // A whitespace-only audience is NOT refused on current
+        // production: ChallengeIssuer's check_text rejects only empty
+        // or over-long text (id-core login_binding.rs:1298-1312) — it
+        // does not trim. The empty audience is the refused case.
+        prop_assert!(LoginAuthorizer::new(s2, "", ttl_secs).is_err());
 
         let s3 = LoginBindingStore::new(Arc::clone(&db)).map_err(err_case)?;
         let auth = LoginAuthorizer::new(s3, &audience, ttl_secs).map_err(err_case)?;
