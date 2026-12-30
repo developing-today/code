@@ -511,7 +511,16 @@ fn offline_replay_rejects_malformed_merge_receipt_structural_boundaries() -> Res
         dup_resolutions,
         over_limit_resolutions,
     ] {
-        let w = NoteWitness::merge(&f.panda_key, &f.descriptor, &parents, &invalid_review)?;
+        // Every malformed receipt is refused by receipt.check() inside
+        // binding() at witness construction (witness.rs:56) — the same
+        // production check that refuses duplicate parents in case (a).
+        // Where construction itself refuses, that IS the rejection this
+        // loop asserts; where a receipt is constructible, the save path
+        // must refuse it instead.
+        let w = match NoteWitness::merge(&f.panda_key, &f.descriptor, &parents, &invalid_review) {
+            Ok(w) => w,
+            Err(_) => continue,
+        };
         let res = f.log.save_verified_merge(
             &f.descriptor,
             &parents,
