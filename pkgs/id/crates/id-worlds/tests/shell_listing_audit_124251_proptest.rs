@@ -243,14 +243,16 @@ proptest! {
             prop_assert_eq!(result.listed, Some(listed));
         }
 
+        // By reference: Compatibility (shell_listing.rs:386) and
+        // EvidenceStanding (shell_listing.rs:407) are Clone, not Copy,
+        // and result is borrowed again by
+        // shows_current_compatibility() below.
         if has_unknown_require {
-            prop_assert!(matches!(result.compatibility, Compatibility::Incompatible(_)));
+            prop_assert!(matches!(&result.compatibility, Compatibility::Incompatible(_)));
         } else {
-            prop_assert_eq!(result.compatibility, Compatibility::Matches);
+            prop_assert_eq!(&result.compatibility, &Compatibility::Matches);
         }
 
-        // By reference: EvidenceStanding is not Copy, and result is
-        // borrowed again by shows_current_compatibility() below.
         if report_passed {
             prop_assert_eq!(
                 &result.evidence,
@@ -418,7 +420,7 @@ fn inspect_missing_and_corrupt_reports_fail_closed() {
                     max_age_secs: 60,
                 };
                 let missing_res = inspect(&signed, &missing_ctx);
-                assert!(matches!(missing_res.evidence, EvidenceStanding::Missing(_)));
+                assert!(matches!(&missing_res.evidence, EvidenceStanding::Missing(_)));
                 assert!(!missing_res.shows_current_compatibility());
 
                 let corrupt_reports = vec![corrupt_report];
@@ -437,7 +439,7 @@ fn inspect_missing_and_corrupt_reports_fail_closed() {
                     max_age_secs: 60,
                 };
                 let corrupt_res = inspect(&signed, &corrupt_ctx);
-                assert!(matches!(corrupt_res.evidence, EvidenceStanding::Corrupt(_)));
+                assert!(matches!(&corrupt_res.evidence, EvidenceStanding::Corrupt(_)));
                 assert!(!corrupt_res.shows_current_compatibility());
             }
         }
