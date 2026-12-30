@@ -82,6 +82,11 @@ head (`Err(UnexpectedHead)` on mismatch, returning no prefix handle):
   combines `reopen_with_limits` with the final-head check. The caller still
   authenticates the receipts and expected head.
 
+## Host ABI & Platform Contract
+
+- **Pure Roc library boundary:** [`package.roc`](package.roc) declares `package [Journal] {}` with zero external package dependencies, zero host imports, and zero runtime capabilities.
+- **Distinct from host-bound app contracts:** Unlike Wasm guests targeting [`pkgs/id/examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1) or [`pkgs/id/examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (Web Wasm ABI v1), or native stdio apps targeting [`pkgs/id/examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), this package exports no host entry points (`layout`, `records`, `snapshot`, `restore`) and declares no capability `wants` (see [`pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+
 ## Fleet Schedule & CI References
 
 Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
